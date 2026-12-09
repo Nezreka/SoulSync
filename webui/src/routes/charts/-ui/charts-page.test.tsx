@@ -9,7 +9,7 @@ import { createTestQueryClient } from '@/test/query-client';
 import { createShellBridge } from '@/test/shell-bridge';
 
 import { moveLabel, moveTone } from '../-charts.api';
-import { chartTracks, chartWishlistBody } from './chart-play';
+import { chartSearchTrack, chartTracks, chartWishlistBody } from './chart-play';
 import { ChartsPage, GIVE_UP_MS, REST_PREVIEW } from './charts-page';
 import { TopChartsShelf } from './top-charts-shelf';
 
@@ -18,6 +18,7 @@ const row = (rank: number, over: Record<string, unknown> = {}) => ({
   title: `Song ${rank}`,
   artist: `Artist ${rank}`,
   album: 'LP',
+  album_id: `al${rank}`,
   image: null,
   owned: rank % 2 === 0,
   file_path: rank % 2 === 0 ? `/music/${rank}.flac` : null,
@@ -338,14 +339,125 @@ describe('charts', () => {
     });
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({
-      track: { name: 'Song 3', artists: [{ name: 'Artist 3' }] },
+      track: { name: 'Song 3', artists: ['Artist 3'], album: { id: 'al3', name: 'LP' } },
       artist: { name: 'Artist 3' },
-      album: { name: 'LP' },
+      album: { id: 'al3', name: 'LP' },
       source_type: 'chart',
     });
+    // the real album, nothing made up: no "single" of one track
+    const body = sent[0] as { album: Record<string, unknown> };
+    expect(body.album.album_type).toBeUndefined();
+    expect(body.album.total_tracks).toBeUndefined();
     expect(window.showToast).toHaveBeenCalledWith("Added 'Song 3' to wishlist", 'success');
-    // a single with no album still names one
-    expect(chartWishlistBody(row(5, { album: null })).album.name).toBe('Song 5');
+  });
+
+  it('#2545: download and wishlist file the song under the same album', async () => {
+    stubPerms(ADULT, { isAdmin: true });
+    const open = vi.fn(async () => undefined);
+    window.openDownloadMissingModalForArtistAlbum = open as never;
+    wrap(<TopChartsShelf />);
+    await waitFor(() => expect(document.querySelectorAll('[data-chart-row]')).toHaveLength(10));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Download Song 3' }));
+    });
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+    const [, , tracks] = open.mock.calls[0] as unknown as [string, string, { album: unknown }[]];
+    expect(tracks[0].album).toEqual(chartWishlistBody(row(3) as never).track.album);
+    expect(chartSearchTrack(row(3) as never)).toMatchObject({ album_id: 'al3' });
+  });
+
+  it('#2545: a song with no known album (apple) skips the wishlist and goes through the modal', async () => {
+    stubPerms(ADULT, { isAdmin: true });
+    server.use(
+      http.get('/api/discover/charts', () =>
+        HttpResponse.json(
+          chartBody('songs', 'fr', {
+            source: 'apple',
+            rows: Array.from({ length: 12 }, (_, i) => row(i + 1, { album_id: null })),
+          }),
+        ),
+      ),
+    );
+    const { unmount } = wrap(<TopChartsShelf />);
+    await waitFor(() => expect(document.querySelectorAll('[data-chart-row]')).toHaveLength(10));
+    let missing = document.querySelector('[data-chart-row="3"]') as HTMLElement;
+    expect(within(missing).queryByRole('button', { name: /wishlist/ })).toBeNull();
+    expect(within(missing).getByRole('button', { name: 'Download Song 3' })).toBeTruthy();
+    unmount();
+
+    // asking first, the request goes through the modal: still one Request
+    stubPerms(TEEN);
+    wrap(<TopChartsShelf />);
+    await waitFor(() => expect(document.querySelectorAll('[data-chart-row]')).toHaveLength(10));
+    missing = document.querySelector('[data-chart-row="3"]') as HTMLElement;
+    expect(within(missing).getAllByRole('button', { name: 'Request Song 3' })).toHaveLength(1);
+  });
+
+  it('#2545: a wishlist click posts once, then the row says it is in the wishlist', async () => {
+    stubPerms(ADULT, { isAdmin: true });
+    const sent: unknown[] = [];
+    let answer: (() => void) | undefined;
+    server.use(
+      http.post('/api/add-album-to-wishlist', async ({ request }) => {
+        sent.push(await request.json());
+        await new Promise<void>((r) => {
+          answer = r;
+        });
+        return HttpResponse.json({ success: true });
+      }),
+    );
+    wrap(<TopChartsShelf />);
+    await waitFor(() => expect(document.querySelectorAll('[data-chart-row]')).toHaveLength(10));
+    const star = screen.getByRole('button', { name: 'Add to wishlist Song 3' });
+    fireEvent.click(star);
+    fireEvent.click(star);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(star).toBeDisabled();
+    act(() => answer?.());
+    const done = await screen.findByRole('button', { name: 'In wishlist Song 3' });
+    expect(done).toBeDisabled();
+    fireEvent.click(done);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sent).toHaveLength(1);
+  });
+
+  it('#2545: the #1 and the 2 to 10 cards carry the same actions', async () => {
+    stubPerms(ADULT, { isAdmin: true });
+    wrap(<ChartsPage />);
+    await screen.findByRole('heading', { name: 'Top in France' });
+    const hero = screen.getByRole('region', { name: 'Number one' });
+    expect(within(hero).getByRole('button', { name: 'Add to wishlist Song 1' })).toBeTruthy();
+    expect(within(hero).getByRole('button', { name: 'Download Song 1' })).toBeTruthy();
+    const cards = screen.getByRole('list', { name: '2 to 10' });
+    expect(within(cards).getByRole('button', { name: 'Download Song 3' })).toBeTruthy();
+    expect(within(cards).getByRole('button', { name: 'Add Song 2 to a playlist' })).toBeTruthy();
+  });
+
+  it('#2545: a clean profile never streams a song it does not own', async () => {
+    stubPerms({ ...ADULT, 'music.hide_explicit': true });
+    const bridge = createShellBridge();
+    window.SoulSyncWebShellBridge = bridge;
+    const streamAsks: unknown[] = [];
+    server.use(
+      http.post('/api/stats/resolve-track', () => HttpResponse.json({ success: false })),
+      http.post('/api/enhanced-search/stream-track', async ({ request }) => {
+        streamAsks.push(await request.json());
+        return HttpResponse.json({ success: true, result: { filename: 'x.mp3' } });
+      }),
+    );
+    wrap(<ChartsPage />);
+    await screen.findByRole('heading', { name: 'Top in France' });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Play Song 3' }));
+    });
+    await waitFor(() =>
+      expect(window.showToast).toHaveBeenCalledWith(
+        'Only songs in your library play on this profile',
+        'info',
+      ),
+    );
+    expect(streamAsks).toEqual([]);
+    expect(bridge.startStream).not.toHaveBeenCalled();
   });
 
   it('#2545: a profile that asks first says Request; one that cannot get music has neither', async () => {

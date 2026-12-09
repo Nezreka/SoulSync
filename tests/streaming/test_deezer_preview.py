@@ -120,6 +120,29 @@ def test_preview_only_is_none_when_the_source_is_not_deezer_preview():
     assert dz.searches == []
 
 
+# ── #2545: clips only, for a profile that can't get music ────────────────
+
+
+def _clips(source, deezer, orchestrator):
+    return search_stream.stream_search_track(
+        track_name='Harder, Better, Faster, Stronger', artist_name='Daft Punk',
+        album_name='', duration_ms=0, config_manager=_Config(source),
+        download_orchestrator=orchestrator, matching_engine=None, run_async=_run,
+        deezer_client=deezer, clips_only=True,
+    )
+
+
+def test_clips_only_plays_the_clip_whatever_the_stream_source():
+    result = _clips('youtube', _Deezer(), _NoSearch())
+    assert result['username'] == deezer_preview.PREVIEW_USERNAME
+    assert result['preview'] is True
+
+
+def test_clips_only_with_no_clip_never_streams_the_whole_song():
+    # _NoSearch raises on any youtube or download source search
+    assert _clips('active', _Deezer(hit=None), _NoSearch()) is None
+
+
 def test_a_deezer_failure_is_no_clip_not_a_crash():
     class Boom(_Deezer):
         def search_track(self, artist, title):

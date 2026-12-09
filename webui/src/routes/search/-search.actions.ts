@@ -10,6 +10,8 @@
  * standing up a modal.
  */
 
+import { cleanProfileRefusesStream } from '@/features/playback/play-track';
+
 import type { SearchAlbum, SearchTrack } from './-search.types';
 
 import { lockSectionType } from '../artist-detail/-artist-detail.open-release';
@@ -298,6 +300,8 @@ export async function openSearchTrack(track: SearchTrack): Promise<void> {
 
 /** Find this track on Soulseek and play it, without downloading it first. */
 export async function streamSearchTrack(track: SearchTrack): Promise<void> {
+  // #2545: a clean profile streams nothing outside the library
+  if (cleanProfileRefusesStream()) return;
   window.showLoadingOverlay?.(`Searching for ${track.name}...`);
   try {
     const response = await fetch('/api/enhanced-search/stream-track', {

@@ -248,6 +248,36 @@
   color: var(--text-1);
 }
 
+/* #2545: posting, or already on the wishlist: no second click */
+.action:disabled {
+  background: none;
+  cursor: default;
+}
+
+.action[aria-busy] {
+  opacity: 0.5;
+}
+
+.action[data-done] {
+  color: var(--accent-ink);
+}
+
+.action[data-done] .glyph {
+  fill: currentColor;
+}
+
+/* the #1 and the 2 to 10 cards carry the same actions as a row */
+.heroActions {
+  margin-top: 4px;
+  margin-left: -6px;
+}
+
+.cardActions {
+  grid-column: 2;
+  margin-top: -10px;
+  margin-left: -6px;
+}
+
 .glyph {
   width: 15px;
   height: 15px;

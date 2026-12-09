@@ -13,6 +13,8 @@ import { getShellBridge } from '@/platform/shell/bridge';
 
 import type { ChartRow } from '../-charts.api';
 
+import { enrichSingleTrack } from '../../search/-search.actions';
+
 export function chartTracks(rows: ChartRow[], from: number, autoDownload: boolean) {
   return rows
     .slice(from)
@@ -43,37 +45,33 @@ export async function playChart(rows: ChartRow[], from: number, label: string) {
   await window.playTrackList?.(tracks, label);
 }
 
-/** the body /api/add-album-to-wishlist takes for one chart song. the album
- *  must be there: the route refuses a track without one */
+/** #2545: a song can go on the wishlist only with its real album. the apple
+ *  feed names none, and a made up "single" files the song wrong; those rows
+ *  go through Download, whose modal matches the metadata first */
+export function canWishlistChartRow(row: ChartRow): boolean {
+  return Boolean(row.album_id);
+}
+
+/** the body /api/add-album-to-wishlist takes for one chart song: the same
+ *  track and album the download modal gets, so both file it the same way */
 export function chartWishlistBody(row: ChartRow) {
-  const images = row.image ? [{ url: row.image }] : [];
-  const album = {
-    id: null,
-    name: row.album || row.title,
-    album_type: row.album ? 'album' : 'single',
-    images,
-  };
+  const track = enrichSingleTrack(chartSearchTrack(row));
+  const album = track.album as { id: string | null; name: string };
   return {
-    track: {
-      id: row.deezer_id ?? null,
-      name: row.title,
-      artists: [{ name: row.artist }],
-      album,
-      image_url: row.image ?? null,
-    },
+    track,
     artist: { id: '', name: row.artist },
     album,
     source_type: 'chart',
     source_context: {
       artist_name: row.artist,
       album_name: album.name,
-      album_type: album.album_type,
     },
   };
 }
 
 /** wishlist one chart song, the same route and toasts as artist top tracks */
 export async function wishlistChartRow(row: ChartRow): Promise<boolean> {
+  if (!canWishlistChartRow(row)) return false;
   if (window.checkMusicRequestQuota && !(await window.checkMusicRequestQuota())) return false;
   try {
     const response = await fetch('/api/add-album-to-wishlist', {
@@ -102,6 +100,9 @@ export function chartSearchTrack(row: ChartRow) {
     artist: row.artist,
     artists: [row.artist],
     album: row.album ?? '',
+    // the real album when deezer gave one: the download looks it up for the
+    // right artist and track count instead of calling the song a single
+    album_id: row.album_id ?? null,
     image_url: row.image ?? undefined,
     source: row.deezer_id ? 'deezer' : undefined,
   };

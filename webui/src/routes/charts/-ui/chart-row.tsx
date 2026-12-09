@@ -1,12 +1,14 @@
 /** the pieces every chart entry shares: how it moved, whether you own it,
  *  its cover with a play button, and the compact numbered row */
 
+import { useState } from 'react';
+
 import { AddToPlaylistButton } from '@/features/playlists/add-to-playlist';
 import { useMusicGet } from '@/platform/shell/download-rights';
 
 import { type ChartRow, moveLabel, moveTone } from '../-charts.api';
 import { openSearchTrack } from '../../search/-search.actions';
-import { chartSearchTrack, wishlistChartRow } from './chart-play';
+import { canWishlistChartRow, chartSearchTrack, wishlistChartRow } from './chart-play';
 import s from './charts.module.css';
 
 export function moveTitle(row: ChartRow): string {
@@ -80,14 +82,26 @@ export function Art({
  * playlist, and for one you don't own, wishlist it or get it now through the
  * same download modal. a profile that asks first gets one Request (the
  * wishlist add, which is the request); one that can't get music (#2166) has
- * neither.
+ * neither. a song with no known album (the apple feed) skips the wishlist and
+ * goes through the modal, which matches it first.
  */
-export function ChartSongActions({ row }: { row: ChartRow }) {
+export function ChartSongActions({ row, className }: { row: ChartRow; className?: string }) {
   const { verb, asksFirst, cantRequest } = useMusicGet();
+  // per row: one post at a time, and a song already added says so
+  const [wish, setWish] = useState<'idle' | 'pending' | 'done'>('idle');
   const missing = row.owned !== true;
-  const wishVerb = asksFirst ? 'Request' : 'Add to wishlist';
+  const canWish = missing && !cantRequest && canWishlistChartRow(row);
+  const canGet = missing && !cantRequest && (!asksFirst || !canWishlistChartRow(row));
+  const wishVerb =
+    wish === 'done'
+      ? asksFirst
+        ? 'Requested'
+        : 'In wishlist'
+      : asksFirst
+        ? 'Request'
+        : 'Add to wishlist';
   return (
-    <span className={s.rowActions}>
+    <span className={className ? `${s.rowActions} ${className}` : s.rowActions}>
       <AddToPlaylistButton
         track={{
           track_name: row.title,
@@ -99,40 +113,43 @@ export function ChartSongActions({ row }: { row: ChartRow }) {
         className={s.action}
         size={15}
       />
-      {missing && !cantRequest ? (
-        <>
-          <button
-            type="button"
-            className={s.action}
-            title={wishVerb}
-            aria-label={`${wishVerb} ${row.title}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              void wishlistChartRow(row);
-            }}
-          >
-            <svg className={s.glyph} viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" />
-            </svg>
-          </button>
-          {/* asking first, the wishlist add is the request: one Request, not two */}
-          {asksFirst ? null : (
-            <button
-              type="button"
-              className={s.action}
-              title={verb}
-              aria-label={`${verb} ${row.title}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                void openSearchTrack(chartSearchTrack(row));
-              }}
-            >
-              <svg className={s.glyph} viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M12 3v12M8 11l4 4 4-4M5 21h14" />
-              </svg>
-            </button>
-          )}
-        </>
+      {canWish ? (
+        <button
+          type="button"
+          className={s.action}
+          title={wishVerb}
+          aria-label={`${wishVerb} ${row.title}`}
+          aria-busy={wish === 'pending' || undefined}
+          disabled={wish !== 'idle'}
+          data-done={wish === 'done' ? '' : undefined}
+          onClick={(e) => {
+            e.stopPropagation();
+            if (wish !== 'idle') return;
+            setWish('pending');
+            void wishlistChartRow(row).then((ok) => setWish(ok ? 'done' : 'idle'));
+          }}
+        >
+          <svg className={s.glyph} viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" />
+          </svg>
+        </button>
+      ) : null}
+      {canGet ? (
+        <button
+          type="button"
+          className={s.action}
+          title={verb}
+          aria-label={`${verb} ${row.title}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            // the modal reopens a running download of this song, never a second
+            void openSearchTrack(chartSearchTrack(row));
+          }}
+        >
+          <svg className={s.glyph} viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3v12M8 11l4 4 4-4M5 21h14" />
+          </svg>
+        </button>
       ) : null}
     </span>
   );

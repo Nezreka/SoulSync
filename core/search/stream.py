@@ -109,6 +109,7 @@ def stream_search_track(
     run_async: Callable,
     deezer_client=None,
     preview_only: bool = False,
+    clips_only: bool = False,
 ) -> Optional[dict]:
     """Find the best Soulseek/stream-source result for a single track.
 
@@ -119,8 +120,14 @@ def stream_search_track(
     ``preview_only`` is the player queue asking "can this missing song play
     as a deezer clip instead of being skipped". it never starts a real
     search: no clip, or a stream source other than deezer_preview, is None.
+
+    ``clips_only`` (#2545) is a profile that can't get music: it hears the
+    30s deezer clip whatever the stream source says, never a whole song
+    from youtube or a download source. no clip is None.
     """
-    preview_source = is_deezer_preview_source(config_manager)
+    preview_source = is_deezer_preview_source(config_manager) or clips_only
+    if clips_only:
+        preview_only = True
     if preview_source:
         from core.streaming.deezer_preview import find_preview
         preview = find_preview(deezer_client, artist_name, track_name)
