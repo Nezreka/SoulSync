@@ -354,7 +354,8 @@
     function progressOf(r) {
         var p = (r && r.progress) || {};
         return { owned: Number(p.owned) || 0, wanted: Number(p.wanted) || 0,
-            failed: Number(p.failed) || 0, total: Number(p.total) || 0 };
+            failed: Number(p.failed) || 0, total: Number(p.total) || 0,
+            upgrading: Number(p.upgrading) || 0 };
     }
 
     // where a single row is at: pending | onway | available | denied
@@ -380,8 +381,17 @@
         }
         var p = progressOf(r);
         var show = r.kind === 'show';
-        if (st === 'available') return { text: 'In your library', tone: 'available' };
+        // #2516: here, and the quality profile still looking for a better copy
+        if (st === 'available') {
+            return { text: p.upgrading ? 'In your library · looking for a better copy' : 'In your library',
+                tone: 'available' };
+        }
         if (st === 'failed') return { text: 'Couldn’t find it', tone: 'failed' };
+        // #2517: nothing searches it anymore
+        if (st === 'stopped') {
+            return { text: r.stopped === 'removed' ? 'Taken off the wishlist' : 'No longer on the wishlist',
+                tone: 'failed' };
+        }
         if (st === 'partial') {
             if (show && p.wanted > 0 && p.total > 0) {
                 return { text: p.owned + ' of ' + p.total + ' episodes' +
@@ -750,7 +760,7 @@
                     merged.push(ev);
                 });
             });
-            var evRank = { submitted: 0, approved: 1, declined: 1, modified: 2, searched: 2, found: 3, download_started: 3, available: 4 };
+            var evRank = { submitted: 0, approved: 1, declined: 1, modified: 2, searched: 2, requeued: 2, found: 3, download_started: 3, available: 4 };
             merged.sort(function (a, b) {
                 var ta = parseServerTime(a.created_at) || 0;
                 var tb = parseServerTime(b.created_at) || 0;
@@ -1006,7 +1016,11 @@
         available: 'Available in library',
         // #2467: what the searches found, one entry for a run of fruitless ones
         searched: 'Searched',
-        found: 'Found a release'
+        found: 'Found a release',
+        // #2517: its wishlist row had dropped off and was put back, or its
+        // asker took it off (which stops it)
+        requeued: 'Back on the wishlist',
+        wish_removed: 'Taken off the wishlist'
     };
 
     function historyPanelHtml(g, open) {
@@ -1020,7 +1034,8 @@
                 var type = String(ev.event_type || 'modified');
                 var label = EVENT_LABELS[type] || 'Event';
                 var actor = ev.actor_name || (type === 'available' || type === 'download_started' ||
-                    type === 'searched' || type === 'found' ? 'System' : '');
+                    type === 'searched' || type === 'found' || type === 'requeued' ? 'System' : '');
+                // (wish_removed carries the person who took it off)
                 var isSys = !ev.actor_id && (actor === 'System' || ev.source === 'system');
                 var srcBadge = (type === 'submitted' && ev.source && ev.source !== 'soulsync')
                     ? ' <span class="vreq-tl-src">via ' + esc(sourceLabelOf(ev.source)) + '</span>' : '';

@@ -134,8 +134,9 @@ def test_clear_button_wired_for_all_tabs():
     assert "clearVideoWishlist(MEDIA_KIND[media])" in _ACTIONS
     # confirms first, with the old wording
     assert "Remove ALL ${label} from your wishlist? This can’t be undone." in _ACTIONS
-    # offered only when the active tab has items
-    assert "{tabHasItems ? (" in _PAGE and "key: 'clear'" in _PAGE
+    # offered only when the active tab has items, and on your own wishlist
+    # (#2517: everyone's is a look, clear acts on yours)
+    assert "{tabHasItems && !everyone ? (" in _PAGE and "key: 'clear'" in _PAGE
 
 
 def test_nav_badge_uses_the_endpoint_total_not_a_partial_sum():

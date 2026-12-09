@@ -1153,6 +1153,16 @@ Every poster on the video side (Search, Discover, people, studios, More like thi
 The detail page shows the same thing above its buttons, with how far a download is, what each season has for a show, and who asked. Admins see names; members see their own ask and "someone" for everyone else's. **Your requests** there opens the Requests page, where you can follow every ask you made.
 
 Asking for something already on its way is refused, so the queue never gets a duplicate. If someone else already asked and it's still waiting, **Ask too** adds you to that request (it doesn't use up your request limit) so you hear when it's decided. The Seerr compatible API reports the same status.
+
+## Once it's here, and while it's not
+
+A request is for the title, not for a quality. A movie or an episode reads **In your library** as soon as its file is there, and moves to **Available**. When the file came in below its quality profile's cutoff, the profile keeps looking for a better copy: the row says **In your library · looking for a better copy**, and that search is the upgrade, not the request. A show request counts the seasons it asked for (every season when it asked for none), and an episode that already has its file isn't counted as missing while its upgrade is looked for.
+
+An approved request goes onto the wishlist of whoever asked, where the wishlist automation searches it and retries it until it lands. A show arrives once an episode of the seasons it asked for has its file. If a movie or episode request's wish drops off the wishlist without its asker taking it off (a library change, say), it's put back once, still held when it was approved to be picked by hand, and the request's history says **Back on the wishlist**; the wishlist automation does this on its own runs. A request that gave up stays given up.
+
+Taking an approved request's title off your own wishlist stops it: it isn't put back, it reads **Taken off the wishlist** with no next search, and its history says so. One that dropped off again after its one put-back reads **No longer on the wishlist**. Withdrawing an approved request that hasn't arrived takes its wish off the asker's wishlist too, unless another of their requests still wants the title.
+
+Admins and moderators see every profile's wishlist: on **Wishlist**, set **Whose** to **Everyone's**. Each title shows once, with whose wishlists it's on and who asked for it (and **via Seerr** when it came from there), and a request held for a release pick has its own **Waiting for a pick** group. That view is a look across the server: search, pick and remove from your own view, or from the request on **Requests**. A member sees only their own asks named.
 `
         },
     ]

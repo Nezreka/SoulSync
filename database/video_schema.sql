@@ -1149,6 +1149,8 @@ CREATE TABLE IF NOT EXISTS seerr_request_links (
     seerr_status        INTEGER,                   -- seerr's request status: 1 pending, 2 approved, 3 declined
     pushed_decision     TEXT,                      -- approved | declined, said to seerr
     pushed_media        TEXT,                      -- partial | available, said to seerr
+    told_available_at   TIMESTAMP,                 -- first time seerr was told available (#2516)
+    checked_at          TIMESTAMP,                 -- last time its availability was read back (#2516)
     created_at          TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at          TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
