@@ -7,7 +7,7 @@
  */
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { HttpResponse, http, server } from '@/test/msw';
 
@@ -68,6 +68,7 @@ function useApi(payload: ProfilePermissions = FIX.maya as unknown as ProfilePerm
             signin: signin,
           },
           { id: 9, name: 'Odd', is_admin: false },
+          { id: 11, name: 'Guest', is_admin: false, is_guest: true },
         ],
       }),
     ),
@@ -485,6 +486,102 @@ describe('who gets it', () => {
     await save();
     expect(puts[0].template_id).toBe(2);
     expect(puts[0].reset).toBe('all');
+  });
+});
+
+describe('deleting a person (#2543)', () => {
+  let deletes: string[] = [];
+  beforeEach(() => {
+    deletes = [];
+    server.use(
+      http.delete('/api/profiles/:id', ({ params }) => {
+        deletes.push(String(params.id));
+        return HttpResponse.json({ success: true });
+      }),
+    );
+    window.showToast = vi.fn();
+  });
+  afterEach(() => {
+    window.showConfirmDialog = undefined;
+    window.showToast = undefined;
+  });
+
+  async function openGeneral(id: number) {
+    await open(id);
+    fireEvent.click(tab(/^General/));
+  }
+
+  const deleteButton = () => screen.queryByRole('button', { name: /^Delete: Delete this profile/ });
+
+  it('asks, then deletes for good and tells the list to reload', async () => {
+    const ask = vi.fn(async () => true);
+    window.showConfirmDialog = ask;
+    const reloaded = vi.fn();
+    window.addEventListener('ss:person-permissions-saved', reloaded);
+    await openGeneral(7);
+    fireEvent.click(deleteButton()!);
+    await waitFor(() => expect(deletes).toEqual(['7']));
+    expect(ask).toHaveBeenCalledWith(
+      expect.objectContaining({ title: 'Delete Maya?', confirmText: 'Delete', destructive: true }),
+    );
+    expect(window.showToast).toHaveBeenCalledWith('Maya is deleted', 'success');
+    expect(reloaded).toHaveBeenCalled();
+    // the editor closed: it was for someone who isn't there any more
+    expect(screen.queryByRole('tablist', { name: 'Categories' })).toBeNull();
+    window.removeEventListener('ss:person-permissions-saved', reloaded);
+  });
+
+  it('a no at the confirm sends nothing', async () => {
+    window.showConfirmDialog = vi.fn(async () => false);
+    await openGeneral(7);
+    fireEvent.click(deleteButton()!);
+    await waitFor(() => expect(window.showConfirmDialog).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(deletes).toEqual([]);
+  });
+
+  it("a refusal (say, confirm it's you was cancelled) says why", async () => {
+    window.showConfirmDialog = vi.fn(async () => true);
+    server.use(
+      http.delete('/api/profiles/:id', () =>
+        HttpResponse.json(
+          { success: false, error: 'reauth_required', message: "Confirm it's you to do this." },
+          { status: 403 },
+        ),
+      ),
+    );
+    await openGeneral(7);
+    fireEvent.click(deleteButton()!);
+    await waitFor(() =>
+      expect(window.showToast).toHaveBeenCalledWith("Confirm it's you to do this.", 'error'),
+    );
+  });
+
+  it('is not offered for the owner, yourself or the Guest', async () => {
+    useApi(FIX.admin as unknown as ProfilePermissions);
+    await openGeneral(1);
+    expect(deleteButton()).toBeNull();
+    act(() => closePersonEditor());
+    cleanup();
+
+    window.SoulSyncWebShellBridge = {
+      getCurrentProfileContext: () => ({ profileId: 3, isAdmin: true }),
+    } as unknown as typeof window.SoulSyncWebShellBridge;
+    await openGeneral(3);
+    expect(deleteButton()).toBeNull();
+    act(() => closePersonEditor());
+    cleanup();
+
+    window.SoulSyncWebShellBridge = undefined;
+    useApi();
+    await openGeneral(11);
+    expect(deleteButton()).toBeNull();
+  });
+
+  it('is offered for another admin', async () => {
+    useApi(FIX.admin as unknown as ProfilePermissions);
+    await openGeneral(3);
+    expect(deleteButton()).not.toBeNull();
   });
 });
 

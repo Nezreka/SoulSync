@@ -217,6 +217,26 @@ function GroupTemplates({
 
 export const STEP_UP_CHOICES = [5, 10, 15, 30, 60];
 
+/** how long a sign-in lasts in the browser, in days (security.session_days,
+ *  core/security/session_lifetime.py). 0 is until the browser closes */
+export const SESSION_DAY_CHOICES = [0, 1, 7, 30, 90, 365];
+
+/** the choices, plus a saved value that isn't one of them (set in the
+ *  config file), so the select shows what is really saved */
+export function sessionDayChoices(saved: unknown): number[] {
+  if (typeof saved !== 'number' || SESSION_DAY_CHOICES.includes(saved)) {
+    return SESSION_DAY_CHOICES;
+  }
+  return [...SESSION_DAY_CHOICES, saved].sort((a, b) => a - b);
+}
+
+export function sessionDaysLabel(days: number): string {
+  if (days <= 0) return 'Until the browser closes';
+  if (days === 1) return '1 day';
+  if (days === 365) return '1 year';
+  return `${days} days`;
+}
+
 export function SecurityView({ store }: { store: SettingsStore }) {
   const settings = useSettings(store);
   const loads = useLoads(store);
@@ -698,6 +718,25 @@ export function SecurityView({ store }: { store: SettingsStore }) {
               disabled={loginLocked}
               onChange={(event) => void toggleLogin(event.target.checked)}
             />
+          </Row>
+
+          <Row
+            label="Stay signed in for"
+            htmlFor="security-session-days"
+            help="Since the last visit. Closing the browser doesn't sign you out until then."
+            more="Until the browser closes is how it used to be. Signing out, or signing out everywhere, still ends it at once."
+          >
+            <Select
+              id="security-session-days"
+              value={String(loads && typeof sec.session_days === 'number' ? sec.session_days : 30)}
+              onChange={(event) => set('session_days', parseInt(event.target.value, 10))}
+            >
+              {sessionDayChoices(sec.session_days).map((d) => (
+                <option key={d} value={String(d)}>
+                  {sessionDaysLabel(d)}
+                </option>
+              ))}
+            </Select>
           </Row>
 
           <Row

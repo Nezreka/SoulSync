@@ -158,7 +158,7 @@ def _movie(db, tmp_path, title, *, added="2026-12-01 10:00:00", played=0):
 def _job(db, modes=None, now=None):
     made = []
 
-    def make(local, dest, duration_s=None, hdr=False):
+    def make(local, dest, duration_s=None, hdr=False, keep_going=None):
         made.append(os.path.basename(local))
         return {"bytes": 100, "sheets": 1}
     from datetime import datetime
@@ -373,3 +373,113 @@ def test_a_run_of_failures_rests_the_job(cfg, vdb, tmp_path, monkeypatch):
     while job.step():
         n += 1
     assert n == J.FAIL_STREAK and "in a row failed" in job.waiting
+
+
+# ── switched off mid video (#2533) ──────────────────────────────────────────
+
+def test_switched_off_between_tries_never_starts_the_keyframes_retry(tmp_path):
+    from core.background_work.proc import Cancelled
+    video = tmp_path / "Film.mkv"
+    video.write_bytes(b"x")
+    tries = []
+    wanted = {"on": True}
+
+    class Res:
+        returncode, stderr = 1, b"boom"
+
+    def fail_then_switch_off(cmd, timeout):
+        tries.append(cmd[cmd.index("-skip_frame") + 1])
+        wanted["on"] = False  # the library is switched off while this runs
+        return Res()
+    with pytest.raises(Cancelled):
+        PT.generate(str(video), tmp_path / "Film.trickplay", runner=fail_then_switch_off,
+                    keep_going=lambda: wanted["on"])
+    assert tries == ["bidir"], "no fallback ffmpeg once it's off"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["Film.mkv"], "no .part left behind"
+
+
+def test_already_off_starts_nothing(tmp_path):
+    from core.background_work.proc import Cancelled
+    video = tmp_path / "Film.mkv"
+    video.write_bytes(b"x")
+    ran = []
+    with pytest.raises(Cancelled):
+        PT.generate(str(video), tmp_path / "Film.trickplay", runner=lambda c, t: ran.append(c),
+                    keep_going=lambda: False)
+    assert ran == []
+
+
+def test_a_running_ffmpeg_is_ended_when_switched_off(monkeypatch):
+    """the governed run asks cancel() while the process runs and kills it"""
+    import sys
+    import time as _time
+    from core.background_work import proc as P
+
+    class Gov:
+        stopped = False
+        def register(self, *a): pass
+        def unregister(self, *a): pass
+        def is_suspended(self, pid): return False
+
+    monkeypatch.setattr(P, "CANCEL_EVERY", 0.1)
+    asked = {"n": 0}
+
+    def cancel():
+        asked["n"] += 1
+        return asked["n"] >= 2
+    started = _time.monotonic()
+    with pytest.raises(P.Cancelled):
+        P.run([sys.executable, "-c", "import time; time.sleep(30)"], job="t", governor=Gov(),
+              capture_output=True, cancel=cancel)
+    assert _time.monotonic() - started < 10, "ended, not waited out"
+
+
+def test_a_broken_cancel_check_never_ends_the_work():
+    import sys
+    from core.background_work import proc as P
+
+    class Gov:
+        stopped = False
+        def register(self, *a): pass
+        def unregister(self, *a): pass
+        def is_suspended(self, pid): return False
+
+    def boom():
+        raise RuntimeError("config gone")
+    res = P.run([sys.executable, "-c", "print('hi')"], job="t", governor=Gov(),
+                capture_output=True, cancel=boom)
+    assert res.returncode == 0
+
+
+def test_the_job_counts_a_switch_off_as_cancelled_not_failed(cfg, vdb, tmp_path, monkeypatch):
+    from core.background_work.proc import Cancelled
+    _disk(monkeypatch, {})
+    cfg[J.SINCE_KEY] = 0
+    _movie(vdb, tmp_path, "Film")
+    lib = service.library_for(vdb, "movie", None)["id"]
+    modes = {lib: "all"}
+    seen = {}
+
+    def make(local, dest, duration_s=None, hdr=False, keep_going=None):
+        seen["before"] = keep_going()
+        modes[lib] = "off"  # switched off in Player Extras mid video
+        seen["after"] = keep_going()
+        raise Cancelled("switched off")
+    from datetime import datetime
+    job = J.ThumbsJob(vdb, resolve=lambda row: row["relative_path"], make=make, gate=lambda: None,
+                      modes=lambda: modes, clock=lambda: datetime(2026, 12, 1, 12).timestamp())
+    assert job.step() is True
+    assert seen == {"before": True, "after": False}
+    assert job.stats["failed"] == 0 and job.stats.get("cancelled") == 1
+    with store.connect(vdb) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM video_preview_thumbs").fetchone()[0] == 0,             "nothing recorded: turned back on, it's made then"
+    assert job.step() is False and job.waiting == "all caught up", "off: nothing more is made"
+
+
+def test_the_whole_job_switched_off_stops_the_video_too(cfg, vdb, tmp_path):
+    cfg[J.ENABLED_KEY] = True
+    job = J.ThumbsJob(vdb, modes=lambda: {}, gate=lambda: None)
+    row = {"movie_id": 1, "library_id": 5}
+    assert job.still_wanted({**row}) is True
+    cfg[J.ENABLED_KEY] = False
+    assert job.still_wanted(row) is False

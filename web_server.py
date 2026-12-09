@@ -720,6 +720,10 @@ except Exception as _e:  # noqa: BLE001
 # so another app on the same host using "session" overwrote this one, dropping the
 # selected profile and falling back to profile 1 (admin).
 app.config["SESSION_COOKIE_NAME"] = "soulsync_session"
+# a sign-in lasts security.session_days (30) in the browser, not only until it
+# closes (#2538). 0 keeps the browser-session cookie
+from core.security import session_lifetime as _session_lifetime
+_session_lifetime.apply(app, lambda key, default=None: config_manager.get(key, default))
 
 # --- Reverse-proxy mode (opt-in, default OFF) ---
 # OFF by default → a strict no-op, so direct/LAN installs are unchanged. Only when

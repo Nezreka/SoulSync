@@ -130,11 +130,12 @@ Some actions ask the browser to prove again that it's you: making an API key (ei
 |--------|------|------|
 | `GET` | `/api/auth/reauth` | `{needed, fresh, methods, minutes, expires_in}` for this browser |
 | `POST` | `/api/auth/reauth` | `{password}` or `{pin}`. `401` when wrong, `429` after too many tries |
-| `GET` | `/api/auth/oidc/reauth/start` | a fresh sign-in at the provider (`prompt=login`, `max_age=0`), opened in a small window. The provider has to send `auth_time` |
+| `GET` | `/api/auth/oidc/reauth/start` | a fresh sign-in at the provider (`prompt=login`, `max_age=600`, room for a consent screen), opened in a small window. The provider has to send `auth_time` |
 
 - A password beats a PIN: a profile with both can only confirm with the password. While sign-in is OIDC only, only OIDC counts.
 - A profile with no password, PIN or OIDC link isn't asked. A profile with one but no way to use it right now gets `403 reauth_unavailable`.
 - One confirm lasts `security.step_up_minutes` (15 by default, 1 to 60) for that profile in that browser. A sign-in or sign-out drops it.
+- A sign-in lasts `security.session_days` (30 by default, 0 to 365) since the last visit: the session cookie gets an expiry and slides with each request. 0 is a browser-session cookie, gone when the browser closes. Signing out still ends it at once.
 - A per-profile key always gets `403 reauth_unavailable` here. An admin key from Settings isn't asked.
 
 ### Sign in through an auth proxy
@@ -380,7 +381,7 @@ What SoulSync works out in the background (song analysis, loudness, intros and c
 - `POST /api/background-work/<music|video>/pause` and `/resume`: every job in that lane. Enrichment keeps its own controls.
 - `GET /api/background-work/settings`: `{mode, thumbs: {location, folder, fallback_path, reserve_pct, reserve_gb, cap_gb}, music: {enabled, write_tags}, libraries: [{id, name, kind, mode, videos, est_bytes, free_bytes}]}`. A YouTube row (`id: null`) comes first when there are YouTube videos.
 - `PUT /api/background-work/settings` with any of `{mode: smart|idle|night|always, location: beside|data, folder: <full path or "">, youtube: off|new|played|all, music_enabled, music_write_tags: off|new|all}`. A bad value is refused (`400`) before anything is saved.
-- A video library's previews: `PUT /api/video/libraries/folders/<id>` `{options: {preview_thumbs: off|new|played|all}}`.
+- A video library's previews: `PUT /api/video/libraries/folders/<id>` `{options: {preview_thumbs: off|new|played|all}}`. Switching a library (or the job) off ends a video that's being made: its ffmpeg is stopped, the keyframes-only retry isn't started, and it isn't counted as a failure.
 - A player heartbeat (`POST /api/player/presence`) may carry `buffering: true` when the player ran dry (not on a seek): heavy work pauses for two minutes.
 - Auto quality: `GET /api/player/playable/<type>/<id>?q=auto` with what the player can do: `max_h` (screen height in real pixels), `codecs` (comma list: h264, hevc, av1, vp9), `hdr` (1/0), `dec_h` (the tallest it decodes, a 1080p TV: 1080), `kbps` (measured speed to the server) and `cap` (`1080p`/`720p`/`480p` after stalling). The answer carries `auto: {file_id, item_id, height, quality, converts, why}` and plays the copy picked (possibly another library's row). When converting a 4K file would be needed and the admin's rule is ask (or never), the answer is `{success: true, needs_choice: {message, reason, quality, height, item_id, options: [convert, original, get_copy], copy: {library_id, library}, never}}` with no url; ask again with `confirm4k=convert` or `confirm4k=original`. Under never, `confirm4k=convert` is refused too. The profile's access to the title is checked before anything about it is asked.
 - `GET /api/player/speedtest?bytes=<n>`: `n` random bytes (at most 8 MB, never cached) for the player to time.

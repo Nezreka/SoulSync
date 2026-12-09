@@ -256,7 +256,9 @@ def test_step_up_with_oidc_forces_a_real_sign_in(client, monkeypatch):
     sub = _linked_admin(client, monkeypatch)
     p = _install(monkeypatch, F.Provider(sub))
     q, done = _go(client, p, start='/api/auth/oidc/reauth/start')
-    assert q['prompt'] == ['login'] and q['max_age'] == ['0']
+    assert q['prompt'] == ['login']
+    # room for a consent screen after the password (#2541), never 0
+    assert q['max_age'] == [str(oidc_signin.FLOW_MAX_AGE)] and q['max_age'] != ['0']
     assert done.status_code == 200, done.get_data(as_text=True)
     with client.session_transaction() as s:
         assert s.get('reauth_pid') == 1

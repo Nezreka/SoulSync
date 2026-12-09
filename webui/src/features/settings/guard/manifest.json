@@ -9633,6 +9633,23 @@
       "asked": true,
       "shows": ["security.require_login"]
     },
+    "#security-session-days": {
+      "sel": "#security-session-days",
+      "kind": "select",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "30",
+      "to": "0",
+      "saves": {
+        "settings": {
+          "security": {
+            "session_days": 0
+          }
+        }
+      },
+      "asked": "0",
+      "shows": ["security.session_days"]
+    },
     "#security-share-connected-accounts": {
       "sel": "#security-share-connected-accounts",
       "kind": "checkbox",
@@ -17010,7 +17027,7 @@
     "#stg-view-advanced-security \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-view-advanced-security",
-      "count": 9,
+      "count": 10,
       "sides": ["music", "video"],
       "scenario": "music"
     },
