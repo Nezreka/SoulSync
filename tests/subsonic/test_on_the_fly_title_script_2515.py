@@ -43,6 +43,28 @@ def test_two_different_uploads_that_both_fit_are_too_close_to_call():
     assert _best_candidate(entries, "＊〜アスタリスク〜", "ORANGE RANGE", 255906) is None
 
 
+def test_another_song_titled_in_the_same_script_is_not_ours():
+    entries = [{"duration": 256, "channel": "ORANGE RANGE", "title": "花"}]
+    assert _best_candidate(entries, "＊〜アスタリスク〜", "ORANGE RANGE", 255906) is None
+
+
+def test_a_short_name_never_matches_inside_another_word():
+    # "AI" is not Aimer's channel, and "Aimer" isn't AI's
+    entries = [{"duration": 200, "channel": "Aimer", "title": "Story"}]
+    assert _best_candidate(entries, "ストーリー", "AI", 200000) is None
+
+
+def test_the_topic_channel_counts_as_the_artist():
+    entries = [{"duration": 256, "channel": "ORANGE RANGE - Topic", "title": "Asterisk"}]
+    assert _best_candidate(entries, "＊〜アスタリスク〜", "ORANGE RANGE", 255906)["title"] == "Asterisk"
+
+
+def test_two_titles_never_pick_even_a_second_apart():
+    entries = [{"duration": 254.5, "channel": "ORANGE RANGE", "title": "*Asterisk"},
+               {"duration": 257.5, "channel": "ORANGE RANGE", "title": "Hana"}]
+    assert _best_candidate(entries, "＊〜アスタリスク〜", "ORANGE RANGE", 255906) is None
+
+
 def test_the_original_title_still_wins_when_it_fits():
     entries = [{"duration": 256, "channel": "ORANGE RANGE", "title": "*Asterisk"},
                {"duration": 257, "channel": "ORANGE RANGE - Topic", "title": "＊〜アスタリスク〜"}]

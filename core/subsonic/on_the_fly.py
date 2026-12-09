@@ -648,20 +648,34 @@ def _other_script_title_upload(entries, want_t: str, names, duration_ms: int):
         if not dur or abs(float(dur) - want_s) > 2.0:
             continue
         channel = _fold(e.get("channel") or e.get("uploader"))
-        if not any(n == channel or n in channel for n in names):
+        if not any(_is_artist_channel(channel, n) for n in names):
             continue            # the artist's own channel, not a fan or label reupload
         got_t = _fold(e.get("title"))
+        if _has_other_script(got_t):
+            # an upload titled in another script that isn't our title is
+            # another song: only a romanized or english title stands in
+            continue
         if any(w in _words(got_t) for w in _ODD_TAKES if " " not in w) \
                 or any(w in got_t for w in _ODD_TAKES if " " in w):
             continue
         fits.append((abs(float(dur) - want_s), e))
     if not fits:
         return None
-    fits.sort(key=lambda f: f[0])
-    titles = {_fold(e.get("title")) for _d, e in fits}
-    if len(titles) > 1 and fits[1][0] - fits[0][0] < 1.0:
+    if len({_fold(e.get("title")) for _d, e in fits}) > 1:
         return None             # two different songs both fit: don't guess
+    fits.sort(key=lambda f: f[0])
     return fits[0][1]
+
+
+def _is_artist_channel(channel: str, name: str) -> bool:
+    """the channel is the artist's own: the same name, its youtube music
+    "Name - Topic", or the name as whole words in it (never "ai" in "aimer")"""
+    if not channel or not name:
+        return False
+    if channel == name or channel == f"{name} topic":
+        return True
+    have, want = channel.split(), name.split()
+    return any(have[i:i + len(want)] == want for i in range(len(have) - len(want) + 1))
 
 
 def _parse_available_at(*sources: Dict[str, Any]) -> float:
