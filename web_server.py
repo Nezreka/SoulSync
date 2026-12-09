@@ -8801,9 +8801,14 @@ def get_download_status():
         return jsonify({"transfers": []})
 
     try:
-        # the browser poll and the server's own sweep (#2518) take turns
-        with _download_sweep_lock:
+        # the browser poll and the server's own sweep (#2518) take turns. a
+        # poll never waits behind a long sweep: it gets the last list instead
+        if not _download_sweep_lock.acquire(timeout=2):
+            return jsonify({"transfers": list(_last_sweep_transfers)})
+        try:
             all_transfers = _sweep_completed_downloads()
+        finally:
+            _download_sweep_lock.release()
         return jsonify({"transfers": all_transfers})
 
     except Exception as e:
@@ -8812,6 +8817,74 @@ def get_download_status():
 
 
 _download_sweep_lock = threading.Lock()
+# what the last sweep saw, for a poll that arrives mid-sweep
+_last_sweep_transfers: list = []
+
+# slskd states a transfer never comes back from
+_SLSKD_DEAD_STATES = ('errored', 'rejected', 'cancelled', 'canceled', 'timedout', 'timed out', 'aborted')
+
+# a download with no task whose import fails is put back for another try
+# (pipeline.py). the sweep runs every few seconds, so without a gate it was
+# retried every sweep forever: wait this long before attempts 2, 3, 4, 5,
+# then give up and say so (#2518)
+_TASKLESS_RETRY_DELAYS = (30, 120, 600, 1800)
+_TASKLESS_MAX_ATTEMPTS = 5
+_taskless_attempts: dict = {}         # context_key -> (attempts, not_before)
+_taskless_first_seen: dict = {}       # context_key -> when the sweep first saw it waiting
+_taskless_lock = threading.Lock()
+# a context whose transfer the clients stopped listing: given this long, then
+# it's dropped so the sweep can go idle
+_TASKLESS_VANISHED_AFTER = 30 * 60
+
+
+def _taskless_import_gate(context_key) -> str:
+    """'go' (and counts the attempt), 'wait' (too soon after the last
+    failure) or 'give_up' (it failed too many times)"""
+    now = time.time()
+    with _taskless_lock:
+        attempts, not_before = _taskless_attempts.get(context_key, (0, 0.0))
+        if attempts >= _TASKLESS_MAX_ATTEMPTS:
+            return 'give_up'
+        if now < not_before:
+            return 'wait'
+        delay = _TASKLESS_RETRY_DELAYS[min(attempts, len(_TASKLESS_RETRY_DELAYS) - 1)]
+        _taskless_attempts[context_key] = (attempts + 1, now + delay)
+    return 'go'
+
+
+def _forget_taskless(context_key) -> None:
+    with _taskless_lock:
+        _taskless_attempts.pop(context_key, None)
+        _taskless_first_seen.pop(context_key, None)
+
+
+def _give_up_taskless_import(context_key, download_id=None, reason="it failed every time it was tried") -> None:
+    """stop retrying a download with no task: its context goes, the card and
+    the activity feed say it wasn't imported, the file stays where it is"""
+    processed_download_ids.add(context_key)
+    with matched_context_lock:
+        ctx = matched_downloads_context.pop(context_key, None) or {}
+    _forget_taskless(context_key)
+    detail = ctx.get('_context_failure_msg') or reason
+    logger.error(f"[Download sweep] Gave up importing {context_key}: {detail}")
+    if download_id:
+        try:
+            direct_download_state.mark_status(download_id, 'failed', error=f"Not imported: {detail}")
+        except Exception as exc:  # noqa: BLE001 - the card is extra
+            logger.debug("marking %s not imported failed: %s", download_id, exc)
+    title = (ctx.get('search_result') or {}).get('title') or context_key
+    add_activity_item("", "Download Not Imported", f"'{title}': {detail}", "Now")
+
+
+def _drop_failed_taskless_transfer(context_key, state) -> None:
+    """a transfer with no task that slskd failed: nothing will ever import it"""
+    with matched_context_lock:
+        ctx = matched_downloads_context.get(context_key)
+        if not isinstance(ctx, dict) or ctx.get('task_id'):
+            return
+        matched_downloads_context.pop(context_key, None)
+    _forget_taskless(context_key)
+    logger.info(f"[Download sweep] {context_key} ended {state} in slskd: nothing to import")
 
 
 def _sweep_completed_downloads():
@@ -8853,6 +8926,11 @@ def _sweep_completed_downloads():
                             file_info['username'] = username
                             all_transfers.append(file_info)
                             state = file_info.get('state', '').lower()
+                            # a transfer with no task that failed in slskd never
+                            # imports: its context goes, so the sweep can go idle (#2518)
+                            if any(w in state for w in _SLSKD_DEAD_STATES):
+                                _drop_failed_taskless_transfer(
+                                    _make_context_key(username, file_info.get('filename') or ''), state)
 
                             # Check for completion state
                             if ('succeeded' in state or 'completed' in state) and 'errored' not in state and 'rejected' not in state:
@@ -9000,6 +9078,14 @@ def _sweep_completed_downloads():
                         _pp_target = _post_process_matched_download_with_verification
                         _pp_args = (context_key, context, found_path, _pp_task_id, _pp_batch_id)
                     else:
+                        # no task: retried with backoff, given up after a few
+                        # failures, never every sweep forever (#2518)
+                        _gate = _taskless_import_gate(context_key)
+                        if _gate == 'wait':
+                            continue
+                        if _gate == 'give_up':
+                            _give_up_taskless_import(context_key)
+                            continue
                         _pp_target = _post_process_matched_download
                         _pp_args = (context_key, context, found_path)
                     thread = threading.Thread(target=_pp_target, args=_pp_args)
@@ -9034,8 +9120,10 @@ def _sweep_completed_downloads():
         processing_thread.start()
 
     # Also include YouTube/Tidal downloads in the response
+    _streaming_listed = False
     try:
         all_streaming_downloads = run_async(download_orchestrator.get_all_downloads())
+        _streaming_listed = True
 
         for download in all_streaming_downloads:
             if download.username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon'):
@@ -9094,7 +9182,8 @@ def _sweep_completed_downloads():
                             _files_claimed_this_cycle.add(_st_norm)
                             logger.info(f"[{source_label}] Found completed matched file on disk: {found_path}")
                             # Start post-processing thread
-                            def process_streaming_download(_ctx_key=context_key, _ctx=context, _path=found_path, _label=source_label):
+                            def process_streaming_download(_ctx_key=context_key, _ctx=context, _path=found_path, _label=source_label,
+                                                           _dl_id=download.id):
                                 try:
                                     logger.info(f"[{_label}] Starting post-processing thread for: {_ctx_key}")
                                     # Use verification wrapper if context has task tracking IDs
@@ -9114,6 +9203,14 @@ def _sweep_completed_downloads():
                                         _st_target = _post_process_matched_download_with_verification
                                         _st_args = (_ctx_key, _ctx, _path, _st_task_id, _st_batch_id)
                                     else:
+                                        # no task: retried with backoff, given up after a
+                                        # few failures, never every sweep forever (#2518)
+                                        _gate = _taskless_import_gate(_ctx_key)
+                                        if _gate == 'wait':
+                                            return
+                                        if _gate == 'give_up':
+                                            _give_up_taskless_import(_ctx_key, download_id=_dl_id)
+                                            return
                                         _st_target = _post_process_matched_download
                                         _st_args = (_ctx_key, _ctx, _path)
                                     thread = threading.Thread(target=_st_target, args=_st_args)
@@ -9182,20 +9279,58 @@ def _sweep_completed_downloads():
                     'quality': ctx.get('_audio_quality', ''),
                 }
 
+    global _last_sweep_transfers, _last_sweep_listing
+    _last_sweep_transfers = all_transfers
+    _last_sweep_listing = {'slskd': transfers_data is not None, 'streaming': _streaming_listed}
     return all_transfers
 
 
 _DOWNLOAD_SWEEP_SECONDS = 5
+# which client listings the last sweep could read: a download is only called
+# vanished when its own client was read and didn't list it
+_last_sweep_listing: dict = {'slskd': False, 'streaming': False}
+_STREAMING_SOURCES = ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon')
+# imported by the acquisition client monitor, never by this sweep
+_CLIENT_MONITOR_SOURCES = ('torrent', 'usenet')
 
 
-def _taskless_download_waiting() -> bool:
-    """a finished-or-running download with a post-processing context and no
-    batch task (a search grab, a quick download) that hasn't been imported
-    yet. batch tasks have the download monitor; these only have the sweep"""
+def _taskless_download_waiting(now=None) -> bool:
+    """a download with a post-processing context and no batch task (a search
+    grab, a quick download) that hasn't been imported yet. batch tasks have
+    the download monitor; torrent and usenet grabs have the acquisition
+    client monitor; these only have the sweep.
+
+    idle must mean idle (#2518): a download its client stopped listing for
+    half an hour is dropped (only when that client's list was really read),
+    so a cancelled or cleared transfer doesn't keep the sweep running"""
+    now = time.time() if now is None else now
     with matched_context_lock:
-        keys = [k for k, ctx in matched_downloads_context.items()
-                if isinstance(ctx, dict) and not ctx.get('task_id')]
-    return any(k not in processed_download_ids for k in keys)
+        items = [(k, ctx) for k, ctx in matched_downloads_context.items()
+                 if isinstance(ctx, dict) and not ctx.get('task_id')]
+    listed = {_make_context_key(t.get('username', ''), t.get('filename', ''))
+              for t in (_last_sweep_transfers or []) if isinstance(t, dict)}
+    waiting = False
+    for key, ctx in items:
+        if key in processed_download_ids:
+            continue
+        source = str((ctx.get('search_result') or {}).get('username') or '')
+        if source in _CLIENT_MONITOR_SOURCES:
+            continue
+        with _taskless_lock:
+            first = _taskless_first_seen.setdefault(key, now)
+        client_read = _last_sweep_listing.get('streaming' if source in _STREAMING_SOURCES else 'slskd')
+        if client_read and key not in listed and now - first > _TASKLESS_VANISHED_AFTER:
+            with matched_context_lock:
+                matched_downloads_context.pop(key, None)
+            _forget_taskless(key)
+            logger.info(f"[Download sweep] {key} hasn't been listed by its client for "
+                        f"{_TASKLESS_VANISHED_AFTER // 60} min: dropped, nothing to import")
+            continue
+        waiting = True
+    return waiting
+
+
+_sweep_warned_at = 0.0
 
 
 def _downloads_sweeper_loop():
@@ -9214,7 +9349,12 @@ def _downloads_sweeper_loop():
             finally:
                 _download_sweep_lock.release()
         except Exception as exc:  # noqa: BLE001 - the next pass tries again
-            logger.debug("download sweep failed: %s", exc, exc_info=True)
+            # visible, but at most once every 10 minutes
+            global _sweep_warned_at
+            if time.time() - _sweep_warned_at > 600:
+                _sweep_warned_at = time.time()
+                logger.warning("download sweep failed (retrying every %ss): %s",
+                               _DOWNLOAD_SWEEP_SECONDS, exc, exc_info=True)
 
 
 # Cancel + clear logic lives in core/downloads/cancel.py — these routes are thin handlers.
@@ -15916,7 +16056,7 @@ _stale_transfer_keys = set()
 # Prevents race condition where slskd reports completion before file is written to disk
 # Tracks retry attempts per download to give files time to finish writing
 _download_retry_attempts = {}  # {context_key: {'count': N, 'first_attempt': timestamp}}
-_download_retry_max = 10  # Max retries before giving up (10 seconds with 1s poll interval)
+_download_retry_max = 10  # file-not-on-disk-yet checks before giving up, one per sweep (each poll or server sweep, a few seconds apart)
 _download_retry_lock = threading.Lock()
 
 def _automatic_wishlist_cleanup_after_db_update():

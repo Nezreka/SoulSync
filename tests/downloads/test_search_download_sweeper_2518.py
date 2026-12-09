@@ -59,3 +59,103 @@ def test_a_browser_poll_in_progress_is_not_doubled(sweeper):
     finally:
         web_server._download_sweep_lock.release()
     assert sweeper == []
+
+
+# ── round 2: retries back off and give up, idle means idle ──
+
+@pytest.fixture
+def clean_taskless(monkeypatch):
+    monkeypatch.setattr(web_server, "_taskless_attempts", {})
+    monkeypatch.setattr(web_server, "_taskless_first_seen", {})
+    monkeypatch.setattr(web_server, "matched_downloads_context", {})
+    monkeypatch.setattr(web_server, "processed_download_ids", set())
+    monkeypatch.setattr(web_server, "_last_sweep_transfers", [])
+    monkeypatch.setattr(web_server, "_last_sweep_listing", {"slskd": True, "streaming": True})
+    activity = []
+    monkeypatch.setattr(web_server, "add_activity_item", lambda *a, **k: activity.append(a))
+    return activity
+
+
+def test_a_failing_import_backs_off_then_gives_up(clean_taskless, monkeypatch):
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(web_server.time, "time", lambda: clock["t"])
+    key = "user::bad.flac"
+    web_server.matched_downloads_context[key] = {"search_result": {"title": "Bad"}}
+    assert web_server._taskless_import_gate(key) == "go"       # attempt 1
+    assert web_server._taskless_import_gate(key) == "wait"     # a sweep later: too soon
+    seen = []
+    for _ in range(6):
+        clock["t"] += 3600
+        seen.append(web_server._taskless_import_gate(key))
+    assert seen == ["go", "go", "go", "go", "give_up", "give_up"]
+    web_server._give_up_taskless_import(key)
+    assert key not in web_server.matched_downloads_context
+    assert key in web_server.processed_download_ids
+    assert clean_taskless and clean_taskless[0][1] == "Download Not Imported"
+
+
+def test_a_transfer_slskd_failed_is_dropped(clean_taskless):
+    key = "user::gone.flac"
+    web_server.matched_downloads_context[key] = {"search_result": {}}
+    web_server._drop_failed_taskless_transfer(key, "completed, errored")
+    assert key not in web_server.matched_downloads_context
+
+
+def test_a_batch_task_is_never_dropped_by_the_sweep(clean_taskless):
+    key = "user::task.flac"
+    web_server.matched_downloads_context[key] = {"task_id": "t1"}
+    web_server._drop_failed_taskless_transfer(key, "errored")
+    assert key in web_server.matched_downloads_context
+
+
+def test_a_vanished_transfer_stops_the_sweep(clean_taskless):
+    key = "user::cleared.flac"
+    web_server.matched_downloads_context[key] = {"search_result": {"username": "user"}}
+    assert web_server._taskless_download_waiting(now=1000.0) is True       # first seen
+    assert web_server._taskless_download_waiting(now=1000.0 + 31 * 60) is False
+    assert key not in web_server.matched_downloads_context
+
+
+def test_a_listed_transfer_keeps_waiting(clean_taskless, monkeypatch):
+    key = web_server._make_context_key("user", "slow.flac")
+    web_server.matched_downloads_context[key] = {"search_result": {"username": "user"}}
+    monkeypatch.setattr(web_server, "_last_sweep_transfers", [{"username": "user", "filename": "slow.flac"}])
+    web_server._taskless_download_waiting(now=1000.0)
+    assert web_server._taskless_download_waiting(now=1000.0 + 31 * 60) is True
+
+
+def test_an_unread_client_never_counts_as_vanished(clean_taskless, monkeypatch):
+    key = "user::offline.flac"
+    web_server.matched_downloads_context[key] = {"search_result": {"username": "user"}}
+    monkeypatch.setattr(web_server, "_last_sweep_listing", {"slskd": False, "streaming": True})
+    web_server._taskless_download_waiting(now=1000.0)
+    assert web_server._taskless_download_waiting(now=1000.0 + 31 * 60) is True
+
+
+def test_torrent_and_usenet_grabs_belong_to_the_client_monitor(clean_taskless):
+    web_server.matched_downloads_context["torrent::x"] = {"search_result": {"username": "torrent"}}
+    web_server.matched_downloads_context["usenet::y"] = {"search_result": {"username": "usenet"}}
+    assert web_server._taskless_download_waiting(now=1000.0) is False
+
+
+def test_a_status_poll_never_waits_behind_a_sweep(clean_taskless, monkeypatch):
+    import inspect
+
+    monkeypatch.setattr(web_server, "_last_sweep_transfers", [{"username": "u", "filename": "f"}])
+    monkeypatch.setattr(web_server, "download_orchestrator", object())
+    calls = []
+    monkeypatch.setattr(web_server, "_sweep_completed_downloads", lambda: calls.append(1) or [])
+
+    class Busy:
+        def acquire(self, timeout=None):
+            return False
+
+        def release(self):
+            raise AssertionError("never acquired")
+
+    monkeypatch.setattr(web_server, "_download_sweep_lock", Busy())
+    route = inspect.unwrap(web_server.get_download_status)
+    with web_server.app.test_request_context("/api/downloads/status"):
+        resp = route()
+    assert resp.get_json() == {"transfers": [{"username": "u", "filename": "f"}]}
+    assert calls == []
