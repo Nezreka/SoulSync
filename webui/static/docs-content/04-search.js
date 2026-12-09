@@ -85,6 +85,8 @@ SoulSync downloads from multiple sources. Connect each source and set their try-
 | **Usenet** | Full releases via your Usenet client and Prowlarr indexers | Fast, complete releases |
 | **Hybrid** | Tries your primary source first, then falls back through alternates automatically | Best overall success rate |
 
+A Torrent or Usenet hit is one whole release. Downloading it from search shows it on the Downloads page like any other download, and once your client finishes it, every song in the release is imported the same way a Soulseek download is, while the originals stay in the client for seeding. Grabbed for an album in your library, only the files that are that album's songs are imported; any other file in the release is left out, never filed under the wrong song. The download says what happened: how many songs were imported, and the reason for any that weren't.
+
 Torrent and Usenet search each Prowlarr indexer on its own, so one slow or broken indexer never costs you the others' results. When some indexers fail, a note above the results names them (click **Details** for each one's error), so you know the list may be missing releases.
 
 ![Downloads, Sources: the music order, Soulseek tried first, then YouTube, then Qobuz](dl-sources.jpg)

@@ -191,6 +191,56 @@ class PostProcessDeps:
     process_release_file: Optional[Callable] = None
 
 
+def _finish_whole_release_pick(task_id, batch_id, task, context_key, context, audio_files,
+                               transfer_dir, deps, download_id) -> bool:
+    """A torrent/usenet release grabbed straight from search imports every
+    audio file it holds (core/downloads/release_pick.py). True when this
+    handled the task; False leaves every other release task to the
+    requested-track import below."""
+    from core.downloads.release_pick import MODE_WHOLE, RELEASE_PICK_KEY, import_whole_release
+
+    plan = (context or {}).get(RELEASE_PICK_KEY)
+    if not isinstance(plan, dict) or plan.get('mode') != MODE_WHOLE:
+        return False
+    audio_files = [deps.docker_resolve_path(path) for path in audio_files if _is_audio_file(path)]
+    if not audio_files:
+        result_ok, message = False, f"Not imported: no audio files in the {task.get('username')} release"
+        result = None
+    else:
+        result = import_whole_release(
+            context_key, context, audio_files, transfer_dir,
+            process_file=deps.process_release_file or deps.post_process_with_verification,
+            copy_file=_copy_release_audio_to_transfer)
+        result_ok = result.ok
+        message = result.summary() if result_ok else f"Not imported: {result.summary()}"
+    with matched_context_lock:
+        matched_downloads_context.pop(context_key, None)
+    try:
+        # the release's outcome where every import outcome is told: how many
+        # songs came in, and why any did not
+        from core.downloads.release_pick import release_display_name
+        from core.runtime_state import add_activity_item
+        add_activity_item("", "Release Imported" if result_ok else "Release Not Imported",
+                          f"{release_display_name(task.get('filename'))}: {message}", "Now")
+    except Exception as activity_error:  # noqa: BLE001 - the feed is a courtesy
+        logger.debug("[Post-Processing] release activity skipped: %s", activity_error)
+    with tasks_lock:
+        if task_id in download_tasks:
+            if result_ok:
+                deps.mark_task_completed(task_id, download_tasks[task_id].get('track_info'))
+                download_tasks[task_id]['release_summary'] = message
+            else:
+                download_tasks[task_id]['status'] = 'failed'
+                download_tasks[task_id]['error_message'] = message
+    if (result is not None and result.ok and result.complete
+            and task.get('username') == 'usenet' and download_id):
+        # Remove Completed only when every file of the release imported:
+        # otherwise the client's folder is the only copy of the rest
+        _remove_imported_usenet_job(download_id)
+    deps.on_download_completed(batch_id, task_id, result_ok)
+    return True
+
+
 def _get_task_context(make_context_key, username, filename, task_id):
     """Resolve this task's post-processing context.
 
@@ -368,6 +418,9 @@ def run_post_processing_worker(task_id: str, batch_id: str, deps: PostProcessDep
                     audio_files = list(getattr(status, 'audio_files', None) or [])
                     if not audio_files and getattr(status, 'file_path', None):
                         audio_files = [status.file_path]
+                    if _finish_whole_release_pick(task_id, batch_id, task, context_key, context,
+                                                  audio_files, transfer_dir, deps, actual_download_id):
+                        return
                     expected_title = _track_title_from_task(track_info, context)
                     expected_artist = ''
                     if isinstance(track_info, dict):
