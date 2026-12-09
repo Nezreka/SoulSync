@@ -315,7 +315,7 @@ import {
 import styles from './library-v2-page.module.css';
 import { LineIcon } from './line-icon';
 import { WatchlistIcon, WishlistIcon } from './list-icons';
-import { LoadMore } from './load-more';
+import { flattenUnique, LoadMore, windowRange } from './load-more';
 import { MediaServerRecognitionBadges } from './media-server-badges';
 import { AlbumUpgradeButton } from './owned-album-upgrade';
 import { useArtistBack } from './owned-artist-back';
@@ -5325,10 +5325,11 @@ function UnmatchedImportsBanner() {
   );
 }
 
-/** #2108: the grids' card sizes; base is what their css picks on a desktop */
 /** #2548: the server's list page; a page that arrives as you scroll fades in
  *  from its own first card instead of waiting out the whole stagger */
 const LIST_PAGE_SIZE = 75;
+
+/** #2108: the grids' card sizes; base is what their css picks on a desktop */
 const ARTIST_CARD_SIZES: CardSizeRange = { min: 130, max: 360, base: 200 };
 const ALBUM_CARD_SIZES: CardSizeRange = { min: 110, max: 320, base: 160 };
 
@@ -5396,7 +5397,7 @@ function ArtistIndexView() {
   );
 
   const artists = useMemo(
-    () => artistsQuery.data?.pages.flatMap((p) => p.artists ?? []) ?? [],
+    () => flattenUnique(artistsQuery.data?.pages, (p) => p.artists, (a) => a.id),
     [artistsQuery.data],
   );
   // #2109: pick several artists, run one action on them all. shift-click
@@ -5421,8 +5422,15 @@ function ArtistIndexView() {
     !artistsQuery.isLoading && artists.length > 0,
   );
   const pagination = artistsQuery.data?.pages[0]?.pagination;
-  // a later page failing keeps the list; only the first page failing is an error
-  const listFailed = artistsQuery.isError && !artistsQuery.isFetchNextPageError;
+  // a later page or a refresh failing keeps the list; only nothing to show is an error
+  const listFailed = artistsQuery.isError && !artistsQuery.data;
+  // a window with no rows but more pages either side is still loading them
+  const morePages = artistsQuery.hasNextPage || artistsQuery.hasPreviousPage;
+  const artistRange = windowRange(
+    artistsQuery.data?.pageParams[0] as number | undefined,
+    pagination?.limit ?? LIST_PAGE_SIZE,
+    artists.length,
+  );
   const hasActiveArtistFilters =
     Boolean(search.q.trim()) ||
     search.monitored !== 'all' ||
@@ -5439,6 +5447,7 @@ function ArtistIndexView() {
   const hasNoArtistResults =
     !artistsQuery.isLoading &&
     !listFailed &&
+    !morePages &&
     artists.length === 0 &&
     (hasActiveArtistFilters || (pagination?.total_count ?? 0) > 0);
   // iss29-C03: a FAILED fetch is not an empty library. `retry: 1` means that
@@ -5452,6 +5461,7 @@ function ArtistIndexView() {
   const isEmpty =
     !artistsQuery.isLoading &&
     !listFailed &&
+    !morePages &&
     artists.length === 0 &&
     !hasActiveArtistFilters &&
     (pagination?.total_count ?? 0) === 0;
@@ -5574,6 +5584,17 @@ function ArtistIndexView() {
 
       <SongMatchesStrip />
 
+      {/* #2548: the window's top dropped off as you scrolled; this brings it back */}
+      {listFailed ? null : (
+        <LoadMore
+          query={artistsQuery}
+          direction="previous"
+          total={pagination?.total_count ?? artists.length}
+          noun="artists"
+          className={styles.pagination}
+        />
+      )}
+
       {artistsQuery.isLoading ? (
         <div className={styles.loading}>Loading…</div>
       ) : listFailed ? (
@@ -5649,7 +5670,7 @@ function ArtistIndexView() {
       {listFailed ? null : (
         <LoadMore
           query={artistsQuery}
-          loaded={artists.length}
+          {...artistRange}
           total={pagination?.total_count ?? artists.length}
           noun="artists"
           className={styles.pagination}
@@ -5695,11 +5716,17 @@ function AlbumIndexView() {
     }),
   );
   const albums = useMemo(
-    () => albumsQuery.data?.pages.flatMap((p) => p.albums ?? []) ?? [],
+    () => flattenUnique(albumsQuery.data?.pages, (p) => p.albums, (a) => a.id),
     [albumsQuery.data],
   );
   const pagination = albumsQuery.data?.pages[0]?.pagination;
-  const listFailed = albumsQuery.isError && !albumsQuery.isFetchNextPageError;
+  const listFailed = albumsQuery.isError && !albumsQuery.data;
+  const morePages = albumsQuery.hasNextPage || albumsQuery.hasPreviousPage;
+  const albumRange = windowRange(
+    albumsQuery.data?.pageParams[0] as number | undefined,
+    pagination?.limit ?? LIST_PAGE_SIZE,
+    albums.length,
+  );
   // the trip to an album and back lands where you were, as artists do
   const scrollAnchor = useIndexScrollMemory(
     JSON.stringify([
@@ -5782,6 +5809,16 @@ function AlbumIndexView() {
 
       <SongMatchesStrip />
 
+      {listFailed ? null : (
+        <LoadMore
+          query={albumsQuery}
+          direction="previous"
+          total={pagination?.total_count ?? albums.length}
+          noun="albums"
+          className={styles.pagination}
+        />
+      )}
+
       {albumsQuery.isLoading ? (
         <div className={styles.loading}>Loading albums…</div>
       ) : listFailed ? (
@@ -5792,7 +5829,7 @@ function AlbumIndexView() {
             Try again
           </button>
         </div>
-      ) : albums.length === 0 ? (
+      ) : albums.length === 0 && morePages ? null : albums.length === 0 ? (
         <div className={styles.emptyState}>
           <h2>{filtered ? 'No albums match this view' : 'No albums yet'}</h2>
           <SongMatchesNote />
@@ -5819,7 +5856,7 @@ function AlbumIndexView() {
       {listFailed ? null : (
         <LoadMore
           query={albumsQuery}
-          loaded={albums.length}
+          {...albumRange}
           total={pagination?.total_count ?? albums.length}
           noun="albums"
           className={styles.pagination}
@@ -6053,13 +6090,36 @@ function SongIndexView() {
   // #2548: no page numbers, the next page loads as the list nears its end
   const songsQuery = useInfiniteQuery(librarySongsListQueryOptions(profileId, asked));
   const pagination = songsQuery.data?.pages[0]?.pagination;
-  let songs: LibrarySong[] = [];
-  let failed = songsQuery.isError && !songsQuery.isFetchNextPageError;
-  try {
-    songs = (songsQuery.data?.pages ?? []).flatMap((p) => readSongsResponse(p).songs);
-  } catch {
-    failed = true;
-  }
+  // the last filter's list, shown while this one loads: its first page only,
+  // never an old window, and nothing more is asked for under it
+  const placeholder = songsQuery.isPlaceholderData;
+  const { songs, unreadable } = useMemo(() => {
+    const pages = songsQuery.data?.pages ?? [];
+    try {
+      return {
+        songs: flattenUnique(
+          placeholder ? pages.slice(0, 1) : pages,
+          (p) => readSongsResponse(p).songs,
+          (s) => s.id,
+        ),
+        unreadable: false,
+      };
+    } catch {
+      return { songs: [] as LibrarySong[], unreadable: true };
+    }
+  }, [songsQuery.data, placeholder]);
+  const failed = (songsQuery.isError && !songsQuery.data) || unreadable;
+  const morePages = !placeholder && (songsQuery.hasNextPage || songsQuery.hasPreviousPage);
+  const songRange = windowRange(
+    songsQuery.data?.pageParams[0] as number | undefined,
+    pagination?.limit ?? LIST_PAGE_SIZE,
+    songs.length,
+  );
+  // the trip to a song's album and back lands where you were
+  const songScroll = useIndexScrollMemory(
+    JSON.stringify(['songs', asked]),
+    !songsQuery.isPending && songs.length > 0,
+  );
   const q = search.q.trim();
   const filtered =
     Boolean(q) || search.dupes || Boolean(search.quality) || (search.letter || 'all') !== 'all';
@@ -6198,6 +6258,18 @@ function SongIndexView() {
 
       <LibraryAlphabetBar />
 
+      <div ref={songScroll} aria-hidden="true" />
+
+      {failed || placeholder ? null : (
+        <LoadMore
+          query={songsQuery}
+          direction="previous"
+          total={pagination?.total_count ?? songs.length}
+          noun="songs"
+          className={styles.pagination}
+        />
+      )}
+
       {songsQuery.isPending ? (
         <LibrarySongSkeleton />
       ) : failed ? (
@@ -6208,7 +6280,7 @@ function SongIndexView() {
             Try again
           </button>
         </div>
-      ) : songs.length === 0 ? (
+      ) : songs.length === 0 && morePages ? null : songs.length === 0 ? (
         <div className={styles.emptyState}>
           <h2>{filtered ? 'No songs match this view' : 'No songs yet'}</h2>
           <LibrarySearchFallback noun="songs" />
@@ -6226,10 +6298,10 @@ function SongIndexView() {
         />
       )}
 
-      {failed ? null : (
+      {failed || placeholder ? null : (
         <LoadMore
           query={songsQuery}
-          loaded={songs.length}
+          {...songRange}
           total={pagination?.total_count ?? songs.length}
           noun="songs"
           capped={pagination?.total_capped === true}

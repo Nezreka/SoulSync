@@ -1,5 +1,5 @@
 import { createMemoryHistory } from '@tanstack/react-router';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppRouterProvider, createAppRouter } from '@/app/router';
@@ -390,7 +390,7 @@ describe('best in class: playing', () => {
     expect(screen.queryByRole('navigation', { name: 'Pages' })).toBeNull();
     // the list starts at its top whatever page an old link names
     expect(lastSongsParams().get('page')).toBe('1');
-    expect(screen.getByText('3 of 225 songs')).toBeInTheDocument();
+    expect(screen.getByText('1 to 3 of 225 songs')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
     await waitFor(() => expect(lastSongsParams().get('page')).toBe('2'));
     // page two is added under page one, not swapped in for it
@@ -398,6 +398,24 @@ describe('best in class: playing', () => {
     // the filters ride along on every page
     expect(lastSongsParams().get('limit')).toBe('75');
   });
+
+  it('#2548: while a new filter loads, the old list shows its first page only, nothing more', async () => {
+    songs = THREE;
+    songTotal = 75 * 3;
+    songPages = 3;
+    holdSearch = 'zzz';
+    const { router } = renderPage('/library?section=songs');
+    await screen.findAllByText('You Proof');
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await waitFor(() => expect(screen.getAllByText('You Proof')).toHaveLength(2));
+    await act(async () => {
+      await router.navigate({ to: '/library', search: (p) => ({ ...p, q: 'zzz' }) as never });
+    });
+    await waitFor(() => expect(lastSongsParams().get('search')).toBe('zzz'));
+    // the old filter's second page is gone, and no Load more asks under it
+    await waitFor(() => expect(screen.getAllByText('You Proof')).toHaveLength(1));
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+  }, 30_000);
 
   it('the playing song wears moving bars, still ones when paused', async () => {
     songs = THREE;

@@ -242,6 +242,10 @@ async function confirmed(options: {
   return Boolean(await window.showConfirmDialog(options));
 }
 
+/** #2548: a scrolled list can hold hundreds of picks; from here on, even an
+ *  undoable action asks first */
+export const LARGE_SELECTION = 50;
+
 const plural = (n: number, one: string, many = `${one}s`) =>
   `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
@@ -326,6 +330,16 @@ export function ArtistBulkBar({
       }))
     )
       return;
+    if (
+      on &&
+      list.length >= LARGE_SELECTION &&
+      !(await confirmed({
+        title: addLabel,
+        message: `Add ${plural(list.length, 'artist')} to your Watchlist? Their new releases start going on your Wishlist.`,
+        confirmText: 'Add',
+      }))
+    )
+      return;
     finish(
       await runBulk(on ? addLabel : removeLabel, list, async (id) => {
         const row = known.get(id);
@@ -393,6 +407,16 @@ export function ArtistBulkBar({
         message: `Unlock ${plural(list.length, 'artist')}? Automatic jobs may change their details and files again.`,
         confirmText: 'Unlock',
         destructive: true,
+      }))
+    )
+      return;
+    if (
+      on &&
+      list.length >= LARGE_SELECTION &&
+      !(await confirmed({
+        title: 'Lock',
+        message: `Lock ${plural(list.length, 'artist')}? Automatic jobs stop changing their details and files until you unlock them.`,
+        confirmText: 'Lock',
       }))
     )
       return;

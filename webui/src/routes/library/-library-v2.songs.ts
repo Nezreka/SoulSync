@@ -25,6 +25,7 @@ import {
   deleteLibraryV2Files,
   fetchLibraryV2FileDeletePreview,
   LIBRARY_V2_QUERY_KEY,
+  LIST_WINDOW,
   removeLibraryV2FileRecords,
 } from './-library-v2.api';
 
@@ -134,8 +135,14 @@ export function librarySongsListQueryOptions(profileId: number, search: LibraryS
       ),
     getNextPageParam: (last: LibrarySongsResponse) =>
       last.pagination?.has_next ? last.pagination.page + 1 : undefined,
+    getPreviousPageParam: (first: LibrarySongsResponse) =>
+      first.pagination?.has_prev && first.pagination.page > 1
+        ? first.pagination.page - 1
+        : undefined,
+    // the last filter's list stays up while this one loads; the view shows
+    // only its first page then, never an old window under a new filter
     placeholderData: keepPreviousData,
-    staleTime: 60_000,
+    ...LIST_WINDOW,
   });
 }
 

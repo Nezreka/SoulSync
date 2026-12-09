@@ -579,7 +579,7 @@ export function LibrarySongList({
         <div className={styles.selectionBar} role="toolbar" aria-label="Selected songs">
           <span className={styles.selectionCount}>{selected.size.toLocaleString()} selected</span>
           <button type="button" className={styles.barBtn} onClick={togglePage}>
-            {allOnPageSelected ? 'Deselect page' : 'Select page'}
+            {allOnPageSelected ? 'Deselect shown' : 'Select shown'}
           </button>
           {search && totalCount && selected.size < totalCount ? (
             <button
