@@ -184,8 +184,8 @@ class Harness:
             conn.close()
 
     def _seed(self):
-        self.sql("INSERT INTO movies (server_source, server_id, tmdb_id, title, added_at) "
-                 "VALUES ('jellyfin', 'm1', ?, 'Owned', '2026-05-20 10:00:00')", (OWNED_MOVIE,))
+        self.sql("INSERT INTO movies (server_source, server_id, tmdb_id, title, added_at, has_file) "
+                 "VALUES ('jellyfin', 'm1', ?, 'Owned', '2026-05-20 10:00:00', 1)", (OWNED_MOVIE,))
         self.db.add_movie_to_wishlist(WISHED_MOVIE, "Wished", profile_id=2)
         self.db.add_video_request(profile_id=3, requester_name="Kid", kind="movie",
                                   tmdb_id=ASKED_MOVIE, title="Asked")

@@ -36,6 +36,9 @@ from utils.logging_config import get_logger
 
 logger = get_logger("automation.video_process_wishlist")
 
+# when the drain last warned that putting approved requests back failed (#2517)
+_REFILE_WARNED_AT = -1e9
+
 
 # ── pure helpers ──────────────────────────────────────────────────────────────
 def acceptable_candidates(candidates: List[Dict[str, Any]],
@@ -1533,6 +1536,19 @@ def auto_video_process_wishlist(
         # the engine guard is check-then-act, the claim is the atomic backstop.
         return {'status': 'skipped', 'reason': 'already_running',
                 '_manages_own_progress': True}
+    if fetch_items is _default_fetch_items:
+        # #2517: approved requests whose wish dropped off are back before the
+        # run reads the wishlist, with nobody needing to open Requests
+        try:
+            from api.video import get_video_db
+            from core.requests.video import keep_monitored
+            keep_monitored(get_video_db())
+        except Exception:  # noqa: BLE001 - the drain runs without it
+            global _REFILE_WARNED_AT
+            now = time.monotonic()
+            if now - _REFILE_WARNED_AT > 3600:
+                _REFILE_WARNED_AT = now
+                logger.warning("wishlist drain: putting approved requests back failed", exc_info=True)
     try:
         gen = stop_generation()   # "cancel all" bumps it: stop searching + grabbing
         root = target_dir(media_type)

@@ -32,6 +32,8 @@ export interface VideoListParams {
   page: number;
   /** #2029: only what files into this video library (0 / undefined = every one). */
   library?: number;
+  /** #2517: an admin's view of every profile's wishlist, each title once. */
+  everyone?: boolean;
 }
 
 export type VideoListItem = VideoMovieItem | VideoShowItem;
@@ -67,6 +69,7 @@ export function videoWishlistListQueryOptions(profileId: number, p: VideoListPar
       p.sort,
       p.page,
       p.library || 0,
+      p.everyone ? 'everyone' : 'mine',
     ] as const,
     queryFn: () => {
       const searchParams = {
@@ -75,6 +78,7 @@ export function videoWishlistListQueryOptions(profileId: number, p: VideoListPar
         page: p.page,
         limit: VIDEO_PAGE_SIZE,
         ...(p.library && p.media !== 'youtube' ? { video_library: p.library } : {}),
+        ...(p.everyone && p.media !== 'youtube' ? { everyone: 1 } : {}),
       };
       return p.media === 'youtube'
         ? readJson<VideoWishlistResponse<VideoShowItem>>(
@@ -95,11 +99,20 @@ export function videoWishlistListQueryOptions(profileId: number, p: VideoListPar
 }
 
 /** Movies + shows + episodes + YouTube in one call: the tab counts. */
-export function videoWishlistCountsQueryOptions(profileId: number) {
+export function videoWishlistCountsQueryOptions(profileId: number, everyone = false) {
   return queryOptions({
-    queryKey: [...VIDEO_WISHLIST_QUERY_KEY, 'counts', profileId] as const,
+    queryKey: [
+      ...VIDEO_WISHLIST_QUERY_KEY,
+      'counts',
+      profileId,
+      everyone ? 'everyone' : 'mine',
+    ] as const,
     queryFn: () =>
-      readJson<VideoWishlistCounts & { success?: boolean }>(apiClient.get('video/wishlist/counts')),
+      readJson<VideoWishlistCounts & { success?: boolean }>(
+        apiClient.get('video/wishlist/counts', {
+          searchParams: everyone ? { everyone: 1 } : {},
+        }),
+      ),
     refetchInterval: 30_000,
   });
 }
