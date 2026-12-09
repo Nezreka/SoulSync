@@ -1641,6 +1641,12 @@ def ensure_library_v2_schema(connection: Any, *, run_backfills: bool = True) -> 
         ensure_maintenance_event_schema(cursor)
     except Exception as e:  # noqa: BLE001
         logger.error("maintenance-event schema failed (will retry next start): %s", e)
+    # #2549: a track title the scan took back from its file, with its undo
+    try:
+        from core.library2.title_heals import ensure_title_heals_schema
+        ensure_title_heals_schema(cursor)
+    except Exception as e:  # noqa: BLE001
+        logger.error("title-heals schema failed (will retry next start): %s", e)
     try:
         from core.library2.catalogue_identity import ensure_catalogue_identity_schema
         ensure_catalogue_identity_schema(cursor)

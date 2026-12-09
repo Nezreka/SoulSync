@@ -534,6 +534,12 @@ def upsert_track(cursor, *, server_source: str, server_id: str, album_id: int,
         # Ownership may correct an existing row, never blank it: a caller that
         # does not know the disc (the importer never passes one) must not stamp
         # its default over the disc the catalogue already holds.
+        from core.library2.version_words import drops_version_qualifier
+        current = cursor.execute("SELECT title FROM lib2_tracks WHERE id=?", (track_id,)).fetchone()
+        if current and drops_version_qualifier(current[0], title):
+            # the server's title is the row's minus "(Instrumental)": the row
+            # keeps its own (#2549)
+            title = current[0]
         cursor.execute(
             "UPDATE lib2_tracks"
             "   SET album_id=?, title=?,"

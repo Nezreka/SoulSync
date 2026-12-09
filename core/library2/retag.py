@@ -177,7 +177,7 @@ def scan_finding_options(details: Dict[str, Any], *, fill_only: bool = False) ->
 def _policy_diff(file_tags, db_data, options):
     from core.tag_writer import build_tag_diff
     selected = options.get('fields')
-    diff = build_tag_diff(file_tags, db_data)
+    diff = build_tag_diff(file_tags, db_data, keep_version_titles=True)
     for item in diff:
         key = item['file_key']
         # the ARTISTS list belongs to the artist field
@@ -433,6 +433,10 @@ def _apply_overrides(conn, row: Any, data: Dict[str, Any]) -> Dict[str, str]:
         override = (by_entity.get(entity_type) or {}).get(field_name)
         if override is None:
             continue
+        if data_key == "title":
+            # hand-set, even when it equals the catalogue: re-tag's version
+            # word guard never holds a title the user chose (#2549)
+            data["_title_hand_set"] = True
         catalogue_value = data.get(data_key)
         value = override.value
         if data_key == "genres":
@@ -759,10 +763,13 @@ def tag_preview(contexts: List[Dict[str, Any]], *, on_observation=None, options=
                     and (policy['mode'] == 'overwrite' or not file_tags.get('lyrics') or row.get('sibling_files'))):
                 row['db_data']['lyrics'] = _lyrics_for_row(row)
             diff = _annotate_manual(
-                _policy_diff(file_tags, row['db_data'], policy) if policy else build_tag_diff(file_tags, row["db_data"]),
+                _policy_diff(file_tags, row['db_data'], policy) if policy
+                else build_tag_diff(file_tags, row["db_data"], keep_version_titles=True),
                 row["db_data"].get("_manual_fields") or {},
             )
             changed = [d for d in diff if d.get("changed")]
+            # what re-tag leaves alone on purpose, and why (#2549)
+            kept = [d for d in diff if d.get("reason")]
             # The write reaches every sibling file (dd28-38), so the preview
             # must show what it would change there too, labelled by file.
             for sibling in row.get("sibling_files") or []:
@@ -773,11 +780,13 @@ def tag_preview(contexts: List[Dict[str, Any]], *, on_observation=None, options=
                 name = os.path.basename(sibling_path)
                 changed += [
                     {**d, "field": f"{d['field']} ({name})", "file_id": sibling["id"]}
-                    for d in _annotate_manual(_policy_diff(sibling_tags, row['db_data'], policy) if policy else build_tag_diff(sibling_tags, row["db_data"]),
+                    for d in _annotate_manual(_policy_diff(sibling_tags, row['db_data'], policy) if policy
+                                              else build_tag_diff(sibling_tags, row["db_data"], keep_version_titles=True),
                                               row["db_data"].get("_manual_fields") or {})
                     if d.get("changed")]
             entry.update(
                 diff=changed,
+                kept=kept,
                 has_changes=bool(changed),
                 # Counted here so the bulk prompt can say "23 findings, 4 of
                 # them hand-set" without the caller walking every diff row.
@@ -1071,7 +1080,7 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                         tags = read_tag_snapshot(path)
                         if tags.get('error') and not legacy:
                             raise ValueError(tags['error'])
-                        legacy_diff = build_tag_diff(tags, data) if legacy else []
+                        legacy_diff = build_tag_diff(tags, data, keep_version_titles=True) if legacy else []
                         legacy_changed = bool(tags.get('error')) or any(item.get('changed') for item in legacy_diff)
                         cover = None
                         # #2046: tags open, artwork locked: the tags are written,
@@ -1095,7 +1104,8 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                                 _persist_file_tags(database, file['id'], tags)
                                 stats['written' if rg_written else 'skipped'] += 1
                                 continue
-                            result = write_tags_to_file(path, data, embed_cover=bool(cover), cover_data=cover)
+                            result = write_tags_to_file(path, data, embed_cover=bool(cover), cover_data=cover,
+                                                        keep_version_titles=True)
                             if result.get('success'):
                                 stats['written'] += 1
                                 after = read_tag_snapshot(path)

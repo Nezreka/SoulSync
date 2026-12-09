@@ -225,9 +225,14 @@ def validate_tags(conn, file_id, tags, config):
         return {'status': 'unknown', 'checks': {}, 'source': 'file', 'checked_at': datetime.now(timezone.utc).isoformat()}
     data = _db_data_for_row(conn, rows[0])
     checks = {}
-    for diff in build_tag_diff(tags, data):
+    for diff in build_tag_diff(tags, data, keep_version_titles=True):
         key = 'albumartist' if diff['file_key'] == 'album_artist' else diff['file_key']
         if key not in EXPECTED_TAGS or key == 'cover':
+            continue
+        if key == 'title' and diff.get('reason') == 'version_word':
+            # the file names a version the library's title lacks (#2549):
+            # kept on the record, never a fix that strips it
+            checks[key] = 'differs'
             continue
         # Empty in the file AND the catalogue: a retag has nothing to write, so
         # "missing" would raise a finding whose fix can only fail its re-check.

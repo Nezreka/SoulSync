@@ -508,6 +508,29 @@ def _manual_skip_events(conn, track_ids: Sequence[int], limit: int) -> List[Dict
     return events
 
 
+def _title_heal_events(conn, track_ids: Sequence[int], limit: int) -> List[Dict[str, Any]]:
+    """#2549: a title the scan took back from its file, old and new, with the
+    heal id its undo takes"""
+    if not track_ids:
+        return []
+    try:
+        from core.library2.title_heals import list_title_heals
+        heals = list_title_heals(conn, track_ids=list(track_ids), limit=limit)
+    except Exception:  # noqa: BLE001 - table is additive on older databases
+        return []
+    return [{
+        "date": _iso_utc(h["healed_at"]),
+        "event_type": "title_healed",
+        "category": "maintenance",
+        "title": "Title taken back from the file" + (" (undone)" if h["undone_at"] else ""),
+        "detail": f"{h['old_title']} \u2192 {h['new_title']}",
+        "source": "maintenance",
+        "track_id": h["track_id"],
+        "heal_id": h["id"],
+        "undone": bool(h["undone_at"]),
+    } for h in heals]
+
+
 def _maintenance_events(
     conn,
     *,
@@ -849,6 +872,7 @@ def scoped_history(
             conn, artist_ids=artist_ids, album_ids=album_ids, limit=limit
         )
         events += _manual_skip_events(conn, track_ids, limit)
+        events += _title_heal_events(conn, track_ids, limit)
         events += _maintenance_events(
             conn, artist_ids=artist_ids, album_ids=album_ids,
             track_ids=track_ids, limit=limit,
@@ -868,6 +892,7 @@ def scoped_history(
         events += _entity_history_events(conn, track_ids, limit)
         events += _file_delete_events(conn, album_ids=album_ids, limit=limit)
         events += _manual_skip_events(conn, track_ids, limit)
+        events += _title_heal_events(conn, track_ids, limit)
         events += _maintenance_events(
             conn, album_ids=album_ids, track_ids=track_ids, limit=limit,
         )
@@ -882,6 +907,7 @@ def scoped_history(
         events += _entity_history_events(conn, track_ids, limit)
         events += _track_file_delete_events(conn, track_ids, limit)
         events += _manual_skip_events(conn, track_ids, limit)
+        events += _title_heal_events(conn, track_ids, limit)
         events += _maintenance_events(conn, track_ids=track_ids, limit=limit)
         # The legacy track_downloads feed and the richer acquisition pipeline
         # both journal "a download finished" independently — for a track the

@@ -1,3 +1,12 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+
+import {
+  LIBRARY_V2_QUERY_KEY,
+  type LibraryV2HistoryEntry,
+  libraryV2EnabledQueryOptions,
+  undoLibraryV2TitleHeal,
+} from '../-library-v2.api';
 import {
   groupHistoryEvents,
   type HistoryGroup,
@@ -9,6 +18,50 @@ import {
   historyTone,
 } from './history-groups';
 import styles from './library-v2-page.module.css';
+
+/** Undo for a title the scan took back from its file (#2549). */
+export function TitleHealUndo({ entry }: { entry: LibraryV2HistoryEntry }) {
+  const queryClient = useQueryClient();
+  const access = useQuery(libraryV2EnabledQueryOptions());
+  const [state, setState] = useState<'idle' | 'busy' | 'done'>(entry.undone ? 'done' : 'idle');
+  const [error, setError] = useState<string | null>(null);
+  if (entry.event_type !== 'title_healed' || entry.heal_id == null) return null;
+  if (state === 'done') return <small className={styles.historyDetail}>undone</small>;
+  // a profile that can't write gets a 403 behind the button: no button
+  if (access.data?.canWrite !== true) return null;
+  const healId = entry.heal_id;
+  return (
+    <>
+      <button
+        type="button"
+        className={styles.linkButton}
+        disabled={state === 'busy'}
+        onClick={() => {
+          setState('busy');
+          setError(null);
+          undoLibraryV2TitleHeal(healId).then(
+            () => {
+              setState('done');
+              // the track's title changed: its album, track and history views refetch
+              void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
+            },
+            (err: unknown) => {
+              setState('idle');
+              setError(err instanceof Error && err.message ? err.message : 'Undo failed');
+            },
+          );
+        }}
+      >
+        {error ? 'Try again' : 'Undo'}
+      </button>
+      {error ? (
+        <small className={styles.historyDetail} role="alert">
+          {error}
+        </small>
+      ) : null}
+    </>
+  );
+}
 
 function eventDate(value: string | null, timeOnly = false): string {
   if (!value) return 'Unknown date';
@@ -197,6 +250,7 @@ export function HistoryEventList({
                         ) : (
                           <span>No further detail recorded.</span>
                         )}
+                        <TitleHealUndo entry={entry} />
                       </td>
                     </tr>
                   ))}

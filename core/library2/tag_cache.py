@@ -116,6 +116,9 @@ def persist_tag_cache_changed(conn, file_id: int, file_tags: Dict[str, Any], con
     config_manager = config_manager or get_config_manager()
     # before the first write: built later it would run with the lock held
     warm_finding_links(conn)
+    # first, so the check below reads the healed title (#2549)
+    from core.library2.title_heals import heal_version_title
+    healed = heal_version_title(conn, int(file_id), file_tags.get("title"))
     validation = validate_tags(conn, file_id, file_tags, config_manager)
     validation['source'] = source
     file_tags['_validation'] = validation
@@ -123,7 +126,7 @@ def persist_tag_cache_changed(conn, file_id: int, file_tags: Dict[str, Any], con
     missing = [tag for tag in EXPECTED_TAGS if not _present(snapshot.get(tag))
                and (tag != 'cover' or config_manager.get('metadata_enhancement.embed_album_art', True))]
     gaps = list(dict.fromkeys(missing + [k for k, v in validation['checks'].items() if v in ('missing', 'mismatch')]))
-    changed = False
+    changed = healed
     if stored is None or not (_same_snapshot(stored[0], snapshot) and _same_list(stored[1], missing)
                               and _same_list(stored[2], gaps)):
         conn.execute(

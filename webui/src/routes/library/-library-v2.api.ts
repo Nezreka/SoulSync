@@ -1678,6 +1678,19 @@ export interface LibraryV2HistoryEntry {
   changed_fields?: string[];
   job_id?: string | null;
   payload?: Record<string, unknown>;
+  /** `title_healed`: the scan took the file's title back (#2549); undone with
+   *  `undoLibraryV2TitleHeal`. */
+  heal_id?: number;
+  undone?: boolean;
+}
+
+/** Put a title the scan took back from its file the way it was. The scan never
+ *  heals that track again. */
+export async function undoLibraryV2TitleHeal(healId: number): Promise<void> {
+  await lib2Json(
+    apiClient.post(`library/v2/title-heals/${healId}/undo`),
+    'Could not undo the title change',
+  );
 }
 
 export async function fetchLibraryV2ArtistHistory(
@@ -1731,6 +1744,9 @@ export interface LibraryV2TagDiffField {
    *  nor the tag name is that key, so the row carries it rather than making
    *  the client keep its own copy of the mapping. */
   manual_key?: string;
+  /** Why re-tag leaves this row alone. `version_word`: the file's title is the
+   *  library's plus a version qualifier like "(Instrumental)" (#2549). */
+  reason?: 'version_word';
 }
 
 export interface LibraryV2TagPreviewTrack {
@@ -1742,6 +1758,8 @@ export interface LibraryV2TagPreviewTrack {
   album_type: string | null;
   file_path: string | null;
   diff: LibraryV2TagDiffField[];
+  /** Rows re-tag keeps as they are on purpose, each with its `reason`. */
+  kept?: LibraryV2TagDiffField[];
   has_changes: boolean;
   /** Whether any changing field on this track is hand-set. */
   has_manual_conflict?: boolean;
