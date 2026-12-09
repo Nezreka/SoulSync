@@ -310,6 +310,13 @@ def create_party(
     item_type, item_id = _clean_item(body.get("item_type"), body.get("item_id"))
     meta = clean_meta(body.get("meta")) or {}
     t = time.time() if now is None else float(now)
+    # finish together: where "start" begins, kept with the party so whoever
+    # starts it (the host or a ready majority, on any device) starts there
+    start_at = body.get("start_at")
+    if start_at is not None and not isinstance(start_at, bool):
+        start_sec = _position(start_at)
+        if start_sec > 0:
+            meta["start_at"] = round(start_sec, 2)
 
     raw_title = str(body.get("title") or meta.get("title") or "Watch Party").strip()[:120]
     if not raw_title:
@@ -603,7 +610,11 @@ def update_state(
 
         if action == "start":
             new_status = "playing"
-            new_pos = _position(body.get("position") or 0.0)
+            # a position sent with start wins (0 included: from the beginning);
+            # else the party's own start point
+            start_at = existing_meta.pop("start_at", None)
+            sent = body.get("position")
+            new_pos = _position(sent if sent is not None else (start_at or 0.0))
             existing_meta.pop("pee_break", None)
             existing_meta.pop("resume_at", None)
             sys_note = "Started the feature presentation!"
@@ -679,6 +690,8 @@ def update_state(
             new_item_type, new_item_id = _clean_item(body["item_type"], body["item_id"])
             cleaned = clean_meta(body.get("meta")) or {}
             existing_meta.update(cleaned)
+            # the old title's start point isn't the new one's
+            existing_meta.pop("start_at", None)
             if cleaned.get("title"):
                 new_title = str(cleaned["title"])[:120]
             new_pos = 0.0

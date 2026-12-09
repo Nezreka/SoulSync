@@ -452,6 +452,44 @@ def _resolve_entry_paths(quarantine_dir: str, entry_id: str) -> Tuple[Optional[s
     return file_path, sidecar_path
 
 
+def entry_context(quarantine_dir: str, entry_id: str) -> Optional[Dict[str, Any]]:
+    """the import context saved with a quarantined file (None for a thin
+    sidecar). read by name, no folder listing (#1208)."""
+    if not entry_id or os.path.basename(entry_id) != entry_id or entry_id in ('.', '..'):
+        return None
+    sidecar_path = os.path.join(quarantine_dir, f"{entry_id}.json")
+    if not os.path.isfile(sidecar_path):
+        return None
+    try:
+        with open(sidecar_path, encoding="utf-8") as f:
+            sidecar = json.load(f)
+    except Exception:  # noqa: BLE001
+        return None
+    ctx = sidecar.get("context") if isinstance(sidecar, dict) else None
+    return ctx if isinstance(ctx, dict) else None
+
+
+def entry_track_info(quarantine_dir: str, entry_id: str) -> Optional[Dict[str, Any]]:
+    """the track a quarantined file was downloaded for (its sidecar's
+    ``context.track_info``), or None for a thin sidecar. read it before the
+    entry is deleted: the delete takes the sidecar with it."""
+    # the sidecar's name is the id: no folder listing (a delete of thousands
+    # would read the whole folder once per entry, #1208)
+    if not entry_id or os.path.basename(entry_id) != entry_id or entry_id in ('.', '..'):
+        return None
+    sidecar_path = os.path.join(quarantine_dir, f"{entry_id}.json")
+    if not os.path.isfile(sidecar_path):
+        return None
+    try:
+        with open(sidecar_path, encoding="utf-8") as f:
+            sidecar = json.load(f)
+    except Exception:  # noqa: BLE001 - an unreadable sidecar has no track to settle
+        return None
+    ctx = sidecar.get("context") if isinstance(sidecar, dict) else None
+    ti = ctx.get("track_info") if isinstance(ctx, dict) else None
+    return dict(ti) if isinstance(ti, dict) and ti.get("name") else None
+
+
 def delete_quarantine_entry(quarantine_dir: str, entry_id: str) -> bool:
     """Delete the quarantined file + sidecar for the given entry id.
 

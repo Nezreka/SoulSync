@@ -342,6 +342,7 @@
 /* ── pills ── */
 
 .pills {
+  position: relative;
   display: inline-flex;
   max-width: 100%;
   padding: 3px;
@@ -350,6 +351,19 @@
   border-radius: var(--radius-pill);
   background: var(--elev-a03);
   scrollbar-width: none;
+}
+
+/* pills cut off by a narrow window fade out at that edge */
+.pills[data-fade-end] {
+  mask-image: linear-gradient(90deg, black calc(100% - 36px), transparent);
+}
+
+.pills[data-fade-start] {
+  mask-image: linear-gradient(90deg, transparent, black 36px);
+}
+
+.pills[data-fade-start][data-fade-end] {
+  mask-image: linear-gradient(90deg, transparent, black 36px, black calc(100% - 36px), transparent);
 }
 
 .pill {
