@@ -87,7 +87,6 @@ export interface PillItem {
   count?: number;
 }
 
-/** the views of a tab. A tablist: arrows move, the panel is the caller's */
 /** which ends of a scrolled pill row hide pills: a fade there says so (the
  *  row scrolls with its scrollbar hidden, so a narrow window cut the last
  *  pills off with nothing to show they were there) */
@@ -99,20 +98,30 @@ export function pillEdges(scrollLeft: number, clientWidth: number, scrollWidth: 
   };
 }
 
-/** the scrollLeft that shows a pill whole, or null when it already is */
+/** how much of each cut-off end the fade covers (settings.module.css) */
+export const PILL_FADE_PX = 36;
+
+/** the scrollLeft that shows a pill whole (clear of the fades), or null when
+ *  it already is. pillLeft is from the row's scroll start */
 export function pillScrollFor(
   pillLeft: number,
   pillWidth: number,
   scrollLeft: number,
   clientWidth: number,
 ): number | null {
-  const pad = 24;
+  const pad = PILL_FADE_PX + 4;
+  // wider than the row can show with its fades: line up its start
+  if (pillWidth + 2 * pad > clientWidth) {
+    const to = Math.max(0, pillLeft - pad);
+    return to === scrollLeft ? null : to;
+  }
   if (pillLeft - pad < scrollLeft) return Math.max(0, pillLeft - pad);
   if (pillLeft + pillWidth + pad > scrollLeft + clientWidth)
     return pillLeft + pillWidth + pad - clientWidth;
   return null;
 }
 
+/** the views of a tab. A tablist: arrows move, the panel is the caller's */
 export function Pills({
   label,
   items,
@@ -158,13 +167,16 @@ export function Pills({
     };
     measure();
     el.addEventListener('scroll', measure, { passive: true });
+    // the row's own size, and every pill's (a count or label changing the
+    // row's scroll width without changing its size)
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
     ro?.observe(el);
+    el.querySelectorAll('[role="tab"]').forEach((tab) => ro?.observe(tab));
     return () => {
       el.removeEventListener('scroll', measure);
       ro?.disconnect();
     };
-  }, [items.length]);
+  }, [items]);
   // the open pill is always in view, in the row only (the page never moves)
   useEffect(() => {
     const el = row.current;
@@ -174,7 +186,12 @@ export function Pills({
         )
       : undefined;
     if (!el || !pill) return;
-    const to = pillScrollFor(pill.offsetLeft, pill.offsetWidth, el.scrollLeft, el.clientWidth);
+    // from the rects, not offsetLeft: that's measured from the nearest
+    // positioned ancestor (the page), not the row
+    const rowRect = el.getBoundingClientRect();
+    const pillRect = pill.getBoundingClientRect();
+    const left = pillRect.left - rowRect.left - el.clientLeft + el.scrollLeft;
+    const to = pillScrollFor(left, pillRect.width, el.scrollLeft, el.clientWidth);
     if (to !== null) el.scrollLeft = to;
   }, [value]);
 

@@ -342,6 +342,7 @@
 /* ── pills ── */
 
 .pills {
+  position: relative;
   display: inline-flex;
   max-width: 100%;
   padding: 3px;
