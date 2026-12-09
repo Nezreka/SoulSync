@@ -33,6 +33,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from core.background_work.live_counts import CAUGHT_UP
+from database.video_database import FILE_LIBRARY_SQL
 from utils.logging_config import get_logger
 
 from . import service, store
@@ -206,7 +207,10 @@ class MarkerJob:
         where_off = ""
         args: List[Any] = [store.ANALYZER_VERSION]
         if off:
-            where_off = (" AND COALESCE(m.video_library_id, s.video_library_id, CASE WHEN f.movie_id "
+            # the file's own library (#2501): a 4K file of a movie that is
+            # in Movies too follows Movies 4K's switch
+            lib = FILE_LIBRARY_SQL[:-1]       # COALESCE(... , s.video_library_id
+            where_off = (" AND " + lib + ", CASE WHEN f.movie_id "
                          "IS NOT NULL THEN ? ELSE ? END) NOT IN (%s)" % ",".join("?" * len(off)))
             args += [main["movie"], main["show"], *off]
         urgent = (" AND (COALESCE(st.priority, 0) > 0 OR f.added_at >= datetime('now', '-2 days'))"

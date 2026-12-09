@@ -894,46 +894,266 @@ def _local_path(server_path: str, entries) -> str:
 
 
 def attribute_files(db) -> int:
-    """Stamp each movie and show with the library its files sit in
-    (movies.video_library_id / shows.video_library_id), by folder: the
-    server's path through the drive map, else as the server wrote it.
-    NULL when no library folder holds it. Run after a scan and whenever the
-    libraries change. Returns the rows changed. Best-effort, never raises."""
+    """Stamp every file and title with the video library it sits in, by
+    folder: the server's path through the drive map, else as the server
+    wrote it.
+
+    - each file's library (video_file_libraries, #2501): a movie Plex keeps
+      as one title with a 1080p file in Movies and a 4K file in Movies 4K
+      has one file in each, and each follows its own library's rules
+    - every library a title has files in (video_title_memberships): the
+      library filters and counts, so that movie shows under both
+    - the title's main library (movies.video_library_id /
+      shows.video_library_id): its largest file's for a movie, as before,
+      for everything that needs one answer. NULL when no library folder
+      holds it.
+
+    Run after a scan and whenever the libraries or the folder map change.
+    Returns the titles whose main library changed. Best-effort, never
+    raises."""
     try:
         from core.video import drive_map
         entries = drive_map.load(db)
     except Exception:   # noqa: BLE001
         entries = []
     changed = 0
+    moved = False
     try:
         libs = list_libraries(db)
         by_kind = {k: [x for x in libs if x["kind"] == k] for k in KINDS}
         conn = db.connect()
         try:
+            # a file's library is its folder's: worked out once per folder
+            # (a show's hundred episodes share a handful)
+            folder_lib: Dict[tuple, Optional[int]] = {}
+
+            def lib_of(kind: str, path: Any) -> Optional[int]:
+                if not path:
+                    return None
+                folder = os.path.dirname(str(path))
+                key = (kind, folder)
+                if key not in folder_lib:
+                    lib = library_for_path(db, _local_path(str(path), entries), libs=by_kind[kind])
+                    folder_lib[key] = lib["id"] if lib else None
+                return folder_lib[key]
+
+            files_out: List[tuple] = []
+            members: Dict[tuple, int] = {}
             for table, kind, sql in (
                 ("movies", "movie",
-                 "SELECT m.id, m.video_library_id, (SELECT f.relative_path FROM media_files f "
-                 "WHERE f.movie_id=m.id ORDER BY f.size_bytes DESC LIMIT 1) FROM movies m"),
+                 "SELECT f.id, f.relative_path, f.movie_id, NULL, f.movie_id, f.size_bytes "
+                 "FROM media_files f WHERE f.movie_id IS NOT NULL"),
                 ("shows", "show",
-                 "SELECT s.id, s.video_library_id, (SELECT f.relative_path FROM episodes e "
-                 "JOIN media_files f ON f.episode_id=e.id WHERE e.show_id=s.id LIMIT 1) FROM shows s"),
+                 "SELECT f.id, f.relative_path, NULL, f.episode_id, e.show_id, f.size_bytes "
+                 "FROM media_files f JOIN episodes e ON e.id = f.episode_id"),
             ):
+                main: Dict[int, tuple] = {}            # title -> (rank, library)
+                for fid, path, movie_id, episode_id, title_id, size in conn.execute(sql).fetchall():
+                    lid = lib_of(kind, path)
+                    files_out.append((fid, path or "", movie_id, episode_id, lid))
+                    if lid is not None:
+                        k = (kind, int(title_id), lid)
+                        members[k] = members.get(k, 0) + 1
+                    # a movie's main library is its largest file's (as before);
+                    # a show's the one most of its episode files sit in
+                    rank = (int(size or 0),) if kind == "movie" else (0,)
+                    have = main.get(int(title_id))
+                    if kind == "show":
+                        main[int(title_id)] = (0, None)  # filled from the counts below
+                    elif have is None or rank > have[0]:
+                        main[int(title_id)] = (rank, lid)
+                if kind == "show":
+                    for (k, tid, lid), n in members.items():
+                        if k != "show":
+                            continue
+                        have = main.get(tid)
+                        if have is None or have[1] is None or n > have[0]:
+                            main[tid] = (n, lid)
                 updates = []
-                for row_id, current, path in conn.execute(sql).fetchall():
-                    lib = library_for_path(db, _local_path(path, entries), libs=by_kind[kind]) \
-                        if path else None
-                    want = lib["id"] if lib else None
+                for row_id, current in conn.execute(
+                        "SELECT id, video_library_id FROM %s" % table).fetchall():
+                    want = main.get(int(row_id), (None, None))[1]
                     if want != current:
                         updates.append((want, row_id))
                 if updates:
                     conn.executemany("UPDATE %s SET video_library_id=? WHERE id=?" % table, updates)
                     changed += len(updates)
+            # rewritten only when something changed: a quick scan that moved
+            # nothing leaves both tables (and the manager's summed rows) alone
+            had_files = {tuple(r) for r in conn.execute(
+                "SELECT media_file_id, relative_path, movie_id, episode_id, library_id "
+                "FROM video_file_libraries").fetchall()}
+            had_members = {tuple(r) for r in conn.execute(
+                "SELECT kind, title_id, library_id, files FROM video_title_memberships").fetchall()}
+            want_files = {tuple(x) for x in files_out}
+            want_members = {(k, tid, lid, n) for (k, tid, lid), n in members.items()}
+            moved = had_files != want_files or had_members != want_members
+            if moved:
+                conn.execute("DELETE FROM video_file_libraries")
+                conn.executemany(
+                    "INSERT OR REPLACE INTO video_file_libraries "
+                    "(media_file_id, relative_path, movie_id, episode_id, library_id) VALUES (?, ?, ?, ?, ?)",
+                    files_out)
+                conn.execute("DELETE FROM video_title_memberships")
+                conn.executemany(
+                    "INSERT INTO video_title_memberships (kind, title_id, library_id, files) "
+                    "VALUES (?, ?, ?, ?)", sorted(want_members))
             conn.commit()
         finally:
             conn.close()
+        # the library manager's summed-up rows carry the memberships
+        if moved or changed:
+            try:
+                from core.video import library_manager
+                library_manager.expire(db)
+            except Exception:   # noqa: BLE001
+                pass
     except Exception:   # noqa: BLE001 - attribution is an assist, never a failed scan
         logger.debug("attribute_files failed", exc_info=True)
     return changed
+
+
+def attribute_title(db, kind: Any, title_id: Any) -> None:
+    """attribute_files for one movie or show (#2501): its files' libraries,
+    the libraries it is in and its main library, right after a file of it
+    landed, moved, was renamed or deleted, so a 1080p upgrade into Movies is
+    a Movies file now, not after the next scan. best-effort, never raises."""
+    k = kind_of(kind)
+    try:
+        tid = int(title_id)
+    except (TypeError, ValueError):
+        return
+    if k is None:
+        return
+    try:
+        from core.video import drive_map
+        entries = drive_map.load(db)
+    except Exception:   # noqa: BLE001
+        entries = []
+    try:
+        libs = [x for x in list_libraries(db) if x["kind"] == k]
+        conn = db.connect()
+        try:
+            if k == "movie":
+                files = conn.execute("SELECT f.id, f.relative_path, f.movie_id, NULL, f.size_bytes "
+                                     "FROM media_files f WHERE f.movie_id = ?", (tid,)).fetchall()
+                conn.execute("DELETE FROM video_file_libraries WHERE movie_id = ?", (tid,))
+            else:
+                files = conn.execute("SELECT f.id, f.relative_path, NULL, f.episode_id, f.size_bytes "
+                                     "FROM media_files f JOIN episodes e ON e.id = f.episode_id "
+                                     "WHERE e.show_id = ?", (tid,)).fetchall()
+                conn.execute("DELETE FROM video_file_libraries WHERE episode_id IN "
+                             "(SELECT id FROM episodes WHERE show_id = ?)", (tid,))
+            counts: Dict[int, int] = {}
+            best = (-1, None)
+            for fid, path, movie_id, episode_id, size in files:
+                lib = library_for_path(db, _local_path(str(path), entries), libs=libs) if path else None
+                lid = lib["id"] if lib else None
+                conn.execute("INSERT OR REPLACE INTO video_file_libraries (media_file_id, relative_path, "
+                             "movie_id, episode_id, library_id) VALUES (?, ?, ?, ?, ?)",
+                             (fid, path or "", movie_id, episode_id, lid))
+                if lid is not None:
+                    counts[lid] = counts.get(lid, 0) + 1
+                if k == "movie" and int(size or 0) > best[0]:
+                    best = (int(size or 0), lid)
+            conn.execute("DELETE FROM video_title_memberships WHERE kind = ? AND title_id = ?", (k, tid))
+            conn.executemany("INSERT INTO video_title_memberships (kind, title_id, library_id, files) "
+                             "VALUES (?, ?, ?, ?)", [(k, tid, lid, n) for lid, n in counts.items()])
+            main = best[1] if k == "movie" else (max(counts, key=lambda x: counts[x]) if counts else None)
+            # the last file gone: no main library either
+            conn.execute("UPDATE %s SET video_library_id = ? WHERE id = ?"
+                         % ("movies" if k == "movie" else "shows"), (main, tid))
+            conn.commit()
+        finally:
+            conn.close()
+    except Exception:   # noqa: BLE001 - the next scan attributes it anyway
+        logger.debug("attribute_title failed for %s %s", k, tid, exc_info=True)
+        return
+    try:
+        from core.video import library_manager
+        library_manager.refresh(db, "movies" if k == "movie" else "shows", [tid])
+    except Exception:   # noqa: BLE001
+        pass
+
+
+def file_libraries(db, files: List[Dict[str, Any]], *, id_key: str = "file_id",
+                   path_key: str = "relative_path") -> Dict[int, Optional[int]]:
+    """file id -> the library it sits in (#2501), as the last attribution
+    found it (None: in no library folder, or not attributed yet). ``files``
+    carry their id and path: a row whose path changed since is not read."""
+    ids = {}
+    for f in files or ():
+        try:
+            ids[int(f[id_key])] = str(f.get(path_key) or "")
+        except (KeyError, TypeError, ValueError):
+            continue
+    out: Dict[int, Optional[int]] = {i: None for i in ids}
+    if not ids:
+        return out
+    conn = db.connect()
+    try:
+        keys = list(ids)
+        for i in range(0, len(keys), 500):
+            chunk = keys[i:i + 500]
+            for fid, path, lid in conn.execute(
+                    "SELECT media_file_id, relative_path, library_id FROM video_file_libraries "
+                    "WHERE media_file_id IN (%s)" % ",".join("?" * len(chunk)), chunk).fetchall():
+                if ids.get(int(fid)) == str(path or ""):
+                    out[int(fid)] = int(lid) if lid is not None else None
+    except Exception:   # noqa: BLE001 - a database from before #2501: one library
+        pass
+    finally:
+        conn.close()
+    return out
+
+
+def other_library_files(db, rows: List[Dict[str, Any]], library_id: Any) -> Dict[int, str]:
+    """file id -> the other library's name, for the files of a title that sit
+    in a library other than ``library_id`` when the title is in more than
+    one (#2501). a move or a tidy-up into one library leaves those alone:
+    the 4K version in Movies 4K never rides along when the movie moves to
+    Movies. {} for a title in one library (everything moves, as before)."""
+    lib_of = file_libraries(db, rows)
+    found = {lid for lid in lib_of.values() if lid is not None}
+    if len(found) < 2:
+        return {}
+    try:
+        target = int(library_id) if library_id is not None else None
+    except (TypeError, ValueError):
+        target = None
+    names = {x["id"]: x["name"] for x in list_libraries(db)}
+    return {fid: names.get(lid, "another library") for fid, lid in lib_of.items()
+            if lid is not None and lid != target}
+
+
+def memberships(db, kind: Any, title_id: Any) -> List[Dict[str, Any]]:
+    """the libraries a title has files in (#2501), the main one first:
+    [{id, name, files}]. empty when it is in none (or before the first
+    attribution)."""
+    k = kind_of(kind)
+    try:
+        tid = int(title_id)
+    except (TypeError, ValueError):
+        return []
+    if k is None:
+        return []
+    names = {x["id"]: x["name"] for x in list_libraries(db, k)}
+    conn = db.connect()
+    try:
+        main = conn.execute("SELECT video_library_id FROM %s WHERE id=?" % ("movies" if k == "movie" else "shows"),
+                            (tid,)).fetchone()
+        rows = conn.execute("SELECT library_id, files FROM video_title_memberships "
+                            "WHERE kind=? AND title_id=? ORDER BY files DESC, library_id",
+                            (k, tid)).fetchall()
+    except Exception:   # noqa: BLE001 - a database from before #2501
+        return []
+    finally:
+        conn.close()
+    main_id = main[0] if main else None
+    out = [{"id": int(r[0]), "name": names.get(int(r[0]), "Library"), "files": int(r[1] or 0),
+            "main": int(r[0]) == main_id} for r in rows]
+    out.sort(key=lambda x: not x["main"])
+    return out
 
 
 __all__ = ["KINDS", "kind_of", "normalize_options", "list_libraries", "get_library",
@@ -941,6 +1161,7 @@ __all__ = ["KINDS", "kind_of", "normalize_options", "list_libraries", "get_libra
            "title_assignment", "assign_title", "has_rules", "rule_match", "title_tags",
            "choose", "custom_folders", "library_for_path", "folder_for",
            "default_profile_for", "title_copies", "add_copy", "remove_copy", "attribute_files",
+           "memberships", "file_libraries", "other_library_files", "attribute_title",
            "SOURCES", "library_of_folder", "client_category", "source_chain", "indexer_ids_for",
            "allows_automatic"]
 

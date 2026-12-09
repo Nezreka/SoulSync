@@ -221,7 +221,7 @@ def run(db, kind: str, item_id, *, typed_title: str, resolved_by: int,
         notify: Optional[Callable[[int, str, str], None]] = None,
         cancel: Optional[Callable] = None,
         refresh: Optional[Callable[[str], Dict[str, Any]]] = None,
-        resolve: Optional[Callable] = None) -> Dict[str, Any]:
+        resolve: Optional[Callable] = None, deny_requests: bool = True) -> Dict[str, Any]:
     """delete the title in the order the module docstring gives. Refuses
     unless ``typed_title`` is the title exactly (surrounding spaces aside)."""
     from core.video import organization, recycle
@@ -240,7 +240,9 @@ def run(db, kind: str, item_id, *, typed_title: str, resolved_by: int,
                             "requests_denied": 0, "findings_resolved": 0, "ignored": False,
                             "folders_recycled": 0, "files_recycled": 0, "recycled": False,
                             "server_refresh": "skipped", "rows_dropped": 0,
-                            "seeding_left": p["seeding"]}
+                            "seeding_left": p["seeding"],
+                            # where each piece went in the bin, so it can be put back
+                            "trash_entries": []}
 
     # 1. stop acquisition, for every profile
     if kind == "show" and tmdb_id:
@@ -258,8 +260,9 @@ def run(db, kind: str, item_id, *, typed_title: str, resolved_by: int,
             logger.exception("title delete: cancelling download %s failed", dl.get("id"))
     if tmdb_id:
         done["wishlist_removed"] = db.remove_from_wishlist(kind, tmdb_id=int(tmdb_id), profile_id=None)
+        # Leaving Soon passes False: a schedule never declines someone's request
         denied = db.deny_title_requests(kind, tmdb_id, resolved_by=resolved_by,
-                                        admin_response=DENY_RESPONSE)
+                                        admin_response=DENY_RESPONSE) if deny_requests else []
         done["requests_denied"] = len(denied)
         for r in denied:
             if notify:
@@ -279,12 +282,16 @@ def run(db, kind: str, item_id, *, typed_title: str, resolved_by: int,
         res = recycle.discard_folder(folder["path"], settings, db, reason=reason)
         if not res.get("ok"):
             return _stopped(p, done, folder["path"], res.get("error"))
+        if res.get("trash_path"):
+            done["trash_entries"].append(res["trash_path"])
         done["folders_recycled"] += 1
         done["recycled"] = done["recycled"] or bool(res.get("recycled"))
     for f in p["loose_files"]:
         res = recycle.discard(f["path"], settings, db, reason=reason)
         if not res.get("ok"):
             return _stopped(p, done, f["path"], "couldn't move the file")
+        if res.get("trash_path"):
+            done["trash_entries"].append(res["trash_path"])
         done["files_recycled"] += 1
         done["recycled"] = done["recycled"] or bool(res.get("recycled"))
 

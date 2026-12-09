@@ -105,7 +105,10 @@ export function FilterPanel({
             label="Library"
             value={filters.video_library}
             onChange={(video_library) => set({ video_library })}
-            options={facets.libraries.map((l) => ({ value: String(l.id), label: l.name }))}
+            options={facets.libraries.map((l) => ({
+              value: String(l.id),
+              label: l.count != null ? `${l.name} (${l.count.toLocaleString()})` : l.name,
+            }))}
           />
         ) : null}
         {titlesOnly ? (

@@ -265,6 +265,7 @@ def _library_estimates() -> List[Dict[str, Any]]:
     from api.video import get_video_db
     from core.video import preview_thumbs as PT
     from core.video.libraries import list_libraries
+    from database.video_database import FILE_LIBRARY_SQL
     db = get_video_db()
     libs = list_libraries(db)
     main = {}
@@ -275,8 +276,8 @@ def _library_estimates() -> List[Dict[str, Any]]:
     youtube = {"videos": 0, "est_bytes": 0}
     with db._get_connection() as conn:
         for r in conn.execute(
-                """SELECT f.video_id, f.movie_id, f.runtime_seconds,
-                          COALESCE(m.video_library_id, s.video_library_id) AS lib
+                f"""SELECT f.video_id, f.movie_id, f.runtime_seconds,
+                          {FILE_LIBRARY_SQL} AS lib
                      FROM media_files f
                      LEFT JOIN movies m ON m.id = f.movie_id
                      LEFT JOIN episodes e ON e.id = f.episode_id

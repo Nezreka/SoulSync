@@ -29,6 +29,7 @@ import time
 from typing import Any, Dict, List, Optional
 
 from core.background_work.live_counts import CAUGHT_UP
+from database.video_database import FILE_LIBRARY_SQL
 from utils.logging_config import get_logger
 
 from . import preview_thumbs as PT
@@ -228,9 +229,9 @@ class ThumbsJob:
     # ── the queue ──
     def _rows(self, conn, offset: int) -> List[Dict[str, Any]]:
         return [dict(r) for r in conn.execute(
-            """SELECT f.id, f.relative_path, f.size_bytes, f.runtime_seconds, f.dynamic_range, f.added_at,
+            f"""SELECT f.id, f.relative_path, f.size_bytes, f.runtime_seconds, f.dynamic_range, f.added_at,
                       f.movie_id, f.episode_id, f.video_id,
-                      COALESCE(m.video_library_id, s.video_library_id) AS library_id
+                      {FILE_LIBRARY_SQL} AS library_id
                  FROM media_files f
                  LEFT JOIN movies m ON m.id = f.movie_id
                  LEFT JOIN episodes e ON e.id = f.episode_id
@@ -257,9 +258,9 @@ class ThumbsJob:
             return None
         name = os.path.basename(local)
         for r in conn.execute(
-                """SELECT f.id, f.relative_path, f.size_bytes, f.runtime_seconds, f.dynamic_range, f.added_at,
+                f"""SELECT f.id, f.relative_path, f.size_bytes, f.runtime_seconds, f.dynamic_range, f.added_at,
                           f.movie_id, f.episode_id, f.video_id,
-                          COALESCE(m.video_library_id, s.video_library_id) AS library_id
+                          {FILE_LIBRARY_SQL} AS library_id
                      FROM media_files f
                      LEFT JOIN movies m ON m.id = f.movie_id
                      LEFT JOIN episodes e ON e.id = f.episode_id

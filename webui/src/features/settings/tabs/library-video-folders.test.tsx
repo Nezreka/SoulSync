@@ -189,6 +189,9 @@ describe('the folders', () => {
       seed_overrides: { '4': { ratio: 2 } },
       usenet_remove_completed: 'history',
       redownload_failed: true,
+      block_unsafe_files: true,
+      slow_min_kbps: 0,
+      slow_max_eta_hours: 0,
     });
   });
 

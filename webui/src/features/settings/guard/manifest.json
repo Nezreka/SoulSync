@@ -1079,11 +1079,68 @@
           {
             "method": "POST",
             "url": "/api/video/downloads/config",
-            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":false}"
+            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":false,\"block_unsafe_files\":true,\"slow_min_kbps\":0,\"slow_max_eta_hours\":0}"
           }
         ]
       },
       "asked": false,
+      "showsEndpoint": "/api/video/downloads/config"
+    },
+    "#video-block-unsafe": {
+      "sel": "#video-block-unsafe",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/video/downloads/config",
+            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true,\"block_unsafe_files\":false,\"slow_min_kbps\":0,\"slow_max_eta_hours\":0}"
+          }
+        ]
+      },
+      "asked": false,
+      "showsEndpoint": "/api/video/downloads/config"
+    },
+    "#video-slow-floor": {
+      "sel": "#video-slow-floor",
+      "kind": "number",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "0",
+      "to": "1",
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/video/downloads/config",
+            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true,\"block_unsafe_files\":true,\"slow_min_kbps\":1,\"slow_max_eta_hours\":0}"
+          }
+        ]
+      },
+      "asked": "1",
+      "showsEndpoint": "/api/video/downloads/config"
+    },
+    "#video-slow-eta": {
+      "sel": "#video-slow-eta",
+      "kind": "number",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "0",
+      "to": "1",
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/video/downloads/config",
+            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true,\"block_unsafe_files\":true,\"slow_min_kbps\":0,\"slow_max_eta_hours\":1}"
+          }
+        ]
+      },
+      "asked": "1",
       "showsEndpoint": "/api/video/downloads/config"
     },
     "#video-monitor-specials": {
@@ -1136,7 +1193,7 @@
           {
             "method": "POST",
             "url": "/api/video/downloads/config",
-            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.6,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true}"
+            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.6,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true,\"block_unsafe_files\":true,\"slow_min_kbps\":0,\"slow_max_eta_hours\":0}"
           }
         ]
       },
@@ -1155,7 +1212,7 @@
           {
             "method": "POST",
             "url": "/api/video/downloads/config",
-            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":1,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true}"
+            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":1,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true,\"block_unsafe_files\":true,\"slow_min_kbps\":0,\"slow_max_eta_hours\":0}"
           }
         ]
       },
@@ -1174,7 +1231,7 @@
           {
             "method": "POST",
             "url": "/api/video/downloads/config",
-            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":false,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true}"
+            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":false,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true,\"block_unsafe_files\":true,\"slow_min_kbps\":0,\"slow_max_eta_hours\":0}"
           }
         ]
       },
@@ -1193,7 +1250,7 @@
           {
             "method": "POST",
             "url": "/api/video/downloads/config",
-            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"soulsync\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true}"
+            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"soulsync\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true,\"block_unsafe_files\":true,\"slow_min_kbps\":0,\"slow_max_eta_hours\":0}"
           }
         ]
       },
@@ -1212,7 +1269,7 @@
           {
             "method": "POST",
             "url": "/api/video/downloads/config",
-            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"off\",\"redownload_failed\":true}"
+            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"off\",\"redownload_failed\":true,\"block_unsafe_files\":true,\"slow_min_kbps\":0,\"slow_max_eta_hours\":0}"
           }
         ]
       },
@@ -3964,7 +4021,7 @@
           {
             "method": "POST",
             "url": "/api/video/downloads/config",
-            "body": "{\"download_path\":\"/downloads-guard\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true}"
+            "body": "{\"download_path\":\"/downloads-guard\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true,\"block_unsafe_files\":true,\"slow_min_kbps\":0,\"slow_max_eta_hours\":0}"
           }
         ]
       },
@@ -4042,7 +4099,7 @@
           {
             "method": "POST",
             "url": "/api/video/downloads/config",
-            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies-guard\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true}"
+            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies-guard\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true,\"block_unsafe_files\":true,\"slow_min_kbps\":0,\"slow_max_eta_hours\":0}"
           }
         ]
       },
@@ -4062,7 +4119,7 @@
           {
             "method": "POST",
             "url": "/api/video/downloads/config",
-            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv-guard\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true}"
+            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv-guard\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true,\"block_unsafe_files\":true,\"slow_min_kbps\":0,\"slow_max_eta_hours\":0}"
           }
         ]
       },
@@ -4082,7 +4139,7 @@
           {
             "method": "POST",
             "url": "/api/video/downloads/config",
-            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"guard-probe\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true}"
+            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"guard-probe\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true,\"block_unsafe_files\":true,\"slow_min_kbps\":0,\"slow_max_eta_hours\":0}"
           }
         ]
       },
@@ -4102,7 +4159,7 @@
           {
             "method": "POST",
             "url": "/api/video/downloads/config",
-            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube-guard\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true}"
+            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube-guard\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true,\"block_unsafe_files\":true,\"slow_min_kbps\":0,\"slow_max_eta_hours\":0}"
           }
         ]
       },
@@ -4122,7 +4179,7 @@
           {
             "method": "POST",
             "url": "/api/video/downloads/config",
-            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":false,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true}"
+            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":false,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true,\"block_unsafe_files\":true,\"slow_min_kbps\":0,\"slow_max_eta_hours\":0}"
           }
         ]
       },
@@ -4141,7 +4198,7 @@
           {
             "method": "POST",
             "url": "/api/video/downloads/config",
-            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k-guard\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true}"
+            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k-guard\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true,\"block_unsafe_files\":true,\"slow_min_kbps\":0,\"slow_max_eta_hours\":0}"
           }
         ]
       },
@@ -4161,7 +4218,7 @@
           {
             "method": "POST",
             "url": "/api/video/downloads/config",
-            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":true,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true}"
+            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":true,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true,\"block_unsafe_files\":true,\"slow_min_kbps\":0,\"slow_max_eta_hours\":0}"
           }
         ]
       },
@@ -4180,7 +4237,7 @@
           {
             "method": "POST",
             "url": "/api/video/downloads/config",
-            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"guard-probe\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true}"
+            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"guard-probe\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true,\"block_unsafe_files\":true,\"slow_min_kbps\":0,\"slow_max_eta_hours\":0}"
           }
         ]
       },
@@ -5076,7 +5133,7 @@
           {
             "method": "POST",
             "url": "/api/video/downloads/config",
-            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2-guard\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true}"
+            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2-guard\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true,\"block_unsafe_files\":true,\"slow_min_kbps\":0,\"slow_max_eta_hours\":0}"
           }
         ]
       },
@@ -12949,7 +13006,7 @@
           {
             "method": "POST",
             "url": "/api/video/downloads/config",
-            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{\"3\":{\"ratio\":0.1}},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true}"
+            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{\"3\":{\"ratio\":0.1}},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true,\"block_unsafe_files\":true,\"slow_min_kbps\":0,\"slow_max_eta_hours\":0}"
           }
         ]
       },
@@ -12968,7 +13025,7 @@
           {
             "method": "POST",
             "url": "/api/video/downloads/config",
-            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{\"3\":{\"hours\":1}},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true}"
+            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{\"3\":{\"hours\":1}},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true,\"block_unsafe_files\":true,\"slow_min_kbps\":0,\"slow_max_eta_hours\":0}"
           }
         ]
       },
@@ -12987,7 +13044,7 @@
           {
             "method": "POST",
             "url": "/api/video/downloads/config",
-            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{\"3\":{\"pack_hours\":1}},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true}"
+            "body": "{\"download_path\":\"/downloads\",\"movies_path\":\"/media/movies\",\"tv_path\":\"/media/tv\",\"anime_path\":\"\",\"movies_additional_paths\":[\"/media/movies2\"],\"tv_additional_paths\":[],\"youtube_path\":\"/media/youtube\",\"movies_4k_enabled\":true,\"movies_4k_path\":\"/media/movies-4k\",\"tv_4k_enabled\":false,\"tv_4k_path\":\"\",\"seed_ratio_goal\":1.5,\"seed_time_goal_hours\":0,\"seed_remove_data\":true,\"seed_mode\":\"client\",\"seed_overrides\":{\"3\":{\"pack_hours\":1}},\"usenet_remove_completed\":\"history\",\"redownload_failed\":true,\"block_unsafe_files\":true,\"slow_min_kbps\":0,\"slow_max_eta_hours\":0}"
           }
         ]
       },
@@ -14605,6 +14662,20 @@
     "#video-redownload-failed-group \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "video-redownload-failed-group",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-block-unsafe-group \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "video-block-unsafe-group",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-slow-floor-group \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "video-slow-floor-group",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"

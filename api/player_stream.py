@@ -375,8 +375,17 @@ def _copy_offer(item_type, version):
         with db._get_connection() as conn:
             r = conn.execute("SELECT video_library_id FROM movies WHERE id = ?",
                              (int(version.get("item_id") or 0),)).fetchone()
+            # every library the movie already has a file in (#2501): no copy
+            # is offered in one of those
+            try:
+                have = {int(x[0]) for x in conn.execute(
+                    "SELECT library_id FROM video_title_memberships WHERE kind = 'movie' "
+                    "AND title_id = ?", (int(version.get("item_id") or 0),)).fetchall()}
+            except Exception:   # noqa: BLE001 - a database from before #2501
+                have = set()
         own = r[0] if r else None
-        libs = [lib for lib in list_libraries(db) if lib["kind"] == "movie" and lib["id"] != own]
+        libs = [lib for lib in list_libraries(db)
+                if lib["kind"] == "movie" and lib["id"] != own and lib["id"] not in have]
         if own is None:  # in the main library: only another one counts
             libs = [lib for lib in libs if lib.get("builtin") != "main"]
         if not libs:

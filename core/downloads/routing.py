@@ -265,6 +265,84 @@ def resolve_completed_path_for_client(
         return raw
 
 
+STRICT_MAPPING_KEYS = ("download_source.path_mappings", "download_source.usenet_path_mappings")
+
+
+def _explicit_mapping(raw: str) -> Optional[str]:
+    """a reported path through download_source.path_mappings (or the older
+    usenet_path_mappings): {from, to} prefixes, the longest match wins, and
+    only a folder that exists"""
+    try:
+        from core.settings import config_manager
+        mappings = []
+        for key in STRICT_MAPPING_KEYS:
+            got = config_manager.get(key, None) or []
+            if isinstance(got, (list, tuple)):
+                mappings += [m for m in got if isinstance(m, dict)]
+    except Exception:  # noqa: BLE001
+        return None
+    norm = raw.replace("\\", "/").rstrip("/")
+    best = None
+    for m in mappings:
+        frm = str(m.get("from") or "").replace("\\", "/").rstrip("/")
+        to = str(m.get("to") or "").strip()
+        if not frm or not to:
+            continue
+        if norm == frm or norm.startswith(frm + "/"):
+            rest = norm[len(frm):].lstrip("/")
+            if ".." in rest.split("/"):
+                continue
+            if best is None or len(frm) > len(best[0]):
+                best = (frm, os.path.join(to, *rest.split("/")) if rest else to)
+    return best[1] if best and os.path.isdir(best[1]) else None
+
+
+def resolve_completed_path_strict(
+    reported_path: str,
+    *,
+    source: str = "torrent",
+    client_id: Optional[str] = None,
+) -> Optional[str]:
+    """Where SoulSync sees a client-reported folder, only when that is
+    certain: the path itself exists here, or it sits under the client's
+    configured save path and the configured completed path holds the same
+    sub-path. None otherwise.
+
+    resolve_completed_path_for_client guesses on purpose (a leaf name under
+    the completed path, else the completed path itself) so an import finds
+    its files. Something that deletes on the answer (the orphaned downloads
+    cleanup, #2502) can't guess: a category folder of seeding torrents
+    guessed onto the completed path makes its files look orphaned."""
+    raw = str(reported_path or "").strip()
+    if not raw:
+        return None
+    if os.path.isdir(raw):
+        return raw
+    # the remote path mappings you set (Settings > Downloads): exact prefixes
+    mapped = _explicit_mapping(raw)
+    if mapped:
+        return mapped
+    routing = resolve_library_routing(None, None)
+    cid = client_id or (routing.torrent_client_id if source == "torrent" else routing.usenet_client_id)
+    from core.torrent_clients import get_client_profile as get_torrent_profile
+    from core.usenet_clients import get_client_profile as get_usenet_profile
+    prof = (get_torrent_profile(cid) if source == "torrent" else get_usenet_profile(cid)) or {}
+    local_root = str(prof.get("completed_path") or "").strip() or routing.completed_path
+    remote_root = str(prof.get("save_path") or "").strip() or routing.torrent_save_path
+    if not (local_root and remote_root):
+        return None
+    norm_raw = raw.replace("\\", "/").rstrip("/")
+    norm_remote = remote_root.replace("\\", "/").rstrip("/")
+    if norm_raw.lower() == norm_remote.lower():
+        rel = ""
+    elif norm_raw.lower().startswith(norm_remote.lower() + "/"):
+        rel = norm_raw[len(norm_remote) + 1:]
+    else:
+        return None
+    candidate = os.path.join(local_root, *rel.split("/")) if rel else local_root
+    return candidate if os.path.isdir(candidate) else None
+
+
 def list_all_routings(extra_libraries: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     """Return routing summaries (overrides + effective resolved values) for all libraries."""
     items: List[Dict[str, Any]] = []

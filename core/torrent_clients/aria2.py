@@ -145,6 +145,34 @@ class Aria2Adapter:
     async def get_all(self) -> List[TorrentStatus]:
         return await run_control(self._get_all_sync)
 
+    def inventory(self):
+        """aria2's download folder and every download's top-level names, or
+        None when any of it can't be read (#2502)"""
+        from core.torrent_clients.base import inventory_entry, top_name
+        lists = [self._rpc('aria2.tellActive', self._STATUS_KEYS),
+                 self._rpc('aria2.tellWaiting', 0, 1000, self._STATUS_KEYS),
+                 self._rpc('aria2.tellStopped', 0, 1000, self._STATUS_KEYS)]
+        opts = self._rpc('aria2.getGlobalOption')
+        if any(not isinstance(x, list) for x in lists) or not isinstance(opts, dict):
+            return None
+        if len(lists[1]) >= 1000 or len(lists[2]) >= 1000:
+            # the lists are capped at 1000: a full one may hide more downloads
+            return None
+        torrents = []
+        for item in (i for chunk in lists for i in chunk):
+            base = str(item.get('dir') or '').replace('\\', '/').rstrip('/')
+            names = set()
+            for f in item.get('files') or []:
+                p = str(f.get('path') or '').replace('\\', '/')
+                names.add(top_name(p[len(base):] if base and p.startswith(base + '/') else p.rsplit('/', 1)[-1]))
+            bt = item.get('bittorrent')
+            if isinstance(bt, dict):
+                names.add((bt.get('info') or {}).get('name') or '')
+            torrents.append(inventory_entry(item.get('dir'), names, complete=item.get('status') == 'complete',
+                                            missing=item.get('status') == 'error',
+                                            name=next(iter(sorted(n for n in names if n)), '')))
+        return {"paths": [opts.get('dir') or ''], "torrents": torrents}
+
     def _get_all_sync(self) -> List[TorrentStatus]:
         active = self._rpc('aria2.tellActive', self._STATUS_KEYS) or []
         waiting = self._rpc('aria2.tellWaiting', 0, 1000, self._STATUS_KEYS) or []

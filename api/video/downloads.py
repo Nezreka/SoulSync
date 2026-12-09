@@ -1140,8 +1140,10 @@ def register_routes(bp):
         from core.video.download_config import save as save_source
         db = get_video_db()
         body = request.get_json(silent=True) or {}
-        from core.video.library_roots import ADDITIONAL_KEYS, HOME_KEY, home_paths, normalize_paths
+        from core.video.library_roots import ADDITIONAL_KEYS, FOUR_K_KEYS, HOME_KEY, home_paths, normalize_paths
         import json
+        folders_before = {k: db.get_setting(k) for k in
+                          (*_PATH_KEYS, *ADDITIONAL_KEYS, *(x for pair in FOUR_K_KEYS.values() for x in pair))}
         try:
             extras = {key: normalize_paths(body[key]) for key in (*ADDITIONAL_KEYS, HOME_KEY) if key in body}
         except ValueError as exc:
@@ -1166,6 +1168,11 @@ def register_routes(bp):
             from core.settings import config_manager
             config_manager.set(_SHARED_DOWNLOAD_KEY, (str(body.get("download_path") or "")).strip())
         save_source(db, body)         # download_mode + hybrid_order (validated)
+        # a library folder really changed: which library each file sits in
+        # follows (#2501). the page posts every key each save, so compare
+        if any(db.get_setting(k) != was for k, was in folders_before.items()):
+            from core.video.libraries import attribute_files
+            attribute_files(db)
         return jsonify({"status": "saved"})
 
     # ── import lists (arr-parity P6). Nested under /downloads/config so the
@@ -2155,9 +2162,27 @@ def register_routes(bp):
             # the client instance, save path and category of the library it
             # files into (#2029, #2336)
             route = client_routing(db, target, body.get("kind"), source)
+            from core.video import download_ignore
+            on_ignore_list = download_ignore.matches(
+                download_ignore.load(db),
+                names=(body.get("release_title"), body.get("filename"), body.get("title")),
+                trackers=(body.get("username"), body.get("indexer")), category=route.get("category"))
             res = grab(source, body.get("download_url"), fallback_magnet=body.get("magnet_uri"),
+                       **({"refuse_unsafe": False} if on_ignore_list else {}),
                        **{k: route[k] for k in ("category", "save_path", "client_id") if route.get(k)})
             if not res.get("ok"):
+                if res.get("unsafe"):
+                    # a program or shortcut in the .torrent (#2502): never pick it again
+                    try:
+                        db.add_video_blocklist({
+                            "kind": common.get("kind"), "title": common.get("title"),
+                            "media_id": common.get("media_id"), "media_source": common.get("media_source"),
+                            "season_number": ctx.get("season"), "episode_number": ctx.get("episode"),
+                            "username": body.get("username"),
+                            "filename": body.get("release_title") or body.get("filename") or body.get("title"),
+                            "release_title": common.get("release_title"), "reason": res.get("error")})
+                    except Exception:   # noqa: BLE001 - an assist, never the answer
+                        logger.debug("unsafe release blocklist write failed", exc_info=True)
                 return jsonify({"ok": False, "error": res.get("error") or "The download client refused it."}), 502
             dl_id = _add_client_row(db, common, body, source, res["ref"], route)
         _grab_started(common, ctx, source)

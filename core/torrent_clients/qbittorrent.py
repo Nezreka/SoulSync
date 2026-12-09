@@ -411,6 +411,63 @@ class QBittorrentAdapter:
     async def get_all(self) -> List[TorrentStatus]:
         return await run_control(self._get_all_sync)
 
+    def inventory(self):
+        """every folder qbittorrent uses and every torrent's top-level names,
+        or None when any of it can't be read (#2502)"""
+        import os
+
+        from core.torrent_clients.base import inventory_entry, top_name
+        got = {}
+        for key, path in (("torrents", "/api/v2/torrents/info"), ("prefs", "/api/v2/app/preferences"),
+                          ("cats", "/api/v2/torrents/categories")):
+            resp = self._call('GET', path)
+            if not resp or not resp.ok:
+                return None
+            try:
+                got[key] = resp.json()
+            except ValueError:
+                return None
+        prefs = got["prefs"] if isinstance(got["prefs"], dict) else {}
+        default = prefs.get("save_path") or ""
+        paths = [default]
+        if prefs.get("temp_path"):
+            paths.append(prefs["temp_path"])
+        for cat in (got["cats"] or {}).values() if isinstance(got["cats"], dict) else []:
+            sp = (cat or {}).get("savePath") or ""
+            if sp:
+                # a relative category path sits under the default save path
+                paths.append(sp if os.path.isabs(sp) or ":" in sp[:3] else os.path.join(default, sp))
+        if not isinstance(got["torrents"], list) or not isinstance(got["prefs"], dict):
+            return None
+        torrents = []
+        for t in got["torrents"]:
+            if not isinstance(t, dict):
+                return None
+            save, content = t.get("save_path") or "", t.get("content_path") or ""
+            names = {t.get("name") or ""}
+            norm = content.replace("\\", "/").rstrip("/")
+            base = save.replace("\\", "/").rstrip("/")
+            if norm and norm.casefold() != base.casefold():
+                rel = norm[len(base):] if base and norm.startswith(base + "/") else norm.rsplit("/", 1)[-1]
+                names.add(top_name(rel))
+            else:
+                # no subfolder: its files sit loose in the save folder, so the
+                # content path is the folder itself. claim each file's own name
+                resp = self._call('GET', '/api/v2/torrents/files', params={'hash': t.get('hash') or ''})
+                if not resp or not resp.ok:
+                    return None
+                try:
+                    files = resp.json()
+                except ValueError:
+                    return None
+                if not isinstance(files, list):
+                    return None
+                names.update(top_name(f.get("name")) for f in files if isinstance(f, dict))
+            torrents.append(inventory_entry(save, names, [t.get("download_path") or ""],
+                                            complete=float(t.get("progress") or 0) >= 1.0, name=t.get("name") or "",
+                                            missing=t.get("state") in ("error", "missingFiles")))
+        return {"paths": [p for p in paths if p], "torrents": torrents}
+
     def _get_all_sync(self) -> List[TorrentStatus]:
         resp = self._call('GET', '/api/v2/torrents/info')
         if not resp or not resp.ok:

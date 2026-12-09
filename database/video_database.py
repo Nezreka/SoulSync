@@ -91,7 +91,7 @@ def _yt_skip_reason(state) -> str | None:
     return "%d failed attempt%s — will try again on the next run" % (
         attempts, "" if attempts == 1 else "s")
 
-SCHEMA_VERSION = 87   # v87: video_preview_thumbs (the background preview thumbnail job's record, by file name + size); v86: video_requests metadata (source, requested_seasons, target_library_id/name, approved_by_name, modified_by/name/at) + video_request_events timeline (#2416); v85: collection_definitions.show_on_home + show_in_guide (a collection's own home row and guide channel, NULL = the default) and the chart presets named by kind; v84: collection_members (each collection's library members, resolved ahead for the player); v83: video_downloads.client_id + routing_key (the download client instance a grab went to, and the library routing its completed path is read by, #2336); v82: video_title_names (the names a title is known by, for the display title, #2367); v81: subtitle_ai_jobs (the ai subtitle queue) + subtitle_delays (a profile's delay per subtitle file); v80: video_file_loudness (each file's measured loudness, for the player's video levelling); v79: skip markers (video_segments, suppressions, audio fingerprints, analysis state, written .edl sidecars; existing libraries don't write .edl until switched on); v78: seerr_request_links (seerr in front, soulsync behind it in place of radarr and sonarr, #2324); v77: home_videos (a player library of clips from a camera or phone, never looked up); v76: video_requests.acquisition + video_wishlist.awaiting_selection (an approved request held for a release pick, #2199); v75: video_request_log.kind (music, movies and TV each have their own request limit); v74: quality_profiles.media_type (movie | tv | NULL = both, #2168); v73: video_request_log (the request limit counts asks, not surviving rows) + video_downloads/video_download_history.profile_id (who started a grab); v72: idx_episodes_summary (the library manager sums a show up from the index alone); v71: video_title_freshness (when each source was last asked about a title, for the detail page refresh); v70: video_file_changes (file history and undo) + movies/shows.hands_off (the padlock: automation leaves the title and its files alone); v69: episode_scene_numbers (a lumped anime season the server numbers TMDB's way is searched by its split numbers) + re-sync those shows; v68: re-sync anime whose split the anime map's stale or early entries held back (Dandadan, Apothecary Diaries, Tokyo Revengers); v67: video_wishlist.filed_library_id (the library a wish files into, for the wanted list's library filter, #2029); v66: second copies in another library (video_title_copies, video_library_id on wishlist / downloads / movies / shows, the movie wishlist unique per library, #2029); v65: video_libraries + video_title_libraries (#2029, the main and 4K folders become libraries); v64: re-sync anime TMDB lumped that AniList splits; v63: video_title_profiles (a quality profile picked for a title before it lands); v62: video_watch_state (per-profile watch state, #1941); v61: anime layer (anime_id_map, video_anime, anilist by id, on for everyone once); v60: media_files audio/subtitle languages (#Thibs language tags); v59: re-sync shows left with day-apart lumped-season rows; v58: video_airing_offers (airing auto-wishlist receipts); v57: video_repair_findings.last_error + video_repair_job_runs.error_text (findings parity); v56: re-sync shows TMDB lumped into one season (tvdb regroup); v54: shows.library_name + show_type_hints (anime by library); v53: tvdb_episode_cache (scene numbering); v52: subtitle_overrides ("Replace Bazarr" Phase 3); v51: subtitle_fetch_history + subtitle_quota ("Replace Bazarr" Phase 2); v50: subtitle_wanted ("Replace Bazarr" subtitle wanted queue); v49: per-profile video_watchlist/video_wishlist isolation; v48: video_manual_matches ("I have this" manual library links); v47: video_extto_cache (Fresh Releases match cache); v46: media_files format facts (channels/HDR/Atmos badges); v45: per-episode watch state + resume offsets (Continue Watching); v44: video_wishlist.search_attempts/last_search_at
+SCHEMA_VERSION = 89   # v89: video_leaving_rules + video_leaving_soon (rules put titles on a dated Leaving Soon list, then act, #2503); v88: video_file_libraries + video_title_memberships (a title is in every library its files sit in, each file follows its own library, #2501) + video_downloads.slow_since (the slow-download rule, #2502); v87: video_preview_thumbs (the background preview thumbnail job's record, by file name + size); v86: video_requests metadata (source, requested_seasons, target_library_id/name, approved_by_name, modified_by/name/at) + video_request_events timeline (#2416); v85: collection_definitions.show_on_home + show_in_guide (a collection's own home row and guide channel, NULL = the default) and the chart presets named by kind; v84: collection_members (each collection's library members, resolved ahead for the player); v83: video_downloads.client_id + routing_key (the download client instance a grab went to, and the library routing its completed path is read by, #2336); v82: video_title_names (the names a title is known by, for the display title, #2367); v81: subtitle_ai_jobs (the ai subtitle queue) + subtitle_delays (a profile's delay per subtitle file); v80: video_file_loudness (each file's measured loudness, for the player's video levelling); v79: skip markers (video_segments, suppressions, audio fingerprints, analysis state, written .edl sidecars; existing libraries don't write .edl until switched on); v78: seerr_request_links (seerr in front, soulsync behind it in place of radarr and sonarr, #2324); v77: home_videos (a player library of clips from a camera or phone, never looked up); v76: video_requests.acquisition + video_wishlist.awaiting_selection (an approved request held for a release pick, #2199); v75: video_request_log.kind (music, movies and TV each have their own request limit); v74: quality_profiles.media_type (movie | tv | NULL = both, #2168); v73: video_request_log (the request limit counts asks, not surviving rows) + video_downloads/video_download_history.profile_id (who started a grab); v72: idx_episodes_summary (the library manager sums a show up from the index alone); v71: video_title_freshness (when each source was last asked about a title, for the detail page refresh); v70: video_file_changes (file history and undo) + movies/shows.hands_off (the padlock: automation leaves the title and its files alone); v69: episode_scene_numbers (a lumped anime season the server numbers TMDB's way is searched by its split numbers) + re-sync those shows; v68: re-sync anime whose split the anime map's stale or early entries held back (Dandadan, Apothecary Diaries, Tokyo Revengers); v67: video_wishlist.filed_library_id (the library a wish files into, for the wanted list's library filter, #2029); v66: second copies in another library (video_title_copies, video_library_id on wishlist / downloads / movies / shows, the movie wishlist unique per library, #2029); v65: video_libraries + video_title_libraries (#2029, the main and 4K folders become libraries); v64: re-sync anime TMDB lumped that AniList splits; v63: video_title_profiles (a quality profile picked for a title before it lands); v62: video_watch_state (per-profile watch state, #1941); v61: anime layer (anime_id_map, video_anime, anilist by id, on for everyone once); v60: media_files audio/subtitle languages (#Thibs language tags); v59: re-sync shows left with day-apart lumped-season rows; v58: video_airing_offers (airing auto-wishlist receipts); v57: video_repair_findings.last_error + video_repair_job_runs.error_text (findings parity); v56: re-sync shows TMDB lumped into one season (tvdb regroup); v54: shows.library_name + show_type_hints (anime by library); v53: tvdb_episode_cache (scene numbering); v52: subtitle_overrides ("Replace Bazarr" Phase 3); v51: subtitle_fetch_history + subtitle_quota ("Replace Bazarr" Phase 2); v50: subtitle_wanted ("Replace Bazarr" subtitle wanted queue); v49: per-profile video_watchlist/video_wishlist isolation; v48: video_manual_matches ("I have this" manual library links); v47: video_extto_cache (Fresh Releases match cache); v46: media_files format facts (channels/HDR/Atmos badges); v45: per-episode watch state + resume offsets (Continue Watching); v44: video_wishlist.search_attempts/last_search_at
 
 _DEFAULT_DB_PATH = "database/video_library.db"
 
@@ -346,6 +346,9 @@ _COLUMN_MIGRATIONS = [
     # new; six of them sat 199 minutes against a 30-minute timeout. Stored with the
     # row, it is measured in wall-clock and survives restarts.
     ("video_downloads", "progress_at", "TEXT"),
+    # v88 (#2502): when a torrent / usenet job first went too slow (under the
+    # speed floor, or an ETA past the limit), wall-clock; NULL while it isn't
+    ("video_downloads", "slow_since", "REAL"),
     # the ratingKey of the overlay poster we last uploaded to Plex, so a re-apply can delete
     # THAT one before uploading the new render (Plex accumulates uploads otherwise).
     ("overlay_apply", "plex_poster_key", "TEXT"),
@@ -728,6 +731,67 @@ _COPY_SCOPE_SQL = (
     "(m.video_library_id IS NULL OR m.video_library_id NOT IN ("
     " SELECT c.library_id FROM video_title_copies c WHERE c.kind='movie' AND c.tmdb_id=w.tmdb_id)) "
     "ELSE m.video_library_id = w.video_library_id END)")
+
+
+# the library a media file (alias f, its movie m, its episode's show s) sits
+# in (#2501): the file's own from the last attribution, else its title's main
+# library. for the per-library switches that act on one file (markers,
+# preview thumbnails, the background work page)
+FILE_LIBRARY_SQL = ("COALESCE((SELECT fl.library_id FROM video_file_libraries fl "
+                    "WHERE fl.media_file_id = f.id AND fl.relative_path = f.relative_path), "
+                    "m.video_library_id, s.video_library_id)")
+
+
+def _file_lib_sql(f: str) -> str:
+    """the library one movie file sits in (#2501): its own, from the last
+    attribution (0 = in no library folder), else its title's main library
+    (a file the scan added since). needs the file's movie as ``m``"""
+    return (f"COALESCE((SELECT COALESCE(fl.library_id, 0) FROM video_file_libraries fl "
+            f"WHERE fl.media_file_id = {f}.id AND fl.relative_path = {f}.relative_path), "
+            f"m.video_library_id, 0)")
+
+
+# the movie library new titles go to: the one marked default, else the main one
+_DEFAULT_MOVIE_LIB_SQL = ("COALESCE((SELECT l.id FROM video_libraries l WHERE l.kind = 'movie' "
+                          "AND l.is_default = 1 ORDER BY l.id LIMIT 1), "
+                          "(SELECT l.id FROM video_libraries l WHERE l.kind = 'movie' "
+                          "AND l.builtin = 'main'))")
+
+
+def _file_scope_sql(f: str, lib: str = "w.video_library_id", tmdb: str = "w.tmdb_id",
+                    filed: str = "w.filed_library_id") -> str:
+    """does movie file ``f`` own a wishlist row of library ``lib`` (#2501),
+    file by file:
+
+    - a copy row (lib set): only a file in that library
+    - the title's own row (lib NULL): never a file in a library the title has
+      a copy wanted in. and when the row knows the library it files into
+      (``filed``, the wish's filed_library_id) only a file in that library,
+      or in no library folder; when it doesn't and the movie's files sit in
+      more than one library, only the default library's file. so a 4K file
+      in Movies 4K never stands in for the Movies wish (a 720p + 2160p title
+      doesn't read as cutoff met, a 4K-only title doesn't read as owned in
+      Movies). a title in one library, its row's library unknown: any of its
+      files, as before"""
+    flib = _file_lib_sql(f)
+    multi = (f"(SELECT COUNT(DISTINCT vm.library_id) FROM video_title_memberships vm "
+             f"JOIN movies mm ON mm.id = vm.title_id WHERE vm.kind = 'movie' AND mm.tmdb_id = {tmdb}) > 1")
+    own = f"COALESCE({filed}, {_DEFAULT_MOVIE_LIB_SQL})"
+    return (f"(CASE WHEN {lib} IS NULL THEN ({flib} = 0 OR ({flib} NOT IN ("
+            f" SELECT c.library_id FROM video_title_copies c WHERE c.kind='movie' AND c.tmdb_id={tmdb}) "
+            f"AND ({flib} = {own} OR ({filed} IS NULL AND NOT {multi})))) "
+            f"ELSE {flib} = {lib} END)")
+
+
+def _movie_scope_sql(lib: str = "w.video_library_id", tmdb: str = "w.tmdb_id",
+                     filed: str = "w.filed_library_id") -> str:
+    """does movie row ``m`` own a wishlist row of library ``lib``: by any of
+    its files (_file_scope_sql), or by the row's own library when the
+    server reported no file rows"""
+    old = _COPY_SCOPE_SQL.replace("w.video_library_id", lib).replace("w.tmdb_id", tmdb)
+    return (f"(CASE WHEN NOT EXISTS (SELECT 1 FROM media_files f0 WHERE f0.movie_id = m.id) "
+            f"THEN {old} ELSE EXISTS (SELECT 1 FROM media_files f1 WHERE f1.movie_id = m.id "
+            f"AND {_file_scope_sql('f1', lib, tmdb, filed)}) END)")
 
 
 def _copy_path_filter(db, conn, rows):
@@ -10297,11 +10361,12 @@ class VideoDatabase:
             if kind == "movie":
                 scope, args = "", [int(tmdb_id)]
                 if video_library_id is not ANY_LIBRARY:
-                    scope = " AND " + _COPY_SCOPE_SQL.replace("w.tmdb_id", "?").replace(
-                        "w.video_library_id", "?")
+                    # this very file must be in the copy's library (#2501): an
+                    # upgrade of the 1080p copy never replaces the 4K file of
+                    # the same movie row. ints only, so written in
                     v = int(video_library_id) if video_library_id not in (None, "", 0, "0") else None
-                    # the scope reads (row library, title, row library) in that order
-                    args += [v, int(tmdb_id), v]
+                    scope = " AND " + _file_scope_sql("f", "NULL" if v is None else str(v),
+                                                      str(int(tmdb_id)), "NULL")
                 r = conn.execute(
                     "SELECT f.relative_path, f.size_bytes FROM media_files f "
                     "JOIN movies m ON m.id = f.movie_id "
@@ -11749,17 +11814,27 @@ class VideoDatabase:
         better copy); owned-at-cutoff and quality-unreadable rows are clutter."""
         conn = self._get_connection()
         try:
-            movies = conn.execute(
+            # each wish against the files of its own library (#2501): a Movies
+            # wish is judged by the Movies file, never the 4K one
+            movies = [r for r in conn.execute(
                 "SELECT w.id AS wishlist_id, 'movie' AS kind, w.tmdb_id, w.title, "
                 "w.poster_url, NULL AS season_number, NULL AS episode_number, "
                 "(SELECT m.id FROM movies m WHERE m.tmdb_id=w.tmdb_id AND m.has_file=1 LIMIT 1) "
                 "AS library_id, "
                 "(SELECT GROUP_CONCAT(f.resolution) FROM movies m "
                 "  JOIN media_files f ON f.movie_id=m.id "
-                "  WHERE m.tmdb_id=w.tmdb_id AND m.has_file=1) AS owned_resolutions "
+                "  WHERE m.tmdb_id=w.tmdb_id AND m.has_file=1 AND " + _file_scope_sql("f") + ") "
+                "AS owned_resolutions, "
+                "EXISTS (SELECT 1 FROM movies m JOIN media_files f ON f.movie_id=m.id "
+                "  WHERE m.tmdb_id=w.tmdb_id AND m.has_file=1 AND " + _file_scope_sql("f") + ") "
+                "AS _in_scope "
                 "FROM video_wishlist w WHERE w.kind='movie' "
                 "AND w.tmdb_id IN (SELECT tmdb_id FROM movies WHERE has_file=1 "
                 "AND tmdb_id IS NOT NULL)").fetchall()
+                if r["_in_scope"] or not conn.execute(
+                    "SELECT 1 FROM media_files f JOIN movies m ON m.id = f.movie_id "
+                    "WHERE m.tmdb_id = ? LIMIT 1", (r["tmdb_id"],)).fetchone()]
+            movies = [{k: r[k] for k in r.keys() if k != "_in_scope"} for r in movies]
             eps = conn.execute(
                 "SELECT w.id AS wishlist_id, 'episode' AS kind, w.tmdb_id, w.title, "
                 "w.poster_url, w.season_number, w.episode_number, w.library_id, "
@@ -12582,14 +12657,15 @@ class VideoDatabase:
             # in its library; the title's own row by any file except one in
             # a library the title has a copy wanted in, so the 4K copy never
             # stands in for the 1080p one or the other way round
-            scope = _COPY_SCOPE_SQL
+            # file by file (#2501): a title with a 1080p and a 4K file
+            # owns each library's row by that library's file
             rows = [dict(r) for r in conn.execute(
                 "SELECT w.tmdb_id, w.title, w.year, w.poster_url, w.video_library_id, "
                 "EXISTS (SELECT 1 FROM movies m WHERE m.tmdb_id=w.tmdb_id AND m.has_file=1 "
-                "  AND " + scope + ") AS owned, "
+                "  AND " + _movie_scope_sql() + ") AS owned, "
                 "(SELECT GROUP_CONCAT(f.resolution) FROM movies m "
                 "  JOIN media_files f ON f.movie_id=m.id "
-                "  WHERE m.tmdb_id=w.tmdb_id AND m.has_file=1 AND " + scope + ") AS owned_resolutions, "
+                "  WHERE m.tmdb_id=w.tmdb_id AND m.has_file=1 AND " + _file_scope_sql("f") + ") AS owned_resolutions, "
                 # a copy's profile is its own (its library's default when it
                 # was added); never the title's, which is the other copy's
                 "COALESCE(w.quality_profile_id, CASE WHEN w.video_library_id IS NULL THEN COALESCE("
@@ -12838,10 +12914,10 @@ class VideoDatabase:
                 return [dict(r) for r in conn.execute(
                     "SELECT w.tmdb_id, w.title, w.year, w.poster_url, w.video_library_id, "
                     "EXISTS (SELECT 1 FROM movies m WHERE m.tmdb_id=w.tmdb_id AND m.has_file=1 "
-                    "  AND " + _COPY_SCOPE_SQL + ") AS owned, "
+                    "  AND " + _movie_scope_sql() + ") AS owned, "
                     "(SELECT GROUP_CONCAT(f.resolution) FROM movies m "
                     "  JOIN media_files f ON f.movie_id=m.id "
-                    "  WHERE m.tmdb_id=w.tmdb_id AND m.has_file=1 AND " + _COPY_SCOPE_SQL + ") "
+                    "  WHERE m.tmdb_id=w.tmdb_id AND m.has_file=1 AND " + _file_scope_sql("f") + ") "
                     "  AS owned_resolutions, "
                     "COALESCE(w.quality_profile_id, CASE WHEN w.video_library_id IS NULL THEN COALESCE("
                     "  (SELECT m.quality_profile_id FROM movies m WHERE m.tmdb_id=w.tmdb_id), "
@@ -16582,6 +16658,21 @@ class VideoDatabase:
                 "audio_channels, dynamic_range, atmos, audio_languages "
                 "FROM media_files WHERE movie_id=? ORDER BY size_bytes DESC",
                 (movie_id,)).fetchall()
+            # the library each version sits in (#2501): a movie with a 1080p
+            # file in Movies and a 4K file in Movies 4K says so
+            try:
+                file_libs = [dict(r) for r in conn.execute(
+                    "SELECT f.id AS file_id, l.id AS library_id, l.name AS library FROM media_files f "
+                    "JOIN video_file_libraries fl ON fl.media_file_id = f.id "
+                    "AND fl.relative_path = f.relative_path "
+                    "JOIN video_libraries l ON l.id = fl.library_id "
+                    "WHERE f.movie_id = ? ORDER BY f.size_bytes DESC", (movie_id,)).fetchall()]
+            except sqlite3.Error:   # a database from before #2501
+                file_libs = []
+            libraries = []
+            for r in file_libs:
+                if not any(x["id"] == r["library_id"] for x in libraries):
+                    libraries.append({"id": r["library_id"], "name": r["library"]})
         finally:
             conn.close()
         return {
@@ -16615,6 +16706,9 @@ class VideoDatabase:
             "file": (dict(files[0]) if files else None),       # best version (compat)
             "anime": self.anime_summary("movie", m["id"]),
             "files": [dict(x) for x in files],                 # all versions/editions
+            # every library its files sit in (#2501), and each file's
+            "libraries": libraries,
+            "file_libraries": file_libs,
         }
 
     # ── paged/filtered/sorted library query (server-side, like music) ─────────
@@ -16682,8 +16776,12 @@ class VideoDatabase:
         except (TypeError, ValueError):
             vlib = None
         if vlib:
-            where.append(f"{alias}.video_library_id = ?")
-            params.append(vlib)
+            # every library its files sit in (#2501): a movie with a 1080p
+            # and a 4K version is under both, once in the whole collection
+            where.append(f"({alias}.video_library_id = ? OR EXISTS (SELECT 1 FROM video_title_memberships vm "
+                         f"WHERE vm.kind = '{'show' if is_shows else 'movie'}' AND vm.title_id = {alias}.id "
+                         f"AND vm.library_id = ?))")
+            params.extend([vlib, vlib])
         if search:
             like = "%" + search + "%"
             if names_on:
