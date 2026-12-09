@@ -203,6 +203,26 @@ The folder must be outside the Music Library Folder, or the main library would s
 `
         },
         {
+            id: 'lib-more-libraries',
+            title: 'More Libraries',
+            lede: 'Classical, karaoke, music no metadata source knows: as many folders as you want, each with its own rules.',
+            body: `
+**Settings → Library → Folders → Music → More libraries** adds libraries after the secondary one. Each has a name, a folder and its own rules. **Add a library** starts from a preset you can change after: **Classical**, **Karaoke**, **Underground**, **Holiday** or **Empty**.
+
+**The rules** (any one is enough):
+- **Genre is**: words split by | or commas, checked against the album's genres and the artist's main genre, and their parent genres from the genre tree. So \`classical\` also takes baroque, opera and chamber music. A genre counts whole: neoclassical darkwave is not classical. Your own Genre parents lines count too
+- **Words**: whole words in the album title, the album artist or a genre, like \`karaoke|instrumental\`. Karaokee or Instrumentality never count
+- **No metadata match**: albums the metadata sources were asked about and none knew. A download or import that was matched from its own file tags because no source found it, or one filed under Unknown Artist. For albums you already have: no id on the album or any of its tracks, and both your primary metadata source and MusicBrainz have looked and found nothing. An album they have not both looked at yet, or one a source failed to answer for, never counts
+- **Holiday music**: the same holiday rule as the secondary library
+
+**Order matters.** The secondary library is asked first, then these from the top. The first library whose rules match takes the album, so a Christmas karaoke album goes to Holiday when Holiday is asked first. The up and down arrows change the order.
+
+Everything else works like the secondary library: the album decides, never the track; an album you already have stays where its files are when more of its tracks download; the naming template is kept; **Preview** then **Move** files the albums you already have, for that library only, and nothing moves until you ask. Move takes exactly the albums the preview listed and runs in the background, counting as it goes. Moving to another drive copies each album into a hidden folder, checks every file arrived whole, puts it in place and only then deletes the original files it copied. A restart in the middle finishes or undoes the move on the next start. A track that downloads while its album moves goes to the new library, and a file that turns up in the old folder during the move is left there and counted. An old file another program still has open is removed later, at the next start or scan; each folder joins your Additional Music Libraries, counts as owned even when the media server can't see it, and is checked after each scan.
+
+Each folder must be outside the Music Library Folder, every profile's own library, the audiobook, download, import and Lidarr folders, and every library asked before it that is on. A library whose folder clashes stays off and says why on its row. There can be up to 20. Turning a library off leaves its folder and files where they are, and Reorganize keeps them there. Removing one leaves the folder in your Additional Music Libraries, and from then on Reorganize files its albums like any other music folder's, into the Music Library Folder.
+`
+        },
+        {
             id: 'lib-watch',
             title: 'Live Folder Watching',
             lede: 'Music you add, retag, move or delete by hand shows up on its own, one album at a time.',

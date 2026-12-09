@@ -3932,6 +3932,204 @@
       "asked": "guard-probe",
       "shows": ["library.secondary_album_titles"]
     },
+    "#extra-library-classical-enabled": {
+      "sel": "#extra-library-classical-enabled",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "library": {
+            "extra_libraries": [
+              {
+                "id": "classical",
+                "enabled": true,
+                "name": "Classical",
+                "path": "/music-classical",
+                "genres": "classical",
+                "keywords": "",
+                "unmatched": false,
+                "match_holiday": false
+              }
+            ],
+            "music_paths": ["/music-classical"]
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["library.extra_libraries", "library.music_paths"]
+    },
+    "#extra-library-classical-path": {
+      "sel": "#extra-library-classical-path",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "/music-classical",
+      "to": "/music-classical-guard",
+      "saves": {
+        "settings": {
+          "library": {
+            "extra_libraries": [
+              {
+                "id": "classical",
+                "enabled": false,
+                "name": "Classical",
+                "path": "/music-classical-guard",
+                "genres": "classical",
+                "keywords": "",
+                "unmatched": false,
+                "match_holiday": false
+              }
+            ]
+          }
+        }
+      },
+      "before": ["Unlock"],
+      "asked": "/music-classical-guard",
+      "shows": ["library.extra_libraries"]
+    },
+    "#extra-library-classical-name": {
+      "sel": "#extra-library-classical-name",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "Classical",
+      "to": "Classical-guard",
+      "saves": {
+        "settings": {
+          "library": {
+            "extra_libraries": [
+              {
+                "id": "classical",
+                "enabled": false,
+                "name": "Classical-guard",
+                "path": "/music-classical",
+                "genres": "classical",
+                "keywords": "",
+                "unmatched": false,
+                "match_holiday": false
+              }
+            ]
+          }
+        }
+      },
+      "asked": "Classical-guard",
+      "shows": ["library.extra_libraries"]
+    },
+    "#extra-library-classical-genres": {
+      "sel": "#extra-library-classical-genres",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "classical",
+      "to": "classical-guard",
+      "saves": {
+        "settings": {
+          "library": {
+            "extra_libraries": [
+              {
+                "id": "classical",
+                "enabled": false,
+                "name": "Classical",
+                "path": "/music-classical",
+                "genres": "classical-guard",
+                "keywords": "",
+                "unmatched": false,
+                "match_holiday": false
+              }
+            ]
+          }
+        }
+      },
+      "asked": "classical-guard",
+      "shows": ["library.extra_libraries"]
+    },
+    "#extra-library-classical-keywords": {
+      "sel": "#extra-library-classical-keywords",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "guard-probe",
+      "saves": {
+        "settings": {
+          "library": {
+            "extra_libraries": [
+              {
+                "id": "classical",
+                "enabled": false,
+                "name": "Classical",
+                "path": "/music-classical",
+                "genres": "classical",
+                "keywords": "guard-probe",
+                "unmatched": false,
+                "match_holiday": false
+              }
+            ]
+          }
+        }
+      },
+      "asked": "guard-probe",
+      "shows": ["library.extra_libraries"]
+    },
+    "#extra-library-classical-unmatched": {
+      "sel": "#extra-library-classical-unmatched",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "library": {
+            "extra_libraries": [
+              {
+                "id": "classical",
+                "enabled": false,
+                "name": "Classical",
+                "path": "/music-classical",
+                "genres": "classical",
+                "keywords": "",
+                "unmatched": true,
+                "match_holiday": false
+              }
+            ]
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["library.extra_libraries"]
+    },
+    "#extra-library-classical-holiday": {
+      "sel": "#extra-library-classical-holiday",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "library": {
+            "extra_libraries": [
+              {
+                "id": "classical",
+                "enabled": false,
+                "name": "Classical",
+                "path": "/music-classical",
+                "genres": "classical",
+                "keywords": "",
+                "unmatched": false,
+                "match_holiday": true
+              }
+            ]
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["library.extra_libraries"]
+    },
     "input[type=\"text\"][aria-label=\"Sample folder\"][placeholder=\"/samples or C:\\\\Samples\"]": {
       "sel": "input[type=\"text\"][aria-label=\"Sample folder\"][placeholder=\"/samples or C:\\\\Samples\"]",
       "weak": "context",
@@ -14697,6 +14895,13 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#video-slow-eta-group \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "video-slow-eta-group",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#video-alt-title-countries-group \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "video-alt-title-countries-group",
@@ -15819,6 +16024,81 @@
     },
     "#secondary-preview": {
       "id": "secondary-preview",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#extra-library-classical-up": {
+      "id": "extra-library-classical-up",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#extra-library-classical-down": {
+      "id": "extra-library-classical-down",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#extra-library-classical-remove": {
+      "id": "extra-library-classical-remove",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#extra-libraries \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "extra-libraries",
+      "count": 3,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#extra-libraries \"Unlock\"": {
+      "label": "Unlock",
+      "anchor": "extra-libraries",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#extra-library-classical-preview": {
+      "id": "extra-library-classical-preview",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#extra-libraries-add \"More about this setting\"": {
+      "label": "More about this setting",
+      "anchor": "extra-libraries-add",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#extra-library-add-classical": {
+      "id": "extra-library-add-classical",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#extra-library-add-karaoke": {
+      "id": "extra-library-add-karaoke",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#extra-library-add-underground": {
+      "id": "extra-library-add-underground",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#extra-library-add-holiday": {
+      "id": "extra-library-add-holiday",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#extra-library-add-library": {
+      "id": "extra-library-add-library",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"

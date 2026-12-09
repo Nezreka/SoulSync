@@ -1182,6 +1182,10 @@ class ConfigManager:
                 "secondary_match_holiday": True,
                 "secondary_genres": "",
                 "secondary_album_titles": "",
+                # more libraries like the secondary one, asked after it in
+                # this order, the first match wins: [{id, enabled, name, path,
+                # genres, keywords, unmatched, match_holiday}]
+                "extra_libraries": [],
                 "podcasts_path": default_podcast_path,
                 "audiobooks_path": default_audiobook_path,
                 # extra folders an existing audiobook collection lives in (a

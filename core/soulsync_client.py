@@ -362,7 +362,10 @@ class SoulSyncClient(MediaServerBase):
             # prevent, just inflicted by SoulSync on itself instead of by Plex.
             # Also skips the usual hidden clutter (.Trash, .DS_Store dirs, …),
             # none of which is ever a music library.
-            _dirs[:] = [d for d in _dirs if not d.startswith('.')]
+            # a library move's copy and old folder (core/library_rules.py)
+            # are skipped by their ending too
+            _dirs[:] = [d for d in _dirs if not d.startswith('.')
+                        and not d.lower().endswith(('.soulsync-moving', '.soulsync-old'))]
             for filename in files:
                 # a dotfile is never a library track: soulsync's own work
                 # files (.name.ssync-tmp.flac) and the system's ._ junk

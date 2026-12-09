@@ -131,6 +131,18 @@
   },
   "library": {
     "audiobooks_additional_paths": ["/mnt/oldbooks"],
+    "extra_libraries": [
+      {
+        "enabled": false,
+        "genres": "classical",
+        "id": "classical",
+        "keywords": "",
+        "match_holiday": false,
+        "name": "Classical",
+        "path": "/music-classical",
+        "unmatched": false
+      }
+    ],
     "redownload_externally_deleted": false,
     "watch_folders": true,
     "watch_poll_minutes": 15,

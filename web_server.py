@@ -5049,6 +5049,14 @@ def handle_settings():
                     return jsonify({"success": False, "error": str(exc)}), 400
                 mb_settings.update(base_url=mb_url, request_interval=mb_interval)
 
+            # more libraries (#2332): the list's shape and its cap. a folder
+            # that clashes is saved and shown as that library's problem
+            if isinstance(new_settings.get('library'), dict) and 'extra_libraries' in new_settings['library']:
+                from core.library_rules import validate_extra_libraries
+                _extra_err = validate_extra_libraries(new_settings['library']['extra_libraries'])
+                if _extra_err:
+                    return jsonify({"success": False, "error": _extra_err}), 400
+
             # Anti-lockout: refuse to turn ON login mode until the admin account
             # has a password — otherwise enabling it would lock everyone out.
             _sec_in = new_settings.get('security') or {}
@@ -27776,6 +27784,14 @@ def start_runtime_services():
         # download_batches is empty here (no batch survives a restart), so every
         # tree on disk is an orphan by definition, and this runs before any new
         # batch can claim a staging directory.
+        # a move between music libraries a restart cut short (#2332): its
+        # copy is removed, or its source files deleted once the catalogue
+        # points at the copy. before any download can be filed
+        try:
+            from core.library_rules import recover_moves
+            recover_moves()  # says each one in the log
+        except Exception as _move_err:  # noqa: BLE001
+            logger.debug("[Startup] library move recovery skipped: %s", _move_err)
         try:
             from core.downloads.atomic_recovery import recover_orphan_staging
             from core.imports.paths import library_root_for_profile, shared_transfer_root
@@ -27787,8 +27803,16 @@ def start_runtime_services():
                         _libraries.append(_own)
             except Exception as _lib_err:
                 logger.debug("[Startup] Could not enumerate own libraries: %s", _lib_err)
+            # an album staged for a library a rule files it in (#2332)
+            # stages under that folder: its orphans are found there too
+            _staged_under = list(_libraries)
+            try:
+                from core.library_rules import secondary_roots as _rule_roots
+                _staged_under += [r for r in _rule_roots() if r not in _staged_under]
+            except Exception as _rules_err:  # noqa: BLE001
+                logger.debug("[Startup] library rule folders unavailable: %s", _rules_err)
             _recovery = recover_orphan_staging(
-                _libraries,
+                _staged_under,
                 live_batch_ids=set(download_batches.keys()),
                 enabled=bool(config_manager.get('album_downloads.atomic_recover_orphans', True)),
             )
@@ -27806,12 +27830,14 @@ def start_runtime_services():
             def _leftover_roots():
                 roots = list(_fixed_roots)
                 for _root_fn in ('core.imports.paths:lidarr_transfer_root',
-                                 'core.library_rules:secondary_root',
+                                 'core.library_rules:secondary_roots',
                                  'core.audiobook_routing:audiobook_root'):
                     try:
                         _mod, _fn = _root_fn.split(':')
                         _extra = getattr(__import__(_mod, fromlist=[_fn]), _fn)()
-                        if _extra:
+                        if isinstance(_extra, list):
+                            roots.extend(_extra)
+                        elif _extra:
                             roots.append(_extra)
                     except Exception as _root_err:  # noqa: BLE001
                         logger.debug("[Startup] %s unavailable: %s", _root_fn, _root_err)
