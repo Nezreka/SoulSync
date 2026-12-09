@@ -1395,12 +1395,23 @@
     /** the badge counts what waits for an answer. the button hides only
      *  when nothing waits and nothing is on the way (#2593: an admin with
      *  13 on the way lost the button). active undefined: the page's own
-     *  list, which can only bring the button back */
-    function setBadge(n, active) {
+     *  list, which can only bring the button back. anime: how many of the
+     *  waiting are anime asks (the server says only while there is an anime
+     *  side): the main badge is the rest, the anime badge beside it is
+     *  anime; the two add up to n */
+    function setBadge(n, active, anime) {
         var b = $('[data-video-requests-badge]');
         if (!b) return;
-        b.textContent = n;
-        b.classList.toggle('hidden', !n);
+        var a = Math.max(0, Math.min(Number(anime) || 0, n));
+        b.textContent = n - a;
+        b.classList.toggle('hidden', !(n - a));
+        var ab = $('[data-video-requests-anime-badge]');
+        if (ab) {
+            ab.textContent = a;
+            ab.classList.toggle('hidden', !a);
+            // waiting on this profile: anime's outline goes amber too (#2821)
+            ab.classList.toggle('dl-nav-badge--attention', !!(state.moderator && a));
+        }
         // waiting on this profile to answer: amber, and the dashboard row (#2821)
         if (window.reportRequestsPending) window.reportRequestsPending('video', state.moderator ? n : 0);
         var nav = b.closest('.nav-button');
@@ -1426,7 +1437,9 @@
                 state.moderator = !!d.moderator;
                 state.seeAll = !!d.see_all;
                 state.acquisition = d.acquisition || null;
-                setBadge(d.pending || 0);
+                setBadge(d.pending || 0, undefined, state.rows.filter(function (r) {
+                    return r.status === 'pending' && r.anime;
+                }).length);
                 remember(d);
                 render();
                 // back from a title opened here: the same card, in view (#2715)
@@ -2092,7 +2105,7 @@
             .then(function (d) {
                 if (!d || !d.success) return;
                 state.moderator = !!d.moderator;
-                setBadge(d.pending || 0, d.active || 0);
+                setBadge(d.pending || 0, d.active || 0, d.anime || 0);
             })
             .catch(function () { /* non-critical */ });
     }

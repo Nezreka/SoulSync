@@ -52005,6 +52005,13 @@ body.max-performance #page-particles-canvas {
     box-shadow: 0 0 0 2px rgba(var(--warning-rgb), 0.28);
 }
 
+/* anime's badge with asks waiting on you: the same outline, in amber */
+.dl-nav-badge.dl-nav-badge--anime.dl-nav-badge--attention {
+    background: transparent;
+    color: rgb(var(--warning-rgb));
+    box-shadow: inset 0 0 0 1px rgba(var(--warning-rgb), 0.7);
+}
+
 /* the Requests button itself, while something waits on you */
 .nav-button.nav-attention:not(.active) .nav-icon {
     color: var(--warning);
@@ -61588,6 +61595,11 @@ html.nav-pending .side-toggle { visibility: hidden; }
     background: rgb(var(--warning-rgb));
     color: rgb(var(--on-warning-rgb));
     opacity: 1;
+}
+/* anime asks waiting on you: the outline goes amber, as in the sidebar */
+.nav-hub-count--anime.nav-hub-count--attention {
+    background: transparent;
+    color: rgb(var(--warning-rgb));
 }
 
 /* the way into the picker. quiet on purpose, it's not a page. */
