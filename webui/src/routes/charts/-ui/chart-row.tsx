@@ -1,7 +1,12 @@
 /** the pieces every chart entry shares: how it moved, whether you own it,
  *  its cover with a play button, and the compact numbered row */
 
+import { AddToPlaylistButton } from '@/features/playlists/add-to-playlist';
+import { useMusicGet } from '@/platform/shell/download-rights';
+
 import { type ChartRow, moveLabel, moveTone } from '../-charts.api';
+import { openSearchTrack } from '../../search/-search.actions';
+import { chartSearchTrack, wishlistChartRow } from './chart-play';
 import s from './charts.module.css';
 
 export function moveTitle(row: ChartRow): string {
@@ -70,6 +75,69 @@ export function Art({
   );
 }
 
+/**
+ * #2545: a chart song's own actions, the ones search rows have: add to a
+ * playlist, and for one you don't own, wishlist it or get it now through the
+ * same download modal. a profile that asks first gets one Request (the
+ * wishlist add, which is the request); one that can't get music (#2166) has
+ * neither.
+ */
+export function ChartSongActions({ row }: { row: ChartRow }) {
+  const { verb, asksFirst, cantRequest } = useMusicGet();
+  const missing = row.owned !== true;
+  const wishVerb = asksFirst ? 'Request' : 'Add to wishlist';
+  return (
+    <span className={s.rowActions}>
+      <AddToPlaylistButton
+        track={{
+          track_name: row.title,
+          artist_name: row.artist,
+          album_name: row.album ?? '',
+          image_url: row.image ?? null,
+          ...(row.deezer_id ? { source: 'deezer', source_id: String(row.deezer_id) } : {}),
+        }}
+        className={s.action}
+        size={15}
+      />
+      {missing && !cantRequest ? (
+        <>
+          <button
+            type="button"
+            className={s.action}
+            title={wishVerb}
+            aria-label={`${wishVerb} ${row.title}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              void wishlistChartRow(row);
+            }}
+          >
+            <svg className={s.glyph} viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z" />
+            </svg>
+          </button>
+          {/* asking first, the wishlist add is the request: one Request, not two */}
+          {asksFirst ? null : (
+            <button
+              type="button"
+              className={s.action}
+              title={verb}
+              aria-label={`${verb} ${row.title}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                void openSearchTrack(chartSearchTrack(row));
+              }}
+            >
+              <svg className={s.glyph} viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 3v12M8 11l4 4 4-4M5 21h14" />
+              </svg>
+            </button>
+          )}
+        </>
+      ) : null}
+    </span>
+  );
+}
+
 export function ChartRowView({
   row,
   kind,
@@ -104,6 +172,7 @@ export function ChartRowView({
           </span>
         ) : null}
         <Owned row={row} />
+        {kind === 'songs' ? <ChartSongActions row={row} /> : null}
       </span>
     </li>
   );

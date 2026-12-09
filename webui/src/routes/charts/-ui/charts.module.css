@@ -220,6 +220,44 @@
   align-items: center;
 }
 
+.rowActions {
+  display: inline-flex;
+  gap: 2px;
+  align-items: center;
+}
+
+.action {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--text-2);
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) ease,
+    color var(--dur-fast) ease;
+}
+
+.action:hover,
+.action:focus-visible {
+  background: var(--elev-a06);
+  color: var(--text-1);
+}
+
+.glyph {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
 /* ── the page ─────────────────────────────────────────────────── */
 
 .page {

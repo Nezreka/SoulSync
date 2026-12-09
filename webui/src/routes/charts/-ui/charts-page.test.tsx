@@ -4,10 +4,12 @@ import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { server } from '@/test/msw';
+import { ADULT, LISTEN_ONLY, TEEN, clearPerms, stubPerms } from '@/test/perms';
 import { createTestQueryClient } from '@/test/query-client';
+import { createShellBridge } from '@/test/shell-bridge';
 
 import { moveLabel, moveTone } from '../-charts.api';
-import { chartTracks } from './chart-play';
+import { chartTracks, chartWishlistBody } from './chart-play';
 import { ChartsPage, GIVE_UP_MS, REST_PREVIEW } from './charts-page';
 import { TopChartsShelf } from './top-charts-shelf';
 
@@ -86,6 +88,9 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  clearPerms();
+  delete window.SoulSyncWebShellBridge;
+  delete window.openDownloadMissingModalForArtistAlbum;
 });
 
 const wrap = (node: React.ReactNode) =>
@@ -253,20 +258,112 @@ describe('charts', () => {
     expect(queued.every((t: { file_path?: string }) => t.file_path)).toBe(true);
   });
 
-  it('a missing song with auto-download off says why instead of failing in the player', async () => {
+  it('#2545: a missing song with auto-download off plays its preview from the stream source', async () => {
+    const bridge = createShellBridge();
+    window.SoulSyncWebShellBridge = bridge;
+    const streamAsks: unknown[] = [];
+    server.use(
+      // not in the library (yet): resolve misses
+      http.post('/api/stats/resolve-track', () => HttpResponse.json({ success: false })),
+      // the server picks the source from Settings > Stream and preview source
+      http.post('/api/enhanced-search/stream-track', async ({ request }) => {
+        streamAsks.push(await request.json());
+        return HttpResponse.json({
+          success: true,
+          result: { username: 'deezer_preview', filename: 'clip.mp3', preview: true },
+        });
+      }),
+    );
     wrap(<ChartsPage />);
     await screen.findByRole('heading', { name: 'Top in France' });
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Play Song 3' }));
     });
+    await waitFor(() => expect(bridge.startStream).toHaveBeenCalledTimes(1));
+    expect(streamAsks[0]).toMatchObject({ track_name: 'Song 3', artist_name: 'Artist 3' });
+    expect(bridge.startStream).toHaveBeenCalledWith(
+      expect.objectContaining({ filename: 'clip.mp3', preview: true }),
+    );
+    // never a queue of songs that would stop on "auto-download is disabled"
     expect(window.playTrackList).not.toHaveBeenCalled();
-    expect(window.showToast).toHaveBeenCalledWith(expect.stringContaining('auto-download'), 'info');
   });
 
   it('with auto-download on, missing songs go in the queue too', () => {
     const rows = [row(1), row(2)] as Parameters<typeof chartTracks>[0];
     expect(chartTracks(rows, 0, true)).toHaveLength(2);
     expect(chartTracks(rows, 0, false)).toHaveLength(1);
+  });
+
+  it('#2545: a missing song offers playlist, wishlist and download; an owned one only playlist', async () => {
+    stubPerms(ADULT, { isAdmin: true });
+    wrap(<TopChartsShelf />);
+    await waitFor(() => expect(document.querySelectorAll('[data-chart-row]')).toHaveLength(10));
+    const missing = document.querySelector('[data-chart-row="3"]') as HTMLElement;
+    const owned = document.querySelector('[data-chart-row="2"]') as HTMLElement;
+    expect(within(missing).getByRole('button', { name: 'Add Song 3 to a playlist' })).toBeTruthy();
+    expect(within(missing).getByRole('button', { name: 'Add to wishlist Song 3' })).toBeTruthy();
+    expect(within(missing).getByRole('button', { name: 'Download Song 3' })).toBeTruthy();
+    expect(within(owned).getByRole('button', { name: 'Add Song 2 to a playlist' })).toBeTruthy();
+    expect(within(owned).queryByRole('button', { name: /wishlist|Download/ })).toBeNull();
+  });
+
+  it('#2545: download opens the same single track modal search uses', async () => {
+    stubPerms(ADULT, { isAdmin: true });
+    const open = vi.fn(async () => undefined);
+    window.openDownloadMissingModalForArtistAlbum = open as never;
+    wrap(<TopChartsShelf />);
+    await waitFor(() => expect(document.querySelectorAll('[data-chart-row]')).toHaveLength(10));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Download Song 3' }));
+    });
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+    const [, name, tracks] = open.mock.calls[0] as unknown as [string, string, { name: string }[]];
+    expect(name).toBe('Artist 3 - Song 3');
+    expect(tracks[0]).toMatchObject({ name: 'Song 3' });
+  });
+
+  it('#2545: wishlist posts the song with its album, the route refuses one without', async () => {
+    stubPerms(ADULT, { isAdmin: true });
+    const sent: unknown[] = [];
+    server.use(
+      http.post('/api/add-album-to-wishlist', async ({ request }) => {
+        sent.push(await request.json());
+        return HttpResponse.json({ success: true, message: "Added 'Song 3' to wishlist" });
+      }),
+    );
+    wrap(<TopChartsShelf />);
+    await waitFor(() => expect(document.querySelectorAll('[data-chart-row]')).toHaveLength(10));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Add to wishlist Song 3' }));
+    });
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({
+      track: { name: 'Song 3', artists: [{ name: 'Artist 3' }] },
+      artist: { name: 'Artist 3' },
+      album: { name: 'LP' },
+      source_type: 'chart',
+    });
+    expect(window.showToast).toHaveBeenCalledWith("Added 'Song 3' to wishlist", 'success');
+    // a single with no album still names one
+    expect(chartWishlistBody(row(5, { album: null })).album.name).toBe('Song 5');
+  });
+
+  it('#2545: a profile that asks first says Request; one that cannot get music has neither', async () => {
+    stubPerms(TEEN);
+    const { unmount } = wrap(<TopChartsShelf />);
+    await waitFor(() => expect(document.querySelectorAll('[data-chart-row]')).toHaveLength(10));
+    const missing = document.querySelector('[data-chart-row="3"]') as HTMLElement;
+    expect(within(missing).getAllByRole('button', { name: 'Request Song 3' })).toHaveLength(1);
+    expect(within(missing).queryByRole('button', { name: 'Download Song 3' })).toBeNull();
+    unmount();
+
+    stubPerms(LISTEN_ONLY);
+    wrap(<TopChartsShelf />);
+    await waitFor(() => expect(document.querySelectorAll('[data-chart-row]')).toHaveLength(10));
+    const row3 = document.querySelector('[data-chart-row="3"]') as HTMLElement;
+    expect(within(row3).queryByRole('button', { name: /Request|Download|wishlist/ })).toBeNull();
+    // a playlist add is not getting music: it stays
+    expect(within(row3).getByRole('button', { name: 'Add Song 3 to a playlist' })).toBeTruthy();
   });
 
   it('the discover shelf shows the top ten and the way to the full chart', async () => {
