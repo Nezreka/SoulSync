@@ -165,7 +165,9 @@ _DEEZER_EMPTY_PATHS = ('/images/artist//', '/images/cover//', '/images/playlist/
 # artwork/...` in particular starts with `/api/`, which `normalize_image_url`
 # used to read as "old Navidrome API path" and rewrite into a Subsonic URL,
 # turning a working local artwork URL into an unreachable media-server one.
-_SOULSYNC_IMAGE_PATH_PREFIXES = ('/api/image-cache/', '/api/library/v2/artwork/')
+# /api/navidrome/cover/ is SoulSync's own cover route: a second pass used to
+# read it as an old Navidrome path and send it to Navidrome, which 404s (#2520)
+_SOULSYNC_IMAGE_PATH_PREFIXES = ('/api/image-cache/', '/api/library/v2/artwork/', '/api/navidrome/cover/')
 
 
 def is_placeholder_image_url(url: str | None) -> bool:

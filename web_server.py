@@ -6242,6 +6242,9 @@ def navidrome_cover(cover_id):
         client = media_server_engine.client('navidrome')
         if not client:
             return '', 404
+        # the client connects lazily: until something else had connected it,
+        # build_cover_art_url had no base url and every cover 404'd (#2520)
+        client.ensure_connection()
         url = client.build_cover_art_url(cover_id)
         if not url:
             return '', 404
