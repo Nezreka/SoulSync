@@ -32,6 +32,7 @@ import {
   useSettings,
 } from './library-card';
 import { ServerFoldersSection } from './library-coverage';
+import { ExtraLibraries } from './library-extra';
 import { FolderWatchSection } from './library-folder-watch';
 import { LidarrImport } from './library-lidarr-import';
 import { SecondaryLibrary, withSecondaryFolder } from './library-secondary';
@@ -166,6 +167,19 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
   }, [loads]); // eslint-disable-line react-hooks/exhaustive-deps
   const saveList = (key: string, rows: string[]) =>
     store.set('library', key, rows.map((r) => r.trim()).filter(Boolean));
+  // a library card's folder joins the additional music libraries (#2473)
+  const libraryFolder = (path: string, replaces: string | null) => {
+    // the saved list, not this page's rows: on a load the card can ask
+    // before the rows are filled in, and saving those would drop folders
+    const saved = (store.getState().settings.library?.music_paths as string[] | undefined) || [];
+    const rows = saved.map((r) => String(r).trim()).filter(Boolean);
+    const { next, added } = withSecondaryFolder(rows, path, replaces);
+    if (next.length !== rows.length || next.some((r, i) => r !== rows[i])) {
+      setMusic(next);
+      saveList('music_paths', next);
+    }
+    return added;
+  };
 
   // the install default warns on the field it is about (bare metal only)
   const defaultOut = isInstallDefault(transfer);
@@ -444,22 +458,9 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
 
       <LidarrImport />
 
-      <SecondaryLibrary
-        store={store}
-        onFolder={(path, replaces) => {
-          // the saved list, not this page's rows: on a load the card can ask
-          // before the rows are filled in, and saving those would drop folders
-          const saved =
-            (store.getState().settings.library?.music_paths as string[] | undefined) || [];
-          const rows = saved.map((r) => String(r).trim()).filter(Boolean);
-          const { next, added } = withSecondaryFolder(rows, path, replaces);
-          if (next.length !== rows.length || next.some((r, i) => r !== rows[i])) {
-            setMusic(next);
-            saveList('music_paths', next);
-          }
-          return added;
-        }}
-      />
+      <SecondaryLibrary store={store} onFolder={libraryFolder} />
+
+      <ExtraLibraries store={store} onFolder={libraryFolder} />
 
       {/* every music folder the media server has, and whether SoulSync scans
           it (library-coverage.tsx). "Add as a library folder" adds a row to

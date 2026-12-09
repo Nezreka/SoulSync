@@ -46,6 +46,8 @@ def config(folders, monkeypatch):
                   "library.secondary_name": "Holiday", "library.secondary_match_holiday": True})
     real = R.rules
     monkeypatch.setattr(R, "rules", lambda config=None: real(config or cfg))
+    # the libraries after the secondary one read the same stand-in, never live config
+    monkeypatch.setattr(R, "_config", lambda: cfg)
     R.forget_decisions()
     H.forget_cache()
     yield cfg
@@ -327,7 +329,8 @@ def test_the_server_not_seeing_the_folder_is_a_warning(config, db, folders, monk
         conn.commit()
     result = R.visibility_check(db, server="navidrome")
     assert result["hidden"] and result["files_on_disk"] == 1
-    monkeypatch.setattr(R, "visibility_check", lambda database=None, server=None: result)
+    monkeypatch.setattr(R, "visibility_check",
+                        lambda database=None, server=None, current=None: result)
     R.after_scan(db)
     R.after_scan(db)
     assert len(notes) == 1 and notes[0][0] == "warning"  # once, not every scan
@@ -356,3 +359,191 @@ def test_the_folder_joins_the_library_folders_once(config, folders):
     assert R.ensure_library_folder(config)
     assert not R.ensure_library_folder(config)
     assert config.values["library.music_paths"] == ["/archive", str(second)]
+
+
+# ── more libraries after the secondary one (genre, keyword, unmatched) ──────
+
+@pytest.fixture
+def extras(config, folders, tmp_path):
+    """the secondary (holiday) library, then classical, karaoke and
+    underground, in that order"""
+    made = {}
+    for name in ("Classical", "Karaoke", "Underground"):
+        made[name] = tmp_path / name
+        made[name].mkdir()
+    config.values[R.EXTRA_KEY] = [
+        {"id": "classical", "enabled": True, "name": "Classical",
+         "path": str(made["Classical"]), "genres": "classical"},
+        {"id": "karaoke", "enabled": True, "name": "Karaoke",
+         "path": str(made["Karaoke"]), "keywords": "karaoke|sing along"},
+        {"id": "underground", "enabled": True, "name": "Underground",
+         "path": str(made["Underground"]), "unmatched": True},
+    ]
+    return made
+
+
+def _matched(ctx, album_id="1A2B3C"):
+    ctx["album"]["id"] = album_id
+    ctx["source"] = "spotify"
+    return ctx
+
+
+def test_extra_libraries_read_in_order(config, extras):
+    libs = R.all_rules()
+    assert [lib.id for lib in libs] == ["secondary", "classical", "karaoke", "underground"]
+    assert all(lib.active for lib in libs)
+    # a new library leaves holiday matching off unless asked
+    assert not libs[1].match_holiday and libs[1].roll_up and not libs[0].roll_up
+
+
+def test_extra_library_entries_are_checked(config, folders):
+    config.values[R.EXTRA_KEY] = [{"name": "A", "enabled": True}, "junk",
+                                  {"id": "x", "name": "B"}, {"id": "x", "name": "C"}]
+    libs = R.extra_rules()
+    assert [lib.id for lib in libs] == ["library-2", "x", "x-x"]
+    assert libs[0].problem == "no folder set" and not libs[1].enabled
+    config.values[R.EXTRA_KEY] = "not a list"
+    assert R.extra_rules() == []
+
+
+def test_a_folder_inside_an_earlier_library_is_refused(config, folders):
+    main, second = folders
+    config.values[R.EXTRA_KEY] = [
+        {"id": "kids", "enabled": True, "path": str(second / "Kids"), "genres": "kids"},
+        {"id": "deep", "enabled": True, "path": str(main / "Deep"), "genres": "jazz"},
+    ]
+    kids, deep = R.all_rules()[1:]
+    assert not kids.active and "Holiday" in kids.problem
+    assert not deep.active and "inside the main library" in deep.problem
+    assert R.secondary_roots() == [str(second)]
+
+
+def test_genres_roll_up_in_extra_libraries_only(config, extras):
+    classical = R.library_by_id("classical")
+    # baroque and opera sit under classical in the genre tree (#2373)
+    assert R.album_matches(classical, artist="X", album="Y", album_genres=["Baroque"]) == (True, "genre")
+    assert R.album_matches(classical, artist="X", album="Y", album_genres=["Opera"])[0]
+    assert not R.album_matches(classical, artist="X", album="Y", album_genres=["Jazz"])[0]
+    # the secondary library keeps its plain "genre contains"
+    config.values["library.secondary_genres"] = "classical"
+    assert not R.album_matches(R.rules(), artist="X", album="Y", album_genres=["Baroque"])[0]
+
+
+def test_keywords_are_whole_words_in_title_artist_or_genre(config, extras):
+    karaoke = R.library_by_id("karaoke")
+    assert R.album_matches(karaoke, artist="X", album="Karaoke Hits Vol. 2") == (True, "keyword")
+    assert R.album_matches(karaoke, artist="The Karaoke Channel", album="Hits")[0]
+    assert R.album_matches(karaoke, artist="X", album="Y", album_genres=["Karaoke"])[0]
+    assert R.album_matches(karaoke, artist="X", album="Disney Sing Along Songs")[0]
+    assert not R.album_matches(karaoke, artist="X", album="Karaokee Nights")[0]
+
+
+def test_unmatched_only_counts_when_asked(config, extras):
+    under = R.library_by_id("underground")
+    assert R.album_matches(under, artist="X", album="Y", unmatched=True) == (True, "unmatched")
+    assert not R.album_matches(under, artist="X", album="Y", unmatched=False)[0]
+    assert not R.album_matches(R.library_by_id("classical"), artist="X", album="Y", unmatched=True)[0]
+    assert R.album_is_unmatched("Someone", None, "", '{}')
+    assert R.album_is_unmatched("Unknown Artist", "spotify-id")
+    assert not R.album_is_unmatched("Someone", None, "mbid")
+    assert not R.album_is_unmatched("Someone", None, '{"deezer": "123"}')
+
+
+def test_downloads_go_to_the_first_library_that_matches(config, db, folders, extras):
+    from core.imports.paths import transfer_root_for_context
+    main, second = folders
+    route = transfer_root_for_context
+    # holiday is asked first: a christmas karaoke album is holiday music
+    assert route(_matched(_ctx("Someone", "Christmas Karaoke"))) == str(second)
+    assert route(_matched(_ctx("Yo-Yo Ma", "Bach", ["Baroque"]))) == str(extras["Classical"])
+    assert route(_matched(_ctx("Someone", "Karaoke Party"))) == str(extras["Karaoke"])
+    # no metadata source matched it
+    assert route(_ctx("Basement Tapes", "Demo")) == str(extras["Underground"])
+    assert route(_matched(_ctx("Queen", "Jazz", ["rock"]))) == str(main)
+
+
+def test_order_decides_between_two_matching_libraries(config, db, folders, extras):
+    unknown_baroque = _ctx("Nobody", "Suites", ["Baroque"])
+    assert R.secondary_root_for_context(unknown_baroque, db) == str(extras["Classical"])
+    config.values[R.EXTRA_KEY] = list(reversed(config.values[R.EXTRA_KEY]))
+    R.forget_decisions()
+    assert R.secondary_root_for_context(unknown_baroque, db) == str(extras["Underground"])
+
+
+def test_an_owned_album_stays_in_its_extra_library(config, db, folders, extras):
+    main, _ = folders
+    with db._get_connection() as conn:
+        seed.track(conn, "Someone", "Pop Record", "Song",
+                   path=str(extras["Karaoke"] / "Someone" / "Pop Record" / "01.flac"))
+        seed.track(conn, "Nobody", "Demo", "Song",
+                   path=str(main / "Nobody" / "Demo" / "01.flac"))
+        conn.commit()
+    assert R.secondary_root_for_context(_matched(_ctx("Someone", "Pop Record")), db) == str(extras["Karaoke"])
+    # unmatched, but already in the main library: it is never split
+    assert R.secondary_root_for_context(_ctx("Nobody", "Demo"), db) is None
+
+
+def test_owned_albums_preview_per_library_first_match_wins(config, db, folders, extras, monkeypatch):
+    main, _ = folders
+    monkeypatch.setattr(R, "request_media_scan", lambda reason: True)
+    with db._get_connection() as conn:
+        _album_on_disk(conn, str(main / "Bach" / "Suites"), "Bach", "Suites", ["Prelude"],
+                       genres='["Baroque"]')
+        _album_on_disk(conn, str(main / "Basement" / "Demo"), "Basement", "Demo", ["Take 1"])
+        _album_on_disk(conn, str(main / "Queen" / "Jazz"), "Queen", "Jazz", ["Mustapha"],
+                       spotify_id="sp1", genres='["rock"]')
+        conn.commit()
+    # bach has no ids either, but classical is asked before underground
+    assert [i["title"] for i in R.plan_move(db, "classical")["items"]] == ["Suites"]
+    under = R.plan_move(db, "underground")
+    assert [i["title"] for i in under["items"]] == ["Demo"]
+    assert under["items"][0]["why"] == "unmatched"
+    assert R.plan_move(db, "karaoke")["items"] == []
+    assert R.plan_move(db, "nope") == {"active": False, "items": [], "problem": "no such library"}
+    # nothing moved by a preview
+    assert (main / "Basement" / "Demo").is_dir()
+    done = R.move_owned(apply=True, database=db, library="underground")
+    assert done["moved"] == 1
+    assert (extras["Underground"] / "Basement" / "Demo").is_dir()
+    assert (main / "Bach" / "Suites").is_dir() and (main / "Queen" / "Jazz").is_dir()
+
+
+def test_extra_folders_are_owned_roots_and_library_folders(config, db, folders, extras):
+    from core.library2.library_roots import SHARED, desired_roots, normalize_prefix
+    main, second = folders
+    roots = R.secondary_roots()
+    assert roots == [str(second), str(extras["Classical"]), str(extras["Karaoke"]),
+                     str(extras["Underground"])]
+    assert desired_roots(str(main), [], roots)[normalize_prefix(extras["Karaoke"])] == SHARED
+    with db._get_connection() as conn:
+        seed.track(conn, "Someone", "Karaoke Night", "Song",
+                   path=str(extras["Karaoke"] / "Someone" / "Karaoke Night" / "01.flac"))
+        conn.commit()
+        sql, params = on_server_sql("album", "a", "navidrome")
+        assert len(conn.execute(f"SELECT a.id FROM lib2_albums a WHERE {sql}", params).fetchall()) == 1
+    config.values["library.music_paths"] = [str(second)]
+    assert R.ensure_library_folder(config)
+    assert not R.ensure_library_folder(config)
+    assert config.values["library.music_paths"] == [str(second), str(extras["Classical"]),
+                                                    str(extras["Karaoke"]), str(extras["Underground"])]
+
+
+def test_every_library_is_checked_after_a_scan(config, db, folders, extras, monkeypatch):
+    notes = []
+    monkeypatch.setattr("core.profile_notify.notify_profile",
+                        lambda pid, msg, kind="info", link=None: notes.append(msg))
+    monkeypatch.setattr(R, "_last_checks", {})
+    folder = extras["Karaoke"] / "A" / "B"
+    folder.mkdir(parents=True)
+    (folder / "01.flac").write_bytes(b"x")
+    real = R.visibility_check
+    monkeypatch.setattr(R, "visibility_check",
+                        lambda database=None, server=None, current=None: real(database, "navidrome", current))
+    R.after_scan(db)
+    R.after_scan(db)
+    checks = R.last_checks()
+    assert checks["karaoke"]["hidden"] and not checks["classical"]["hidden"]
+    assert len(notes) == 1 and "Karaoke" in notes[0]
+    from core.help import health
+    found = {f["id"]: f for f in health.check_secondary_library()}
+    assert found["paths.secondary_library.karaoke"]["severity"] == "warning"

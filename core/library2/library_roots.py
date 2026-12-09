@@ -208,8 +208,10 @@ def configured_roots(database: Any = None) -> Dict[str, int]:
         shared = None
     extra: List[Optional[str]] = []
     try:
-        from core.library_rules import secondary_root
-        extra.append(secondary_root())
+        # every library folder a rule files albums in (#2332), the
+        # secondary one first
+        from core.library_rules import secondary_roots
+        extra.extend(secondary_roots())
     except Exception as exc:  # noqa: BLE001
         logger.debug("secondary library folder unavailable: %s", exc)
     return desired_roots(shared, own, extra)

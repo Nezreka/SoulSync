@@ -27799,12 +27799,14 @@ def start_runtime_services():
             def _leftover_roots():
                 roots = list(_fixed_roots)
                 for _root_fn in ('core.imports.paths:lidarr_transfer_root',
-                                 'core.library_rules:secondary_root',
+                                 'core.library_rules:secondary_roots',
                                  'core.audiobook_routing:audiobook_root'):
                     try:
                         _mod, _fn = _root_fn.split(':')
                         _extra = getattr(__import__(_mod, fromlist=[_fn]), _fn)()
-                        if _extra:
+                        if isinstance(_extra, list):
+                            roots.extend(_extra)
+                        elif _extra:
                             roots.append(_extra)
                     except Exception as _root_err:  # noqa: BLE001
                         logger.debug("[Startup] %s unavailable: %s", _root_fn, _root_err)

@@ -203,6 +203,26 @@ The folder must be outside the Music Library Folder, or the main library would s
 `
         },
         {
+            id: 'lib-more-libraries',
+            title: 'More Libraries',
+            lede: 'Classical, karaoke, music no metadata source knows: as many folders as you want, each with its own rules.',
+            body: `
+**Settings → Library → Folders → Music → More libraries** adds libraries after the secondary one. Each has a name, a folder and its own rules. **Add a library** starts from a preset you can change after: **Classical**, **Karaoke**, **Underground**, **Holiday** or **Empty**.
+
+**The rules** (any one is enough):
+- **Genre is**: words split by | or commas, checked against the album's genres and the artist's main genre, and their parent genres from the genre tree. So \`classical\` also takes baroque, opera and chamber music. Your own Genre parents lines count too
+- **Words**: whole words in the album title, the album artist or a genre, like \`karaoke|instrumental\`. Karaokee or Instrumentality never count
+- **No metadata match**: albums no metadata source matched. A download with no Spotify, Deezer, iTunes, MusicBrainz or other album or track id, or an import filed under Unknown Artist. For albums you already have: no Spotify or MusicBrainz id and no other id saved on the album
+- **Holiday music**: the same holiday rule as the secondary library
+
+**Order matters.** The secondary library is asked first, then these from the top. The first library whose rules match takes the album, so a Christmas karaoke album goes to Holiday when Holiday is asked first. The up and down arrows change the order.
+
+Everything else works like the secondary library: the album decides, never the track; an album you already have stays where its files are when more of its tracks download; the naming template is kept; **Preview** then **Move** files the albums you already have, for that library only, and nothing moves until you ask; each folder joins your Additional Music Libraries, counts as owned even when the media server can't see it, and is checked after each scan.
+
+Each folder must be outside the Music Library Folder and outside every library asked before it. A library whose folder clashes stays off. Removing a library leaves its folder and files where they are.
+`
+        },
+        {
             id: 'lib-watch',
             title: 'Live Folder Watching',
             lede: 'Music you add, retag, move or delete by hand shows up on its own, one album at a time.',

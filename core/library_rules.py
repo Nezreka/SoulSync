@@ -1,17 +1,24 @@
-"""secondary library rules (#2332).
+"""secondary library rules (#2332) and more libraries of the same kind.
 
 some music belongs in its own folder: holiday music that listener accounts
-only see in december, kids' music, a partner's collection. the media server
-gets that folder as a second library, and SoulSync files matching albums
-there instead of the main library.
+only see in december, kids' music, classical, karaoke, the obscure stuff no
+metadata source knows. the media server gets that folder as a library of its
+own, and SoulSync files matching albums there instead of the main library.
 
-- one folder and its match rules live in settings, library section (off by
-  default): ``secondary_enabled``, ``secondary_path``, ``secondary_name``,
-  ``secondary_match_holiday`` (core/holiday_music.py's album guess and the
-  album and artist holiday flags), ``secondary_genres`` (genre contains any
-  of these) and ``secondary_album_titles`` (album title matches any of
-  these, whole words). terms are split on | or commas. any rule matching
-  is enough.
+- the secondary library is the first one. its folder and match rules live in
+  settings, library section (off by default): ``secondary_enabled``,
+  ``secondary_path``, ``secondary_name``, ``secondary_match_holiday``
+  (core/holiday_music.py's album guess and the album and artist holiday
+  flags), ``secondary_genres`` (genre contains any of these) and
+  ``secondary_album_titles`` (album title matches any of these, whole words).
+  terms are split on | or commas. any rule matching is enough.
+- more libraries (``library.extra_libraries``, a list) come after it, in
+  order: each one a name, a folder and its own rules. on top of the ones
+  above, their ``genres`` also match through the genre tree (#2373, so
+  baroque counts for classical), ``keywords`` are whole words in the album
+  title, the album artist or a genre (karaoke, instrumental), and
+  ``unmatched`` takes albums no metadata source matched. the first library
+  whose rules match takes the album.
 - the decision is made for the ALBUM, never the track: only what is true of
   every track on it counts (the album title, the album's genres, the album
   artist's main genre, an album or artist flag). an album that is already
@@ -22,9 +29,10 @@ there instead of the main library.
   differs. own-library profiles, lidarr and audiobook routes keep their own
   folders.
 - albums already owned: ``plan_move`` / ``move_owned`` preview and move the
-  matching albums from the main folder to the secondary one, at the same
-  relative path, the same way an audiobook route moves an artist's albums.
-- visibility: ``visibility_check`` compares the files in the folder with what
+  albums a library's rules match from the main folder to that library's
+  folder, at the same relative path, the same way an audiobook route moves
+  an artist's albums. nothing moves until someone asks.
+- visibility: ``visibility_check`` compares the files in a folder with what
   the media server returned on its last scan.
 """
 
@@ -51,6 +59,10 @@ DEFAULTS: Dict[str, Any] = {
     "genres": "",
     "album_titles": "",
 }
+# the secondary library's id; the libraries after it carry their own
+SECONDARY_ID = "secondary"
+EXTRA_KEY = "library.extra_libraries"
+MAX_EXTRA = 20
 
 
 def _terms(value: Any) -> List[str]:
@@ -74,10 +86,21 @@ class Rules:
     match_holiday: bool = True
     genres: List[str] = field(default_factory=list)
     album_titles: List[str] = field(default_factory=list)
+    id: str = SECONDARY_ID
+    keywords: List[str] = field(default_factory=list)
+    unmatched: bool = False
+    # genres also match through the genre tree (#2373). the secondary library
+    # keeps the plain "genre contains" it always had
+    roll_up: bool = False
+    # the folder as saved (before docker resolution), for library.music_paths
+    raw_path: str = ""
+    # set by all_rules: the folder is an earlier library's, or nests with it
+    clash: str = ""
 
     @property
     def has_rule(self) -> bool:
-        return self.match_holiday or bool(self.genres) or bool(self.album_titles)
+        return (self.match_holiday or bool(self.genres) or bool(self.album_titles)
+                or bool(self.keywords) or self.unmatched)
 
     @property
     def problem(self) -> str:
@@ -95,7 +118,7 @@ class Rules:
         # main media server library too, and its albums could never be told apart
         if main and (is_under(self.path, main) or is_under(main, self.path)):
             return "the folder is inside the main library folder (or holds it)"
-        return ""
+        return self.clash
 
     @property
     def active(self) -> bool:
@@ -103,19 +126,37 @@ class Rules:
         return bool(self.enabled and not self.problem)
 
     def to_json(self) -> Dict[str, Any]:
-        return {"enabled": self.enabled, "path": self.path, "name": self.name,
-                "match_holiday": self.match_holiday, "genres": list(self.genres),
-                "album_titles": list(self.album_titles), "active": self.active,
-                "problem": self.problem if self.enabled else ""}
+        out = {"enabled": self.enabled, "path": self.path, "name": self.name,
+               "match_holiday": self.match_holiday, "genres": list(self.genres),
+               "album_titles": list(self.album_titles), "active": self.active,
+               "problem": self.problem if self.enabled else ""}
+        if self.id != SECONDARY_ID:
+            out.update(id=self.id, keywords=list(self.keywords), unmatched=self.unmatched)
+        return out
+
+
+def _config() -> Any:
+    try:
+        from core.settings import config_manager
+        return config_manager
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _resolve(raw_path: str) -> str:
+    if not raw_path:
+        return ""
+    try:
+        from core.imports.paths import config_root_path
+        return config_root_path(raw_path)
+    except Exception:  # noqa: BLE001
+        return raw_path
 
 
 def rules(config: Any = None) -> Rules:
-    """the saved rules, every key with its default"""
+    """the secondary library's saved rules, every key with its default"""
     if config is None:
-        try:
-            from core.settings import config_manager as config
-        except Exception:  # noqa: BLE001
-            config = None
+        config = _config()
     get = getattr(config, "get", None)
 
     def read(key: str) -> Any:
@@ -129,24 +170,86 @@ def rules(config: Any = None) -> Rules:
         return default if value is None else value
 
     raw_path = str(read("path") or "").strip()
-    path = ""
-    if raw_path:
-        try:
-            from core.imports.paths import config_root_path
-            path = config_root_path(raw_path)
-        except Exception:  # noqa: BLE001
-            path = raw_path
     return Rules(
         enabled=read("enabled") is True,
-        path=path,
+        path=_resolve(raw_path),
         name=str(read("name") or DEFAULTS["name"]).strip() or DEFAULTS["name"],
         match_holiday=read("match_holiday") is not False,
         genres=_terms(read("genres")),
         album_titles=_terms(read("album_titles")),
+        raw_path=raw_path,
     )
 
 
+def _slug(value: Any) -> str:
+    return re.sub(r"[^a-z0-9_-]+", "-", str(value or "").casefold()).strip("-")[:40]
+
+
+def extra_rules(config: Any = None) -> List[Rules]:
+    """the libraries after the secondary one, in their saved order. an entry
+    is {id, enabled, name, path, genres, keywords, unmatched, match_holiday}"""
+    if config is None:
+        config = _config()
+    try:
+        raw = config.get(EXTRA_KEY, []) if config is not None else []
+    except Exception:  # noqa: BLE001
+        raw = []
+    if not isinstance(raw, list):
+        return []
+    out: List[Rules] = []
+    seen = {SECONDARY_ID}
+    for index, item in enumerate(raw[:MAX_EXTRA]):
+        if not isinstance(item, dict):
+            continue
+        rid = _slug(item.get("id")) or f"library-{index + 2}"
+        while rid in seen:
+            rid += "-x"
+        seen.add(rid)
+        raw_path = str(item.get("path") or "").strip()
+        out.append(Rules(
+            id=rid,
+            enabled=item.get("enabled") is True,
+            path=_resolve(raw_path),
+            raw_path=raw_path,
+            name=str(item.get("name") or "").strip() or f"Library {index + 2}",
+            match_holiday=item.get("match_holiday") is True,
+            genres=_terms(item.get("genres")),
+            album_titles=[],
+            keywords=_terms(item.get("keywords")),
+            unmatched=item.get("unmatched") is True,
+            roll_up=True,
+        ))
+    return out
+
+
+def all_rules(config: Any = None) -> List[Rules]:
+    """every library in the order they are asked: the secondary one, then
+    the rest as saved. a library whose folder is an earlier library's (or
+    nests with it) can't work: its albums could never be told apart"""
+    out = [rules(config), *extra_rules(config)]
+    for index, current in enumerate(out):
+        if not current.path:
+            continue
+        for earlier in out[:index]:
+            if earlier.enabled and earlier.path and (
+                    is_under(current.path, earlier.path) or is_under(earlier.path, current.path)):
+                current.clash = f"the folder is {earlier.name}'s, or inside it"
+                break
+    return out
+
+
+def active_list(config: Any = None) -> List[Rules]:
+    """the libraries that are on and can work, first match first"""
+    return [current for current in all_rules(config) if current.active]
+
+
+def library_by_id(library_id: Any, config: Any = None) -> Optional[Rules]:
+    wanted = str(library_id or SECONDARY_ID)
+    return next((r for r in all_rules(config) if r.id == wanted), None)
+
+
 def active_rules() -> Optional[Rules]:
+    """the secondary library when it is on, else None"""
     current = rules()
     return current if current.active else None
 
@@ -155,6 +258,11 @@ def secondary_root() -> Optional[str]:
     """the secondary folder when the rules are on, else None"""
     current = active_rules()
     return current.path if current else None
+
+
+def secondary_roots() -> List[str]:
+    """every library folder that is on, the secondary one first"""
+    return [current.path for current in active_list()]
 
 
 def is_under(path: Any, root: Any) -> bool:
@@ -172,9 +280,11 @@ def _word_match(term: str, text: str) -> bool:
 
 def album_matches(current: Rules, *, artist: Any = "", album: Any = "",
                   album_genres: Iterable[Any] = (), artist_genres: Iterable[Any] = (),
-                  overrides: Optional[Dict[Tuple[str, str], bool]] = None) -> Tuple[bool, str]:
-    """(goes to the secondary folder, why) for one album. why is 'holiday',
-    'genre', 'album title' or ''"""
+                  overrides: Optional[Dict[Tuple[str, str], bool]] = None,
+                  unmatched: bool = False) -> Tuple[bool, str]:
+    """(goes to this library's folder, why) for one album. why is 'holiday',
+    'genre', 'album title', 'keyword', 'unmatched' or ''. ``unmatched``: no
+    metadata source matched the album"""
     from core import holiday_music as H
     album_text = str(album or "")
     genres = H._genre_list(list(album_genres or []))
@@ -199,10 +309,52 @@ def album_matches(current: Rules, *, artist: Any = "", album: Any = "",
             text = str(g or "").casefold()
             if any(term in text for term in current.genres):
                 return True, "genre"
+        if current.roll_up and _rolls_up_to(current.genres, [*genres, *main]):
+            return True, "genre"
     if current.album_titles and album_text:
         if any(_word_match(term, album_text) for term in current.album_titles):
             return True, "album title"
+    if current.keywords:
+        texts = [t for t in (album_text, str(artist or ""), *[str(g) for g in [*genres, *main]]) if t]
+        if any(_word_match(term, t) for term in current.keywords for t in texts):
+            return True, "keyword"
+    if current.unmatched and unmatched:
+        return True, "unmatched"
     return False, ""
+
+
+def _rolls_up_to(terms: List[str], genres: Iterable[Any]) -> bool:
+    """a genre whose parent (or grandparent) in the genre tree (#2373) is
+    one of the terms: baroque and opera count for classical"""
+    try:
+        from core import genre_tree
+        parents = genre_tree.parents_for(_config())
+        allowed = {genre_tree._norm(term) for term in terms} - {""}
+        return any(genre_tree.nearest_allowed(g, allowed, parents) for g in genres if g)
+    except Exception as exc:  # noqa: BLE001 - no tree: the plain match stands
+        logger.debug("genre tree unavailable: %s", exc)
+        return False
+
+
+def album_is_unmatched(artist: Any, *ids: Any) -> bool:
+    """no metadata source matched this album: no provider id at all, or the
+    made-up Unknown Artist an unidentified import is filed under (#1202)"""
+    if str(artist or "").strip().casefold() == "unknown artist":
+        return True
+    for value in ids:
+        if isinstance(value, dict):
+            if any(str(v or "").strip() for v in value.values()):
+                return False
+        elif isinstance(value, str) and value.strip().startswith("{"):
+            try:
+                parsed = json.loads(value)
+            except ValueError:
+                parsed = {}
+            if isinstance(parsed, dict) and any(str(v or "").strip() for v in parsed.values()):
+                return False
+        elif str(value or "").strip():
+            return False
+    return True
 
 
 # ── downloads ───────────────────────────────────────────────────────────────
@@ -254,6 +406,15 @@ def _album_of_context(context: Dict[str, Any]) -> Tuple[str, str, List[Any], Lis
     return artist, album, album_genres, artist_genres
 
 
+def _context_unmatched(context: Dict[str, Any], artist: str) -> bool:
+    """no metadata source matched this download: no provider album or track
+    id, only what the file or a search result said"""
+    from core.imports.context import get_provider_source_ids, is_real_provider_album_id
+    ids = get_provider_source_ids(context)
+    album_id = ids.get("album_id") if is_real_provider_album_id(ids.get("album_id")) else ""
+    return album_is_unmatched(artist, album_id, ids.get("track_id"))
+
+
 def _library_album(database: Any, artist: str, album: str) -> Dict[str, Any]:
     """what the library already knows about this album: its genres, its
     artist's genres and where its files are"""
@@ -302,14 +463,15 @@ def _json_list(value: Any) -> List[Any]:
 
 def decide_album(artist: str, album: str, album_genres: Iterable[Any] = (),
                  artist_genres: Iterable[Any] = (), *, database: Any = None,
-                 current: Optional[Rules] = None) -> bool:
-    """does this album go to the secondary folder. an album the library
-    already has stays where its files are"""
-    current = current or active_rules()
-    if current is None or not (artist or album):
-        return False
+                 libraries: Optional[List[Rules]] = None,
+                 unmatched: bool = False) -> Optional[str]:
+    """the folder of the first library this album goes to, or None for the
+    main library. an album the library already has stays where its files are"""
+    libraries = active_list() if libraries is None else libraries
+    if not libraries or not (artist or album):
+        return None
     from core import holiday_music as H
-    key = (H.norm(artist), H.norm(album), current.path)
+    key = (H.norm(artist), H.norm(album), "|".join(lib.path for lib in libraries))
     now = time.monotonic()
     with _decided_lock:
         hit = _decided.get(key)
@@ -323,37 +485,48 @@ def decide_album(artist: str, album: str, album_genres: Iterable[Any] = (),
             database = None
     known = _library_album(database, artist, album)
     paths = known["paths"]
+    chosen: Optional[Rules] = None
     if paths:
         # the album is here already: it stays together where it is
-        answer = any(is_under(p, current.path) for p in paths)
-        why = "already there" if answer else "already in the main library"
+        chosen = next((lib for lib in libraries if any(is_under(p, lib.path) for p in paths)), None)
+        why = "already there" if chosen else "already in the main library"
     else:
-        answer, why = album_matches(
-            current, artist=artist, album=album,
-            album_genres=[*album_genres, *known["album_genres"]],
-            artist_genres=list(artist_genres) or known["artist_genres"],
-            overrides=H.load_overrides(database) if current.match_holiday else None)
+        why = ""
+        overrides = None
+        for lib in libraries:
+            if lib.match_holiday and overrides is None:
+                overrides = H.load_overrides(database)
+            hit, why = album_matches(
+                lib, artist=artist, album=album,
+                album_genres=[*album_genres, *known["album_genres"]],
+                artist_genres=list(artist_genres) or known["artist_genres"],
+                overrides=overrides if lib.match_holiday else None, unmatched=unmatched)
+            if hit:
+                chosen = lib
+                break
+    answer = chosen.path if chosen else None
     with _decided_lock:
         _decided[key] = (now, answer)
-    if answer:
+    if chosen:
         logger.info("[Secondary library] %s / %s goes to %s (%s)", artist, album,
-                    current.name, why)
+                    chosen.name, why)
     return answer
 
 
 def secondary_root_for_context(context: Any, database: Any = None) -> Optional[str]:
-    """the secondary folder when this download's album matches, else None.
-    never raises: a broken rule files the download in the main library"""
+    """the folder of the first library this download's album matches, else
+    None. never raises: a broken rule files the download in the main library"""
     if not isinstance(context, dict):
         return None
     try:
-        current = active_rules()
-        if current is None:
+        libraries = active_list()
+        if not libraries:
             return None
         artist, album, album_genres, artist_genres = _album_of_context(context)
-        if decide_album(artist, album, album_genres, artist_genres, database=database,
-                        current=current):
-            return current.path
+        unmatched = (any(lib.unmatched for lib in libraries)
+                     and _context_unmatched(context, artist))
+        return decide_album(artist, album, album_genres, artist_genres, database=database,
+                            libraries=libraries, unmatched=unmatched)
     except Exception as exc:  # noqa: BLE001
         logger.debug("secondary library rule skipped: %s", exc)
     return None
@@ -374,50 +547,73 @@ def _db(database: Any = None) -> Any:
 
 
 def matching_owned_albums(database: Any = None, current: Optional[Rules] = None) -> List[Dict[str, Any]]:
-    """the albums in the main library folder that a rule matches, with why.
-    an owned album has had its genres filled in by now, and a holiday album is
-    also one where half or more of its songs are holiday music"""
+    """the albums in the main library folder whose first matching library is
+    ``current`` (the secondary one by default), with why. an album an earlier
+    library takes is that library's. an owned album has had its genres filled
+    in by now, and a holiday album is also one where half or more of its songs
+    are holiday music"""
     current = current or active_rules()
     if current is None:
         return []
     database = _db(database)
     from core import holiday_music as H
     from core.library2.library_roots import normalize_prefix
+    # the libraries asked before this one, then this one
+    ordered = [lib for lib in active_list() if lib.id != current.id]
+    ids = [lib.id for lib in all_rules()]
+    if current.id in ids:
+        ordered = [lib for lib in ordered if ids.index(lib.id) < ids.index(current.id)]
+    else:
+        ordered = []
+    ordered.append(current)
     main = normalize_prefix(_main_root())
-    overrides = H.load_overrides(database) if current.match_holiday else None
-    mostly_holiday = set(H.holiday_album_ids(database)) if current.match_holiday else set()
+    any_holiday = any(lib.match_holiday for lib in ordered)
+    overrides = H.load_overrides(database) if any_holiday else None
+    mostly_holiday = set(H.holiday_album_ids(database)) if any_holiday else set()
     out: List[Dict[str, Any]] = []
     with database._get_connection() as conn:
         rows = conn.execute(
-            "SELECT al.id, al.title, ar.name, al.genres, ar.genres FROM lib2_albums al"
+            "SELECT al.id, al.title, ar.name, al.genres, ar.genres, al.spotify_id,"
+            " al.musicbrainz_id, al.musicbrainz_release_group_id, al.external_ids"
+            " FROM lib2_albums al"
             " JOIN lib2_artists ar ON ar.id = al.primary_artist_id"
             " WHERE EXISTS (SELECT 1 FROM lib2_tracks t JOIN lib2_track_files f ON f.track_id = t.id"
             " WHERE t.album_id = al.id AND COALESCE(f.file_state, 'active') = 'active'"
             " AND f.owner_profile_id IS NULL AND substr(f.path, 1, ?) = ?)",
             (len(main), main)).fetchall()
-    for album_id, title, artist, album_genres, artist_genres in rows:
-        hit, why = album_matches(current, artist=artist, album=title,
-                                 album_genres=_json_list(album_genres),
-                                 artist_genres=_json_list(artist_genres), overrides=overrides)
-        if not hit and int(album_id) in mostly_holiday:
-            flagged = (overrides or {}).get(("album", H.match_key("album", artist, title)))
-            if flagged is not False:
-                hit, why = True, "holiday"
-        if hit:
+    for album_id, title, artist, album_genres, artist_genres, *album_ids in rows:
+        unmatched = album_is_unmatched(artist, *album_ids)
+        taker, why = None, ""
+        for lib in ordered:
+            hit, why = album_matches(lib, artist=artist, album=title,
+                                     album_genres=_json_list(album_genres),
+                                     artist_genres=_json_list(artist_genres),
+                                     overrides=overrides if lib.match_holiday else None,
+                                     unmatched=unmatched)
+            if not hit and lib.match_holiday and int(album_id) in mostly_holiday:
+                flagged = (overrides or {}).get(("album", H.match_key("album", artist, title)))
+                if flagged is not False:
+                    hit, why = True, "holiday"
+            if hit:
+                taker = lib
+                break
+        if taker is not None and taker.id == current.id:
             out.append({"album_id": int(album_id), "title": title, "artist": artist, "why": why})
     return out
 
 
-def plan_move(database: Any = None) -> Dict[str, Any]:
-    """what moving the matching owned albums would do, nothing touched.
+def plan_move(database: Any = None, library: Any = None) -> Dict[str, Any]:
+    """what moving the matching owned albums to ``library`` (an id, the
+    secondary library by default) would do, nothing touched.
     each album's folder is the folder holding all its files; it lands at the
-    same place under the secondary folder, so the naming template still
+    same place under the library's folder, so the naming template still
     holds. items say 'move', 'exists' (something is already there, never
     overwritten) or 'shared folder' (the folder holds other albums too, as
     with files loose in an artist folder: moving it would take them along)"""
-    current = active_rules()
-    if current is None:
-        return {"active": False, "items": [], "problem": rules().problem}
+    current = library_by_id(library)
+    if current is None or not current.active:
+        return {"active": False, "items": [],
+                "problem": current.problem if current else "no such library"}
     database = _db(database)
     main = _main_root()
     items: List[Dict[str, Any]] = []
@@ -449,20 +645,21 @@ def plan_move(database: Any = None) -> Dict[str, Any]:
                 action = "move"
             items.append({**item, "dst": dst, "action": action})
     items.sort(key=lambda i: (str(i["artist"]).casefold(), str(i["title"]).casefold()))
-    return {"active": True, "name": current.name, "folder": current.path, "items": items,
-            "to_move": sum(1 for i in items if i["action"] == "move")}
+    return {"active": True, "id": current.id, "name": current.name, "folder": current.path,
+            "items": items, "to_move": sum(1 for i in items if i["action"] == "move")}
 
 
 def move_owned(apply: bool = False, database: Any = None,
-               album_ids: Optional[Iterable[int]] = None) -> Dict[str, Any]:
-    """preview (default) or move the matching owned albums. a move is the
+               album_ids: Optional[Iterable[int]] = None, library: Any = None) -> Dict[str, Any]:
+    """preview (default) or move the owned albums ``library`` (an id, the
+    secondary library by default) matches. a move is the
     folder on disk and every catalogue path under it in one go, the same as
     an audiobook route's move (core/audiobook_routing.py); a failed repoint
     puts the folder back. nothing is overwritten or deleted, except artist
     folders the move left empty. a media server scan is asked for after"""
     import shutil
     from core.audiobook_routing import _repoint_moved_album
-    plan = plan_move(database)
+    plan = plan_move(database, library)
     result: Dict[str, Any] = {**plan, "applied": bool(apply), "moved": 0, "skipped": 0,
                               "failed": 0}
     wanted = {int(a) for a in album_ids} if album_ids is not None else None
@@ -542,14 +739,15 @@ def _audio_files_on_disk(folder: str, limit: int = 200) -> int:
     return count
 
 
-def visibility_check(database: Any = None, server: Optional[str] = None) -> Dict[str, Any]:
-    """does the media server return anything from the secondary folder.
-    hidden is True when the folder has music but the server's last scan
-    returned none of it: SoulSync's server account has lost access, and
-    those albums are known only from SoulSync's own files"""
+def visibility_check(database: Any = None, server: Optional[str] = None,
+                     current: Optional[Rules] = None) -> Dict[str, Any]:
+    """does the media server return anything from a library's folder (the
+    secondary one by default). hidden is True when the folder has music but
+    the server's last scan returned none of it: SoulSync's server account has
+    lost access, and those albums are known only from SoulSync's own files"""
     out: Dict[str, Any] = {"checked": False, "hidden": False}
-    current = active_rules()
-    if current is None:
+    current = current or active_rules()
+    if current is None or not current.active:
         return out
     if server is None:
         try:
@@ -557,7 +755,7 @@ def visibility_check(database: Any = None, server: Optional[str] = None) -> Dict
             server = config_manager.get_active_media_server()
         except Exception:  # noqa: BLE001
             server = None
-    out.update(name=current.name, folder=current.path, server=server or "")
+    out.update(id=current.id, name=current.name, folder=current.path, server=server or "")
     if not server or server == "soulsync" or not os.path.isdir(current.path):
         return out
     on_disk = _audio_files_on_disk(current.path)
@@ -584,24 +782,43 @@ def visibility_check(database: Any = None, server: Optional[str] = None) -> Dict
     return out
 
 
+# every library's last check, by id. _last_check is the secondary library's
+_last_checks: Dict[str, Dict[str, Any]] = {}
+
+
 def after_scan(database: Any = None) -> Dict[str, Any]:
-    """run after a media server scan: check again, and tell the admin once
-    when the server stopped returning the secondary folder"""
-    result = visibility_check(database)
-    was_hidden = bool(_last_check.get("hidden"))
+    """run after a media server scan: check every library that is on again,
+    and tell the admin once when the server stopped returning a folder.
+    answers the secondary library's check"""
+    secondary: Dict[str, Any] = {"checked": False, "hidden": False}
+    libraries = active_list()
+    for current in libraries:
+        result = visibility_check(database, current=current)
+        was_hidden = bool(_last_checks.get(current.id, {}).get("hidden"))
+        _last_checks[current.id] = {**result, "at": time.time()}
+        if current.id == SECONDARY_ID:
+            secondary = result
+        if result.get("hidden") and not was_hidden:
+            try:
+                from core.profile_notify import notify_profile
+                notify_profile(1, hidden_message(result), "warning", "/settings/library")
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("secondary library note not sent: %s", exc)
+    # a library turned off is not checked any more
+    for gone in set(_last_checks) - {lib.id for lib in libraries}:
+        _last_checks.pop(gone, None)
     _last_check.clear()
-    _last_check.update(result, at=time.time())
-    if result.get("hidden") and not was_hidden:
-        try:
-            from core.profile_notify import notify_profile
-            notify_profile(1, hidden_message(result), "warning", "/settings/library")
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("secondary library note not sent: %s", exc)
-    return result
+    _last_check.update(secondary, at=time.time())
+    return secondary
 
 
 def last_check() -> Dict[str, Any]:
     return dict(_last_check)
+
+
+def last_checks() -> Dict[str, Dict[str, Any]]:
+    """every library's last check, by id"""
+    return {key: dict(value) for key, value in _last_checks.items()}
 
 
 def hidden_message(result: Dict[str, Any]) -> str:
@@ -613,16 +830,12 @@ def hidden_message(result: Dict[str, Any]) -> str:
 
 
 def ensure_library_folder(config: Any = None) -> bool:
-    """the secondary folder is one of SoulSync's library folders
+    """every library folder that is on is one of SoulSync's library folders
     (library.music_paths), so every reader that resolves, watches, repoints or
     deletes library files knows it. added when the rules are on, never taken
-    away. True when it was added"""
+    away. True when one was added"""
     if config is None:
         from core.settings import config_manager as config
-    current = rules(config)
-    if not current.active:
-        return False
-    raw = str(config.get(PREFIX + "path", "") or "").strip()
     listed = list(config.get("library.music_paths", []) or [])
     try:
         from core.imports.paths import config_root_path
@@ -630,8 +843,15 @@ def ensure_library_folder(config: Any = None) -> bool:
     except Exception:  # noqa: BLE001
         def resolve(value: Any) -> str:
             return str(value)
-    want = os.path.normpath(current.path)
-    if any(os.path.normpath(resolve(str(p))) == want for p in listed if str(p).strip()):
+    have = {os.path.normpath(resolve(str(p))) for p in listed if str(p).strip()}
+    added = []
+    for current in active_list(config):
+        want = os.path.normpath(current.path)
+        if want in have or not current.raw_path:
+            continue
+        have.add(want)
+        added.append(current.raw_path)
+    if not added:
         return False
-    config.set("library.music_paths", [*listed, raw])
+    config.set("library.music_paths", [*listed, *added])
     return True
