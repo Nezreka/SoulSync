@@ -11,6 +11,8 @@ and the leaving-soon notification's date.
 
 from __future__ import annotations
 
+import json
+
 import time
 
 import pytest
@@ -472,6 +474,8 @@ def test_undo_puts_back_the_wishes_and_says_when_nothing_could(db, monkeypatch, 
     assert res["success"] is False and "keeps things" in res["error"]
     monkeypatch.setattr(recycle, "restore_entry", lambda d, n, s, db: {"success": True})
     assert ls.undo(db, rid)["success"]
+    # the wish waits for the title to be owned again (here it still is), then goes back
+    assert ls._apply_held(db) == 1
     conn = db._get_connection()
     try:
         assert conn.execute("SELECT 1 FROM video_wishlist WHERE tmdb_id = 1 AND profile_id = 3").fetchone()
@@ -513,3 +517,137 @@ def test_switching_off_takes_our_collection_off_the_server(db, monkeypatch):
     monkeypatch.setattr(csync, "get_collection_source", lambda: Src())
     ls.set_enabled(db, False)
     assert deleted == ["99"] and db.get_collection_sync(did) is None
+
+
+# ── review 3: a library's wishes go with its files; undo waits for the files ─
+
+def _zoo(db, monkeypatch, *, reowned=True):
+    """Zoo in 1080p (main library) and 4K, a wish hunting each, a rule on the
+    main library, and the recycle bin stubbed"""
+    import core.video.libraries as libs
+    from core.video import file_history, file_ops, organization, recycle
+    db.set_setting("movies_path", "/media/movies")
+    db.set_setting("movies_4k_enabled", "1")
+    db.set_setting("movies_4k_path", "/media/movies-4k")
+    mid = db.upsert_movie("plex", {"server_id": "z", "title": "Zoo", "tmdb_id": 7, "files": [
+        {"relative_path": "/media/movies/Zoo/Zoo.1080p.mkv", "resolution": "1080p", "size_bytes": 5},
+        {"relative_path": "/media/movies-4k/Zoo/Zoo.2160p.mkv", "resolution": "2160p", "size_bytes": 50}]})
+    _set(db, "UPDATE movies SET has_file = 1 WHERE id = ?", (mid,))
+    libs.attribute_files(db)
+    all_libs = libs.list_libraries(db, "movie")
+    main = next(x["id"] for x in all_libs if x["builtin"] == "main")
+    other = next(x["id"] for x in all_libs if x["id"] != main)
+    _set(db, "INSERT INTO video_wishlist (profile_id, kind, tmdb_id, title, status, filed_library_id) "
+             "VALUES (1, 'movie', 7, 'Zoo', 'downloaded', ?)", (main,))
+    _set(db, "INSERT INTO video_wishlist (profile_id, kind, tmdb_id, title, status, video_library_id) "
+             "VALUES (1, 'movie', 7, 'Zoo', 'downloaded', ?)", (other,))
+    monkeypatch.setattr(organization, "load", lambda db: {"recycle_deletes": True})
+    monkeypatch.setattr(file_ops, "delete_to_recycle", lambda db, fid, **k: {
+        "success": True, "trash_path": f"/bin/{fid}"})
+    monkeypatch.setattr(recycle, "restore_entry", lambda d, n, s, db: {"success": True})
+    monkeypatch.setattr(file_history, "_restore_row", lambda db, snap: reowned)
+    rule = {"definition": {"match": "all", "rules": [{"field": "library", "op": "in", "value": [main]}]}}
+    return mid, main, other, rule
+
+
+def _wishes(db):
+    conn = db._get_connection()
+    try:
+        return sorted(((r["filed_library_id"], r["video_library_id"]) for r in conn.execute(
+            "SELECT filed_library_id, video_library_id FROM video_wishlist WHERE tmdb_id = 7").fetchall()),
+            key=repr)
+    finally:
+        conn.close()
+
+
+def _left(db, mid, res):
+    _set(db, "INSERT INTO video_leaving_soon (rule_id, kind, item_id, tmdb_id, title, scheduled_at, leaves_at, "
+             "action, status, result) VALUES (1, 'movie', ?, 7, 'Zoo', 0, 0, 'recycle', 'done', ?)",
+         (mid, json.dumps(res)))
+    conn = db._get_connection()
+    try:
+        return conn.execute("SELECT MAX(id) FROM video_leaving_soon").fetchone()[0]
+    finally:
+        conn.close()
+
+
+def test_the_library_that_lost_its_file_loses_its_wish_and_undo_brings_both(db, monkeypatch):
+    mid, main, other, rule = _zoo(db, monkeypatch)
+    before = _wishes(db)
+    res = ls.act_on(db, {"kind": "movie", "item_id": mid, "action": "recycle", "tmdb_id": 7, "_rule": rule})
+    # the 4K copy's wish stays; the main one would grab the 1080p straight back
+    assert res["success"] and _wishes(db) == [(None, other)]
+    assert ls.undo(db, _left(db, mid, res))["success"]
+    assert _wishes(db) == before
+
+
+def test_undo_holds_the_wishes_until_the_files_are_read_in(db, monkeypatch):
+    mid, main, other, rule = _zoo(db, monkeypatch, reowned=False)
+    before = _wishes(db)
+    res = ls.act_on(db, {"kind": "movie", "item_id": mid, "action": "recycle", "tmdb_id": 7, "_rule": rule})
+    _set(db, "UPDATE movies SET has_file = 0 WHERE id = ?", (mid,))
+    got = ls.undo(db, _left(db, mid, res))
+    assert got["success"] and "next scan" in got["message"]
+    assert _wishes(db) == [(None, other)]          # held: the library doesn't know it yet
+    ls._apply_held(db)
+    assert _wishes(db) == [(None, other)]
+    _set(db, "UPDATE movies SET has_file = 1 WHERE id = ?", (mid,))   # the scan read it in
+    assert ls._apply_held(db) == 1 and _wishes(db) == before
+    assert ls._apply_held(db) == 0
+
+
+def test_a_match_any_rule_takes_only_its_librarys_version(db, monkeypatch):
+    from core.video import delete_title
+    mid, main, other, rule = _zoo(db, monkeypatch)
+    monkeypatch.setattr(delete_title, "run", lambda *a, **k: pytest.fail("the whole title must not go"))
+    rule = {"definition": {"match": "any", "rules": [{"field": "library", "op": "in", "value": [main]},
+                                                     {"field": "year", "op": "lte", "value": 1900}]}}
+    res = ls.act_on(db, {"kind": "movie", "item_id": mid, "action": "recycle", "tmdb_id": 7, "_rule": rule})
+    assert res["action"] == "recycled_files" and res["files_recycled"] == 1
+
+
+def test_a_shorter_grace_never_brings_a_date_in_too_close(db, acted):
+    seen, act = acted
+    mid = _movie(db, "a", 1, title="Alpha")
+    _scheduled(db, act)                            # leaves NOW + 14 days
+    rule = ls.list_rules(db)[0]
+    ls.save_rule(db, {**rule, "grace_days": 1}, rule["id"], now=NOW + 10 * DAY)
+    assert ls.for_title(db, "movie", mid)["leaves_at"] == NOW + 13 * DAY      # 3 days' notice, not 1 day ago
+    ls.save_rule(db, {**rule, "grace_days": 12}, rule["id"], now=NOW)
+    assert ls.for_title(db, "movie", mid)["leaves_at"] == NOW + 12 * DAY      # still in the future: fine
+
+
+def test_what_a_failed_removal_did_is_kept_for_undo(db):
+    _movie(db, "a", 1, title="Alpha")
+    _rule(db)
+    ls.set_enabled(db, True)
+    ls.run(db, now=NOW, sync=lambda db: None)
+
+    def dies(db, row):
+        row["_progress"]({"trash_entries": ["/bin/1"], "restore": {}})
+        raise RuntimeError("the drive went away")
+    ls.run(db, now=NOW + 15 * DAY, act=dies, sync=lambda db: None)
+    conn = db._get_connection()
+    try:
+        r = conn.execute("SELECT status, result FROM video_leaving_soon").fetchone()
+    finally:
+        conn.close()
+    assert r["status"] == "failed" and json.loads(r["result"])["trash_entries"] == ["/bin/1"]
+
+
+def test_whos_watching_is_asked_before_each_title(db, monkeypatch):
+    _movie(db, "a", 1, title="Alpha")
+    mid_b = _movie(db, "b", 2, title="Beta")
+    _rule(db)
+    ls.set_enabled(db, True)
+    ls.run(db, now=NOW, sync=lambda db: None)
+    asked = []
+
+    def playing(db):
+        asked.append(1)
+        # Beta starts playing while Alpha is being removed
+        return {("movie", mid_b)} if len(asked) > 1 else set()
+    monkeypatch.setattr(ls, "_playing", playing)
+    ls.run(db, now=NOW + 15 * DAY, act=lambda db, row: {"success": True, "trash_entries": []},
+           sync=lambda db: None)
+    assert len(asked) == 2 and _status(db)["Beta"][0] == "rescued" and _status(db)["Alpha"][0] == "done"

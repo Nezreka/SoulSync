@@ -18,6 +18,7 @@ Stored in video_settings['download_ignore'].
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Dict, Iterable, List, Optional
 
 KEY = "download_ignore"
@@ -59,18 +60,25 @@ def is_empty(cfg: Optional[Dict[str, List[str]]]) -> bool:
     return not any((cfg or {}).get(f) for f in FIELDS)
 
 
+def _word(entry: str, text: str) -> bool:
+    """entry appears in text as whole words: "SPARKS" in "Film-SPARKS" or
+    "privatehd.to" in "tracker.privatehd.to", never "ART" in "SPARKS" """
+    pattern = r"(?<![0-9a-z])" + re.escape(entry.casefold()) + r"(?![0-9a-z])"
+    return re.search(pattern, text.casefold()) is not None
+
+
 def matches(cfg: Optional[Dict[str, List[str]]], *, names: Iterable[Any] = (), trackers: Iterable[Any] = (),
             category: Any = None, info_hash: Any = None) -> Optional[str]:
     """the entry a download matches (to say why it was left alone), or None"""
     if is_empty(cfg):
         return None
-    texts = [str(n).casefold() for n in names if n]
+    texts = [str(n) for n in names if n]
     for n in cfg.get("names") or []:
-        if any(n.casefold() in t for t in texts):
+        if any(_word(n, t) for t in texts):
             return "name: %s" % n
-    hosts = [str(t).casefold() for t in trackers if t]
+    hosts = [str(t) for t in trackers if t]
     for t in cfg.get("trackers") or []:
-        if any(t.casefold() == h or t.casefold() in h for h in hosts):
+        if any(_word(t, h) for h in hosts):
             return "tracker: %s" % t
     if category:
         for c in cfg.get("categories") or []:

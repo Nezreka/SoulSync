@@ -49,6 +49,7 @@ export function DownloadCleanupCard() {
   const [recycled, setRecycled] = useState<OrphanRecycled[]>([]);
   const [days, setDays] = useState(14);
   const [found, setFound] = useState<OrphanItem[] | null>(null);
+  const [blocked, setBlocked] = useState<string | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState('');
 
@@ -90,9 +91,10 @@ export function DownloadCleanupCard() {
     setBusy('find');
     try {
       const got = await findOrphans(days);
-      const items = got.items ?? [];
-      setFound(items);
-      setPicked(new Set(items.map((i) => i.path)));
+      setFound(got.items ?? []);
+      setBlocked(got.blocked ?? null);
+      // nothing starts ticked: you pick what goes
+      setPicked(new Set());
     } finally {
       setBusy('');
     }
@@ -177,7 +179,17 @@ export function DownloadCleanupCard() {
               </button>
             ) : null}
           </div>
-          {found && !found.length ? (
+          <p className={s.muted}>
+            Lists what none of your torrent clients claims any more. Folders your clients use, other
+            apps&apos; folders (Soulseek, usenet, music downloads, your libraries) and their files
+            are left alone, and so is anything still downloading.
+          </p>
+          {blocked ? (
+            <p className={s.muted} role="status">
+              {blocked}
+            </p>
+          ) : null}
+          {found && !found.length && !blocked ? (
             <p className={s.muted}>
               Nothing orphaned. Every entry belongs to a torrent, is newer, or is ignored.
             </p>

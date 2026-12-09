@@ -1,24 +1,31 @@
-"""Orphaned downloads (#2502, Cleanuparr parity): what sits in a torrent
-client's download folders that no torrent in that client claims any more.
+"""Orphaned downloads (#2502, Cleanuparr parity): what sits in your torrent
+clients' download folders that none of your clients claims any more.
 
 A torrent removed from the client without its data, a grab cancelled half
 way, a client wiped and set up again: the files stay in its download
 folder for good, and nobody else ever cleans them up.
 
-- **where:** every download folder a configured torrent client reports for
-  its torrents (each one's save path, as SoulSync reaches it), only the
-  entries right inside it
-- **orphaned:** no torrent in that client is that file or folder, it hasn't
-  changed in ``older_than_days``, it isn't SoulSync's own recycle folder, a
-  download SoulSync is still working on, or on the ignore list
+- **where:** every folder a torrent of any configured client is saved in (as
+  SoulSync reaches it), only the entries right inside it
+- **claimed:** every client's torrents are pooled per folder, so two clients
+  sharing a folder never take each other's files. A torrent claims its name,
+  the top-level names of its files, and the same names with an incomplete
+  suffix (``.!qB``, ``.part``...)
+- **never taken:** an entry that is or holds a folder some client uses (its
+  default, temp or incomplete folder, a category or label folder, any
+  torrent's own folder), another app's folder (the Soulseek, usenet and
+  music download folders, the libraries), SoulSync's own recycle folder, a
+  download SoulSync is still working on, or anything on the ignore list
+- **orphaned:** none of that, and unchanged for ``older_than_days``
 - **the action:** recycled, never deleted: moved into ``.soulsync_recycle``
-  inside that download folder, where the recycle bin's retention clears it.
+  inside that download folder, which the daily recycle bin pass empties.
   ``put_back`` returns one to where it was.
 
-A client that can't be asked, or doesn't report where its torrents live,
-is skipped whole: a folder is never judged on a partial picture. Nothing
-happens on its own: ``find`` is the preview, ``recycle`` takes only what a
-fresh look still finds, and the scheduled job is off until switched on.
+Nothing is judged on half a picture: when any client can't say what it has
+(or doesn't support saying), or any torrent's folder can't be reached, the
+whole pass finds nothing and says why. ``find`` is the preview, ``recycle``
+takes only what a fresh look still finds, and the scheduled job is off until
+switched on.
 """
 
 from __future__ import annotations
@@ -39,6 +46,11 @@ RECORD_KEY = "orphan_downloads_recycled"
 DIRS_KEY = "orphan_downloads_trash_dirs"
 MAX_RECORD = 300
 DEFAULT_DAYS = 14
+# what clients add to a file while it downloads
+INCOMPLETE_SUFFIXES = (".!qb", ".part", ".!ut", ".aria2", ".incomplete", ".partial")
+# other apps' folders that may share a download folder (config keys)
+OTHER_APP_KEYS = ("soulseek.download_path", "soulseek.transfer_path", "lidarr_download.download_path",
+                  "usenet_client.completed_path", "download_source.usenet_download_path")
 
 
 def _norm(p: str) -> str:
@@ -46,31 +58,58 @@ def _norm(p: str) -> str:
 
 
 def _client_views(list_clients: Optional[Callable] = None) -> List[Dict[str, Any]]:
-    """[{client_id, torrents: [TorrentStatus]}] for every client that answered"""
+    """[{client_id, name, inventory}] for every configured client. inventory
+    is None when the client can't be asked or can't say what it has"""
     from core.torrent_clients import get_adapter_for_client, list_configured_clients
-    from core.video.client_grab import _run
     out = []
     for c in (list_clients or list_configured_clients)():
         cid = c.get("id")
+        inv = None
         try:
             adapter = get_adapter_for_client(cid)
             if adapter is None or not adapter.is_configured():
                 continue
-            torrents = _run(adapter.get_all())
-        except Exception:   # noqa: BLE001 - a client that can't be asked is skipped whole
-            logger.info("orphaned downloads: client %s can't be asked, its folders are skipped", cid)
-            continue
-        if torrents is None:
-            continue
-        out.append({"client_id": cid, "torrents": list(torrents)})
+            take = getattr(adapter, "inventory", None)
+            inv = take() if callable(take) else None
+        except Exception:   # noqa: BLE001 - a client that can't be asked stops the pass
+            logger.info("orphaned downloads: client %s can't be asked", cid)
+        out.append({"client_id": cid, "name": c.get("name") or cid, "inventory": inv})
     return out
+
+
+def _other_app_paths(db) -> List[str]:
+    """folders other apps (and the libraries) use, never taken"""
+    out: List[Any] = []
+    try:
+        from core.settings import config_manager
+        out += [config_manager.get(k) for k in OTHER_APP_KEYS]
+    except Exception:   # noqa: BLE001
+        pass
+    try:
+        from core.video import recycle
+        out += list(recycle._library_roots(db))
+    except Exception:   # noqa: BLE001
+        pass
+    return [str(p) for p in out if p]
+
+
+def _base_name(name: str) -> str:
+    """the name without what a client adds while downloading"""
+    low = name.casefold()
+    changed = True
+    while changed:
+        changed = False
+        for suf in INCOMPLETE_SUFFIXES:
+            if low.endswith(suf) and len(low) > len(suf):
+                low, changed = low[: -len(suf)], True
+    return low
 
 
 def find(db, *, older_than_days: int = DEFAULT_DAYS, now: Optional[float] = None,
          views: Optional[List[Dict[str, Any]]] = None,
          resolve: Optional[Callable[[str, Any], Optional[str]]] = None) -> Dict[str, Any]:
     """the preview: {items: [{path, name, size_bytes, age_days, folder}],
-    folders, skipped}. touches nothing"""
+    folders, skipped, blocked}. touches nothing"""
     from core.video import download_ignore
     now = time.time() if now is None else float(now)
     views = _client_views() if views is None else views
@@ -79,52 +118,74 @@ def find(db, *, older_than_days: int = DEFAULT_DAYS, now: Optional[float] = None
 
         def resolve(path, client_id):
             return _resolve_path(path, source="torrent", client_id=client_id)
-    ignore = download_ignore.load(db)
-    busy, busy_names = _active(db)
-    items, folders, skipped = [], {}, []
+    out: Dict[str, Any] = {"items": [], "folders": [], "skipped": [], "blocked": None,
+                           "older_than_days": older_than_days}
+
+    # every client has to say what it has, or nothing is judged
+    down = [str(v.get("name") or v.get("client_id")) for v in views if v.get("inventory") is None]
+    if down:
+        out["blocked"] = "%s can't be asked what it has, so nothing was judged." % ", ".join(down)
+        return out
+
+    protected = {_norm(p) for p in _other_app_paths(db)}
+    claimed: Dict[str, set] = {}
+    folders: Dict[str, str] = {}
     for view in views:
-        # every torrent's name and content, per local download folder
-        claimed: Dict[str, set] = {}
-        for t in view["torrents"]:
-            save = getattr(t, "save_path", None)
+        cid, inv = view.get("client_id"), view["inventory"]
+        for p in inv.get("paths") or []:
+            protected.add(_norm(p))
+            local = resolve(p, cid)
+            if local:
+                protected.add(_norm(local))
+        for t in inv.get("torrents") or []:
+            save = t.get("save_path")
             if not save:
                 continue
-            local = resolve(save, view["client_id"])
+            local = resolve(save, cid)
             if not local or not os.path.isdir(local):
-                continue
+                out["blocked"] = ("A torrent's folder (%s) can't be reached, so nothing was judged: its "
+                                  "files could be in any of them." % save)
+                return out
             key = _norm(local)
-            names = claimed.setdefault(key, set())
-            names.add(str(getattr(t, "name", "") or "").casefold())
-            content = getattr(t, "content_path", None)
-            if content:
-                names.add(os.path.basename(str(content).rstrip("/\\")).casefold())
-            for f in getattr(t, "files", None) or []:
-                names.add(str(f).replace("\\", "/").split("/")[0].casefold())
             folders[key] = local
-        for key, names in claimed.items():
-            folder = folders[key]
-            try:
-                entries = os.listdir(folder)
-            except OSError:
-                skipped.append(folder)
+            protected.add(key)
+            claimed.setdefault(key, set()).update(str(n).casefold() for n in t.get("names") or [] if n)
+            for extra in t.get("paths") or []:
+                protected.add(_norm(extra))
+                got = resolve(extra, cid)
+                if got:
+                    protected.add(_norm(got))
+
+    ignore = download_ignore.load(db)
+    busy, busy_names = _active(db)
+    guarded = protected | busy
+    for key, names in claimed.items():
+        folder = folders[key]
+        try:
+            entries = os.listdir(folder)
+        except OSError:
+            out["skipped"].append(folder)
+            continue
+        for name in entries:
+            low = name.casefold()
+            if name == TRASH_DIRNAME or name.startswith(".") or low in names or _base_name(name) in names \
+                    or low in busy_names:
                 continue
-            for name in entries:
-                if name == TRASH_DIRNAME or name.startswith(".") or name.casefold() in names \
-                        or name.casefold() in busy_names:
-                    continue
-                path = os.path.join(folder, name)
-                if _norm(path) in busy or any(b.startswith(_norm(path) + os.sep) for b in busy):
-                    continue
-                if download_ignore.matches(ignore, names=(name,)):
-                    continue
-                age = (now - _mtime(path)) / 86400
-                if age < older_than_days:
-                    continue
-                items.append({"path": path, "name": name, "folder": folder,
-                              "size_bytes": _size(path), "age_days": int(age)})
-    items.sort(key=lambda x: -x["size_bytes"])
-    return {"items": items, "folders": sorted(folders.values()), "skipped": skipped,
-            "older_than_days": older_than_days}
+            path = os.path.join(folder, name)
+            here = _norm(path)
+            # is, or holds, a folder some client or app uses, or a live download
+            if any(p == here or p.startswith(here + os.sep) for p in guarded):
+                continue
+            if download_ignore.matches(ignore, names=(name,)):
+                continue
+            age = (now - _mtime(path)) / 86400
+            if age < older_than_days:
+                continue
+            out["items"].append({"path": path, "name": name, "folder": folder,
+                                 "size_bytes": _size(path), "age_days": int(age)})
+    out["items"].sort(key=lambda x: -x["size_bytes"])
+    out["folders"] = sorted(folders.values())
+    return out
 
 
 def _mtime(path: str) -> float:

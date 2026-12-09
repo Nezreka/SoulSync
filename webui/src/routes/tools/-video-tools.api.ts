@@ -516,6 +516,8 @@ export function findOrphans(olderThanDays: number): Promise<{
   items?: OrphanItem[];
   folders?: string[];
   skipped?: string[];
+  /** why nothing was judged: a client couldn't say what it has, or a torrent's folder can't be reached */
+  blocked?: string | null;
   error?: string;
 }> {
   return sendJson(`${CLEANUP}/orphans`, 'POST', { older_than_days: olderThanDays });

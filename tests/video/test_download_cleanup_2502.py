@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import os
 import time
-from types import SimpleNamespace
 
 import pytest
 
@@ -46,6 +45,9 @@ def test_each_kind_of_entry_matches(db):
     assert ign.matches(cfg, category="Keep-Seeding") == "category: keep-seeding"
     assert ign.matches(cfg, info_hash="abcdef") == "hash: ABCDEF"
     assert ign.matches(cfg, names=("Other.Release",), category="movies") is None
+    # whole words only: a group name inside another word is not it
+    assert ign.matches(cfg, names=("Movie.2020-SPARKSX",)) is None
+    assert ign.matches(cfg, trackers=("notprivatehd.to",)) is None
 
 
 def test_an_ignored_download_is_never_given_up_on(tmp_path, monkeypatch, db):
@@ -104,9 +106,28 @@ def downloads(tmp_path):
     (root / orph.TRASH_DIRNAME).mkdir()
     for name in ("Claimed.Movie.2020", "Gone.Movie.2019", "loose.old.mkv", "Ignored-SPARKS"):
         _old(str(root / name), 30)
-    views = [{"client_id": "qb", "torrents": [
-        SimpleNamespace(name="Claimed.Movie.2020", save_path="/client/downloads", content_path=None, files=None)]}]
-    return root, views, (lambda path, cid: str(root))
+    views = [_client("qb", [_torrent("/client/downloads", "Claimed.Movie.2020")])]
+
+    def resolve(path, cid):
+        # the client's /client/downloads is our root; anything else is unreachable
+        if str(path).startswith("/client/downloads"):
+            return str(root) + str(path)[len("/client/downloads"):]
+        return "/nowhere" + str(path)
+    return root, views, resolve
+
+
+def _torrent(save, *names, paths=()):
+    return {"save_path": save, "names": list(names), "paths": list(paths)}
+
+
+def _client(cid, torrents, paths=("/client/downloads",)):
+    return {"client_id": cid, "name": cid, "inventory": {"paths": list(paths), "torrents": torrents}}
+
+
+@pytest.fixture(autouse=True)
+def _no_other_apps(monkeypatch):
+    # the real one reads the live config: no other apps unless a test says so
+    monkeypatch.setattr(orph, "_other_app_paths", lambda db: [])
 
 
 def test_the_preview_lists_only_unclaimed_old_entries_and_touches_nothing(db, downloads):
@@ -119,9 +140,54 @@ def test_the_preview_lists_only_unclaimed_old_entries_and_touches_nothing(db, do
                                                "fresh.leftover.mkv", "Ignored-SPARKS", orph.TRASH_DIRNAME])
 
 
-def test_a_client_that_cant_be_asked_is_skipped_whole(db, downloads):
-    root, _views, resolve = downloads
-    assert orph.find(db, views=[], resolve=resolve)["items"] == []
+def test_a_client_that_cant_be_asked_stops_the_whole_pass(db, downloads):
+    root, views, resolve = downloads
+    out = orph.find(db, views=views + [{"client_id": "tr", "name": "Transmission", "inventory": None}],
+                    resolve=resolve)
+    assert out["items"] == [] and "Transmission" in out["blocked"]
+
+
+def test_a_torrent_whose_folder_cant_be_reached_stops_the_whole_pass(db, downloads):
+    root, views, resolve = downloads
+    views[0]["inventory"]["torrents"].append(_torrent("/mnt/gone", "Gone.Movie.2019"))
+    out = orph.find(db, views=views, resolve=resolve)
+    assert out["items"] == [] and "/mnt/gone" in out["blocked"]
+
+
+def test_two_clients_sharing_a_folder_keep_each_others_files(db, downloads):
+    root, views, resolve = downloads
+    views.append(_client("de", [_torrent("/client/downloads", "Gone.Movie.2019")]))
+    names = {i["name"] for i in orph.find(db, views=views, resolve=resolve)["items"]}
+    # Gone.Movie.2019 is the other client's; nothing ignored in this test
+    assert names == {"loose.old.mkv", "Ignored-SPARKS"}
+
+
+def test_client_and_app_folders_are_never_taken(db, downloads, monkeypatch):
+    root, views, resolve = downloads
+    # a category folder under the default save path, and a torrent saved deeper in a folder
+    (root / "movies").mkdir()
+    (root / "movies" / "x.mkv").write_bytes(b"x")
+    (root / "tv").mkdir()
+    (root / "tv" / "2024").mkdir()
+    (root / "music").mkdir()
+    for name in ("movies", "tv", "music"):
+        _old(str(root / name), 30)
+    views[0]["inventory"]["paths"].append("/client/downloads/movies")
+    views[0]["inventory"]["torrents"].append(_torrent("/client/downloads/tv/2024", "Show.S01"))
+    monkeypatch.setattr(orph, "_other_app_paths", lambda db: [str(root / "music")])
+    names = [i["name"] for i in orph.find(db, views=views, resolve=resolve)["items"]]
+    assert not {"movies", "tv", "music"} & set(names)
+
+
+def test_an_unfinished_file_belongs_to_its_torrent(db, downloads):
+    root, views, resolve = downloads
+    (root / "Half.Movie.2021.mkv.!qB").write_bytes(b"x")
+    (root / "Half.Movie.2021.mkv.part").write_bytes(b"x")
+    _old(str(root / "Half.Movie.2021.mkv.!qB"), 30)
+    _old(str(root / "Half.Movie.2021.mkv.part"), 30)
+    views[0]["inventory"]["torrents"].append(_torrent("/client/downloads", "Half.Movie.2021.mkv"))
+    names = [i["name"] for i in orph.find(db, views=views, resolve=resolve)["items"]]
+    assert not [n for n in names if n.startswith("Half")]
 
 
 def test_an_active_download_is_never_taken(db, downloads):

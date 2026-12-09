@@ -127,6 +127,26 @@ class TorrentStatus:
     moving: bool = False
 
 
+def top_name(path) -> str:
+    """the first part of a path inside a torrent ("Show.S01/e01.mkv" ->
+    "Show.S01"), for the orphaned downloads cleanup's inventory"""
+    parts = [p for p in str(path or "").replace("\\", "/").split("/") if p]
+    return parts[0] if parts else ""
+
+
+def inventory_entry(save_path, names, extra_paths=()) -> dict:
+    """one torrent in a client's inventory: where it is, the top-level names
+    it owns in that folder, and any other folder it uses (incomplete)"""
+    return {"save_path": save_path or "", "names": sorted({n for n in names if n}),
+            "paths": [p for p in extra_paths if p]}
+
+
+# Adapters may also offer ``inventory()`` (sync): {"paths": [every folder the
+# client itself uses: default save, temp or incomplete, category folders],
+# "torrents": [inventory_entry(...)]}, or None when any part of it can't be
+# read. The orphaned downloads cleanup (#2502) judges nothing without it.
+
+
 class AdoptedRef(str):
     """A torrent ref for a torrent the client ALREADY had.
 

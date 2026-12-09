@@ -272,7 +272,7 @@ def normalize_rule(body: Dict[str, Any]) -> Dict[str, Any]:
             "action": action, "enabled": bool(body.get("enabled", False))}
 
 
-def save_rule(db, body: Dict[str, Any], rule_id: Any = None) -> Dict[str, Any]:
+def save_rule(db, body: Dict[str, Any], rule_id: Any = None, *, now: Optional[float] = None) -> Dict[str, Any]:
     r = normalize_rule(body)
     conn = db._get_connection()
     try:
@@ -292,9 +292,17 @@ def save_rule(db, body: Dict[str, Any], rule_id: Any = None) -> Dict[str, Any]:
                  1 if r["enabled"] else 0, rid))
             if not cur.rowcount:
                 raise LookupError("No such rule")
-            # its titles on the list follow a new grace period and action
-            conn.execute("UPDATE video_leaving_soon SET leaves_at = scheduled_at + ? * 86400, action = ? "
-                         "WHERE rule_id = ? AND status = 'pending'", (r["grace_days"], r["action"], rid))
+            # its titles on the list follow a new grace period and action. a
+            # longer one moves the date out; a shorter one never brings a date
+            # people were told closer than MIN_NOTICE_DAYS from now
+            new_at = "scheduled_at + ? * 86400"
+            conn.execute(
+                "UPDATE video_leaving_soon SET action = ?, leaves_at = CASE "
+                "WHEN %s >= leaves_at THEN %s "
+                "ELSE MAX(%s, MIN(leaves_at, ?)) END "
+                "WHERE rule_id = ? AND status = 'pending'" % (new_at, new_at, new_at),
+                (r["action"], r["grace_days"], r["grace_days"], r["grace_days"],
+                 (time.time() if now is None else float(now)) + MIN_NOTICE_DAYS * 86400, rid))
         conn.commit()
     finally:
         conn.close()
@@ -531,6 +539,8 @@ def preview(db, *, rule: Optional[Dict[str, Any]] = None, now: Optional[float] =
 # both act on the same due title (a row is also claimed before it's acted on)
 _RUN_LOCK = threading.Lock()
 ACTING_STALE_SECONDS = 6 * 3600
+# a shorter grace period never brings an announced date closer than this
+MIN_NOTICE_DAYS = 3
 
 
 def _write(db, statements: List[Tuple[str, tuple]]) -> None:
@@ -627,8 +637,8 @@ def _run(db, out, now, act, sync, playing) -> Dict[str, Any]:
         out["added"] += 1
         logger.info("leaving soon: %s leaves in %d days (%s)", f["title"], r["grace_days"], r["name"])
     # 3. the due ones: checked again, nobody playing it right now, claimed, acted on
+    _apply_held(db)
     due = [p for p in pending_rows(db) if p["leaves_at"] <= now]
-    live = playing(db) if due else set()
     for row in due:
         conn = db._get_connection()
         try:
@@ -639,6 +649,8 @@ def _run(db, out, now, act, sync, playing) -> Dict[str, Any]:
             _finish(db, row["id"], "rescued", why, None, now, only_from=("pending",))
             out["rescued"] += 1
             continue
+        # who's watching, asked right before this title's action, not once a pass
+        live = playing(db)
         if live is None:
             # can't ask the server who's watching: it waits for the next pass
             logger.info("leaving soon: %s waits, the media server can't say who's watching", row["title"])
@@ -650,11 +662,20 @@ def _run(db, out, now, act, sync, playing) -> Dict[str, Any]:
             continue
         if not _claim(db, row["id"], now):
             continue
+        so_far: Dict[str, Any] = {}
+
+        def _progress(partial, rid=row["id"], box=so_far):
+            box.clear()
+            box.update(partial)
+            _note_progress(db, rid, partial)
         try:
-            res = act(db, {**row, "_rule": rules.get(row["rule_id"])})
+            res = act(db, {**row, "_rule": rules.get(row["rule_id"]), "_progress": _progress})
         except Exception as e:   # noqa: BLE001 - one title never stops the rest
             logger.exception("leaving soon: %s failed", row["title"])
             res = {"success": False, "error": str(e) or "it didn't work"}
+        if not res.get("success") and so_far:
+            # what it managed before it stopped stays, so Undo can still reach it
+            res = {**so_far, **res, "trash_entries": res.get("trash_entries") or so_far.get("trash_entries") or []}
         if res.get("success"):
             _finish(db, row["id"], "done", None, res, now)
             out["done"] += 1
@@ -668,6 +689,17 @@ def _run(db, out, now, act, sync, playing) -> Dict[str, Any]:
         except Exception:   # noqa: BLE001 - the collection catches up next pass
             logger.debug("leaving soon collection sync failed", exc_info=True)
     return out
+
+
+def _note_progress(db, row_id: int, partial: Dict[str, Any]) -> None:
+    """what an action has done so far (its recycle bin entries, what it
+    cleared), written while it runs: a pass that dies part way still leaves
+    enough for Undo"""
+    try:
+        _write(db, [("UPDATE video_leaving_soon SET result=? WHERE id=? AND status='acting'",
+                     (json.dumps(partial), row_id))])
+    except Exception:   # noqa: BLE001 - bookkeeping never stops the action
+        logger.debug("leaving soon: progress note failed", exc_info=True)
 
 
 def _finish(db, row_id: int, status: str, reason: Optional[str], result: Any, now: float,
@@ -691,21 +723,25 @@ def _rule_libraries(rule: Optional[Dict[str, Any]]) -> Optional[set]:
     if not rule:
         return None
     d = rule.get("definition") or {}
-    if str(d.get("match", "all")) in ("any", "or"):
-        return None
+    any_match = str(d.get("match", "all")) in ("any", "or")
     found = None
     for c in d.get("rules") or []:
         if c.get("field") == "library" and c.get("op") == "in":
             vals = c.get("value") if isinstance(c.get("value"), (list, tuple)) else [c.get("value")]
             ids = {int(v) for v in vals if str(v).strip().lstrip("-").isdigit()}
-            found = ids if found is None else (found & ids)
+            # every condition (match all): the libraries in all of them; any
+            # condition: the libraries any of them names
+            found = ids if found is None else ((found | ids) if any_match else (found & ids))
     return found
 
 
 def act_on(db, row: Dict[str, Any]) -> Dict[str, Any]:
     kind, item_id = row["kind"], int(row["item_id"])
     if row["action"] == "recycle":
-        return _recycle(db, kind, item_id, _rule_libraries(row.get("_rule")))
+        rule = row.get("_rule") or {}
+        any_match = str((rule.get("definition") or {}).get("match", "all")) in ("any", "or")
+        return _recycle(db, kind, item_id, _rule_libraries(rule), progress=row.get("_progress"),
+                        loose=any_match)
     if row["action"] == "unmonitor":
         if not db.set_monitored(kind, item_id, False):
             return {"success": False, "error": "it's no longer in the library"}
@@ -768,14 +804,39 @@ def _restore_snapshot(db, snap: Dict[str, Any]) -> int:
     return n
 
 
-def _recycle(db, kind: str, item_id: int, rule_libs: Optional[set] = None) -> Dict[str, Any]:
+def _library_wishes(db, kind: str, tmdb_id: Any, libs: set) -> List[Dict[str, Any]]:
+    """the wish rows that hunt the title in these libraries: a second copy's
+    own row, or the main wish filed there. left behind, the wishlist would
+    grab the version that just left straight back"""
+    if not tmdb_id or not libs:
+        return []
+    wkinds = ("movie",) if kind == "movie" else ("episode", "show")
+    marks = ",".join("?" * len(libs))
+    conn = db._get_connection()
+    try:
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM video_wishlist WHERE tmdb_id = ? AND kind IN (%s) AND "
+            "(video_library_id IN (%s) OR (video_library_id IS NULL AND filed_library_id IN (%s)))"
+            % (",".join("?" * len(wkinds)), marks, marks),
+            (int(tmdb_id), *wkinds, *libs, *libs)).fetchall()]
+    finally:
+        conn.close()
+
+
+def _recycle(db, kind: str, item_id: int, rule_libs: Optional[set] = None, *,
+             progress: Optional[Callable] = None, loose: bool = False) -> Dict[str, Any]:
     """into the recycle bin, never a permanent delete: with the bin off, or
     a file with nowhere to be recycled to, nothing is touched.
 
     the whole title (Delete Title), unless the rule is limited to libraries
     and the title also has files in another one: then only its files in the
     rule's libraries go, file by file, and the other version stays (a rule
-    on Movies never takes the Movies 4K file)"""
+    on Movies never takes the Movies 4K file). the wish rows hunting it in
+    those libraries go with them, and Undo brings both back.
+
+    ``loose``: a match-any rule, where the title may have matched on
+    something other than its library; with none of its files in the rule's
+    libraries the whole title goes, as any other match would"""
     from core.video import delete_title, file_ops, organization, recycle
     settings = organization.load(db)
     if not settings.get("recycle_deletes", True):
@@ -786,22 +847,34 @@ def _recycle(db, kind: str, item_id: int, rule_libs: Optional[set] = None) -> Di
         rows = db.library_title_files(kind, item_id)
         lib_of = file_libraries(db, rows)
         title_libs = {v for v in lib_of.values() if v is not None}
-        if title_libs - rule_libs:
-            mine = [r for r in rows if lib_of.get(int(r["file_id"])) in rule_libs]
+        mine = [r for r in rows if lib_of.get(int(r["file_id"])) in rule_libs]
+        if title_libs - rule_libs and (mine or not loose):
             if not mine:
                 return {"success": False, "error": "none of its files are in the rule's library"}
-            entries, errors = [], []
+            from core.video import file_history
+            tmdb = _title_tmdb(db, kind, item_id)
+            wishes = _library_wishes(db, kind, tmdb, rule_libs)
+            res: Dict[str, Any] = {"success": True, "action": "recycled_files", "trash_entries": [],
+                                   "file_rows": {}, "restore": {"video_wishlist": wishes}, "tmdb_id": tmdb}
+            errors = []
             for r in mine:
+                snap = file_history.snapshot_file(db, r["file_id"])
                 got = file_ops.delete_to_recycle(db, r["file_id"])
                 if got.get("success") and got.get("trash_path"):
-                    entries.append(got["trash_path"])
+                    res["trash_entries"].append(got["trash_path"])
+                    if snap:
+                        res["file_rows"][got["trash_path"]] = snap
+                    if progress:
+                        progress(res)
                 elif not got.get("success"):
                     errors.append(got.get("error") or "couldn't move it")
-            if errors and not entries:
+            if errors and not res["trash_entries"]:
                 return {"success": False, "error": errors[0]}
-            res = {"success": not errors, "action": "recycled_files", "trash_entries": entries,
-                   "files_recycled": len(entries)}
+            if wishes:
+                _write(db, [("DELETE FROM video_wishlist WHERE id = ?", (w["id"],)) for w in wishes])
+            res["files_recycled"] = len(res["trash_entries"])
             if errors:
+                res["success"] = False
                 res["error"] = "only some of its files went: %s" % errors[0]
             return res
     plan = delete_title.plan(db, kind, item_id)
@@ -814,10 +887,56 @@ def _recycle(db, kind: str, item_id: int, rule_libs: Optional[set] = None) -> Di
             return {"success": False, "error": "%s sits outside your library folders, so there's no "
                                                "recycle bin for it. nothing was deleted" % p}
     snap = _snapshot(db, kind, plan.get("tmdb_id"))
+    if progress:
+        # what Undo needs is written before anything goes
+        progress({"restore": snap, "tmdb_id": plan.get("tmdb_id"), "trash_entries": []})
     res = dict(delete_title.run(db, kind, item_id, typed_title=plan["title"], resolved_by=1))
     res.setdefault("tmdb_id", plan.get("tmdb_id"))
     res["restore"] = snap
     return res
+
+
+def _title_tmdb(db, kind: str, item_id: int) -> Optional[int]:
+    conn = db._get_connection()
+    try:
+        r = conn.execute("SELECT tmdb_id FROM %s WHERE id = ?" % _TABLE[kind], (int(item_id),)).fetchone()
+        return int(r[0]) if r and r[0] else None
+    finally:
+        conn.close()
+
+
+def _owned_again(db, kind: str, tmdb_id: Any) -> bool:
+    if not tmdb_id:
+        return False
+    conn = db._get_connection()
+    try:
+        return conn.execute("SELECT 1 FROM %s WHERE tmdb_id = ? AND %s LIMIT 1"
+                            % (_TABLE[kind], _owned_sql(kind)), (int(tmdb_id),)).fetchone() is not None
+    finally:
+        conn.close()
+
+
+def _apply_held(db) -> int:
+    """follows and wishes an Undo held back until the title was read in again:
+    put back now that it's owned. before that, a wish for a title the library
+    doesn't know yet would send the wishlist to download it again"""
+    conn = db._get_connection()
+    try:
+        rows = [_row(r) for r in conn.execute(
+            "SELECT * FROM video_leaving_soon WHERE status = 'undone' AND result LIKE '%\"held\"%'").fetchall()]
+    finally:
+        conn.close()
+    done = 0
+    for row in rows:
+        result = row.get("result") or {}
+        held = result.get("held")
+        if not held or not _owned_again(db, row["kind"], row.get("tmdb_id")):
+            continue
+        _restore_snapshot(db, held)
+        result.pop("held", None)
+        _write(db, [("UPDATE video_leaving_soon SET result=? WHERE id=?", (json.dumps(result), row["id"]))])
+        done += 1
+    return done
 
 
 def undo(db, row_id: Any) -> Dict[str, Any]:
@@ -845,21 +964,36 @@ def undo(db, row_id: Any) -> Dict[str, Any]:
         settings = organization.load(db)
         if not entries:
             return {"success": False, "error": "Nothing of it is in the recycle bin to put back."}
-        restored, errors = 0, []
+        from core.video import file_history
+        result = dict(row.get("result") or {})
+        file_rows = result.get("file_rows") or {}
+        restored, reowned, errors = 0, 0, []
         for path in entries:
             got = recycle.restore_entry(os.path.dirname(path), os.path.basename(path), settings, db)
             if got.get("success"):
                 restored += 1
+                # a file that left on its own goes straight back into the library
+                if file_rows.get(path) and file_history._restore_row(db, file_rows[path]):
+                    reowned += 1
             else:
                 errors.append(got.get("error") or "couldn't put it back")
         if not restored:
             keep_days = settings.get("recycle_keep_days", 7)
             return {"success": False, "error": "%s (the recycle bin keeps things %s days)" % (errors[0], keep_days)}
-        _restore_snapshot(db, (row.get("result") or {}).get("restore") or {})
+        snap = result.get("restore") or {}
         if row.get("tmdb_id"):
             db.remove_ignored(row["kind"], row["tmdb_id"])
-        msg = "Put back." if not errors else "Put back, except: %s." % errors[0]
-        msg += " It's in the library again after the next scan."
+        if reowned and reowned == restored:
+            # its files are in the library again, so its wishes can go back now
+            _restore_snapshot(db, snap)
+            msg = "Put back." if not errors else "Put back, except: %s." % errors[0]
+        else:
+            # held until the next scan reads it in: a wish for a title the
+            # library doesn't know yet would download it all over again
+            result["held"] = snap
+            msg = "Put back." if not errors else "Put back, except: %s." % errors[0]
+            msg += " It's in the library again after the next scan, and its follows and wishes come back then."
+        row["result"] = result
     elif row["action"] == "unmonitor":
         db.set_monitored(row["kind"], int(row["item_id"]), True)
         msg = "Followed again."

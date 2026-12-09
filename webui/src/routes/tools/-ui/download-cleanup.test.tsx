@@ -76,8 +76,10 @@ describe('download cleanup', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Find' }));
     await screen.findByText('A');
     expect(body('/api/video/repair/download-cleanup/orphans')).toEqual({ older_than_days: 14 });
-    const a = document.querySelector('[data-orphan="A"] input') as HTMLInputElement;
-    fireEvent.click(a);
+    // nothing starts ticked
+    const b = document.querySelector('[data-orphan="B"] input') as HTMLInputElement;
+    expect(b.checked).toBe(false);
+    fireEvent.click(b);
     fireEvent.click(screen.getByRole('button', { name: /^Recycle 1/ }));
     await waitFor(() =>
       expect(body('/api/video/repair/download-cleanup/orphans/recycle')).toEqual({
@@ -86,6 +88,21 @@ describe('download cleanup', () => {
       }),
     );
     expect(confirm).toHaveBeenCalledOnce();
+  });
+
+  it('says why nothing was judged', async () => {
+    fetchMock.mockImplementation((url: string) =>
+      url.endsWith('/orphans')
+        ? answer({
+            items: [],
+            blocked: "Transmission can't be asked what it has, so nothing was judged.",
+          })
+        : answer(STATE),
+    );
+    render(<DownloadCleanupCard />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Find' }));
+    expect(await screen.findByText(/Transmission can't be asked/)).toBeTruthy();
+    expect(screen.queryByText(/Nothing orphaned/)).toBeNull();
   });
 
   it('puts a recycled entry back', async () => {

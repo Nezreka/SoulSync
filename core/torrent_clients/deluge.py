@@ -295,6 +295,30 @@ class DelugeAdapter:
     async def get_all(self) -> List[TorrentStatus]:
         return await run_control(self._get_all_sync)
 
+    def inventory(self):
+        """every folder deluge uses and every torrent's top-level names from
+        its file list, or None when any of it can't be read (#2502)"""
+        from core.torrent_clients.base import inventory_entry, top_name
+        result = self._rpc_sync('core.get_torrents_status',
+                                [{}, ['name', 'save_path', 'files', 'move_completed_path']])
+        conf = self._rpc_sync('core.get_config_values',
+                              [['download_location', 'move_completed_path', 'torrentfiles_location']])
+        if not isinstance(result, dict) or not isinstance(conf, dict):
+            return None
+        paths = [v for v in conf.values() if isinstance(v, str) and v]
+        # the label plugin's move-to folders, when the plugin is on
+        labels = self._rpc_sync('label.get_labels', [])
+        for label in labels if isinstance(labels, list) else []:
+            opts = self._rpc_sync('label.get_options', [label])
+            if isinstance(opts, dict) and opts.get('move_completed_path'):
+                paths.append(opts['move_completed_path'])
+        torrents = [inventory_entry(t.get('save_path'),
+                                    {t.get('name') or ''} | {top_name(f.get('path')) for f in t.get('files') or []
+                                                             if isinstance(f, dict)},
+                                    [t.get('move_completed_path') or ''])
+                    for t in result.values() if isinstance(t, dict)]
+        return {"paths": paths, "torrents": torrents}
+
     def _get_all_sync(self) -> List[TorrentStatus]:
         result = self._rpc_sync('core.get_torrents_status', [{}, self._STATUS_FIELDS])
         if not isinstance(result, dict):
