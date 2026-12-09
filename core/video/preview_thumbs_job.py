@@ -32,6 +32,8 @@ from core.background_work.live_counts import CAUGHT_UP
 from database.video_database import FILE_LIBRARY_SQL
 from utils.logging_config import get_logger
 
+from core.background_work.proc import Cancelled
+
 from . import preview_thumbs as PT
 
 logger = get_logger("video.preview_thumbs_job")
@@ -226,6 +228,14 @@ class ThumbsJob:
             return False
         return self._clock() - float(state.get("updated_at") or 0) >= RETRY_AFTER_S
 
+    def still_wanted(self, row: Dict[str, Any]) -> bool:
+        """the video being made still wants thumbnails: the job is on and not
+        stopping, and its library (or youtube) wasn't switched off since it
+        started. asked while ffmpeg runs, so a switch-off ends it (#2533)"""
+        if self._stop.is_set() or not self.enabled():
+            return False
+        return self.mode_for(row, self._library_modes()) != "off"
+
     # ── the queue ──
     def _rows(self, conn, offset: int) -> List[Dict[str, Any]]:
         return [dict(r) for r in conn.execute(
@@ -377,11 +387,16 @@ class ThumbsJob:
                 self.stats["skipped"] += 1
                 return True
             made = (self._make or PT.generate)(local, dest, duration_s=row.get("runtime_seconds"),
-                                               hdr=bool(row.get("dynamic_range")))
+                                               hdr=bool(row.get("dynamic_range")),
+                                               keep_going=lambda: self.still_wanted(row))
             self._record(name, size, "done", location=where, nbytes=made.get("bytes", 0))
             self.stats["made"] += 1
             self.stats["bytes"] += int(made.get("bytes", 0))
             self._miss_streak = self._fail_streak = 0
+        except Cancelled:  # switched off mid video (#2533): not a failure, nothing recorded
+            logger.info("preview thumbnails for %s stopped: switched off", os.path.basename(local))
+            self.stats["cancelled"] = self.stats.get("cancelled", 0) + 1
+            return True
         except InterruptedError:  # the server is stopping: not the file's fault
             self._rest("the server is stopping", REST_S)
             return False
