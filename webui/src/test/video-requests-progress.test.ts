@@ -99,6 +99,14 @@ describe('the status words', () => {
     expect(h.requestStatus({ status: 'denied' }).text).toBe('Declined');
   });
 
+  it('#2517: a request nothing searches anymore says why, and offers no search', () => {
+    const removed = { ...approved('movie', 'stopped', {}), stopped: 'removed' };
+    expect(h.requestStatus(removed)).toEqual({ text: 'Taken off the wishlist', tone: 'failed' });
+    expect(h.canSearchAgain(removed)).toBe(false);
+    const dropped = { ...approved('movie', 'stopped', {}), stopped: 'dropped' };
+    expect(h.requestStatus(dropped).text).toBe('No longer on the wishlist');
+  });
+
   it('#2516: a title here with its upgrade still being looked for says both, and is available', () => {
     const row = approved('movie', 'available', { owned: 1, total: 1, upgrading: 1 });
     expect(h.requestStatus(row)).toEqual({

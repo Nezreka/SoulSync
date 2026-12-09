@@ -124,12 +124,16 @@ class SeerrLinks:
         (told_available_at, not updated_at: every write refreshes that) and
         not checked in the last ``every_s``, newest first. a link from before
         the stamp existed counts from its last write."""
+        # a link told before the stamp existed: its last write stands in,
+        # once (every later write moves updated_at, so it can't stay the clock)
+        self._run("UPDATE seerr_request_links SET told_available_at=updated_at "
+                  "WHERE pushed_media='available' AND told_available_at IS NULL")
         return self._run(
             "SELECT * FROM seerr_request_links WHERE pushed_media='available' "
             "AND outcome IN (?, ?) "
-            "AND COALESCE(told_available_at, updated_at) >= datetime('now', ?) "
+            "AND told_available_at >= datetime('now', ?) "
             "AND (checked_at IS NULL OR checked_at <= datetime('now', ?)) "
-            "ORDER BY COALESCE(told_available_at, updated_at) DESC LIMIT ?",
+            "ORDER BY told_available_at DESC LIMIT ?",
             (ADDED, EXISTS, "-%d days" % int(days), "-%d seconds" % int(every_s), int(limit)),
             fetch=True)
 
@@ -504,8 +508,10 @@ class SeerrBridge:
         hand; for a 4k request, a 2160p file (seerr's 4k status)"""
         conn = self.svc._db()._get_connection()
         try:
+            # the names a 4k file goes by (library_manager's ladder): plex says 4k
             res = (" AND EXISTS (SELECT 1 FROM media_files f WHERE f.movie_id=movies.id "
-                   "AND f.resolution='2160p')") if four_k else ""
+                   "AND LOWER(COALESCE(f.resolution, '')) IN ('4k', '2160', '2160p', 'uhd'))") \
+                if four_k else ""
             return conn.execute(
                 "SELECT 1 FROM movies WHERE has_file=1 AND (tmdb_id=? OR id IN "
                 "(SELECT library_id FROM video_manual_matches WHERE kind='movie' AND tmdb_id=?))"
@@ -536,8 +542,18 @@ class SeerrBridge:
             try:
                 full = from_remote(remote.get_request(srid))
             except SeerrRemoteError as e:
+                status = getattr(e, "status", None)
+                if status is not None and 400 <= int(status) < 500:
+                    # seerr answered about this one request (deleted: 404):
+                    # nothing more to check for it, the rest still are
+                    logger.debug("seerr bridge: request %s answered %s for the check", srid, status)
+                    if int(status) == 404:
+                        self.links.update(srid, checked_at=stamp, outcome=GONE)
+                    else:
+                        self.links.update(srid, checked_at=stamp)
+                    continue
                 logger.debug("seerr bridge: request %s unreadable for the check, next round: %s", srid, e)
-                break      # seerr down or slow: don't walk the rest into it
+                break      # seerr down or failing: don't walk the rest into it
             self.links.update(srid, checked_at=stamp)
             if full.get("media_status") == SEERR_MEDIA_AVAILABLE:
                 continue

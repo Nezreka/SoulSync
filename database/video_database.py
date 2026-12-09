@@ -14648,6 +14648,18 @@ class VideoDatabase:
             logger.exception("annotate_request_progress failed")
         finally:
             conn.close()
+        # #2517: nothing wants it anymore and it won't be put back: taken off
+        # the wishlist by its asker, or dropped off again after its one
+        # re-file. it says so instead of "on the way" with a next search
+        idle = [r for r in want if r.get("state") == "on_the_way" and r.get("kind") in ("movie", "episode")
+                and not (r.get("progress") or {}).get("wanted")]
+        if idle:
+            stops = self.request_stop_events([r["id"] for r in idle if r.get("id")])
+            for r in idle:
+                why = stops.get(int(r.get("id") or 0))
+                if why:
+                    r["state"] = "stopped"
+                    r["stopped"] = "removed" if "wish_removed" in why else "dropped"
 
     @staticmethod
     def _requested_seasons(row) -> list:
@@ -14841,6 +14853,26 @@ class VideoDatabase:
                                             actor_name=actor_name, source="soulsync",
                                             details="Taken off the wishlist")
         return len(ids)
+
+    def request_stop_events(self, ids) -> dict:
+        """{request id: {'requeued', 'wish_removed'} it has} for these ids."""
+        ids = [int(i) for i in ids or []]
+        if not ids:
+            return {}
+        conn = self._get_connection()
+        try:
+            ph = ",".join("?" * len(ids))
+            out: dict = {}
+            for r in conn.execute(
+                    f"SELECT request_id, event_type FROM video_request_events WHERE request_id IN ({ph}) "
+                    f"AND event_type IN ('requeued', 'wish_removed')", ids):
+                out.setdefault(int(r[0]), set()).add(r[1])
+            return out
+        except sqlite3.Error:
+            logger.exception("request_stop_events failed")
+            return {}
+        finally:
+            conn.close()
 
     def requests_not_refiled(self, ids) -> set:
         """#2517: of these request ids, the ones keep_monitored must leave

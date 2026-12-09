@@ -45,7 +45,7 @@ class FakeSeerr:
         self.calls.append(("get", rid))
         self._check("get")
         if rid not in self.requests:
-            raise SeerrRemoteError("seerr answered HTTP 404")
+            raise SeerrRemoteError("seerr answered HTTP 404", status=404)
         return self.requests[rid]
 
     def decide(self, rid, approve):
@@ -536,8 +536,40 @@ def test_a_4k_request_needs_a_4k_file(wired, h, seerr):
     assert wired.bridge._movie_has_file(7007) is True
     assert wired.bridge._movie_has_file(7007, four_k=True) is False
     h.sql("INSERT INTO media_files (movie_id, relative_path, size_bytes, resolution) "
-          "VALUES (?, '/four-uhd.mkv', 5, '2160p')", (mid,))
+          "VALUES (?, '/four-uhd.mkv', 5, '4k')", (mid,))           # plex's name for it
     assert wired.bridge._movie_has_file(7007, four_k=True) is True
+
+
+def test_a_deleted_seerr_request_closes_and_the_rest_are_still_checked(wired, h, seerr):
+    for rid, tmdb in ((37, NEW_MOVIE), (38, NEW_MOVIE + 2)):
+        seerr.add(rid, media_id=rid * 100, tmdb=tmdb, by={"plexUsername": "thibs_on_plex"})
+        hook(wired, default_payload(rid, tmdb=tmdb))
+        add_movie_file(h, tmdb)
+    wired.bridge.sync()
+    # 38 is the newest told, so it's read first: seerr deleted it
+    h.sql("UPDATE seerr_request_links SET told_available_at=datetime('now', '-1 hours') "
+          "WHERE seerr_request_id=37")
+    del seerr.requests[38]
+    seerr.requests[37]["media"]["status"] = 3
+    assert wired.bridge.verify() == 1                    # 37 still checked and said again
+    assert link(wired, 38)["outcome"] == B.GONE          # 38 closed, never read again
+    assert seerr.pushes()[-1] == ("media", 3700, "available", False)
+
+
+def test_a_link_from_before_the_stamp_starts_its_window_once(wired, h, seerr):
+    seerr.add(39, media_id=3900, by={"plexUsername": "thibs_on_plex"})
+    hook(wired, default_payload(39))
+    add_movie_file(h, NEW_MOVIE)
+    wired.bridge.sync()
+    seerr.requests[39]["media"]["status"] = 3
+    # told 20 days ago by a version that kept no stamp
+    h.sql("UPDATE seerr_request_links SET told_available_at=NULL, checked_at=NULL, "
+          "updated_at=datetime('now', '-20 days') WHERE seerr_request_id=39")
+    assert wired.bridge.verify() == 0                    # the back-fill puts it outside the window
+    assert link(wired, 39)["told_available_at"]
+    # a write later (any update) doesn't bring it back
+    wired.bridge.links.update(39, requester="x")
+    assert wired.bridge.verify() == 0
 
 
 def test_nothing_is_said_again_when_soulsync_lost_the_file_too(wired, h, seerr):

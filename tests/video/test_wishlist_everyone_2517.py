@@ -108,6 +108,10 @@ def test_taking_an_approved_request_off_your_wishlist_stops_it(client):  # noqa:
         assert not _wishlist(c, profile=2)["items"]
     assert _events(db, rid, "wish_removed") == 1          # said once, not per removal
     assert _events(db, rid, "requeued") == 0
+    # and Requests says it stopped, with no next search coming
+    row = next(r for r in c.get("/api/video/requests").get_json()["requests"] if r["id"] == rid)
+    assert row["state"] == "stopped" and row["stopped"] == "removed"
+    assert "search" not in row
 
 
 def test_a_held_request_that_lost_its_row_stays_held(client):  # noqa: F811

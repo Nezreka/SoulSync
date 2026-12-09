@@ -253,8 +253,9 @@ def test_js_search_all_button_wired_and_scoped():
     assert "apiClient.post('video/wishlist/youtube/download-all')" in _API
     bulk = _ACTIONS[_ACTIONS.index("const bulk = () =>"):_ACTIONS.index("const removed = async")]
     assert bulk.index("downloadAllYoutubeWaiting()") < bulk.index("searchAllVideoMissing()")
-    # shown only when the tab has something in it
-    assert "{tabHasItems ? (" in _PAGE
+    # shown only when the tab has something in it, and not in everyone's
+    # wishlist (#2517: that view is a look, the bulk search is server-wide)
+    assert "{tabHasItems && !everyone ? (" in _PAGE
 
 
 def test_css_covers_new_states_and_touch():

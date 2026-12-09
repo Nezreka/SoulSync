@@ -36,6 +36,9 @@ from utils.logging_config import get_logger
 
 logger = get_logger("automation.video_process_wishlist")
 
+# when the drain last warned that putting approved requests back failed (#2517)
+_REFILE_WARNED_AT = -1e9
+
 
 # ── pure helpers ──────────────────────────────────────────────────────────────
 def acceptable_candidates(candidates: List[Dict[str, Any]],
@@ -1541,7 +1544,11 @@ def auto_video_process_wishlist(
             from core.requests.video import keep_monitored
             keep_monitored(get_video_db())
         except Exception:  # noqa: BLE001 - the drain runs without it
-            logger.debug("wishlist drain: request re-file failed", exc_info=True)
+            global _REFILE_WARNED_AT
+            now = time.monotonic()
+            if now - _REFILE_WARNED_AT > 3600:
+                _REFILE_WARNED_AT = now
+                logger.warning("wishlist drain: putting approved requests back failed", exc_info=True)
     try:
         gen = stop_generation()   # "cancel all" bumps it: stop searching + grabbing
         root = target_dir(media_type)
