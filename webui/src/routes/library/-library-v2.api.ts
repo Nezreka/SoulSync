@@ -1678,6 +1678,19 @@ export interface LibraryV2HistoryEntry {
   changed_fields?: string[];
   job_id?: string | null;
   payload?: Record<string, unknown>;
+  /** `title_healed`: the scan took the file's title back (#2549); undone with
+   *  `undoLibraryV2TitleHeal`. */
+  heal_id?: number;
+  undone?: boolean;
+}
+
+/** Put a title the scan took back from its file the way it was. The scan never
+ *  heals that track again. */
+export async function undoLibraryV2TitleHeal(healId: number): Promise<void> {
+  await lib2Json(
+    apiClient.post(`library/v2/title-heals/${healId}/undo`),
+    'Could not undo the title change',
+  );
 }
 
 export async function fetchLibraryV2ArtistHistory(

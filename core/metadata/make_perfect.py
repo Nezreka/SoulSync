@@ -320,7 +320,9 @@ def _select_target_tracks(
             {analysis_bpm},
             {analysis_key},
             {col('t', t_cols, 'album_id')},
-            {col('ar', ar_cols, 'id')}
+            {col('ar', ar_cols, 'id')},
+            tf.id,
+            {col('tf', tf_cols, 'tags_json')}
         FROM lib2_tracks t
         JOIN lib2_track_files tf ON tf.track_id = t.id
         LEFT JOIN lib2_albums a ON a.id = t.album_id
@@ -352,6 +354,8 @@ def _select_target_tracks(
             "key": r[17],
             "album_id": int(r[18]) if r[18] is not None else None,
             "artist_id": int(r[19]) if r[19] is not None else None,
+            "file_id": int(r[20]) if r[20] is not None else None,
+            "tags_json": r[21],
         })
     return out
 
@@ -425,11 +429,14 @@ def _keep_file_version_title(conn: Any, row: Dict[str, Any], fields: Dict[str, A
                              file_path: Optional[str]) -> None:
     """re-tag's #2549 rule: a file titled "Song (Instrumental)" under a library
     "Song" keeps its title, unless the user set the title by hand."""
-    if not file_path or not fields.get("title") or _title_hand_set(conn, row.get("track_id")):
+    if not fields.get("title") or not row.get("file_id") or _title_hand_set(conn, row.get("track_id")):
         return
     try:
-        from core.tag_writer import keeps_version_title, read_file_tags
-        current = read_file_tags(file_path).get("title")
+        # the scan's stored snapshot, the way a healer reads a file's word;
+        # read once only when the file was never read
+        from core.library2.tag_cache import stored_snapshot
+        from core.tag_writer import keeps_version_title
+        current = stored_snapshot(conn, row["file_id"], file_path, row.get("tags_json")).get("title")
     except Exception:  # noqa: BLE001 - unreadable: the write decides as before
         return
     if keeps_version_title(current, fields["title"]):

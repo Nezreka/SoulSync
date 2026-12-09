@@ -117,6 +117,7 @@ def persist_tag_cache_changed(conn, file_id: int, file_tags: Dict[str, Any], con
     # before the first write: built later it would run with the lock held
     warm_finding_links(conn)
     # first, so the check below reads the healed title (#2549)
+    from core.library2.title_heals import heal_version_title
     healed = heal_version_title(conn, int(file_id), file_tags.get("title"))
     validation = validate_tags(conn, file_id, file_tags, config_manager)
     validation['source'] = source
@@ -217,44 +218,6 @@ def adopt_track_isrc(conn, track_id: int, value: Any) -> bool:
         " WHERE id=? AND NULLIF(TRIM(isrc), '') IS NULL",
         (isrc, int(track_id)),
     )
-    return cur.rowcount > 0
-
-
-def heal_version_title(conn, file_id: int, file_title: Any) -> bool:
-    """the library takes its file's title back when the only difference is
-    the file's version qualifier: a Full Retag had renamed "Song
-    (Instrumental)" to the provider's "Song", and the Wanted row for the
-    instrumental never cleared, owned matches on the title (#2549).
-
-    only the track's one file (or its primary) speaks for it, and a title the
-    user set by hand or a locked album stays."""
-    from core.library2.version_words import drops_version_qualifier
-    row = conn.execute(
-        "SELECT t.id, t.title FROM lib2_track_files f JOIN lib2_tracks t ON t.id=f.track_id"
-        " WHERE f.id=? AND COALESCE(f.file_state,'active')='active'"
-        "   AND (f.is_primary=1 OR NOT EXISTS (SELECT 1 FROM lib2_track_files o"
-        "        WHERE o.track_id=f.track_id AND o.id<>f.id"
-        "          AND COALESCE(o.file_state,'active')='active'))",
-        (int(file_id),)).fetchone()
-    if row is None or not drops_version_qualifier(file_title, row[1]):
-        return False
-    try:
-        from core.library2.metadata_overrides import get_field_overrides
-        if 'title' in get_field_overrides(conn, entity_type='track', entity_id=int(row[0])):
-            return False
-    except Exception as exc:  # noqa: BLE001 - no override table: nothing hand-set
-        logger.debug("override lookup for track %s: %s", row[0], exc)
-    try:
-        from core.library2 import locks
-        if locks.blocks_entity('track', row[0], 'metadata', 'Version title heal', conn=conn):
-            return False
-    except Exception:  # noqa: BLE001 - unsure about a lock: leave the title
-        return False
-    cur = conn.execute(
-        "UPDATE lib2_tracks SET title=?, updated_at=CURRENT_TIMESTAMP WHERE id=? AND title=?",
-        (str(file_title).strip(), int(row[0]), row[1]))
-    if cur.rowcount:
-        logger.info("track %s takes its file's title back: %r -> %r", row[0], row[1], file_title)
     return cur.rowcount > 0
 
 

@@ -3161,6 +3161,23 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         status = 200 if res.get("success") else 400
         return jsonify(res), status
 
+    @_route("/api/library/v2/title-heals")
+    def lib2_title_heals():
+        """Track titles the scan took back from their files (#2549), newest first."""
+        from core.library2.title_heals import list_title_heals
+        with closing(_conn()) as conn:
+            heals = list_title_heals(conn, limit=200)
+        return jsonify({"success": True, "heals": heals})
+
+    @_route("/api/library/v2/title-heals/<int:heal_id>/undo", methods=["POST"])
+    def lib2_title_heal_undo(heal_id):
+        """Put a healed title back; the scan never heals that track again."""
+        from core.library2.title_heals import undo_title_heal
+        with closing(_conn()) as conn:
+            res = undo_title_heal(conn, heal_id)
+            conn.commit()
+        return jsonify(res), (200 if res.get("success") else 400)
+
     @_route("/api/library/v2/tag-health")
     def lib2_tag_health():
         """Library-wide Tag Health score, letter grade, and actionable issue summary (Phase 8)."""

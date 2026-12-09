@@ -266,6 +266,10 @@ def materialize_from_spotify_track(
         album = {}
     album_title = album.get("name") or track_title
     total_tracks = album.get("total_tracks")
+    if not album.get("name"):
+        # no album named: a single named after the track, as the import files
+        # one (core/metadata/source.py), not an "album" of one (#2549)
+        total_tracks = 1
     album_type = str(album.get("album_type") or "").lower() or (
         "single" if total_tracks in (1, "1") else "album")
 

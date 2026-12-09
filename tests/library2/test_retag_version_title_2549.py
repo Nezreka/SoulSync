@@ -154,16 +154,77 @@ def test_an_applied_strip_finding_verifies_done(library):
 
 # --- the heal: the scan gives the row its file's qualifier back -------------
 
-def test_the_scan_heals_the_library_title(library):
+def _renamed_by_a_retag(db, *, provider_title='Track 7', verified='verified', spotify='sp7'):
+    """the story a heal trusts: a provider id on the row, the provider's
+    stored tracklist calling the slot "Track 7", and a verified file"""
+    with closing(db._get_connection()) as conn, conn:
+        conn.execute("UPDATE lib2_tracks SET spotify_id=? WHERE id=7", (spotify,))
+        conn.execute("UPDATE lib2_track_files SET verification_status=? WHERE id=1", (verified,))
+        conn.execute("UPDATE lib2_albums SET tracklist_json=? WHERE id=1", (json.dumps(
+            [{'title': provider_title, 'track_number': 7, 'disc_number': 1}]),))
+
+
+def _heals(db):
+    from core.library2.title_heals import list_title_heals
+    with closing(db._get_connection()) as conn:
+        return [(h['old_title'], h['new_title'], bool(h['undone_at'])) for h in list_title_heals(conn)]
+
+
+def test_the_scan_heals_a_renamed_title_and_records_it(library):
     db, path, _cfg = library
+    _renamed_by_a_retag(db)
     _set_file_title(path, 'Track 7 (Instrumental)')
     row = observe(library)
     assert _track_title(db) == 'Track 7 (Instrumental)'
     assert json.loads(row['tags_json'])['_validation']['checks']['title'] == 'correct'
+    assert _heals(db) == [('Track 7', 'Track 7 (Instrumental)', False)]
+
+
+def test_a_heal_shows_in_the_history_and_undoes_for_good(library):
+    from core.library2.history_feed import scoped_history
+    from core.library2.title_heals import undo_title_heal
+    db, path, _cfg = library
+    _renamed_by_a_retag(db)
+    _set_file_title(path, 'Track 7 (Instrumental)')
+    observe(library)
+    with closing(db._get_connection()) as conn, conn:
+        event = next(e for e in scoped_history(conn, scope='track', entity_id=7)
+                     if e['event_type'] == 'title_healed')
+        assert event['detail'] == 'Track 7 \u2192 Track 7 (Instrumental)'
+        assert undo_title_heal(conn, event['heal_id'])['success'] is True
+    assert _track_title(db) == 'Track 7'
+    observe(library)  # the next scan holds the undo
+    assert _track_title(db) == 'Track 7'
+    assert _heals(db) == [('Track 7', 'Track 7 (Instrumental)', True)]
+
+
+def test_a_live_album_track_with_no_retag_history_is_not_renamed(library):
+    """the provider calls it "Track 7", the file "Track 7 - Live", and nothing
+    ever renamed the row: no provider id, no stored tracklist, an unverified
+    file. the file's word alone renames nothing"""
+    db, path, _cfg = library
+    _set_file_title(path, 'Track 7 - Live')
+    observe(library)
+    assert _track_title(db) == 'Track 7'
+    assert _heals(db) == []
+
+
+def test_each_part_of_the_story_is_needed(library):
+    db, path, _cfg = library
+    _set_file_title(path, 'Track 7 (Instrumental)')
+    for broken in ({'verified': 'unverified'}, {'verified': None}, {'spotify': None},
+                   {'provider_title': 'Track 7 (Instrumental)'}, {'provider_title': 'Another Song'}):
+        _renamed_by_a_retag(db, **broken)
+        observe(library)
+        assert _track_title(db) == 'Track 7', broken
+    _renamed_by_a_retag(db, verified='human_verified')
+    observe(library)
+    assert _track_title(db) == 'Track 7 (Instrumental)'
 
 
 def test_the_scan_leaves_a_wrong_title_and_a_hand_set_one(library):
     db, path, _cfg = library
+    _renamed_by_a_retag(db)
     _set_file_title(path, 'Live Forever')
     observe(library)
     assert _track_title(db) == 'Track 7'
@@ -171,6 +232,36 @@ def test_the_scan_leaves_a_wrong_title_and_a_hand_set_one(library):
     _hand_set_title(db, 'Track 7 (Radio)')
     observe(library)
     assert _track_title(db) == 'Track 7'
+
+
+def test_an_own_library_file_never_renames_the_shared_title(library):
+    db, path, _cfg = library
+    _renamed_by_a_retag(db)
+    _set_file_title(path, 'Track 7 (Instrumental)')
+    with closing(db._get_connection()) as conn, conn:
+        conn.execute("UPDATE lib2_track_files SET owner_profile_id=2 WHERE id=1")
+    observe(library)
+    assert _track_title(db) == 'Track 7'
+
+
+def test_a_second_file_that_is_not_the_primary_never_heals(library):
+    db, path, _cfg = library
+    _renamed_by_a_retag(db)
+    _set_file_title(path, 'Track 7 (Instrumental)')
+    with closing(db._get_connection()) as conn, conn:
+        conn.execute("UPDATE lib2_track_files SET is_primary=0 WHERE id=1")
+        conn.execute("INSERT INTO lib2_track_files(id,track_id,path,format,is_primary) VALUES(2,7,?,'flac',1)",
+                     (str(path) + '.other.flac',))
+    observe(library)
+    assert _track_title(db) == 'Track 7'
+
+
+def test_a_heal_that_cannot_read_never_breaks_the_scan():
+    """the heal's own read sits inside its guard: a database without the
+    tables answers "no heal", the tag cache write goes on"""
+    import sqlite3
+    from core.library2.title_heals import heal_version_title
+    assert heal_version_title(sqlite3.connect(':memory:'), 1, 'Track 7 (Instrumental)') is False
 
 
 def test_an_old_strip_finding_settles(library):
@@ -188,33 +279,53 @@ def test_an_old_strip_finding_settles(library):
     assert settle_scan_findings(db, cfg)['closed'] == 1
 
 
-def test_the_wanted_row_clears_after_the_heal(library):
-    """end to end: the playlist's instrumental is a wanted, fileless track on
-    the same recording as the owned one. owned matches on the title, so it
-    stays in Missing while the owned row says "Track 7"; the scan heals the
-    row and Missing lets it go"""
+def _wanted_instrumental(db, *, shares_recording):
+    """the playlist's instrumental: a wanted, fileless track. on the owned
+    track's recording (a hard id) or on its own"""
     from core.library2.wanted import ensure_wanted_schema
-    from core.library2.wanted_views import list_missing
-    db, path, _cfg = library
     with closing(db._get_connection()) as conn, conn:
         ensure_wanted_schema(conn.cursor())
         conn.execute("INSERT INTO lib2_albums(id,primary_artist_id,title) VALUES(2,1,'Playlist Single')")
         conn.execute("INSERT INTO lib2_tracks(id,album_id,title,track_number,disc_number,monitored)"
                      " VALUES(20,2,'Track 7 (Instrumental)',1,1,1)")
         conn.execute("INSERT INTO lib2_release_editions(id,release_group_id,track_count,disc_count) VALUES(2,2,1,1)")
+        if not shares_recording:
+            conn.execute("INSERT INTO lib2_recordings(id,title) VALUES(20,'Track 7 (Instrumental)')")
         conn.execute("INSERT INTO lib2_release_tracks(release_edition_id,recording_id,track_id,track_number,"
-                     "disc_number) VALUES(2,7,20,1,1)")
+                     "disc_number) VALUES(2,?,20,1,1)", (7 if shares_recording else 20,))
         conn.execute("INSERT INTO lib2_wanted_tracks(profile_id,track_id,wanted,reason,projection_version)"
                      " VALUES(1,20,1,'track',2)")
 
-    def missing():
-        with closing(db._get_connection()) as conn:
-            return [r['track_id'] for r in list_missing(conn)[0]]
 
+def _missing(db):
+    from core.library2.wanted_views import list_missing
+    with closing(db._get_connection()) as conn:
+        return [r['track_id'] for r in list_missing(conn)[0]]
+
+
+def test_the_wanted_row_clears_after_the_heal(library):
+    """end to end: owned matches on the recording AND the title, so the
+    instrumental stays in Missing while the owned row says "Track 7"; the
+    scan heals the row and Missing lets it go"""
+    db, path, _cfg = library
+    _wanted_instrumental(db, shares_recording=True)
+    _renamed_by_a_retag(db)
     _set_file_title(path, 'Track 7 (Instrumental)')
-    assert missing() == [20]
+    assert _missing(db) == [20]
     observe(library)
-    assert missing() == []
+    assert _missing(db) == []
+
+
+def test_a_wanted_row_on_another_recording_stays_listed(library):
+    """no shared hard id, no link: the heal fixes the owned title and the
+    wanted row stays. the user removes or unmonitors it (the reply says so)"""
+    db, path, _cfg = library
+    _wanted_instrumental(db, shares_recording=False)
+    _renamed_by_a_retag(db)
+    _set_file_title(path, 'Track 7 (Instrumental)')
+    observe(library)
+    assert _track_title(db) == 'Track 7 (Instrumental)'
+    assert _missing(db) == [20]
 
 
 # --- the writers that put the plain title on the row ------------------------
@@ -244,16 +355,40 @@ def test_the_media_server_sync_keeps_the_rows_qualifier(library):
 
 
 def test_make_it_perfect_keeps_the_files_qualifier(library):
+    """from the scan's stored snapshot, not a fresh read: the snapshot says
+    "(Instrumental)" while the file on disk was since changed"""
     from core.metadata.make_perfect import _build_track_desired_fields
     db, path, _cfg = library
     _set_file_title(path, 'Track 7 (Instrumental)')
+    stored = observe(library)['tags_json']
+    _set_file_title(path, 'Track 7')
+    row = {'track_id': 7, 'title': 'Track 7', 'file_id': 1, 'tags_json': stored}
     with closing(db._get_connection()) as conn:
-        fields = _build_track_desired_fields(conn, {'track_id': 7, 'title': 'Track 7'}, str(path))
-        assert 'title' not in fields
-        assert _build_track_desired_fields(conn, {'track_id': 7, 'title': 'Track 7'})['title'] == 'Track 7'
+        assert 'title' not in _build_track_desired_fields(conn, row, str(path))
+        assert _build_track_desired_fields(conn, {**row, 'file_id': None}, str(path))['title'] == 'Track 7'
     _hand_set_title(db, 'Track 7')
     with closing(db._get_connection()) as conn:
-        assert _build_track_desired_fields(conn, {'track_id': 7, 'title': 'Track 7'}, str(path))['title'] == 'Track 7'
+        assert _build_track_desired_fields(conn, row, str(path))['title'] == 'Track 7'
+
+
+def test_a_wish_with_no_album_is_a_single(library):
+    """the import files an album-less download as a single named after it;
+    the wish was an "album" of one"""
+    from core.library2.materialize import materialize_from_spotify_track
+    db, _path, _cfg = library
+    with closing(db._get_connection()) as conn, conn:
+        result = materialize_from_spotify_track(conn, {
+            'id': 'sp-wish', 'name': PLAIN, 'track_number': 16,
+            'artists': [{'name': 'Artist'}]})
+        album = conn.execute('SELECT title, album_type FROM lib2_albums WHERE id=?',
+                             (result['album_id'],)).fetchone()
+        named = materialize_from_spotify_track(conn, {
+            'id': 'sp-two', 'name': 'Other', 'artists': [{'name': 'Artist'}],
+            'album': {'name': 'A Record'}})
+        named_type = conn.execute('SELECT album_type FROM lib2_albums WHERE id=?',
+                                  (named['album_id'],)).fetchone()[0]
+    assert tuple(album) == (PLAIN, 'single')
+    assert named_type == 'album'
 
 
 def test_keeps_version_title_is_the_narrow_rule():

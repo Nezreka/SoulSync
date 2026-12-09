@@ -1,3 +1,6 @@
+import { useState } from 'react';
+
+import { type LibraryV2HistoryEntry, undoLibraryV2TitleHeal } from '../-library-v2.api';
 import {
   groupHistoryEvents,
   type HistoryGroup,
@@ -9,6 +12,31 @@ import {
   historyTone,
 } from './history-groups';
 import styles from './library-v2-page.module.css';
+
+/** Undo for a title the scan took back from its file (#2549). */
+export function TitleHealUndo({ entry }: { entry: LibraryV2HistoryEntry }) {
+  const [state, setState] = useState<'idle' | 'busy' | 'done' | 'error'>(
+    entry.undone ? 'done' : 'idle',
+  );
+  if (entry.event_type !== 'title_healed' || entry.heal_id == null) return null;
+  if (state === 'done') return <small>undone</small>;
+  const healId = entry.heal_id;
+  return (
+    <button
+      type="button"
+      disabled={state === 'busy'}
+      onClick={() => {
+        setState('busy');
+        undoLibraryV2TitleHeal(healId).then(
+          () => setState('done'),
+          () => setState('error'),
+        );
+      }}
+    >
+      {state === 'error' ? 'Undo failed, try again' : 'Undo'}
+    </button>
+  );
+}
 
 function eventDate(value: string | null, timeOnly = false): string {
   if (!value) return 'Unknown date';
@@ -197,6 +225,7 @@ export function HistoryEventList({
                         ) : (
                           <span>No further detail recorded.</span>
                         )}
+                        <TitleHealUndo entry={entry} />
                       </td>
                     </tr>
                   ))}
