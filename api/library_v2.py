@@ -3165,6 +3165,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
     def lib2_title_heals():
         """Track titles the scan took back from their files (#2549), newest first."""
         from core.library2.title_heals import list_title_heals
+        # the whole library's renames, across every profile's history: admin only
+        if not _is_admin():
+            return _fail("Title heals need an admin profile", 403)
         with closing(_conn()) as conn:
             heals = list_title_heals(conn, limit=200)
         return jsonify({"success": True, "heals": heals})

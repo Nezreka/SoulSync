@@ -5,8 +5,7 @@ row titled "Song (Instrumental)". Owned matches on the title, so the Wanted row
 for the instrumental never cleared. The scan heals that row from its file.
 
 The file is only trusted where the rename is the likely story, never by
-default. A live album the provider calls "Song" and the files "Song - Live"
-was never renamed by anything and stays as it is. A heal needs all of:
+default. A heal needs all of:
 
 * the row carries a provider id (a provider is what could have renamed it),
 * the row's title is that provider's plain title for the slot (its stored
@@ -14,7 +13,14 @@ was never renamed by anything and stays as it is. A heal needs all of:
 * the file is a verified match (``verified`` or ``human_verified``), shared
   (an own-library profile's file never renames the shared title), and the
   track's one file or its primary,
+* the album is not itself a version (live or remix by type, secondary type or
+  title). there "Song - Live" is the release's own word, and an enriched live
+  album passes every gate above: provider id, plain tracklist, verified file,
 * no title set by hand, no lock, and no earlier heal of this track undone.
+
+What is left is a judgement, not proof: a studio album whose verified file
+names a version its provider's tracklist leaves out. That is why every heal
+is on the record and undoable, and an undo holds.
 
 Every heal is a row in ``lib2_title_heals`` (old and new title), shown in the
 track's history and undone with ``undo_title_heal``. An undone heal holds: the
@@ -43,6 +49,28 @@ CREATE TABLE IF NOT EXISTS lib2_title_heals (
 """
 
 _TRUSTED_FILES = ("verified", "human_verified")
+#: release kinds whose tracks carry a version word as the album's context
+_VERSION_KINDS = frozenset({"live", "remix"})
+
+
+def album_names_a_version(row: Dict[str, Any]) -> bool:
+    """the album is itself a version: a live or remix release by its type or
+    secondary types, or a title naming one ("Live at Wembley", "MTV
+    Unplugged", "Acoustic Sessions"). its tracks' "Song - Live" is the
+    album's context, a provider listing them as "Song" is normal, and nothing
+    tells a rename from the release as it is"""
+    from core.library2.version_words import version_words
+    from core.matching.album_context_title import album_context_markers
+    if str(row.get("album_type") or "").strip().lower() in _VERSION_KINDS:
+        return True
+    try:
+        secondary = json.loads(row.get("secondary_types") or "[]")
+    except (TypeError, ValueError):
+        secondary = []
+    if isinstance(secondary, list) and {str(t).strip().lower() for t in secondary} & _VERSION_KINDS:
+        return True
+    title = str(row.get("album_title") or "")
+    return bool(album_context_markers(title) or version_words(title))
 
 
 def ensure_title_heals_schema(cursor: Any) -> None:
@@ -120,8 +148,10 @@ def heal_version_title(conn: Any, file_id: int, file_title: Any) -> bool:
             return False
         cur = conn.execute(
             "SELECT t.id, t.title, t.album_id, t.track_number, t.disc_number, t.spotify_id,"
-            "       t.musicbrainz_id, t.external_ids, f.verification_status"
+            "       t.musicbrainz_id, t.external_ids, f.verification_status,"
+            "       al.title AS album_title, al.album_type, al.secondary_types"
             "  FROM lib2_track_files f JOIN lib2_tracks t ON t.id=f.track_id"
+            "  LEFT JOIN lib2_albums al ON al.id=t.album_id"
             " WHERE f.id=? AND COALESCE(f.file_state,'active')='active'"
             + owner_clause("shared", column="f.owner_profile_id") +
             "   AND (f.is_primary=1 OR NOT EXISTS (SELECT 1 FROM lib2_track_files o"
@@ -137,6 +167,8 @@ def heal_version_title(conn: Any, file_id: int, file_title: Any) -> bool:
             return False
         if _fold(provider_title(conn, row)) != _fold(row["title"]):
             return False
+        if album_names_a_version(row):
+            return False  # "Song - Live" on a live album is the album's word, not a rename
         from core.library2.metadata_overrides import get_field_overrides
         if 'title' in get_field_overrides(conn, entity_type='track', entity_id=int(row["id"])):
             return False

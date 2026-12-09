@@ -61,6 +61,7 @@ def materialize_track_intent(
     source: Optional[str] = None,
     album_artist_name: Optional[str] = None,
     album_artist_provider_id: Optional[str] = None,
+    album_type_said: bool = True,
 ) -> Dict[str, Any]:
     """Resolve-or-create Artist/Release/Track, optionally pin an explicit
     track profile, mark the concrete track monitored/wanted, and return the
@@ -101,7 +102,7 @@ def materialize_track_intent(
     album_id = find_or_create_album(
         conn, release_artist_id, album_title or track_title,
         album_type=album_type, spotify_album_id=album_identity,
-        source=source, monitored=0)
+        source=source, monitored=0, album_type_said=album_type_said)
 
     track_id = find_or_create_track(
         conn, album_id, artist_id, track_title,
@@ -270,7 +271,8 @@ def materialize_from_spotify_track(
         # no album named: a single named after the track, as the import files
         # one (core/metadata/source.py), not an "album" of one (#2549)
         total_tracks = 1
-    album_type = str(album.get("album_type") or "").lower() or (
+    said_type = str(album.get("album_type") or "").lower()
+    album_type = said_type or (
         "single" if total_tracks in (1, "1") else "album")
 
     # §62.4: the payload's actual provider, when the caller recorded one —
@@ -295,6 +297,8 @@ def materialize_from_spotify_track(
         source=source,
         album_artist_name=str(album_artist.get("name") or "").strip() or None,
         album_artist_provider_id=(str(album_artist["id"]) if album_artist.get("id") else None),
+        # an invented single is a guess: a provider may correct its type later
+        album_type_said=bool(said_type) or bool(album.get("name")),
         **kwargs,
     )
 

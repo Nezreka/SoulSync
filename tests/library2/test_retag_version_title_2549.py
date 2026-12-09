@@ -180,6 +180,27 @@ def test_the_scan_heals_a_renamed_title_and_records_it(library):
     assert _heals(db) == [('Track 7', 'Track 7 (Instrumental)', False)]
 
 
+def test_the_list_of_heals_is_for_an_admin(library):
+    from flask import Flask
+    from api.library_v2 import register_library_v2_routes
+    db, path, cfg = library
+    _renamed_by_a_retag(db)
+    _set_file_title(path, 'Track 7 (Instrumental)')
+    observe(library)
+    profile = {'id': 7}
+    app = Flask(__name__)
+    register_library_v2_routes(app, get_database=lambda: db, config_get=cfg.get,
+                               config_manager=cfg, profile_id_getter=lambda: profile['id'])
+    client = app.test_client()
+    refused = client.get('/api/library/v2/title-heals')
+    assert refused.status_code == 403
+    assert 'heals' not in (refused.get_json() or {})
+    profile['id'] = 1
+    listed = client.get('/api/library/v2/title-heals')
+    assert listed.status_code == 200
+    assert [h['new_title'] for h in listed.get_json()['heals']] == ['Track 7 (Instrumental)']
+
+
 def test_a_heal_shows_in_the_history_and_undoes_for_good(library):
     from core.library2.history_feed import scoped_history
     from core.library2.title_heals import undo_title_heal
@@ -199,14 +220,30 @@ def test_a_heal_shows_in_the_history_and_undoes_for_good(library):
 
 
 def test_a_live_album_track_with_no_retag_history_is_not_renamed(library):
-    """the provider calls it "Track 7", the file "Track 7 - Live", and nothing
-    ever renamed the row: no provider id, no stored tracklist, an unverified
-    file. the file's word alone renames nothing"""
+    """an enriched live album passes every other gate: a provider id, a stored
+    tracklist calling the slot "Track 7", a verified file "Track 7 - Live".
+    the album says live (title, type or secondary type), so the file's word
+    is the album's context and the row stays"""
     db, path, _cfg = library
+    _renamed_by_a_retag(db)
     _set_file_title(path, 'Track 7 - Live')
+    with closing(db._get_connection()) as conn:
+        studio = tuple(conn.execute("SELECT title, album_type FROM lib2_albums WHERE id=1").fetchone())
+    for album in ({'title': 'Live at Wembley'}, {'album_type': 'live'},
+                  {'secondary_types': '["Live"]'}, {'title': 'MTV Unplugged'}):
+        with closing(db._get_connection()) as conn, conn:
+            conn.execute("UPDATE lib2_albums SET title=?, album_type=?, secondary_types=? WHERE id=1",
+                         (album.get('title', studio[0]), album.get('album_type', studio[1]),
+                          album.get('secondary_types', '[]')))
+        observe(library)
+        assert _track_title(db) == 'Track 7', album
+        assert _heals(db) == [], album
+    # the same file on the studio album is the story a heal is for
+    with closing(db._get_connection()) as conn, conn:
+        conn.execute("UPDATE lib2_albums SET title=?, album_type=?, secondary_types='[]' WHERE id=1",
+                     studio)
     observe(library)
-    assert _track_title(db) == 'Track 7'
-    assert _heals(db) == []
+    assert _track_title(db) == 'Track 7 - Live'
 
 
 def test_each_part_of_the_story_is_needed(library):
@@ -380,15 +417,23 @@ def test_a_wish_with_no_album_is_a_single(library):
         result = materialize_from_spotify_track(conn, {
             'id': 'sp-wish', 'name': PLAIN, 'track_number': 16,
             'artists': [{'name': 'Artist'}]})
-        album = conn.execute('SELECT title, album_type FROM lib2_albums WHERE id=?',
+        album = conn.execute('SELECT title, album_type, album_type_known FROM lib2_albums WHERE id=?',
                              (result['album_id'],)).fetchone()
         named = materialize_from_spotify_track(conn, {
             'id': 'sp-two', 'name': 'Other', 'artists': [{'name': 'Artist'}],
             'album': {'name': 'A Record'}})
         named_type = conn.execute('SELECT album_type FROM lib2_albums WHERE id=?',
                                   (named['album_id'],)).fetchone()[0]
-    assert tuple(album) == (PLAIN, 'single')
+        said = materialize_from_spotify_track(conn, {
+            'id': 'sp-three', 'name': 'Third', 'artists': [{'name': 'Artist'}],
+            'album': {'name': 'Third', 'album_type': 'single'}})
+        said_single = conn.execute('SELECT album_type, album_type_known FROM lib2_albums WHERE id=?',
+                                   (said['album_id'],)).fetchone()
+    # the invented single is a guess a provider may still correct; a provider's
+    # own "single" is its word
+    assert tuple(album) == (PLAIN, 'single', 0)
     assert named_type == 'album'
+    assert tuple(said_single) == ('single', 1)
 
 
 def test_keeps_version_title_is_the_narrow_rule():
