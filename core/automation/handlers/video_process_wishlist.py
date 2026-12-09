@@ -1337,7 +1337,8 @@ def _default_enqueue(item: Dict[str, Any], best: Dict[str, Any], candidates: Lis
         # into (#2029, #2336)
         route = client_routing(get_video_db(), target_dir, media_type, transport_source)
         res = grab(transport_source, best.get("download_url"), fallback_magnet=best.get("magnet_uri"),
-                   refuse_unsafe=False if _ignored(best, route) else None,
+                   # on the ignore list: the unsafe-file check leaves it alone
+                   **({"refuse_unsafe": False} if _ignored(best, route) else {}),
                    **{k: route[k] for k in ("category", "save_path", "client_id") if route.get(k)})
         if not res.get("ok"):
             logger.warning("video hybrid: %s grab refused for %s: %s", source, name, res.get("error"))
