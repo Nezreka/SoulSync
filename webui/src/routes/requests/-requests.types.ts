@@ -168,6 +168,8 @@ export interface AwaitingVideoTitle {
   request_ids: number[];
   seasons: Array<{ season_number: number; episodes: number[] }>;
   downloading: boolean;
+  /** an anime show's (the server's anime rule); absent from older servers */
+  anime?: boolean;
 }
 
 export interface AwaitingQueue {

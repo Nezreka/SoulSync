@@ -607,10 +607,25 @@
         return s.charAt(0).toUpperCase() + s.slice(1);
     }
 
-    function kindDisplay(kind) {
+    // ``anime``: the row is an anime show's (the server marks it, R-D2)
+    function kindDisplay(kind, anime) {
+        if (anime && kind === 'show') return 'Anime';
+        if (anime && kind === 'episode') return 'Anime episode';
         return kind === 'movie' ? 'Movie' : kind === 'show' ? 'TV Show'
             : kind === 'episode' ? 'Episode' : kind === 'youtube' ? 'YouTube' : 'TV Show';
     }
+    // what the Media type filter sorts a row under: anime shows and their
+    // episodes apart from tv's
+    function filterKind(g) {
+        if (g.anime && g.kind === 'show') return 'anime';
+        if (g.anime && g.kind === 'episode') return 'anime_episode';
+        return g.kind;
+    }
+    var FILTER_KINDS = [
+        { value: 'movie', label: 'Movies' }, { value: 'show', label: 'TV Shows' },
+        { value: 'anime', label: 'Anime' }, { value: 'episode', label: 'Episodes' },
+        { value: 'anime_episode', label: 'Anime episodes' }, { value: 'youtube', label: 'YouTube' }
+    ];
 
     // one group per title per bucket, preserving every individual requester + timeline (#2416)
     function groupRows(rows) {
@@ -621,7 +636,7 @@
             var g = byKey[key];
             if (!g) {
                 g = byKey[key] = {
-                    key: key, bucket: bucket, kind: r.kind, tmdb_id: r.tmdb_id,
+                    key: key, bucket: bucket, kind: r.kind, tmdb_id: r.tmdb_id, anime: !!r.anime,
                     title: r.title, year: r.year, poster_url: r.poster_url, monitor: r.monitor,
                     quality_profile_id: r.quality_profile_id || null,
                     quality_profile_name: r.quality_profile_name || '',
@@ -797,10 +812,13 @@
 
     // ── a release picked by hand (#2199) ───────────────────────────────────
     // the kind's setting: 'auto' | 'manual' (Requests → Approval settings)
-    function holdsByDefault(kind) {
+    // an anime show's asks follow anime's setting (tv's until it's saved)
+    function holdsByDefault(kind, anime) {
         var a = state.acquisition || {};
         if (kind === 'movie') return a.movie === 'manual';
-        if (kind === 'show' || kind === 'episode') return a.tv === 'manual';
+        if (kind === 'show' || kind === 'episode') {
+            return (anime ? (a.anime || a.tv) : a.tv) === 'manual';
+        }
         return false;
     }
     // may this viewer pick the release for a held title? admins any, a
@@ -884,7 +902,7 @@
     function effectiveLibrary(g) {
         if (g.target_library_name) return g.target_library_name;
         if (g.kind === 'youtube') return 'YouTube';
-        return g.kind === 'movie' ? 'Movies' : 'TV Shows';
+        return g.kind === 'movie' ? 'Movies' : g.anime ? 'Anime' : 'TV Shows';
     }
 
     function hasActiveFilters() {
@@ -905,7 +923,7 @@
             });
         }
         if (f.kind) {
-            list = list.filter(function (g) { return g.kind === f.kind; });
+            list = list.filter(function (g) { return filterKind(g) === f.kind; });
         }
         if (f.library) {
             list = list.filter(function (g) { return effectiveLibrary(g) === f.library; });
@@ -1085,7 +1103,7 @@
         var titleText = href
             ? '<a class="vreq-title-t vreq-title-link" href="' + href + '" data-vreq-open>' + esc(g.title) + '</a>'
             : '<span class="vreq-title-t">' + esc(g.title) + '</span>';
-        var headerMeta = [g.year, kindDisplay(g.kind)].filter(Boolean).join(' · ');
+        var headerMeta = [g.year, kindDisplay(g.kind, g.anime)].filter(Boolean).join(' · ');
         var st = requestStatus(g.lead);
         var pct = progressPct(g.lead);
         var bar = pct == null ? ''
@@ -1098,7 +1116,7 @@
         var first = g.rows[0];
         var approve = decides(g)
             ? '<button class="vreq-btn vreq-btn--primary" type="button" data-vreq-approve="' + first.id + '"' +
-              (holdsByDefault(g.kind) ? ' title="Approve, then pick its release"' : '') + '>Approve</button>'
+              (holdsByDefault(g.kind, g.anime) ? ' title="Approve, then pick its release"' : '') + '>Approve</button>'
             : '';
         if (!approve && isAdmin() && canSearchAgain(g.lead)) {
             approve = '<button class="vreq-btn" type="button" data-vreq-search="' + esc(g.key) + '">' +
@@ -1233,7 +1251,7 @@
         }, []));
         var libraries = uniqueSorted(groups.map(effectiveLibrary));
         var qualities = uniqueSorted(groups.map(effectiveQuality));
-        var kindsPresent = uniqueSorted(groups.map(function (g) { return g.kind; }));
+        var kindsPresent = uniqueSorted(groups.map(filterKind));
 
         var controls = [];
         if ((isAdmin() || state.seeAll) && requesters.length > 0) {
@@ -1242,10 +1260,8 @@
         }
         if (kindsPresent.length > 1 || f.kind) {
             var kindOpts = [{ value: '', label: 'All types' }];
-            ['movie', 'show', 'episode', 'youtube'].forEach(function (k) {
-                if (kindsPresent.indexOf(k) !== -1 || f.kind === k) {
-                    kindOpts.push({ value: k, label: kindDisplay(k) + (k === 'movie' ? 's' : k === 'show' ? 's' : k === 'episode' ? 's' : '') });
-                }
+            FILTER_KINDS.forEach(function (k) {
+                if (kindsPresent.indexOf(k.value) !== -1 || f.kind === k.value) kindOpts.push(k);
             });
             controls.push(selectHtml('data-vreq-filter="kind"', 'Media type', f.kind, kindOpts));
         }
@@ -1293,9 +1309,10 @@
         return left + ' of ' + limit + ' ' + noun + ' left ' + span;
     }
     // every limited kind's line, for the page header ("2 of 5 movie
-    // requests left this week · 1 of 3 TV requests left this week")
+    // requests left this week · 1 of 3 TV requests left this week"), anime's
+    // too when the server sends one
     function quotasLine(qs, fallback) {
-        var lines = ['movies', 'tv'].map(function (k) { return qs && qs[k] ? quotaLine(qs[k]) : ''; })
+        var lines = ['movies', 'tv', 'anime'].map(function (k) { return qs && qs[k] ? quotaLine(qs[k]) : ''; })
             .filter(Boolean);
         return lines.length ? lines.join(' · ') : quotaLine(fallback);
     }
@@ -1560,7 +1577,7 @@
         if (decides(g)) {
             // the other way than the setting, for this one (#2199)
             if (g.kind !== 'youtube') {
-                items.push(holdsByDefault(g.kind)
+                items.push(holdsByDefault(g.kind, g.anime)
                     ? { id: 'approve-auto', label: 'Approve & auto-download' }
                     : { id: 'approve-pick', label: 'Approve & pick release' });
             }

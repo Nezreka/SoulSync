@@ -786,10 +786,15 @@ def awaiting_queue(db) -> list:
                 t["held"].append({"season_number": h.get("season_number"),
                                   "episode_number": h.get("episode_number"),
                                   "episode_title": h.get("episode_title")})
+    # an anime show's titles say so (one lookup for the queue)
+    from . import access
+    anime_ids = access.anime_tmdb_ids(db, {t["tmdb_id"] for t in titles.values()
+                                           if t["kind"] in ("show", "episode")})
     out = []
     for t in titles.values():
         if not t["held"]:
             continue      # every held row landed or was taken off: nothing left to pick
+        t["anime"] = t["kind"] in ("show", "episode") and int(t["tmdb_id"] or 0) in anime_ids
         seasons: dict = {}
         for h in t["held"]:
             if h.get("season_number") is not None:

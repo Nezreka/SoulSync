@@ -466,3 +466,23 @@ def test_with_no_anime_folder_no_show_is_marked(no_anime, tmdb_engine):
     assert "is_anime" not in client.get("/api/video/detail/show/%d" % _show_id(db, FRIEREN)).get_json()
     assert "is_anime" not in client.get("/api/video/tmdb/show/%d" % FRIEREN).get_json()
     assert client.get("/api/video/requests/options?kind=show&tmdb_id=%d" % FRIEREN).get_json()["anime"] is False
+
+
+# ---- R-D6 / R16: the pick queue labels anime --------------------------------
+
+def _held_queue(client, db, modes_cfg):
+    modes_cfg.set("requests.acquisition.tv", "manual")
+    for tmdb, title in ((FRIEREN, "Frieren"), (SEVERANCE, "Severance")):
+        assert _approve(client, _episode_ask(db, tmdb, title, 3)) == "manual"
+    titles = client.get("/api/video/requests/awaiting").get_json()["titles"]
+    return {int(t["tmdb_id"]): t["anime"] for t in titles}
+
+
+def test_the_pick_queue_marks_anime_titles(world, modes_cfg):
+    client, db, _as_member, _ids = world
+    assert _held_queue(client, db, modes_cfg) == {FRIEREN: True, SEVERANCE: False}
+
+
+def test_with_no_anime_folder_the_pick_queue_marks_nothing(no_anime, modes_cfg):
+    client, db, _as_member, _ids = no_anime
+    assert _held_queue(client, db, modes_cfg) == {FRIEREN: False, SEVERANCE: False}
