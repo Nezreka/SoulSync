@@ -159,7 +159,7 @@ def test_a_plain_pick_imports_every_file_as_is(tmp_path):
     first = pipe.calls[0][1]['search_result']
     assert (first['title'], first['artist'], first['album']) == ('One', 'Artist', 'Album')
     untagged = pipe.calls[1][1]['search_result']
-    assert untagged['title'] == '02 Two' and untagged['artist'] == 'Artist'    # release fills the gaps
+    assert untagged['title'] == 'Two' and untagged['artist'] == 'Artist'      # release fills the gaps
     assert all(Path(p).exists() for p in rel.iterdir())                        # originals stay for seeding
     assert not any(k.startswith('ctx::release-file') for k in matched_downloads_context)
     # every copy went through the hidden staging folder, never the library root,
@@ -174,8 +174,8 @@ def test_an_album_grab_imports_only_the_files_of_its_tracks(tmp_path):
     library = tmp_path / 'library'
     pipe = _Pipeline(library)
     tracks = [
-        {'track_title': 'Intro', 'track_number': 1, 'artist_name': 'Artist', 'album_title': 'Album'},
-        {'track_title': 'Song', 'track_number': 2, 'artist_name': 'Artist', 'album_title': 'Album'},
+        {'track_id': 1, 'track_title': 'Intro', 'track_number': 1, 'artist_name': 'Artist', 'album_name': 'Album'},
+        {'track_id': 2, 'track_title': 'Song', 'track_number': 2, 'artist_name': 'Artist', 'album_name': 'Album'},
     ]
     ctx = _plain_context()
     ctx[rp.RELEASE_PICK_KEY] = rp.release_pick_plan(
@@ -191,7 +191,7 @@ def test_an_album_grab_imports_only_the_files_of_its_tracks(tmp_path):
     assert result.ok and result.complete            # a left-out file is not a failure
     titles = {c[1]['lib2_entity']['track_title'] for c in pipe.calls}
     assert titles == {'Intro', 'Song'}              # never filed under a wrong track
-    assert 'leftover' not in result.summary() and '1 not on the album' in result.summary()
+    assert result.summary() == 'imported 2 of 3; 1 left out: 99 Bonus Remix.flac: names none of the album tracks'
 
 
 def test_a_file_gone_from_the_client_and_a_refused_file_are_reported(tmp_path):
@@ -255,6 +255,7 @@ class _Deps:
         self.post_process_with_verification = None
         self.completed = []
         self.docker_resolve_path = lambda p: p
+        self.download_orchestrator = None
 
     def mark_task_completed(self, task_id, _info):
         download_tasks[task_id]['status'] = 'completed'

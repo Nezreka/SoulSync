@@ -280,6 +280,9 @@ def _apply_engine_state_fallback(
     username = task.get('username') or ti.get('username')
     if username not in _STREAMING_SOURCE_NAMES:
         return
+    if task.get('_release_pick_done'):
+        # a release picked from search is imported once; its outcome is final
+        return
     manual_pick = bool(task.get('_user_manual_pick'))
     if not manual_pick and username not in _RELEASE_SOURCE_NAMES:
         return
@@ -379,7 +382,13 @@ def _row_extras(task: dict) -> dict:
     upgrade, the file it replaces (core/downloads/upgrade_rows.py), so the
     row reads "MP3 320 → FLAC" and the Upgrades filter can find it."""
     info = task.get('upgrade_of')
-    return {'upgrade_of': dict(info) if isinstance(info, dict) else None}
+    extras = {'upgrade_of': dict(info) if isinstance(info, dict) else None}
+    if task.get('release_summary'):
+        # a torrent/usenet release picked from search: what its import did,
+        # and whether some of its songs didn't make it (release_pick)
+        extras['release_summary'] = task.get('release_summary')
+        extras['release_partial'] = bool(task.get('release_partial'))
+    return extras
 
 
 def _attach_live_detail(task_status: dict, task: dict, live_info: Optional[dict]) -> None:

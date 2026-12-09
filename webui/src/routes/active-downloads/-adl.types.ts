@@ -60,6 +60,13 @@ export interface AdlDownload {
 
   /** Live rows only — the library_history id, set at import. */
   history_id?: string | number | null;
+  /**
+   * Live rows only — a torrent/usenet release picked from search: what its
+   * import did ("imported 9 of 12; 3 not imported: ..."), and whether some
+   * of its songs didn't make it.
+   */
+  release_summary?: string | null;
+  release_partial?: boolean;
   /** Live rows only — retry-engine attempt info. */
   retry_info?: string | number | null;
   retry_trigger?: string | null;

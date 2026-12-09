@@ -143,8 +143,14 @@ def _sweep_inner() -> Dict[str, Any]:
 
     rows = db.torrents_awaiting_seed_release()
     released = seeding = 0
+    from core.downloads.release_pick import is_claimed
     for dl in rows:
         ref = str(dl["torrent_hash"])
+        if is_claimed(ref):
+            # a release picked from search is still copying out of this
+            # torrent: its data stays until the import lets go
+            seeding += 1
+            continue
         try:
             status = run_async(adapter.get_status(ref))
         except Exception:   # noqa: BLE001 - transient client error: leave it, retry next sweep

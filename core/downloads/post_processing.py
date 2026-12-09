@@ -217,20 +217,27 @@ def _finish_whole_release_pick(task_id, batch_id, task, context_key, context, au
     audio file it holds (core/downloads/release_pick.py). True when this
     handled the task; False leaves every other release task to the
     requested-track import below."""
-    from core.downloads.release_pick import MODE_WHOLE, RELEASE_PICK_KEY, import_whole_release
+    from core.downloads.release_pick import (
+        DONE_KEY, MODE_WHOLE, RELEASE_PICK_KEY, claim_release, import_whole_release, torrent_hash_for,
+    )
 
     plan = (context or {}).get(RELEASE_PICK_KEY)
     if not isinstance(plan, dict) or plan.get('mode') != MODE_WHOLE:
         return False
     audio_files = [deps.docker_resolve_path(path) for path in audio_files if _is_audio_file(path)]
+    result = None
     if not audio_files:
         result_ok, message = False, f"Not imported: no audio files in the {task.get('username')} release"
-        result = None
+    elif deps.process_release_file is None:
+        result_ok, message = False, "Not imported: the release importer isn't wired"
     else:
-        result = import_whole_release(
-            context_key, context, audio_files, transfer_dir,
-            process_file=deps.process_release_file or deps.post_process_with_verification,
-            copy_file=_copy_release_audio_to_transfer)
+        # the seeding sweep leaves this torrent alone while its files copy
+        claim = torrent_hash_for(deps.download_orchestrator, download_id) if task.get('username') == 'torrent' else None
+        with claim_release(claim):
+            result = import_whole_release(
+                context_key, context, audio_files, transfer_dir,
+                process_file=deps.process_release_file,
+                copy_file=_copy_release_audio_to_transfer)
         result_ok = result.ok
         message = result.summary() if result_ok else f"Not imported: {result.summary()}"
     with matched_context_lock:
@@ -246,16 +253,20 @@ def _finish_whole_release_pick(task_id, batch_id, task, context_key, context, au
         logger.debug("[Post-Processing] release activity skipped: %s", activity_error)
     with tasks_lock:
         if task_id in download_tasks:
+            # settled for good: the monitor and the status fallback never
+            # post-process this release again
+            download_tasks[task_id][DONE_KEY] = True
+            download_tasks[task_id]['release_summary'] = message
+            download_tasks[task_id]['release_partial'] = bool(result is not None and result.partial)
             if result_ok:
                 deps.mark_task_completed(task_id, download_tasks[task_id].get('track_info'))
-                download_tasks[task_id]['release_summary'] = message
             else:
                 download_tasks[task_id]['status'] = 'failed'
                 download_tasks[task_id]['error_message'] = message
-    if (result is not None and result.ok and result.complete
+    if (result is not None and result.ok and result.complete and not result.left_out
             and task.get('username') == 'usenet' and download_id):
-        # Remove Completed only when every file of the release imported:
-        # otherwise the client's folder is the only copy of the rest
+        # Remove Completed only when every file of the release imported and
+        # none was left out: otherwise the client's folder is the only copy
         _remove_imported_usenet_job(download_id)
     deps.on_download_completed(batch_id, task_id, result_ok)
     return True
@@ -299,6 +310,12 @@ def run_post_processing_worker(task_id: str, batch_id: str, deps: PostProcessDep
         # Check if task was cancelled or already completed during post-processing
         if task['status'] == 'cancelled':
             logger.warning(f"[Post-Processing] Task {task_id} was cancelled, skipping verification")
+            return
+        if task.get('_release_pick_done'):
+            # a release picked from search was imported once already; a
+            # second pass would run the requested-track path on a context
+            # that's gone and overwrite the real outcome
+            logger.info(f"[Post-Processing] Release pick {task_id} already settled, skipping")
             return
         if task['status'] == 'completed' or task.get('stream_processed'):
             logger.info(f"[Post-Processing] Task {task_id} already completed by stream processor, skipping verification")

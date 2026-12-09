@@ -784,6 +784,9 @@ class WebUIDownloadMonitor:
                         _is_release_task(task)
                         and task.get('download_id')
                         and task.get('status') in ['failed', 'not_found']
+                        # a release picked from search is imported once:
+                        # its outcome is final (core/downloads/release_pick)
+                        and not task.get('_release_pick_done')
                     )
                     if task['status'] not in ['downloading', 'queued'] and not release_recoverable:
                         continue

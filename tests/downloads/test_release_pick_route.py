@@ -100,3 +100,71 @@ def test_a_soulseek_pick_still_takes_the_pinned_path(route, monkeypatch):
         'result_type': 'track', 'username': 'someuser', 'filename': 'Music/A/01 x.flac', 'size': 5,
         'title': 'x', 'artist': 'A'})
     assert resp.status_code == 200 and dispatched and orch.calls == []
+
+
+def test_a_members_release_grab_resolves_under_the_members_binding(route, monkeypatch):
+    """the member's candidate token is only good under the member's binding:
+    the dispatch must run in the request, not in an admin background worker"""
+    from core.download_plugins.candidate_store import CandidateStore, candidate_binding
+
+    import os
+
+    client, orch, watched, cards = route
+    member = web_server.get_database().create_profile(name=f'member_{os.urandom(3).hex()}')
+    assert member and member != 1
+    store = CandidateStore()
+    with candidate_binding(member, result_kind='track'):
+        token = store.put('magnet:?xt=urn:btih:abc', result_kind='track')
+    with candidate_binding(1, result_kind='track'):
+        assert store.resolve(token) is None           # the admin can't use it
+    resolved = []
+
+    async def download(username, filename, size=0):
+        resolved.append(store.resolve(filename.split('||', 1)[0]))
+        return 'dl-m'
+
+    monkeypatch.setattr(orch, 'download', download)
+    try:
+        with client.session_transaction() as s:
+            s['profile_id'] = member
+        resp = client.post('/api/download', json={
+            'result_type': 'track', 'username': 'torrent', 'filename': f'{token}||Artist - Album',
+            'size': 9, 'title': 'Album', 'artist': 'Artist'})
+        body = resp.get_json()
+        assert resp.status_code == 200 and body['success'] and body.get('batch_id')
+        assert resolved == ['magnet:?xt=urn:btih:abc']
+        with tasks_lock:
+            batch = download_batches[body['batch_id']]
+        assert batch.get('profile_id') == member
+    finally:
+        web_server.get_database().delete_profile(member)
+
+
+def test_an_adoption_failure_after_dispatch_never_500s_or_grabs_twice(route, monkeypatch):
+    client, orch, watched, cards = route
+
+    def boom(**_kw):
+        raise RuntimeError('batch store broke')
+
+    monkeypatch.setattr(rp, 'adopt_release_grab', boom)
+    resp = client.post('/api/download', json={
+        'result_type': 'track', 'username': 'torrent', 'filename': 'tok9||R', 'size': 1,
+        'title': 'R', 'artist': 'A'})
+    body = resp.get_json()
+    assert resp.status_code == 200 and body['success'] and 'Import page' in body['warning']
+    assert orch.calls == [('torrent', 'tok9||R', 1)]         # one grab, not a retry
+    resp = client.post('/api/download', json={
+        'result_type': 'album', 'album_title': 'R',
+        'tracks': [{'username': 'torrent', 'filename': 'tok10||R', 'size': 1, 'title': 'R', 'artist': 'A'}]})
+    body = resp.get_json()
+    assert resp.status_code == 200 and body['success'] and body['warning'] and 'batch_id' not in body
+
+
+def test_an_album_release_response_names_its_batch(route):
+    client, orch, watched, cards = route
+    resp = client.post('/api/download', json={
+        'result_type': 'album', 'album_title': 'Album',
+        'tracks': [{'username': 'usenet', 'filename': 'nz||Artist - Album', 'size': 3,
+                    'title': 'Album', 'artist': 'Artist'}]})
+    body = resp.get_json()
+    assert body['batch_id'] == watched[0] and body['batch_ids'] == watched

@@ -102,7 +102,7 @@ export function waitingLine(w: NonNullable<AdlDownload['waiting']>): string {
 }
 
 /** the row's second line, picked by what the row is doing right now. */
-function subLine(
+export function subLine(
   dl: AdlDownload,
   compact: boolean,
 ): { text: string; tone?: 'bad' | 'live' | 'wait'; who?: boolean } {
@@ -140,6 +140,10 @@ function subLine(
   }
   if (dl.status === 'post_processing')
     return { text: 'Checking the file and importing it', tone: 'live' };
+  // a torrent/usenet release picked from search: what its import did; some
+  // songs that didn't make it is a warning, never a plain success
+  if (cls === 'completed' && dl.release_summary)
+    return { text: dl.release_summary, tone: dl.release_partial ? 'wait' : undefined };
   if (dl.waiting) return { text: waitingLine(dl.waiting), tone: 'wait' };
   return { text: who, who: true };
 }
