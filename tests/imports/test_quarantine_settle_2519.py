@@ -148,3 +148,22 @@ def test_both_kept_existing_exits_settle_the_wishlist():
     from core.imports import pipeline
     src = inspect.getsource(pipeline)
     assert src.count("_settle_wishlist_for_kept_existing(context, final_path)") == 2
+
+
+@pytest.mark.parametrize("source_info,force", [
+    ({'enhance': True}, False),
+    ({'job': 'quality_upgrade'}, False),
+    ({'source': 'library_v2', 'upgrade_check': True, 'lib2_track_id': 7}, False),
+    ({}, True),
+])
+def test_a_wish_for_a_better_copy_is_not_cleared_by_owning_one(monkeypatch, source_info, force):
+    """an enhance / quality upgrade / upgrade check / forced re-download asked
+    for something better than what's owned: keeping the old copy doesn't meet it"""
+    from core.imports import pipeline
+    calls = []
+    monkeypatch.setattr(pipeline, 'check_and_remove_from_wishlist',
+                        lambda ctx, **k: calls.append(k) or True)
+    monkeypatch.setattr(pipeline, '_batch_force_replace', lambda ctx: force)
+    ctx = {'track_info': {**TRACK, 'source_info': source_info}}
+    pipeline._settle_wishlist_for_kept_existing(ctx, '/music/a.flac')
+    assert calls == []

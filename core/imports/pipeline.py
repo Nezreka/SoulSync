@@ -853,11 +853,34 @@ def _discard_redundant_download(file_path: str, config_manager) -> bool:
         return False
 
 
+def _is_improvement_wish(context: dict) -> bool:
+    """the request is for a better copy than the one owned (#2519)"""
+    try:
+        source_info = get_import_track_info(context).get('source_info') or {}
+        if isinstance(source_info, str):
+            source_info = json.loads(source_info)
+        if not isinstance(source_info, dict):
+            source_info = {}
+        from core.library2.upgrade_attempts import is_upgrade_wish
+        return bool(source_info.get('enhance')
+                    or source_info.get('job') == 'quality_upgrade'
+                    or is_upgrade_wish(source_info)
+                    or _batch_force_replace(context))
+    except Exception:  # noqa: BLE001 - unknown: keep the wish
+        return True
+
+
 def _settle_wishlist_for_kept_existing(context: dict, final_path: str) -> None:
     """the library already had this track and kept its own copy (#2519): the
     request is met all the same. a fresh import clears its wishlist row, this
     exit returned without it, so the song stayed wished for and was hunted
-    again. the library file is the proof (already owned, not a download)."""
+    again. the library file is the proof (already owned, not a download).
+
+    not for a wish that exists to IMPROVE the song (an enhance, a quality
+    upgrade, a library upgrade check, a forced re-download): owning a copy is
+    not what it asked for, and this download didn't beat it."""
+    if _is_improvement_wish(context):
+        return
     try:
         from core.wishlist.removal_guard import REASON_ALREADY_OWNED
         check_and_remove_from_wishlist(context, published_path=str(final_path),
