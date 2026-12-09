@@ -130,11 +130,16 @@ describe('the card', () => {
 
   it('removes a library after asking', async () => {
     stubFetch({ '/api/secondary-library': { success: true, checks: {} } });
-    shell.showConfirmDialog = vi.fn(() => Promise.resolve(true));
+    const confirm = vi.fn((_opts?: { message?: string }) => Promise.resolve(true));
+    shell.showConfirmDialog = confirm;
     act(() => store.hydrate({ library: { extra_libraries: [classical] } }));
     render(<ExtraLibraries store={store} />);
     fireEvent.click(el('extra-library-classical-remove'));
     await waitFor(() => expect(saved().library?.extra_libraries).toEqual([]));
+    // says what Reorganize does with the folder after, and how to avoid it
+    expect(confirm.mock.calls[0][0]?.message).toContain(
+      'Reorganize files its albums like any other music folder',
+    );
   });
 
   it('adds the folder to the library folders when it is on', async () => {
@@ -179,7 +184,12 @@ describe('the card', () => {
               state: 'done',
               done: 1,
               total: 1,
-              result: { items: [{ ...items[0], action: 'moved' }, items[1]], moved: 1, left: 1 },
+              result: {
+                items: [{ ...items[0], action: 'moved' }, items[1]],
+                moved: 1,
+                left: 1,
+                pending: 2,
+              },
             },
           };
         if ((body as { apply?: boolean }).apply)
@@ -205,6 +215,8 @@ describe('the card', () => {
     fireEvent.click(el('extra-library-classical-move'));
     await waitFor(() => expect(plan()).toContain('Moved 1 album.'));
     expect(plan()).toContain('1 file that arrived while it moved stayed where they were.');
+    expect(plan()).toContain("Couldn't remove the old copy of 2 files yet");
+    expect(plan()).toContain("It'll retry.");
     expect(calls.filter((c) => c.url.endsWith('/move')).map((c) => c.body)).toEqual([
       { apply: false, library: 'classical' },
       { apply: true, album_ids: [1], library: 'classical' },
@@ -246,6 +258,15 @@ describe('the card', () => {
     } finally {
       delete shell._settingsAutosaveOff;
     }
+  });
+
+  it('says no metadata match waits for musicbrainz and the primary source', () => {
+    stubFetch({ '/api/secondary-library': { success: true, checks: {} } });
+    act(() => store.hydrate({ library: { extra_libraries: [classical] } }));
+    render(<ExtraLibraries store={store} />);
+    expect(document.body.textContent).toContain(
+      'both MusicBrainz and your primary metadata source have looked',
+    );
   });
 
   it('stops adding at the most there can be', () => {

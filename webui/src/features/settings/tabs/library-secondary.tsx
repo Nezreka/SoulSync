@@ -54,6 +54,8 @@ export type MoveResult = {
   failed?: number;
   /** files that arrived or changed while an album moved: left where they were */
   left?: number;
+  /** old files a move could not remove yet (open somewhere): retried later */
+  pending?: number;
 };
 
 const WHY: Record<string, string> = {
@@ -61,6 +63,19 @@ const WHY: Record<string, string> = {
   genre: 'genre',
   'album title': 'album title',
 };
+
+/** what a finished move says beyond the count: old files it could not
+ *  remove yet (retried at the next start or scan), and files that arrived
+ *  or changed while it moved (left where they were) */
+export function moveNotes(data: MoveResult): string {
+  const n = (count: number) => `${count} file${count === 1 ? '' : 's'}`;
+  return (
+    (data.pending
+      ? ` Couldn't remove the old copy of ${n(data.pending)} yet, it's open somewhere. It'll retry.`
+      : '') +
+    (data.left ? ` ${n(data.left)} that arrived while it moved stayed where they were.` : '')
+  );
+}
 
 /** how often a running move is asked how far it got */
 export const MOVE_POLL_MS = 500;
@@ -217,9 +232,7 @@ export function SecondaryLibrary({
         say:
           `Moved ${moved} album${moved === 1 ? '' : 's'}.` +
           (data.failed ? ` ${data.failed} failed, see below.` : '') +
-          (data.left
-            ? ` ${data.left} file${data.left === 1 ? '' : 's'} that arrived while it moved stayed where they were.`
-            : '') +
+          moveNotes(data) +
           ' Your media server was asked to rescan.',
       });
       toast(`Moved ${moved} album${moved === 1 ? '' : 's'} to ${values.name}`, 'success');

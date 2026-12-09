@@ -1010,6 +1010,119 @@ def test_the_scanners_skip_a_move_in_progress():
     assert not ignored_dir_name("Demo")
 
 
+def test_maintenance_jobs_skip_a_move_in_progress(tmp_path):
+    from core.repair_jobs.base import is_internal_transfer_dir, skip_deleted_quarantine
+    root = str(tmp_path)
+    for inside in (os.path.join(root, "Artist", ".Demo.soulsync-old"),
+                   os.path.join(root, "Artist", ".Demo.soulsync-old", "CD1"),
+                   os.path.join(root, "Artist", "Demo.soulsync-moving", "01.flac")):
+        assert is_internal_transfer_dir(inside, root), inside
+    assert not is_internal_transfer_dir(os.path.join(root, "Artist", "Demo"), root)
+    # the duplicate cleaner prunes them from its walk
+    dirs = [".Demo.soulsync-old", "Demo"]
+    skip_deleted_quarantine(os.path.join(root, "Artist"), dirs, root)
+    assert dirs == ["Demo"]
+
+
+def _two_demos(db, main):
+    with db._get_connection() as conn:
+        for title in ("Demo", "Demo 2"):
+            _album_on_disk(conn, str(main / "Basement" / title), "Basement", title, [f"{title} take"])
+            _not_found(conn, _album_id(conn, title))
+        conn.commit()
+    return [i["album_id"] for i in R.plan_move(db, "underground")["items"]]
+
+
+def test_a_moved_album_routes_to_its_new_library_at_once(config, db, folders, extras,
+                                                         monkeypatch):
+    main, _ = folders
+    monkeypatch.setattr(R, "request_media_scan", lambda reason: True)
+    monkeypatch.setattr(R, "_same_drive", lambda src, dst: False)
+    shown = _two_demos(db, main)
+    # a missing track of the first album was filed before the move: the
+    # decision (already in the main library) is cached
+    assert R.secondary_root_for_context(_ctx("Basement", "Demo"), db) is None
+    routed = []
+    real_copy = R._copy_file
+
+    def copy(a, b):
+        if "Demo 2" in a and not routed:
+            # the first album has moved; the job is still on the second
+            routed.append(R.secondary_root_for_context(_ctx("Basement", "Demo"), db))
+        real_copy(a, b)
+    monkeypatch.setattr(R, "_copy_file", copy)
+    done = R.move_owned(apply=True, database=db, library="underground", album_ids=shown)
+    assert done["moved"] == 2
+    assert routed == [str(extras["Underground"])]
+
+
+def test_an_old_file_still_open_is_retried(config, db, folders, extras, monkeypatch):
+    main, _ = folders
+    monkeypatch.setattr(R, "request_media_scan", lambda reason: True)
+    monkeypatch.setattr(R, "_same_drive", lambda src, dst: False)
+    shown = _owned_demo(db, main)
+    real_remove = os.remove
+
+    def busy(path):
+        if R.OLD_SUFFIX in str(path) and str(path).endswith(".flac"):
+            raise PermissionError("the file is open in another program")
+        real_remove(path)
+    monkeypatch.setattr(os, "remove", busy)
+    done = R.move_owned(apply=True, database=db, library="underground", album_ids=shown)
+    tomb = R._beside(str(main / "Basement" / "Demo"), R.OLD_SUFFIX)
+    # moved and pointed at, never said finished while the old copy is there
+    assert done["moved"] == 1 and done["pending"] == 1 and done["left"] == 0
+    assert done["items"][0]["pending"] == [os.path.join(tomb, "01 - Take 1.flac")]
+    assert _journal_rows(db) == [(shown[0], "deleting")]
+    assert os.path.isfile(os.path.join(tomb, "01 - Take 1.flac"))
+    # the next start, still open: still waiting, never dropped
+    assert "still in use" in R.recover_moves(db)[0]["outcome"]
+    assert _journal_rows(db) == [(shown[0], "deleting")]
+    # the program lets go: the next start (or scan) clears it
+    monkeypatch.setattr(os, "remove", real_remove)
+    assert R.recover_moves(db)[0]["outcome"] == "finished"
+    assert not os.path.exists(tomb) and _journal_rows(db) == []
+    moved = extras["Underground"] / "Basement" / "Demo"
+    assert _paths(db, "Take 1") == [str(moved / "01 - Take 1.flac")]
+
+
+def test_an_old_folder_windows_will_not_rename_is_retried(config, db, folders, extras,
+                                                          monkeypatch):
+    main, _ = folders
+    monkeypatch.setattr(R, "request_media_scan", lambda reason: True)
+    monkeypatch.setattr(R, "_same_drive", lambda src, dst: False)
+    shown = _owned_demo(db, main)
+    src = main / "Basement" / "Demo"
+    real_rename = os.rename
+
+    def locked(a, b):
+        if str(b).endswith(R.OLD_SUFFIX):
+            raise PermissionError("[WinError 32] the folder is in use")
+        real_rename(a, b)
+    monkeypatch.setattr(os, "rename", locked)
+    done = R.move_owned(apply=True, database=db, library="underground", album_ids=shown)
+    assert done["moved"] == 1 and done["left"] == 0 and done["pending"] == 2
+    assert (src / "01 - Take 1.flac").is_file()
+    assert _journal_rows(db) == [(shown[0], "deleting")]
+    # a scan later, the folder is free
+    monkeypatch.setattr(os, "rename", real_rename)
+    R.after_scan(db)
+    assert not src.exists() and _journal_rows(db) == []
+    assert (extras["Underground"] / "Basement" / "Demo" / "cover.jpg").is_file()
+
+
+def test_recovery_waits_for_a_running_move(config, db, folders, extras, monkeypatch):
+    main, _ = folders
+    album_id = _owned_demo(db, main)[0]
+    src = main / "Basement" / "Demo"
+    dst = extras["Underground"] / "Basement" / "Demo"
+    tmp = Path(R._beside(str(dst), R.MOVING_SUFFIX))
+    tmp.mkdir(parents=True)
+    _cut_short(db, album_id, src, dst, "copying", files=R._tree_files(str(src)))
+    monkeypatch.setattr(R, "_job", {"state": "running"})
+    assert R.recover_moves(db) == [] and tmp.exists()
+
+
 def test_a_library_keeps_clear_of_other_folders(config, folders, tmp_path, monkeypatch):
     downloads = tmp_path / "downloads"
     own = tmp_path / "kim"

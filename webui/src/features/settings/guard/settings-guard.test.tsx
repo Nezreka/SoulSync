@@ -77,6 +77,8 @@ describe.skipIf(WRITE)('settings guard', () => {
 
   it('the music side saves and shows what the manifest says (part 1 of 3)', async () => {
     expect(await checkScenario(SCENARIOS[0], { index: 0, of: 3 })).toEqual([]);
-    // a part runs near 4 minutes on a loaded machine: room, not a hang
-  }, 480_000);
+    // a part runs near 4 minutes alone and past 8 beside the whole suite on
+    // a loaded machine: room, not a hang. the parts are not split finer:
+    // the video quality controls depend on ones before them in the same part
+  }, 900_000);
 });

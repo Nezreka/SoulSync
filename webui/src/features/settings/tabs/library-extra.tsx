@@ -25,7 +25,13 @@ import {
   useLoads,
   useSettings,
 } from './library-card';
-import { type Item, type MoveResult, moveAlbums, previewMove } from './library-secondary';
+import {
+  type Item,
+  type MoveResult,
+  moveAlbums,
+  moveNotes,
+  previewMove,
+} from './library-secondary';
 import { text } from './source-panels';
 
 export const EXTRA_KEY = 'extra_libraries';
@@ -342,9 +348,7 @@ function ExtraLibraryRow({
         say:
           `Moved ${done} album${done === 1 ? '' : 's'}.` +
           (data.failed ? ` ${data.failed} failed, see below.` : '') +
-          (data.left
-            ? ` ${data.left} file${data.left === 1 ? '' : 's'} that arrived while it moved stayed where they were.`
-            : '') +
+          moveNotes(data) +
           ' Your media server was asked to rescan.',
       });
       toast(`Moved ${done} album${done === 1 ? '' : 's'} to ${label}`, 'success');
@@ -379,7 +383,7 @@ function ExtraLibraryRow({
       const ok = await confirm({
         title: `Remove ${label}?`,
         message:
-          'New downloads stop going to its folder. Nothing on disk moves, and the folder stays in your additional music libraries.',
+          'New downloads stop going to its folder. Nothing on disk moves now, and the folder stays in your additional music libraries. From then on Reorganize files its albums like any other music folder: into your Music Library Folder. To keep them here, turn the library off instead.',
         confirmText: 'Remove',
         cancelText: 'Keep it',
       });
@@ -497,7 +501,7 @@ function ExtraLibraryRow({
         off={!lib.enabled}
         label="No metadata match"
         htmlFor={at('unmatched')}
-        help="Albums no metadata source matched: no Spotify, MusicBrainz or other id, or filed under Unknown Artist."
+        help="Albums no metadata source knows: no id on the album or its tracks, and both MusicBrainz and your primary metadata source have looked and found nothing. Albums enrichment has not reached yet wait. Also anything filed under Unknown Artist."
       >
         <Switch
           id={at('unmatched')}

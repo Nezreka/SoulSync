@@ -272,6 +272,13 @@ def is_internal_transfer_dir(path: str, transfer_folder: str) -> bool:
         owned = os.path.join(base, name)
         if target == owned or target.startswith(owned + os.sep):
             return True
+    # an album mid-move between music libraries (core/library_rules.py): the
+    # copy being filled and the old folder being cleared, at any depth. both
+    # hold files that also exist elsewhere: a duplicate finder would delete one
+    if target.startswith(base + os.sep):
+        for part in os.path.relpath(target, base).split(os.sep):
+            if part.lower().endswith(('.soulsync-moving', '.soulsync-old')):
+                return True
     return False
 
 

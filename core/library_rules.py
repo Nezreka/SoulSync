@@ -475,6 +475,12 @@ _decided_lock = threading.Lock()
 _DECIDED_SECONDS = 6 * 3600.0
 
 
+def _forget_decided() -> None:
+    """drop the cached album decisions only (an album just moved)"""
+    with _decided_lock:
+        _decided.clear()
+
+
 def forget_decisions() -> None:
     with _decided_lock:
         _decided.clear()
@@ -1087,44 +1093,69 @@ def _left_in(folder: str) -> List[str]:
         if os.path.isdir(folder) else []
 
 
-def _delete_compared(src: str, placed: Dict[str, List[int]]) -> List[str]:
+def _delete_compared(src: str, placed: Dict[str, List[int]]) -> Tuple[List[str], List[str]]:
     """remove the source files that were copied and checked. the folder is
     renamed out of the way first, so a download writing into it now makes a
     new one; a file that changed since it was copied (a retag) or arrived
-    since stays, and goes back where it was. returns the files left behind"""
+    since stays, and goes back where it was.
+    returns (left, pending): left are files that stay for good (arrived or
+    changed during the move); pending are copied files that could not be
+    removed yet (open in another program, a share that said no), tried
+    again on the next start. while anything is pending the old folder keeps
+    its hidden name"""
     import shutil
     tomb = _beside(src, OLD_SUFFIX)
     if os.path.isdir(src) and not os.path.lexists(tomb):
-        os.rename(src, tomb)
+        try:
+            os.rename(src, tomb)
+        except OSError as exc:
+            # windows will not rename a folder with a file open in it
+            logger.warning("[Secondary library] could not clear %s yet, will retry: %s", src, exc)
+            return [], [os.path.join(src, rel) for rel in placed
+                        if os.path.isfile(os.path.join(src, rel))]
     if not os.path.isdir(tomb):
-        return _left_in(src)
+        return _left_in(src), []
     now = _tree_files(tomb)
+    pending: List[str] = []
     for rel, stamp in placed.items():
-        if now.get(rel) == list(stamp):
+        if now.get(rel) != list(stamp):
+            continue
+        try:
             os.remove(os.path.join(tomb, rel))
+        except OSError as exc:
+            logger.warning("[Secondary library] could not remove %s yet, will retry: %s",
+                           os.path.join(tomb, rel), exc)
+            pending.append(os.path.join(tomb, rel))
     for base, dirs, _files in os.walk(tomb, topdown=False):
         for name in dirs:
             try:
                 os.rmdir(os.path.join(base, name))
             except OSError:
                 pass
+    if pending:
+        # the old folder stays hidden until the rest can go: what else is
+        # in it is left, and goes back once the pending files are gone
+        others = sorted(os.path.join(tomb, rel) for rel in _tree_files(tomb))
+        return [p for p in others if p not in pending], pending
     if not _tree_files(tomb):
         shutil.rmtree(tomb, ignore_errors=True)
-        return _left_in(src)
+        return _left_in(src), []
     # something arrived or changed while it moved: it goes back
     if not os.path.lexists(src):
         os.rename(tomb, src)
-        return _left_in(src)
+        return _left_in(src), []
     _moved, kept = _merge_into(tomb, src)
     if not kept:
         shutil.rmtree(tomb, ignore_errors=True)
-    return [*_left_in(src), *(os.path.join(tomb, rel) for rel in kept)]
+    return [*_left_in(src), *(os.path.join(tomb, rel) for rel in kept)], []
 
 
 def _finish_copy(database: Any, album_id: int, src: str, dst: str,
-                 files: Dict[str, List[int]], library_root: str) -> List[str]:
+                 files: Dict[str, List[int]], library_root: str) -> Tuple[List[str], List[str]]:
     """the copy is in place: point the catalogue at it, then delete the
-    source files it replaces. a failed repoint removes the copy instead"""
+    source files it replaces. a failed repoint removes the copy instead.
+    returns (left, pending) as _delete_compared; with anything pending the
+    journal stays at "deleting" and the next start tries again"""
     placed = {rel: stamp for rel, stamp in files.items()
               if os.path.isfile(os.path.join(dst, rel))
               and os.path.getsize(os.path.join(dst, rel)) == stamp[0]}
@@ -1143,25 +1174,27 @@ def _finish_copy(database: Any, album_id: int, src: str, dst: str,
         raise
     _journal(database, album_id, stage="deleting")
     try:
-        left = _delete_compared(src, placed)
+        left, pending = _delete_compared(src, placed)
     except OSError as exc:
         # the library points at the copy now; the source is only a leftover
-        logger.warning("[Secondary library] moved %s, but could not remove the old files: %s",
-                       src, exc)
-        left = _left_in(src)
-    _journal(database, album_id)
-    return left
+        logger.warning("[Secondary library] moved %s, but could not remove the old files yet,"
+                       " will retry: %s", src, exc)
+        left, pending = [], [*_left_in(src), *_left_in(_beside(src, OLD_SUFFIX))]
+    if not pending:
+        _journal(database, album_id)
+    return left, pending
 
 
 def _move_folder(src: str, dst: str, *, database: Any = None, album_id: int = 0,
-                 library_root: str = "") -> List[str]:
+                 library_root: str = "") -> Tuple[List[str], List[str]]:
     """move one album folder and its catalogue paths. on one drive: a rename
     (or, when a download already made the destination, a merge that never
     overwrites), then the repoint; a failed repoint puts the files back.
     across drives: copy into a hidden folder beside the destination, check
     every file arrived whole, rename it into place, repoint, then delete the
     source files that were copied. a failure before the repoint removes only
-    what this run wrote. returns the files left behind in the source"""
+    what this run wrote. returns (left, pending): files left behind in the
+    source for good, and source files not removable yet (retried later)"""
     import shutil
     database = _db(database)
     library_root = library_root or os.path.dirname(dst)
@@ -1188,10 +1221,10 @@ def _move_folder(src: str, dst: str, *, database: Any = None, album_id: int = 0,
             raise
         _journal(database, album_id)
         if whole:
-            return []
+            return [], []
         for base, _dirs, _files in os.walk(src, topdown=False):
             _prune_empty(base, os.path.dirname(src))
-        return _left_in(src)
+        return _left_in(src), []
     tmp = _beside(dst, MOVING_SUFFIX)
     if os.path.lexists(tmp):
         raise FileExistsError(f"{tmp} exists: an earlier move is not finished")
@@ -1226,9 +1259,14 @@ def recover_moves(database: Any = None) -> List[Dict[str, Any]]:
     """run at startup: finish or undo each move a restart cut short. a copy
     not yet in place is removed (the source was never touched); one in
     place is pointed at and its source files deleted; a rename on one drive
-    is pointed at wherever its files are now. never raises"""
+    is pointed at wherever its files are now. old files that could not be
+    removed (open in another program) are tried again. runs at startup,
+    after each media server scan and before each move, never during one.
+    never raises"""
     import shutil
     done: List[Dict[str, Any]] = []
+    if move_job().get("state") == "running":
+        return done  # its own steps are in the journal right now
     try:
         database = _db(database)
         with database._get_connection() as conn:
@@ -1252,9 +1290,13 @@ def recover_moves(database: Any = None) -> List[Dict[str, Any]]:
                 if tmp and os.path.isdir(tmp):
                     shutil.rmtree(tmp, ignore_errors=True)
                 stamps = {k: list(v) for k, v in (json.loads(files or "{}") or {}).items()}
-                _finish_copy(database, int(album_id), src, dst, stamps, os.path.dirname(dst))
-                outcome = "finished"
-            _journal(database, int(album_id))
+                # keeps its journal while old files still can't be removed
+                _left, pending = _finish_copy(database, int(album_id), src, dst, stamps,
+                                              os.path.dirname(dst))
+                outcome = (f"{len(pending)} old file(s) still in use, will retry" if pending
+                           else "finished")
+            if mode == "rename" or stage == "copying":
+                _journal(database, int(album_id))
             done.append({"album_id": int(album_id), "src": src, "dst": dst, "outcome": outcome})
             logger.info("[Secondary library] a move cut short by a restart: %s -> %s, %s",
                         src, dst, outcome)
@@ -1306,6 +1348,7 @@ def move_owned(apply: bool = False, database: Any = None,
             if i["action"] == "move" and (wanted is None or i["album_id"] in wanted)]
     result["skipped"] = len(plan.get("items", [])) - len(todo)
     result["left"] = 0
+    result["pending"] = 0
     for done, item in enumerate(todo, 1):
         if not apply:
             continue
@@ -1313,10 +1356,19 @@ def move_owned(apply: bool = False, database: Any = None,
         with _moving_lock:
             _moving[album_id] = plan["folder"]
         try:
-            left = _move_folder(item["src"], item["dst"], database=_db(database),
-                                album_id=album_id, library_root=plan["folder"])
+            left, pending = _move_folder(item["src"], item["dst"], database=_db(database),
+                                         album_id=album_id, library_root=plan["folder"])
             item["action"] = "moved"
             result["moved"] += 1
+            # the album is in its new folder now: a decision cached for it
+            # (None, "already in the main library") must not send a missing
+            # track or an upgrade back to the old one for the rest of the job
+            _forget_decided()
+            if pending:
+                # copied and pointed at, but the old copy is still open
+                # somewhere: removed at the next start
+                item["pending"] = pending
+                result["pending"] += len(pending)
             if left:
                 # arrived or changed while it moved: never deleted, said
                 item["left"] = left
@@ -1370,6 +1422,7 @@ def start_move_job(album_ids: Iterable[int], library: Any = None, database: Any 
     ids = [int(a) for a in album_ids]
     if move_job().get("state") == "running":
         raise RuntimeError("a move is already running")
+    recover_moves(database)  # an earlier move's old copy, if it can go now
     plan = plan_move(database, library)
     if not plan.get("active"):
         return {"active": False, "problem": plan.get("problem", "")}
@@ -1496,6 +1549,9 @@ def after_scan(database: Any = None) -> Dict[str, Any]:
     """run after a media server scan: check every library that is on again,
     and tell the admin once when the server stopped returning a folder.
     answers the secondary library's check"""
+    # an old copy a move could not remove yet (a file was open) is tried
+    # again now
+    recover_moves(database)
     secondary: Dict[str, Any] = {"checked": False, "hidden": False}
     libraries = active_list()
     for current in libraries:
