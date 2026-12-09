@@ -658,16 +658,27 @@ def _cast_lan_http_origin() -> str | None:
 
     Chromecast's Chromium engine refuses self-signed HTTPS certs (like SoulSync's
     Connect port 8443), so casting on the same LAN uses SoulSync's plain HTTP
-    listener (default port 8008).
+    listener. which address and port: core/player/cast_origin.py (#2536)
     """
     try:
-        from core.connect.addresses import _http_port
-        from core.connect.upnp import primary_lan_ip
-        ip = primary_lan_ip()
-        if not ip:
-            return None
-        return f"http://{ip}:{_http_port()}"
+        from core.player.cast_origin import cast_lan_origin
+        try:
+            from core.settings import config_manager as _cm
+            cfg_get = _cm.get
+        except Exception:  # noqa: BLE001
+            cfg_get = None
+        from urllib.parse import urlsplit
+        # the host and port the phone reached for this request (the Host
+        # header: a docker port mapping shows here, not in request.server)
+        host = urlsplit("//" + (request.host or ""))
+        try:
+            port = host.port
+        except ValueError:
+            port = None
+        return cast_lan_origin(request_host=host.hostname, request_port=port,
+                               request_scheme=request.scheme, config_get=cfg_get)
     except Exception:  # noqa: BLE001
+        logger.warning("cast: no lan address for the cast device", exc_info=True)
         return None
 
 
