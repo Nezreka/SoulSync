@@ -225,16 +225,25 @@ A `profile_id` that isn't a whole number, the guest, or a turned-off profile ans
 
 ### Approved requests that wait for a release pick (web UI routes)
 
-Each kind (music, movies, TV, audiobooks) can be set to have an admin pick the release instead of grabbing the best match. Everything starts on automatic. Music videos, YouTube videos and podcast episodes always download right away.
+Each kind (music, movies, TV, anime, audiobooks) can be set to have an admin pick the release instead of grabbing the best match. Everything starts on automatic, and anime follows TV's setting until its own is saved. Music videos, YouTube videos and podcast episodes always download right away.
 
-- `GET /api/requests/acquisition`: `{modes: {music, movie, tv, audiobook}}`, each `auto` or `manual`, plus `may_change`. `PUT` (admin only) with `{modes: {movie: "manual"}}` changes the kinds it names; an unknown kind or mode is a `400`.
+- `GET /api/requests/acquisition`: `{modes: {music, movie, tv, anime, audiobook}}`, each `auto` or `manual`, plus `may_change` and `anime_side` (the anime folder is set, so the dialog shows anime's row). An anime show's request, or its episode's, is held by `anime`. `PUT` (admin only) with `{modes: {movie: "manual"}}` changes the kinds it names; an unknown kind or mode is a `400`.
 - Every approve route takes `{"acquisition": "auto" | "manual"}` for that one request: `POST /api/requests/music/approve`, `POST /api/requests/media/<id>/approve` (books only, an episode is never held), `POST /api/video/requests/<id>/approve`. Approve all always uses the settings.
 - A held music request keeps its wishlist rows with `request_status = 'awaiting_selection'` and its history row in that status. A held book is a `media_requests` row in `awaiting_selection` and isn't on the wishlist yet. A held movie or episode is on the requester's wishlist with `awaiting_selection = 1`, its request row says `acquisition: "manual"`, and a held show doesn't join their watchlist. No automatic path takes a held row: the wishlist runs, retries, rss, search all and the download monitor's retries all leave it alone.
-- `GET /api/requests/awaiting` (admins, moderators): `{music: [groups], media: [books]}`, what the caller may pick (a moderator never their own). `GET /api/video/requests/awaiting`: `{titles: [{id, kind, tmdb_id, title, requesters, approved_at, seasons, downloading}]}`.
+- `GET /api/requests/awaiting` (admins, moderators): `{music: [groups], media: [books]}`, what the caller may pick (a moderator never their own). `GET /api/video/requests/awaiting`: `{titles: [{id, kind, tmdb_id, title, requesters, approved_at, seasons, downloading, anime}]}`.
 - Music picks: `POST /api/requests/music/pick/search` `{profile_id, track_id, source?, name?, artist?}` answers like `/api/search` for one held track, searched as the requester (the Interactive Search the app opens for a pick; `/pick/inspect` `{profile_id, track_id}` still streams the older per-source view), and `POST /api/requests/music/pick/download` `{profile_id, track_id, candidate, override?}` downloads that file into their library. The row stays held until the file lands, so a failed pick can be picked again.
 - Books: the release picker grabs with `POST /api/audiobooks/grab`, then `POST /api/requests/media/<id>/picked` moves the request on. Movies and TV: the video release picker's own `POST /api/video/downloads/grab`.
 - Download automatically instead: `POST /api/requests/music/awaiting/auto` `{profile_id, key}`, `POST /api/requests/media/<id>/auto`, `POST /api/video/requests/<id>/auto` (a show joins the watchlist then).
 - The requester's list says it too: music and book rows in status `awaiting_selection`, video rows with `awaiting_selection: true` (nothing picked yet) or `picking: true` (a picked release is downloading).
+
+### Anime requests (web UI routes)
+
+While the anime folder is set, an anime show is asked for under the profile's anime rows: access, ask or get, rating, request limit and quality. It is still stored as a show or an episode.
+
+- `POST /api/video/requests` takes `{kind: "anime", tmdb_id, title, season?, episode?, ...}`. With a season and episode it files that episode, otherwise the show. A show that isn't anime, or no anime folder, is a `400`.
+- `GET /api/video/requests/options` has `modes.anime`. `?kind=anime`, or `?kind=show` with the `tmdb_id` of an anime show, answers from the anime rows with `anime: true` (`kind` stays `show`). The default quality is the profile's anime default, else the anime library's default quality profile.
+- `GET /api/video/requests` rows and `GET /api/video/requests/awaiting` titles carry `anime` (an anime show's ask). `GET /api/video/requests/counts` adds `anime`: how many of `pending` are anime asks.
+- `GET /api/video/detail/show/<id>` and `GET /api/video/tmdb/show/<tmdb_id>` carry `is_anime` when the caller's TV and anime switches or get modes differ, so the page's button follows the right one. Otherwise it is left out.
 
 ### One YouTube video, from the app's channel page
 
@@ -930,6 +939,7 @@ Each Jellyfin user requests as the SoulSync profile that picked that Jellyfin us
 - Cards show **Available** when it's in your library, **Partially available** for a show with episodes missing, **Processing** when it's on a wishlist, followed, approved or downloading, and **Pending** while a request waits. It's the same status the video pages show on their posters.
 - Asking for something already on its way answers `409`, like Seerr does for a duplicate.
 - Downloads use your normal quality profiles, and a 4K request uses the profile's 4K quality profile. There are no Radarr or Sonarr servers to pick.
+- With the anime folder set, `service/sonarr` names anime's default as `activeAnimeProfileId` and lists anime's quality profiles beside TV's. Seerr apps send it for a series TMDB tags as anime. An anime show's request with no quality picked gets the profile's anime default, else the anime library's default quality profile.
 
 ### Seerr in front, SoulSync in place of Radarr and Sonarr
 
@@ -3897,6 +3907,8 @@ For a calendar app, use the iCal feed instead: `GET /api/video/calendar/feed/<to
 #### `POST /api/v1/video/requests`
 
 File a request for an admin to approve. Body: `{"kind": "movie|show", "tmdb_id": 27205, "title": "Inception", "year"?: 2010, "note"?: "..."}`.
+
+`"anime"` in place of `"show"` asks for an anime show under the profile's anime rules (with `season` and `episode`, one of its episodes). It is filed as a show or an episode; a show that isn't anime is refused (`400`). In `GET /api/v1/video/requests` each row carries `anime`.
 
 #### `POST /api/v1/video/requests/<id>/approve`
 

@@ -1215,6 +1215,12 @@ An approved request goes onto the wishlist of whoever asked, where the wishlist 
 Taking an approved request's title off your own wishlist stops it: it isn't put back, it reads **Taken off the wishlist** with no next search, and its history says so. One that dropped off again after its one put-back reads **No longer on the wishlist**. Withdrawing an approved request that hasn't arrived takes its wish off the asker's wishlist too, unless another of their requests still wants the title.
 
 Admins and moderators see every profile's wishlist: on **Wishlist**, set **Whose** to **Everyone's**. Each title shows once, with whose wishlists it's on and who asked for it (and **via Seerr** when it came from there), and a request held for a release pick has its own **Waiting for a pick** group. From that view you can **Search now** or **Pick a release** for a title (on its panel, or on the poster when you hover it): the search runs for the person who wants it, into their library with their quality profile, and when several people want it the panel asks **For** whom. Removing stays with each person's own view, or the request on **Requests**. A member sees only their own asks named.
+
+## Anime
+
+With the anime folder set, an anime show is asked for as anime. Its Request button follows the profile's anime requests switch (Settings > People, after TV shows), the sheet says **Anime** or **Anime episode**, and the quality list is anime's, starting on the profile's anime default or, without one, the anime library's default quality profile. The ask counts against the anime request limit. It is still filed as the show or the episode, so it is approved, picked and followed like any other show.
+
+The Requests page keeps anime apart: the filter has **Anime** and **Anime episodes** beside Movies, TV Shows and Episodes, anime rows say so, and Requests under **Wanted** gets a second count for the anime asks waiting (the first counts the rest). **Approval settings** gets an **Anime** row. It starts on TV's choice and keeps its own once you save it.
 `
         },
     ]
@@ -2029,7 +2035,8 @@ Base path: \`/api/video\`. Download *triggers* require \`can_download\`; config 
 | POST | \`/watchlist/add\` | Follow a person/studio | can_download |
 | POST | \`/watchlist/remove\` | Unfollow a person/studio | can_download |
 | POST | \`/watchlist/person/{id}/settings\`, \`/watchlist/studio/{id}/settings\` | Per-follow settings | can_download |
-| POST | \`/requests\` | Submit a member request. The request limit counts every ask made in its window, so withdrawing or clearing one doesn't hand it back | video |
+| POST | \`/requests\` | Submit a member request. The request limit counts every ask made in its window, so withdrawing or clearing one doesn't hand it back. \`kind: "anime"\` asks for an anime show (or, with \`season\` and \`episode\`, one of its episodes) under the anime rows; a show that isn't anime is \`400\` | video |
+| GET | \`/requests\`, \`/requests/counts\`, \`/requests/options\` | The list (each show or episode row carries \`anime\`), the nav badge counts (\`anime\` while the anime folder is set), what the request sheet may offer (\`?kind=anime\` answers from the anime rows) | video |
 | POST | \`/requests/{id}/approve\`, \`/requests/{id}/deny\` | Approve / deny a request | admin |
 | DELETE | \`/requests/{id}\` | Withdraw your own request (admins: any) | video |
 | POST | \`/scan/request\`, \`/scan/server\`, \`/scan/stop\` | Trigger / stop a library scan | admin |
