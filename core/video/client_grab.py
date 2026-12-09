@@ -78,7 +78,42 @@ def grab_torrent(url_or_magnet: str, *, save_path: Optional[str] = None,
         return {"ok": False, "error": "Torrent client: " + str(e)}
     if not ref:
         return {"ok": False, "error": "The torrent client didn't accept the release."}
-    return {"ok": True, "ref": str(ref), "client_id": client_id or "default"}
+    from core.torrent_clients.base import AdoptedRef
+    if isinstance(ref, AdoptedRef):
+        # the client already had it: its files were there before this grab
+        # and are never ours to delete (a slow or stalled one is let go
+        # without them)
+        remember_adopted(str(ref))
+    out = {"ok": True, "ref": str(ref), "client_id": client_id or "default"}
+    if isinstance(ref, AdoptedRef):
+        out["adopted"] = True
+    return out
+
+
+ADOPTED_KEY = "video_adopted_torrent_refs"
+
+
+def remember_adopted(ref: str) -> None:
+    try:
+        import json
+
+        from api.video import get_video_db
+        db = get_video_db()
+        refs = [r for r in json.loads(db.get_setting(ADOPTED_KEY) or "[]") if r != ref]
+        db.set_setting(ADOPTED_KEY, json.dumps((refs + [ref])[-500:]))
+    except Exception:   # noqa: BLE001 - bookkeeping never fails a grab
+        logger.debug("could not note an adopted torrent", exc_info=True)
+
+
+def was_adopted(db, ref: Any) -> bool:
+    """the grab picked up a torrent the client already had"""
+    if not ref:
+        return False
+    try:
+        import json
+        return str(ref) in json.loads(db.get_setting(ADOPTED_KEY) or "[]")
+    except Exception:   # noqa: BLE001 - unknown: treat as adopted, keep the files
+        return True
 
 
 def grab_usenet(url_or_nzb: Any, *, save_path: Optional[str] = None,

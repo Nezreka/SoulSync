@@ -12,6 +12,8 @@ back. A client that can't be asked is skipped whole.
 
 from __future__ import annotations
 
+import json
+
 import os
 import time
 
@@ -22,6 +24,8 @@ from core.video import orphan_downloads as orph
 from database.video_database import VideoDatabase
 
 DAY = 86400
+# the real one, before the autouse stub below swaps it out
+_ORIGINAL_APPS = orph._other_app_paths
 
 
 @pytest.fixture()
@@ -234,3 +238,109 @@ def test_the_daily_recycle_purge_empties_the_download_folder_bins(db, downloads,
     monkeypatch.setattr(organization, "load", lambda db: {"recycle_keep_days": 7})
     removed, _freed = video_purge_recycle._default_purge()
     assert removed == 1 and not os.path.exists(aged)
+
+
+# ── review 4 ─────────────────────────────────────────────────────────────────
+
+def _real_apps(monkeypatch, config):
+    from core.settings import config_manager
+    monkeypatch.setattr(config_manager, "get", lambda key, default=None: config.get(key, default))
+    monkeypatch.setattr(orph, "_other_app_paths", _ORIGINAL_APPS)
+
+
+def test_a_torrent_saved_straight_into_the_soulseek_folder_offers_nothing(db, downloads, monkeypatch):
+    root, views, resolve = downloads
+    # the shared default (#857): torrents and soulseek in one folder, set relative
+    monkeypatch.chdir(root.parent)
+    _real_apps(monkeypatch, {"soulseek.download_path": "./downloads"})
+    out = orph.find(db, views=views, resolve=resolve)
+    assert out["items"] == [] and out["shared"] == [str(root)]
+
+
+def test_a_torrent_saved_into_a_library_offers_nothing(db, downloads, monkeypatch):
+    root, views, resolve = downloads
+    _real_apps(monkeypatch, {})
+    db.set_setting("movies_path", str(root))
+    out = orph.find(db, views=views, resolve=resolve)
+    assert out["items"] == [] and out["shared"] == [str(root)]
+
+
+def test_every_other_app_folder_is_known(db, monkeypatch, tmp_path):
+    _real_apps(monkeypatch, {k: str(tmp_path / k) for k in orph.OTHER_APP_KEYS})
+    db.set_setting("import_folder_path", str(tmp_path / "import"))
+    got = set(orph._other_app_paths(db))
+    assert {str(tmp_path / k) for k in orph.OTHER_APP_KEYS} | {str(tmp_path / "import")} <= got
+
+
+def test_the_strict_resolver_never_guesses(monkeypatch, tmp_path):
+    import core.downloads.routing as routing
+    import core.torrent_clients as tc
+    (tmp_path / "movies").mkdir()
+    monkeypatch.setattr(routing, "resolve_library_routing", lambda *a, **k: routing.LibraryDownloadRouting(library_key=""))
+    monkeypatch.setattr(tc, "get_client_profile", lambda cid=None, **k: {
+        "save_path": "/remote/dl", "completed_path": str(tmp_path)})
+    strict = routing.resolve_completed_path_strict
+    assert strict("/remote/dl/movies", client_id="qb") == str(tmp_path / "movies")
+    assert strict("/remote/dl", client_id="qb") == str(tmp_path)
+    # the guessing resolver lands these on the completed folder; the strict one doesn't
+    assert strict("/remote/dl/tv", client_id="qb") is None
+    assert strict("/elsewhere/movies", client_id="qb") is None
+    assert routing.resolve_completed_path_for_client("/remote/dl/tv", client_id="qb") == str(tmp_path)
+
+
+def test_a_category_folder_that_cant_be_seen_stops_the_pass(db, downloads, monkeypatch):
+    import core.downloads.routing as routing
+    import core.torrent_clients as tc
+    root, views, _resolve = downloads
+    monkeypatch.setattr(routing, "resolve_library_routing", lambda *a, **k: routing.LibraryDownloadRouting(library_key=""))
+    monkeypatch.setattr(tc, "get_client_profile", lambda cid=None, **k: {
+        "save_path": "/client/downloads", "completed_path": str(root)})
+    views[0]["inventory"]["torrents"].append(_torrent("/client/downloads/tv", "Seeding.Show.S01"))
+    # the real (strict) resolver: tv isn't there, so it isn't guessed onto the root
+    out = orph.find(db, views=views)
+    assert out["items"] == [] and "/client/downloads/tv" in out["blocked"]
+
+
+def test_a_finished_torrent_missing_from_its_folder_stops_the_pass(db, downloads):
+    root, views, resolve = downloads
+    t = _torrent("/client/downloads", "Not.Here.2020")
+    t["complete"], t["name"] = True, "Not.Here.2020"
+    views[0]["inventory"]["torrents"].append(t)
+    out = orph.find(db, views=views, resolve=resolve)
+    assert out["items"] == [] and "Not.Here.2020" in out["blocked"]
+
+
+def test_a_download_waiting_for_a_manual_import_is_never_taken(db, downloads):
+    root, views, resolve = downloads
+    dl = db.add_video_download({"kind": "movie", "title": "Gone", "status": "downloading", "source": "torrent",
+                                "client_ref": "g", "release_title": "Gone.Movie.2019"})
+    db.update_video_download(dl, status="import_failed")
+    names = [i["name"] for i in orph.find(db, views=views, resolve=resolve)["items"]]
+    assert "Gone.Movie.2019" not in names
+
+
+def test_a_client_set_up_but_not_complete_stops_the_pass(monkeypatch):
+    import core.torrent_clients as tc
+
+    class Half:
+        def is_configured(self):
+            return False
+    monkeypatch.setattr(tc, "get_adapter_for_client", lambda cid=None: Half())
+    views = orph._client_views(lambda: [{"id": "qb", "name": "qBittorrent"}])
+    assert views == [{"client_id": "qb", "name": "qBittorrent", "inventory": None}]
+
+
+def test_a_torrent_with_no_save_path_stops_the_pass(db, downloads):
+    root, views, resolve = downloads
+    views[0]["inventory"]["torrents"].append(_torrent("", "Somewhere"))
+    out = orph.find(db, views=views, resolve=resolve)
+    assert out["items"] == [] and "Somewhere" in out["blocked"]
+
+
+def test_an_adopted_torrent_is_remembered(db, monkeypatch):
+    import api.video as videoapi
+    from core.video import client_grab
+    monkeypatch.setattr(videoapi, "get_video_db", lambda: db)
+    assert client_grab.was_adopted(db, "abc") is False
+    client_grab.remember_adopted("abc")
+    assert client_grab.was_adopted(db, "abc") is True

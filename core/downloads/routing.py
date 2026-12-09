@@ -265,6 +265,48 @@ def resolve_completed_path_for_client(
         return raw
 
 
+def resolve_completed_path_strict(
+    reported_path: str,
+    *,
+    source: str = "torrent",
+    client_id: Optional[str] = None,
+) -> Optional[str]:
+    """Where SoulSync sees a client-reported folder, only when that is
+    certain: the path itself exists here, or it sits under the client's
+    configured save path and the configured completed path holds the same
+    sub-path. None otherwise.
+
+    resolve_completed_path_for_client guesses on purpose (a leaf name under
+    the completed path, else the completed path itself) so an import finds
+    its files. Something that deletes on the answer (the orphaned downloads
+    cleanup, #2502) can't guess: a category folder of seeding torrents
+    guessed onto the completed path makes its files look orphaned."""
+    raw = str(reported_path or "").strip()
+    if not raw:
+        return None
+    if os.path.isdir(raw):
+        return raw
+    routing = resolve_library_routing(None, None)
+    cid = client_id or (routing.torrent_client_id if source == "torrent" else routing.usenet_client_id)
+    from core.torrent_clients import get_client_profile as get_torrent_profile
+    from core.usenet_clients import get_client_profile as get_usenet_profile
+    prof = (get_torrent_profile(cid) if source == "torrent" else get_usenet_profile(cid)) or {}
+    local_root = str(prof.get("completed_path") or "").strip() or routing.completed_path
+    remote_root = str(prof.get("save_path") or "").strip() or routing.torrent_save_path
+    if not (local_root and remote_root):
+        return None
+    norm_raw = raw.replace("\\", "/").rstrip("/")
+    norm_remote = remote_root.replace("\\", "/").rstrip("/")
+    if norm_raw.lower() == norm_remote.lower():
+        rel = ""
+    elif norm_raw.lower().startswith(norm_remote.lower() + "/"):
+        rel = norm_raw[len(norm_remote) + 1:]
+    else:
+        return None
+    candidate = os.path.join(local_root, *rel.split("/")) if rel else local_root
+    return candidate if os.path.isdir(candidate) else None
+
+
 def list_all_routings(extra_libraries: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     """Return routing summaries (overrides + effective resolved values) for all libraries."""
     items: List[Dict[str, Any]] = []

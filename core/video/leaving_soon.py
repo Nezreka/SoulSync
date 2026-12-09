@@ -295,14 +295,28 @@ def save_rule(db, body: Dict[str, Any], rule_id: Any = None, *, now: Optional[fl
             # its titles on the list follow a new grace period and action. a
             # longer one moves the date out; a shorter one never brings a date
             # people were told closer than MIN_NOTICE_DAYS from now
+            at = time.time() if now is None else float(now)
+            # a rule turned destructive (it used to unfollow or unwish, now it
+            # deletes): what was announced was the milder action, so its titles
+            # get a fresh full grace period from now, announced again
+            escalated = [x[0] for x in conn.execute(
+                "SELECT id FROM video_leaving_soon WHERE rule_id = ? AND status = 'pending' AND action != ?",
+                (rid, r["action"])).fetchall()] if r["action"] == "recycle" else []
             new_at = "scheduled_at + ? * 86400"
+            # (an empty NOT IN list would be NOT IN (NULL): never true)
+            skip = (" AND id NOT IN (%s)" % ",".join("?" * len(escalated))) if escalated else ""
             conn.execute(
                 "UPDATE video_leaving_soon SET action = ?, leaves_at = CASE "
                 "WHEN %s >= leaves_at THEN %s "
                 "ELSE MAX(%s, MIN(leaves_at, ?)) END "
-                "WHERE rule_id = ? AND status = 'pending'" % (new_at, new_at, new_at),
+                "WHERE rule_id = ? AND status = 'pending'%s" % (new_at, new_at, new_at, skip),
                 (r["action"], r["grace_days"], r["grace_days"], r["grace_days"],
-                 (time.time() if now is None else float(now)) + MIN_NOTICE_DAYS * 86400, rid))
+                 at + MIN_NOTICE_DAYS * 86400, rid, *escalated))
+            if escalated:
+                conn.execute(
+                    "UPDATE video_leaving_soon SET action = ?, leaves_at = ? WHERE id IN (%s)"
+                    % ",".join("?" * len(escalated)),
+                    (r["action"], at + max(r["grace_days"], MIN_NOTICE_DAYS) * 86400, *escalated))
         conn.commit()
     finally:
         conn.close()
@@ -430,6 +444,13 @@ def _rescue(conn, row: Dict[str, Any], rule: Optional[Dict[str, Any]]) -> Option
     facts = _title_facts(conn, row["kind"], int(row["item_id"]))
     if facts is None:
         return "no longer in the library"
+    # rows are kept by the title's id, and an id can be handed to another
+    # title after this one left: never act on a different title
+    if row.get("tmdb_id") is not None or facts["tmdb_id"] is not None:
+        if row.get("tmdb_id") != facts["tmdb_id"]:
+            return "no longer the same title"
+    elif str(row.get("title") or "").casefold() != str(facts["title"] or "").casefold():
+        return "no longer the same title"
     if rule is None:
         return "its rule was deleted"
     if not rule["enabled"]:
@@ -585,6 +606,11 @@ def run(db, *, now: Optional[float] = None, act: Optional[Callable] = None,
     nothing while the feature is off; {"busy": True} while another pass runs"""
     out: Dict[str, Any] = {"added": 0, "rescued": 0, "done": 0, "failed": 0}
     if not is_enabled(db):
+        # an Undo made before it was switched off still finishes
+        try:
+            _apply_held(db)
+        except Exception:   # noqa: BLE001
+            logger.debug("leaving soon: held restore failed", exc_info=True)
         return out
     if not _RUN_LOCK.acquire(blocking=False):
         return {**out, "busy": True}
@@ -743,9 +769,18 @@ def act_on(db, row: Dict[str, Any]) -> Dict[str, Any]:
         return _recycle(db, kind, item_id, _rule_libraries(rule), progress=row.get("_progress"),
                         loose=any_match)
     if row["action"] == "unmonitor":
+        snap = _follow_snapshot(db, kind, item_id, row.get("tmdb_id"))
         if not db.set_monitored(kind, item_id, False):
             return {"success": False, "error": "it's no longer in the library"}
-        return {"success": True, "action": "unmonitored"}
+        if kind == "show":
+            # a show followed by default (still airing) needs a mute for each
+            # profile, and its episodes stop being hunted too
+            if row.get("tmdb_id"):
+                for pid in snap["profiles"]:
+                    db.remove_from_watchlist("show", int(row["tmdb_id"]), profile_id=pid)
+            if snap["episodes"]:
+                db.set_episodes_monitored(item_id, snap["episodes"], False)
+        return {"success": True, "action": "unmonitored", "follows": snap}
     if row["action"] == "unwish":
         tmdb = row.get("tmdb_id")
         if not tmdb:
@@ -765,6 +800,58 @@ def act_on(db, row: Dict[str, Any]) -> Dict[str, Any]:
     return {"success": False, "error": "unknown action"}
 
 
+def _profile_ids(db) -> List[int]:
+    """every profile the video side knows of"""
+    conn = db._get_connection()
+    try:
+        ids = {1}
+        for table in ("video_watchlist", "video_wishlist", "video_watch_state"):
+            try:
+                ids |= {int(r[0]) for r in conn.execute(
+                    "SELECT DISTINCT profile_id FROM %s WHERE profile_id IS NOT NULL" % table).fetchall()}
+            except Exception:   # noqa: BLE001
+                continue
+        return sorted(ids)
+    finally:
+        conn.close()
+
+
+def _follow_snapshot(db, kind: str, item_id: int, tmdb_id: Any) -> Dict[str, Any]:
+    """a show's follow rows and its monitored episodes, before Stop following
+    changes them, so Undo puts back exactly that"""
+    out: Dict[str, Any] = {"watchlist": [], "episodes": [], "profiles": []}
+    if kind != "show":
+        return out
+    conn = db._get_connection()
+    try:
+        if tmdb_id:
+            out["watchlist"] = [dict(r) for r in conn.execute(
+                "SELECT * FROM video_watchlist WHERE kind = 'show' AND tmdb_id = ?", (int(tmdb_id),)).fetchall()]
+        out["episodes"] = [int(r[0]) for r in conn.execute(
+            "SELECT id FROM episodes WHERE show_id = ? AND COALESCE(monitored, 1) = 1", (int(item_id),)).fetchall()]
+    finally:
+        conn.close()
+    out["profiles"] = _profile_ids(db)
+    return out
+
+
+def _restore_follows(db, kind: str, item_id: int, tmdb_id: Any, snap: Dict[str, Any]) -> None:
+    db.set_monitored(kind, item_id, True)
+    if kind != "show" or not snap:
+        return
+    if tmdb_id:
+        conn = db._get_connection()
+        try:
+            # the mutes Stop following wrote go; the rows that were there come back
+            conn.execute("DELETE FROM video_watchlist WHERE kind = 'show' AND tmdb_id = ?", (int(tmdb_id),))
+            conn.commit()
+        finally:
+            conn.close()
+        _restore_snapshot(db, {"video_watchlist": snap.get("watchlist") or []})
+    if snap.get("episodes"):
+        db.set_episodes_monitored(item_id, snap["episodes"], True)
+
+
 def _snapshot(db, kind: str, tmdb_id: Any) -> Dict[str, List[Dict[str, Any]]]:
     """the follows and wishes Delete Title clears, kept so Undo can put them back"""
     if not tmdb_id:
@@ -780,6 +867,11 @@ def _snapshot(db, kind: str, tmdb_id: Any) -> Dict[str, List[Dict[str, Any]]]:
                 "SELECT * FROM video_watchlist WHERE tmdb_id = ? AND kind = ?", (int(tmdb_id), kind)).fetchall()]
         except Exception:   # noqa: BLE001 - no follows table shape here
             out["video_watchlist"] = []
+        try:
+            out["video_title_copies"] = [dict(r) for r in conn.execute(
+                "SELECT * FROM video_title_copies WHERE tmdb_id = ? AND kind = ?", (int(tmdb_id), kind)).fetchall()]
+        except Exception:   # noqa: BLE001
+            out["video_title_copies"] = []
         return out
     finally:
         conn.close()
@@ -789,7 +881,7 @@ def _restore_snapshot(db, snap: Dict[str, Any]) -> int:
     n = 0
     conn = db._get_connection()
     try:
-        for table in ("video_watchlist", "video_wishlist"):
+        for table in ("video_watchlist", "video_wishlist", "video_title_copies"):
             for r in (snap or {}).get(table) or []:
                 cols = [c for c in r if c != "id"]
                 try:
@@ -843,10 +935,14 @@ def _recycle(db, kind: str, item_id: int, rule_libs: Optional[set] = None, *,
         return {"success": False, "error": "the recycle bin is off, so nothing was deleted "
                                            "(Settings > Library > Folders, video)"}
     if rule_libs is not None:
-        from core.video.libraries import file_libraries
+        from core.video.libraries import attribute_title, file_libraries
+        # read where its files sit now: a file never attributed would be
+        # left out, and the title would fall through to a whole-title delete
+        attribute_title(db, kind, item_id)
         rows = db.library_title_files(kind, item_id)
         lib_of = file_libraries(db, rows)
-        title_libs = {v for v in lib_of.values() if v is not None}
+        # a file in no library folder counts as somewhere else: it's kept
+        title_libs = {lib_of.get(int(r["file_id"])) for r in rows}
         mine = [r for r in rows if lib_of.get(int(r["file_id"])) in rule_libs]
         if title_libs - rule_libs and (mine or not loose):
             if not mine:
@@ -872,6 +968,22 @@ def _recycle(db, kind: str, item_id: int, rule_libs: Optional[set] = None, *,
                 return {"success": False, "error": errors[0]}
             if wishes:
                 _write(db, [("DELETE FROM video_wishlist WHERE id = ?", (w["id"],)) for w in wishes])
+            if kind == "show":
+                # an episode whose every file went isn't hunted again
+                gone = {int(r["item_id"]) for r in mine}
+                kept = {int(r["item_id"]) for r in rows if r not in mine}
+                emptied = sorted(gone - kept)
+                if emptied:
+                    conn = db._get_connection()
+                    try:
+                        was_on = [int(x[0]) for x in conn.execute(
+                            "SELECT id FROM episodes WHERE id IN (%s) AND COALESCE(monitored, 1) = 1"
+                            % ",".join("?" * len(emptied)), emptied).fetchall()]
+                    finally:
+                        conn.close()
+                    if was_on:
+                        db.set_episodes_monitored(item_id, was_on, False)
+                        res["episodes_unmonitored"] = was_on
             res["files_recycled"] = len(res["trash_entries"])
             if errors:
                 res["success"] = False
@@ -890,7 +1002,9 @@ def _recycle(db, kind: str, item_id: int, rule_libs: Optional[set] = None, *,
     if progress:
         # what Undo needs is written before anything goes
         progress({"restore": snap, "tmdb_id": plan.get("tmdb_id"), "trash_entries": []})
-    res = dict(delete_title.run(db, kind, item_id, typed_title=plan["title"], resolved_by=1))
+    # a request is never declined because a title left on a schedule
+    res = dict(delete_title.run(db, kind, item_id, typed_title=plan["title"], resolved_by=1,
+                                deny_requests=False))
     res.setdefault("tmdb_id", plan.get("tmdb_id"))
     res["restore"] = snap
     return res
@@ -954,8 +1068,10 @@ def undo(db, row_id: Any) -> Dict[str, Any]:
     finally:
         conn.close()
     row = _row(r) if r else None
-    entries = ((row or {}).get("result") or {}).get("trash_entries") or []
-    if not row or not (row["status"] == "done" or (row["status"] == "failed" and entries)):
+    result0 = (row or {}).get("result") or {}
+    entries = result0.get("trash_entries") or []
+    snap0 = result0.get("restore") or {}
+    if not row or not (row["status"] == "done" or (row["status"] == "failed" and (entries or any(snap0.values())))):
         return {"success": False, "error": "Only a title that left can be put back."}
     if row["action"] == "recycle":
         import os
@@ -963,6 +1079,15 @@ def undo(db, row_id: Any) -> Dict[str, Any]:
         from core.video import organization, recycle
         settings = organization.load(db)
         if not entries:
+            if row["status"] == "failed" and any(snap0.values()):
+                # nothing went to the bin, but its follows and wishes were
+                # cleared: those go back, and it's no longer ignored
+                _restore_snapshot(db, snap0)
+                if row.get("tmdb_id"):
+                    db.remove_ignored(row["kind"], row["tmdb_id"])
+                keep(db, row["kind"], row.get("tmdb_id"))
+                _finish(db, rid, "undone", "put back", result0, time.time(), only_from=("failed",))
+                return {"success": True, "message": "Its follows and wishes are back. Marked Keep."}
             return {"success": False, "error": "Nothing of it is in the recycle bin to put back."}
         from core.video import file_history
         result = dict(row.get("result") or {})
@@ -983,6 +1108,8 @@ def undo(db, row_id: Any) -> Dict[str, Any]:
         snap = result.get("restore") or {}
         if row.get("tmdb_id"):
             db.remove_ignored(row["kind"], row["tmdb_id"])
+        if result.get("episodes_unmonitored"):
+            db.set_episodes_monitored(int(row["item_id"]), result["episodes_unmonitored"], True)
         if reowned and reowned == restored:
             # its files are in the library again, so its wishes can go back now
             _restore_snapshot(db, snap)
@@ -995,7 +1122,8 @@ def undo(db, row_id: Any) -> Dict[str, Any]:
             msg += " It's in the library again after the next scan, and its follows and wishes come back then."
         row["result"] = result
     elif row["action"] == "unmonitor":
-        db.set_monitored(row["kind"], int(row["item_id"]), True)
+        _restore_follows(db, row["kind"], int(row["item_id"]), row.get("tmdb_id"),
+                         (row.get("result") or {}).get("follows") or {})
         msg = "Followed again."
     else:
         return {"success": False, "error": "Wishes that were removed can't be put back; add it again."}

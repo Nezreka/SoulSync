@@ -6,6 +6,8 @@ nothing without a full answer."""
 
 from __future__ import annotations
 
+import json
+
 from unittest.mock import MagicMock
 
 from core.torrent_clients.aria2 import Aria2Adapter
@@ -89,4 +91,37 @@ def test_aria2_reads_names_relative_to_its_folder():
     inv = a.inventory()
     assert inv["paths"] == ["/dl"] and inv["torrents"][0]["names"] == ["Pack.Name"]
     a._rpc = lambda method, *p: None
+    assert a.inventory() is None
+
+
+# ── review 4 ─────────────────────────────────────────────────────────────────
+
+def _qbit_calls(answers):
+    a = QBittorrentAdapter.__new__(QBittorrentAdapter)
+    a._call = lambda method, path, **kw: answers.get((path, (kw.get("params") or {}).get("hash")), answers.get(path))
+    return a
+
+
+def test_qbittorrent_no_subfolder_torrent_claims_each_file():
+    answers = {
+        **QB,
+        "/api/v2/torrents/info": _resp([{"name": "Pack", "hash": "h1", "save_path": "/dl",
+                                         "content_path": "/dl", "progress": 1}]),
+        ("/api/v2/torrents/files", "h1"): _resp([{"name": "Pack.E01.mkv"}, {"name": "Pack.E02.mkv"}]),
+    }
+    t = _qbit_calls(answers).inventory()["torrents"][0]
+    assert {"Pack.E01.mkv", "Pack.E02.mkv"} <= set(t["names"]) and t["complete"] is True
+    answers[("/api/v2/torrents/files", "h1")] = _resp(None, ok=False)
+    assert _qbit_calls(answers).inventory() is None
+
+
+def test_wrong_shaped_answers_are_no_answer():
+    assert _qbit({**QB, "/api/v2/torrents/info": _resp({"not": "a list"})}).inventory() is None
+    t = TransmissionAdapter.__new__(TransmissionAdapter)
+    t._rpc = lambda method, args: {"torrent-get": {}, "session-get": {"download-dir": "/dl"}}[method]
+    assert t.inventory() is None
+    a = Aria2Adapter.__new__(Aria2Adapter)
+    full = [{"dir": "/dl", "files": []}] * 1000
+    a._rpc = lambda method, *p: {"aria2.tellActive": [], "aria2.tellWaiting": [],
+                                 "aria2.tellStopped": full, "aria2.getGlobalOption": {"dir": "/dl"}}[method]
     assert a.inventory() is None

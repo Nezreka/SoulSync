@@ -1987,7 +1987,10 @@ def _fail_or_retry(db, dl, error_msg, *, allow_retry: bool = True,
         # to its replacement
         try:
             from core.video.client_grab import remove as remove_client_job
-            remove_client_job(dl.get("source"), dl.get("client_ref"), delete_files=True,
+            from core.video.client_grab import was_adopted
+            # a torrent the client already had before this grab keeps its files
+            remove_client_job(dl.get("source"), dl.get("client_ref"),
+                              delete_files=not (dl.get("source") == "torrent" and was_adopted(db, dl.get("client_ref"))),
                               client_id=dl.get("client_id"))
         except Exception:  # noqa: BLE001 - leaving it behind is the old behaviour
             logger.debug("video download %s: client remove failed", dl.get("id"), exc_info=True)

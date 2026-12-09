@@ -221,7 +221,7 @@ def run(db, kind: str, item_id, *, typed_title: str, resolved_by: int,
         notify: Optional[Callable[[int, str, str], None]] = None,
         cancel: Optional[Callable] = None,
         refresh: Optional[Callable[[str], Dict[str, Any]]] = None,
-        resolve: Optional[Callable] = None) -> Dict[str, Any]:
+        resolve: Optional[Callable] = None, deny_requests: bool = True) -> Dict[str, Any]:
     """delete the title in the order the module docstring gives. Refuses
     unless ``typed_title`` is the title exactly (surrounding spaces aside)."""
     from core.video import organization, recycle
@@ -260,8 +260,9 @@ def run(db, kind: str, item_id, *, typed_title: str, resolved_by: int,
             logger.exception("title delete: cancelling download %s failed", dl.get("id"))
     if tmdb_id:
         done["wishlist_removed"] = db.remove_from_wishlist(kind, tmdb_id=int(tmdb_id), profile_id=None)
+        # Leaving Soon passes False: a schedule never declines someone's request
         denied = db.deny_title_requests(kind, tmdb_id, resolved_by=resolved_by,
-                                        admin_response=DENY_RESPONSE)
+                                        admin_response=DENY_RESPONSE) if deny_requests else []
         done["requests_denied"] = len(denied)
         for r in denied:
             if notify:

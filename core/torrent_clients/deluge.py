@@ -300,7 +300,7 @@ class DelugeAdapter:
         its file list, or None when any of it can't be read (#2502)"""
         from core.torrent_clients.base import inventory_entry, top_name
         result = self._rpc_sync('core.get_torrents_status',
-                                [{}, ['name', 'save_path', 'files', 'move_completed_path']])
+                                [{}, ['name', 'save_path', 'files', 'move_completed_path', 'progress']])
         conf = self._rpc_sync('core.get_config_values',
                               [['download_location', 'move_completed_path', 'torrentfiles_location']])
         if not isinstance(result, dict) or not isinstance(conf, dict):
@@ -315,7 +315,8 @@ class DelugeAdapter:
         torrents = [inventory_entry(t.get('save_path'),
                                     {t.get('name') or ''} | {top_name(f.get('path')) for f in t.get('files') or []
                                                              if isinstance(f, dict)},
-                                    [t.get('move_completed_path') or ''])
+                                    [t.get('move_completed_path') or ''],
+                                    complete=float(t.get('progress') or 0) >= 100.0, name=t.get('name') or '')
                     for t in result.values() if isinstance(t, dict)]
         return {"paths": paths, "torrents": torrents}
 

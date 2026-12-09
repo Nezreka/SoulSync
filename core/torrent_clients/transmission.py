@@ -289,16 +289,17 @@ class TransmissionAdapter:
         """every folder transmission uses and every torrent's top-level
         names from its file list, or None when any of it can't be read (#2502)"""
         from core.torrent_clients.base import inventory_entry, top_name
-        data = self._rpc('torrent-get', {'fields': ['hashString', 'name', 'downloadDir', 'files']})
+        data = self._rpc('torrent-get', {'fields': ['hashString', 'name', 'downloadDir', 'files', 'percentDone']})
         session = self._rpc('session-get', {})
-        if not isinstance(data, dict) or not isinstance(session, dict):
+        if not isinstance(data, dict) or not isinstance(session, dict) or not isinstance(data.get('torrents'), list):
             return None
         paths = [session.get('download-dir') or '']
         if session.get('incomplete-dir'):
             paths.append(session['incomplete-dir'])
         torrents = [inventory_entry(t.get('downloadDir'),
-                                    {t.get('name') or ''} | {top_name(f.get('name')) for f in t.get('files') or []})
-                    for t in data.get('torrents') or []]
+                                    {t.get('name') or ''} | {top_name(f.get('name')) for f in t.get('files') or []},
+                                    complete=float(t.get('percentDone') or 0) >= 1.0, name=t.get('name') or '')
+                    for t in data['torrents']]
         return {"paths": [p for p in paths if p], "torrents": torrents}
 
     def _get_all_sync(self) -> List[TorrentStatus]:

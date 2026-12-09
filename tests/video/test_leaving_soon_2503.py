@@ -651,3 +651,127 @@ def test_whos_watching_is_asked_before_each_title(db, monkeypatch):
     ls.run(db, now=NOW + 15 * DAY, act=lambda db, row: {"success": True, "trash_entries": []},
            sync=lambda db: None)
     assert len(asked) == 2 and _status(db)["Beta"][0] == "rescued" and _status(db)["Alpha"][0] == "done"
+
+
+# ── review 4 ─────────────────────────────────────────────────────────────────
+
+def test_an_id_handed_to_another_title_is_never_acted_on(db, acted):
+    seen, act = acted
+    mid = _movie(db, "a", 1, title="Alpha")
+    _scheduled(db, act)
+    # Alpha left and its row id went to another film
+    _set(db, "UPDATE movies SET tmdb_id = 99, title = 'Other' WHERE id = ?", (mid,))
+    ls.run(db, now=NOW + 15 * DAY, act=act, sync=lambda db: None)
+    assert seen == [] and _status(db)["Alpha"] == ("rescued", "no longer the same title")
+
+
+def test_a_file_in_no_library_is_never_taken_by_a_library_rule(db, monkeypatch):
+    import core.video.libraries as libs
+    from core.video import delete_title, file_ops, organization
+    db.set_setting("movies_path", "/media/movies")
+    mid = db.upsert_movie("plex", {"server_id": "z", "title": "Zoo", "tmdb_id": 7, "files": [
+        {"relative_path": "/media/movies/Zoo/Zoo.1080p.mkv", "resolution": "1080p", "size_bytes": 5},
+        {"relative_path": "/elsewhere/Zoo/Zoo.2160p.mkv", "resolution": "2160p", "size_bytes": 50}]})
+    _set(db, "UPDATE movies SET has_file = 1 WHERE id = ?", (mid,))
+    # never attributed: the action reads where its files sit first
+    main = next(x["id"] for x in libs.list_libraries(db, "movie") if x["builtin"] == "main")
+    monkeypatch.setattr(organization, "load", lambda db: {"recycle_deletes": True})
+    gone = []
+    monkeypatch.setattr(file_ops, "delete_to_recycle", lambda db, fid, **k: gone.append(fid) or {
+        "success": True, "trash_path": f"/bin/{fid}"})
+    monkeypatch.setattr(delete_title, "run", lambda *a, **k: pytest.fail("the whole title must not go"))
+    rule = {"definition": {"match": "all", "rules": [{"field": "library", "op": "in", "value": [main]}]}}
+    res = ls.act_on(db, {"kind": "movie", "item_id": mid, "action": "recycle", "tmdb_id": 7, "_rule": rule})
+    files = {r["file_id"]: r["relative_path"] for r in db.library_title_files("movie", mid)}
+    assert res["success"] and [files[f] for f in gone] == ["/media/movies/Zoo/Zoo.1080p.mkv"]
+
+
+def test_a_rule_turned_destructive_starts_a_fresh_grace(db, acted):
+    seen, act = acted
+    mid = _movie(db, "a", 1, title="Alpha")
+    _rule(db, action="unmonitor")
+    ls.set_enabled(db, True)
+    ls.run(db, now=NOW, act=act, sync=lambda db: None)
+    rule = ls.list_rules(db)[0]
+    ls.save_rule(db, {**rule, "action": "recycle"}, rule["id"], now=NOW + 10 * DAY)
+    got = ls.for_title(db, "movie", mid)
+    assert got["leaves_at"] == NOW + 24 * DAY and got["action"] == "recycle"
+
+
+def test_stop_following_a_show_mutes_it_for_everyone_and_undo_puts_it_back(db):
+    sid = db.upsert_show_tree("plex", {"server_id": "s", "title": "Show", "tmdb_id": 55, "seasons": []})
+    db.backfill_episodes(sid, 1, [{"episode_number": i} for i in (1, 2)])
+    _set(db, "INSERT INTO video_watchlist (profile_id, kind, tmdb_id, title, state) VALUES (2, 'show', 55, 'Show', 'follow')")
+    res = ls.act_on(db, {"kind": "show", "item_id": sid, "action": "unmonitor", "tmdb_id": 55})
+    conn = db._get_connection()
+    try:
+        states = {r[0]: r[1] for r in conn.execute(
+            "SELECT profile_id, state FROM video_watchlist WHERE tmdb_id = 55").fetchall()}
+        hunted = conn.execute("SELECT COUNT(*) FROM episodes WHERE show_id = ? AND monitored = 1", (sid,)).fetchone()[0]
+    finally:
+        conn.close()
+    assert res["success"] and states == {1: "mute", 2: "mute"} and hunted == 0
+    _set(db, "INSERT INTO video_leaving_soon (rule_id, kind, item_id, tmdb_id, title, scheduled_at, leaves_at, "
+             "action, status, result) VALUES (1, 'show', ?, 55, 'Show', 0, 0, 'unmonitor', 'done', ?)",
+         (sid, json.dumps(res)))
+    conn = db._get_connection()
+    try:
+        rid = conn.execute("SELECT MAX(id) FROM video_leaving_soon").fetchone()[0]
+    finally:
+        conn.close()
+    assert ls.undo(db, rid)["success"]
+    conn = db._get_connection()
+    try:
+        states = {r[0]: r[1] for r in conn.execute(
+            "SELECT profile_id, state FROM video_watchlist WHERE tmdb_id = 55").fetchall()}
+        hunted = conn.execute("SELECT COUNT(*) FROM episodes WHERE show_id = ? AND monitored = 1", (sid,)).fetchone()[0]
+    finally:
+        conn.close()
+    assert states == {2: "follow"} and hunted == 2
+
+
+def test_a_failed_removal_that_cleared_wishes_can_be_undone(db):
+    _movie(db, "a", 1, title="Alpha")
+    wish = {"profile_id": 3, "kind": "movie", "tmdb_id": 1, "title": "Alpha", "status": "wanted"}
+    _set(db, "INSERT INTO video_leaving_soon (rule_id, kind, item_id, tmdb_id, title, scheduled_at, leaves_at, "
+             "action, status, result) VALUES (1, 'movie', 1, 1, 'Alpha', 0, 0, 'recycle', 'failed', ?)",
+         (json.dumps({"trash_entries": [], "restore": {"video_wishlist": [wish]}}),))
+    conn = db._get_connection()
+    try:
+        rid = conn.execute("SELECT MAX(id) FROM video_leaving_soon").fetchone()[0]
+    finally:
+        conn.close()
+    assert ls.undo(db, rid)["success"]
+    conn = db._get_connection()
+    try:
+        assert conn.execute("SELECT 1 FROM video_wishlist WHERE tmdb_id = 1 AND profile_id = 3").fetchone()
+    finally:
+        conn.close()
+
+
+def test_a_request_is_never_declined_by_a_schedule(db, monkeypatch):
+    from core.video import delete_title, organization, recycle
+    mid = _movie(db, "a", 1, title="Alpha")
+    monkeypatch.setattr(organization, "load", lambda db: {"recycle_deletes": True})
+    monkeypatch.setattr(recycle, "trash_dir_for", lambda p, s, db: "/bin")
+    monkeypatch.setattr(delete_title, "plan", lambda db, kind, item_id, **k: {
+        "title": "Alpha", "tmdb_id": 1, "folders": [], "loose_files": []})
+    seen = {}
+    monkeypatch.setattr(delete_title, "run", lambda *a, **k: seen.update(k) or {"success": True})
+    ls.act_on(db, {"kind": "movie", "item_id": mid, "action": "recycle", "tmdb_id": 1})
+    assert seen.get("deny_requests") is False
+
+
+def test_held_wishes_come_back_while_leaving_soon_is_off(db):
+    mid = _movie(db, "a", 1, title="Alpha")
+    wish = {"profile_id": 3, "kind": "movie", "tmdb_id": 1, "title": "Alpha", "status": "wanted"}
+    _set(db, "INSERT INTO video_leaving_soon (rule_id, kind, item_id, tmdb_id, title, scheduled_at, leaves_at, "
+             "action, status, result) VALUES (1, 'movie', ?, 1, 'Alpha', 0, 0, 'recycle', 'undone', ?)",
+         (mid, json.dumps({"held": {"video_wishlist": [wish]}})))
+    assert ls.is_enabled(db) is False
+    ls.run(db, now=NOW, sync=lambda db: None)
+    conn = db._get_connection()
+    try:
+        assert conn.execute("SELECT 1 FROM video_wishlist WHERE tmdb_id = 1 AND profile_id = 3").fetchone()
+    finally:
+        conn.close()

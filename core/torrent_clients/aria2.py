@@ -153,7 +153,10 @@ class Aria2Adapter:
                  self._rpc('aria2.tellWaiting', 0, 1000, self._STATUS_KEYS),
                  self._rpc('aria2.tellStopped', 0, 1000, self._STATUS_KEYS)]
         opts = self._rpc('aria2.getGlobalOption')
-        if any(x is None for x in lists) or not isinstance(opts, dict):
+        if any(not isinstance(x, list) for x in lists) or not isinstance(opts, dict):
+            return None
+        if len(lists[1]) >= 1000 or len(lists[2]) >= 1000:
+            # the lists are capped at 1000: a full one may hide more downloads
             return None
         torrents = []
         for item in (i for chunk in lists for i in chunk):
@@ -165,7 +168,8 @@ class Aria2Adapter:
             bt = item.get('bittorrent')
             if isinstance(bt, dict):
                 names.add((bt.get('info') or {}).get('name') or '')
-            torrents.append(inventory_entry(item.get('dir'), names))
+            torrents.append(inventory_entry(item.get('dir'), names, complete=item.get('status') == 'complete',
+                                            name=next(iter(sorted(n for n in names if n)), '')))
         return {"paths": [opts.get('dir') or ''], "torrents": torrents}
 
     def _get_all_sync(self) -> List[TorrentStatus]:

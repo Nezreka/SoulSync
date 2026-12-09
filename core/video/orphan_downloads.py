@@ -48,9 +48,12 @@ MAX_RECORD = 300
 DEFAULT_DAYS = 14
 # what clients add to a file while it downloads
 INCOMPLETE_SUFFIXES = (".!qb", ".part", ".!ut", ".aria2", ".incomplete", ".partial")
-# other apps' folders that may share a download folder (config keys)
+# other apps' folders that may share a download folder (config keys). the
+# YouTube staging folder sits inside the Soulseek download folder
 OTHER_APP_KEYS = ("soulseek.download_path", "soulseek.transfer_path", "lidarr_download.download_path",
-                  "usenet_client.completed_path", "download_source.usenet_download_path")
+                  "usenet_client.completed_path", "download_source.usenet_download_path",
+                  "import.staging_path", "playlists.materialize_path", "audiobooks.download_path",
+                  "podcasts.download_path")
 
 
 def _norm(p: str) -> str:
@@ -67,9 +70,9 @@ def _client_views(list_clients: Optional[Callable] = None) -> List[Dict[str, Any
         inv = None
         try:
             adapter = get_adapter_for_client(cid)
-            if adapter is None or not adapter.is_configured():
-                continue
-            take = getattr(adapter, "inventory", None)
+            # a client set up but missing its address or login can't be
+            # asked either: its torrents could be anywhere, so it stops the pass
+            take = getattr(adapter, "inventory", None) if adapter is not None and adapter.is_configured() else None
             inv = take() if callable(take) else None
         except Exception:   # noqa: BLE001 - a client that can't be asked stops the pass
             logger.info("orphaned downloads: client %s can't be asked", cid)
@@ -78,7 +81,9 @@ def _client_views(list_clients: Optional[Callable] = None) -> List[Dict[str, Any
 
 
 def _other_app_paths(db) -> List[str]:
-    """folders other apps (and the libraries) use, never taken"""
+    """folders other apps and the libraries use, as absolute paths: never
+    taken, and never scanned (a torrent saved straight into one shares it with
+    files that aren't any torrent's)"""
     out: List[Any] = []
     try:
         from core.settings import config_manager
@@ -90,7 +95,20 @@ def _other_app_paths(db) -> List[str]:
         out += list(recycle._library_roots(db))
     except Exception:   # noqa: BLE001
         pass
-    return [str(p) for p in out if p]
+    try:
+        from core.video.library_roots import home_paths
+        out += list(home_paths(db))
+        out.append(db.get_setting("import_folder_path"))
+    except Exception:   # noqa: BLE001
+        pass
+    # a relative path (soulseek.download_path defaults to ./downloads) is
+    # where the app runs, as everything else reads it
+    return [os.path.abspath(str(p)) for p in out if p and str(p).strip()]
+
+
+def _strict_resolve(path, client_id):
+    from core.downloads.routing import resolve_completed_path_strict
+    return resolve_completed_path_strict(path, source="torrent", client_id=client_id)
 
 
 def _base_name(name: str) -> str:
@@ -113,11 +131,7 @@ def find(db, *, older_than_days: int = DEFAULT_DAYS, now: Optional[float] = None
     from core.video import download_ignore
     now = time.time() if now is None else float(now)
     views = _client_views() if views is None else views
-    if resolve is None:
-        from core.video.client_download import _resolve_path
-
-        def resolve(path, client_id):
-            return _resolve_path(path, source="torrent", client_id=client_id)
+    resolve = resolve or _strict_resolve
     out: Dict[str, Any] = {"items": [], "folders": [], "skipped": [], "blocked": None,
                            "older_than_days": older_than_days}
 
@@ -127,9 +141,11 @@ def find(db, *, older_than_days: int = DEFAULT_DAYS, now: Optional[float] = None
         out["blocked"] = "%s can't be asked what it has, so nothing was judged." % ", ".join(down)
         return out
 
-    protected = {_norm(p) for p in _other_app_paths(db)}
+    apps = {_norm(p) for p in _other_app_paths(db)}
+    protected = set(apps)
     claimed: Dict[str, set] = {}
     folders: Dict[str, str] = {}
+    finished: Dict[str, List[Dict[str, Any]]] = {}
     for view in views:
         cid, inv = view.get("client_id"), view["inventory"]
         for p in inv.get("paths") or []:
@@ -140,7 +156,10 @@ def find(db, *, older_than_days: int = DEFAULT_DAYS, now: Optional[float] = None
         for t in inv.get("torrents") or []:
             save = t.get("save_path")
             if not save:
-                continue
+                out["blocked"] = ("%s has a torrent (%s) that doesn't say where it's saved, so nothing was "
+                                  "judged." % (view.get("name") or cid,
+                                               t.get("name") or next(iter(t.get("names") or []), "?")))
+                return out
             local = resolve(save, cid)
             if not local or not os.path.isdir(local):
                 out["blocked"] = ("A torrent's folder (%s) can't be reached, so nothing was judged: its "
@@ -149,6 +168,8 @@ def find(db, *, older_than_days: int = DEFAULT_DAYS, now: Optional[float] = None
             key = _norm(local)
             folders[key] = local
             protected.add(key)
+            if t.get("complete"):
+                finished.setdefault(key, []).append(t)
             claimed.setdefault(key, set()).update(str(n).casefold() for n in t.get("names") or [] if n)
             for extra in t.get("paths") or []:
                 protected.add(_norm(extra))
@@ -159,13 +180,35 @@ def find(db, *, older_than_days: int = DEFAULT_DAYS, now: Optional[float] = None
     ignore = download_ignore.load(db)
     busy, busy_names = _active(db)
     guarded = protected | busy
+    listings: Dict[str, List[str]] = {}
+    for key in claimed:
+        try:
+            listings[key] = os.listdir(folders[key])
+        except OSError:
+            out["skipped"].append(folders[key])
+    # a finished torrent's files must be in the folder its path was read as:
+    # if one isn't, that reading is wrong and nothing in it can be judged
+    for key, done in finished.items():
+        if key not in listings:
+            continue
+        present = {n.casefold() for n in listings[key]}
+        for t in done:
+            if not ({str(n).casefold() for n in t.get("names") or []} & present):
+                label = t.get("name") or next(iter(t.get("names") or []), "A torrent")
+                out["blocked"] = ("%s is finished but isn't in %s, so that folder can't be what its client "
+                                  "sees. nothing was judged." % (label, folders[key]))
+                out["items"] = []
+                return out
     for key, names in claimed.items():
         folder = folders[key]
-        try:
-            entries = os.listdir(folder)
-        except OSError:
-            out["skipped"].append(folder)
+        if key not in listings:
             continue
+        # a download folder that is, or sits in, another app's folder or a
+        # library is shared with files no torrent will ever claim: not scanned
+        if any(key == a or key.startswith(a + os.sep) for a in apps):
+            out["shared"] = sorted(set(out.get("shared", [])) | {folder})
+            continue
+        entries = listings[key]
         for name in entries:
             low = name.casefold()
             if name == TRASH_DIRNAME or name.startswith(".") or low in names or _base_name(name) in names \
@@ -226,7 +269,15 @@ def _active(db) -> tuple:
     taken, even when their torrent isn't in the client's list right now"""
     paths, names = set(), set()
     try:
-        for d in db.get_active_video_downloads():
+        conn = db._get_connection()
+        try:
+            # a download waiting for a manual import is still SoulSync's
+            rows = [dict(r) for r in conn.execute(
+                "SELECT * FROM video_downloads WHERE status IN "
+                "('queued', 'downloading', 'importing', 'searching', 'import_failed')").fetchall()]
+        finally:
+            conn.close()
+        for d in rows:
             for k in ("dest_path", "src_path", "target_dir"):
                 if d.get(k):
                     paths.add(_norm(d[k]))

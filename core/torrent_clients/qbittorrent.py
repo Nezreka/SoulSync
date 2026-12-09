@@ -437,16 +437,34 @@ class QBittorrentAdapter:
             if sp:
                 # a relative category path sits under the default save path
                 paths.append(sp if os.path.isabs(sp) or ":" in sp[:3] else os.path.join(default, sp))
+        if not isinstance(got["torrents"], list) or not isinstance(got["prefs"], dict):
+            return None
         torrents = []
-        for t in got["torrents"] if isinstance(got["torrents"], list) else []:
+        for t in got["torrents"]:
+            if not isinstance(t, dict):
+                return None
             save, content = t.get("save_path") or "", t.get("content_path") or ""
             names = {t.get("name") or ""}
-            if content:
-                norm = content.replace("\\", "/")
-                base = save.replace("\\", "/").rstrip("/")
+            norm = content.replace("\\", "/").rstrip("/")
+            base = save.replace("\\", "/").rstrip("/")
+            if norm and norm.casefold() != base.casefold():
                 rel = norm[len(base):] if base and norm.startswith(base + "/") else norm.rsplit("/", 1)[-1]
                 names.add(top_name(rel))
-            torrents.append(inventory_entry(save, names, [t.get("download_path") or ""]))
+            else:
+                # no subfolder: its files sit loose in the save folder, so the
+                # content path is the folder itself. claim each file's own name
+                resp = self._call('GET', '/api/v2/torrents/files', params={'hash': t.get('hash') or ''})
+                if not resp or not resp.ok:
+                    return None
+                try:
+                    files = resp.json()
+                except ValueError:
+                    return None
+                if not isinstance(files, list):
+                    return None
+                names.update(top_name(f.get("name")) for f in files if isinstance(f, dict))
+            torrents.append(inventory_entry(save, names, [t.get("download_path") or ""],
+                                            complete=float(t.get("progress") or 0) >= 1.0, name=t.get("name") or ""))
         return {"paths": [p for p in paths if p], "torrents": torrents}
 
     def _get_all_sync(self) -> List[TorrentStatus]:
