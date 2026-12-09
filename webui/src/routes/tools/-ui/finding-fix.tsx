@@ -73,6 +73,28 @@ export async function openSuspectAlbum(finding: RepairFinding): Promise<void> {
   });
 }
 
+function list(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : [];
+}
+
+/** the ambiguous genres a finding carries, as raw -> allowed choices */
+export function genrePickChoices(value: unknown): Array<{ raw: string; candidates: string[] }> {
+  const seen = new Set<string>();
+  const out: Array<{ raw: string; candidates: string[] }> = [];
+  for (const item of list(value)) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as { raw_genre?: unknown; raw?: unknown; candidates?: unknown };
+    const raw = String(rec.raw_genre ?? rec.raw ?? '').trim();
+    const candidates = list(rec.candidates)
+      .map((c) => String(c ?? '').trim())
+      .filter(Boolean);
+    if (!raw || !candidates.length || seen.has(raw.toLowerCase())) continue;
+    seen.add(raw.toLowerCase());
+    out.push({ raw, candidates });
+  }
+  return out;
+}
+
 export interface FindingFixOptions {
   video: boolean;
   typeInfo: (findingType: string) => FindingTypeInfo | undefined;
@@ -171,6 +193,17 @@ export function useFindingFix({
             candidates?: string[];
           };
           fixAction = await prompts.promptAcoustid(d.ambiguous ? d.candidates : undefined);
+          if (!fixAction) return;
+        }
+        if (type === 'genre_enrichment' && !list(finding.details?.added_genres).length) {
+          // #2552: nothing sure to add, only genres that could mean several
+          // allowed ones. ask which, instead of failing
+          const choices = genrePickChoices(finding.details?.ambiguous_genres);
+          if (!choices.length) {
+            await dismiss(finding.id);
+            return;
+          }
+          fixAction = await prompts.promptGenrePick(String(finding.details?.name || ''), choices);
           if (!fixAction) return;
         }
         if (type === TYPE_QUALITY) {

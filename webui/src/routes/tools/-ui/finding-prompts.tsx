@@ -228,6 +228,54 @@ function DeadFilePrompt({
   );
 }
 
+/** #2552: a genre enrichment finding whose raw genre matched several of the
+ *  allowed genres. the user picks the one it is, or keeps things as they are. */
+function GenrePickPrompt({
+  name,
+  choices,
+  resolve,
+}: {
+  name: string;
+  choices: Array<{ raw: string; candidates: string[] }>;
+  resolve: (value: string | null) => void;
+}) {
+  return (
+    <PromptOverlay
+      maxWidth={460}
+      title={name ? `Pick a genre for ${name}` : 'Pick a genre'}
+      body="These genres could mean more than one of your allowed genres. Pick the one that fits, or keep the genres as they are."
+      cancelId="_genre-pick-cancel"
+      onCancel={() => resolve(null)}
+    >
+      <div style={{ display: 'grid', gap: 10, margin: '0 0 12px', textAlign: 'left' }}>
+        {choices.map((choice) => (
+          <div key={choice.raw}>
+            <div style={{ fontSize: 12, opacity: 0.7, margin: '0 0 6px' }}>{choice.raw}</div>
+            <div style={ROW_WRAP}>
+              {choice.candidates.map((genre) => (
+                <button
+                  key={genre}
+                  type="button"
+                  style={INDIGO}
+                  data-genre-pick={genre}
+                  onClick={() => resolve(`genre:${genre}`)}
+                >
+                  {genre}
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      <div style={ROW}>
+        <button id="_genre-pick-keep" type="button" style={GREY} onClick={() => resolve('keep')}>
+          Keep as is
+        </button>
+      </div>
+    </PromptOverlay>
+  );
+}
+
 function AcoustidPrompt({
   candidates,
   count,
@@ -898,6 +946,12 @@ type PendingPrompt =
       resolve: (value: string | null) => void;
     }
   | { kind: 'quality'; resolve: (value: QualityFixAction | null) => void }
+  | {
+      kind: 'genrePick';
+      name: string;
+      choices: Array<{ raw: string; candidates: string[] }>;
+      resolve: (value: string | null) => void;
+    }
   | { kind: 'backfill'; count: number; resolve: (value: BackfillFixAction | null) => void }
   | {
       kind: 'retag';
@@ -920,6 +974,11 @@ export interface FindingPrompts {
   promptDeadFile: (count?: number) => Promise<DeadFileFixAction | null>;
   promptAcoustid: (candidates?: string[], count?: number) => Promise<string | null>;
   promptQuality: () => Promise<QualityFixAction | null>;
+  /** #2552: resolves 'genre:<name>', 'keep' or null */
+  promptGenrePick: (
+    name: string,
+    choices: Array<{ raw: string; candidates: string[] }>,
+  ) => Promise<string | null>;
   promptBackfill: (count: number) => Promise<BackfillFixAction | null>;
   promptRetag: (
     count: number,
@@ -966,6 +1025,13 @@ export function useFindingPrompts(): FindingPrompts {
     (candidates?: string[], count?: number) =>
       new Promise<string | null>((resolve) => {
         setPending({ kind: 'acoustid', candidates, count, resolve });
+      }),
+    [],
+  );
+  const promptGenrePick = useCallback(
+    (name: string, choices: Array<{ raw: string; candidates: string[] }>) =>
+      new Promise<string | null>((resolve) => {
+        setPending({ kind: 'genrePick', name, choices, resolve });
       }),
     [],
   );
@@ -1028,6 +1094,14 @@ export function useFindingPrompts(): FindingPrompts {
         resolve={(v) => settle(pending.resolve as never, v)}
       />
     );
+  } else if (pending?.kind === 'genrePick') {
+    promptNode = (
+      <GenrePickPrompt
+        name={pending.name}
+        choices={pending.choices}
+        resolve={(v) => settle(pending.resolve as never, v)}
+      />
+    );
   } else if (pending?.kind === 'quality') {
     promptNode = <QualityPrompt resolve={(v) => settle(pending.resolve as never, v)} />;
   } else if (pending?.kind === 'backfill') {
@@ -1072,6 +1146,7 @@ export function useFindingPrompts(): FindingPrompts {
     promptDeadFile,
     promptAcoustid,
     promptQuality,
+    promptGenrePick,
     promptBackfill,
     promptRetag,
     promptWitnessMe,

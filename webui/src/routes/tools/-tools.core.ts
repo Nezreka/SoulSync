@@ -359,6 +359,7 @@ export const FINDING_ACTION_LABELS: Record<string, string> = {
   deleted_expired: 'Deleted',
   removed_duplicates: 'Duplicates Removed',
   genres_applied: 'Genres Applied',
+  genres_kept: 'Kept As Is',
   ignored: 'Ignored',
   // the file a finding was about vanished before it was fixed (#1143)
   obsolete: 'File Gone',

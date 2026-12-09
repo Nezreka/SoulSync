@@ -4411,8 +4411,27 @@ class RepairWorker:
         table = {'artist': 'lib2_artists', 'album': 'lib2_albums'}.get(entity_type)
         if not isinstance(additions, list) or table is None:
             return {'success': False, 'error': 'Invalid genre enrichment finding'}
-        if not additions:
-            return {'success': False, 'error': 'No unambiguous genres are available to apply'}
+        # #2552: an ambiguous genre needs the user to say which one they meant.
+        # 'genre:<name>' adds that one, only if the finding offered it.
+        # 'keep' closes the finding with nothing changed
+        action = str(details.get('_fix_action') or '')
+        if action == 'keep':
+            return {'success': True, 'action': 'genres_kept'}
+        if action.startswith('genre:'):
+            from core.genre_filter import _normalize_for_match as _gnorm
+            want = _gnorm(action[len('genre:'):])
+            offered = {}
+            for item in details.get('ambiguous_genres') or []:
+                for cand in (item.get('candidates') or []) if isinstance(item, dict) else []:
+                    offered.setdefault(_gnorm(cand), cand)
+            for cand in additions:
+                offered.setdefault(_gnorm(cand), cand)
+            if not want or want not in offered:
+                return {'success': False, 'error': "That genre isn't one this finding offered"}
+            additions = [offered[want]]
+        elif not additions:
+            return {'success': False, 'error': 'Pick which genre this one is, or keep it as it is',
+                    'needs_pick': True}
         native_id = _lib2_id(entity_id)
         if native_id is None:
             return _stale_legacy_subject(entity_id) or {
