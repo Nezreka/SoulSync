@@ -157,3 +157,51 @@ def test_scheduled_party_auto_opens_lobby_and_everyone_control(tmp_path):
     parties.join_party(db, p["id"], profile_id=2, ready=True, now=t0 + 3595)
     playing = parties.update_state(db, p["id"], profile_id=2, body={"action": "start"}, now=t0 + 3600)
     assert playing["status"] == "playing"
+
+
+def _two_member_party(db, t0, **body):
+    p = parties.create_party(
+        db,
+        host_profile_id=1,
+        body={"title": "Finish it", "item_type": "movie", "item_id": "101", **body},
+        now=t0,
+    )
+    parties.join_party(db, p["id"], profile_id=2, ready=True, now=t0 + 1)
+    return p
+
+
+def test_finish_together_starts_at_the_party_start_point(tmp_path):
+    # the start point lives on the server: a guest starting by majority starts there too
+    db = _StubDB(tmp_path / "player.db")
+    t0 = 1_700_000_000.0
+    p = _two_member_party(db, t0, start_at=2530.5)
+    assert p["meta"]["start_at"] == 2530.5
+    started = parties.update_state(db, p["id"], profile_id=2, body={"action": "start"}, now=t0 + 5)
+    assert started["status"] == "playing"
+    assert started["position"] == 2530.5
+    # used once: it's gone from the party after the start
+    assert "start_at" not in started["meta"]
+
+
+def test_a_position_sent_with_start_wins_and_no_start_point_starts_at_zero(tmp_path):
+    db = _StubDB(tmp_path / "player.db")
+    t0 = 1_700_000_000.0
+    p = _two_member_party(db, t0, start_at=2530.0)
+    started = parties.update_state(db, p["id"], profile_id=1, body={"action": "start", "position": 60}, now=t0 + 5)
+    assert started["position"] == 60.0
+    plain = _two_member_party(db, t0)
+    assert "start_at" not in plain["meta"]
+    assert parties.update_state(db, plain["id"], profile_id=1, body={"action": "start"}, now=t0 + 5)["position"] == 0.0
+
+
+def test_start_point_is_checked_and_dropped_with_a_new_title(tmp_path):
+    db = _StubDB(tmp_path / "player.db")
+    t0 = 1_700_000_000.0
+    with pytest.raises(parties.PartyError):
+        _two_member_party(db, t0, start_at="soon")
+    assert "start_at" not in _two_member_party(db, t0, start_at=True)["meta"]
+    assert "start_at" not in _two_member_party(db, t0, start_at=0)["meta"]
+    p = _two_member_party(db, t0, start_at=900)
+    moved = parties.update_state(db, p["id"], profile_id=1, body={"item_type": "movie", "item_id": "202", "meta": {"title": "Other"}}, now=t0 + 3)
+    assert "start_at" not in moved["meta"]
+    assert parties.update_state(db, p["id"], profile_id=1, body={"action": "start"}, now=t0 + 5)["position"] == 0.0
