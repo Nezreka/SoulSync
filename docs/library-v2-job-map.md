@@ -436,3 +436,11 @@ Left, credits: the list steps' own separator grammar, the Artist Merge
 Review's `_same_act`, #2420's placeholder split and the Øneheart / Above &
 Beyond pull (data-flow doc, "Existing migration boundary"). Each changes
 answers, so each waits for a decision with the credit scan's numbers.
+
+### Misfiled Song Repair
+
+Run **Misfiled Song Repair** from the Tools job list under **Tags & metadata**.
+It checks the shared library for stored MusicBrainz release tags that point to
+another release with a unique empty slot for the same recording. Suggestions
+appear in **Findings**. Choose **Move Song** on a finding to preview the move
+and confirm it. The scan itself only queues findings.

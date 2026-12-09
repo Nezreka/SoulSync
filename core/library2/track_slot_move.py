@@ -380,7 +380,7 @@ def preview_slot_move(database: Any, source_id: int, target_id: int, *,
 
 def apply_slot_move(database: Any, source_id: int, target_id: int, *,
                     config_manager: Any = None, profile_id: int = 1,
-                    write_tags_fn=None, enqueue_fn=None) -> Dict[str, Any]:
+                    write_tags_fn=None, enqueue_fn=None, validate_suggestion=None) -> Dict[str, Any]:
     """Move the track into the slot: library, tags, then folder."""
     from core.library2.entity_history import record_entity_move
     from core.library2.mirror_outbox import (
@@ -388,6 +388,9 @@ def apply_slot_move(database: Any, source_id: int, target_id: int, *,
     from core.library2.wanted import recompute_wanted
 
     with closing(database._get_connection()) as conn:
+        if validate_suggestion is not None:
+            conn.execute("BEGIN IMMEDIATE")
+            validate_suggestion(conn)
         found = _validate(conn, source_id, target_id)
         source, target, files = found["source"], found["target"], found["files"]
         # a read-only folder's file is linked where it is: no tags, no move

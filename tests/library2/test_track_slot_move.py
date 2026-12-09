@@ -401,3 +401,32 @@ def test_a_track_with_a_copy_in_another_library_is_refused(lib, monkeypatch):
             preview_slot_move(lib["db"], lib["source"], lib["target"], config_manager=_Config())
     assert err.value.status == 409
     assert "another library" in str(err.value)
+
+
+def test_misfiled_song_suggestions_require_unambiguous_shared_slot(lib):
+    import json
+
+    from core.repair_jobs.misfiled_song_repair import apply_suggestion, candidates
+
+    release_id = 'c29faa32-7515-44c1-9fad-e6e59a2f5397'
+    recording_id = '292c96c7-30a0-45f1-8c2b-c8dfba554de3'
+    with lib['db']._get_connection() as conn:
+        conn.execute('UPDATE lib2_albums SET musicbrainz_id=? WHERE id=?',
+                     (release_id, lib['ost']))
+        conn.execute('UPDATE lib2_tracks SET musicbrainz_id=? WHERE id IN (?,?)',
+                     (recording_id, lib['source'], lib['target']))
+        conn.execute('UPDATE lib2_track_files SET tags_json=? WHERE id=?',
+                     (json.dumps({'source_ids': {'MUSICBRAINZ_RELEASE_ID': release_id}}), lib['file_id']))
+        suggestion, = candidates(conn)
+        assert (suggestion['source_id'], suggestion['target_id']) == (lib['source'], lib['target'])
+        conn.commit()
+
+    entity_id = f"lib2:{lib['source']}"
+    assert not apply_suggestion(lib['db'], None, 'track', entity_id, suggestion)['success']
+    with lib['db']._get_connection() as conn:
+        conn.execute('UPDATE lib2_tracks SET musicbrainz_id=? WHERE id=?',
+                     (None, lib['target']))
+        assert candidates(conn) == []
+
+    suggestion['_explicit_single_fix'] = True
+    assert not apply_suggestion(lib['db'], None, 'track', entity_id, suggestion)['success']

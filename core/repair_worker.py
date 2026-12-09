@@ -213,6 +213,7 @@ FINDING_TYPE_META = {
                                              'they can be restored until retention clears them, and the '
                                              'tracks are downloaded again under their quality profile.')},
     'canonical_version':        {'label': 'Canonical Version', 'verb': 'Pin Version'},
+    'misfiled_song_repair': {'label': 'Misfiled Song', 'verb': 'Move Song'},
     'genre_cleanup':            {'label': 'Genre Cleanup', 'verb': 'Clean Genres'},
     'comma_artist_split':       {'label': 'Combined Artists', 'verb': 'Split Artists'},
     # Emitted, but no handler exists — the UI must show review-only, never a
@@ -289,6 +290,7 @@ JOB_CATEGORIES = {
     'album_catalogue_backfill': 'Collection gaps',
     'album_completeness': 'Collection gaps',
     'album_edition_review': 'Tags & metadata',
+    'misfiled_song_repair': 'Tags & metadata',
     'native_duplicate_detector': 'Files & storage',
     'cache_evictor': 'System',
     'skip_audit_cleanup': 'System',
@@ -4168,6 +4170,7 @@ class RepairWorker:
             'native_duplicate_tracks': self._fix_native_duplicate_review,
             'native_duplicate_releases': self._fix_native_catalogue_duplicate,
             'canonical_version': self._fix_canonical_version,
+            'misfiled_song_repair': self._fix_misfiled_song,
             'genre_cleanup': self._fix_genre_cleanup,
             'genre_enrichment': self._fix_genre_enrichment,
             'comma_artist_split': self._fix_comma_artist_split,
@@ -4620,6 +4623,10 @@ class RepairWorker:
             if conn is not None:
                 conn.close()
         return ''
+
+    def _fix_misfiled_song(self, entity_type, entity_id, file_path, details):
+        from core.repair_jobs.misfiled_song_repair import apply_suggestion
+        return apply_suggestion(self.db, self._config_manager, entity_type, entity_id, details)
 
     def _fix_canonical_version(self, entity_type, entity_id, file_path, details):
         """Apply an approved native edition review through the manual pin contract."""

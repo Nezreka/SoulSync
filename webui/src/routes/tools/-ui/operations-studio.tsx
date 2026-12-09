@@ -101,6 +101,7 @@ export const STRATEGIC_PILLARS: readonly StrategicPillar[] = [
       // fixes by itself), so checking or scheduling the area can't write a file
       'library_retag',
       'album_edition_review',
+      'misfiled_song_repair',
     ],
     findingTypes: [
       'album_tag_inconsistency',
@@ -113,6 +114,7 @@ export const STRATEGIC_PILLARS: readonly StrategicPillar[] = [
       'comma_artist_split',
       'genre_cleanup',
       'suspect_album_tag',
+      'misfiled_song_repair',
       'track_number_mismatch',
       'untagged_download',
       // the two biggest tag types had no area, so this one read "Clean" over
