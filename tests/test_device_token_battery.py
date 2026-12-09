@@ -256,6 +256,13 @@ OPTED_IN = {
     "video_api.video_request_create": A.PLAYBACK,
     "video_api.video_request_options": A.PLAYBACK,
     "player.request_music_track": A.PLAYBACK,
+    # the app's side of the gemini waves (scrap/APP_BIC_AUDIT.md "Gemini app edits"):
+    # what's under an album, lyrics sources + translate, automix, pasted links
+    "player.music_album_more": A.PLAYBACK,
+    "player_tracks.lyrics_sources_status": A.PLAYBACK,
+    "player_tracks.lyrics_translate_route": A.PLAYBACK,
+    "links.resolve_link_web": A.PLAYBACK,
+    "links.link_action_web": A.PLAYBACK,
     "devices.device_switch_profiles": A.PLAYBACK,
     "devices.device_switch_profile": A.PLAYBACK,
     "player_stream.create_cast_token": A.PLAYBACK,
@@ -306,6 +313,9 @@ OPTED_IN = {
     "media_analysis_api.get_sonic_adventure": A.PLAYBACK,
     "media_analysis_api.get_trickplay": A.PLAYBACK,
     "media_analysis_api.get_trickplay_sprite": A.PLAYBACK,
+    "media_analysis_api.get_tracks_analysis_batch_route": A.PLAYBACK,
+    "media_analysis_api.automix_plan_route": A.PLAYBACK,
+    "media_analysis_api.automix_flow_route": A.PLAYBACK,
     "subtitle_tools_api.subtitle_capabilities": A.PLAYBACK,
     "live_tv.live_channels_list": A.PLAYBACK,
     "live_tv.live_programs_window": A.PLAYBACK,

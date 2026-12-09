@@ -1,0 +1,35 @@
+{
+  "----:com.apple.iTunes:DEEZER_ALBUM_ID": [
+    "302127"
+  ],
+  "----:com.apple.iTunes:DEEZER_ARTIST_ID": [
+    "27"
+  ],
+  "----:com.apple.iTunes:DEEZER_TRACK_ID": [
+    "3135556"
+  ],
+  "----:com.apple.iTunes:ITUNES_ALBUM_ID": [
+    "1440857780"
+  ],
+  "----:com.apple.iTunes:ITUNES_ARTIST_ID": [
+    "909253"
+  ],
+  "----:com.apple.iTunes:ITUNES_TRACK_ID": [
+    "1440857781"
+  ],
+  "----:com.apple.iTunes:MusicBrainz Album Id": [
+    "11111111-2222-3333-4444-555555555552"
+  ],
+  "----:com.apple.iTunes:MusicBrainz Track Id": [
+    "11111111-2222-3333-4444-555555555551"
+  ],
+  "----:com.apple.iTunes:SPOTIFY_ALBUM_ID": [
+    "5Z9iiGl2FcIfa3BMiv6OIw"
+  ],
+  "----:com.apple.iTunes:SPOTIFY_ARTIST_ID": [
+    "0gxyHStUsqpMadRV0Di1Qt"
+  ],
+  "----:com.apple.iTunes:SPOTIFY_TRACK_ID": [
+    "4cOdK2wGLETKBW3PvgPWqT"
+  ]
+}

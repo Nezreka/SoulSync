@@ -37,6 +37,9 @@ export interface PlaylistSettingsSheetProps {
   onToggleOrganize: (enabled: boolean) => void;
   /** rotating (#2039); absent hides the row */
   onToggleRotating?: (enabled: boolean) => void;
+  /** curated (#2506), a mirror only; absent hides the rows */
+  onToggleCurated?: (enabled: boolean) => void;
+  onToggleKeepRemoved?: (enabled: boolean) => void;
   /** "don't count plays from this playlist"; absent hides the row */
   onTogglePrivatePlays?: (enabled: boolean) => void;
   /** find uncatalogued tracks (#2097); absent hides the row */
@@ -64,6 +67,8 @@ export function PlaylistSettingsSheet({
   onRename,
   onToggleOrganize,
   onToggleRotating,
+  onToggleCurated,
+  onToggleKeepRemoved,
   onTogglePrivatePlays,
   onToggleUncatalogued,
   onSetSyncMode,
@@ -370,6 +375,48 @@ export function PlaylistSettingsSheet({
                   aria-label="Rotating"
                   checked={Boolean(row.rotating)}
                   onChange={(e) => onToggleRotating?.(e.target.checked)}
+                />
+                <span />
+              </label>
+            </div>
+          ) : null}
+          {onToggleCurated && !own ? (
+            <div className={styles.row}>
+              <div className={styles.rowText}>
+                <div className={styles.rowTitle}>Arrange it yourself</div>
+                <div className={styles.rowDesc}>
+                  Add songs from your library or by name, put them anywhere and reorder the list.
+                  Refreshing keeps your songs and your order, and still brings in what the source
+                  adds. Your server playlist follows this order in any sync mode; with Append only,
+                  songs you add on the server stay next to the song they followed
+                </div>
+              </div>
+              <label className={styles.switch}>
+                <input
+                  type="checkbox"
+                  aria-label="Arrange it yourself"
+                  checked={Boolean(row.curated)}
+                  onChange={(e) => onToggleCurated(e.target.checked)}
+                />
+                <span />
+              </label>
+            </div>
+          ) : null}
+          {onToggleKeepRemoved && !own && row.curated ? (
+            <div className={styles.row}>
+              <div className={styles.rowText}>
+                <div className={styles.rowTitle}>Keep songs the source drops</div>
+                <div className={styles.rowDesc}>
+                  A song that leaves the source, or goes missing from its catalogue, stays here
+                  until you remove it
+                </div>
+              </div>
+              <label className={styles.switch}>
+                <input
+                  type="checkbox"
+                  aria-label="Keep songs the source drops"
+                  checked={Boolean(row.keep_removed)}
+                  onChange={(e) => onToggleKeepRemoved(e.target.checked)}
                 />
                 <span />
               </label>

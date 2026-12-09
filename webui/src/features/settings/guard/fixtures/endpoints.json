@@ -4475,5 +4475,36 @@
       "authenticated": false,
       "free_installed": true
     }
+  },
+  "/api/library/v2/tag-health": {
+    "success": true,
+    "score": 96,
+    "grade": "A",
+    "badge": "perfect",
+    "total_albums": 40,
+    "total_tracks": 420,
+    "open_issue_count": 0,
+    "summary": "No open tag issues",
+    "categories": []
+  },
+  "/api/library/v2/presets/managed-library": {
+    "success": true,
+    "preset_id": "managed_library",
+    "title": "Managed library",
+    "description": "Turns on recommended defaults. Every option stays switchable.",
+    "total": 1,
+    "already_set_count": 1,
+    "fully_applied": true,
+    "settings": [
+      {
+        "key": "repair.jobs.album_tag_consistency.enabled",
+        "label": "Album tag consistency",
+        "category": "repair",
+        "description": "Align album tags across tracks.",
+        "target_value": true,
+        "current_value": true,
+        "already_set": true
+      }
+    ]
   }
 }

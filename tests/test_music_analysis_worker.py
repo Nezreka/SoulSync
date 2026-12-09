@@ -341,7 +341,10 @@ def test_status_counts_are_kept_a_little_while(db):
     def counting():
         opened.append(1)
         return real()
-    w.status(max_age=45)
+    # the live strip never waits on the count: the first ask has no numbers
+    # yet and starts one in the background
+    assert w.status(max_age=45)["total"] is None
+    w._counts.settle()
     db._get_connection = counting
     try:
         st = w.status(max_age=45)

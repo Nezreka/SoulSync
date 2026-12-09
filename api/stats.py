@@ -476,8 +476,13 @@ def fetch_lyrics_endpoint():
             duration = int(data.get('duration') or 0) or None
         except (TypeError, ValueError):
             duration = None
+        isrc = (data.get('isrc') or '').strip() or None
+        source_override = (data.get('source') or '').strip() or None
+        use_multi = bool(data.get('multi_source') or source_override)
         out, status = lyrics_answer(title, artist, album, duration,
-                                    _lyrics_local_path(data.get('file_path') or None))
+                                    _lyrics_local_path(data.get('file_path') or None),
+                                    isrc=isrc, multi_source=use_multi,
+                                    source_override=source_override)
         return jsonify(out), status
     except Exception as e:
         logger.error("lyrics fetch failed: %s", e)
@@ -485,55 +490,100 @@ def fetch_lyrics_endpoint():
                         'synced': None, 'plain': None, 'source': None}), 500
 
 
-def lyrics_answer(title, artist, album=None, duration=None, local_path=None):
+def lyrics_answer(title, artist, album=None, duration=None, local_path=None, *,
+                  isrc=None, multi_source=False, source_override=None,
+                  skip_cache=False, db_conn=None):
     """the lyrics for a song: ``(body, status)`` in the shape the lyrics
     route answers (see fetch_lyrics_endpoint). ``local_path`` is the
     library file on this machine, when there is one: its sidecar and tags
-    come first, and an LRCLib hit is cached beside it. shared with the
+    come first, and a network hit is cached beside it. shared with the
     player, which asks by track id instead of sending a path."""
     none = {'synced': None, 'plain': None, 'source': None}
+    if multi_source:
+        none = {'synced': None, 'enhanced': None, 'plain': None, 'source': None, 'sync_type': 'none'}
     if not title or not artist:
         return {'success': False, 'error': 'title and artist required', **none}, 400
 
-    # 1. Local lyrics: the .lrc / .txt sidecar, then the lyrics in the
+    # 1. Local lyrics: the .elrc / .lrc / .txt sidecar, then the lyrics in the
     #    file's own tags (USLT/SYLT, Vorbis LYRICS, MP4 lyr). Already
-    #    downloaded tracks should not bounce LRCLib on every play, and
+    #    downloaded tracks should not bounce online sources on every play, and
     #    libraries tagged elsewhere often carry embedded lyrics only.
     from core import lyrics_local
-    synced, plain, source = lyrics_local.read_local(local_path)
-    if synced or plain:
-        return {'success': True, 'synced': synced, 'plain': plain, 'source': source}, 200
+    if not source_override:
+        local = lyrics_local.read_local_rich(local_path)
+        if local['synced'] or local['enhanced'] or local['plain']:
+            body = {
+                'success': True,
+                'synced': local['synced'],
+                'plain': local['plain'],
+                'source': local['source'],
+            }
+            if multi_source or local['enhanced']:
+                body['enhanced'] = local['enhanced']
+                body['sync_type'] = local['sync_type']
+            return body, 200
 
-    # 2. LRClib network lookup via the shared client instance.
-    # Go through the client's tri-state lookup (#1879) instead of
-    # calling the raw api directly: the client paces requests,
-    # retries transient failures honouring Retry-After, and can tell
-    # "LRCLib has no lyrics" (404) apart from "LRCLib rate-limited /
-    # 503 — retry later", which is surfaced as the error here instead
-    # of a misleading 'no lyrics found'.
+    # 2. Multi-source online lookup (Wave 1: LRCLIB, Paxsenix, LyricsPlus,
+    #    BetterLyrics, lrc.red, NetEase, Musixmatch — cached & rate-limited,
+    #    ISRC-first + ±2s duration matched, preferring word > line > plain).
+    if multi_source:
+        from core import lyrics_providers
+        ms = lyrics_providers.fetch_lyrics_multi_source(
+            title,
+            artist,
+            album=album,
+            duration_seconds=duration,
+            isrc=isrc,
+            config_manager=config_manager,
+            db_conn=db_conn,
+            source_override=source_override,
+            skip_cache=skip_cache,
+            max_wait_seconds=10,
+        )
+        if ms.status == 'unknown':
+            return {
+                'success': False,
+                'error': ms.reason or 'lyrics lookup failed',
+                **none,
+                'retryable': ms.retryable,
+            }, 200
+        if ms.status != 'found' or ms.candidate is None:
+            return {'success': False, 'error': 'no lyrics found', **none}, 200
+        cand = ms.candidate
+        synced_out = lyrics_local.apply_lrc_offset(cand.synced) if cand.synced else None
+        enhanced_out = lyrics_local.apply_lrc_offset(cand.enhanced) if cand.enhanced else None
+        cached = False
+        if local_path:
+            try:
+                cached = lyrics_local.cache_enhanced_sidecar(
+                    local_path, synced_out, enhanced_out, cand.plain, config_manager
+                )
+            except Exception as cache_err:  # noqa: BLE001 - caching never fails playback
+                logger.debug("lyrics sidecar cache skipped: %s", cache_err)
+        return {
+            'success': True,
+            'synced': synced_out,
+            'enhanced': enhanced_out,
+            'plain': cand.plain,
+            'source': cand.source,
+            'sync_type': cand.sync_type,
+            'cached': cached,
+        }, 200
+
+    # Legacy single-source LRClib path (preserves exact contract for callers/tests).
     from core.lyrics_client import lyrics_client as _lyrics_client
     if getattr(_lyrics_client, 'api', None) is None:
         return {'success': False, 'error': 'LRCLib unavailable', **none}, 200
 
-    # Interactive caller: cap each throttle wait at 10s so a player
-    # request can never park an HTTP worker for the length of a
-    # rate-limit cooldown (which can exceed the gunicorn timeout).
-    # The cap is per reservation, not per request — a lookup that
-    # falls through to search waits at most 10s per strategy.
     fetch = _lyrics_client.lookup_remote_lyrics(
         track_name=title, artist_name=artist,
         album_name=album, duration_seconds=duration,
         max_wait_seconds=10)
 
     if fetch is None:
-        # A substituted/legacy client returning the old contract's
-        # None (unknown) — answer with the soft unavailable body,
-        # not a 500 from dereferencing it below.
         return {'success': False, 'error': 'LRCLib unavailable', **none}, 200
 
     if fetch.status == 'unknown':
-        # retryable only for genuinely transient kinds — a permanent
-        # query error (other 4xx) won't succeed on a retry (#1879).
         return {'success': False, 'error': fetch.reason or 'lrclib lookup failed', **none,
                 'retryable': fetch.error_kind in ('rate_limited', 'server', 'timeout', 'network')}, 200
 
@@ -544,9 +594,6 @@ def lyrics_answer(title, artist, album=None, duration=None, local_path=None):
     synced = getattr(result, 'synced_lyrics', None) or None
     plain = getattr(result, 'plain_lyrics', None) or None
     if not synced and not plain:
-        # A record with no lyrics content is a definitive negative,
-        # same as a 404 — say so explicitly instead of returning a
-        # success flag with no error and no lyrics.
         return {'success': False, 'error': 'no lyrics found', **none}, 200
     cached = False
     if local_path:

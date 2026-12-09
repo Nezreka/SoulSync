@@ -386,6 +386,9 @@ What SoulSync works out in the background (song analysis, loudness, intros and c
 - `GET /api/player/speedtest?bytes=<n>`: `n` random bytes (at most 8 MB, never cached) for the player to time.
 - The admin's 4K rule: `PUT /api/player/converting/settings` `{four_k: ask|allow|never}` (in its `GET` too). Under never a 4K picture is never converted: a fixed `q=1080p|720p|480p` on a 4K file, or one that can't play as it is, answers `403 {error: "no_4k_conversion"}` on playable and on `/api/player/transcode` alike. Only the sound may still be converted.
 - `POST /api/analysis/track/<id>` (analyse one song now) runs at once, never paused by the background work governor. `GET /api/analysis/track/<id>` now also carries `bpm_source` and `key_source` (`tag`, `metadata` or `analysis`), `bpm_confidence`, `key_confidence`, and the analysis's own `analysis_bpm` / `analysis_key`.
+- `GET /api/analysis/tracks?ids=1,2,3`: batch-fetch analysis rows (up to 200 tracks) with `duration_s`, `bpm`, `musical_key`, `camelot`, `peak_db`, `leading_silence_s`, `trailing_silence_s`, `mix_in_s`, `mix_out_s`, and `waveform` for the player seek bar and AutoMix.
+- `POST /api/analysis/automix/plan` `{current_track_id, next_track_id, mode?: "off"|"smart_fades"|"dj", max_fade_s?}`: computes a transition plan (`{transition: {mode, kind, mix_out_s, mix_in_s, fade_s, tempo_ratio, tempo_matched, phrase_beats, camelot_score, reason}, current_analysis, next_analysis}`). Consecutive tracks from the same album or zero-silence live/concept album segues always return `kind: "gapless_album"` with `fade_s: 0`. In `dj` mode, tempo matching is capped at ±6% (including half-time and double-time) and phrase-aligned to 8 or 16 beats.
+- `POST /api/analysis/automix/flow` `{track_ids: [...], seed_track_id?}`: reorders up to 200 queue tracks for smooth transitions using sonic embeddings, Camelot key compatibility, and BPM proximity, while pinning `seed_track_id` (or the first track) at index 0. Returns `{track_ids, metrics: {total_count, analyzed_count, avg_camelot, avg_bpm_delta}}`.
 
 ### Your Year extras (web UI routes)
 
@@ -913,10 +916,16 @@ Phones, tablets and the web player keep downloads; the TV app sends things to an
 - `GET /api/player/music/artist/<artist_id>/top?limit=10`: the artist's most played songs this profile can play (play count, then newest), their own albums and the songs they're credited on. A song on two releases shows once, its most played copy. `[{track_id, title, artist, duration_ms, album_id, album, plays, explicit}]`.
 - `GET /api/player/music/radio/<track_id>?count=50`: a radio from one song (up to 100). The songs that sound like it, from the sonic index the music analysis builds; a song the analysis hasn't reached yet gets the artist's own songs instead, and a thin sonic answer is topped up from them. Only songs this profile may play. `{kind: "sonic" | "artist" | "none", seed: {...} | null, tracks: [{track_id, title, artist, artist_id, duration_ms, album_id, album}]}`; the seed is never in `tracks`.
 - `GET /api/player/music/adventure?from=<track_id>&to=<track_id>&steps=12`: a sonic adventure, the path of songs from one to the other (3 to 30 steps), each the song nearest that point between them. Only songs this profile may play: a step it may not play is left out. `{kind: "adventure" | "none", reason: null | "not_analysed" | "not_playable", tracks: [...]}`, both ends included, rows shaped like the radio's. A start or end song the background analysis hasn't reached is analysed on the spot (up to 12 s each); "not_analysed" means that failed. The radio route does the same for its seed.
+- `GET /api/player/music/album/<album_id>/more?limit=12`: returns `{album_id, featured_on: [{id, name, image_url, track_count, matched_tracks}], similar_albums: [{id, title, artist_name, year, image_url, remote_image_url, score, reason: "sonic"|"genre"}]}` for the "Featured on your playlists" and "You might also like" rails under an album.
+- `GET /api/player/playable/track/<track_id>` now also includes `audio: {format, bitrate_kbps, sample_rate, bit_depth, size_bytes, quality_tier, lossless}` for the Now Playing quality chip and Stats for Nerds.
 
 #### Lyrics
 
-- `GET /api/player/lyrics/track/<track_id>`: a library track's lyrics, `{success, synced, plain, source}`, the same answer as `POST /api/lyrics/fetch` (the `.lrc` beside the file and the file's own tags first, then LRCLib). Asked by track id: the server finds the file itself, so a client never sends a path. A track this profile can't play is refused the same way playback refuses it.
+- `GET /api/player/lyrics/track/<track_id>`: a library track's lyrics, `{success, synced, enhanced, plain, source, sync_type}` (`sync_type` is `word`, `line`, `plain`, or `none`). Checks local `.elrc` / `.lrc` / `.txt` sidecars and embedded tags first, then walks enabled online sources (LRCLIB, Paxsenix, LyricsPlus, BetterLyrics, lrc.red, NetEase, Musixmatch; only LRCLIB is on by default), cached and rate-limited, within one overall time limit (a lookup that runs out answers as not known yet, so nothing is cached as a miss), matching by ISRC first then duration within 2s, preferring word-synced over line-synced over plain. Optional query params: `?source=<id>` and `?refresh=1`. Asked by track id: the server finds the file itself, so a client never sends a path. A track this profile can't play is refused the same way playback refuses it.
+- `GET /api/player/lyrics/sources`: `{success, providers, order, enabled, prefer_word_synced, ai}` listing the configured online lyrics providers and safe AI translation status (never exposes API keys).
+- `POST /api/player/lyrics/track/<track_id>/translate`: body `{mode?: "translate"|"romanise"|"both", target_language?, lines?, force?}`. Translates lyrics via the configured OpenAI-compatible or local Ollama endpoint (`lyrics_ai`) and/or romanises Korean Hangul, Japanese Kana, Cyrillic, or CJK lines. Cached per track, language, mode, and lyrics hash in `lib2_lyrics_translations`.
+- `POST /api/player/lyrics/track/<track_id>/offset` (admin): body `{offset_ms, synced?, enhanced?}`. Shifts both line `[mm:ss.xx]` and word `<mm:ss.xx>` timestamps (positive shows lyrics earlier) and writes atomically to `.lrc`, `.elrc`, and embedded audio tags, respecting album locks.
+- `PUT /api/player/lyrics/track/<track_id>` (admin): body `{synced?, enhanced?, plain?, offset_ms?}`. Full lyrics editor saving directly to sidecars and embedded audio tags.
 
 #### Player settings
 
@@ -1769,6 +1778,18 @@ Only the **shared** listening history is read — the plays the admin's own stat
 
 Search external music sources (Spotify, iTunes, Hydrabase). These endpoints search **external services**, not your local library (use `/library/tracks` or `/library/lookup` for that).
 
+#### `POST /api/v1/links/resolve` (and web/app `POST /api/links/resolve`, `POST /api/links/action`)
+
+Resolve any pasted music link (Spotify, Apple Music, Tidal, Qobuz, Deezer, YouTube / YouTube Music, SoundCloud, Bandcamp, MusicBrainz, Discogs, `song.link` / `album.link` / `odesli.co`, `spotify:` URIs, or bare MusicBrainz UUIDs) across tracks, albums, artists, and playlists.
+
+```json
+{
+  "url": "https://tidal.com/browse/track/12345678"
+}
+```
+
+Returns `{kind, source, input_service, resolved_via, catalog_chain, title, artist, album, image_url, duration_ms, release_date, total_tracks, isrc, mbid, tracks, library: {in_library, playable, track_id, album_id, artist_id, owned_tracks, total_tracks}, actions: {play_now, open_album, open_artist, wishlist, download_now, import_playlist}}`. When the link's own catalog is unconfigured or misses a track, SoulSync falls back across configured catalogs (Deezer, iTunes, MusicBrainz) and reports the path in `resolved_via` and `catalog_chain`. `POST /api/links/action` (`{action: "wishlist"|"download", item}`) queues a resolved track or album bundle from the player, share target, or TV app.
+
 #### `POST /api/v1/search/tracks`
 
 ```json
@@ -2604,6 +2625,10 @@ One of My Playlists can be shared with other profiles on the server. Roles: `own
 - `DELETE /api/user-playlists/<id>/members/<profile_id>`: the owner takes someone off; your own id leaves (`{"success": true, "left": true}`). The owner can't leave.
 
 Every by-id user playlist route checks the role: tracks (`POST /tracks`, `POST /tracks/remove`, `DELETE /tracks/<pos>`, `PUT /order`) need editor, `PATCH` (description) and the cover routes need the owner, `POST /duplicate` works for anyone on it and the copy is yours. A profile not on the playlist gets `404`, a member without the role `403`. `GET /api/mirrored-playlists/<id>` opens for members with `my_role` and a `sharing` block, and every track carries `added_by_profile_id`. `GET /api/mirrored-playlists?include_shared=1` adds the playlists shared with you (with `my_role`, `owner_profile` and `my_profile_id`), and your own user playlists carry `member_count`. `GET /api/user-playlists` (the add-to-playlist picker) lists the shared ones you can edit with `shared` and `owner_name`. `/api/player/playlists` lists shared playlists among `yours` with `role` and `shared_by`. Rename, settings, sync, identify and delete stay on the owner's mirrored routes. When the owner's profile is deleted the playlist goes to the editor who joined first; with no editor it goes with the owner.
+
+#### Curated mirrors (#2506)
+
+`PATCH /api/mirrored-playlists/<id>/preferences` with `{"curated": true}` makes a mirror yours to arrange, and `{"keep_removed": true}` keeps the songs its source drops (a playlist of your own answers `400`: it always is yours). A curated mirror's songs are edited with the user playlist track routes: `POST /api/user-playlists/<id>/tracks` (with an optional `"at": <1-based position>` to put them in there; a track with only `track_name` and `artist_name` is a placeholder, matched when it turns up), `DELETE /api/user-playlists/<id>/tracks/<pos>` and `PUT /api/user-playlists/<id>/order`. Every track carries `origin`: `null` (from the source), `"manual"` (you put it in) or `"kept"` (the source dropped it, kept by `keep_removed`). A refresh keeps your rows and your order and brings in what the source adds after the song before it in the source; a source song you removed stays out. After every sync, in any mode, the server playlist is put in this order in place (a curated mirror's `replace` runs as a reconcile, so the playlist keeps its id); with `append`, a track added only on the server stays right after the track it followed there. Turning `curated` off forgets the removed songs. `GET /api/mirrored-playlists[/<id>]` says `curated` and `keep_removed`.
 
 #### What a profile shows: `GET` / `POST /api/profiles/me/features`
 
@@ -3756,6 +3781,7 @@ curl -H "Authorization: Bearer sk_..." \
 | POST | `/search/tracks` | Search external track sources |
 | POST | `/search/albums` | Search external album sources |
 | POST | `/search/artists` | Search external artist sources |
+| POST | `/links/resolve` | Resolve any music URL (Spotify, Apple, Tidal, Qobuz, Deezer, YouTube, SoundCloud, Bandcamp, song.link) |
 | **Downloads** | | |
 | GET | `/downloads` | List download tasks |
 | POST | `/downloads/<id>/cancel` | Cancel a download |
@@ -3907,3 +3933,22 @@ Each profile has its own weather (#2163): an admin's is the install's, anyone el
 - `PUT /api/weather/location` `{location}`: a ZIP or a city for the asking profile; an empty string turns it off.
 - `PUT /api/weather/display`, `PUT /api/weather/holidays` `{enabled}` and `PUT /api/weather/units` `{use_celsius}`: the asking profile's own switches.
 - `PUT /api/weather/household` `{enabled}` (admin): members who haven't set a town see the install's weather. Off by default, for a server with people in other places.
+
+### Music Tag Preview & Batch Undo (`api/library_v2.py`)
+
+Side-by-side tag diffs, selective field writes, and one-click batch undo for library music files (admin for write/undo):
+
+- `POST /api/library/v2/tag-history/preview`: preview before/after tag diffs without modifying files. Body: `{files: [{track_id, fields, clear?}]}` (library `track_id` only; raw `file_path` is rejected). Returns `{success, previews}` with per-field lock status and action (`add`, `replace`, `clear`, `locked`, `unchanged`).
+- `POST /api/library/v2/tag-history/apply`: atomically apply all or selected tag fields across library tracks and record persistent undo history (`lib2_music_tag_batches`, `lib2_music_tag_changes`, `lib2_music_cover_backups`). Always respects per-field locks. Body: `{files: [{track_id, fields, clear?}], label?, selected_fields?}`. Returns `{success, batch_id, applied_files, changed_fields, skipped_locked, errors}`.
+- `GET /api/library/v2/tag-history/batches?limit=20`: list recent music tag write batches (`batch_id`, `label`, `file_count`, `created_at`, `undone_at`), including batches recorded by Re-tag, Make it perfect, and UI metadata write-through. Cover backups are deduplicated by SHA-256 and automatically pruned (`metadata_enhancement.tag_history_max_batches`, `tag_history_max_days`).
+- `POST /api/library/v2/tag-history/batches/<batch_id>/undo`: one-click idempotent undo of a recorded music tag batch, restoring prior tag values (including exact multi-value lists), removing newly added fields, and restoring or clearing embedded cover art (follows moved files via `track_id`).
+- `GET /api/library/v2/metadata-overrides/write-jobs/<job_id>`: poll the status of a background UI metadata write-through job (`queued`, `running`, `completed`, `failed`) started when `PATCH`/`PUT /api/library/v2/metadata-overrides/...` opts in with `write_to_files: true` (both `write_to_files` and `auto_lock` default to `false`).
+- `GET /api/library/v2/tracks/<track_id>/file-tags`: read live embedded tags from the track file alongside per-field consensus `provenance` (`{value, sources, confidence, summary}`) and `locked_fields`.
+- `POST /api/library/v2/tracks/<track_id>/file-tags/edit`: edit an embedded tag (`{key, value, override_lock?, lock?}`) or lock/unlock a field (`{key, action: "lock"|"unlock"}`) so background writers and re-tags never overwrite it.
+- `GET /api/library/v2/tag-health`: library-wide Tag Health score (`0..100`), letter grade, badge, and pending repair finding category counts (including `library_retag`) with plain-English summary. Cached per database for 30s.
+- `GET /api/library/v2/albums/<album_id>/tag-health`: per-album Tag Health score, grade, badge (`perfect`, `good`, `needs_attention`, `incomplete`), missing fields, and pending album/track findings.
+- `POST /api/library/v2/make-it-perfect`: paged preview (`dry_run: true`, default, with `limit` default 50 / max 200 and `after_track_id` cursor) or start/resume (`dry_run: false`, optional `run_id`) a background Make it perfect run for `{scope: "track"|"album"|"artist"|"library", entity_id?}`. Returns `409 Conflict` if an overlapping run is active. Background runs respect per-field locks, pause automatically for playback via the background governor and resume when clear, and record a unified undo `batch_id`.
+- `GET /api/library/v2/make-it-perfect/runs/<run_id>`: poll the status and progress of a Make it perfect run (`status`, `total_tracks`, `processed_tracks`, `updated_files`, `skipped_locked`, `batch_id`).
+- `POST /api/library/v2/make-it-perfect/runs/<run_id>/stop`: stop a queued, running, or paused Make it perfect run permanently (`status: "stopped"`, wakes an active worker immediately, and is never resumed on server restart).
+- `GET /api/library/v2/presets/managed-library`: inspect the Managed library onboarding preset checklist with current config values.
+- `POST /api/library/v2/presets/managed-library`: apply the Managed library preset (optional `{exclude_keys?, overrides?}`); every setting is written to its own config key and stays individually switchable.

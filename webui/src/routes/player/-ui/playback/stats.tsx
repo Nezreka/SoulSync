@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react';
 import type { PlayerState } from '../../-engine/engine';
 
 import { viaName } from '../../-engine/describe';
+import { effectivePreampDb, getActiveEqProfile, getEqState } from '../../-engine/eq';
 import { clock } from '../../-engine/timeline';
 import { audioLabel, subtitleLabel } from '../../-engine/tracks';
 import { CloseIcon } from './icons';
@@ -94,6 +95,9 @@ export function StatsOverlay({
   const item = state.item;
   if (!item) return null;
   const file = state.source?.file;
+  const audioInfo = state.source?.audio;
+  const eqState = getEqState();
+  const eqProf = getActiveEqProfile(eqState);
   const verdict = state.verdict;
   const t = state.transcode;
   const audio = state.tracks?.audio.find((a) => a.index === state.audioTrack);
@@ -110,6 +114,22 @@ export function StatsOverlay({
       `${item.type} ${item.id}${state.source?.fileId ? ` · file ${state.source.fileId}` : ''}`,
     ],
     ['Container', verdict?.container?.replace('.', '').toUpperCase() || null],
+    ['Audio format', audioInfo?.format ?? null],
+    [
+      'Audio quality',
+      audioInfo?.bit_depth && audioInfo?.sample_rate
+        ? `${audioInfo.bit_depth}-bit / ${(audioInfo.sample_rate / 1000).toFixed(1).replace(/\.0$/, '')} kHz`
+        : audioInfo?.sample_rate
+          ? `${(audioInfo.sample_rate / 1000).toFixed(1).replace(/\.0$/, '')} kHz`
+          : null,
+    ],
+    ['Audio bitrate', audioInfo?.bitrate_kbps ? `${audioInfo.bitrate_kbps} kbps` : null],
+    [
+      'Equalizer',
+      eqProf.enabled
+        ? `${eqState.device} · ${eqProf.presetId} (preamp ${effectivePreampDb(eqProf)} dB)`
+        : 'Off',
+    ],
     ['Codecs', [verdict?.video, verdict?.audio].filter(Boolean).join(' / ').toUpperCase() || null],
     ['Resolution', file?.height ? `${file.height}p` : null],
     ['HDR', file?.dynamic_range ?? (file ? 'SDR' : null)],

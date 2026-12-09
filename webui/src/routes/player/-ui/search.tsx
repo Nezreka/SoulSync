@@ -29,6 +29,13 @@ import {
   type Channel,
 } from '../-lib/channels';
 import { albumArtwork, libraryThumb, remoteImage, youtubeThumb } from '../-lib/images';
+import {
+  formatLinkMatchBadge,
+  isMusicLinkInput,
+  resolveMusicLink,
+  runLinkAction,
+  type ResolvedMusicLink,
+} from '../-lib/link-resolve';
 import { fetchLiveChannels } from '../-lib/live';
 import { youtubeItems } from '../-lib/play-items';
 import { bookCover, posterUrl, youtubeVideoHref } from '../-lib/rails';
@@ -147,19 +154,36 @@ export function Search() {
   const listId = useId();
   const navigate = useNavigate();
   const searching = raw.length >= 2 && q.text.length >= 1;
+  const isLink = useMemo(() => isMusicLinkInput(raw), [raw]);
   const remote = raw.length >= 2 ? raw : '';
+  const [linkActionState, setLinkActionState] = useState<'idle' | 'wishlisted' | 'queued' | 'busy'>(
+    'idle',
+  );
+  useEffect(() => {
+    setLinkActionState('idle');
+  }, [raw]);
+
+  const linkQuery = useQuery({
+    queryKey: ['player', 'link-resolve', raw],
+    queryFn: ({ signal }) => resolveMusicLink(raw, signal),
+    enabled: open && isLink,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const resolvedLink: ResolvedMusicLink | null =
+    isLink && linkQuery.data?.available ? linkQuery.data : null;
 
   const artists = useQuery({
     ...artistsQuery({ search: q.text, limit: 12 }),
-    enabled: searching && sections.music,
+    enabled: searching && !isLink && sections.music,
   });
   const albums = useQuery({
     ...albumsQuery({ search: q.text, limit: 12, sort: 'title' }),
-    enabled: searching && sections.music,
+    enabled: searching && !isLink && sections.music,
   });
   const songs = useQuery({
     ...songsQuery({ search: q.text, limit: 12 }),
-    enabled: searching && sections.music,
+    enabled: searching && !isLink && sections.music,
   });
   const catalog = useQuery({ ...videoCatalogQuery(), enabled: open && sections.video });
   const youtube = useQuery({ ...youtubeHomeQuery(), enabled: open && sections.video });
@@ -959,9 +983,146 @@ export function Search() {
         </div>
       ) : null}
 
-      {open && searching ? (
+      {open && (searching || isLink) ? (
         <div className={s.searchPanel} id={listId} role="listbox" aria-label="Search results">
-          {groups.length > 1 ? (
+          {isLink ? (
+            <div className={s.searchGroup}>
+              <div className={s.searchGroupLabel}>Pasted link</div>
+              {linkQuery.isLoading ? (
+                <div className={s.searchEmpty}>Resolving link…</div>
+              ) : resolvedLink ? (
+                <div className={s.searchLinkCard} data-link-resolved="true">
+                  {resolvedLink.image_url ? (
+                    <img
+                      className={s.searchTopThumb}
+                      src={
+                        resolvedLink.image_url.startsWith('/')
+                          ? appURL(resolvedLink.image_url)
+                          : resolvedLink.image_url
+                      }
+                      alt=""
+                    />
+                  ) : (
+                    <span className={s.searchTopThumb}>
+                      {(resolvedLink.title || '?').charAt(0).toUpperCase()}
+                    </span>
+                  )}
+                  <div className={s.searchLinkBody}>
+                    <div className={s.searchTopType}>
+                      {formatLinkMatchBadge(resolvedLink)}
+                      {resolvedLink.kind ? ` · ${resolvedLink.kind}` : ''}
+                      {resolvedLink.library?.in_library ? ' · In your library' : ''}
+                    </div>
+                    <div className={s.searchTopTitle}>{resolvedLink.title}</div>
+                    <div className={s.searchHitSub}>
+                      {[
+                        resolvedLink.artist,
+                        resolvedLink.album && resolvedLink.kind === 'track'
+                          ? resolvedLink.album
+                          : null,
+                        resolvedLink.isrc ? `ISRC ${resolvedLink.isrc}` : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </div>
+                    <div className={s.searchLinkActions}>
+                      {resolvedLink.library?.playable && resolvedLink.library.track_id ? (
+                        <button
+                          type="button"
+                          className={s.searchLinkBtn}
+                          data-primary="true"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            const lib = resolvedLink.library!;
+                            playItems([
+                              {
+                                type: 'track',
+                                id: String(lib.track_id),
+                                title: resolvedLink.title || 'Track',
+                                subtitle: resolvedLink.artist,
+                                artwork: lib.album_id
+                                  ? albumArtwork(lib.album_id)
+                                  : resolvedLink.image_url || undefined,
+                                href: lib.album_id
+                                  ? `/player/music/album/${lib.album_id}`
+                                  : '/player/music',
+                                duration: resolvedLink.duration_ms
+                                  ? resolvedLink.duration_ms / 1000
+                                  : null,
+                                parentId: lib.album_id ? String(lib.album_id) : undefined,
+                                parentTitle: resolvedLink.album || undefined,
+                              },
+                            ]);
+                            close();
+                          }}
+                        >
+                          Play now
+                        </button>
+                      ) : null}
+                      {resolvedLink.library?.album_id ? (
+                        <button
+                          type="button"
+                          className={s.searchLinkBtn}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            void navigate({
+                              to: `/player/music/album/${resolvedLink.library!.album_id}` as '/player',
+                            });
+                            close();
+                          }}
+                        >
+                          Open album
+                        </button>
+                      ) : null}
+                      {resolvedLink.actions?.wishlist ? (
+                        <button
+                          type="button"
+                          className={s.searchLinkBtn}
+                          disabled={linkActionState === 'busy' || linkActionState === 'wishlisted'}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setLinkActionState('busy');
+                            void runLinkAction('wishlist', resolvedLink).then((r) =>
+                              setLinkActionState(r.success ? 'wishlisted' : 'idle'),
+                            );
+                          }}
+                        >
+                          {linkActionState === 'wishlisted' ? 'On wishlist' : 'Add to wishlist'}
+                        </button>
+                      ) : null}
+                      {resolvedLink.actions?.download_now ? (
+                        <button
+                          type="button"
+                          className={s.searchLinkBtn}
+                          data-primary="true"
+                          disabled={linkActionState === 'busy' || linkActionState === 'queued'}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setLinkActionState('busy');
+                            void runLinkAction('download', resolvedLink).then((r) =>
+                              setLinkActionState(r.success ? 'queued' : 'idle'),
+                            );
+                          }}
+                        >
+                          {linkActionState === 'queued'
+                            ? 'Queued'
+                            : resolvedLink.kind === 'album'
+                              ? 'Download album'
+                              : 'Download now'}
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className={s.searchEmpty}>
+                  {linkQuery.data?.error || "Couldn't resolve that link."}
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          {!isLink && groups.length > 1 ? (
             <div className={s.searchFilters} role="tablist" aria-label="Show">
               {[{ id: 'all', label: 'All' }, ...groups].map((g) => (
                 <button
@@ -1022,11 +1183,11 @@ export function Search() {
             </div>
           ))}
 
-          {!shown.length && !top ? (
+          {!isLink && !shown.length && !top ? (
             <div className={s.searchEmpty}>
               {loading ? 'Searching…' : `Nothing matches “${raw}”`}
             </div>
-          ) : loading ? (
+          ) : !isLink && loading ? (
             <div className={s.searchStatus}>Still looking…</div>
           ) : null}
           <div className={s.searchHint} aria-hidden="true">

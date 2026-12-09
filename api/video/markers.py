@@ -76,7 +76,6 @@ def item_view(db, kind, item_id):
     import os
 
     from core.video.markers import merge, service, store
-    from core.video.markers.job import get_job
     files = []
     for fid in service.item_file_ids(db, kind, item_id):
         ctx = service.file_ctx(db, fid)
@@ -103,8 +102,11 @@ def item_view(db, kind, item_id):
             "sidecar": {"writes": bool(opts.get("markers_write")) and not ctx.hands_off,
                         "written": bool(ours), "reachable": bool(ctx.local)},
         })
-    return {"success": True, "kind": kind, "id": item_id, "files": files,
-            "job": get_job(db).status()}
+    # no job status here: it counts every video file (media_files + a
+    # COUNT(DISTINCT) over segments) and ran on every marker read and edit,
+    # while nothing that shows a title's markers reads it.
+    # /markers/status has it for whoever asks
+    return {"success": True, "kind": kind, "id": item_id, "files": files}
 
 
 def register_routes(bp):

@@ -308,6 +308,10 @@ describe('describeFinding: the fix line is never a guess', () => {
       'Delete File removes this file. It asks first.',
     );
     expect(describeFinding(corrupt, 'Something Else').fix).toBe('');
+    // dead files ask which (#2505)
+    expect(describeFinding(corrupt, 'Re-download or remove').fix).toBe(
+      'Re-download or remove asks whether to get a fresh copy or take the track out of your library.',
+    );
   });
 
   it('a release pair that is blocked never promises a merge (#2146)', () => {

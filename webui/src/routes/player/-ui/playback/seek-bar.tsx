@@ -99,6 +99,10 @@ export function SeekBar({
   spans = [],
   heat,
   peaks = [],
+  waveform,
+  mixOutAt,
+  mixFadeSec,
+  mixLabel,
   wavy,
 }: {
   position: number;
@@ -114,6 +118,14 @@ export function SeekBar({
   heat?: readonly number[] | null;
   /** the moments people reacted to most: an emoji to jump to */
   peaks?: readonly SeekPeak[];
+  /** normalized 0..255 waveform bars (rendered on the large Now Playing seek bar) */
+  waveform?: readonly number[] | null;
+  /** AutoMix transition mix-out timestamp in seconds */
+  mixOutAt?: number | null;
+  /** AutoMix transition overlap length in seconds */
+  mixFadeSec?: number | null;
+  /** human label shown when hovering the mix point (e.g. "DJ mix · 8 beats · 124 BPM") */
+  mixLabel?: string | null;
   /** the watched part ripples while this is true (the app's wavy timeline);
    * false lays it flat (pause), as do hover and drag so the exact spot reads.
    * left out: no wave at all */
@@ -123,9 +135,30 @@ export function SeekBar({
   // an id fit for url(#...): react's own has characters a url can't hold
   const gradient = `heat-${useId().replace(/[^\w-]/g, '')}`;
   const ridge = useMemo(() => (heat ? ridgePath(heat) : null), [heat]);
+  const waveBars = useMemo(() => {
+    if (size !== 'large' || !waveform || waveform.length < 4) return null;
+    const target = 96;
+    const out: number[] = [];
+    for (let i = 0; i < target; i++) {
+      const lo = Math.floor((i * waveform.length) / target);
+      const hi = Math.max(lo + 1, Math.floor(((i + 1) * waveform.length) / target));
+      let peak = 0;
+      for (let j = lo; j < hi && j < waveform.length; j++) {
+        if (waveform[j] > peak) peak = waveform[j];
+      }
+      out.push(Math.max(0.1, Math.min(1, peak / 255)));
+    }
+    return out;
+  }, [size, waveform]);
   const [hover, setHover] = useState<number | null>(null);
   const [drag, setDrag] = useState<number | null>(null);
   const known = duration > 0;
+  const hasMixPoint =
+    known &&
+    typeof mixOutAt === 'number' &&
+    Number.isFinite(mixOutAt) &&
+    mixOutAt > 0 &&
+    mixOutAt < duration;
   const shown = drag ?? position;
   const pct = (t: number) =>
     known ? `${Math.min(100, Math.max(0, (t / duration) * 100))}%` : '0%';
@@ -175,6 +208,10 @@ export function SeekBar({
   const hint = hover ?? drag;
   const hintChapter = hint !== null && chapters.length ? chapters[chapterAt(chapters, hint)] : null;
   const hintPin = pinNear(hint);
+  const hintNearMix =
+    hasMixPoint &&
+    hint !== null &&
+    Math.abs((mixOutAt as number) - hint) / duration <= PIN_REACH * 1.6;
   const hintSpan = hint !== null && spans.length ? markerAt(spans, hint) : null;
   const SPAN_NAMES: Record<string, string> = {
     intro: 'Intro',
@@ -204,9 +241,63 @@ export function SeekBar({
         onKeyDown={onKeyDown}
         data-nav
       >
-        <span className={s.seekRail}>
-          <span className={s.seekBuffered} style={{ width: pct(buffered) }} />
-          <span className={s.seekPlayed} style={{ width: pct(shown) }} />
+        <span className={s.seekRail} data-waveform={waveBars ? 'true' : undefined}>
+          {waveBars ? (
+            <svg
+              className={s.seekWaveform}
+              viewBox={`0 0 ${waveBars.length * 4} 32`}
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              {waveBars.map((amp, i) => {
+                const h = Math.max(3, Math.round(amp * 28));
+                const y = (32 - h) / 2;
+                const barTime = known ? ((i + 0.5) / waveBars.length) * duration : 0;
+                const played = known && barTime <= shown;
+                const inMix =
+                  hasMixPoint &&
+                  typeof mixFadeSec === 'number' &&
+                  mixFadeSec > 0 &&
+                  barTime >= (mixOutAt as number) &&
+                  barTime <= (mixOutAt as number) + mixFadeSec;
+                return (
+                  <rect
+                    key={i}
+                    x={i * 4 + 0.7}
+                    y={y}
+                    width={2.6}
+                    height={h}
+                    rx={1.3}
+                    className={played ? s.seekWavePlayed : inMix ? s.seekWaveMix : s.seekWaveIdle}
+                  />
+                );
+              })}
+            </svg>
+          ) : (
+            <>
+              <span className={s.seekBuffered} style={{ width: pct(buffered) }} />
+              <span className={s.seekPlayed} style={{ width: pct(shown) }} />
+            </>
+          )}
+          {hasMixPoint && typeof mixFadeSec === 'number' && mixFadeSec > 0 ? (
+            <span
+              className={s.seekMixZone}
+              style={{
+                left: pct(mixOutAt as number),
+                width: `${Math.max(0.5, (Math.min(mixFadeSec, duration - (mixOutAt as number)) / duration) * 100)}%`,
+              }}
+              aria-hidden="true"
+            />
+          ) : null}
+          {hasMixPoint ? (
+            <span
+              className={s.seekMixPin}
+              data-mix-point="true"
+              style={{ left: pct(mixOutAt as number) }}
+              title={mixLabel ?? 'AutoMix transition point'}
+              aria-hidden="true"
+            />
+          ) : null}
           {known
             ? spans
                 .filter((m) => m.kind !== 'commercial')
@@ -284,6 +375,8 @@ export function SeekBar({
                 <span className={s.seekHintWho}>{hintPin.who}</span>
                 {hintPin.label ? <span>{hintPin.label}</span> : null}
               </span>
+            ) : hintNearMix && mixLabel ? (
+              <span className={s.seekHintChapter}>{mixLabel}</span>
             ) : hintSpan && SPAN_NAMES[hintSpan.kind] ? (
               <span className={s.seekHintChapter}>{SPAN_NAMES[hintSpan.kind]}</span>
             ) : hintChapter?.title ? (

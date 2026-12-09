@@ -313,3 +313,20 @@ def test_library_v2_discovery_feeds_are_cleaned_too():
                  '/api/artist/abc/discography/gap-fill'):
         assert cg._DEEP.match(path), path
     assert not cg._DEEP.match('/api/artist/abc/discography/other')
+
+
+def test_album_more_drops_explicit_similar_albums_for_the_kid(kid, member, monkeypatch):
+    """the album page's "you might also like" row: an explicit album never
+    shows on a kids profile (the guard's deep clean)"""
+    import core.player.album_more as am
+    payload = {'featured_on': [], 'similar_albums': [
+        {'id': 1, 'title': 'Clean', 'explicit': 0},
+        {'id': 2, 'title': 'Dirty', 'explicit': 1},
+        {'id': 3, 'title': 'Unknown', 'explicit': None},
+    ]}
+    monkeypatch.setattr(am, 'album_more', lambda *a, **k: json.loads(json.dumps(payload)))
+    kid_titles = [a['title'] for a in
+                  _client_as(kid).get('/api/player/music/album/7/more').get_json()['similar_albums']]
+    assert kid_titles == ['Clean', 'Unknown']
+    mem = _client_as(member).get('/api/player/music/album/7/more').get_json()['similar_albums']
+    assert len(mem) == 3

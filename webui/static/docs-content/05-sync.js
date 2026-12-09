@@ -288,6 +288,19 @@ Some playlists change on their own: a weekly chart, a discovery mix, a Beatport 
 - A song still in one of your personalized playlists is kept by it, rotating or not, so the cleaner's retention window never removes a song a mix is still playing you
 - Use **Reconcile** or **Replace** sync mode with Rotating. **Append only** keeps every song in the server playlist, and a song in a server playlist is kept while curation signals are on
 
+## Arrange a mirror yourself
+
+A mirror normally is its source: every refresh puts it back in the source's order. Turn on **Arrange it yourself** in a mirrored playlist's **Settings** and it becomes yours to curate, while it still brings in what the source adds.
+
+- **Add songs** works like it does on your own playlists: search your library and every source, or **Can't find it? Add it by name** for a song nobody has yet. A song added by name waits as a placeholder: it is matched like any other song when it turns up, and sent to the wishlist by the usual sync
+- Drag songs into any order. Your songs (marked **Yours**) and your order stay through every refresh
+- A song the source adds goes in after the song before it in the source, and after anything you put right behind that one
+- Remove a song the source still lists and it stays gone
+- **Keep songs the source drops**: a song that leaves the source, or goes missing from its catalogue, stays (marked **Kept**) until you remove it
+- Your server playlist follows this order after every sync, whatever the sync mode, and in place: it keeps its identity and artwork (Replace keeps the playlist too), and a song matched late lands in its spot, not at the end
+- Songs you add only on the server: with **Append only** they stay, right after the song they followed there. Reconcile and Replace take them off as usual
+- Turning it off hands the playlist back to its source on the next refresh: your songs go, the source's order comes back, and the songs you removed are forgotten
+
 ## Bootlegs, edits and unofficial remixes
 
 Some tracks are in no catalog: a bootleg, a DJ edit, an unofficial remix. Discovery can't match them, so they wait in the **Wing It Pool**, and picking the original there would download the wrong recording. Turn on **Find uncatalogued tracks** in a playlist's **Settings** and SoulSync looks for them by the playlist's own artist and title instead.

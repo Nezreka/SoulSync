@@ -650,12 +650,20 @@ def _format_strategy_query(search_type: str, query: str, extra: list) -> str:
     return ("%s: %s %s" % (search_type, query, params)).strip()
 
 
+def _search_words(text):
+    from core.video.slskd_search import search_words
+    return search_words(text)
+
+
 def custom_query(body):
     """The words the user typed into manual search, or None to search the
     usual way (#2121). Like Prowlarr's own search box: run as typed, one text
     query, no ids or structured search added. Capped so it stays a query."""
+    from core.video.slskd_search import search_words
     body = body if isinstance(body, dict) else {}
-    q = " ".join(str(body.get("query") or "").split())[:200]
+    # the words as typed, minus punctuation no release name carries: a typed
+    # "Avengers: Endgame" finds what "Avengers Endgame" does (#2504)
+    q = search_words(body.get("query"))[:200]
     return q or None
 
 
@@ -768,7 +776,7 @@ def _torrent_lane_hits(body, scope, title, want_season, want_episode, source):
     if source == "torrent":
         from core.video.extto_search import extto_search
         try:
-            eres = extto_search(typed or title, limit=25, timeout=EXTTO_PAGE_TIMEOUT_SECONDS,
+            eres = extto_search(typed or _search_words(title), limit=25, timeout=EXTTO_PAGE_TIMEOUT_SECONDS,
                                 resolve_magnets=False, max_candidates=1)
         except Exception as exc:   # noqa: BLE001 - one half must not sink the lane
             eres = {"configured": True, "error": str(exc), "hits": []}
@@ -1936,7 +1944,7 @@ def register_routes(bp):
             raw, live = sres["hits"], True
         elif source == "extto":
             from core.video.extto_search import extto_search
-            eres = extto_search(custom_query(body) or title, limit=25, timeout=EXTTO_PAGE_TIMEOUT_SECONDS,
+            eres = extto_search(custom_query(body) or _search_words(title), limit=25, timeout=EXTTO_PAGE_TIMEOUT_SECONDS,
                                  resolve_magnets=False, max_candidates=1)
             if not eres.get("configured"):
                 return jsonify({"scope": scope, "results": [], "queries": queries, "error": "EXT.to requires FlareSolverr — set flaresolverr.url."})
@@ -1994,7 +2002,7 @@ def register_routes(bp):
         profile, _pid = _profile_for_request(get_video_db(), body)
         if source == "extto":
             from core.video.extto_search import extto_search
-            eres = extto_search(typed or title, limit=25, timeout=EXTTO_PAGE_TIMEOUT_SECONDS,
+            eres = extto_search(typed or _search_words(title), limit=25, timeout=EXTTO_PAGE_TIMEOUT_SECONDS,
                                  resolve_magnets=False, max_candidates=1)
             if not eres.get("configured"):
                 return jsonify({"queries": queries, "error": "EXT.to requires FlareSolverr — set flaresolverr.url."})

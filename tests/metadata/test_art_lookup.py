@@ -26,7 +26,7 @@ def test_free_sources_always_available():
 
 
 def test_unknown_or_unsupported_source_unavailable():
-    assert art_lookup.is_art_source_available("tidal") is False  # deferred
+    assert art_lookup.is_art_source_available("lastfm") is False
     assert art_lookup.is_art_source_available("genius") is False
     assert art_lookup.is_art_source_available("") is False
 
@@ -51,9 +51,11 @@ def test_available_sources_lists_free_plus_connected_spotify(monkeypatch):
     import core.metadata.registry as registry
     monkeypatch.setattr(registry, "get_client_for_source", lambda s: object())
     avail = art_lookup.available_art_sources()
-    assert avail == ["caa", "deezer", "itunes", "spotify", "audiodb"]
+    assert avail == ["caa", "itunes", "deezer", "qobuz", "tidal", "spotify", "audiodb"]
     monkeypatch.setattr(registry, "get_client_for_source", lambda s: None)
     assert "spotify" not in art_lookup.available_art_sources()
+    assert "qobuz" not in art_lookup.available_art_sources()
+    assert "tidal" not in art_lookup.available_art_sources()
 
 
 # ---------------------------------------------------------------------------
