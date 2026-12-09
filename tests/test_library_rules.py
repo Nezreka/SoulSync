@@ -1212,6 +1212,96 @@ def test_the_journal_keeps_what_the_catalogue_was_pointed_at(config, db, folders
     assert sorted(saved) == ["01 - Take 1.flac"]
 
 
+def _remove_blocked(monkeypatch, name):
+    real_remove = os.remove
+
+    def busy(path):
+        if R.OLD_SUFFIX in str(path) and str(path).endswith(name):
+            raise PermissionError("the file is open in another program")
+        real_remove(path)
+    monkeypatch.setattr(os, "remove", busy)
+    return real_remove
+
+
+def test_a_crash_then_a_locked_database_never_loses_a_track(config, db, folders, extras,
+                                                            monkeypatch):
+    main, _ = folders
+    monkeypatch.setattr(R, "request_media_scan", lambda reason: True)
+    monkeypatch.setattr(R, "_same_drive", lambda src, dst: False)
+    shown = _owned_demo(db, main)
+    moved = extras["Underground"] / "Basement" / "Demo"
+    # first pass: the cover's old copy is deleted, the track's is still open
+    real_remove = _remove_blocked(monkeypatch, ".flac")
+    done = R.move_owned(apply=True, database=db, library="underground", album_ids=shown)
+    assert done["pending"] == 1
+    assert _journal_rows(db) == [(shown[0], "deleting")]
+    # a retry crashes part way (the server stops before it writes "deleting")
+    real_journal = R._journal
+
+    def crash_at_deleting(database, album_id, **fields):
+        if fields.get("stage") == "deleting":
+            raise RuntimeError("the server stopped")
+        real_journal(database, album_id, **fields)
+    monkeypatch.setattr(R, "_journal", crash_at_deleting)
+    R.recover_moves(db)
+    # the stage never goes back: the catalogue already points at the copy
+    assert _journal_rows(db) == [(shown[0], "deleting")]
+    # the next start finds the database locked: a repoint would fail now
+    monkeypatch.setattr(R, "_journal", real_journal)
+    monkeypatch.setattr(os, "remove", real_remove)
+
+    def locked(*args, **kwargs):
+        raise RuntimeError("database is locked")
+    monkeypatch.setattr(R, "_repoint", locked)
+    R.recover_moves(db)
+    # every track and the cover are still there, once, in the new folder
+    assert (moved / "01 - Take 1.flac").is_file() and (moved / "cover.jpg").is_file()
+    assert _journal_rows(db) == []
+
+
+def test_a_failed_repoint_never_removes_the_only_copy(config, db, folders, extras, monkeypatch):
+    import shutil
+    main, _ = folders
+    album_id = _owned_demo(db, main)[0]
+    src = main / "Basement" / "Demo"
+    dst = extras["Underground"] / "Basement" / "Demo"
+    files = R._tree_files(str(src))
+    shutil.copytree(src, dst)
+    _cut_short(db, album_id, src, dst, "repointing", files=files)
+    os.remove(src / "cover.jpg")  # its source is gone: the copy is the only one
+
+    def locked(*args, **kwargs):
+        raise RuntimeError("database is locked")
+    monkeypatch.setattr(R, "_repoint", locked)
+    with pytest.raises(RuntimeError):
+        R._finish_copy(db, album_id, str(src), str(dst), files, str(extras["Underground"]),
+                       placed=files)
+    assert (dst / "cover.jpg").is_file()
+    # the track's source is there as it was: its copy goes, as before
+    assert not (dst / "01 - Take 1.flac").exists() and (src / "01 - Take 1.flac").is_file()
+    # and the next start tries the repoint again
+    assert _journal_rows(db) == [(album_id, "repointing")]
+
+
+def test_a_kept_file_goes_back_while_others_wait(config, db, folders, extras, monkeypatch):
+    main, _ = folders
+    monkeypatch.setattr(R, "request_media_scan", lambda reason: True)
+    monkeypatch.setattr(R, "_same_drive", lambda src, dst: False)
+    shown = _owned_demo(db, main)
+    src = main / "Basement" / "Demo"
+    tomb = R._beside(str(src), R.OLD_SUFFIX)
+    # the library names the old track again; the old cover is still open
+    monkeypatch.setattr(R, "_active_paths",
+                        lambda database, paths: {str(src / "01 - Take 1.flac")})
+    _remove_blocked(monkeypatch, "cover.jpg")
+    done = R.move_owned(apply=True, database=db, library="underground", album_ids=shown)
+    assert done["pending"] == 1
+    # the kept track is where its row says, not in the hidden old folder
+    assert (src / "01 - Take 1.flac").is_file()
+    assert sorted(os.listdir(tomb)) == ["cover.jpg"]
+    assert done["items"][0]["left"] == [str(src / "01 - Take 1.flac")]
+
+
 def test_recovery_waits_for_a_running_move(config, db, folders, extras, monkeypatch):
     main, _ = folders
     album_id = _owned_demo(db, main)[0]

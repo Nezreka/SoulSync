@@ -954,14 +954,19 @@ def _same_drive(src: str, dst_parent: str) -> bool:
         return False
 
 
+def _stamp(path: str) -> List[int]:
+    """[size, mtime_ns] of one file, as the journal keeps it"""
+    st = os.stat(path)
+    return [int(st.st_size), int(st.st_mtime_ns)]
+
+
 def _tree_files(root: str) -> Dict[str, List[int]]:
     """every file under root: relative path -> [size, mtime_ns]"""
     out: Dict[str, List[int]] = {}
     for base, _dirs, files in os.walk(root):
         for name in files:
             full = os.path.join(base, name)
-            st = os.stat(full)
-            out[os.path.relpath(full, root)] = [int(st.st_size), int(st.st_mtime_ns)]
+            out[os.path.relpath(full, root)] = _stamp(full)
     return out
 
 
@@ -1137,10 +1142,23 @@ def _delete_compared(src: str, placed: Dict[str, List[int]]) -> Tuple[List[str],
             except OSError:
                 pass
     if pending:
-        # the old folder stays hidden until the rest can go: what else is
-        # in it is left, and goes back once the pending files are gone
-        others = sorted(os.path.join(tomb, rel) for rel in _tree_files(tomb))
-        return [p for p in others if p not in pending], pending
+        # the old folder stays hidden with only the files still to remove.
+        # everything else in it (a file the library took back, one that
+        # arrived or changed) goes back to its place now: a row names it there
+        waiting = {os.path.normpath(p) for p in pending}
+        back: List[str] = []
+        for rel in sorted(_tree_files(tomb)):
+            here = os.path.join(tomb, rel)
+            if os.path.normpath(here) in waiting:
+                continue
+            target = os.path.join(src, rel)
+            if os.path.lexists(target):
+                back.append(here)  # never over a file there: left in the old folder
+                continue
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            os.rename(here, target)
+            back.append(target)
+        return back, pending
     if not _tree_files(tomb):
         shutil.rmtree(tomb, ignore_errors=True)
         return _left_in(src), []
@@ -1186,24 +1204,42 @@ def _finish_copy(database: Any, album_id: int, src: str, dst: str,
         placed = {rel: stamp for rel, stamp in files.items()
                   if os.path.isfile(os.path.join(dst, rel))
                   and os.path.getsize(os.path.join(dst, rel)) == stamp[0]}
-    _journal(database, album_id, stage="repointing", files=placed)
+    tomb = _beside(src, OLD_SUFFIX)
+    if not repointed:
+        # never back from "deleting": a crash after this write would make the
+        # next start repoint again, and a failed repoint undo the copies of
+        # sources already gone
+        _journal(database, album_id, stage="repointing", files=placed)
     try:
         if not repointed:
             _repoint(database, src, dst, only=placed)
     except Exception:
-        for rel in placed:
+        # the copy goes only where its source is still there as it was: a
+        # copy whose source is gone is the only one left, and stays
+        stranded = []
+        for rel, stamp in placed.items():
+            sources = [os.path.join(base, rel) for base in (src, tomb)]
+            if not any(os.path.isfile(p) and _stamp(p) == list(stamp) for p in sources):
+                stranded.append(rel)
+                continue
             try:
                 os.remove(os.path.join(dst, rel))
             except OSError:
                 pass
         for base, _dirs, _files in os.walk(dst, topdown=False):
             _prune_empty(base, library_root)
-        _journal(database, album_id)
+        if stranded:
+            # the catalogue must still be pointed at those: the next start
+            # tries the repoint again
+            logger.warning("[Secondary library] %d file(s) of %s exist only in %s now;"
+                           " the catalogue will be pointed there at the next start",
+                           len(stranded), src, dst)
+        else:
+            _journal(database, album_id)
         raise
     _journal(database, album_id, stage="deleting")
     # a file the catalogue names again (a scan took the old copy back while
     # it could not be removed) stays: deleting it would break that row
-    tomb = _beside(src, OLD_SUFFIX)
     in_use = _active_paths(database, [os.path.join(base, rel) for rel in placed
                                       for base in (src, tomb)])
     kept = [rel for rel in placed
