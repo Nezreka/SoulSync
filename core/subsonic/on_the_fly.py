@@ -493,6 +493,22 @@ def _best_candidate(entries, title: str, artist: str, duration_ms: int) -> Optio
             score += 0.5            # youtube music's own upload of the track
         if score > best_score:
             best, best_score = e, score
+    if best is None and names and duration_ms:
+        # The title written in another script (e.g. "*Asterisk" for "＊〜アスタリスク〜"):
+        # the artist's own channel and a length within 2 s still pin the track down (#2515).
+        for e in entries:
+            dur = e.get("duration")
+            got_t = _fold(e.get("title"))
+            channel = _fold(e.get("channel") or e.get("uploader"))
+            title_words = _words(got_t)
+            if (
+                dur
+                and abs(float(dur) - duration_ms / 1000.0) <= 2.0
+                and any(n in channel for n in names)
+                and not any(w in title_words for w in _ODD_TAKES if " " not in w)
+                and not any(w in got_t for w in _ODD_TAKES if " " in w)
+            ):
+                return e
     return best
 
 
