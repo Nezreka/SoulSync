@@ -36,7 +36,10 @@ def test_a_library_file_gets_its_length_and_keeps_every_tag(tmp_path):
     tagged.tags["\xa9ART"] = ["Cosmic Quest"]
     tagged.tags["covr"] = [MP4Cover(b"\xff\xd8\xff\xe0fakejpeg", imageformat=MP4Cover.FORMAT_JPEG)]
     tagged.tags["----:com.apple.iTunes:MusicBrainz Track Id"] = [MP4FreeForm(b"mb-123")]
-    tagged.save()
+    # mutagen's own save: once anything imported core.tag_writer, MP4.save is
+    # mp4_guard's and remuxes a fragmented file first, which would fix this
+    # fixture before the repair under test ever ran (order-dependent failure)
+    getattr(MP4.save, "__wrapped__", MP4.save)(tagged)
     before = dict(MP4(str(path)).tags)
     assert remux.reads_zero_length(path)
 

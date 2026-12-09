@@ -739,6 +739,8 @@ def db_applier(database) -> Callable[[List[SwapItem]], None]:
                      item.file_id, item.track_id))
                 if cur.rowcount != 1:
                     raise RuntimeError(f"no library row for {os.path.basename(item.old_local)}")
+                from core.library2.track_files import notify_file_moved
+                notify_file_moved(conn, item.old_local, item.new_local or item.new_stored, track_id=item.track_id)
             try:
                 from core.library2.track_files import rank_files_by_profile
                 rank_files_by_profile(conn, [i.track_id for i in items])

@@ -711,3 +711,33 @@ def test_sidecars_are_read_back_after_a_scan(db, tmp_path):
     assert job.sweep_sidecars()
     assert not job.sweep_sidecars()
     assert [m["kind"] for m in service.best_for(db, files[1], None, 1400)] == ["recap", "intro"]
+
+
+def test_a_titles_markers_never_count_the_whole_library(db, monkeypatch):
+    """opening or editing one title's markers used to work out the job's counts
+    (every video file, a COUNT(DISTINCT) over segments) and send them back,
+    though nothing showing the markers reads them"""
+    from api.video.markers import item_view
+
+    def counted(*a, **k):
+        raise AssertionError("the markers view counted the library")
+    monkeypatch.setattr(MarkerJob, "status", counted)
+    view = item_view(db, "movie", 987654)
+    assert view["success"] is True and "job" not in view
+
+
+def test_a_caught_up_marker_job_is_idle_to_the_live_strip(db):
+    """the real job with nothing to do: the bell's strip reads it as idle,
+    shows no lane for it and never counts the library while open (it said
+    \"nothing to do\", which the strip took for waiting and counted every 45 s)"""
+    import api.background_work as bw
+
+    job = _job(db)
+    job.enabled = lambda: True
+    job.when = lambda: "always"
+    assert job.tick() is False
+    asked = []
+    job._counts.get = lambda max_age=0: asked.append(max_age)
+    st = bw._live_status(job)
+    assert bw._job_state(st) == "idle", st.get("waiting")
+    assert asked == []

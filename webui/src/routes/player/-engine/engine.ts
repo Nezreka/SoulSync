@@ -16,6 +16,7 @@
  * engine is tested with fakes and nothing here knows about react.
  */
 
+import type { TrackAnalysis, TransitionPlan } from './automix';
 import type { LevelPrefs, Loudness, VideoLoudness } from './loudness';
 import type { Queue } from './queue';
 import type { Tracks, TrackPrefs } from './tracks';
@@ -23,6 +24,13 @@ import type { Chapter, ItemType, MediaKind, Part, PlayItem, RepeatMode } from '.
 import type { Cue } from './vtt';
 
 import {
+  computeTransitionPlan,
+  decodeTrackBlob,
+  getAutoMixMode,
+  scheduleWebAudioBridge,
+} from './automix';
+import {
+  getCachedTrackBlob,
   getCrossfadeSeconds,
   prefetchUpcomingTracks,
   shouldCrossfade,
@@ -91,6 +99,17 @@ export const QUALITIES: Quality[] = ['auto', 'original', '1080p', '720p', '480p'
 /** the converter's rungs, tallest first: auto steps down them after stalling */
 export const RUNGS = ['1080p', '720p', '480p'] as const;
 
+/** technical audio spec for a music track (/api/player/playable/track/<id>) */
+export interface AudioInfo {
+  format?: string | null;
+  bitrate_kbps?: number | null;
+  sample_rate?: number | null;
+  bit_depth?: number | null;
+  size_bytes?: number | null;
+  quality_tier?: string | null;
+  lossless?: boolean;
+}
+
 export interface Playable {
   url: string;
   /** set when the url is the converted stream: it starts at ?t= and can't seek by range */
@@ -101,6 +120,8 @@ export interface Playable {
   transcode_unavailable?: string;
   /** a song converted for this browser: the url is its converted copy (a real file, it seeks) */
   converted?: ConvertedInfo | null;
+  /** audio quality facts for the quality chip and stats for nerds */
+  audio?: AudioInfo | null;
   /** where the bytes come from: 'disk', or the media server ('plex', 'jellyfin', 'navidrome') */
   via?: string;
   /** how long the server took to find the file (a sleeping drive shows here) */
@@ -179,6 +200,12 @@ export interface EngineDeps {
   levelDetached?: (el: HTMLMediaElement, linear: number) => (() => void) | null;
   /** what's playing as sound, for visuals that follow it; absent or null: none */
   analyser?: (el: HTMLMediaElement) => AnalyserNode | null;
+  /** running shared Web Audio context for sample-accurate gapless scheduling */
+  audioContext?: () => AudioContext | null;
+  /** batch-fetch waveform, BPM, Camelot key, and Smart Fade cue points */
+  trackAnalysisBatch?: (ids: readonly string[]) => Promise<Record<string, TrackAnalysis>>;
+  /** reorder upcoming tracks for DJ flow (sonic embedding + Camelot + BPM) */
+  flowOrder?: (trackIds: readonly string[], seedId: string) => Promise<string[] | null>;
   /** the lock screen / media keys (navigator.mediaSession), when there is one */
   mediaSession?: MediaSession | null;
   setInterval: (fn: () => void, ms: number) => unknown;
@@ -241,6 +268,10 @@ export interface PlayerState {
   resumeAsk: { at: number; key: string; auto?: boolean } | null;
   /** volume levelling on what's playing: dB, and what it's from (null: not levelled) */
   level: LevelInfo | null;
+  /** music analysis for the active track (waveform, BPM, Camelot, Smart Fade cues) */
+  trackAnalysis: TrackAnalysis | null;
+  /** computed AutoMix transition plan into the next queued track */
+  transitionPlan: TransitionPlan | null;
 }
 
 /** what levelling did to the item playing (stats for nerds, the settings page) */
@@ -289,6 +320,8 @@ export interface SourceInfo {
   mime?: string | null;
   /** a song converted for this browser (alac to flac): what, and whether it was ready */
   converted?: ConvertedInfo | null;
+  /** audio quality metadata for music tracks */
+  audio?: AudioInfo | null;
 }
 
 export interface FileFacts {
@@ -390,6 +423,8 @@ export class PlayerEngine {
       stillWatching: false,
       autoplayNext: true,
       level: null,
+      trackAnalysis: null,
+      transitionPlan: null,
       resumed: null,
       resumeAsk: null,
     };
@@ -945,6 +980,8 @@ export class PlayerEngine {
     this.loadToken++;
     this.cancelCrossfade?.();
     this.cancelCrossfade = null;
+    this.cancelGaplessBridge?.();
+    this.cancelGaplessBridge = null;
     for (const el of Object.values(this.media)) {
       if (!el) continue;
       el.pause();
@@ -978,6 +1015,8 @@ export class PlayerEngine {
       cues: [],
       subtitleLoading: false,
       resumed: null,
+      trackAnalysis: null,
+      transitionPlan: null,
     });
     this.hold = null;
     this.answerPending('resume');
@@ -1196,6 +1235,7 @@ export class PlayerEngine {
         file: playable.file ?? null,
         mime: playable.mime ?? null,
         converted: playable.converted ?? null,
+        audio: playable.audio ?? null,
       },
       transcode: playable.transcode ?? null,
     });
@@ -1418,6 +1458,8 @@ export class PlayerEngine {
     // a person picked something: an old song still fading out stops
     this.cancelCrossfade?.();
     this.cancelCrossfade = null;
+    this.cancelGaplessBridge?.();
+    this.cancelGaplessBridge = null;
     if (this.state.stillWatching) this.set({ stillWatching: false });
   }
 
@@ -1501,7 +1543,113 @@ export class PlayerEngine {
 
   private crossfadeInFlightKey: string | null = null;
   private cancelCrossfade: (() => void) | null = null;
+  private gaplessScheduledKey: string | null = null;
+  private cancelGaplessBridge: (() => void) | null = null;
   private lastPrefetchKey: string | null = null;
+  private readonly analysisCache = new Map<string, TrackAnalysis | null>();
+  private lastAnalysisKey: string | null = null;
+
+  /** Recompute the current track's AutoMix transition plan (e.g. after switching AutoMix mode). */
+  refreshTransitionPlan() {
+    const item = this.state.item;
+    if (!item || item.type !== 'track') {
+      if (this.state.trackAnalysis || this.state.transitionPlan) {
+        this.set({ trackAnalysis: null, transitionPlan: null });
+      }
+      return;
+    }
+    const to = Q.nextIndex(this.state.queue, true);
+    const nextItem = to !== null ? this.state.queue.items[to] : null;
+    const currA = this.analysisCache.get(item.id) ?? null;
+    const nextA = nextItem ? (this.analysisCache.get(nextItem.id) ?? null) : null;
+    const plan = computeTransitionPlan(
+      item,
+      nextItem,
+      currA,
+      nextA,
+      getAutoMixMode(),
+      getCrossfadeSeconds() || 12,
+      this.state.duration,
+    );
+    this.set({ trackAnalysis: currA, transitionPlan: plan });
+  }
+
+  /** Reorder upcoming music tracks in the queue so they flow like a DJ set. */
+  async flowQueue(): Promise<boolean> {
+    if (!this.deps.flowOrder) return false;
+    const q = this.state.queue;
+    if (q.index < 0 || q.index >= q.items.length) return false;
+    const current = q.items[q.index];
+    if (!current || current.type !== 'track') return false;
+    const ahead = q.items.slice(q.index + 1);
+    const aheadTracks = ahead.filter((it) => it.type === 'track');
+    if (aheadTracks.length < 2) return false;
+
+    const orderedIds = await this.deps.flowOrder(
+      [current.id, ...aheadTracks.map((it) => it.id)],
+      current.id,
+    );
+    if (!orderedIds || orderedIds.length < 2) return false;
+
+    const byId = new Map<string, PlayItem>();
+    for (const it of aheadTracks) byId.set(it.id, it);
+    const reordered: PlayItem[] = [];
+    const placed = new Set<string>();
+    for (const id of orderedIds) {
+      if (id === current.id || placed.has(id)) continue;
+      const found = byId.get(id);
+      if (found) {
+        reordered.push(found);
+        placed.add(id);
+      }
+    }
+    for (const it of ahead) {
+      if (it.type !== 'track' || !placed.has(it.id)) reordered.push(it);
+    }
+
+    const nextItems = [...q.items.slice(0, q.index + 1), ...reordered];
+    this.set({
+      queue: {
+        ...q,
+        items: nextItems,
+      },
+    });
+    this.lastAnalysisKey = null;
+    this.refreshTransitionPlan();
+    return true;
+  }
+
+  private ensureAnalysisForWindow() {
+    if (!this.deps.trackAnalysisBatch) return;
+    const item = this.state.item;
+    if (!item || item.type !== 'track') return;
+    const to = Q.nextIndex(this.state.queue, true);
+    const nextItem = to !== null ? this.state.queue.items[to] : null;
+    const key = `${item.id}:${nextItem?.id ?? ''}:${getAutoMixMode()}`;
+    if (this.lastAnalysisKey === key) return;
+    this.lastAnalysisKey = key;
+
+    const wantIds = [item.id, ...(nextItem?.type === 'track' ? [nextItem.id] : [])].filter(
+      (id) => !this.analysisCache.has(id),
+    );
+    if (!wantIds.length) {
+      this.refreshTransitionPlan();
+      return;
+    }
+    void this.deps
+      .trackAnalysisBatch(wantIds)
+      .then((res) => {
+        for (const id of wantIds) this.analysisCache.set(id, res[id] ?? null);
+        if (this.analysisCache.size > 120) {
+          const oldest = this.analysisCache.keys().next().value;
+          if (oldest !== undefined) this.analysisCache.delete(oldest);
+        }
+        this.refreshTransitionPlan();
+      })
+      .catch(() => {
+        this.refreshTransitionPlan();
+      });
+  }
 
   private checkCrossfadeAndPrefetch(el: HTMLMediaElement, position: number) {
     const item = this.state.item;
@@ -1513,32 +1661,83 @@ export class PlayerEngine {
       this.lastPrefetchKey = qKey;
       prefetchUpcomingTracks(this.state.queue.items, this.state.queue.index);
     }
+    this.ensureAnalysisForWindow();
+
     const dur = this.state.duration || (Number.isFinite(el.duration) ? el.duration : 0);
-    const cfSec = getCrossfadeSeconds();
-    if (sleepAtEnd || cfSec <= 0 || dur <= cfSec + 2) return;
-    const remaining = dur - position;
-    if (remaining > cfSec || remaining <= 0.35) return;
-    const fadeKey = `${this.state.queue.index}:${item.id}`;
-    if (this.crossfadeInFlightKey === fadeKey) return;
+    if (sleepAtEnd || dur <= 2) return;
     const to = Q.nextIndex(this.state.queue, true);
     if (to === null) return;
     const nextItem = this.state.queue.items[to];
-    if (!shouldCrossfade(item, nextItem, cfSec)) return;
+    if (!nextItem || nextItem.type !== 'track') return;
+
+    const mode = getAutoMixMode();
+    const cfSec = getCrossfadeSeconds();
+    const currA = this.analysisCache.get(item.id) ?? null;
+    const nextA = this.analysisCache.get(nextItem.id) ?? null;
+    const plan =
+      this.state.transitionPlan ??
+      computeTransitionPlan(item, nextItem, currA, nextA, mode, cfSec || 12, dur);
+    const remaining = dur - position;
+
+    // Sample-accurate Web Audio gapless bridge when fading is off or on an album segue.
+    if (!plan || plan.fadeSec <= 0) {
+      const gapKey = `${this.state.queue.index}:${item.id}->${nextItem.id}`;
+      if (remaining > 0.08 && remaining <= 1.2 && this.gaplessScheduledKey !== gapKey) {
+        const ctx = this.deps.audioContext?.();
+        const blob = getCachedTrackBlob(nextItem.id);
+        if (ctx && blob) {
+          this.gaplessScheduledKey = gapKey;
+          const vol = this.state.muted ? 0 : Math.min(1, this.state.volume);
+          void decodeTrackBlob(ctx, nextItem.id, blob).then((buf) => {
+            if (!buf || this.gaplessScheduledKey !== gapKey) return;
+            const liveRemaining =
+              (this.state.duration || el.duration || dur) - (el.currentTime || position);
+            if (liveRemaining <= 0.02 || liveRemaining > 2.0) return;
+            this.cancelGaplessBridge?.();
+            const handoff = scheduleWebAudioBridge(ctx, buf, {
+              delaySec: liveRemaining,
+              offsetSec: 0,
+              fadeSec: 0,
+              targetGain: vol,
+              bridgeDurationSec: 0.45,
+            });
+            this.cancelGaplessBridge = handoff.cancel;
+          });
+        }
+      }
+      return;
+    }
+
+    // Legacy crossfade=0 gate only applies when mode is off (handled above); Smart Fades / DJ
+    // use analysis cue points (mixOutSec) and still honor smart album gapless (plan.fadeSec === 0).
+    if (mode !== 'smart_fades' && mode !== 'dj' && !shouldCrossfade(item, nextItem, cfSec)) return;
+
+    const triggerAt = plan.mixOutSec > 0 ? plan.mixOutSec : Math.max(0, dur - plan.fadeSec);
+    if (position < triggerAt || remaining <= 0.35) return;
+
+    const fadeKey = `${this.state.queue.index}:${item.id}`;
+    if (this.crossfadeInFlightKey === fadeKey) return;
 
     this.crossfadeInFlightKey = fadeKey;
     this.cancelCrossfade?.();
+    this.cancelGaplessBridge?.();
+    this.cancelGaplessBridge = null;
     const vol = this.state.muted ? 0 : Math.min(1, this.state.volume);
-    this.cancelCrossfade = startEqualPowerCrossfade(el, Math.min(cfSec, remaining), vol, {
+    this.cancelCrossfade = startEqualPowerCrossfade(el, Math.min(plan.fadeSec, remaining), vol, {
       // the tail keeps the level its song played at; the next song comes in at its own
       outLevel: this.levelLinear,
       levelOut: this.deps.levelDetached,
       inVolume: () => (this.state.muted ? 0 : this.elementVolume(el)),
+      tempoRatio: plan.tempoMatched ? plan.tempoRatio : 1,
     });
     this.save(true);
     this.stopSaving();
     this.tellEnded();
     this.set({ queue: Q.goTo(this.state.queue, to) });
-    void this.load({ live: this.state.live });
+    void this.load({
+      live: this.state.live,
+      startAt: plan.mixInSec > 0 ? plan.mixInSec : undefined,
+    });
   }
 
   private checkSleep() {

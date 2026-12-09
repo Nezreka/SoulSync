@@ -813,7 +813,12 @@ def test_full_retag_uses_existing_writer_for_rich_tags_and_keeps_manual_values(i
     assert hashlib.sha256(path.read_bytes()).hexdigest() == before  # refresh is catalogue-only
     preview = retag.tag_preview(retag.track_contexts(imported_conn, [tid]))[0]
     assert any(d['file_key'] == 'mood' and d['manual'] and d['provider_value'] == 'Provider mood' for d in preview['diff'])
-    stats = retag.write_tags(legacy_db, [tid], embed_cover=False)
+    # the Retag modal's write (options set): the plain Write Tags keeps to
+    # 3.6.1's core tags since d8e36178b, so style, mood, copyright and isrc
+    # come from this path, each where its setting allows. the catalogue's
+    # lyrics go in only when the retag fetched them (lyrics: fetch, a network
+    # call), so the file keeps having none
+    stats = retag.write_tags(legacy_db, [tid], embed_cover=False, options={})
     assert stats['written'] == 1
     tags = read_file_tags(str(path))
     assert not tags['error']
@@ -823,12 +828,12 @@ def test_full_retag_uses_existing_writer_for_rich_tags_and_keeps_manual_values(i
     assert tags['copyright'] == 'Copyright 2024'
     assert tags['isrc'] == 'USABC2400001'
     assert tags['bpm'] == 125
-    assert tags['lyrics'] == 'Complete provider lyrics'
+    assert not tags.get('lyrics')
     audio = File(path)
     assert read_tag(audio, 'SPOTIFY_TRACK_ID', get_mutagen_symbols()) == 'sp1'
     assert read_tag(audio, 'DEEZER_TRACK_ID', get_mutagen_symbols()) == 'dz-track'
     preview = retag.tag_preview(retag.track_contexts(imported_conn, [tid]))[0]
-    assert not any(d['file_key'] in {'bpm', 'lyrics', 'mood', 'style', 'copyright', 'isrc'} for d in preview['diff'])
+    assert not any(d['file_key'] in {'bpm', 'mood', 'style', 'copyright', 'isrc'} for d in preview['diff'])
 
 
 def test_full_refresh_respects_hand_tagged_mapped_paths(imported_conn, legacy_db, monkeypatch, tmp_path):

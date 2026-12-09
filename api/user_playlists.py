@@ -56,12 +56,14 @@ def _own_user_playlist(database, playlist_id):
     return playlist if up.is_user_playlist(playlist) else None
 
 
-def _playlist_for(database, playlist_id, need):
+def _playlist_for(database, playlist_id, need, *, curated_ok=False):
     """(playlist, role, None) when the active profile may do ``need`` ('read',
     'edit' or 'own') on this user playlist, else (None, role, error response).
-    not a member: 404, like a missing playlist. a member without the role: 403."""
+    not a member: 404, like a missing playlist. a member without the role: 403.
+    ``curated_ok``: a curated mirror's songs are edited here too (#2506)."""
     playlist = database.get_mirrored_playlist(playlist_id)
-    if not up.is_user_playlist(playlist):
+    editable = up.is_editable(playlist) if curated_ok else up.is_user_playlist(playlist)
+    if not editable:
         return None, None, _not_found()
     role = collab.role_of(database, playlist, get_current_profile_id())
     if role is None:
@@ -152,15 +154,23 @@ def add_user_playlist_tracks(playlist_id):
     data = request.get_json(silent=True) or {}
     try:
         database = get_database()
-        playlist, _role, refused = _playlist_for(database, playlist_id, 'edit')
+        playlist, _role, refused = _playlist_for(database, playlist_id, 'edit', curated_ok=True)
         if refused:
             return refused
         tracks = data.get('tracks')
         if not isinstance(tracks, list):
             return jsonify({"error": "tracks must be a list"}), 400
+        at = data.get('at')
+        if at is not None:
+            try:
+                at = int(at)
+            except (TypeError, ValueError):
+                return jsonify({"error": "at must be a position"}), 400
+            if at < 1:
+                return jsonify({"error": "at must be a position"}), 400
         result = up.add_tracks(
             database, playlist, tracks, allow_duplicates=data.get('allow_duplicates') is True,
-            actor=get_current_profile_id(),
+            actor=get_current_profile_id(), at=at,
         )
         if result.get('added'):
             _identify_soon(playlist_id)
@@ -286,7 +296,7 @@ def copy_mirror_to_user_playlist(mirror_id):
 def remove_user_playlist_track(playlist_id, position):
     try:
         database = get_database()
-        playlist, _role, refused = _playlist_for(database, playlist_id, 'edit')
+        playlist, _role, refused = _playlist_for(database, playlist_id, 'edit', curated_ok=True)
         if refused:
             return refused
         count = up.remove_track(database, playlist, position, actor=get_current_profile_id())
@@ -304,7 +314,7 @@ def reorder_user_playlist(playlist_id):
     data = request.get_json(silent=True) or {}
     try:
         database = get_database()
-        playlist, _role, refused = _playlist_for(database, playlist_id, 'edit')
+        playlist, _role, refused = _playlist_for(database, playlist_id, 'edit', curated_ok=True)
         if refused:
             return refused
         order = data.get('order')

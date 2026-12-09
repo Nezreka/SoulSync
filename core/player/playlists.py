@@ -99,24 +99,9 @@ def _shared(db: Any, profile_id: int) -> List[Dict[str, Any]]:
 def playable_ids(conn, ids: Iterable[int], *, scope: Any, hide_explicit: bool) -> Set[int]:
     """which of ``ids`` this profile may play: the may_play_track rule, one
     query per batch instead of one per song"""
-    from core.library2.sql_util import owned_sql
-    from core.library_scope import library_scope
-    from core.subsonic.library import _has_overrides, track_explicit_sql
-    wanted = sorted({int(i) for i in ids if i is not None})
-    out: Set[int] = set()
-    if not wanted:
-        return out
-    with library_scope(scope):
-        hidden = f" AND NOT {track_explicit_sql('t', 'al', _has_overrides(conn))}" if hide_explicit else ""
-        owned = owned_sql("track", "t")
-        for i in range(0, len(wanted), BATCH):
-            chunk = wanted[i:i + BATCH]
-            marks = ",".join("?" * len(chunk))
-            rows = conn.execute(
-                f"SELECT t.id FROM lib2_tracks t JOIN lib2_albums al ON al.id = t.album_id "
-                f"WHERE t.id IN ({marks}) AND {owned}{hidden}", chunk).fetchall()
-            out.update(int(r[0]) for r in rows)
-    return out
+    from core.profile_visibility import rules_for, visible_ids
+    rules = rules_for(hide_explicit=hide_explicit, music_scope=scope)
+    return visible_ids("track", ids, rules=rules, music_conn=conn, require_owned=True)
 
 
 def shown_rows(conn, rows: List[Dict[str, Any]], kind: str, *, hide_explicit: bool) -> List[Dict[str, Any]]:
@@ -124,24 +109,12 @@ def shown_rows(conn, rows: List[Dict[str, Any]], kind: str, *, hide_explicit: bo
     explicit (or on an explicit release), an album that's explicit, after the
     user's overrides. the lists showed them to a kids profile and the stream
     then refused them (403), so a tap did nothing and a queue stopped dead.
-    ``kind`` is "song" or "album"; rows carry ``id``"""
+    ``kind`` is "song", "album", or "artist"; rows carry ``id``"""
     if not hide_explicit or not rows:
         return rows
-    from core.subsonic.library import _has_overrides, album_explicit_sql, track_explicit_sql
-    ids = sorted({int(r["id"]) for r in rows if r.get("id") is not None})
-    overrides = _has_overrides(conn)
-    keep: Set[int] = set()
-    for i in range(0, len(ids), BATCH):
-        chunk = ids[i:i + BATCH]
-        marks = ",".join("?" * len(chunk))
-        if kind == "song":
-            sql = (f"SELECT t.id FROM lib2_tracks t JOIN lib2_albums al ON al.id = t.album_id "
-                   f"WHERE t.id IN ({marks}) AND NOT {track_explicit_sql('t', 'al', overrides)}")
-        else:
-            sql = (f"SELECT al.id FROM lib2_albums al "
-                   f"WHERE al.id IN ({marks}) AND NOT {album_explicit_sql('al', overrides)}")
-        keep.update(int(r[0]) for r in conn.execute(sql, chunk).fetchall())
-    return [r for r in rows if r.get("id") is not None and int(r["id"]) in keep]
+    from core.profile_visibility import filter_rows, rules_for
+    rules = rules_for(hide_explicit=hide_explicit)
+    return filter_rows(kind, rows, id_key="id", rules=rules, music_conn=conn)
 
 
 def playable_shuffle(conn, count: int, *, scope: Any, hide_explicit: bool, rng: Any = None) -> List[int]:

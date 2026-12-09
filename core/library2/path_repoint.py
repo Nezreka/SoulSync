@@ -516,6 +516,8 @@ def _apply_batch(database, run_id: int,
                 if not moved:
                     refused += 1   # someone changed the record since it was read
                     continue
+                from core.library2.track_files import notify_file_moved
+                notify_file_moved(conn, old_path, new_path)
                 followed: Dict[str, List[Any]] = {}
                 for table, key, column in refs:
                     keys = [r[0] for r in conn.execute(
@@ -650,6 +652,8 @@ def undo_run(database, run_id: int, *, batch: int = BATCH,
                     if back:
                         stats["restored"] += 1
                         restored_ids.append(int(entry["file_id"]))
+                        from core.library2.track_files import notify_file_moved
+                        notify_file_moved(conn, entry["new_path"], entry["old_path"])
                         try:
                             followed = json.loads(entry["refs_json"] or "{}")
                         except ValueError:

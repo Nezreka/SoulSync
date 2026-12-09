@@ -238,6 +238,7 @@ def preview_paths(templates: dict, settings: dict, scenario: str = "standard") -
     return {
         "scenario": scenario,
         "paths": paths,
-        # the template placing the disc itself means the label goes unused
-        "disc_label_used": not template_uses_disc_variable(templates.get("album_path", "")),
+        "disc_label_used": (
+            disc_label != "none" and not template_uses_disc_variable(templates.get("album_path", ""))
+        ),
     }

@@ -804,7 +804,7 @@ def update_mirrored_playlist_preferences_endpoint(playlist_id):
     try:
         data = request.get_json() or {}
         if not ({'organize_by_playlist', 'quality_profile_id', 'sync_mode', 'rotating',
-                 'allow_uncatalogued', 'private_plays'} & set(data)):
+                 'allow_uncatalogued', 'private_plays', 'curated', 'keep_removed'} & set(data)):
             return jsonify({"error": "No supported preference supplied"}), 400
 
         database = get_database()
@@ -864,6 +864,22 @@ def update_mirrored_playlist_preferences_endpoint(playlist_id):
             if private_plays is None:
                 return jsonify({"error": "Invalid private_plays"}), 400
 
+        # #2506: a curated mirror keeps your arrangement through a refresh
+        curated = keep_removed = None
+        for key in ('curated', 'keep_removed'):
+            if key in data:
+                value = parse_strict_bool(data.get(key))
+                if value is None:
+                    return jsonify({"error": f"Invalid {key}"}), 400
+                if key == 'curated':
+                    curated = value
+                else:
+                    keep_removed = value
+        if curated is not None or keep_removed is not None:
+            from core.playlists import user_playlists as _up
+            if _up.is_user_playlist(playlist):
+                return jsonify({"error": "Your own playlists are always yours to arrange"}), 400
+
         # Both fields are validated and written in ONE transaction: a rejected
         # Quality Profile used to leave the already-committed organize toggle
         # behind while the response said 400 (P2-02).
@@ -876,6 +892,8 @@ def update_mirrored_playlist_preferences_endpoint(playlist_id):
             rotating=rotating,
             allow_uncatalogued=allow_uncatalogued,
             private_plays=private_plays,
+            curated=curated,
+            keep_removed=keep_removed,
         )
         if allow_uncatalogued is not None and outcome == 'ok':
             from core.playlists import uncatalogued

@@ -423,6 +423,20 @@ def link_unlinked_downloads(cursor) -> int:
     return len(pairs)
 
 
+def notify_file_moved(
+    conn,
+    old_path: Optional[str],
+    new_path: str,
+    *,
+    track_id: Optional[int] = None,
+) -> int:
+    """Shared hook for every path mover (Reorganize, album upgrade, path repoint,
+    lossy replacement, repair moves) so per-field locks and tag undo history follow
+    the moved file."""
+    from core.metadata.field_locks import move_file_locks
+    return move_file_locks(conn, old_path, new_path, track_id=track_id)
+
+
 def repoint_file_path(conn, old_path: str, new_path: str,
                       track_id: Optional[int] = None) -> int:
     """Follow a file that moved on disk, matched by the path we stored for it.
@@ -454,7 +468,17 @@ def repoint_file_path(conn, old_path: str, new_path: str,
         "UPDATE lib2_track_files SET path=?, updated_at=CURRENT_TIMESTAMP "
         "WHERE path=? AND COALESCE(file_state,'active')<>'deleted'" + scope,
         params)
-    return int(cursor.rowcount or 0)
+    updated = int(cursor.rowcount or 0)
+    if updated > 0:
+        # the file has moved and its row with it: the locks and tag history
+        # following it are bookkeeping, and a failure there must not fail the
+        # move (an album publish reported "not published" for a file it had
+        # already put in place)
+        try:
+            notify_file_moved(conn, old_path, new_path, track_id=track_id)
+        except Exception:  # noqa: BLE001
+            logger.warning("tag locks didn't follow %s -> %s", old_path, new_path, exc_info=True)
+    return updated
 
 
 def _absence_is_credible(stored: str, keep_path: str, config_manager: Any) -> bool:

@@ -165,6 +165,7 @@ class MissingCoverArtJob(RepairJob):
     default_settings = {
         'remember_empty_lookups': False,
         'recheck_after_days': 7,
+        'include_artists': True,
     }
     auto_fix = False
 
@@ -202,6 +203,8 @@ class MissingCoverArtJob(RepairJob):
         try:
             with watching as health:
                 finished = self._scan_albums(context, result, albums, source_order, memory, health)
+                if finished and settings.get('include_artists', True):
+                    self._scan_artists(context, result)
             if memory and finished and whole_library_run(context):
                 # only a scan that saw every album may forget the missing ones,
                 # and a run in one library saw that library's albums only
@@ -361,6 +364,100 @@ class MissingCoverArtJob(RepairJob):
         # row of it is missing anything
         _resolve_complete(context.db, self.job_id, complete - flagged)
         return True
+
+    def _scan_artists(self, context, result) -> None:
+        """Scan artists missing a picture (including non-MBID artists) via verified
+        artist artwork lookups (Phase 12)."""
+        from core.metadata import artist_artwork
+        from core.metadata.artist_image import is_placeholder_artist_image
+
+        try:
+            conn = context.db._get_connection()
+        except Exception:  # noqa: BLE001
+            return
+        try:
+            has_artists = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lib2_artists'"
+            ).fetchone()
+            if not has_artists:
+                return
+            cols = {
+                str(r[1]).lower()
+                for r in conn.execute("PRAGMA table_info(lib2_artists)").fetchall()
+            }
+            if "name" not in cols or "image_url" not in cols:
+                return
+            mbid_col = "musicbrainz_id" if "musicbrainz_id" in cols else "NULL"
+            dz_col = "deezer_id" if "deezer_id" in cols else "NULL"
+            rows = conn.execute(
+                f"SELECT id, name, image_url, {mbid_col}, {dz_col} FROM lib2_artists"
+            ).fetchall()
+            has_albums = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='lib2_albums'"
+            ).fetchone() is not None
+            albums_by_artist: dict = {}
+            if has_albums:
+                alb_cols = {
+                    str(r[1]).lower()
+                    for r in conn.execute("PRAGMA table_info(lib2_albums)").fetchall()
+                }
+                alb_artist_col = (
+                    "primary_artist_id"
+                    if "primary_artist_id" in alb_cols
+                    else ("artist_id" if "artist_id" in alb_cols else None)
+                )
+                if alb_artist_col and "title" in alb_cols:
+                    for aid, atitle in conn.execute(
+                        f"SELECT {alb_artist_col}, title FROM lib2_albums WHERE title IS NOT NULL"
+                    ).fetchall():
+                        if aid is not None and atitle:
+                            albums_by_artist.setdefault(int(aid), []).append(str(atitle))
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("missing_cover_art artist scan skipped: %s", exc)
+            return
+        finally:
+            conn.close()
+
+        for artist_id, name, image_url, mbid, deezer_id in rows:
+            if context.check_stop():
+                return
+            if image_url and str(image_url).strip() and not is_placeholder_artist_image(image_url):
+                continue
+            if not name or not str(name).strip():
+                continue
+            cand = artist_artwork.candidates(
+                str(name).strip(),
+                mbid=str(mbid or "").strip(),
+                deezer_id=str(deezer_id or "").strip(),
+                allow_name_lookup=True,
+                expected_albums=albums_by_artist.get(int(artist_id), ()),
+            )
+            photos = cand.get("photos") or []
+            if not photos:
+                continue
+            best_url, source = photos[0]
+            if context.create_finding:
+                inserted = context.create_finding(
+                    job_id=self.job_id,
+                    finding_type="missing_artist_art",
+                    severity="info",
+                    entity_type="artist",
+                    entity_id=f"lib2:{artist_id}",
+                    file_path=None,
+                    title=f"Missing artist photo: {name}",
+                    description=f'Artist "{name}" is missing a picture; verified photo found on {source}.',
+                    details={
+                        "artist_id": int(artist_id),
+                        "artist_name": str(name),
+                        "found_artist_url": best_url,
+                        "artist_artwork_source": source,
+                        "musicbrainz_artist_id": str(mbid or "").strip() or None,
+                    },
+                )
+                if inserted:
+                    result.findings_created += 1
+                else:
+                    result.findings_skipped_dedup += 1
 
     @staticmethod
     def _lookup_signature(subject, source_order) -> str:

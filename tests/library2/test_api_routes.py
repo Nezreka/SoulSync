@@ -2473,8 +2473,12 @@ def test_file_tags_read_and_edit_the_named_version(api, monkeypatch):
     import core.library.file_tags as file_tags
     monkeypatch.setattr(file_tags, "read_embedded_tags",
                         lambda path: read.append(path) or {"available": False})
+    kwargs = []
+    # the tagging wave's per-field locks: the edit names its track and whether
+    # it overrides a lock
     monkeypatch.setattr(file_tags, "write_embedded_tag",
-                        lambda path, key, value: written.append(path) or {"success": True})
+                        lambda path, key, value, **kw: written.append(path) or kwargs.append(kw)
+                        or {"success": True})
     track = ids["album_track"]
 
     client.get(f"/api/library/v2/tracks/{track}/file-tags?file_id={mp3_id}")
@@ -2482,6 +2486,7 @@ def test_file_tags_read_and_edit_the_named_version(api, monkeypatch):
                 json={"key": "title", "value": "x", "file_id": mp3_id})
 
     assert read[0].endswith("one-dance.mp3") and written[0].endswith("one-dance.mp3")
+    assert kwargs[0] == {"override_lock": False, "track_id": track}
     # another track's file is not this track's version
     other = client.get(f"/api/library/v2/tracks/{ids['ep_track']}/file-tags?file_id={mp3_id}")
     assert other.get_json()["available"] is False

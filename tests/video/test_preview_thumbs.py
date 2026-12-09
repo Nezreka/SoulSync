@@ -254,13 +254,18 @@ def test_no_room_is_skipped_and_looked_at_again_a_day_later(cfg, vdb, tmp_path, 
 def test_status_counts_are_kept_a_little_while_for_the_live_strip(cfg, vdb, tmp_path, monkeypatch):
     from core.video.markers import job as MJ
     job, _ = _job(vdb)
+    # the live strip never waits on the count: no numbers on the first ask,
+    # the count runs in the background
+    assert job.status(max_age=45)["done"] is None
+    job._counts.settle()
     assert job.status(max_age=45)["done"] == 0
     job._record("film.mkv", 64, "done", location="data", nbytes=100)
     assert job.status(max_age=45)["done"] == 0, "it counted again"
     assert job.status()["done"] == 1 and job.status()["fallback_bytes"] == 100
 
     markers = MJ.MarkerJob(vdb, ffmpeg="", fpcalc="")
-    markers.status(max_age=45)
+    assert markers.status(max_age=45)["files"] is None
+    markers._counts.settle()
     opened = []
     real = MJ.store.connect
     monkeypatch.setattr(MJ.store, "connect", lambda db: opened.append(1) or real(db))

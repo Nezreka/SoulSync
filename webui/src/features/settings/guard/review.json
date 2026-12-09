@@ -191,6 +191,10 @@
   ],
   "noSave": [
     {
+      "match": "#stg-library-tags-music input\\[type=\"checkbox\"\\]",
+      "why": "Managed library preset: these pick which recommended settings the preset applies, and are only read when Apply is pressed (which saves each picked setting)"
+    },
+    {
       "match": "^#security-oidc-admin-groups$",
       "why": "the admin groups box is off until Admins by group is on: it saves once that switch is"
     },

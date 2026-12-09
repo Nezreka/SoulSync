@@ -15,6 +15,9 @@ from urllib.parse import quote
 
 import requests
 from core.slskd_transfer import acknowledged_transfer_id
+from utils.logging_config import get_logger
+
+logger = get_logger("video.slskd_download")
 
 
 def _conn():
@@ -46,18 +49,56 @@ def start_download(username: str, filename: str, size_bytes: int = 0) -> dict:
         return {"ok": False, "error": str(e)}
 
 
-def list_downloads() -> list:
-    """Current slskd downloads, flattened to one dict per file."""
+def _refused(exc: BaseException) -> bool:
+    """did the connection never open (nothing listening), as opposed to
+    dropping mid-answer? walks the cause chain requests wraps it in"""
+    from urllib3.exceptions import NewConnectionError
+    seen = set()
+    cur = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, (NewConnectionError, ConnectionRefusedError)):
+            return True
+        for arg in getattr(cur, 'args', ()) or ():
+            if isinstance(arg, (NewConnectionError, ConnectionRefusedError)) or isinstance(
+                    getattr(arg, 'reason', None), (NewConnectionError, ConnectionRefusedError)):
+                return True
+        cur = getattr(cur, 'reason', None) or cur.__cause__ or cur.__context__
+    return False
+
+
+def list_downloads():
+    """Current slskd downloads, flattened to one dict per file. None when
+    slskd couldn't be read (a timeout, an error answer), [] only when it
+    really has none: with lots of transfers slskd answers slowly, and reading
+    a failed read as "nothing is downloading" left every row on Connecting
+    and then failed it as disappeared (#2500)."""
     base, headers = _conn()
     if not base:
         return []
     try:
-        r = requests.get(base + "/api/v0/transfers/downloads", headers=headers, timeout=15)
-        if not r.ok:
+        r = requests.get(base + "/api/v0/transfers/downloads", headers=headers, timeout=30)
+    except requests.Timeout:
+        return None          # slow, still there: unknown this tick
+    except requests.ConnectionError as e:
+        if _refused(e):
+            # slskd isn't running: the downloads really can't go on, so
+            # they're missed as before and fail over to the next release
+            logger.warning("slskd refused the connection (%s): video soulseek downloads count as gone", e)
             return []
-        data = r.json()
-    except Exception:   # noqa: BLE001, S110 - transient slskd error → no downloads this tick
+        return None          # dropped mid-answer (overloaded): unknown this tick
+    except Exception:   # noqa: BLE001 - unreadable this tick, not empty
+        return None
+    if r.status_code in (401, 403):
+        logger.warning("slskd answered %s for the download list (check its API key): "
+                       "video soulseek downloads count as gone", r.status_code)
         return []
+    if not r.ok:
+        return None          # busy (429), restarting (5xx) or odd: unknown this tick
+    try:
+        data = r.json()
+    except Exception:   # noqa: BLE001 - a half answer is unreadable, not empty
+        return None
     return flatten_downloads(data)
 
 
@@ -106,7 +147,7 @@ def cancel_download(username: str, filename: str) -> dict:
     if not base:
         return {"ok": False, "error": "slskd isn't configured"}
     tid = None
-    for t in list_downloads():
+    for t in list_downloads() or []:
         if t.get("username") == username and t.get("filename") == filename:
             tid = t.get("id")
             break

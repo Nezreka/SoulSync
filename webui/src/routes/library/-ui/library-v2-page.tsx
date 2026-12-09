@@ -13,6 +13,7 @@ import {
   type ReactNode,
   createContext,
   Fragment,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -74,6 +75,7 @@ import {
   deleteLibraryV2Entity,
   deleteLibraryV2Files,
   editTrackFileTag,
+  toggleTrackFileTagLock,
   enrichLibraryV2Entity,
   fetchLibraryV2AlbumHistory,
   fetchLibraryV2ArtistDeletePreview,
@@ -140,6 +142,7 @@ import {
   startLibraryV2UpgradeScan,
   unlinkLibraryV2ArtistAlias,
   unlinkLibraryV2Duplicate,
+  getLibraryV2OverrideWriteJob,
   updateLibraryV2MetadataOverrides,
   updateLibraryV2ArtistSettings,
   updateLibraryV2UiPreferences,
@@ -3050,6 +3053,86 @@ function ReadOnlyFields({
   );
 }
 
+function pollOverrideWriteJob(jobId: string) {
+  window.showToast?.('Writing metadata changes to audio files in the background...', 'info');
+  let attempts = 0;
+  const maxAttempts = 60;
+  const timer = window.setInterval(() => {
+    attempts += 1;
+    void getLibraryV2OverrideWriteJob(jobId)
+      .then((job) => {
+        if (job.status === 'completed') {
+          window.clearInterval(timer);
+          const count = job.applied_files ?? 0;
+          window.showToast?.(
+            `Updated ${count} file${count === 1 ? '' : 's'}. Undo anytime from Retag.`,
+            'success',
+          );
+        } else if (job.status === 'failed') {
+          window.clearInterval(timer);
+          window.showToast?.(job.error || 'Could not write metadata to audio files.', 'error');
+        } else if (attempts >= maxAttempts) {
+          window.clearInterval(timer);
+        }
+      })
+      .catch(() => {
+        if (attempts >= maxAttempts) window.clearInterval(timer);
+      });
+  }, 1000);
+}
+
+function OverrideWriteOptions({
+  idPrefix,
+  writeToFiles,
+  autoLock,
+  disabled,
+  onWriteToFiles,
+  onAutoLock,
+}: {
+  idPrefix: string;
+  writeToFiles: boolean;
+  autoLock: boolean;
+  disabled: boolean;
+  onWriteToFiles: (next: boolean) => void;
+  onAutoLock: (next: boolean) => void;
+}) {
+  return (
+    <div className={styles.overrideWriteOptions}>
+      <label htmlFor={`${idPrefix}-write-to-files`} className={styles.overrideWriteCheck}>
+        <input
+          id={`${idPrefix}-write-to-files`}
+          type="checkbox"
+          checked={writeToFiles}
+          disabled={disabled}
+          onChange={(e) => {
+            const next = e.target.checked;
+            onWriteToFiles(next);
+            if (!next) onAutoLock(false);
+          }}
+        />
+        <span>Also write changes to audio files</span>
+      </label>
+      {writeToFiles ? (
+        <>
+          <label htmlFor={`${idPrefix}-auto-lock`} className={styles.overrideWriteCheck}>
+            <input
+              id={`${idPrefix}-auto-lock`}
+              type="checkbox"
+              checked={autoLock}
+              disabled={disabled}
+              onChange={(e) => onAutoLock(e.target.checked)}
+            />
+            <span>Lock edited fields against automatic re-tagging</span>
+          </label>
+          <p className={styles.overrideWriteHint}>
+            Writes run in the background and can be undone in one click from Retag.
+          </p>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 /** Save or clear user overrides on one row, then refresh the page. */
 function useOverrideSave(
   kind: LibraryV2MetadataEntity,
@@ -3059,12 +3142,22 @@ function useOverrideSave(
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [writeToFiles, setWriteToFiles] = useState(false);
+  const [autoLock, setAutoLock] = useState(false);
   async function save(values: Record<string, unknown>, clear: string[] = []) {
     if (!id) return;
     setBusy(true);
     setError(null);
     try {
-      await updateLibraryV2MetadataOverrides(kind, id, values, clear);
+      const opts =
+        writeToFiles && Object.keys(values).length > 0
+          ? {
+              writeToFiles: true,
+              autoLock,
+              onWriteJob: (jobId: string) => pollOverrideWriteJob(jobId),
+            }
+          : undefined;
+      await updateLibraryV2MetadataOverrides(kind, id, values, clear, opts);
       await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
       onSaved();
     } catch (caught) {
@@ -3072,7 +3165,7 @@ function useOverrideSave(
       setBusy(false);
     }
   }
-  return { busy, error, save };
+  return { busy, error, save, writeToFiles, setWriteToFiles, autoLock, setAutoLock };
 }
 
 /** A labelled text field of the metadata edit forms. */
@@ -3138,7 +3231,8 @@ function AlbumMetadataForm({
   album: EditableAlbumMetadata;
   onSaved: () => void;
 }) {
-  const { busy, error, save } = useOverrideSave('release_group', album.id, onSaved);
+  const { busy, error, save, writeToFiles, setWriteToFiles, autoLock, setAutoLock } =
+    useOverrideSave('release_group', album.id, onSaved);
   const [title, setTitle] = useState(album.title);
   const [year, setYear] = useState(album.year === null ? '' : String(album.year));
   const [releaseDate, setReleaseDate] = useState(album.release_date ?? '');
@@ -3257,6 +3351,14 @@ function AlbumMetadataForm({
         value={mood}
         disabled={busy}
         onChange={setMood}
+      />
+      <OverrideWriteOptions
+        idPrefix="lib2-album"
+        writeToFiles={writeToFiles}
+        autoLock={autoLock}
+        disabled={busy}
+        onWriteToFiles={setWriteToFiles}
+        onAutoLock={setAutoLock}
       />
       {error ? (
         <div className={styles.searchError} role="alert">
@@ -3784,7 +3886,8 @@ function EditArtistModal({
   artist: LibraryV2ArtistDetail;
   onClose: () => void;
 }) {
-  const { busy, error, save } = useOverrideSave('artist', artist.id, onClose);
+  const { busy, error, save, writeToFiles, setWriteToFiles, autoLock, setAutoLock } =
+    useOverrideSave('artist', artist.id, onClose);
   const [name, setName] = useState(artist.name);
   const [genres, setGenres] = useState(artist.genres.join(', '));
   const [summary, setSummary] = useState(artist.summary ?? '');
@@ -3862,6 +3965,14 @@ function EditArtistModal({
         value={label}
         disabled={busy}
         onChange={setLabel}
+      />
+      <OverrideWriteOptions
+        idPrefix="lib2-artist"
+        writeToFiles={writeToFiles}
+        autoLock={autoLock}
+        disabled={busy}
+        onWriteToFiles={setWriteToFiles}
+        onAutoLock={setAutoLock}
       />
       {error ? <div className={styles.searchError}>{error}</div> : null}
       <div className={styles.modalActions}>
@@ -6744,11 +6855,205 @@ const RELEASE_KIND_LABELS: Record<string, string> = {
   compilation: 'Compilation',
 };
 
+interface AlbumTagHealthData {
+  success: boolean;
+  album_id: number;
+  score: number;
+  grade: string;
+  badge: string;
+  missing: string[];
+  open_findings: string[];
+}
+
+export function AlbumTagHealthBadge({
+  albumId,
+  canTag,
+  pollIntervalMs = 1000,
+}: {
+  albumId: number;
+  canTag: boolean;
+  pollIntervalMs?: number;
+}) {
+  const [health, setHealth] = useState<AlbumTagHealthData | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [pendingApply, setPendingApply] = useState<{ changed: number; total: number } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const aliveRef = useRef(true);
+  const pollTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      if (pollTimerRef.current !== null) {
+        window.clearInterval(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const loadHealth = useCallback(async () => {
+    try {
+      const resp = await fetch(`/api/library/v2/albums/${albumId}/tag-health`);
+      if (!resp.ok) return;
+      const data = (await resp.json()) as AlbumTagHealthData;
+      if (aliveRef.current && data?.success) setHealth(data);
+    } catch {
+      // Non-fatal if endpoint unavailable.
+    }
+  }, [albumId]);
+
+  useEffect(() => {
+    setPendingApply(null);
+    setNotice(null);
+    void loadHealth();
+  }, [loadHealth]);
+
+  async function previewAlbumPerfect() {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const resp = await fetch('/api/library/v2/make-it-perfect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope: 'album', entity_id: albumId, dry_run: true, limit: 200 }),
+      });
+      const data = (await resp.json()) as {
+        success?: boolean;
+        total_tracks?: number;
+        previews?: Array<{ changes?: Array<{ changed: boolean }> }>;
+        error?: string;
+      };
+      if (!resp.ok || !data.success) {
+        setNotice(data.error || 'Preview failed');
+        return;
+      }
+      const changed = (data.previews ?? []).filter((p) => p.changes?.some((c) => c.changed)).length;
+      if (changed === 0) {
+        setNotice('Tags already match');
+        setPendingApply(null);
+      } else {
+        setPendingApply({ changed, total: data.total_tracks ?? changed });
+      }
+    } catch {
+      setNotice('Preview failed');
+    } finally {
+      if (aliveRef.current) setBusy(false);
+    }
+  }
+
+  async function applyAlbumPerfect() {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const resp = await fetch('/api/library/v2/make-it-perfect', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope: 'album', entity_id: albumId, dry_run: false }),
+      });
+      const data = (await resp.json()) as { success?: boolean; run_id?: string; error?: string };
+      if (!resp.ok || !data.success || !data.run_id) {
+        setNotice(data.error || 'Could not start Make it perfect');
+        setBusy(false);
+        return;
+      }
+      setPendingApply(null);
+      setNotice('Running...');
+      const runId = data.run_id;
+      if (pollTimerRef.current !== null) window.clearInterval(pollTimerRef.current);
+      const timer = window.setInterval(
+        () => {
+          void (async () => {
+            try {
+              const st = await fetch(
+                `/api/library/v2/make-it-perfect/runs/${encodeURIComponent(runId)}`,
+              );
+              if (!st.ok) return;
+              const stData = (await st.json()) as {
+                success?: boolean;
+                run?: { status: string; updated_files: number; error?: string | null };
+              };
+              const run = stData?.run;
+              if (!run) return;
+              if (run.status === 'completed') {
+                window.clearInterval(timer);
+                pollTimerRef.current = null;
+                if (aliveRef.current) {
+                  setBusy(false);
+                  setNotice(`Updated ${run.updated_files} files (undo in Retag)`);
+                  void loadHealth();
+                }
+              } else if (run.status === 'stopped') {
+                window.clearInterval(timer);
+                pollTimerRef.current = null;
+                if (aliveRef.current) {
+                  setBusy(false);
+                  setNotice(`Stopped (${run.updated_files} files updated)`);
+                  void loadHealth();
+                }
+              } else if (run.status === 'failed') {
+                window.clearInterval(timer);
+                pollTimerRef.current = null;
+                if (aliveRef.current) {
+                  setBusy(false);
+                  setNotice(run.error || 'Make it perfect failed');
+                }
+              }
+            } catch {
+              // Retry on next tick.
+            }
+          })();
+        },
+        Math.max(10, pollIntervalMs),
+      );
+      pollTimerRef.current = timer;
+    } catch {
+      setNotice('Could not start Make it perfect');
+      setBusy(false);
+    }
+  }
+
+  if (!health) return null;
+
+  const missingTip =
+    health.missing.length > 0 ? `Missing: ${health.missing.join(', ')}` : 'All checks passing';
+
+  return (
+    <span className={styles.detailLabel} title={missingTip}>
+      <span>
+        Tag health: {health.score} ({health.grade})
+      </span>
+      {canTag && health.score < 100 && !pendingApply ? (
+        <button
+          type="button"
+          className={`${styles.btnGhost} ${styles.fileTagLockBtn}`}
+          disabled={busy}
+          onClick={() => void previewAlbumPerfect()}
+        >
+          {busy ? 'Working...' : 'Make it perfect'}
+        </button>
+      ) : null}
+      {canTag && pendingApply ? (
+        <button
+          type="button"
+          className={`${styles.btnPrimary} ${styles.fileTagLockBtn}`}
+          disabled={busy}
+          onClick={() => void applyAlbumPerfect()}
+        >
+          Apply to {pendingApply.changed} track{pendingApply.changed === 1 ? '' : 's'}
+        </button>
+      ) : null}
+      {notice ? <span className={styles.fileTagChipInline}>{notice}</span> : null}
+    </span>
+  );
+}
+
 function AlbumDetailView({ albumId }: { albumId: number }) {
   const navigate = useNavigate();
   const canWish = useLibraryV2CanWish();
   const canSearch = useLibraryV2CanSearch();
   const canGrab = useLibraryV2CanGrab();
+  const canTag = useLibraryV2CanTag();
   const previousArtist = Route.useSearch().artist;
   const openTrackArtist = useOpenTrackArtist();
   const lockedIds = useLockedIds();
@@ -6914,6 +7219,9 @@ function AlbumDetailView({ albumId }: { albumId: number }) {
                     <SvgIcon name="folder" />
                     {formatFileSize(album.total_size_bytes)}
                   </span>
+                ) : null}
+                {album.tracks_present > 0 ? (
+                  <AlbumTagHealthBadge albumId={album.id} canTag={canTag} />
                 ) : null}
               </div>
               {album.genres.length > 0 ? (
@@ -14282,7 +14590,8 @@ function TrackDetailModal({
 }
 
 function TrackMetadataForm({ track, onSaved }: { track: LibraryV2Track; onSaved: () => void }) {
-  const { busy, error, save } = useOverrideSave('track', track.id, onSaved);
+  const { busy, error, save, writeToFiles, setWriteToFiles, autoLock, setAutoLock } =
+    useOverrideSave('track', track.id, onSaved);
   const [title, setTitle] = useState(track.title ?? '');
   const [trackNumber, setTrackNumber] = useState(
     track.track_number === null ? '' : String(track.track_number),
@@ -14379,6 +14688,14 @@ function TrackMetadataForm({ track, onSaved }: { track: LibraryV2Track; onSaved:
         value={mood}
         disabled={busy}
         onChange={setMood}
+      />
+      <OverrideWriteOptions
+        idPrefix="lib2-track"
+        writeToFiles={writeToFiles}
+        autoLock={autoLock}
+        disabled={busy}
+        onWriteToFiles={setWriteToFiles}
+        onAutoLock={setAutoLock}
       />
       {error ? <div className={styles.searchError}>{error}</div> : null}
       <div className={styles.modalActions}>
@@ -14610,8 +14927,15 @@ function TrackTagsPanel({
   const [error, setError] = useState<string | null>(null);
 
   const editMutation = useMutation({
-    mutationFn: ({ key, value }: { key: string; value: string }) =>
-      editTrackFileTag(trackId, key, value, fileId),
+    mutationFn: ({
+      key,
+      value,
+      overrideLock,
+    }: {
+      key: string;
+      value: string;
+      overrideLock?: boolean;
+    }) => editTrackFileTag(trackId, key, value, fileId, Boolean(overrideLock)),
     onSuccess: () => {
       void queryClient.invalidateQueries({
         queryKey: [...LIBRARY_V2_QUERY_KEY, 'track-file-tags', trackId],
@@ -14633,6 +14957,20 @@ function TrackTagsPanel({
     },
   });
 
+  const lockMutation = useMutation({
+    mutationFn: ({ key, action }: { key: string; action: 'lock' | 'unlock' }) =>
+      toggleTrackFileTagLock(trackId, key, action, fileId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: [...LIBRARY_V2_QUERY_KEY, 'track-file-tags', trackId],
+      });
+      setError(null);
+    },
+    onError: (err) => {
+      setError(err instanceof Error ? err.message : 'Failed to update tag lock');
+    },
+  });
+
   if (query.isLoading) {
     return <div className={styles.inlineLoading}>Reading tags from file…</div>;
   }
@@ -14648,6 +14986,8 @@ function TrackTagsPanel({
     return <p>{data?.reason || 'File tags not available.'}</p>;
   }
   const tags = data.tags ?? {};
+  const provenance = data.provenance ?? {};
+  const lockedSet = new Set((data.locked_fields ?? []).map((f) => f.toLowerCase()));
   const buckets = groupFileTags(tags);
 
   const handleStartEdit = (key: string, value: string) => {
@@ -14663,7 +15003,7 @@ function TrackTagsPanel({
       setError('Tag key cannot be empty');
       return;
     }
-    editMutation.mutate({ key: k, value });
+    editMutation.mutate({ key: k, value, overrideLock: lockedSet.has(k.toLowerCase()) });
   };
 
   const section = (title: string, entries: [string, string][], compact = false) =>
@@ -14718,6 +15058,8 @@ function TrackTagsPanel({
                 </div>
               );
             }
+            const isLocked = lockedSet.has(key.toLowerCase());
+            const prov = provenance[key.toLowerCase()] ?? provenance[key];
             return (
               <div
                 key={key}
@@ -14727,9 +15069,43 @@ function TrackTagsPanel({
                 title={canWrite ? 'Click to edit tag' : undefined}
                 onClick={canWrite ? () => handleStartEdit(key, value) : undefined}
               >
-                <span className={styles.fileTagKey}>{fileTagLabel(key)}</span>
+                <span className={styles.fileTagKey}>
+                  {fileTagLabel(key)}
+                  {isLocked ? (
+                    <span
+                      className={`${styles.fileTagChip} ${styles.fileTagChipInline}`}
+                      title="Locked against overwrites"
+                    >
+                      Locked
+                    </span>
+                  ) : null}
+                </span>
                 <span className={styles.fileTagValue}>
                   {value}
+                  {prov?.summary || (prov?.sources?.length ? prov.sources.join(' + ') : '') ? (
+                    <span
+                      className={`${styles.fileTagChip} ${styles.fileTagChipInline}`}
+                      title={`Sources: ${(prov.sources ?? []).join(', ')} (${Math.round((prov.confidence ?? 0) * 100)}%)`}
+                    >
+                      {prov.summary || prov.sources.join(' + ')}
+                    </span>
+                  ) : null}
+                  {canWrite ? (
+                    <button
+                      type="button"
+                      className={`${styles.btnGhost} ${styles.fileTagLockBtn}`}
+                      disabled={lockMutation.isPending}
+                      aria-label={
+                        isLocked ? `Unlock ${fileTagLabel(key)}` : `Lock ${fileTagLabel(key)}`
+                      }
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        lockMutation.mutate({ key, action: isLocked ? 'unlock' : 'lock' });
+                      }}
+                    >
+                      {isLocked ? 'Unlock' : 'Lock'}
+                    </button>
+                  ) : null}
                   {canWrite ? (
                     <span className={styles.editIndicator}>
                       <SvgIcon name="edit" />

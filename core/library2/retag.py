@@ -856,7 +856,8 @@ def _preferred_cover_data(database, album_id: int,
     when no source had one. Never raises.
     """
     try:
-        from core.settings import config_manager
+        from core.metadata.common import get_config_manager
+        config_manager = get_config_manager()
         order = config_manager.get('metadata_enhancement.album_art_order')
         if not isinstance(order, (list, tuple)) or not order:
             return None
@@ -994,7 +995,9 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
     from core.metadata.common import get_file_lock
     from core.tag_writer import write_tag_fields, write_tags_to_file, build_tag_diff, _multi_artist_write_enabled
     from core.repair_jobs.base import hand_tagged_path_keys, is_hand_tagged_path
-    stats = {'written': 0, 'skipped': 0, 'failed': 0, 'errors': []}
+    stats = {'written': 0, 'skipped': 0, 'failed': 0, 'errors': [], 'batch_id': None}
+    history_changes = []
+    history_covers = []
     # only a caller that keeps them asks: an artist-wide write would carry
     # every old lyric sheet back in its reply
     changes = stats.setdefault('changes', []) if record_changes else None
@@ -1127,12 +1130,55 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                             _persist_file_tags(database, file['id'], tags)
                             stats['written' if rg_written else 'skipped'] += 1
                             continue
-                        result = write_tag_fields(path, fields, cover_data=cover, clear=clear)
+                        from core.metadata import field_locks as _FL
+                        from core.metadata import tag_history as _TH
+                        from core.metadata import tagfields as _TF
+
+                        # Extract old cover bytes ONLY when replacing an existing cover.
+                        _old_cov_bytes, _old_cov_mime = (
+                            _TH._extract_cover_bytes(path)
+                            if (cover is not None and tags.get('has_cover_art'))
+                            else (None, None)
+                        )
+                        result = write_tag_fields(
+                            path, fields, cover_data=cover, clear=clear,
+                            track_id=row['id'], return_before=True,
+                        )
                         if not result.get('success'):
                             stats['failed'] += 1
                             stats['errors'].append({'track_id': row['id'], 'file_id': file['id'], 'error': result.get('error')})
                             continue
                         stats['written'] += 1
+                        # Exact raw multi-value before-lists captured inside write_tag_fields
+                        # (zero extra file opens; preserves multi-value genre & ARTISTS lists!).
+                        _before_by_canon = result.get('before_values') or {}
+                        _written_set = set(result.get('written_fields') or ())
+                        _skipped_set = {_FL.canonical_field_name(s) for s in (result.get('skipped_locked') or ())}
+                        for _fk, _fval in fields.items():
+                            _canon = _FL.canonical_field_name(_fk)
+                            if _canon not in _TF.FIELDS or _canon in _skipped_set:
+                                continue
+                            if _written_set and _fk not in _written_set and _canon not in _written_set:
+                                continue
+                            _bvals = _before_by_canon.get(_canon, [])
+                            _avals = _TH._norm_field_list(_fval)
+                            if _bvals != _avals:
+                                history_changes.append((row['id'], path, _canon, _bvals, _avals))
+                        for _ck in clear:
+                            _canon = _FL.canonical_field_name(_ck)
+                            if _canon not in _TF.FIELDS or _canon in _skipped_set:
+                                continue
+                            _bvals = _before_by_canon.get(_canon, [])
+                            if _bvals:
+                                history_changes.append((row['id'], path, _canon, _bvals, []))
+                        if cover is not None and 'cover_art' not in _skipped_set and (
+                            not _written_set or 'cover_art' in _written_set
+                        ):
+                            if _old_cov_bytes != cover[0]:
+                                history_covers.append((
+                                    row['id'], path, _old_cov_mime, _old_cov_bytes,
+                                    1 if _old_cov_bytes else 0,
+                                ))
                         after = read_tag_snapshot(path)
                         if changes is not None:
                             changes.append(_change_record(file, diff, fields, tags, after, cover))
@@ -1147,6 +1193,38 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
             [{'id': row['file_id']}, *row['sibling_files']]):
         stats['failed'] += 1
         stats['errors'].append({'error': 'Reviewed file no longer belongs to this track/library'})
+    if history_changes or history_covers:
+        try:
+            from core.metadata.consensus import record_field_provenance
+            from core.metadata.tag_history import record_external_batch
+            prov_source = (
+                str(policy.get('source') or '').strip().lower()
+                if policy.get('source') and str(policy.get('source')).lower() != 'auto'
+                else 'library'
+            )
+            hconn = database._get_connection()
+            try:
+                stats['batch_id'] = record_external_batch(
+                    hconn,
+                    label=f"Retag ({len({c[1] for c in history_changes} | {c[1] for c in history_covers})} files)",
+                    changes=history_changes,
+                    cover_backups=history_covers,
+                )
+                for tid, _fp, canon, _bvals, avals in history_changes:
+                    if tid is not None and avals:
+                        record_field_provenance(
+                            hconn,
+                            int(tid),
+                            canon,
+                            avals[0] if len(avals) == 1 else ", ".join(avals),
+                            [prov_source],
+                            0.85,
+                        )
+                hconn.commit()
+            finally:
+                hconn.close()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("retag tag_history recording skipped: %s", exc)
     return stats
 
 

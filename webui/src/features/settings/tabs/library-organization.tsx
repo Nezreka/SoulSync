@@ -374,16 +374,20 @@ export function MusicNaming({ store }: { store: SettingsStore }) {
   const disc = text(org.disc_label) || 'Disc';
   const discAnswer = previewOf(preview, 'disc_label');
   const discLine =
-    on && preview && 'data' in preview
-      ? preview.data.disc_label_used
-        ? discAnswer.path
-          ? `Disc 2 of a two-disc album is saved in ${discAnswer.path
-              .split('/')
-              .slice(0, -1)
-              .join(' / ')} /`
-          : 'Disc 2 of a two-disc album'
-        : 'Not used: your album template places the disc itself'
-      : 'The folder SoulSync adds for each disc of a multi-disc album.';
+    disc === 'none'
+      ? // every disc shares one folder: two discs' same-named tracks would
+        // land on one file name, and the second is kept out as a duplicate
+        'No disc folders: every disc lands in the album folder, so keep $disc in the file name (two discs can each have a track 1 called Intro).'
+      : on && preview && 'data' in preview
+        ? preview.data.disc_label_used
+          ? discAnswer.path
+            ? `Disc 2 of a two-disc album is saved in ${discAnswer.path
+                .split('/')
+                .slice(0, -1)
+                .join(' / ')} /`
+            : 'Disc 2 of a two-disc album'
+          : 'Not used: your album template places the disc itself'
+        : 'The folder SoulSync adds for each disc of a multi-disc album.';
 
   return (
     <>
@@ -559,6 +563,7 @@ export function MusicNaming({ store }: { store: SettingsStore }) {
             options={[
               { value: 'Disc', label: 'Disc' },
               { value: 'CD', label: 'CD' },
+              { value: 'none', label: 'None' },
             ]}
             onChange={(value) => setOrg('disc_label', value)}
           />

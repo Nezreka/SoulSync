@@ -176,12 +176,38 @@ function OrphanPrompt({ resolve }: { resolve: (value: OrphanFixAction | null) =>
   );
 }
 
-function DeadFilePrompt({ resolve }: { resolve: (value: DeadFileFixAction | null) => void }) {
+export function deadFileWording(count = 1): { title: string; body: string } {
+  // #2505: the button said "Re-download all" and this asked "re-download or
+  // remove?", and with nothing left on disk "remove" read as deleting files
+  if (count > 1) {
+    return {
+      title: `${count.toLocaleString()} files are gone`,
+      body:
+        'The library lists these tracks, but their files are no longer on disk. Download fresh copies, ' +
+        'or take the tracks out of your library. Nothing is deleted from disk either way: the files are already gone.',
+    };
+  }
+  return {
+    title: 'This file is gone',
+    body:
+      'The library lists this track, but its file is no longer on disk. Download a fresh copy, ' +
+      'or take the track out of your library. Nothing is deleted from disk either way: the file is already gone.',
+  };
+}
+
+function DeadFilePrompt({
+  count,
+  resolve,
+}: {
+  count?: number;
+  resolve: (value: DeadFileFixAction | null) => void;
+}) {
+  const words = deadFileWording(count);
   return (
     <PromptOverlay
       maxWidth={420}
-      title="This file is gone"
-      body="The library lists this track, but its file is no longer on disk. Download a fresh copy, or take the track out of your library."
+      title={words.title}
+      body={words.body}
       cancelId="_dead-cancel"
       onCancel={() => resolve(null)}
     >
@@ -864,7 +890,7 @@ function TypeToConfirmDialog({
 
 type PendingPrompt =
   | { kind: 'orphan'; resolve: (value: OrphanFixAction | null) => void }
-  | { kind: 'dead'; resolve: (value: DeadFileFixAction | null) => void }
+  | { kind: 'dead'; count?: number; resolve: (value: DeadFileFixAction | null) => void }
   | {
       kind: 'acoustid';
       candidates?: string[];
@@ -891,7 +917,7 @@ type PendingPrompt =
 
 export interface FindingPrompts {
   promptOrphan: () => Promise<OrphanFixAction | null>;
-  promptDeadFile: () => Promise<DeadFileFixAction | null>;
+  promptDeadFile: (count?: number) => Promise<DeadFileFixAction | null>;
   promptAcoustid: (candidates?: string[], count?: number) => Promise<string | null>;
   promptQuality: () => Promise<QualityFixAction | null>;
   promptBackfill: (count: number) => Promise<BackfillFixAction | null>;
@@ -930,9 +956,9 @@ export function useFindingPrompts(): FindingPrompts {
     [],
   );
   const promptDeadFile = useCallback(
-    () =>
+    (count?: number) =>
       new Promise<DeadFileFixAction | null>((resolve) => {
-        setPending({ kind: 'dead', resolve });
+        setPending({ kind: 'dead', count, resolve });
       }),
     [],
   );
@@ -991,7 +1017,9 @@ export function useFindingPrompts(): FindingPrompts {
   if (pending?.kind === 'orphan') {
     promptNode = <OrphanPrompt resolve={(v) => settle(pending.resolve as never, v)} />;
   } else if (pending?.kind === 'dead') {
-    promptNode = <DeadFilePrompt resolve={(v) => settle(pending.resolve as never, v)} />;
+    promptNode = (
+      <DeadFilePrompt count={pending.count} resolve={(v) => settle(pending.resolve as never, v)} />
+    );
   } else if (pending?.kind === 'acoustid') {
     promptNode = (
       <AcoustidPrompt

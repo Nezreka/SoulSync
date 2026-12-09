@@ -1266,18 +1266,59 @@ export type LibraryV2MetadataEntity =
   | 'release_edition'
   | 'recording';
 
+export interface LibraryV2MetadataOverrideOptions {
+  writeToFiles?: boolean;
+  autoLock?: boolean;
+  onWriteJob?: (jobId: string) => void;
+}
+
+export interface LibraryV2OverrideWriteJob {
+  job_id: string;
+  entity_type: string;
+  entity_id: number;
+  status: 'queued' | 'running' | 'completed' | 'failed';
+  applied_files?: number;
+  changed_fields?: number;
+  batch_id?: string | null;
+  locked_fields?: string[];
+  errors?: string[];
+  error?: string | null;
+}
+
+export async function getLibraryV2OverrideWriteJob(
+  jobId: string,
+): Promise<LibraryV2OverrideWriteJob> {
+  const payload = await lib2Json<Ok & { job: LibraryV2OverrideWriteJob }>(
+    apiClient.get(`library/v2/metadata-overrides/write-jobs/${encodeURIComponent(jobId)}`),
+    'Could not check tag write job',
+  );
+  return payload.job;
+}
+
 export async function updateLibraryV2MetadataOverrides(
   entity: LibraryV2MetadataEntity,
   entityId: number,
   values: Record<string, unknown>,
   clear: string[] = [],
+  options?: LibraryV2MetadataOverrideOptions,
 ): Promise<Record<string, unknown>> {
-  const payload = await lib2Json<Ok & { overrides?: Record<string, unknown> }>(
+  const body: Record<string, unknown> = { set: values, clear };
+  if (options?.writeToFiles) {
+    body.write_to_files = true;
+    body.auto_lock = Boolean(options.autoLock);
+  }
+  const payload = await lib2Json<
+    Ok & { overrides?: Record<string, unknown>; write_job?: { job_id?: string; status?: string } }
+  >(
     apiClient.patch(`library/v2/metadata-overrides/${entity}/${entityId}`, {
-      json: { set: values, clear },
+      json: body,
     }),
     'Edit failed',
   );
+  const jobId = payload.write_job?.job_id;
+  if (jobId && options?.onWriteJob) {
+    options.onWriteJob(jobId);
+  }
   return payload.overrides ?? {};
 }
 
@@ -2681,13 +2722,30 @@ export async function editTrackFileTag(
   key: string,
   value: string,
   fileId?: number,
+  overrideLock = false,
 ): Promise<void> {
+  const payload: Record<string, unknown> = { key, value };
+  if (fileId != null) payload.file_id = fileId;
+  if (overrideLock) payload.override_lock = true;
   await lib2Json(
-    apiClient.post(`library/v2/tracks/${trackId}/file-tags/edit`, {
-      json: fileId == null ? { key, value } : { key, value, file_id: fileId },
-    }),
+    apiClient.post(`library/v2/tracks/${trackId}/file-tags/edit`, { json: payload }),
     'Failed to edit tag',
   );
+}
+
+export async function toggleTrackFileTagLock(
+  trackId: number,
+  key: string,
+  action: 'lock' | 'unlock',
+  fileId?: number,
+): Promise<string[]> {
+  const payload: Record<string, unknown> = { key, action };
+  if (fileId != null) payload.file_id = fileId;
+  const res = await lib2Json<Ok & { locked_fields?: string[] }>(
+    apiClient.post(`library/v2/tracks/${trackId}/file-tags/edit`, { json: payload }),
+    'Failed to update tag lock',
+  );
+  return res.locked_fields ?? [];
 }
 
 export function libraryV2TrackFileTagsQueryOptions(
@@ -3371,4 +3429,52 @@ export async function revertArtToOriginal(
   }>(apiClient.post(`${kind}/${id}/art/revert`, { throwHttpErrors: false }));
   if (!data.success) throw new Error(data.error || "Couldn't put the original back");
   return { restored: data.restored ?? 0, server_updated: Boolean(data.server_updated) };
+}
+
+// Phase 7: music tag batch history and one-click undo.
+
+export interface LibraryV2TagBatch {
+  batch_id: string;
+  label: string;
+  file_count: number;
+  created_at: string;
+  undone_at: string | null;
+}
+
+export async function fetchLibraryV2TagBatches(limit = 10): Promise<LibraryV2TagBatch[]> {
+  const payload = await readJson<Ok & { batches?: LibraryV2TagBatch[] }>(
+    apiClient.get('library/v2/tag-history/batches', {
+      searchParams: { limit: String(limit) },
+      throwHttpErrors: false,
+    }),
+  );
+  return payload.success && Array.isArray(payload.batches) ? payload.batches : [];
+}
+
+export async function undoLibraryV2TagBatch(batchId: string): Promise<{
+  batch_id: string;
+  restored_files: number;
+  restored_fields: number;
+  already_undone?: boolean;
+  errors: string[];
+}> {
+  const res = await lib2Json<
+    Ok & {
+      batch_id?: string;
+      restored_files?: number;
+      restored_fields?: number;
+      already_undone?: boolean;
+      errors?: string[];
+    }
+  >(
+    apiClient.post(`library/v2/tag-history/batches/${encodeURIComponent(batchId)}/undo`),
+    'Failed to undo tag batch',
+  );
+  return {
+    batch_id: res.batch_id ?? batchId,
+    restored_files: res.restored_files ?? 0,
+    restored_fields: res.restored_fields ?? 0,
+    already_undone: res.already_undone,
+    errors: res.errors ?? [],
+  };
 }

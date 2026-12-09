@@ -12,6 +12,23 @@
       "movement value é ü 日本"
     ]
   },
+  "SYLT::eng": {
+    "desc": "",
+    "format": 2,
+    "frame": "SYLT",
+    "lang": "eng",
+    "text": [
+      [
+        "line one",
+        1000
+      ],
+      [
+        "line two",
+        2500
+      ]
+    ],
+    "type": 1
+  },
   "TALB": {
     "frame": "TALB",
     "text": [
@@ -48,6 +65,12 @@
       "copyright value é ü 日本"
     ]
   },
+  "TDOR": {
+    "frame": "TDOR",
+    "text": [
+      "2020-01-15"
+    ]
+  },
   "TDRC": {
     "frame": "TDRC",
     "text": [
@@ -58,6 +81,27 @@
     "frame": "TEXT",
     "text": [
       "lyricist value é ü 日本"
+    ]
+  },
+  "TIPL": {
+    "frame": "TIPL",
+    "people": [
+      [
+        "producer",
+        "producer value é ü 日本"
+      ],
+      [
+        "engineer",
+        "engineer value é ü 日本"
+      ],
+      [
+        "mix",
+        "mixer value é ü 日本"
+      ],
+      [
+        "arranger",
+        "arranger value é ü 日本"
+      ]
     ]
   },
   "TIT1": {
@@ -82,6 +126,37 @@
     "frame": "TLAN",
     "text": [
       "language value é ü 日本"
+    ]
+  },
+  "TMCL": {
+    "frame": "TMCL",
+    "people": [
+      [
+        "guitar",
+        "Slash"
+      ],
+      [
+        "vocals",
+        "Axl Rose"
+      ]
+    ]
+  },
+  "TMED": {
+    "frame": "TMED",
+    "text": [
+      "media value é ü 日本"
+    ]
+  },
+  "TMOO": {
+    "frame": "TMOO",
+    "text": [
+      "mood value é ü 日本"
+    ]
+  },
+  "TOAL": {
+    "frame": "TOAL",
+    "text": [
+      "originalalbum value é ü 日本"
     ]
   },
   "TPE1": {
@@ -132,6 +207,26 @@
       "isrc value é ü 日本"
     ]
   },
+  "TSST": {
+    "frame": "TSST",
+    "text": [
+      "discsubtitle value é ü 日本"
+    ]
+  },
+  "TXXX:ASIN": {
+    "desc": "ASIN",
+    "frame": "TXXX",
+    "text": [
+      "asin value é ü 日本"
+    ]
+  },
+  "TXXX:Acoustid Id": {
+    "desc": "Acoustid Id",
+    "frame": "TXXX",
+    "text": [
+      "11111111-2222-3333-4444-7560effb5437"
+    ]
+  },
   "TXXX:Album Artists": {
     "desc": "Album Artists",
     "frame": "TXXX",
@@ -148,11 +243,172 @@
       "Beta Two"
     ]
   },
+  "TXXX:BARCODE": {
+    "desc": "BARCODE",
+    "frame": "TXXX",
+    "text": [
+      "barcode value é ü 日本"
+    ]
+  },
+  "TXXX:CATALOGNUMBER": {
+    "desc": "CATALOGNUMBER",
+    "frame": "TXXX",
+    "text": [
+      "catalognumber value é ü 日本"
+    ]
+  },
+  "TXXX:DEEZER_ALBUM_ID": {
+    "desc": "DEEZER_ALBUM_ID",
+    "frame": "TXXX",
+    "text": [
+      "deezer_album_id value é ü 日本"
+    ]
+  },
+  "TXXX:DEEZER_ARTIST_ID": {
+    "desc": "DEEZER_ARTIST_ID",
+    "frame": "TXXX",
+    "text": [
+      "deezer_artist_id value é ü 日本"
+    ]
+  },
+  "TXXX:DEEZER_TRACK_ID": {
+    "desc": "DEEZER_TRACK_ID",
+    "frame": "TXXX",
+    "text": [
+      "deezer_track_id value é ü 日本"
+    ]
+  },
+  "TXXX:ITUNESADVISORY": {
+    "desc": "ITUNESADVISORY",
+    "frame": "TXXX",
+    "text": [
+      "1"
+    ]
+  },
+  "TXXX:ITUNES_ALBUM_ID": {
+    "desc": "ITUNES_ALBUM_ID",
+    "frame": "TXXX",
+    "text": [
+      "itunes_album_id value é ü 日本"
+    ]
+  },
+  "TXXX:ITUNES_ARTIST_ID": {
+    "desc": "ITUNES_ARTIST_ID",
+    "frame": "TXXX",
+    "text": [
+      "itunes_artist_id value é ü 日本"
+    ]
+  },
+  "TXXX:ITUNES_TRACK_ID": {
+    "desc": "ITUNES_TRACK_ID",
+    "frame": "TXXX",
+    "text": [
+      "itunes_track_id value é ü 日本"
+    ]
+  },
+  "TXXX:MusicBrainz Album Artist Id": {
+    "desc": "MusicBrainz Album Artist Id",
+    "frame": "TXXX",
+    "text": [
+      "11111111-2222-3333-4444-2d6db7db4dab"
+    ]
+  },
+  "TXXX:MusicBrainz Album Id": {
+    "desc": "MusicBrainz Album Id",
+    "frame": "TXXX",
+    "text": [
+      "11111111-2222-3333-4444-b88e0b7ce93d"
+    ]
+  },
+  "TXXX:MusicBrainz Album Release Country": {
+    "desc": "MusicBrainz Album Release Country",
+    "frame": "TXXX",
+    "text": [
+      "releasecountry value é ü 日本"
+    ]
+  },
+  "TXXX:MusicBrainz Album Status": {
+    "desc": "MusicBrainz Album Status",
+    "frame": "TXXX",
+    "text": [
+      "releasestatus value é ü 日本"
+    ]
+  },
+  "TXXX:MusicBrainz Album Type": {
+    "desc": "MusicBrainz Album Type",
+    "frame": "TXXX",
+    "text": [
+      "releasetype value é ü 日本"
+    ]
+  },
+  "TXXX:MusicBrainz Artist Id": {
+    "desc": "MusicBrainz Artist Id",
+    "frame": "TXXX",
+    "text": [
+      "11111111-2222-3333-4444-10ad46e86444"
+    ]
+  },
+  "TXXX:MusicBrainz Label Id": {
+    "desc": "MusicBrainz Label Id",
+    "frame": "TXXX",
+    "text": [
+      "11111111-2222-3333-4444-79cf86d99c44"
+    ]
+  },
+  "TXXX:MusicBrainz Release Group Id": {
+    "desc": "MusicBrainz Release Group Id",
+    "frame": "TXXX",
+    "text": [
+      "11111111-2222-3333-4444-cebdeea3b3c5"
+    ]
+  },
+  "TXXX:MusicBrainz Release Track Id": {
+    "desc": "MusicBrainz Release Track Id",
+    "frame": "TXXX",
+    "text": [
+      "11111111-2222-3333-4444-f2686e6bdd48"
+    ]
+  },
+  "TXXX:MusicBrainz Work Id": {
+    "desc": "MusicBrainz Work Id",
+    "frame": "TXXX",
+    "text": [
+      "11111111-2222-3333-4444-d84bd4c21bac"
+    ]
+  },
   "TXXX:QUALITY": {
     "desc": "QUALITY",
     "frame": "TXXX",
     "text": [
       "quality value é ü 日本"
+    ]
+  },
+  "TXXX:SCRIPT": {
+    "desc": "SCRIPT",
+    "frame": "TXXX",
+    "text": [
+      "script value é ü 日本"
+    ]
+  },
+  "TXXX:SPOTIFY_ALBUM_ID": {
+    "desc": "SPOTIFY_ALBUM_ID",
+    "frame": "TXXX",
+    "text": [
+      "spotify_album_id value é ü 日本"
+    ]
+  },
+  "TXXX:SPOTIFY_ARTIST_ID": {
+    "desc": "SPOTIFY_ARTIST_ID",
+    "frame": "TXXX",
+    "text": [
+      "spotify_artist_id value é ü 日本"
+    ]
+  },
+  "TXXX:SPOTIFY_TRACK_ID": {
+    "desc": "SPOTIFY_TRACK_ID",
+    "frame": "TXXX",
+    "text": [
+      "spotify_track_id value é ü 日本"
     ]
   },
   "TXXX:WORK": {
@@ -161,6 +417,18 @@
     "text": [
       "work value é ü 日本"
     ]
+  },
+  "TXXX:originalyear": {
+    "desc": "originalyear",
+    "frame": "TXXX",
+    "text": [
+      "2020"
+    ]
+  },
+  "UFID:http://musicbrainz.org": {
+    "data": "bytes:sha1:7a3b2c6cc57df28a2867612c458842efcfe82ae1",
+    "frame": "UFID",
+    "owner": "http://musicbrainz.org"
   },
   "USLT::eng": {
     "desc": "",

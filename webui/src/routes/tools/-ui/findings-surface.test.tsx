@@ -586,6 +586,31 @@ describe('the findings inbox', () => {
     );
   });
 
+  it('says dead files ask before re-downloading or removing, and that nothing on disk is deleted (#2505)', async () => {
+    routes({
+      [GROUPS]: { groups: [group({ finding_type: 'dead_file', pending: 127 })] },
+      [TYPES]: {
+        types: [
+          typeInfo({
+            type: 'dead_file',
+            label: 'Dead Files',
+            verb: 'Re-download or remove',
+            destructive: false,
+          }),
+        ],
+      },
+    });
+    renderSurface();
+    await flush();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Re-download or remove all (127)' }));
+    await flush();
+    expect(screen.getByText('127 files are gone')).toBeTruthy();
+    expect(screen.getByText(/Nothing is deleted from disk either way/)).toBeTruthy();
+    expect(document.getElementById('_dead-redownload')).not.toBeNull();
+    expect(document.getElementById('_dead-remove')).not.toBeNull();
+  });
+
   it("uses the type's own confirmation when the generic warning would be wrong", async () => {
     // Corrupt files are quarantined, not deleted: "cannot be undone" is untrue.
     routes({

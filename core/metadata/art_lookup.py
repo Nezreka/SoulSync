@@ -65,8 +65,36 @@ def _spotify_available() -> bool:
     return _spotify_art_client() is not None
 
 
+def _qobuz_art_client():
+    try:
+        from core.metadata.registry import get_client_for_source
+        return get_client_for_source("qobuz")
+    except Exception as exc:
+        logger.debug("qobuz art client resolve failed: %s", exc)
+        return None
+
+
+def _tidal_art_client():
+    try:
+        from core.metadata.registry import get_client_for_source
+        return get_client_for_source("tidal")
+    except Exception as exc:
+        logger.debug("tidal art client resolve failed: %s", exc)
+        return None
+
+
+def _qobuz_available() -> bool:
+    return _qobuz_art_client() is not None
+
+
+def _tidal_available() -> bool:
+    return _tidal_art_client() is not None
+
+
 _AVAILABILITY: Dict[str, Callable[[], bool]] = {
     "spotify": _spotify_available,
+    "qobuz": _qobuz_available,
+    "tidal": _tidal_available,
 }
 
 
@@ -250,10 +278,46 @@ def _spotify_art(artist: str, album: str, metadata: dict) -> Optional[str]:
     return None
 
 
+def _qobuz_art(artist: str, album: str, metadata: dict) -> Optional[str]:
+    client = _qobuz_art_client()
+    if not client or not hasattr(client, "search_albums"):
+        return None
+    for alb in (client.search_albums(f"{artist} {album}") or []):
+        url = getattr(alb, "image_url", None) or (alb.get("image_url") if isinstance(alb, dict) else None)
+        if not url and isinstance(alb, dict):
+            img = alb.get("image") or {}
+            url = img.get("large") or img.get("small")
+        if not url:
+            continue
+        got_album, got_artist = _result_album_artist(alb)
+        if _album_matches(artist, album, got_artist, got_album):
+            return re.sub(r"_(?:230|600)\.jpg$", "_org.jpg", str(url))
+    return None
+
+
+def _tidal_art(artist: str, album: str, metadata: dict) -> Optional[str]:
+    client = _tidal_art_client()
+    if not client or not hasattr(client, "search_albums"):
+        return None
+    for alb in (client.search_albums(f"{artist} {album}") or []):
+        url = getattr(alb, "image_url", None) or (alb.get("image_url") if isinstance(alb, dict) else None)
+        if not url and isinstance(alb, dict) and alb.get("cover"):
+            cover_path = str(alb["cover"]).replace("-", "/")
+            url = f"https://resources.tidal.com/images/{cover_path}/origin.jpg"
+        if not url:
+            continue
+        got_album, got_artist = _result_album_artist(alb)
+        if _album_matches(artist, album, got_artist, got_album):
+            return re.sub(r"/\d+x\d+\.jpg$", "/origin.jpg", str(url))
+    return None
+
+
 _LOOKUPS: Dict[str, Callable[[str, str, dict], Optional[str]]] = {
     "caa": _caa_art,
     "deezer": _deezer_art,
     "itunes": _itunes_art,
+    "qobuz": _qobuz_art,
+    "tidal": _tidal_art,
     "audiodb": _audiodb_art,
     "spotify": _spotify_art,
 }

@@ -2256,7 +2256,14 @@ transfer_data_cache = {
     'last_update': 0,
     'update_lock': threading.Lock(),
     'cache_duration': 0.75,
+    # #2500: the last slskd answer that came back, kept through a slow or
+    # failed read so the page doesn't drop every soulseek download's state
+    'slskd': {},
+    'slskd_at': 0,
 }
+
+# how long the last good slskd answer stands in for one that failed (#2500)
+_SLSKD_STALE_OK_SECONDS = 60
 
 
 # --- Restored Web UI Helper State ---
@@ -3022,7 +3029,13 @@ def get_cached_transfer_data():
     """
     current_time = time.time()
 
-    with transfer_data_cache['update_lock']:
+    # #2500: with lots of transfers slskd answers slowly, and every status poll
+    # used to queue behind the one refresh holding this lock. a poll that finds
+    # a refresh under way gets the last answer instead of waiting on it.
+    lock = transfer_data_cache['update_lock']
+    if not lock.acquire(blocking=not transfer_data_cache['data']):
+        return transfer_data_cache['data']
+    try:
         # Check if cache is still valid
         if (current_time - transfer_data_cache['last_update']) < transfer_data_cache['cache_duration']:
             return transfer_data_cache['data']
@@ -3040,8 +3053,14 @@ def get_cached_transfer_data():
             # First, get Soulseek downloads from API
             transfers_data = None
             _slsk = download_orchestrator.client("soulseek") if download_orchestrator else None
-            if not soulseek_known_down and _slsk and _slsk.base_url:
+            slskd_asked = bool(not soulseek_known_down and _slsk and _slsk.base_url)
+            if slskd_asked:
                 transfers_data = run_async(download_orchestrator._make_request('GET', 'transfers/downloads'))
+            if slskd_asked and transfers_data is None:
+                # the read failed (a timeout or an error answer), it didn't say
+                # "nothing": the last good answer stands in for a minute (#2500)
+                if current_time - transfer_data_cache.get('slskd_at', 0) < _SLSKD_STALE_OK_SECONDS:
+                    live_transfers_lookup.update(transfer_data_cache.get('slskd') or {})
             if transfers_data:
                 all_transfers = []
                 for user_data in transfers_data:
@@ -3055,6 +3074,9 @@ def get_cached_transfer_data():
                 for transfer in all_transfers:
                     key = _make_context_key(transfer.get('username'), transfer.get('filename', ''))
                     live_transfers_lookup[key] = transfer
+            if slskd_asked and transfers_data is not None:
+                transfer_data_cache['slskd'] = dict(live_transfers_lookup)
+                transfer_data_cache['slskd_at'] = current_time
 
             # Also add non-Soulseek downloads. Soulseek is excluded
             # because slskd's transfers endpoint was already pulled
@@ -3099,9 +3121,11 @@ def get_cached_transfer_data():
 
         except Exception as e:
             logger.error(f"Could not fetch live transfers (cached): {e}")
-            # Return empty dict on error, but don't update cache timestamp
-            # This way we'll retry on the next request
-            return {}
+            # keep what the page last saw; the timestamp stays old, so the next
+            # request retries (an empty answer read as every download gone)
+            return transfer_data_cache['data']
+    finally:
+        lock.release()
 
     return live_transfers_lookup
 
@@ -3557,6 +3581,11 @@ def _shutdown_runtime_components():
         _governor_shutdown()
     except Exception as e:
         logger.error(f"Error stopping background work: {e}")
+    try:
+        from core.metadata.make_perfect import shutdown_perfect_runs as _shutdown_perfect_runs
+        _shutdown_perfect_runs()
+    except Exception as e:
+        logger.debug(f"Error signaling Make it perfect shutdown: {e}")
     # and the song analysis process: never left behind
     try:
         from core.analysis import isolated as _song_analysis
@@ -10147,17 +10176,24 @@ def get_library_album_tracks(album_id):
     """
     try:
         tracks = get_database().get_tracks_by_album(album_id)
-        return jsonify({
-            "success": True,
-            "tracks": [{
-                'id': t.id,
-                'title': t.title,
-                'track_number': t.track_number,
-                'file_path': t.file_path,
-                'duration': t.duration,
-                'bitrate': t.bitrate,
-            } for t in tracks if t.file_path]
-        })
+        rows = [{
+            'id': t.id,
+            'title': t.title,
+            'track_number': t.track_number,
+            'file_path': t.file_path,
+            'duration': t.duration,
+            'bitrate': t.bitrate,
+        } for t in tracks if t.file_path]
+        # hardening #1: an album the profile's rules hide isn't there, and its
+        # hidden songs aren't listed
+        from core.profile_visibility import current_rules, explicit_hidden
+        if current_rules().hide_explicit:
+            with contextlib.closing(get_database()._get_connection()) as conn:
+                if explicit_hidden("album", [album_id], music_conn=conn):
+                    return jsonify({"success": False, "error": "restricted", "restricted": True, "tracks": []}), 403
+                gone = explicit_hidden("track", [r['id'] for r in rows], music_conn=conn)
+                rows = [r for r in rows if r['id'] not in gone]
+        return jsonify({"success": True, "tracks": rows})
 
     except Exception as e:
         logger.error(f"Error fetching tracks for library album {album_id}: {e}")
@@ -10568,6 +10604,24 @@ def get_artist_enhanced_detail(artist_id):
         result = database.get_artist_full_detail(artist_id)
         if not result.get('success'):
             return jsonify(result), 404
+        # hardening #1: an artist the profile's rules hide isn't there; a shown
+        # one lists only the albums and songs the profile may see
+        from core.profile_visibility import current_rules, explicit_hidden
+        if current_rules().hide_explicit:
+            with contextlib.closing(database._get_connection()) as conn:
+                artist_row_id = (result.get('artist') or {}).get('id', artist_id)
+                if explicit_hidden("artist", [artist_row_id], music_conn=conn):
+                    return jsonify({"success": False, "error": "restricted", "restricted": True}), 403
+                albums = result.get('albums') or []
+                gone_albums = explicit_hidden("album", [a.get('id') for a in albums], music_conn=conn)
+                albums = [a for a in albums if a.get('id') not in gone_albums]
+                track_ids = [t.get('id') for a in albums for t in (a.get('tracks') or [])
+                             if isinstance(a.get('tracks'), list)]
+                gone_tracks = explicit_hidden("track", track_ids, music_conn=conn)
+                for album in albums:
+                    if isinstance(album.get('tracks'), list):
+                        album['tracks'] = [t for t in album['tracks'] if t.get('id') not in gone_tracks]
+                result['albums'] = albums
 
         # Fix image URLs for artist and all albums (resolve Plex/Jellyfin relative paths)
         if result.get('artist', {}).get('thumb_url'):
@@ -25606,6 +25660,8 @@ from api.download_clients import bp as _bp_download_clients
 app.register_blueprint(_bp_download_clients)
 from api.media_analysis import bp as _bp_media_analysis
 app.register_blueprint(_bp_media_analysis)
+from api.links import bp as _bp_links
+app.register_blueprint(_bp_links)
 # the notification pane's live strip: the background work right now
 from api.background_work import bp as _bp_background_work
 app.register_blueprint(_bp_background_work)
@@ -27243,6 +27299,19 @@ def start_runtime_services():
             _defer_news(lambda: _news.start_worker(get_database), get_database(), "music news")
         except Exception as _news_err:
             logger.debug(f"could not start music news: {_news_err}")
+
+        # resume any Make it perfect runs interrupted by a server restart,
+        # waiting out any library upgrade and yielding through the governor
+        try:
+            from core.library2.migration_gate import defer_or_call as _defer_perfect
+            from core.metadata.make_perfect import resume_interrupted_perfect_runs as _resume_perfect
+            _defer_perfect(
+                lambda: _resume_perfect(lambda: get_database()._get_connection()),
+                get_database(),
+                "make it perfect resume",
+            )
+        except Exception as _perf_err:
+            logger.debug(f"could not resume interrupted Make it perfect runs: {_perf_err}")
 
         # #2205: fold the wal back in every few minutes, so a busy install
         # can't sit on a multi-GB wal file (SOULSYNC_DB_CHECKPOINT_MINUTES=0

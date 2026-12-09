@@ -322,8 +322,11 @@ function TrackRow({
   onPlay,
   serverType,
   addedBy,
+  showOrigin,
 }: {
   track: MirroredTrack;
+  /** a curated mirror (#2506): tag the rows you put in or kept */
+  showOrigin?: boolean;
   /** who put it there, on a shared playlist. null: someone no longer here */
   addedBy?: ProfileFace | null;
   edit?: EditProps;
@@ -419,6 +422,19 @@ function TrackRow({
           <span className="mm-row-artist-name">
             {track.hidden ? 'Explicit, hidden for this profile' : track.artist_name}
           </span>
+          {showOrigin && (track.origin === 'manual' || track.origin === 'kept') ? (
+            <span
+              className="mm-row-st"
+              data-st={track.origin}
+              title={
+                track.origin === 'manual'
+                  ? 'You put this in: it stays through every refresh'
+                  : 'The source dropped it, kept until you remove it'
+              }
+            >
+              {track.origin === 'manual' ? 'Yours' : 'Kept'}
+            </span>
+          ) : null}
           {chip ? (
             <span className="mm-row-st" data-st={track.status} title={chip}>
               {chip}
@@ -598,8 +614,10 @@ export function MirroredDetailModal({
         ? t.status === 'in_library' && t.server_placement === statusFilter
         : t.status === statusFilter),
   );
-  // dragging only means something in the playlist's own order, all of it
-  const editable = own && role !== 'viewer' && Boolean(onRemoveTrack && onReorder);
+  // dragging only means something in the playlist's own order, all of it.
+  // a curated mirror's songs are yours to edit too (#2506)
+  const editable =
+    (own || Boolean(data.curated)) && role !== 'viewer' && Boolean(onRemoveTrack && onReorder);
   const draggable = editable && sort === 'custom' && !statusFilter;
   const runPlay = async (mode: PlaylistPlayMode, from = 0) => {
     if (playing) return;
@@ -1439,6 +1457,7 @@ export function MirroredDetailModal({
                 key={`${track.position ?? index}-${track.track_name ?? ''}`}
                 track={track}
                 serverType={data.server_type}
+                showOrigin={Boolean(data.curated)}
                 addedBy={own && shared ? faceOf(track.added_by_profile_id) : undefined}
                 onPlay={() => void runPlay('play', index)}
                 edit={

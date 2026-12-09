@@ -85,7 +85,8 @@ _LIB2_TRACK = re.compile(r"^/api/library/v2/tracks/(\d+)$")
 # payloads with explicit-flagged cards nested at any depth: cleaned whole
 # (+ gap-fill: Library v2's discovery view draws its extra releases from it)
 _DEEP = re.compile(r"^(/api/enhanced-search/by-id|/api/artist-detail/[^/]+"
-                   r"|/api/artist/[^/]+/discography(/gap-fill)?)$")
+                   r"|/api/artist/[^/]+/discography(/gap-fill)?"
+                   r"|/api/player/music/album/\d+/more)$")
 
 
 _LIBRARY_TRACK_LISTS = {

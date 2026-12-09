@@ -1258,6 +1258,30 @@ def _hold_for_soulseek_login(db, dl, transfers) -> bool:
 
 
 _GIVE_UP_AFTER = 8       # consecutive 'transfer gone, no file' polls before failing it
+
+# #2500: when slskd can't be read (it answers slowly with lots of transfers),
+# soulseek rows sit the tick out with their stall clock held, rather than
+# reading as gone. past this long blind, the normal checks take over again.
+_BLIND_HOLD_SECONDS = 30 * 60
+_slskd_blind_since = None
+
+
+def _slskd_blind(db, rows, now=None) -> bool:
+    """True when soulseek rows sit this tick out because slskd couldn't be
+    read; holds their stall clock so a slow slskd never reads as a stall."""
+    global _slskd_blind_since
+    now = time.time() if now is None else now
+    if _slskd_blind_since is None:
+        _slskd_blind_since = now
+        logger.warning("slskd couldn't be read: video soulseek downloads keep their state this tick")
+    if now - _slskd_blind_since >= _BLIND_HOLD_SECONDS:
+        return False
+    for dl in rows:
+        try:
+            db.update_video_download(dl["id"], progress_at=_now())
+        except Exception:  # noqa: BLE001 - a missed clock bump is harmless
+            logger.debug("video download %s: stall clock hold failed", dl.get("id"))
+    return True
 _misses: dict = {}       # download id -> consecutive missing polls
 # A usenet job SAB has just been handed first sits as a 'Grabbing' placeholder
 # while SAB fetches its NZB (one at a time, so a few grabs queue up), then is in
@@ -2318,8 +2342,15 @@ def _tick(db) -> bool:
         return bool(all_active)
     from core.settings import config_manager
     download_dir = str(config_manager.get("soulseek.download_path", "") or "")
-    transfers = list_downloads() if any(d.get("source") not in ("torrent", "usenet")
-                                       for d in active) else []
+    global _slskd_blind_since
+    slsk_rows = [d for d in active if d.get("source") not in ("torrent", "usenet")]
+    transfers = list_downloads() if slsk_rows else []
+    blind = False
+    if transfers is None:
+        blind = _slskd_blind(db, slsk_rows)
+        transfers = []
+    elif slsk_rows:
+        _slskd_blind_since = None
     organizer = _make_organizer(db)
     pack_importer = _make_pack_importer(db, organizer)
     slow_rule = _slow_rule(db)
@@ -2328,6 +2359,8 @@ def _tick(db) -> bool:
     from core.video.client_download import process_active_client_download
     for dl in active:
         live_ids.add(dl["id"])
+        if blind and dl.get("source") not in ("torrent", "usenet"):
+            continue          # slskd unreadable this tick: its state is unknown, not gone
         if dl.get("source") not in ("torrent", "usenet") and _hold_for_soulseek_login(db, dl, transfers):
             continue
         if dl.get("source") in ("torrent", "usenet"):
