@@ -710,3 +710,46 @@ def test_the_plans_release_album_is_cleaned_too(real, task):
     one = _audio(real.client / 'R' / '01 - First.flac')
     _finish(real, ctx, [one])
     assert (real.library / 'Band' / 'Record' / '01 - First.flac').exists()
+
+
+# ---------------------------------------------------------------------------
+# round five: formats of one album never read as more albums
+# ---------------------------------------------------------------------------
+
+def test_a_flac_and_mp3_compilation_with_original_years_stays_one_album(real, task):
+    rel = real.client / 'Queen - Greatest Hits'
+    files = []
+    for number, (song, year) in enumerate((('Bohemian Rhapsody', '1975'), ('Another One', '1980'),
+                                           ('Radio Ga Ga', '1984')), 1):
+        for fmt in ('flac', 'mp3'):
+            files.append(_audio(rel / fmt.upper() / f'0{number} - {song}.{fmt}', ext=fmt, title=song,
+                                artist='Queen', album='Greatest Hits', tracknumber=number, date=year))
+    _finish(real, _plain_context(artist='Queen'), files)
+    queen = real.library / 'Queen'
+    assert [p.name for p in queen.iterdir()] == ['Greatest Hits']            # no "(1975)" folders
+    assert sorted(p.suffix for p in (queen / 'Greatest Hits').iterdir()) == ['.flac'] * 3
+
+
+def test_one_albums_format_folders_are_one_album(real, task):
+    rel = real.client / 'Band - Album'
+    files = [_audio(rel / 'Album (2001) [FLAC]' / '01 - One.flac'),
+             _audio(rel / 'Album (2001) [MP3 320]' / '01 - One.mp3', ext='mp3'),
+             _audio(rel / 'Album (2001) [FLAC]' / '02 - Two.flac'),
+             _audio(rel / 'Album (2001) [MP3 320]' / '02 - Two.mp3', ext='mp3')]
+    _finish(real, _plain_context(artist='Band'), files)
+    assert sorted(p.name for p in (real.library / 'Band').iterdir()) == ['Album']
+    assert sorted(p.name for p in (real.library / 'Band' / 'Album').iterdir()) == ['01 - One.flac', '02 - Two.flac']
+
+
+def test_disc_folders_named_after_their_album_join_it(real, task):
+    rel = real.client / 'Band - Album'
+    files = [_audio(rel / 'Album CD1' / '01 - Opener.flac'), _audio(rel / 'Album (Disc 2)' / '01 - Closer.flac')]
+    _finish(real, _plain_context(artist='Band'), files)
+    assert sorted(p.name for p in (real.library / 'Band' / 'Album').iterdir()) == \
+        ['01 - Closer.flac', '01 - Opener.flac']
+
+
+def test_a_disc_suffix_gives_the_disc():
+    assert rp._disc_of(SimpleNamespace(path='/r/Album (Disc 2)/01.flac', disc_number=0)) == 2
+    assert rp._disc_of(SimpleNamespace(path='/r/Album CD1/FLAC/01.flac', disc_number=0)) == 1
+    assert rp._disc_of(SimpleNamespace(path='/r/Album/01.flac', disc_number=0)) == 0

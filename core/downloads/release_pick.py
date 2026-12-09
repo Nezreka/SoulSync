@@ -266,6 +266,8 @@ def _folder_names_album(folder: str, album: str) -> bool:
 _DISC_FOLDER = re.compile(
     r'^\s*(?:cd|disc|disk|dvd|side|vol(?:ume)?\.?)(?:\s*[-_.#]?\s*\d{1,3}|[\s\-_.#]+[a-z])(?![a-z0-9])',
     re.IGNORECASE)
+# a disc named after its album: "Album CD1", "Album (Disc 2)", "Album - Disk 3"
+_DISC_SUFFIX = re.compile(r'[\s\-_]+[\(\[]?\s*(?:cd|disc|disk)\s*[-_.#]?\s*(\d{1,2})\s*[\)\]]?\s*$', re.IGNORECASE)
 # a folder that only holds one format of the release (FLAC/, MP3 320/)
 _FORMAT_FOLDER = re.compile(
     r'^\s*(?:flac|mp3|aac|alac|ogg|opus|wav|lossless|lossy|hi-?res|\d+\s*(?:bit|khz|kbps)|320|v0|v2|cbr|vbr)'
@@ -380,7 +382,8 @@ def _disc_of(item) -> Any:
             match = re.search(r'\d+', folder.name)
             return int(match.group()) if match else _text(folder.name)
         if not _FORMAT_FOLDER.match(folder.name):
-            return 0
+            suffix = _DISC_SUFFIX.search(folder.name)
+            return int(suffix.group(1)) if suffix else 0
     return 0
 
 
@@ -582,13 +585,15 @@ def _plan_as_is(context, plan, items, root, result, data_for) -> List[PlannedFil
         tagged = getattr(item, 'tagged', False)
         folder = _album_folder(item, root)
         folder_artist = ''
+        # "Album CD1" and "Album (Disc 2)" are one album's two folders
+        folder_name = (_DISC_SUFFIX.sub('', folder.name).strip() or folder.name) if folder is not None else ''
         if tagged and item.album:
             album = item.album
         elif folder is not None:
-            folder_artist, album = _parse_release_name(folder.name, hint)
+            folder_artist, album = _parse_release_name(folder_name, hint)
         else:
             album = release_album
-        where = str(folder) if folder is not None else ''
+        where = str(folder.parent / folder_name) if folder is not None else ''
         owner = getattr(item, 'album_artist', '') if tagged else ''
         key = (_album_core(album) or _text(album), _text(owner), where)
         names.setdefault(key, (album, folder_artist, folder))
@@ -598,8 +603,13 @@ def _plan_as_is(context, plan, items, root, result, data_for) -> List[PlannedFil
     # compilation's tracks carry their own years but never repeat a track
     for key in [k for k in groups if not k[2]]:
         years = {getattr(i, 'year', '') for i in groups[key] if getattr(i, 'year', '')}
-        slots = [(_disc_of(i), i.track_number) for i in groups[key] if i.track_number]
-        if len(years) > 1 and len(slots) != len(set(slots)):
+        # a slot holding two different songs, not two formats of one song:
+        # a FLAC+MP3 compilation repeats every slot with the same title
+        titles_at: Dict[Tuple[Any, int], set] = {}
+        for i in groups[key]:
+            if i.track_number:
+                titles_at.setdefault((_disc_of(i), i.track_number), set()).add(_text(clean_title(i)))
+        if len(years) > 1 and any(len(titles) > 1 for titles in titles_at.values()):
             for item in groups.pop(key):
                 year = getattr(item, 'year', '')
                 split = (key[0], key[1], year)
@@ -613,6 +623,23 @@ def _plan_as_is(context, plan, items, root, result, data_for) -> List[PlannedFil
                  and any(getattr(i, 'tagged', False) for i in groups[k])]
         if len(twins) == 1:
             groups[twins[0]].extend(groups.pop(key))
+
+    # one album's formats in two folders ("Album (2001) [FLAC]" and "Album
+    # (2001) [MP3 320]") are one album: groups of one name and owner that
+    # hold the same songs merge, and the copies drop below
+    merged = True
+    while merged:
+        merged = False
+        keys = list(groups)
+        for a_index, a in enumerate(keys):
+            songs_a = {_song_key(i) for i in groups[a]}
+            for b in keys[a_index + 1:]:
+                if a[:2] == b[:2] and songs_a & {_song_key(i) for i in groups[b]}:
+                    groups[a].extend(groups.pop(b))
+                    merged = True
+                    break
+            if merged:
+                break
 
     # who each album is filed under, and the albums that would share a folder
     owners: Dict[Tuple[str, str, str], str] = {}
