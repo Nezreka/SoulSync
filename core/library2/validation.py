@@ -216,7 +216,7 @@ def quiet_differences(config):
 
 def validate_tags(conn, file_id, tags, config):
     from core.library2.retag import _track_rows, _db_data_for_row
-    from core.tag_writer import build_tag_diff, total_is_settled
+    from core.tag_writer import build_tag_diff, keeps_version_title, total_is_settled
     from core.library2.status import EXPECTED_TAGS
 
     file = conn.execute('SELECT track_id, owner_profile_id FROM lib2_track_files WHERE id=?', (file_id,)).fetchone()
@@ -228,6 +228,12 @@ def validate_tags(conn, file_id, tags, config):
     for diff in build_tag_diff(tags, data):
         key = 'albumartist' if diff['file_key'] == 'album_artist' else diff['file_key']
         if key not in EXPECTED_TAGS or key == 'cover':
+            continue
+        if key == 'title' and diff.get('protected') and keeps_version_title(
+                diff['file_value'], diff['db_value'], data):
+            # the file names a version the library's title lacks (#2549):
+            # kept on the record, never a fix that strips it
+            checks[key] = 'differs'
             continue
         # Empty in the file AND the catalogue: a retag has nothing to write, so
         # "missing" would raise a finding whose fix can only fail its re-check.

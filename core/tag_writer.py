@@ -687,6 +687,26 @@ def keeps_various_album_artist(file_val: Any, db_album_artist: Any, db_track_art
         return False
 
 
+def keeps_version_title(file_val: Any, db_val: Any, db_data: Optional[Dict[str, Any]] = None) -> bool:
+    """the file's title names a version the library's title doesn't
+    (instrumental, live, remix...): the file is right, keep it.
+
+    "Song (Instrumental)" is another recording from "Song". writing the plain
+    title over it made a mirrored playlist that wants the instrumental call it
+    missing, and the next scan offered the word back (#2549). a title the user
+    set by hand still writes."""
+    try:
+        if not file_val or not db_val:
+            return False
+        manual = (db_data or {}).get('_manual_fields') or {}
+        if 'title' in manual:
+            return False
+        from core.library2.version_words import version_words
+        return bool(version_words(str(file_val)) - version_words(str(db_val)))
+    except Exception:  # noqa: BLE001 - a compare helper never breaks a write
+        return False
+
+
 def total_is_settled(key: str, actual: Any, expected: Any, db_data: Dict[str, Any]) -> bool:
     """a track or disc total that differs from the library's and is still fine.
 
@@ -887,12 +907,14 @@ def build_tag_diff(file_tags: Dict[str, Any], db_data: Dict[str, Any]) -> List[D
         # placeholder (Various Artists / [Unknown Album] / …), hold it back:
         # the writer preserves the file's value, so show it as no-change.
         # A genre borrowed from the artist only fills an empty tag, never
-        # replaces the file's own (same hold-back, same preview).
+        # replaces the file's own (same hold-back, same preview). a title
+        # whose version word the library lacks stays too (#2549).
         protected = False
         if changed and (guard_placeholder_overwrite(db_val, file_val) is None
                         or (db_key == 'genres' and file_str and db_data.get('genres_from_artist'))
                         or (file_key == 'album_artist' and keeps_various_album_artist(
-                            file_val, db_val, db_data.get('track_artist')))):
+                            file_val, db_val, db_data.get('track_artist')))
+                        or (file_key == 'title' and keeps_version_title(file_val, db_val, db_data))):
             changed = False
             protected = True
 
@@ -1052,6 +1074,8 @@ def write_tags_to_file(file_path: str, db_data: Dict[str, Any],
             album_artist = guard_placeholder_overwrite(album_artist, _current.get('album_artist'))
             if keeps_various_album_artist(_current.get('album_artist'), album_artist, artist):
                 album_artist = None
+            if keeps_version_title(_current.get('title'), title, db_data):
+                title = None
 
         # Phase 9 (#2420, #2426): never write placeholder identity strings even into
         # empty tags, and never write invalid/invented release dates.
