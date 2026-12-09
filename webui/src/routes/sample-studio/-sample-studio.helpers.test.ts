@@ -12,6 +12,9 @@ import {
   formatTime,
   fxFromStashEntry,
   gridDensity,
+  PEAK_TIERS,
+  peakTierFor,
+  peaksForPixels,
   qualityTier,
   showOnsetTicks,
   slicesFromOnsets,
@@ -336,5 +339,66 @@ describe('showOnsetTicks', () => {
   it('shows ticks once they are far enough apart', () => {
     expect(showOnsetTicks(40, 1370)).toBe(true);
     expect(showOnsetTicks(0, 1370)).toBe(false);
+  });
+});
+
+describe('peaksForPixels (zoomed waveform)', () => {
+  // 1500 buckets over 180 s, about 8 a second
+  const n = 1500;
+  const min = Array.from({ length: n }, (_, i) => -((i % 10) + 1) / 10);
+  const max = Array.from({ length: n }, (_, i) => ((i % 10) + 1) / 10);
+
+  it('fills every pixel of a deep zoom (it stopped after the first few dozen)', () => {
+    // a 5 s window holds ~42 buckets; the canvas is 1000 px wide
+    const out = peaksForPixels(min, max, 180, 60, 65, 1000);
+    expect(out.min).toHaveLength(1000);
+    expect(out.max).toHaveLength(1000);
+    // nothing left blank: every column carries a bucket's peak
+    expect(out.max.every((v) => v > 0)).toBe(true);
+    expect(out.min.every((v) => v < 0)).toBe(true);
+    // a bucket spans several pixels: neighbours repeat
+    expect(out.max[0]).toBe(out.max[1]);
+  });
+
+  it('merges buckets when the window holds more than the width', () => {
+    const out = peaksForPixels(min, max, 180, 0, 180, 300);
+    expect(out.max).toHaveLength(300);
+    // 5 buckets a column: the loudest of them wins
+    expect(Math.max(...out.max)).toBe(1);
+  });
+
+  it('shows the right part of the track for the window', () => {
+    const ramp = Array.from({ length: 100 }, (_, i) => i / 100);
+    const out = peaksForPixels(
+      ramp.map((v) => -v),
+      ramp,
+      100,
+      50,
+      60,
+      10,
+    );
+    expect(out.max[0]).toBeCloseTo(0.5, 5);
+    expect(out.max[9]).toBeCloseTo(0.59, 5);
+  });
+
+  it('is empty for nothing to draw, and blank past the end of the track', () => {
+    expect(peaksForPixels([], [], 10, 0, 10, 100).max).toEqual([]);
+    expect(peaksForPixels(min, max, 180, 0, 180, 0).max).toEqual([]);
+    const past = peaksForPixels(min, max, 180, 170, 190, 20);
+    expect(past.max.slice(-5).every((v) => v === 0)).toBe(true);
+  });
+});
+
+describe('peakTierFor', () => {
+  it('stays on the base tier until the window needs more detail', () => {
+    expect(peakTierFor(180, 180, 1000)).toBe(PEAK_TIERS[0]);
+    expect(peakTierFor(180, 100, 1000)).toBe(PEAK_TIERS[1]);
+    expect(peakTierFor(180, 10, 1000)).toBe(PEAK_TIERS[2]);
+    // deeper than the finest tier: the finest, stretched
+    expect(peakTierFor(180, 1, 1000)).toBe(PEAK_TIERS[2]);
+  });
+  it('falls back to the base tier for an unknown size', () => {
+    expect(peakTierFor(0, 10, 1000)).toBe(PEAK_TIERS[0]);
+    expect(peakTierFor(180, 0, 1000)).toBe(PEAK_TIERS[0]);
   });
 });

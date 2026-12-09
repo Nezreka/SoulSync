@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type {
@@ -14,6 +15,7 @@ import {
   previewAudioUrl,
   requestPreview,
   stemAudioUrl,
+  studioPeaksQueryOptions,
   studioStreamUrl,
   trimSilence,
 } from '../-sample-studio.api';
@@ -22,13 +24,14 @@ import {
   barStartTime,
   beatInterval,
   clamp,
-  downsamplePeaks,
   formatKeyBpm,
   formatTime,
   fxFromStashEntry,
   gridDensity,
+  PEAK_TIERS,
+  peakTierFor,
+  peaksForPixels,
   showOnsetTicks,
-  visiblePeakSlice,
 } from '../-sample-studio.helpers';
 import { DEFAULT_FX } from '../-sample-studio.types';
 import { ChopTray } from './chop-tray';
@@ -454,16 +457,38 @@ export function WaveformEditor({
     }
   }, []);
 
+  // the canvas's css width: a resize or a browser zoom redraws both canvases
+  // (they kept their old bitmap, cut off, until something else redrew them)
+  const [canvasW, setCanvasW] = useState(0);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setCanvasW(canvas.clientWidth));
+    ro.observe(canvas);
+    return () => ro.disconnect();
+  }, []);
+  // finer peaks once the zoomed window has fewer buckets than pixels: a few
+  // fixed tiers, each fetched and cached once, never per zoom step
+  const tier = peakTierFor(duration, view.end - view.start, canvasW || 1000);
+  const fineQuery = useQuery(
+    studioPeaksQueryOptions(tier > PEAK_TIERS[0] ? track.id : null, tier, stemSource),
+  );
+  const drawPeaks = tier > PEAK_TIERS[0] && fineQuery.data ? fineQuery.data : peaks;
+
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
-    const pk = peaks;
+    const pk = drawPeaks;
     if (!canvas || !pk) return;
     const dpr = window.devicePixelRatio || 1;
     const w = canvas.clientWidth;
     const h = WAVE_HEIGHT;
-    if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
-      canvas.width = w * dpr;
-      canvas.height = h * dpr;
+    // whole pixels: a fractional backing size never matches and reset the
+    // canvas on every frame (browser zoom gives fractional ratios)
+    const bw = Math.round(w * dpr);
+    const bh = Math.round(h * dpr);
+    if (canvas.width !== bw || canvas.height !== bh) {
+      canvas.width = bw;
+      canvas.height = bh;
     }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
@@ -475,10 +500,9 @@ export function WaveformEditor({
     const pxPerSec = w / span;
     const t2x = (t: number) => ((t - v.start) / span) * w;
 
-    // Waveform — slice to the visible window first so a zoomed view shows
-    // the zoomed audio, then resample to the canvas width.
-    const slice = visiblePeakSlice(pk.min, pk.max, pk.duration_s, v.start, v.end);
-    const { min, max } = downsamplePeaks(slice.min, slice.max, Math.max(1, Math.floor(w)));
+    // Waveform: one column per pixel of the visible window, so a deep zoom
+    // stretches the buckets across the whole width instead of stopping short
+    const { min, max } = peaksForPixels(pk.min, pk.max, pk.duration_s, v.start, v.end, w);
     ctx.fillStyle = '#a8a49a';
     const mid = h / 2;
     for (let x = 0; x < min.length; x++) {
@@ -545,12 +569,12 @@ export function WaveformEditor({
       ctx.lineTo(x, h);
       ctx.stroke();
     }
-  }, [peaks, bpm, analysis]);
+  }, [drawPeaks, bpm, analysis]);
 
-  // Redraw on state changes.
+  // Redraw on state changes (and size: canvasW).
   useEffect(() => {
     draw();
-  }, [draw, view, inPoint, outPoint, playhead]);
+  }, [draw, view, inPoint, outPoint, playhead, canvasW]);
 
   // rAF loop while playing: playhead, loop wrap, edge-follow, metronome.
   useEffect(() => {
@@ -605,15 +629,24 @@ export function WaveformEditor({
     const dpr = window.devicePixelRatio || 1;
     const w = canvas.clientWidth;
     const h = MINIMAP_HEIGHT;
-    if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
-      canvas.width = w * dpr;
-      canvas.height = h * dpr;
+    const bw = Math.round(w * dpr);
+    const bh = Math.round(h * dpr);
+    if (canvas.width !== bw || canvas.height !== bh) {
+      canvas.width = bw;
+      canvas.height = bh;
     }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
-    const { min, max } = downsamplePeaks(peaks.min, peaks.max, Math.max(1, Math.floor(w)));
+    const { min, max } = peaksForPixels(
+      peaks.min,
+      peaks.max,
+      peaks.duration_s,
+      0,
+      peaks.duration_s,
+      w,
+    );
     ctx.fillStyle = '#6e6b63';
     const mid = h / 2;
     for (let x = 0; x < min.length; x++) {
@@ -627,7 +660,7 @@ export function WaveformEditor({
     ctx.strokeStyle = AMBER;
     ctx.lineWidth = 1.5;
     ctx.strokeRect(vx, 1, Math.max(2, vw), h - 2);
-  }, [peaks, duration, view]);
+  }, [peaks, duration, view, canvasW]);
 
   const togglePlay = useCallback(() => {
     const audio = audioRef.current;

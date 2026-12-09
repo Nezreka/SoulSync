@@ -81,6 +81,57 @@ export function visiblePeakSlice(
 }
 
 /**
+ * The waveform for one canvas: exactly `width` columns covering
+ * [viewStart, viewEnd], each the min-of-mins / max-of-maxes of the buckets
+ * its time range touches. Zoomed in past the peaks' own resolution, a bucket
+ * stretches over the pixels it covers (it used to draw one pixel per bucket,
+ * so a deep zoom filled the first few dozen pixels and left the rest blank).
+ */
+export function peaksForPixels(
+  min: number[],
+  max: number[],
+  duration: number,
+  viewStart: number,
+  viewEnd: number,
+  width: number,
+): { min: number[]; max: number[] } {
+  const n = Math.min(min.length, max.length);
+  const cols = Math.max(0, Math.floor(width));
+  if (n === 0 || duration <= 0 || cols === 0 || viewEnd <= viewStart) return { min: [], max: [] };
+  const outMin: number[] = Array.from({ length: cols }, () => 0);
+  const outMax: number[] = Array.from({ length: cols }, () => 0);
+  const span = viewEnd - viewStart;
+  const perSec = n / duration;
+  for (let x = 0; x < cols; x++) {
+    const t0 = viewStart + (x / cols) * span;
+    const t1 = viewStart + ((x + 1) / cols) * span;
+    if (t1 <= 0 || t0 >= duration) continue;
+    const i0 = clamp(Math.floor(t0 * perSec), 0, n - 1);
+    const i1 = clamp(Math.ceil(t1 * perSec), i0 + 1, n);
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let j = i0; j < i1; j++) {
+      if (min[j] < lo) lo = min[j];
+      if (max[j] > hi) hi = max[j];
+    }
+    outMin[x] = lo === Infinity ? 0 : lo;
+    outMax[x] = hi === -Infinity ? 0 : hi;
+  }
+  return { min: outMin, max: outMax };
+}
+
+/** the peaks resolutions the editor asks for: few, so each is fetched (and
+ *  cached by the server and the query cache) once, never per zoom step */
+export const PEAK_TIERS = [1500, 6000, 20000] as const;
+
+/** the smallest tier that gives the visible window about a bucket per pixel */
+export function peakTierFor(duration: number, viewSpan: number, width: number): number {
+  if (!(duration > 0) || !(viewSpan > 0) || !(width > 0)) return PEAK_TIERS[0];
+  const wanted = Math.ceil((width * duration) / viewSpan);
+  return PEAK_TIERS.find((t) => t >= wanted) ?? PEAK_TIERS[PEAK_TIERS.length - 1];
+}
+
+/**
  * Downsample a peaks array to exactly `target` buckets by taking the
  * min-of-mins / max-of-maxes per window. Used when the cached peaks
  * (e.g. 1500 buckets) don't match the canvas pixel width.
