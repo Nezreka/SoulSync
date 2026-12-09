@@ -159,3 +159,54 @@ def test_a_status_poll_never_waits_behind_a_sweep(clean_taskless, monkeypatch):
         resp = route()
     assert resp.get_json() == {"transfers": [{"username": "u", "filename": "f"}]}
     assert calls == []
+
+
+# ── round 3: the right transfer, the card, no folder walk while waiting ──
+
+def test_a_failed_older_transfer_never_drops_a_newer_grab(clean_taskless):
+    key = "user::same.flac"
+    web_server.matched_downloads_context[key] = {"search_result": {}, "_transfer_id": "new-b"}
+    web_server._drop_failed_taskless_transfer(key, "errored", transfer_id="old-a")
+    assert key in web_server.matched_downloads_context
+    web_server._drop_failed_taskless_transfer(key, "errored", transfer_id="new-b")
+    assert key not in web_server.matched_downloads_context
+
+
+def test_giving_up_marks_the_card_not_imported(clean_taskless, monkeypatch):
+    marked = []
+    monkeypatch.setattr(web_server.direct_download_state, "mark_status",
+                        lambda did, status, **kw: marked.append((did, status, kw.get("error"))))
+    key = "user::card.flac"
+    web_server.matched_downloads_context[key] = {"search_result": {"title": "Card"}, "_transfer_id": "t-9",
+                                                 "_context_failure_msg": "tag write failed"}
+    web_server._give_up_taskless_import(key)
+    assert marked == [("t-9", "failed", "Not imported: tag write failed")]
+
+
+def test_a_retry_waiting_out_its_backoff_is_skipped(clean_taskless, monkeypatch):
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(web_server.time, "time", lambda: clock["t"])
+    key = "user::later.flac"
+    assert web_server._taskless_retry_pending(key) is False       # never tried
+    web_server._taskless_import_gate(key)
+    assert web_server._taskless_retry_pending(key) is True        # inside the 30 s
+    clock["t"] += 31
+    assert web_server._taskless_retry_pending(key) is False
+
+
+def test_a_new_grab_starts_with_a_clean_retry_record(clean_taskless, monkeypatch):
+    monkeypatch.setattr(web_server, "get_current_profile_id", lambda: 1)
+    monkeypatch.setattr(web_server, "_selected_library_owner", lambda: None)
+    key = "user::again.flac"
+    web_server._taskless_attempts[key] = (5, 0.0)                 # an earlier grab gave up
+    web_server._register_matched_download_context(key, {"search_result": {}})
+    assert key not in web_server._taskless_attempts
+    assert web_server._taskless_import_gate(key) == "go"
+
+
+def test_an_imported_download_forgets_its_retry_record(clean_taskless):
+    web_server._taskless_attempts["user::done.flac"] = (1, 0.0)
+    web_server._taskless_first_seen["user::done.flac"] = 1.0
+    web_server._taskless_download_waiting(now=2000.0)              # its context is gone
+    assert "user::done.flac" not in web_server._taskless_attempts
+    assert "user::done.flac" not in web_server._taskless_first_seen

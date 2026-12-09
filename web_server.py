@@ -1898,6 +1898,9 @@ def _register_matched_download_context(context_key: str, context: dict) -> None:
     # name) is a new download. the key stayed in the processed set until a
     # restart, so the poll skipped it and the file sat in downloads (#1983)
     processed_download_ids.discard(context_key)
+    # and starts with a clean retry record: an earlier grab's failures
+    # (or its give-up) must not hold this one back (#2518)
+    _forget_taskless(context_key)
 
 
 IS_SHUTTING_DOWN = False
@@ -8385,6 +8388,9 @@ def start_download():
                             'lib2_entity': _file_ctx,
                             '_acquisition_grab_download_id': (
                                 _acq_markers or {}).get('download_id'),
+                            # which transfer this context is: a failed older
+                            # transfer of the same file never drops it (#2518)
+                            '_transfer_id': download_id,
                         }
                         attach_upgrade_intent(
                             _download_context, _upgrade_intent)
@@ -8569,6 +8575,9 @@ def start_download():
                     'lib2_entity': _file_ctx,
                     '_acquisition_grab_download_id': (
                         _acq_markers or {}).get('download_id'),
+                    # which transfer this context is: a failed older transfer
+                    # of the same file never drops it (#2518)
+                    '_transfer_id': download_id,
                 }
                 attach_upgrade_intent(_download_context, _upgrade_intent)
                 # stamps the profile and the selected library (#1279/#1199)
@@ -8852,6 +8861,14 @@ def _taskless_import_gate(context_key) -> str:
     return 'go'
 
 
+def _taskless_retry_pending(context_key) -> bool:
+    """an import that failed and is waiting out its backoff: the sweep skips
+    it without walking the download folder (doesn't count an attempt)"""
+    with _taskless_lock:
+        attempts, not_before = _taskless_attempts.get(context_key, (0, 0.0))
+    return attempts > 0 and time.time() < not_before
+
+
 def _forget_taskless(context_key) -> None:
     with _taskless_lock:
         _taskless_attempts.pop(context_key, None)
@@ -8867,6 +8884,7 @@ def _give_up_taskless_import(context_key, download_id=None, reason="it failed ev
     _forget_taskless(context_key)
     detail = ctx.get('_context_failure_msg') or reason
     logger.error(f"[Download sweep] Gave up importing {context_key}: {detail}")
+    download_id = download_id or ctx.get('_transfer_id')
     if download_id:
         try:
             direct_download_state.mark_status(download_id, 'failed', error=f"Not imported: {detail}")
@@ -8876,11 +8894,16 @@ def _give_up_taskless_import(context_key, download_id=None, reason="it failed ev
     add_activity_item("", "Download Not Imported", f"'{title}': {detail}", "Now")
 
 
-def _drop_failed_taskless_transfer(context_key, state) -> None:
-    """a transfer with no task that slskd failed: nothing will ever import it"""
+def _drop_failed_taskless_transfer(context_key, state, transfer_id=None) -> None:
+    """a transfer with no task that slskd failed: nothing will ever import it.
+    only when the failed record is this context's own transfer: a newer grab
+    of the same file from the same user keeps its context (#2518)"""
     with matched_context_lock:
         ctx = matched_downloads_context.get(context_key)
         if not isinstance(ctx, dict) or ctx.get('task_id'):
+            return
+        own = ctx.get('_transfer_id')
+        if own and transfer_id and str(own) != str(transfer_id):
             return
         matched_downloads_context.pop(context_key, None)
     _forget_taskless(context_key)
@@ -8911,6 +8934,10 @@ def _sweep_completed_downloads():
     # grabbing the same physical file when downloads share a basename (e.g.,
     # "07 - Aurora.flac" from two different albums/artists).
     _files_claimed_this_cycle = set()
+    # failed slskd records, and the keys that also have a live record: a
+    # context is only dropped when no live transfer of that file exists (#2518)
+    _dead_transfers = []
+    _live_transfer_keys = set()
 
     if not transfers_data:
         # No Soulseek transfers, but continue to check YouTube/Tidal downloads below
@@ -8928,9 +8955,11 @@ def _sweep_completed_downloads():
                             state = file_info.get('state', '').lower()
                             # a transfer with no task that failed in slskd never
                             # imports: its context goes, so the sweep can go idle (#2518)
+                            _rec_key = _make_context_key(username, file_info.get('filename') or '')
                             if any(w in state for w in _SLSKD_DEAD_STATES):
-                                _drop_failed_taskless_transfer(
-                                    _make_context_key(username, file_info.get('filename') or ''), state)
+                                _dead_transfers.append((_rec_key, file_info.get('id'), state))
+                            else:
+                                _live_transfer_keys.add(_rec_key)
 
                             # Check for completion state
                             if ('succeeded' in state or 'completed' in state) and 'errored' not in state and 'rejected' not in state:
@@ -8993,6 +9022,11 @@ def _sweep_completed_downloads():
                                     context = matched_downloads_context.get(context_key)
                                     available_keys = list(matched_downloads_context.keys())[:5] if not context else None
 
+                                # a download with no task waiting out its retry backoff:
+                                # no folder walk and no log every few seconds (#2518)
+                                if context and not context.get('task_id') and _taskless_retry_pending(context_key):
+                                    continue
+
                                 if context:
                                     logger.info(f"[Context Lookup] Found context for key: {context_key}")
                                 elif context_key not in _stale_transfer_keys:
@@ -9015,7 +9049,8 @@ def _sweep_completed_downloads():
                                         else:
                                             _files_claimed_this_cycle.add(_norm_path)
                                             logger.info(f"Found completed matched file on disk: {found_path}")
-                                            completed_matched_downloads.append((context_key, context, found_path))
+                                            completed_matched_downloads.append(
+                                                (context_key, context, found_path, file_info.get('id')))
                                             # Don't add to processed_download_ids yet - wait until thread starts successfully
 
                                             # Clean up retry tracking if file was found after retries
@@ -9051,10 +9086,14 @@ def _sweep_completed_downloads():
                                                 else:
                                                     logger.warning(f"File not found yet: '{os.path.basename(filename_from_api)}' - Will retry (attempt {retry_count}/{_download_retry_max}, elapsed: {elapsed:.1f}s)")
 
+    for _dead_key, _dead_id, _dead_state in _dead_transfers:
+        if _dead_key not in _live_transfer_keys:      # a newer grab of the same file is alive
+            _drop_failed_taskless_transfer(_dead_key, _dead_state, transfer_id=_dead_id)
+
     # If we found completed matched downloads, start processing them in background threads
     if completed_matched_downloads:
         def process_completed_downloads():
-            for context_key, context, found_path in completed_matched_downloads:
+            for context_key, context, found_path, transfer_id in completed_matched_downloads:
                 try:
                     logger.info(f"Starting post-processing thread for: {context_key}")
                     # Use verification wrapper if context has task tracking IDs,
@@ -9084,7 +9123,7 @@ def _sweep_completed_downloads():
                         if _gate == 'wait':
                             continue
                         if _gate == 'give_up':
-                            _give_up_taskless_import(context_key)
+                            _give_up_taskless_import(context_key, download_id=transfer_id)
                             continue
                         _pp_target = _post_process_matched_download
                         _pp_args = (context_key, context, found_path)
@@ -9290,15 +9329,20 @@ _DOWNLOAD_SWEEP_SECONDS = 5
 # vanished when its own client was read and didn't list it
 _last_sweep_listing: dict = {'slskd': False, 'streaming': False}
 _STREAMING_SOURCES = ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon')
-# imported by the acquisition client monitor, never by this sweep
+# release-level sources: a grab is a whole release, which only batch-task
+# post-processing (release import) can map to tracks. this single-file sweep
+# can't import one, so their contexts never keep it awake. NOTE a torrent or
+# usenet release grabbed straight from search (no batch task) is not imported
+# by anything today: see the open issue for routing those through a batch
 _CLIENT_MONITOR_SOURCES = ('torrent', 'usenet')
 
 
 def _taskless_download_waiting(now=None) -> bool:
     """a download with a post-processing context and no batch task (a search
     grab, a quick download) that hasn't been imported yet. batch tasks have
-    the download monitor; torrent and usenet grabs have the acquisition
-    client monitor; these only have the sweep.
+    the download monitor; torrent and usenet releases are skipped (this sweep
+    can't import a release, see _CLIENT_MONITOR_SOURCES); these only have
+    the sweep.
 
     idle must mean idle (#2518): a download its client stopped listing for
     half an hour is dropped (only when that client's list was really read),
@@ -9307,13 +9351,20 @@ def _taskless_download_waiting(now=None) -> bool:
     with matched_context_lock:
         items = [(k, ctx) for k, ctx in matched_downloads_context.items()
                  if isinstance(ctx, dict) and not ctx.get('task_id')]
+        present = set(matched_downloads_context)
+    # an import that succeeded took its context with it: its retry record goes too
+    with _taskless_lock:
+        for stale in [k for k in _taskless_attempts if k not in present]:
+            _taskless_attempts.pop(stale, None)
+        for stale in [k for k in _taskless_first_seen if k not in present]:
+            _taskless_first_seen.pop(stale, None)
     listed = {_make_context_key(t.get('username', ''), t.get('filename', ''))
               for t in (_last_sweep_transfers or []) if isinstance(t, dict)}
     waiting = False
     for key, ctx in items:
         if key in processed_download_ids:
             continue
-        source = str((ctx.get('search_result') or {}).get('username') or '')
+        source = str((ctx.get('search_result') or ctx.get('original_search_result') or {}).get('username') or '')
         if source in _CLIENT_MONITOR_SOURCES:
             continue
         with _taskless_lock:
