@@ -21,6 +21,7 @@ import requests as http_requests
 from core.settings import config_manager
 from core.async_utils import run_control
 from core.torrent_clients.base import TorrentStatus, normalize_client_url, tracker_host
+from core.torrent_clients.status_board import StatusBoard, board_of, chunks
 from utils.logging_config import get_logger
 
 logger = get_logger("torrent.qbittorrent")
@@ -97,6 +98,8 @@ class QBittorrentAdapter:
     def __init__(self) -> None:
         self._session: Optional[http_requests.Session] = None
         self._session_lock = threading.Lock()
+        # one batched torrents/info read serves every download's poll (#2527)
+        self._board = StatusBoard(self._fetch_many_sync)
         self._load_config()
 
     def _load_config(self) -> None:
@@ -196,10 +199,15 @@ class QBittorrentAdapter:
             kwargs.setdefault('timeout', self.DEFAULT_TIMEOUT)
             kwargs.setdefault('headers', {}).setdefault('Referer', self._url)
             resp = sess.request(method, f"{self._url}{path}", **kwargs)
-            # Session expired — try one re-login and retry.
+            # Session expired — try one re-login and retry. only the caller
+            # whose own session expired clears it: with many downloads polling
+            # at once, every 403 used to drop the shared session and log in
+            # again, so each fresh login was thrown away by the next caller's
+            # stale 403 and qBittorrent saw a burst of logins (#2527)
             if resp.status_code == 403:
                 with self._session_lock:
-                    self._session = None
+                    if self._session is sess:
+                        self._session = None
                 sess = self._ensure_session_sync()
                 if sess is None:
                     return None
@@ -396,17 +404,26 @@ class QBittorrentAdapter:
         return await run_control(self._get_status_sync, torrent_id)
 
     def _get_status_sync(self, torrent_id: str) -> Optional[TorrentStatus]:
-        resp = self._call('GET', '/api/v2/torrents/info', params={'hashes': torrent_id})
-        if not resp or not resp.ok:
-            return None
-        try:
-            items = resp.json()
-        except Exception as e:
-            logger.error("qBittorrent get_status parse failed: %s", e)
-            return None
-        if not items:
-            return None
-        return self._parse_status(items[0])
+        return board_of(self).get(torrent_id)
+
+    def _fetch_many_sync(self, ids: List[str]) -> Optional[List[TorrentStatus]]:
+        """One torrents/info read for every watched hash (the board's fetch).
+        None when qBittorrent couldn't be read, so a slow or refused read is
+        never taken for "these torrents are gone"."""
+        out: List[TorrentStatus] = []
+        for part in chunks(ids, 100):
+            if not part:
+                continue
+            resp = self._call('GET', '/api/v2/torrents/info', params={'hashes': '|'.join(part)})
+            if not resp or not resp.ok:
+                return None
+            try:
+                items = resp.json()
+            except Exception as e:
+                logger.error("qBittorrent get_status parse failed: %s", e)
+                return None
+            out.extend(self._parse_status(item) for item in items or [])
+        return out
 
     async def get_all(self) -> List[TorrentStatus]:
         return await run_control(self._get_all_sync)

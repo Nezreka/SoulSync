@@ -21,6 +21,7 @@ import requests as http_requests
 from core.settings import config_manager
 from core.async_utils import run_control
 from core.torrent_clients.base import TorrentStatus, normalize_client_url, tracker_host
+from core.torrent_clients.status_board import StatusBoard, board_of, chunks
 from utils.logging_config import get_logger
 
 logger = get_logger("torrent.deluge")
@@ -73,6 +74,8 @@ class DelugeAdapter:
         self._session: Optional[http_requests.Session] = None
         self._session_lock = threading.Lock()
         self._id_counter = count(1)
+        # one batched get_torrents_status serves every download's poll (#2527)
+        self._board = StatusBoard(self._fetch_many_sync)
         self._load_config()
 
     def _load_config(self) -> None:
@@ -285,12 +288,23 @@ class DelugeAdapter:
         return await run_control(self._get_status_sync, torrent_id)
 
     def _get_status_sync(self, torrent_id: str) -> Optional[TorrentStatus]:
-        result = self._rpc_sync('core.get_torrent_status', [torrent_id, self._STATUS_FIELDS])
-        if not isinstance(result, dict) or not result:
-            return None
-        # core.get_torrent_status doesn't echo back the hash — patch it in.
-        result.setdefault('hash', torrent_id)
-        return self._parse_status(result)
+        return board_of(self).get(torrent_id)
+
+    def _fetch_many_sync(self, ids: List[str]) -> Optional[List[TorrentStatus]]:
+        """One get_torrents_status filtered to the watched hashes (the
+        board's fetch); None when the daemon couldn't be read."""
+        out: List[TorrentStatus] = []
+        for part in chunks(ids, 200):
+            if not part:
+                continue
+            result = self._rpc_sync('core.get_torrents_status', [{'id': part}, self._STATUS_FIELDS])
+            if not isinstance(result, dict):
+                return None
+            for hash_id, item in result.items():
+                if isinstance(item, dict):
+                    item.setdefault('hash', hash_id)
+                    out.append(self._parse_status(item))
+        return out
 
     async def get_all(self) -> List[TorrentStatus]:
         return await run_control(self._get_all_sync)

@@ -19,6 +19,7 @@ import requests as http_requests
 from core.settings import config_manager
 from core.async_utils import run_control
 from core.torrent_clients.base import TorrentStatus, normalize_client_url, tracker_host
+from core.torrent_clients.status_board import StatusBoard, board_of, chunks
 from utils.logging_config import get_logger
 
 logger = get_logger("torrent.transmission")
@@ -100,6 +101,8 @@ class TransmissionAdapter:
     def __init__(self) -> None:
         self._session_id: Optional[str] = None
         self._session_id_lock = threading.Lock()
+        # one batched torrent-get serves every download's poll (#2527)
+        self._board = StatusBoard(self._fetch_many_sync)
         self._load_config()
 
     def _load_config(self) -> None:
@@ -274,13 +277,20 @@ class TransmissionAdapter:
         return await run_control(self._get_status_sync, torrent_id)
 
     def _get_status_sync(self, torrent_id: str) -> Optional[TorrentStatus]:
-        data = self._rpc('torrent-get', {
-            'ids': [torrent_id],
-            'fields': self._STATUS_FIELDS,
-        })
-        if not data or not data.get('torrents'):
-            return None
-        return self._parse_status(data['torrents'][0])
+        return board_of(self).get(torrent_id)
+
+    def _fetch_many_sync(self, ids: List[str]) -> Optional[List[TorrentStatus]]:
+        """One torrent-get for every watched hash (the board's fetch); None
+        when the daemon couldn't be read."""
+        out: List[TorrentStatus] = []
+        for part in chunks(ids, 200):
+            if not part:
+                continue
+            data = self._rpc('torrent-get', {'ids': part, 'fields': self._STATUS_FIELDS})
+            if not data:
+                return None
+            out.extend(self._parse_status(t) for t in data.get('torrents', []))
+        return out
 
     async def get_all(self) -> List[TorrentStatus]:
         return await run_control(self._get_all_sync)
