@@ -391,3 +391,48 @@ def test_on_linux_the_same_path_still_counts(conn):
     env = _env(isdir=lambda p: p == "/mnt/musicBackup")
     local, how, _ = coverage.locate_folder(conn, "plex", "/mnt/musicBackup", env, [])
     assert (local, how) == ("/mnt/musicBackup", "same")
+
+
+# ---------------------------------------------------------------- #2480
+def _name(i):
+    """artist names spread over the alphabet like a real library's"""
+    return f"{chr(65 + i % 26)}{chr(97 + (i // 26) % 26)} Band {i}"
+
+
+def test_an_unrestricted_sample_spreads_over_absolute_paths(conn):
+    # navidrome has no folder list, so the sample runs over every path. they
+    # all start with "/", which sorts before every pivot letter: the picks used
+    # to fall back to the first path and the walk took the first rows in order
+    _add(conn, "navidrome", [f"/music/$uicideboy$/Album {a}/CD 1/{t}.flac"
+                             for a in range(20) for t in range(15)]
+         + [f"/music/{_name(i)}/Album/{i}.flac" for i in range(3000)], start=1)
+    got = coverage.sample_tracks(conn, "navidrome", None, 200, random.Random(7))
+    assert len(got) == 200
+    assert sum(1 for g in got if "$uicideboy$" in g[2]) < 60
+
+
+def test_disc_folders_roll_up_to_the_library_root(conn):
+    # every album has a disc folder: "path minus artist/album/file" lands on
+    # the artist folder, one small guess per artist
+    _add(conn, "navidrome", [f"/music/Artist{i:03d}/Album/CD 1/{i}.flac" for i in range(400)])
+    assert coverage.infer_folders(conn, "navidrome", random.Random(8)) == ["/music"]
+
+
+def test_the_2480_library_reads_as_one_folder(conn):
+    # the reporter's shape: an artist sorting first ($) with a deeper layout,
+    # then thousands of normal Artist/Album/Song paths. the panel showed
+    # /music/$uicideboy$ and /music/$uicideboy$ & Pouya and called 13,513
+    # tracks "outside every folder"
+    # every path the old in-order walk read (the first 400) sat one level deeper
+    _add(conn, "navidrome", [f"/music/$uicideboy$/Album {a}/CD 1/{t}.flac"
+                             for a in range(30) for t in range(15)]
+         + [f"/music/$uicideboy$ & Pouya/Single/CD 1/{t}.flac" for t in range(5)]
+         + [f"/music/{_name(i)}/Album/{i}.flac" for i in range(13_300)], start=1)
+    assert coverage.infer_folders(conn, "navidrome", random.Random(9)) == ["/music"]
+
+
+def test_a_real_second_library_is_not_rolled_up(conn):
+    _add(conn, "navidrome", [f"/data/music/A{i}/B/{i}.flac" for i in range(300)]
+         + [f"/data/lossless/A{i}/B/{i}.flac" for i in range(300)])
+    got = coverage.infer_folders(conn, "navidrome", random.Random(10))
+    assert got == ["/data/music", "/data/lossless"] or got == ["/data/lossless", "/data/music"]

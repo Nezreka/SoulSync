@@ -38,7 +38,6 @@ from utils.logging_config import get_logger
 logger = get_logger("library.coverage")
 
 SAMPLE = 40
-_ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 _EXAMPLES = 3
 
 # reasons a sampled file can't be read, in the words the page shows
@@ -79,6 +78,41 @@ def count_tracks(conn: Any, server_kind: str, folder: Optional[str] = None) -> i
     return int(conn.execute(sql, (server_kind, low, high)).fetchone()[0] or 0)
 
 
+def _random_row(conn: Any, server_kind: str, low: str, high: str,
+                rng: random.Random) -> Optional[Tuple[Any, Any, Any]]:
+    """one path from [low, high), spread over the folder tree: at each step the
+    first and last paths in range show where they part, and a random character
+    between theirs narrows the range to that branch. a few index seeks per
+    pick, no scan. letters from a fixed alphabet missed every path starting
+    with "/" or "D:\\" (Navidrome with no folder, #2480), and names sharing
+    a long start ("Artist0001".."Artist2999") all landed on one row"""
+    first_sql = (f"SELECT id, entity_id, server_path {_TRACKS}"
+                 " AND server_path >= ? AND server_path < ? ORDER BY server_path LIMIT 1")
+    last_sql = (f"SELECT id, entity_id, server_path {_TRACKS}"
+                " AND server_path >= ? AND server_path < ? ORDER BY server_path DESC LIMIT 1")
+    lo, hi = low, high
+    for _ in range(12):
+        first = conn.execute(first_sql, (server_kind, lo, hi)).fetchone()
+        if not first:
+            return None
+        last = conn.execute(last_sql, (server_kind, lo, hi)).fetchone()
+        a, b = str(first[2]), str(last[2])
+        if a == b:
+            return first
+        k = 0
+        while k < min(len(a), len(b)) and a[k] == b[k]:
+            k += 1
+        if k >= len(a):
+            return first if rng.random() < 0.5 else last
+        c = rng.randint(ord(a[k]), ord(b[k]))
+        nlo, nhi = max(lo, a[:k] + chr(c)), min(hi, a[:k] + chr(c + 1))
+        if not conn.execute(first_sql, (server_kind, nlo, nhi)).fetchone():
+            # nothing on that branch: the next path up
+            return conn.execute(first_sql, (server_kind, nlo, hi)).fetchone() or first
+        lo, hi = nlo, nhi
+    return conn.execute(first_sql, (server_kind, lo, hi)).fetchone()
+
+
 def sample_tracks(conn: Any, server_kind: str, folder: Optional[str], n: int = SAMPLE,
                   rng: Optional[random.Random] = None) -> List[Tuple[int, int, str]]:
     """up to ``n`` ``(mapping id, track id, server path)`` under ``folder``,
@@ -91,15 +125,11 @@ def sample_tracks(conn: Any, server_kind: str, folder: Optional[str], n: int = S
         low, high = "", "\U0010ffff"
     else:
         low, high = folder_range(folder)
-    seek = (f"SELECT id, entity_id, server_path {_TRACKS}"
-            " AND server_path >= ? AND server_path < ? ORDER BY server_path LIMIT 1")
     picked: Dict[int, Tuple[int, int, str]] = {}
     for _ in range(n * 2):
         if len(picked) >= n:
             break
-        pivot = low + "".join(rng.choice(_ALPHABET) for _ in range(2))
-        row = conn.execute(seek, (server_kind, max(low, pivot), high)).fetchone() \
-            or conn.execute(seek, (server_kind, low, high)).fetchone()
+        row = _random_row(conn, server_kind, low, high, rng)
         if not row:
             return []
         picked.setdefault(int(row[0]), (int(row[0]), int(row[1]), str(row[2])))
@@ -406,6 +436,7 @@ def infer_folders(conn: Any, server_kind: str, rng: Optional[random.Random] = No
         lead = "\\\\" if text.startswith(("\\\\", "//")) else ("/" if text.startswith("/") else "")
         votes[lead + sep.join(parts[:-3])] += 1
     floor = max(1, len(sample) // 50)
+    votes = _roll_up_artist_folders(votes, floor)
     kept = [f for f, c in votes.most_common() if c >= floor]
     # a folder inside another kept folder is the same library
     out = []
@@ -413,6 +444,36 @@ def infer_folders(conn: Any, server_kind: str, rng: Optional[random.Random] = No
         if f and any(inside(f, o) for o in out if o):
             continue
         out.append(f)
+    return out
+
+
+def _parent(folder: str) -> str:
+    cut = max(folder.rstrip("/\\").rfind("/"), folder.rstrip("/\\").rfind("\\"))
+    return folder[:cut] if cut > 0 else ""
+
+
+def _roll_up_artist_folders(votes: Counter, floor: int) -> Counter:
+    """"path minus artist/album/file" lands one level too deep for a disc
+    folder or an Artist/Year/Album layout, so each artist reads as a library
+    of its own with a vote or two (#2480). small guesses that share a parent
+    with at least one other small guess are artist folders: their votes go to
+    that parent. a real second library holds a big share and stays put."""
+    out = Counter(votes)
+    for _ in range(4):
+        small: Dict[str, List[str]] = {}
+        for folder, count in out.items():
+            parent = _parent(folder) if folder else ""
+            if folder and count < floor and parent:
+                small.setdefault(parent, []).append(folder)
+        moved = False
+        for parent, kids in small.items():
+            if len(kids) < 2:
+                continue
+            for kid in kids:
+                out[parent] += out.pop(kid)
+            moved = True
+        if not moved:
+            break
     return out
 
 
