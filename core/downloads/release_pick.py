@@ -261,11 +261,24 @@ def _folder_names_album(folder: str, album: str) -> bool:
     return bool(core) and core in _text(folder.replace('_', ' '))
 
 
-_DISC_FOLDER = re.compile(r'^\s*(?:cd|disc|disk|dvd|side|vol(?:ume)?\.?)\s*[-_.#]?\s*\w{1,3}\b', re.IGNORECASE)
+# a disc of an album: CD1, Disc 2, Disk-3, Side A, Vol. 2. a number, or one
+# letter after a separator, so "Disco", "Volta" and "Sides" are albums
+_DISC_FOLDER = re.compile(
+    r'^\s*(?:cd|disc|disk|dvd|side|vol(?:ume)?\.?)(?:\s*[-_.#]?\s*\d{1,3}|[\s\-_.#]+[a-z])(?![a-z0-9])',
+    re.IGNORECASE)
+# a folder that only holds one format of the release (FLAC/, MP3 320/)
+_FORMAT_FOLDER = re.compile(
+    r'^\s*(?:flac|mp3|aac|alac|ogg|opus|wav|lossless|lossy|hi-?res|\d+\s*(?:bit|khz|kbps)|320|v0|v2|cbr|vbr)'
+    r'(?:[\s\-_.]+(?:flac|mp3|\d+(?:[\s\-_.]\d+)?|bit|khz|kbps|v0|v2|cbr|vbr|lossless))*\s*$',
+    re.IGNORECASE)
+# year/format/quality notes at the end of a release name. a word that is
+# also a word ("web", "vinyl", "cd") only comes off inside brackets or
+# after a " - ", so "Charlotte's Web" keeps its web
 _RELEASE_NOISE = re.compile(
-    r'\s*(?:[\(\[\{][^\)\]\}]*(?:\b(?:19|20)\d{2}\b|flac|mp3|aac|alac|ogg|web|vinyl|\bcd\b|lossless|'
+    r'\s*(?:[\(\[\{][^\)\]\}]*(?:\b(?:19|20)\d{2}\b|flac|mp3|aac|alac|ogg|\bweb\b|vinyl|\bcd\b|lossless|'
     r'\d+\s*(?:bit|khz|kbps)|\b(?:320|v0|v2)\b)[^\)\]\}]*[\)\]\}]'
-    r'|\s(?:flac|mp3|aac|web|vinyl|320|v0|lossless|24bit|16bit)\b.*)\s*$',
+    r'|\s-\s*(?:web|vinyl|cd|flac|mp3|aac|320|v0|lossless|24bit|16bit)\b.*'
+    r'|\s(?:flac|mp3|aac|320|v0|lossless|24bit|16bit|\d+kbps)\b.*)\s*$',
     re.IGNORECASE)
 
 
@@ -284,22 +297,33 @@ def _clean_release_name(name: str) -> str:
     return text or str(name or '').strip()
 
 
-def _split_scene_name(name: str) -> Optional[Tuple[str, str]]:
-    """Artist-Album-(Edition)-WEB-2013-GRP -> (Artist, Album (Edition));
-    None when the name isn't scene style (it has spaces, or no tag)"""
+def _split_scene_name(name: str, artist_hint: str = '') -> Optional[Tuple[str, str]]:
+    """Artist-Album-(Edition)-WEB-2013-GRP -> (Artist, Album (Edition)).
+
+    None when the name isn't scene style (it has spaces, or no tag). a
+    hyphen inside the artist or album (Jay-Z, AC-DC, Spider-Man) makes the
+    split ambiguous: the known artist settles it, else the name is kept
+    whole up to its tags, with no artist guessed."""
     text = str(name or '').strip()
     if ' ' in text or '-' not in text:
         return None
     parts = [p.replace('_', ' ').strip() for p in text.split('-') if p.strip()]
-    for index, part in enumerate(parts):
-        if index >= 2 and _SCENE_TAG.fullmatch(part):
-            return parts[0], ' '.join(parts[1:index])
-    return None
+    tag_at = next((i for i, part in enumerate(parts) if i >= 2 and _SCENE_TAG.fullmatch(part)), None)
+    if tag_at is None:
+        return None
+    head = parts[:tag_at]
+    if artist_hint:
+        for cut in range(1, len(head)):
+            if _text('-'.join(head[:cut])) == _text(artist_hint):
+                return '-'.join(head[:cut]), ' '.join(head[cut:])
+    if len(head) == 2 or all(part.startswith('(') for part in head[2:]):
+        return head[0], ' '.join(head[1:])
+    return '', '-'.join(head)
 
 
-def _parse_release_name(name: str) -> Tuple[str, str]:
+def _parse_release_name(name: str, artist_hint: str = '') -> Tuple[str, str]:
     """(artist, album) out of a release or folder name, either may be ''"""
-    scene = _split_scene_name(name)
+    scene = _split_scene_name(name, artist_hint)
     if scene:
         return scene
     try:
@@ -332,27 +356,82 @@ def _is_cue_image(path: str) -> bool:
 
 
 def _album_folder(item, root: Optional[Path]) -> Optional[Path]:
-    """the folder that is this file's album: a disc folder (CD1, Disc 2)
-    belongs to the album above it. None at (or above) the release's top"""
+    """the folder that is this file's album: a disc folder (CD1, Disc 2) or
+    a format folder (FLAC/, MP3 320/) belongs to the album above it. None at
+    (or above) the release's top"""
     parent = Path(item.path).parent
-    while root is not None and parent != root and _DISC_FOLDER.match(parent.name):
+    while root is not None and parent != root and _transparent_folder(parent.name):
         parent = parent.parent
     if root is None or parent == root or root not in parent.parents:
         return None
     return parent
 
 
+def _transparent_folder(name: str) -> bool:
+    return bool(_DISC_FOLDER.match(name) or _FORMAT_FOLDER.match(name))
+
+
+def _disc_of(item) -> Any:
+    """the disc: its tag, else the nearest CD1/Disc 2 folder above it"""
+    if item.disc_number:
+        return item.disc_number
+    for folder in Path(item.path).parents:
+        if _DISC_FOLDER.match(folder.name):
+            match = re.search(r'\d+', folder.name)
+            return int(match.group()) if match else _text(folder.name)
+        if not _FORMAT_FOLDER.match(folder.name):
+            return 0
+    return 0
+
+
 def _song_key(item) -> tuple:
     """which song of its album a file is, so a second format of it is seen
-    as a copy. the disc (tag, else a CD1/Disc 2 folder) keeps two discs'
-    same-named songs apart; a FLAC/ and an MP3/ folder are the same song"""
-    disc: Any = item.disc_number or 0
-    if not disc:
-        parent = Path(item.path).parent.name
-        disc = _text(parent) if _DISC_FOLDER.match(parent) else 0
-    if item.track_number:
-        return (disc, item.track_number)
-    return (disc, _text(clean_title(item)))
+    as a copy: disc, track number AND title. a flat two-disc album without
+    disc tags has two track 1s that are two songs; a FLAC/ and an MP3/
+    folder of one song agree on all three"""
+    return (_disc_of(item), item.track_number or 0, _text(clean_title(item)))
+
+
+_FEATURING = re.compile(r'\s*[\(\[]?\s*\b(?:feat\.?|ft\.?|featuring)\s.*$', re.IGNORECASE)
+
+
+def _primary_artist(artist: Any) -> str:
+    """"Artist feat. Guest" -> "Artist": a featured song is still the album
+    artist's"""
+    text = str(artist or '').strip()
+    return _FEATURING.sub('', text).strip() or text
+
+
+def _album_owner(group: List[Any], fallback: str) -> str:
+    """the artist an album is filed under: its album-artist tag, else the
+    artist most of its songs are by (featured guests aside), else Various
+    Artists when no artist has most of them, else the folder's or release's"""
+    album_artists = Counter(i.album_artist for i in group if getattr(i, 'album_artist', ''))
+    if album_artists:
+        return album_artists.most_common(1)[0][0]
+    artists = Counter(_primary_artist(i.artist) for i in group if getattr(i, 'tagged', False) and i.artist)
+    if artists:
+        top, count = artists.most_common(1)[0]
+        if count * 2 > sum(artists.values()) or len(artists) == 1:
+            return top
+        return 'Various Artists'
+    return fallback or ''
+
+
+def _album_year(group: List[Any], folder: Optional[Path]) -> str:
+    years = Counter(i.year for i in group if getattr(i, 'year', ''))
+    if years:
+        return years.most_common(1)[0][0]
+    match = re.search(r'\b(?:19|20)\d{2}\b', folder.name) if folder is not None else None
+    return match.group() if match else ''
+
+
+def _title_fit(title: Any, wanted: Any) -> Tuple[int, float]:
+    """how well a file's title names the track: exact first, then closest"""
+    from difflib import SequenceMatcher
+
+    have, want = _text(title), _text(wanted)
+    return (0 if have and have == want else 1, -SequenceMatcher(None, have, want).ratio())
 
 
 def _rank(path: str) -> Tuple[int, int]:
@@ -385,7 +464,9 @@ class WholeReleaseResult:
 
     @property
     def partial(self) -> bool:
-        return self.ok and bool(self.failed)
+        """some of the release didn't come in: a file failed, or was left
+        out (another album's, a second copy). a warning, not plain success"""
+        return self.ok and bool(self.failed or self.left_out)
 
     def summary(self) -> str:
         parts = []
@@ -464,7 +545,10 @@ def plan_files(context: Dict[str, Any], items: List[Any], *, username: str,
             by_track.setdefault(key, []).append(PlannedFile(item, data, track))
         planned = []
         for files in by_track.values():
-            files.sort(key=lambda f: _rank(f.item.path))
+            # the file that IS the track first ("Dreams" over "Dreams (Take
+            # 2)"), then lossless, then the bigger file
+            files.sort(key=lambda f: _title_fit(f.data.get('title'), f.lib2_track.get('track_title'))
+                       + _rank(f.item.path))
             planned.append(files[0])
             for extra in files[1:]:
                 result.left_out.append((os.path.basename(extra.item.path),
@@ -485,42 +569,65 @@ def _plan_as_is(context, plan, items, root, result, data_for) -> List[PlannedFil
     albums are told apart by album artist too, so two "Greatest Hits" never
     merge; a compilation tagged Various Artists lands under that."""
     display = release_display_name((context.get('search_result') or {}).get('filename'))
-    parsed_artist, parsed_album = _parse_release_name(display) if display else ('', '')
-    release_album = plan.get('release_album') or parsed_album or display
-    release_artist = plan.get('release_artist') or parsed_artist
+    hint = plan.get('release_artist') or ''
+    parsed_artist, parsed_album = _parse_release_name(display, hint) if display else ('', '')
+    release_album = _clean_release_name(plan.get('release_album') or '') or parsed_album or display
+    release_artist = hint or parsed_artist
 
-    # (album core, album artist) -> files; untagged files have no artist key
-    groups: Dict[Tuple[str, str], List[Any]] = {}
-    names: Dict[Tuple[str, str], Tuple[str, str]] = {}
+    # (album core, album artist, where) -> files. "where" is the album's
+    # folder, else its year: four self-titled albums are four albums
+    groups: Dict[Tuple[str, str, str], List[Any]] = {}
+    names: Dict[Tuple[str, str, str], Tuple[str, str, Optional[Path]]] = {}
     for item in items:
         tagged = getattr(item, 'tagged', False)
+        folder = _album_folder(item, root)
         folder_artist = ''
         if tagged and item.album:
             album = item.album
+        elif folder is not None:
+            folder_artist, album = _parse_release_name(folder.name, hint)
         else:
-            folder = _album_folder(item, root)
-            if folder is not None:
-                folder_artist, album = _parse_release_name(folder.name)
-            else:
-                album = release_album
-        owner = (getattr(item, 'album_artist', '') or item.artist or '') if tagged else ''
-        key = (_album_core(album) or _text(album), _text(owner))
-        names.setdefault(key, (album, folder_artist))
+            album = release_album
+        where = str(folder) if folder is not None else ''
+        owner = getattr(item, 'album_artist', '') if tagged else ''
+        key = (_album_core(album) or _text(album), _text(owner), where)
+        names.setdefault(key, (album, folder_artist, folder))
         groups.setdefault(key, []).append(item)
+    # loose files of one album name holding the same track twice under two
+    # years are two albums (self-titled ones): split them by year. a
+    # compilation's tracks carry their own years but never repeat a track
+    for key in [k for k in groups if not k[2]]:
+        years = {getattr(i, 'year', '') for i in groups[key] if getattr(i, 'year', '')}
+        slots = [(_disc_of(i), i.track_number) for i in groups[key] if i.track_number]
+        if len(years) > 1 and len(slots) != len(set(slots)):
+            for item in groups.pop(key):
+                year = getattr(item, 'year', '')
+                split = (key[0], key[1], year)
+                names.setdefault(split, (names[key][0], names[key][1], None))
+                groups.setdefault(split, []).append(item)
     # an untagged file joins the one tagged group of its album, if there is one
-    for key in [k for k in groups if not k[1]]:
-        tagged_twins = [k for k in groups if k[0] == key[0] and k[1]]
-        if len(tagged_twins) == 1:
-            groups[tagged_twins[0]].extend(groups.pop(key))
+    for key in list(groups):
+        if key not in groups or any(getattr(i, 'tagged', False) for i in groups[key]):
+            continue
+        twins = [k for k in groups if k != key and k[0] == key[0] and (k[2] == key[2] or not key[2])
+                 and any(getattr(i, 'tagged', False) for i in groups[k])]
+        if len(twins) == 1:
+            groups[twins[0]].extend(groups.pop(key))
+
+    # who each album is filed under, and the albums that would share a folder
+    owners: Dict[Tuple[str, str, str], str] = {}
+    for key, group in groups.items():
+        owners[key] = _album_owner(group, names[key][1] or release_artist)
+    destinations = Counter((_text(owners[k]), k[0]) for k in groups)
 
     planned: List[PlannedFile] = []
     for key, group in groups.items():
-        album, folder_artist = names[key]
-        album_artists = Counter(i.album_artist for i in group if getattr(i, 'album_artist', ''))
-        artists = Counter(i.artist for i in group if getattr(i, 'tagged', False) and i.artist)
-        artist = (album_artists.most_common(1)[0][0] if album_artists
-                  else artists.most_common(1)[0][0] if artists
-                  else folder_artist or release_artist or '')
+        album, _folder_artist, folder = names[key]
+        artist = owners[key]
+        album_folder = album
+        if destinations[(_text(artist), key[0])] > 1:
+            # self-titled albums (or two pressings): each keeps its own folder
+            album_folder = f"{album} ({_album_year(group, folder) or (folder.name if folder else key[2])})"
         # one file per song: a FLAC+MP3 release keeps the FLAC
         by_song: Dict[Any, List[Any]] = {}
         for item in group:
@@ -533,6 +640,8 @@ def _plan_as_is(context, plan, items, root, result, data_for) -> List[PlannedFil
                                         f"another copy of {clean_title(best)} (took {os.path.basename(best.path)})"))
             data = data_for(best, best.artist or artist, album)
             data['artist_folder'] = artist
+            if album_folder != album:
+                data['album_folder'] = album_folder
             planned.append(PlannedFile(best, data))
     # counted after the duplicate formats are dropped
     if len(planned) > MAX_AS_IS_FILES:
@@ -570,6 +679,8 @@ def file_context(parent: Dict[str, Any], planned: PlannedFile, *, username: str)
     }
     if simple and data.get('artist_folder'):
         search_result['artist_folder'] = data['artist_folder']
+    if simple and data.get('album_folder'):
+        search_result['album_folder'] = data['album_folder']
     ctx: Dict[str, Any] = {
         'search_result': search_result,
         'artist': pipeline_fields.get('artist'),

@@ -135,7 +135,8 @@ def _finish(env, ctx, files, task_id='t-1', download_id='dl-1'):
 
 def test_a_plain_pick_lands_under_artist_and_album_with_its_gaps_filled(real, task):
     rel = real.client / 'Artist - Album (2020) [FLAC]'
-    one = _audio(rel / '01 - One.flac', title='One', artist='Tagged Artist', album='Album', tracknumber=1)
+    one = _audio(rel / '01 - One.flac', title='One', artist='Tagged Artist', albumartist='Tagged Artist',
+                 album='Album', tracknumber=1)
     two = _audio(rel / '02 - Two.flac')        # no tags at all
     assert _finish(real, _plain_context(), [one, two]) is True
 
@@ -493,18 +494,19 @@ def test_an_album_grabs_disc_folders_are_its_own(tmp_path):
 
 def test_a_compilation_lands_under_its_album_artist(real, task):
     rel = real.client / 'VA - Hits'
-    files = [_audio(rel / f'0{i} s.flac', title=f'S{i}', artist=f'Singer {i}', albumartist='Various Artists',
-                    album='Hits', tracknumber=i) for i in (1, 2)]
+    # most songs by one singer: only the album-artist tag says whose album it is
+    files = [_audio(rel / f'0{i} s.flac', title=f'S{i}', artist=singer, albumartist='DJ Host',
+                    album='Hits', tracknumber=i) for i, singer in ((1, 'Singer 1'), (2, 'Singer 1'), (3, 'Singer 2'))]
     _finish(real, _plain_context(artist='VA'), files)
-    folder = real.library / 'Various Artists' / 'Hits'
-    assert sorted(p.name for p in folder.iterdir()) == ['01 s.flac', '02 s.flac']
+    folder = real.library / 'DJ Host' / 'Hits'
+    assert sorted(p.name for p in folder.iterdir()) == ['01 s.flac', '02 s.flac', '03 s.flac']
     assert _tags(folder / '01 s.flac')['artist'] == 'Singer 1'          # the song keeps its own artist
 
 
 def test_two_greatest_hits_by_two_artists_never_merge(real, task):
-    rel = real.client / 'Hits Pack'
-    a = _audio(rel / 'a' / '01 x.flac', title='X', artist='Abba', albumartist='Abba', album='Greatest Hits')
-    q = _audio(rel / 'q' / '01 y.flac', title='Y', artist='Queen', albumartist='Queen', album='Greatest Hits')
+    rel = real.client / 'Hits Pack'                                      # one flat folder
+    a = _audio(rel / '01 x.flac', title='X', artist='Abba', albumartist='Abba', album='Greatest Hits')
+    q = _audio(rel / '01 y.flac', title='Y', artist='Queen', albumartist='Queen', album='Greatest Hits')
     _finish(real, _plain_context(), [a, q])
     assert (real.library / 'Abba' / 'Greatest Hits' / '01 x.flac').exists()
     assert (real.library / 'Queen' / 'Greatest Hits' / '01 y.flac').exists()
@@ -604,3 +606,107 @@ def test_a_release_pick_is_never_retried_as_a_track():
     finally:
         with tasks_lock:
             download_tasks.pop('t-x', None)
+
+
+# ---------------------------------------------------------------------------
+# round four: two discs, self-titled albums, featured artists, names
+# ---------------------------------------------------------------------------
+
+def test_a_flat_two_disc_album_without_disc_tags_keeps_both_discs(real, task):
+    rel = real.client / 'Artist - Double'
+    files = [_audio(rel / '101 - Opener.flac', title='Opener', artist='Artist', album='Double', tracknumber=1),
+             _audio(rel / '201 - Closer.flac', title='Closer', artist='Artist', album='Double', tracknumber=1)]
+    _finish(real, _plain_context(), files)
+    assert sorted(p.name for p in (real.library / 'Artist' / 'Double').iterdir()) == \
+        ['101 - Opener.flac', '201 - Closer.flac']
+    assert task['release_summary'] == 'imported 2 of 2' and task['release_partial'] is False
+
+
+def test_four_self_titled_albums_stay_four_albums(real, task):
+    rel = real.client / 'Peter Gabriel - Discography'
+    files = []
+    for year, song in (('1977', 'Solsbury Hill'), ('1978', 'D.I.Y.'), ('1980', 'Biko'), ('1982', 'Shock')):
+        # no year tags: only their folders tell the four apart (and name them)
+        files.append(_audio(rel / f'{year} - Peter Gabriel' / f'01 - {song}.flac', title=song,
+                            artist='Peter Gabriel', album='Peter Gabriel', tracknumber=1))
+    _finish(real, _plain_context(artist='Peter Gabriel'), files)
+    pg = real.library / 'Peter Gabriel'
+    assert sorted(p.name for p in pg.iterdir()) == [f'Peter Gabriel ({y})' for y in ('1977', '1978', '1980', '1982')]
+    assert [p.name for p in (pg / 'Peter Gabriel (1980)').iterdir()] == ['01 - Biko.flac']
+    assert _tags(pg / 'Peter Gabriel (1980)' / '01 - Biko.flac')['album'] == 'Peter Gabriel'
+    assert task['release_summary'] == 'imported 4 of 4'
+
+
+def test_loose_self_titled_albums_split_by_year_but_a_compilation_never(real, task):
+    rel = real.client / 'R'
+    loose = [_audio(rel / f'{year}-01.flac', title=song, artist='Peter Gabriel', album='Peter Gabriel',
+                    tracknumber=1, date=year) for year, song in (('1977', 'Moribund'), ('1978', 'Exposure'))]
+    comp = [_audio(rel / f'c{i}.flac', title=f'Hit {i}', artist=f'Band {i}', albumartist='Various Artists',
+                   album='Hits', tracknumber=i, date=str(1970 + i)) for i in (1, 2, 3)]
+    _finish(real, _plain_context(), loose + comp)
+    assert (real.library / 'Peter Gabriel' / 'Peter Gabriel (1977)' / '1977-01.flac').exists()
+    assert (real.library / 'Peter Gabriel' / 'Peter Gabriel (1978)' / '1978-01.flac').exists()
+    assert sorted(p.name for p in (real.library / 'Various Artists' / 'Hits').iterdir()) == \
+        ['c1.flac', 'c2.flac', 'c3.flac']
+
+
+def test_a_left_out_file_makes_the_release_a_warning(real, task):
+    rel = real.client / 'Artist - Album'
+    files = [_audio(rel / 'FLAC' / '01 - One.flac', title='One', artist='Artist', album='Album', tracknumber=1),
+             _audio(rel / 'MP3' / '01 - One.mp3', ext='mp3', title='One', artist='Artist', album='Album',
+                    tracknumber=1)]
+    _finish(real, _plain_context(), files)
+    assert task['status'] == 'completed' and task['release_partial'] is True
+
+
+def test_an_album_grab_takes_the_file_that_is_the_track_over_a_take(tmp_path):
+    rel = tmp_path / 'client' / 'R'
+    take = _audio(rel / '04 Dreams (Take 2).flac', title='Dreams (Take 2)', album='Rumours', tracknumber=4)
+    take.write_bytes(take.read_bytes() + b'\0' * 4096)                  # the bigger, lossless file
+    files = [take, _audio(rel / '04 Dreams.mp3', ext='mp3', title='Dreams', album='Rumours', tracknumber=4)]
+    planned = rp.plan_files(_album_context([_track(1, 'Dreams', 4, album='Rumours')], album='Rumours'),
+                            [read_release_file(str(f)) for f in files], username='torrent',
+                            result=rp.WholeReleaseResult())
+    assert [Path(p.item.path).name for p in planned] == ['04 Dreams.mp3']
+
+
+def test_featured_songs_and_an_untagged_compilation_stay_one_album(real, task):
+    rel = real.client / 'Mixed'
+    own = [_audio(rel / 'A' / f'0{i} s.flac', title=f'S{i}', artist=artist, album='Solo', tracknumber=i)
+           for i, artist in enumerate(('Star', 'Star feat. Guest', 'Star ft. Other', 'Star'), 1)]
+    various = [_audio(rel / 'B' / f'0{i} h.flac', title=f'H{i}', artist=f'Band {i}', album='Hits', tracknumber=i)
+               for i in (1, 2, 3)]
+    _finish(real, _plain_context(), own + various)
+    assert len(list((real.library / 'Star' / 'Solo').iterdir())) == 4
+    assert len(list((real.library / 'Various Artists' / 'Hits').iterdir())) == 3
+
+
+@pytest.mark.parametrize('name, disc', [('CD1', True), ('Disc 2', True), ('Disk-3', True), ('Side A', True),
+                                        ('Vol. 2', True), ('Disco', False), ('Volta', False), ('Sides', False),
+                                        ('CD Singles', False), ('Discovery', False)])
+def test_disc_folders_need_a_number_or_a_side_letter(name, disc):
+    assert bool(rp._DISC_FOLDER.match(name)) is disc
+
+
+@pytest.mark.parametrize('name, clean', [
+    ("Charlotte's Web", "Charlotte's Web"), ('Vinyl', 'Vinyl'), ('Album - WEB', 'Album'),
+    ('Album [WEB FLAC]', 'Album'), ('Album FLAC 24bit', 'Album'), ('The Web (1999)', 'The Web'),
+])
+def test_format_words_only_come_off_as_notes(name, clean):
+    assert rp._clean_release_name(name) == clean
+
+
+@pytest.mark.parametrize('name, hint, parsed', [
+    ('Jay-Z-The_Blueprint-2001-FLAC', 'Jay-Z', ('Jay-Z', 'The Blueprint')),
+    ('AC-DC-Back_In_Black-1980-WEB', 'AC/DC', ('AC-DC', 'Back In Black')),
+    ('Jay-Z-The_Blueprint-2001-FLAC', '', ('', 'Jay-Z-The Blueprint')),
+])
+def test_hyphenated_artists_split_by_the_known_artist_or_not_at_all(name, hint, parsed):
+    assert rp._parse_release_name(name, hint) == parsed
+
+
+def test_the_plans_release_album_is_cleaned_too(real, task):
+    ctx = _plain_context(artist='Band', album='Record (2019) [FLAC]')
+    one = _audio(real.client / 'R' / '01 - First.flac')
+    _finish(real, ctx, [one])
+    assert (real.library / 'Band' / 'Record' / '01 - First.flac').exists()
