@@ -84,7 +84,7 @@ def test_force_replace_still_behind_the_length_guard():
     # branch that can os.remove(final_path) — a forced re-download can never
     # replace a full track with a preview clip
     src = Path(pipeline.__file__).read_text(encoding="utf-8", errors="replace")
-    guard = src.index("_replacement_length_is_safe(final_path, file_path)")
+    guard = src.index("_replacement_length_is_safe(_existing_path, file_path)")
     force_branch = src.index("elif is_enhance_download or force_replace:")
     assert guard < force_branch
 
