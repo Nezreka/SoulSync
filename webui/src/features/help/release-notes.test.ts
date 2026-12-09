@@ -76,8 +76,8 @@ describe('the notes themselves', () => {
   it('hide a release still above the running build', () => {
     RELEASES.push({ ...release, version: '99.0.0', items: [] });
     try {
-      expect(currentRelease('3.7.2')?.version).toBe('3.7.2');
-      expect(releasedNotes('3.7.2').map((r) => r.version)).not.toContain('99.0.0');
+      expect(currentRelease('3.7.3')?.version).toBe('3.7.3');
+      expect(releasedNotes('3.7.3').map((r) => r.version)).not.toContain('99.0.0');
       expect(currentRelease('99.0.0')?.version).toBe('99.0.0');
     } finally {
       RELEASES.pop();
@@ -86,7 +86,7 @@ describe('the notes themselves', () => {
 
   it('compare versions by number, not by string', () => {
     expect(compareVersions('3.6.10', '3.6.9')).toBeGreaterThan(0);
-    expect(compareVersions('v3.7.2', '3.7.2+abc')).toBe(0);
+    expect(compareVersions('v3.7.3', '3.7.3+abc')).toBe(0);
     expect(compareVersions('2.4', '2.4.0')).toBe(0);
     expect(compareVersions(null, '0.0.1')).toBeLessThan(0);
   });
@@ -108,16 +108,16 @@ describe('the version button', () => {
   });
 
   it('showVersionInfo opens the React release modal at the button’s version and marks it seen', async () => {
-    document.body.innerHTML = '<button class="version-button">v3.7.2</button>';
+    document.body.innerHTML = '<button class="version-button">v3.7.3</button>';
     const open = vi.fn();
     await runShowVersionInfo(open);
     expect(open).toHaveBeenCalledTimes(1);
-    expect(open).toHaveBeenCalledWith({ version: '3.7.2', update: null });
-    expect(localStorage.getItem('soulsync_helper_version_seen')).toBe('3.7.2');
+    expect(open).toHaveBeenCalledWith({ version: '3.7.3', update: null });
+    expect(localStorage.getItem('soulsync_helper_version_seen')).toBe('3.7.3');
   });
 
   it('showVersionInfo says so when the bundle never loaded', async () => {
-    document.body.innerHTML = '<button class="version-button">v3.7.2</button>';
+    document.body.innerHTML = '<button class="version-button">v3.7.3</button>';
     const toast = vi.fn();
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     window.SoulSyncReleaseModal = undefined;
@@ -145,14 +145,14 @@ describe('the version button', () => {
 describe('the window bridge', () => {
   it('installReleaseNotes publishes the notes and says so', () => {
     delete window.SoulSyncReleaseNotes;
-    document.body.innerHTML = '<button class="version-button">v3.7.2</button>';
+    document.body.innerHTML = '<button class="version-button">v3.7.3</button>';
     const ready = vi.fn();
     window.addEventListener(RELEASE_NOTES_READY, ready, { once: true });
     installReleaseNotes();
     expect(ready).toHaveBeenCalledTimes(1);
     // typed again: tsc narrows the property to never after the delete
     const bridge = window.SoulSyncReleaseNotes as ReleaseNotesBridge | undefined;
-    expect(bridge?.latestVersion()).toBe('3.7.2');
+    expect(bridge?.latestVersion()).toBe('3.7.3');
   });
 
   it('importing the module publishes nothing: mountHelpHost installs it and the modal', () => {

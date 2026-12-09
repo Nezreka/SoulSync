@@ -22,7 +22,7 @@ const PROPS: ViewProps = {
 };
 const release = RELEASES[0];
 
-function setBuild(version = '3.7.2') {
+function setBuild(version = '3.7.3') {
   useHelpStore.setState({
     update: {
       update_available: false,
@@ -69,28 +69,28 @@ describe('the header and the list', () => {
 
   it('marks the version seen, and says so the next time', () => {
     const { unmount } = render(<WhatsNewView {...PROPS} />);
-    expect(localStorage.getItem(SEEN)).toBe('3.7.2');
+    expect(localStorage.getItem(SEEN)).toBe('3.7.3');
     unmount();
     render(<WhatsNewView {...PROPS} />);
-    expect(screen.getByText(/You have seen everything in 3\.7\.2/)).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'In 3.7.2' })).toBeInTheDocument();
+    expect(screen.getByText(/You have seen everything in 3\.7\.3/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'In 3.7.3' })).toBeInTheDocument();
     expect(document.querySelectorAll('li[data-new]')).toHaveLength(0);
   });
 
   it('reads "since you last looked" from when the app loaded, not after Home marked it', () => {
-    // the app loaded having seen 3.7.1; Home's tile then wrote 3.7.2 on the way in
-    resetSeenSnapshot('3.7.1');
-    localStorage.setItem(SEEN, '3.7.2');
+    // the app loaded having seen 3.7.2; Home's tile then wrote 3.7.3 on the way in
+    resetSeenSnapshot('3.7.2');
+    localStorage.setItem(SEEN, '3.7.3');
     render(<WhatsNewView {...PROPS} />);
     expect(screen.getByRole('heading', { name: 'New for you' })).toBeInTheDocument();
   });
 
   it('falls back to the version button when the server version isn’t in yet', () => {
     useHelpStore.setState({ update: null });
-    document.body.innerHTML = '<button class="version-button">v3.7.2</button>';
+    document.body.innerHTML = '<button class="version-button">v3.7.3</button>';
     render(<WhatsNewView {...PROPS} />);
     expect(screen.getByRole('heading', { name: release.headline })).toBeInTheDocument();
-    expect(localStorage.getItem(SEEN)).toBe('3.7.2');
+    expect(localStorage.getItem(SEEN)).toBe('3.7.3');
   });
 
   it('Full release notes closes the sheet and opens the version modal', () => {
@@ -122,10 +122,10 @@ describe('Show me', () => {
     window.SoulSyncWebShellBridge = { isPageAllowed: (id: string) => id !== 'settings' } as never;
     render(<WhatsNewView {...PROPS} />);
     const settings = screen
-      .getByRole('heading', { name: 'Remote access behind CGNAT' })
+      .getByRole('heading', { name: 'Share the household weather' })
       .closest('li')!;
     expect(within(settings).queryByRole('button', { name: /Show me/ })).toBeNull();
-    const year = screen.getByRole('heading', { name: 'YouTube that plays on' }).closest('li')!;
+    const year = screen.getByRole('heading', { name: 'Kids profiles, locked down' }).closest('li')!;
     expect(within(year).queryByRole('button', { name: /Show me/ })).toBeNull();
   });
 
