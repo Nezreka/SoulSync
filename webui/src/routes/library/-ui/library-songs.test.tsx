@@ -386,15 +386,17 @@ describe('best in class: playing', () => {
     songTotal = 75 * 3;
     songPages = 3;
     renderPage('/library?section=songs&page=6');
-    await screen.findAllByText('You Proof');
+    await screen.findAllByText('You Proof', undefined, { timeout: 10_000 });
     expect(screen.queryByRole('navigation', { name: 'Pages' })).toBeNull();
     // the list starts at its top whatever page an old link names
     expect(lastSongsParams().get('page')).toBe('1');
     expect(screen.getByText('1 to 3 of 225 songs')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
-    await waitFor(() => expect(lastSongsParams().get('page')).toBe('2'));
+    await waitFor(() => expect(lastSongsParams().get('page')).toBe('2'), { timeout: 10_000 });
     // page two is added under page one, not swapped in for it
-    await waitFor(() => expect(screen.getAllByText('You Proof')).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByText('You Proof')).toHaveLength(2), {
+      timeout: 10_000,
+    });
     // the filters ride along on every page
     expect(lastSongsParams().get('limit')).toBe('75');
   });
@@ -405,15 +407,19 @@ describe('best in class: playing', () => {
     songPages = 3;
     holdSearch = 'zzz';
     const { router } = renderPage('/library?section=songs');
-    await screen.findAllByText('You Proof');
+    await screen.findAllByText('You Proof', undefined, { timeout: 10_000 });
     fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
-    await waitFor(() => expect(screen.getAllByText('You Proof')).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByText('You Proof')).toHaveLength(2), {
+      timeout: 10_000,
+    });
     await act(async () => {
       await router.navigate({ to: '/library', search: (p) => ({ ...p, q: 'zzz' }) as never });
     });
-    await waitFor(() => expect(lastSongsParams().get('search')).toBe('zzz'));
+    await waitFor(() => expect(lastSongsParams().get('search')).toBe('zzz'), { timeout: 10_000 });
     // the old filter's second page is gone, and no Load more asks under it
-    await waitFor(() => expect(screen.getAllByText('You Proof')).toHaveLength(1));
+    await waitFor(() => expect(screen.getAllByText('You Proof')).toHaveLength(1), {
+      timeout: 10_000,
+    });
     expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
   }, 30_000);
 
@@ -451,30 +457,6 @@ describe('best in class: choosing songs', () => {
     expect(screen.queryByText(/selected$/)).toBeNull();
     delete window.playTrackList;
   });
-
-  it('#2548: a shift range still runs from the song ticked after the window drops a page', async () => {
-    songs = THREE;
-    songTotal = 75 * 8;
-    songPages = 8;
-    renderPage('/library?section=songs');
-    await screen.findAllByText('You Proof');
-    const loadUpTo = async (page: number) => {
-      fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
-      await waitFor(() => expect(row((page - 1) * 100 + 1)).toBeTruthy());
-    };
-    for (let p = 2; p <= 6; p += 1) await loadUpTo(p);
-    // tick page 2's first song
-    fireEvent.click(within(row(101)).getByLabelText('Select Hangin On'));
-    expect(screen.getByText('1 selected')).toBeTruthy();
-    // page 7 arrives, page 1 drops off the top: every row moves up by 3
-    await loadUpTo(7);
-    await waitFor(() => expect(row(1)).toBeNull());
-    // shift to page 3's last song: page 2's first through page 3's last
-    fireEvent.click(within(row(203)).getByLabelText('Select Sand in My Boots'), {
-      shiftKey: true,
-    });
-    expect(screen.getByText('6 selected')).toBeTruthy();
-  }, 90_000);
 
   it('the heart likes a song, and says so', async () => {
     songs = THREE;

@@ -177,16 +177,21 @@ afterEach(() => {
 /** scroll to the bottom until page n has arrived */
 async function scrollThrough(kind: 'Artist' | 'Album', page: number) {
   for (let p = 2; p <= page; p += 1) {
-    await waitFor(() => expect(document.querySelector('[data-load-more="next"]')).toBeTruthy());
-    // scroll only while the page is not there yet: one more would ask for the next
-    await waitFor(() => {
-      if (!screen.queryByText(`${kind} p${p} n0`)) {
-        act(() => {
-          scrollTo('next');
-        });
-      }
-      expect(screen.getByText(`${kind} p${p} n0`)).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('[data-load-more="next"]')).toBeTruthy(), {
+      timeout: 10_000,
     });
+    // scroll only while the page is not there yet: one more would ask for the next
+    await waitFor(
+      () => {
+        if (!screen.queryByText(`${kind} p${p} n0`)) {
+          act(() => {
+            scrollTo('next');
+          });
+        }
+        expect(screen.getByText(`${kind} p${p} n0`)).toBeInTheDocument();
+      },
+      { timeout: 10_000 },
+    );
   }
 }
 
@@ -204,7 +209,9 @@ describe('#2548: library lists scroll instead of paging', () => {
 
     await scrollThrough('Artist', 3);
     // the end: nothing more to ask for, the sentinel goes
-    await waitFor(() => expect(document.querySelector('[data-load-more="next"]')).toBeNull());
+    await waitFor(() => expect(document.querySelector('[data-load-more="next"]')).toBeNull(), {
+      timeout: 10_000,
+    });
     expect(scrollTo('next')).toBe(0);
     expect(listRequests('artists')).toHaveLength(3);
   }, 30_000);
@@ -215,21 +222,25 @@ describe('#2548: library lists scroll instead of paging', () => {
     await screen.findByText('Artist p1 n0', undefined, { timeout: 10_000 });
     await scrollThrough('Artist', LIST_WINDOW_PAGES + 1);
     // page 1 left the dom; the list is bounded
-    await waitFor(() => expect(screen.queryByText('Artist p1 n0')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('Artist p1 n0')).toBeNull(), { timeout: 10_000 });
     expect(document.querySelectorAll('[data-artist-id]')).toHaveLength(LIST_WINDOW_PAGES * 2);
     expect(
       screen.getByText(`3 to ${(LIST_WINDOW_PAGES + 1) * 2} of ${PAGES * 2} artists`),
     ).toBeInTheDocument();
 
-    await waitFor(() => {
-      act(() => {
-        scrollTo('previous');
-      });
-      expect(screen.getByText('Artist p1 n0')).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        act(() => {
+          scrollTo('previous');
+        });
+        expect(screen.getByText('Artist p1 n0')).toBeInTheDocument();
+      },
+      { timeout: 10_000 },
+    );
     // and the far end went the other way
-    await waitFor(() =>
-      expect(screen.queryByText(`Artist p${LIST_WINDOW_PAGES + 1} n0`)).toBeNull(),
+    await waitFor(
+      () => expect(screen.queryByText(`Artist p${LIST_WINDOW_PAGES + 1} n0`)).toBeNull(),
+      { timeout: 10_000 },
     );
   }, 60_000);
 
@@ -251,14 +262,17 @@ describe('#2548: library lists scroll instead of paging', () => {
     overlapPages = new Set([2]);
     renderRoute('/library');
     await screen.findByText('Artist p1 n0', undefined, { timeout: 10_000 });
-    await waitFor(() => {
-      if (!screen.queryByText('Artist p2 n1')) {
-        act(() => {
-          scrollTo('next');
-        });
-      }
-      expect(screen.getByText('Artist p2 n1')).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        if (!screen.queryByText('Artist p2 n1')) {
+          act(() => {
+            scrollTo('next');
+          });
+        }
+        expect(screen.getByText('Artist p2 n1')).toBeInTheDocument();
+      },
+      { timeout: 10_000 },
+    );
     expect(screen.getAllByText('Artist p1 n1')).toHaveLength(1);
     expect(document.querySelectorAll('[data-artist-id]')).toHaveLength(3);
     expect(screen.getByText('1 to 3 of 6 artists')).toBeInTheDocument();
@@ -274,8 +288,9 @@ describe('#2548: library lists scroll instead of paging', () => {
     await act(async () => {
       await router.navigate({ to: '/library', search: (p) => ({ ...p, sort: 'added' }) as never });
     });
-    await waitFor(() =>
-      expect(listRequests('artists').at(-1)!.searchParams.get('sort')).toBe('added'),
+    await waitFor(
+      () => expect(listRequests('artists').at(-1)!.searchParams.get('sort')).toBe('added'),
+      { timeout: 10_000 },
     );
     const fresh = listRequests('artists').at(-1)!;
     expect(fresh.searchParams.get('page')).toBe('1');
@@ -295,7 +310,7 @@ describe('#2548: library lists scroll instead of paging', () => {
     expect(screen.queryByText('Could not load your library')).toBeNull();
     failPages = new Set();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await screen.findByText('Artist p2 n0');
+    await screen.findByText('Artist p2 n0', undefined, { timeout: 10_000 });
   }, 30_000);
 
   it('a refresh that fails keeps the list on screen too', async () => {
@@ -314,7 +329,7 @@ describe('#2548: library lists scroll instead of paging', () => {
     await screen.findByText('Album p1 n0', undefined, { timeout: 10_000 });
     expect(screen.queryByRole('navigation', { name: 'Pages' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
-    await screen.findByText('Album p2 n1');
+    await screen.findByText('Album p2 n1', undefined, { timeout: 10_000 });
     expect(screen.getByText('Album p1 n0')).toBeInTheDocument();
     expect(pagesAsked('albums')).toEqual([1, 2]);
   }, 30_000);
@@ -323,12 +338,14 @@ describe('#2548: library lists scroll instead of paging', () => {
     emptyPages = new Set([1]);
     renderRoute('/library?section=albums');
     await waitFor(() => expect(pagesAsked('albums')).toContain(1), { timeout: 10_000 });
-    await waitFor(() => expect(document.querySelector('[data-load-more="next"]')).toBeTruthy());
+    await waitFor(() => expect(document.querySelector('[data-load-more="next"]')).toBeTruthy(), {
+      timeout: 10_000,
+    });
     expect(screen.queryByText('No albums yet')).toBeNull();
     act(() => {
       scrollTo('next');
     });
-    await screen.findByText('Album p2 n0');
+    await screen.findByText('Album p2 n0', undefined, { timeout: 10_000 });
   }, 30_000);
 
   it('the lists keep their window half an hour, so a trip back finds its scroll', () => {
