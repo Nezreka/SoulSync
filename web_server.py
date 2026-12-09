@@ -7576,10 +7576,6 @@ def stream_enhanced_search_track():
     duration_ms = data.get('duration_ms', 0)
     # the player queue asking for a deezer clip in place of a skip (#1312)
     preview_only = bool(data.get('preview_only'))
-    # #2545: a profile that can't get music hears a song's 30s clip, never the
-    # whole thing from youtube or a download source (search and charts alike)
-    from core.permissions import map_refuses
-    clips_only = map_refuses("music.get", "ask")
 
     if not track_name or not artist_name:
         return jsonify({"error": "Track name and artist name are required"}), 400
@@ -7597,12 +7593,11 @@ def stream_enhanced_search_track():
             matching_engine=matching_engine,
             run_async=run_async,
             deezer_client=(_get_deezer_client()
-                           if clips_only or _search_stream.is_deezer_preview_source(config_manager) else None),
+                           if _search_stream.is_deezer_preview_source(config_manager) else None),
             preview_only=preview_only,
-            clips_only=clips_only,
         )
         if result is None:
-            if preview_only or clips_only:
+            if preview_only:
                 return jsonify({"success": False, "error": "No preview available"}), 404
             return jsonify({
                 "success": False,

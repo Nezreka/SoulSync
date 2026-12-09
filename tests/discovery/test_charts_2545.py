@@ -1,6 +1,6 @@
 """#2545: a chart song carries deezer's album and explicit flag, so a wishlist
 add or a download files it on its real album, and a kids profile's chart
-leaves explicit songs out. a profile that can't get music hears clips only."""
+leaves explicit songs out."""
 
 from __future__ import annotations
 
@@ -78,44 +78,3 @@ def test_the_kids_guard_drops_an_explicit_chart_song():
     kept = content_guard._drop_explicit(payload, None)
     assert [r["title"] for r in kept["rows"]] == ["Clean", "Unknown"]
 
-
-# ── stream-track: clips only for a profile that can't get music ─────────────
-
-pytest.importorskip("flask")
-
-
-@pytest.fixture()
-def stream_client(monkeypatch):
-    import web_server
-    seen = {}
-
-    def fake_search(**kwargs):
-        seen.update(kwargs)
-        return {"username": "deezer_preview", "filename": "1", "preview": True}
-
-    monkeypatch.setattr(web_server._search_stream, "stream_search_track", fake_search)
-    monkeypatch.setattr(web_server, "_get_deezer_client", lambda: "deezer-client")
-    web_server.app.config["TESTING"] = True
-    return web_server.app.test_client(), seen
-
-
-def _ask(http):
-    return http.post("/api/enhanced-search/stream-track",
-                     json={"track_name": "Rude", "artist_name": "B"})
-
-
-def test_a_profile_that_cant_get_music_asks_for_clips_only(stream_client, monkeypatch):
-    http, seen = stream_client
-    monkeypatch.setattr("core.permissions.map_refuses",
-                        lambda perm, value=None: perm == "music.get")
-    assert _ask(http).status_code == 200
-    assert seen["clips_only"] is True
-    # the clip needs deezer whatever the stream source setting says
-    assert seen["deezer_client"] == "deezer-client"
-
-
-def test_a_profile_that_can_get_music_streams_as_before(stream_client, monkeypatch):
-    http, seen = stream_client
-    monkeypatch.setattr("core.permissions.map_refuses", lambda perm, value=None: False)
-    assert _ask(http).status_code == 200
-    assert seen["clips_only"] is False
