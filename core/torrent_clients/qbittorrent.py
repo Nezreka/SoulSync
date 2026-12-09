@@ -62,7 +62,11 @@ _QBIT_STATE_MAP = {
     "stoppedUP":       "completed",
     "forcedMetaDL":    "downloading",
     "queuedDL":        "queued",
-    "queuedUP":        "queued",
+    # finished downloading, waiting for a seed slot (qBittorrent's "max
+    # active uploads/torrents" limits). the files are all there: as
+    # "queued" the music side waited out its poll and failed it as
+    # stalled, which with 20-30 grabs at once was most of them (#2513)
+    "queuedUP":        "seeding",
     "stalledDL":       "stalled",
     "stalledUP":       "seeding",
     "uploading":       "seeding",

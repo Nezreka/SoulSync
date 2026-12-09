@@ -1972,6 +1972,8 @@ export function MirroredTab({
       )}
       {detail && (
         <MirroredDetailModal
+          // a new playlist is a new modal: its own kept sort and filter (#2511)
+          key={detail.playlistId}
           asPage
           onOpenSettings={
             playlistRole(detail.data) === 'owner'
