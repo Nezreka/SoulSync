@@ -1,0 +1,345 @@
+"""#2503 (Maintainerr parity): Leaving Soon.
+
+Rules put owned titles on a dated list, a grace period runs, then the rule's
+action happens. Covers: off by default (and a rule starts off), the dry run
+writing nothing, the grace clock surviving a restart, rescue by a watch, a
+start, a request, Keep and the rule changing, the gates (locked, part-way,
+requested and unwatched), the recycle action never deleting for good, undo
+marking Keep, the Leaving Soon collection's members, the title page's date
+and the leaving-soon notification's date.
+"""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from core.video import leaving_soon as ls
+from database.video_database import VideoDatabase
+
+DAY = 86400.0
+NOW = 1_900_000_000.0          # a fixed clock: 2030
+
+
+@pytest.fixture()
+def db(tmp_path):
+    vdb = VideoDatabase(database_path=str(tmp_path / "video_library.db"))
+    return vdb
+
+
+def _movie(db, sid, tmdb, *, watched=None, title=None):
+    mid = db.upsert_movie("plex", {"server_id": sid, "title": title or f"Film {tmdb}", "tmdb_id": tmdb,
+                                   "files": [{"relative_path": f"/media/movies/{sid}/{sid}.mkv",
+                                              "resolution": "1080p", "size_bytes": 5 * 1024 ** 3}]})
+    conn = db._get_connection()
+    try:
+        conn.execute("UPDATE movies SET has_file = 1, last_viewed_at = ?, play_count = ? WHERE id = ?",
+                     (watched, 1 if watched else 0, mid))
+        conn.commit()
+    finally:
+        conn.close()
+    return mid
+
+
+def _set(db, sql, args=()):
+    conn = db._get_connection()
+    try:
+        conn.execute(sql, args)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+UNWATCHED = {"match": "all", "rules": [{"field": "last_watched", "op": "never"}]}
+
+
+def _rule(db, *, action="recycle", grace=14, enabled=True, definition=None):
+    return ls.save_rule(db, {"name": "Never watched", "kind": "movie", "definition": definition or UNWATCHED,
+                             "grace_days": grace, "action": action, "enabled": enabled})
+
+
+def _status(db):
+    conn = db._get_connection()
+    try:
+        return {r["title"]: (r["status"], r["reason"]) for r in conn.execute(
+            "SELECT title, status, reason FROM video_leaving_soon").fetchall()}
+    finally:
+        conn.close()
+
+
+@pytest.fixture()
+def acted(monkeypatch):
+    """the action, stubbed: what was acted on"""
+    seen = []
+
+    def act(db, row):
+        seen.append(row["title"])
+        return {"success": True, "action": row["action"], "trash_entries": []}
+    return seen, act
+
+
+# ── off by default, and the dry run ─────────────────────────────────────────
+
+def test_off_by_default_and_a_rule_starts_off(db, acted):
+    seen, act = acted
+    _movie(db, "a", 1, title="Alpha")
+    rule = ls.save_rule(db, {"name": "x", "kind": "movie", "definition": UNWATCHED})
+    assert rule["enabled"] is False and ls.is_enabled(db) is False
+    # a rule that's on still does nothing while Leaving Soon itself is off
+    _rule(db, enabled=True)
+    assert ls.run(db, now=NOW, act=act, sync=lambda db: None) == {"added": 0, "rescued": 0, "done": 0, "failed": 0}
+    assert _status(db) == {}
+
+
+def test_the_dry_run_writes_nothing(db):
+    _movie(db, "a", 1, title="Alpha")
+    _movie(db, "b", 2, title="Bravo", watched="2029-01-01 10:00:00")
+    rule = _rule(db, enabled=False)
+    out = ls.preview(db, rule=rule, now=NOW)
+    assert [(n["title"], n["leaves_at"]) for n in out["new"]] == [("Alpha", NOW + 14 * DAY)]
+    assert _status(db) == {} and ls.is_enabled(db) is False
+
+
+# ── the grace clock ──────────────────────────────────────────────────────────
+
+def test_the_grace_clock_survives_a_restart(db, tmp_path, acted):
+    seen, act = acted
+    _movie(db, "a", 1, title="Alpha")
+    _rule(db, grace=14)
+    ls.set_enabled(db, True)
+    assert ls.run(db, now=NOW, act=act, sync=lambda db: None)["added"] == 1
+    # a restart: a new process, the same database
+    import database.video_database as vdbmod
+    vdbmod._initialized_paths.discard(str((tmp_path / "video_library.db").resolve()))
+    again = VideoDatabase(database_path=str(tmp_path / "video_library.db"))
+    out = ls.run(again, now=NOW + 13 * DAY, act=act, sync=lambda db: None)
+    assert out["done"] == 0 and seen == [] and _status(again)["Alpha"][0] == "pending"
+    out = ls.run(again, now=NOW + 14 * DAY + 1, act=act, sync=lambda db: None)
+    assert out["done"] == 1 and seen == ["Alpha"] and _status(again)["Alpha"][0] == "done"
+    # done stays done: it isn't picked again by the same rule
+    assert ls.run(again, now=NOW + 15 * DAY, act=act, sync=lambda db: None)["added"] == 0
+
+
+# ── rescue ───────────────────────────────────────────────────────────────────
+
+def _scheduled(db, act):
+    _rule(db)
+    ls.set_enabled(db, True)
+    ls.run(db, now=NOW, act=act, sync=lambda db: None)
+
+
+def test_a_watch_rescues_it(db, acted):
+    seen, act = acted
+    mid = _movie(db, "a", 1, title="Alpha")
+    _scheduled(db, act)
+    watched = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(NOW + 2 * DAY))
+    _set(db, "UPDATE movies SET last_viewed_at = ?, play_count = 1 WHERE id = ?", (watched, mid))
+    ls.run(db, now=NOW + 3 * DAY, act=act, sync=lambda db: None)
+    status, reason = _status(db)["Alpha"]
+    assert status == "rescued" and reason.startswith("watched on")
+    ls.run(db, now=NOW + 20 * DAY, act=act, sync=lambda db: None)
+    assert seen == []
+
+
+def test_starting_it_rescues_it(db, acted):
+    seen, act = acted
+    mid = _movie(db, "a", 1, title="Alpha")
+    _scheduled(db, act)
+    _set(db, "UPDATE movies SET view_offset_ms = 60000 WHERE id = ?", (mid,))
+    ls.run(db, now=NOW + DAY, act=act, sync=lambda db: None)
+    assert _status(db)["Alpha"] == ("rescued", "someone started it")
+
+
+def test_a_request_rescues_it(db, acted):
+    seen, act = acted
+    _movie(db, "a", 1, title="Alpha")
+    _scheduled(db, act)
+    asked = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(NOW + DAY))
+    _set(db, "INSERT INTO video_requests (profile_id, requester_name, kind, tmdb_id, title, status, created_at) "
+             "VALUES (2, 'Sam', 'movie', 1, 'Alpha', 'pending', ?)", (asked,))
+    ls.run(db, now=NOW + 2 * DAY, act=act, sync=lambda db: None)
+    assert _status(db)["Alpha"] == ("rescued", "requested by Sam")
+
+
+def test_keep_excludes_it_for_good(db, acted):
+    seen, act = acted
+    _movie(db, "a", 1, title="Alpha")
+    _scheduled(db, act)
+    ls.keep(db, "movie", 1)
+    assert _status(db)["Alpha"] == ("rescued", "marked Keep")
+    # long after the cooldown, it's still never picked
+    assert ls.run(db, now=NOW + 400 * DAY, act=act, sync=lambda db: None)["added"] == 0
+    assert seen == []
+
+
+def test_switching_the_rule_off_takes_its_titles_off(db, acted):
+    seen, act = acted
+    _movie(db, "a", 1, title="Alpha")
+    _scheduled(db, act)
+    rule = ls.list_rules(db)[0]
+    ls.save_rule(db, {**rule, "enabled": False}, rule["id"])
+    ls.run(db, now=NOW + 20 * DAY, act=act, sync=lambda db: None)
+    assert _status(db)["Alpha"] == ("rescued", "its rule was switched off") and seen == []
+
+
+def test_no_longer_matching_takes_it_off(db, acted):
+    seen, act = acted
+    mid = _movie(db, "a", 1, title="Alpha")
+    _rule(db, definition={"match": "all", "rules": [{"field": "year", "op": "lte", "value": 2000}]})
+    ls.set_enabled(db, True)
+    _set(db, "UPDATE movies SET year = 1990 WHERE id = ?", (mid,))
+    ls.run(db, now=NOW, act=act, sync=lambda db: None)
+    _set(db, "UPDATE movies SET year = 2020 WHERE id = ?", (mid,))
+    ls.run(db, now=NOW + DAY, act=act, sync=lambda db: None)
+    assert _status(db)["Alpha"] == ("rescued", "no longer matches the rule")
+
+
+# ── the gates ────────────────────────────────────────────────────────────────
+
+def test_locked_partway_and_requested_titles_are_never_picked(db, acted):
+    seen, act = acted
+    locked = _movie(db, "a", 1, title="Locked")
+    partway = _movie(db, "b", 2, title="Partway")
+    _movie(db, "c", 3, title="Requested")
+    _movie(db, "d", 4, title="Plain")
+    _set(db, "UPDATE movies SET hands_off = 1 WHERE id = ?", (locked,))
+    _set(db, "UPDATE movies SET view_offset_ms = 5000 WHERE id = ?", (partway,))
+    _set(db, "INSERT INTO video_requests (profile_id, kind, tmdb_id, title, status) "
+             "VALUES (2, 'movie', 3, 'Requested', 'approved')")
+    _rule(db)
+    ls.set_enabled(db, True)
+    ls.run(db, now=NOW, act=act, sync=lambda db: None)
+    assert set(_status(db)) == {"Plain"}
+
+
+# ── the actions ──────────────────────────────────────────────────────────────
+
+def test_recycle_never_deletes_for_good(db, monkeypatch):
+    from core.video import delete_title, organization
+    mid = _movie(db, "a", 1, title="Alpha")
+    called = []
+    monkeypatch.setattr(delete_title, "run", lambda *a, **k: called.append(1) or {"success": True})
+    monkeypatch.setattr(organization, "load", lambda db: {"recycle_deletes": False})
+    res = ls.act_on(db, {"kind": "movie", "item_id": mid, "action": "recycle", "tmdb_id": 1})
+    assert res["success"] is False and "recycle bin is off" in res["error"] and called == []
+    # the bin on, but the folder has nowhere to be recycled to
+    monkeypatch.setattr(organization, "load", lambda db: {"recycle_deletes": True})
+    monkeypatch.setattr(delete_title, "plan", lambda db, k, i, **kw: {
+        "title": "Alpha", "tmdb_id": 1, "blocked": None,
+        "folders": [{"path": "/nowhere/Alpha"}], "loose_files": []})
+    import core.video.recycle as recycle
+    monkeypatch.setattr(recycle, "trash_dir_for", lambda p, s, d: None)
+    res = ls.act_on(db, {"kind": "movie", "item_id": mid, "action": "recycle", "tmdb_id": 1})
+    assert res["success"] is False and "no recycle bin" in res["error"] and called == []
+
+
+def test_a_failed_action_says_why_and_the_title_stays(db):
+    _movie(db, "a", 1, title="Alpha")
+    _rule(db)
+    ls.set_enabled(db, True)
+    ls.run(db, now=NOW, act=lambda db, row: {"success": False, "error": "the recycle bin is off"},
+           sync=lambda db: None)
+    ls.run(db, now=NOW + 15 * DAY, act=lambda db, row: {"success": False, "error": "the recycle bin is off"},
+           sync=lambda db: None)
+    assert _status(db)["Alpha"] == ("failed", "the recycle bin is off")
+
+
+def test_unmonitor_and_undo(db):
+    mid = _movie(db, "a", 1, title="Alpha")
+    _rule(db, action="unmonitor")
+    ls.set_enabled(db, True)
+    ls.run(db, now=NOW, sync=lambda db: None)
+    ls.run(db, now=NOW + 15 * DAY, sync=lambda db: None)
+    conn = db._get_connection()
+    try:
+        assert conn.execute("SELECT monitored FROM movies WHERE id=?", (mid,)).fetchone()[0] == 0
+        row_id = conn.execute("SELECT id FROM video_leaving_soon").fetchone()[0]
+    finally:
+        conn.close()
+    res = ls.undo(db, row_id)
+    assert res["success"] and "Keep" in res["message"]
+    conn = db._get_connection()
+    try:
+        assert conn.execute("SELECT monitored FROM movies WHERE id=?", (mid,)).fetchone()[0] == 1
+        assert conn.execute("SELECT 1 FROM video_shelf_life_keep WHERE kind='movie' AND tmdb_id=1").fetchone()
+    finally:
+        conn.close()
+    assert _status(db)["Alpha"][0] == "undone"
+
+
+def test_undo_puts_the_recycled_folder_back(db, tmp_path, monkeypatch):
+    from core.video import organization, recycle
+    trash = tmp_path / ".soulsync_recycle"
+    trash.mkdir()
+    entry = trash / "20300101_000000_Alpha"
+    entry.mkdir()
+    original = tmp_path / "movies" / "Alpha"
+    monkeypatch.setattr(organization, "load", lambda db: {"recycle_deletes": True})
+    restored = []
+    monkeypatch.setattr(recycle, "restore_entry",
+                        lambda d, n, s, db: restored.append((d, n)) or {"success": True, "restored_to": str(original)})
+    _movie(db, "a", 1, title="Alpha")
+    _rule(db)
+    ls.set_enabled(db, True)
+    ls.run(db, now=NOW, sync=lambda db: None)
+    ls.run(db, now=NOW + 15 * DAY, sync=lambda db: None,
+           act=lambda db, row: {"success": True, "trash_entries": [str(entry)]})
+    conn = db._get_connection()
+    try:
+        row_id = conn.execute("SELECT id FROM video_leaving_soon").fetchone()[0]
+    finally:
+        conn.close()
+    assert ls.undo(db, row_id)["success"]
+    assert restored == [(str(trash), entry.name)]
+
+
+# ── what the pages and the server read ───────────────────────────────────────
+
+def test_the_title_page_and_the_collection_read_the_list(db, acted):
+    seen, act = acted
+    mid = _movie(db, "a", 1, title="Alpha")
+    _movie(db, "b", 2, title="Bravo", watched="2029-01-01 10:00:00")
+    _scheduled(db, act)
+    info = ls.for_title(db, "movie", mid)
+    assert info and info["leaves_at"] == NOW + 14 * DAY and info["action"] == "recycle"
+    from core.video.collections.resolver import resolve_collection
+    res = resolve_collection(db, {"kind": "leaving", "media_type": "movie", "definition": {}})
+    assert res.ok and [m["title"] for m in res.owned] == ["Alpha"]
+
+
+def test_switching_it_on_makes_the_collections(db):
+    ls.set_enabled(db, True)
+    defs = [d for d in db.list_collection_definitions() if d["kind"] == "leaving"]
+    assert sorted(d["media_type"] for d in defs) == ["movie", "show"]
+    ls.set_enabled(db, False)
+    assert not any(d["enabled"] for d in db.list_collection_definitions() if d["kind"] == "leaving")
+
+
+# ── rules ────────────────────────────────────────────────────────────────────
+
+def test_a_bad_rule_says_why():
+    with pytest.raises(ValueError, match="name"):
+        ls.normalize_rule({"kind": "movie", "definition": UNWATCHED})
+    with pytest.raises(ValueError, match="grace"):
+        ls.normalize_rule({"name": "x", "kind": "movie", "definition": UNWATCHED, "grace_days": 0})
+    with pytest.raises(ValueError, match="condition"):
+        ls.normalize_rule({"name": "x", "kind": "movie",
+                           "definition": {"rules": [{"field": "last_watched", "op": "bogus"}]}})
+
+
+def test_the_cleanup_fields_compile(db):
+    _movie(db, "big", 1, title="Big")
+    lib = next(x["id"] for x in __import__("core.video.libraries", fromlist=["x"]).list_libraries(db, "movie")
+               if x["builtin"] == "main")
+    for rules in ([{"field": "size_gb", "op": "gte", "value": 4}],
+                  [{"field": "last_watched", "op": "not_in_last_days", "value": 90}],
+                  [{"field": "added", "op": "older_than_days", "value": 0}],
+                  [{"field": "library", "op": "not_in", "value": [lib]}],
+                  [{"field": "requested", "op": "is", "value": False}],
+                  [{"field": "watched", "op": "is", "value": False}]):
+        out = ls.preview(db, rule={"name": "x", "kind": "movie", "definition": {"rules": rules}}, now=NOW)
+        assert [n["title"] for n in out["new"]] == ["Big"], rules
+    out = ls.preview(db, rule={"name": "x", "kind": "movie",
+                               "definition": {"rules": [{"field": "size_gb", "op": "gte", "value": 6}]}}, now=NOW)
+    assert out["new"] == []

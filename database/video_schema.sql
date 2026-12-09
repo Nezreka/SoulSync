@@ -703,6 +703,45 @@ CREATE TABLE IF NOT EXISTS video_title_memberships (
 );
 CREATE INDEX IF NOT EXISTS idx_video_title_memberships_lib ON video_title_memberships(kind, library_id, title_id);
 
+-- Leaving Soon (#2503, Maintainerr parity): rules pick owned titles into a
+-- dated list, a grace period runs, then the rule's action happens (the
+-- recycle bin, unmonitor, or off the wishlist). Off until switched on; a
+-- rule starts switched off. core/video/leaving_soon.py.
+CREATE TABLE IF NOT EXISTS video_leaving_rules (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT    NOT NULL,
+    kind        TEXT    NOT NULL CHECK (kind IN ('movie', 'show')),
+    definition  TEXT    NOT NULL DEFAULT '{}',     -- {match, rules: [{field, op, value}]}
+    grace_days  INTEGER NOT NULL DEFAULT 14,
+    action      TEXT    NOT NULL DEFAULT 'recycle', -- recycle | unmonitor | unwish
+    enabled     INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- every title a rule put on the list, and what became of it. The clock is
+-- wall-clock epoch seconds (scheduled_at, leaves_at), so a restart never
+-- resets a grace period. One pending row per title at a time.
+CREATE TABLE IF NOT EXISTS video_leaving_soon (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    rule_id      INTEGER,
+    kind         TEXT    NOT NULL,              -- movie | show
+    item_id      INTEGER NOT NULL,              -- movies.id | shows.id
+    tmdb_id      INTEGER,
+    title        TEXT    NOT NULL DEFAULT '',
+    year         INTEGER,
+    scheduled_at REAL    NOT NULL,
+    leaves_at    REAL    NOT NULL,
+    action       TEXT    NOT NULL,
+    status       TEXT    NOT NULL DEFAULT 'pending', -- pending | rescued | done | failed | undone
+    reason       TEXT,                          -- why it was rescued, or what went wrong
+    result       TEXT,                          -- json: what the action did (recycle bin entries for undo)
+    done_at      REAL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_video_leaving_pending ON video_leaving_soon(kind, item_id)
+    WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_video_leaving_status ON video_leaving_soon(status, leaves_at);
+
 -- WISHLIST (curated 'get this') — atomic units are MOVIES and EPISODES. Adding a
 -- whole show or a season just expands into episode rows. Upcoming (un-aired)
 -- episodes do NOT live here; the watchlist/calendar promote them once they air,

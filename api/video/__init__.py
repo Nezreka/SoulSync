@@ -243,6 +243,8 @@ def create_video_blueprint() -> Blueprint:
     reg_collections(bp)
     reg_bulk(bp)
     reg_repair(bp)
+    from .leaving_soon import register_routes as reg_leaving_soon
+    reg_leaving_soon(bp)
     reg_issues(bp)
     reg_requests(bp)
     reg_notifications(bp)

@@ -1,0 +1,760 @@
+"""Leaving Soon (#2503, Maintainerr parity): rules put owned titles on a dated
+list, everyone gets a grace period to watch, then the rule's action happens.
+
+The loop:
+
+1. **Rules pick titles.** A rule is a movie or show rule set: the smart
+   collection fields (genre, year, ratings, added, released, watched, ...)
+   plus the ones a cleanup needs (last watched, size, which library,
+   requested). Gated titles are never picked: locked (the padlock), marked
+   Keep (an exclusion, forever), someone part-way through it, a request not
+   watched yet by whoever asked. A title already on the list, done by this
+   rule, or rescued in the last ``RESCUE_COOLDOWN_DAYS`` isn't picked again.
+2. **A date.** A picked title gets ``leaves_at = now + grace days``, stored as
+   wall-clock epoch seconds, so restarts never move it. It shows on its page
+   ("Leaving Jan 3") and in a "Leaving Soon" collection on Plex / Jellyfin
+   (the collection sync, kind 'leaving'), and the leaving-soon notification
+   goes to whoever started it.
+3. **Rescue.** Until the date, the title comes off the list (status
+   'rescued', with the reason) when anyone watches or starts it, someone
+   requests it, it's locked or marked Keep, it no longer matches its rule,
+   or its rule is switched off or deleted.
+4. **The action**, at the date, checked once more first:
+   - ``recycle``: the whole title through Delete Title into the recycle bin,
+     never a hard delete: with the recycle bin off, or a folder with nowhere
+     to recycle to, nothing happens and the row says why
+   - ``unmonitor``: stop following / hunting it
+   - ``unwish``: off every wishlist, its downloads cancelled
+5. **Undo.** A recycle puts the bin entries back where they were (the next
+   scan reads the title in again); an unmonitor follows it again. Either way
+   the title is marked Keep, so no rule takes it again.
+
+Everything is off until switched on (``leaving_soon_enabled``), and a rule
+starts switched off. ``preview`` is the dry run: the same work with no
+writes, every title and the date it would leave.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from utils.logging_config import get_logger
+
+logger = get_logger("video.leaving_soon")
+
+ENABLED_KEY = "leaving_soon_enabled"
+KINDS = ("movie", "show")
+ACTIONS = ("recycle", "unmonitor", "unwish")
+DEFAULT_GRACE_DAYS = 14
+MAX_GRACE_DAYS = 365
+RESCUE_COOLDOWN_DAYS = 30
+COLLECTION_NAME = "Leaving Soon"
+_TABLE = {"movie": "movies", "show": "shows"}
+
+
+# ── settings ─────────────────────────────────────────────────────────────────
+
+def is_enabled(db) -> bool:
+    return str(db.get_setting(ENABLED_KEY) or "0") == "1"
+
+
+def set_enabled(db, on: bool) -> bool:
+    db.set_setting(ENABLED_KEY, "1" if on else "0")
+    try:
+        ensure_collections(db, on)
+    except Exception:   # noqa: BLE001 - the list works without the server collection
+        logger.debug("leaving soon collections not set up", exc_info=True)
+    return bool(on)
+
+
+# ── the rule fields a cleanup adds to the smart collection ones ─────────────
+
+def _last_watched_sql(kind: str) -> str:
+    """the latest watch anyone made, the server's or a profile's own (NULL:
+    never). stamps compared as 'YYYY-MM-DD HH:MM:SS'"""
+    if kind == "movie":
+        return ("NULLIF(MAX(REPLACE(COALESCE(movies.last_viewed_at, ''), 'T', ' '), "
+                "REPLACE(COALESCE((SELECT MAX(ws.last_viewed_at) FROM video_watch_state ws "
+                "WHERE ws.kind = 'movie' AND ws.item_id = movies.id), ''), 'T', ' ')), '')")
+    return ("NULLIF(MAX(REPLACE(COALESCE((SELECT MAX(e.last_viewed_at) FROM episodes e "
+            "WHERE e.show_id = shows.id), ''), 'T', ' '), "
+            "REPLACE(COALESCE((SELECT MAX(ws.last_viewed_at) FROM video_watch_state ws "
+            "JOIN episodes e2 ON e2.id = ws.item_id WHERE ws.kind = 'episode' "
+            "AND e2.show_id = shows.id), ''), 'T', ' ')), '')")
+
+
+def _size_sql(kind: str) -> str:
+    if kind == "movie":
+        return "(SELECT COALESCE(SUM(f.size_bytes), 0) FROM media_files f WHERE f.movie_id = movies.id)"
+    return ("(SELECT COALESCE(SUM(f.size_bytes), 0) FROM media_files f JOIN episodes e "
+            "ON e.id = f.episode_id WHERE e.show_id = shows.id)")
+
+
+def _days(value: Any) -> int:
+    try:
+        n = int(float(value))
+    except (TypeError, ValueError):
+        from core.video.collections.smart_filter import SmartFilterError
+        raise SmartFilterError(f"expected a number of days, got {value!r}") from None
+    if n < 0:
+        from core.video.collections.smart_filter import SmartFilterError
+        raise SmartFilterError("days can't be negative")
+    return n
+
+
+def _extra_rule(rule: Dict[str, Any], kind: str) -> Optional[Tuple[str, list]]:
+    """the cleanup fields, or None for a smart collection field"""
+    from core.video.collections.smart_filter import SmartFilterError
+    field, op, value = rule.get("field"), rule.get("op"), rule.get("value")
+    t = _TABLE[kind]
+    if field == "last_watched":
+        lw = _last_watched_sql(kind)
+        if op == "never":
+            return f"({lw}) IS NULL", []
+        if op == "not_in_last_days":    # never, or not lately
+            return f"(({lw}) IS NULL OR ({lw}) < datetime('now', ?))", [f"-{_days(value)} days"]
+        if op == "in_last_days":
+            return f"(({lw}) IS NOT NULL AND ({lw}) >= datetime('now', ?))", [f"-{_days(value)} days"]
+        raise SmartFilterError(f"operator {op!r} is not valid for 'last_watched'")
+    if field == "added" and op == "older_than_days":
+        return f"{t}.added_at <= datetime('now', ?)", [f"-{_days(value)} days"]
+    if field == "size_gb":
+        try:
+            gb = float(value)
+        except (TypeError, ValueError):
+            raise SmartFilterError(f"expected a size in GB, got {value!r}") from None
+        if op == "gte":
+            return f"{_size_sql(kind)} >= ?", [gb * 1024 ** 3]
+        if op == "lte":
+            return f"{_size_sql(kind)} <= ?", [gb * 1024 ** 3]
+        raise SmartFilterError(f"operator {op!r} is not valid for 'size_gb'")
+    if field == "library":
+        ids = [int(v) for v in (value if isinstance(value, (list, tuple)) else [value])
+               if str(v).strip().lstrip("-").isdigit()]
+        if not ids:
+            raise SmartFilterError("'library' needs at least one library")
+        marks = ", ".join("?" * len(ids))
+        frag = (f"(COALESCE({t}.video_library_id, -1) IN ({marks}) OR EXISTS (SELECT 1 FROM video_title_memberships vm "
+                f"WHERE vm.kind = '{kind}' AND vm.title_id = {t}.id AND vm.library_id IN ({marks})))")
+        if op == "in":
+            return frag, ids + ids
+        if op == "not_in":
+            return f"NOT {frag}", ids + ids
+        raise SmartFilterError(f"operator {op!r} is not valid for 'library'")
+    if field == "requested":
+        kinds = "('movie')" if kind == "movie" else "('show', 'episode')"
+        frag = (f"EXISTS (SELECT 1 FROM video_requests r WHERE r.tmdb_id = {t}.tmdb_id "
+                f"AND r.kind IN {kinds} AND r.status IN ('pending', 'approved'))")
+        if op != "is":
+            raise SmartFilterError(f"operator {op!r} is not valid for 'requested'")
+        want = value in (True, "1", "true", "True", "yes")
+        return (frag if want else f"NOT {frag}"), []
+    return None
+
+
+_EXTRA_SCHEMA = [
+    {"field": "last_watched", "label": "Last watched", "type": "days",
+     "ops": ["not_in_last_days", "in_last_days", "never"]},
+    {"field": "size_gb", "label": "Size (GB)", "type": "number", "ops": ["gte", "lte"]},
+    {"field": "library", "label": "Library", "type": "library", "ops": ["in", "not_in"]},
+    {"field": "requested", "label": "Requested", "type": "bool", "ops": ["is"]},
+]
+
+
+def field_schema(db, kind: str) -> List[Dict[str, Any]]:
+    """what a rule can test, for the rule builder: the smart collection
+    fields (with 'older than N days' on Date added) and the cleanup ones"""
+    from core.video.collections.smart_filter import field_schema as smart_schema
+    out = []
+    for f in smart_schema(kind):
+        if f["field"] == "added":
+            f = dict(f, ops=list(f["ops"]) + ["older_than_days"])
+        out.append(f)
+    libs = []
+    try:
+        from core.video.libraries import list_libraries
+        libs = [{"value": x["id"], "label": x["name"]} for x in list_libraries(db, kind)]
+    except Exception:   # noqa: BLE001
+        libs = []
+    for f in _EXTRA_SCHEMA:
+        out.append(dict(f, options=libs) if f["field"] == "library" else dict(f))
+    return sorted(out, key=lambda x: x["label"].lower())
+
+
+def compile_rule(definition: Dict[str, Any], kind: str) -> Tuple[str, list]:
+    """(where, params) over ``movies`` / ``shows`` for a rule's conditions"""
+    from core.video.collections import smart_filter as sf
+    if kind not in KINDS:
+        raise sf.SmartFilterError(f"kind must be 'movie' or 'show', got {kind!r}")
+    rules = (definition or {}).get("rules") or []
+    if not rules:
+        raise sf.SmartFilterError("the rule has no conditions")
+    match = str((definition or {}).get("match", "all")).lower()
+    joiner = " OR " if match in ("any", "or") else " AND "
+    frags, params = [], []
+    for r in rules:
+        built = _extra_rule(r, kind)
+        frag, ps = built if built is not None else sf._build_rule(r, kind)
+        frags.append(frag)
+        params.extend(ps)
+    return "(" + joiner.join(frags) + ")", params
+
+
+# ── rules ────────────────────────────────────────────────────────────────────
+
+def _rule_row(r) -> Dict[str, Any]:
+    try:
+        definition = json.loads(r["definition"] or "{}")
+    except (TypeError, ValueError):
+        definition = {}
+    return {"id": r["id"], "name": r["name"], "kind": r["kind"], "definition": definition,
+            "grace_days": int(r["grace_days"] or DEFAULT_GRACE_DAYS), "action": r["action"],
+            "enabled": bool(r["enabled"])}
+
+
+def list_rules(db) -> List[Dict[str, Any]]:
+    conn = db._get_connection()
+    try:
+        return [_rule_row(r) for r in conn.execute(
+            "SELECT * FROM video_leaving_rules ORDER BY id").fetchall()]
+    finally:
+        conn.close()
+
+
+def get_rule(db, rule_id: Any) -> Optional[Dict[str, Any]]:
+    try:
+        rid = int(rule_id)
+    except (TypeError, ValueError):
+        return None
+    conn = db._get_connection()
+    try:
+        r = conn.execute("SELECT * FROM video_leaving_rules WHERE id = ?", (rid,)).fetchone()
+    finally:
+        conn.close()
+    return _rule_row(r) if r else None
+
+
+def normalize_rule(body: Dict[str, Any]) -> Dict[str, Any]:
+    """a rule as given, checked: raises ValueError with a sentence to show"""
+    from core.video.collections.smart_filter import SmartFilterError
+    body = body if isinstance(body, dict) else {}
+    name = " ".join(str(body.get("name") or "").split())[:80]
+    if not name:
+        raise ValueError("Give the rule a name.")
+    kind = str(body.get("kind") or "movie")
+    if kind not in KINDS:
+        raise ValueError("A rule is for movies or for shows.")
+    action = str(body.get("action") or "recycle")
+    if action not in ACTIONS:
+        raise ValueError("Pick what happens at the end: recycle bin, unmonitor or off the wishlist.")
+    try:
+        grace = int(body.get("grace_days", DEFAULT_GRACE_DAYS))
+    except (TypeError, ValueError):
+        raise ValueError("The grace period is a number of days.") from None
+    if not 1 <= grace <= MAX_GRACE_DAYS:
+        raise ValueError("The grace period is 1 to %d days." % MAX_GRACE_DAYS)
+    definition = body.get("definition") if isinstance(body.get("definition"), dict) else {}
+    definition = {"match": "any" if str(definition.get("match")) in ("any", "or") else "all",
+                  "rules": [r for r in (definition.get("rules") or []) if isinstance(r, dict)][:20]}
+    try:
+        compile_rule(definition, kind)
+    except SmartFilterError as e:
+        raise ValueError("That condition doesn't work: %s" % e) from None
+    return {"name": name, "kind": kind, "definition": definition, "grace_days": grace,
+            "action": action, "enabled": bool(body.get("enabled", False))}
+
+
+def save_rule(db, body: Dict[str, Any], rule_id: Any = None) -> Dict[str, Any]:
+    r = normalize_rule(body)
+    conn = db._get_connection()
+    try:
+        if rule_id is None:
+            cur = conn.execute(
+                "INSERT INTO video_leaving_rules (name, kind, definition, grace_days, action, enabled) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (r["name"], r["kind"], json.dumps(r["definition"]), r["grace_days"], r["action"],
+                 1 if r["enabled"] else 0))
+            rid = cur.lastrowid
+        else:
+            rid = int(rule_id)
+            cur = conn.execute(
+                "UPDATE video_leaving_rules SET name=?, kind=?, definition=?, grace_days=?, action=?, "
+                "enabled=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                (r["name"], r["kind"], json.dumps(r["definition"]), r["grace_days"], r["action"],
+                 1 if r["enabled"] else 0, rid))
+            if not cur.rowcount:
+                raise LookupError("No such rule")
+        conn.commit()
+    finally:
+        conn.close()
+    return get_rule(db, rid) or {}
+
+
+def delete_rule(db, rule_id: Any) -> bool:
+    """the rule goes; its titles still waiting come off the list"""
+    rid = int(rule_id)
+    conn = db._get_connection()
+    try:
+        conn.execute("UPDATE video_leaving_soon SET status='rescued', reason=?, done_at=? "
+                     "WHERE rule_id=? AND status='pending'", ("its rule was deleted", time.time(), rid))
+        cur = conn.execute("DELETE FROM video_leaving_rules WHERE id=?", (rid,))
+        conn.commit()
+        return bool(cur.rowcount)
+    finally:
+        conn.close()
+
+
+# ── gates and rescue ─────────────────────────────────────────────────────────
+
+def _stamp_epoch(stamp: Any, *, utc: bool = False) -> Optional[float]:
+    """a stored stamp as epoch seconds. watch stamps are local, the way the
+    Watched Cleanup reads them; CURRENT_TIMESTAMP columns (requests) are UTC"""
+    if not stamp:
+        return None
+    raw = str(stamp)[:19].replace("T", " ")
+    for text, fmt in ((raw, "%Y-%m-%d %H:%M:%S"), (raw[:10], "%Y-%m-%d")):
+        try:
+            parsed = datetime.strptime(text, fmt)
+        except ValueError:
+            continue
+        return parsed.replace(tzinfo=timezone.utc).timestamp() if utc else parsed.timestamp()
+    return None
+
+
+def _title_facts(conn, kind: str, item_id: int) -> Optional[Dict[str, Any]]:
+    """what the gates and the rescue read about one title, or None when it
+    is no longer in the library"""
+    t = _TABLE[kind]
+    row = conn.execute(f"SELECT id, tmdb_id, title, year, COALESCE(hands_off, 0) AS hands_off "
+                       f"FROM {t} WHERE id = ?", (item_id,)).fetchone()
+    if not row:
+        return None
+    lw = conn.execute(f"SELECT {_last_watched_sql(kind)} FROM {t} WHERE {t}.id = ?",
+                      (item_id,)).fetchone()[0]
+    if kind == "movie":
+        partway = conn.execute(
+            "SELECT (COALESCE(m.view_offset_ms, 0) > 0) OR EXISTS (SELECT 1 FROM video_watch_state ws "
+            "WHERE ws.kind = 'movie' AND ws.item_id = m.id AND ws.view_offset_ms > 0) "
+            "FROM movies m WHERE m.id = ?", (item_id,)).fetchone()[0]
+    else:
+        partway = conn.execute(
+            "SELECT EXISTS (SELECT 1 FROM episodes e WHERE e.show_id = ? AND COALESCE(e.view_offset_ms, 0) > 0) "
+            "OR EXISTS (SELECT 1 FROM video_watch_state ws JOIN episodes e ON e.id = ws.item_id "
+            "WHERE ws.kind = 'episode' AND e.show_id = ? AND ws.view_offset_ms > 0)",
+            (item_id, item_id)).fetchone()[0]
+    tmdb = row["tmdb_id"]
+    keep = bool(tmdb) and conn.execute(
+        "SELECT 1 FROM video_shelf_life_keep WHERE kind = ? AND tmdb_id = ?", (kind, tmdb)).fetchone() is not None
+    rkinds = ("movie",) if kind == "movie" else ("show", "episode")
+    reqs = [dict(r) for r in conn.execute(
+        "SELECT requester_name, status, created_at FROM video_requests WHERE tmdb_id = ? "
+        "AND kind IN (%s) AND status IN ('pending', 'approved')" % ",".join("?" * len(rkinds)),
+        (tmdb, *rkinds)).fetchall()] if tmdb else []
+    return {"id": row["id"], "tmdb_id": tmdb, "title": row["title"] or "", "year": row["year"],
+            "locked": bool(row["hands_off"]), "keep": keep, "partway": bool(partway),
+            "last_watched": _stamp_epoch(lw), "requests": reqs}
+
+
+def _gate(facts: Dict[str, Any]) -> Optional[str]:
+    """why a title is never picked, or None"""
+    if facts["locked"]:
+        return "locked"
+    if facts["keep"]:
+        return "marked Keep"
+    if facts["partway"]:
+        return "someone is part-way through it"
+    for r in facts["requests"]:
+        asked = _stamp_epoch(r.get("created_at"), utc=True)
+        if asked and (facts["last_watched"] is None or facts["last_watched"] < asked):
+            return "requested and not watched yet"
+    return None
+
+
+def _matches(conn, rule: Dict[str, Any], item_id: int) -> bool:
+    kind = rule["kind"]
+    where, params = compile_rule(rule["definition"], kind)
+    t = _TABLE[kind]
+    return conn.execute(f"SELECT 1 FROM {t} WHERE {t}.id = ? AND {where}",
+                        [item_id, *params]).fetchone() is not None
+
+
+def _rescue(conn, row: Dict[str, Any], rule: Optional[Dict[str, Any]]) -> Optional[str]:
+    """why a title on the list comes off it now, or None"""
+    facts = _title_facts(conn, row["kind"], int(row["item_id"]))
+    if facts is None:
+        return "no longer in the library"
+    if rule is None:
+        return "its rule was deleted"
+    if not rule["enabled"]:
+        return "its rule was switched off"
+    since = float(row["scheduled_at"])
+    if facts["last_watched"] is not None and facts["last_watched"] > since:
+        return "watched on %s" % datetime.fromtimestamp(facts["last_watched"]).strftime("%b %d").replace(" 0", " ")
+    if facts["partway"]:
+        return "someone started it"
+    for r in facts["requests"]:
+        asked = _stamp_epoch(r.get("created_at"), utc=True)
+        if asked is None or asked > since:
+            who = r.get("requester_name") or "someone"
+            return "requested by %s" % who
+    if facts["locked"]:
+        return "locked"
+    if facts["keep"]:
+        return "marked Keep"
+    try:
+        if not _matches(conn, rule, int(row["item_id"])):
+            return "no longer matches the rule"
+    except Exception:   # noqa: BLE001 - a rule that won't compile now: let the title go
+        return "its rule no longer works"
+    return None
+
+
+# ── candidates ───────────────────────────────────────────────────────────────
+
+def _owned_sql(kind: str) -> str:
+    if kind == "movie":
+        return "movies.has_file = 1"
+    return "EXISTS (SELECT 1 FROM episodes e WHERE e.show_id = shows.id AND e.has_file = 1)"
+
+
+def _candidates(conn, rule: Dict[str, Any], now: float) -> List[Dict[str, Any]]:
+    """the titles this rule would put on the list now"""
+    kind = rule["kind"]
+    t = _TABLE[kind]
+    where, params = compile_rule(rule["definition"], kind)
+    rows = conn.execute(
+        f"SELECT {t}.id FROM {t} WHERE {_owned_sql(kind)} AND {where} ORDER BY {t}.id", params).fetchall()
+    cooldown = now - RESCUE_COOLDOWN_DAYS * 86400
+    out = []
+    for (item_id,) in rows:
+        held = conn.execute(
+            "SELECT 1 FROM video_leaving_soon WHERE kind = ? AND item_id = ? AND ("
+            "status = 'pending' OR (status = 'done' AND rule_id = ?) OR "
+            "(status IN ('rescued', 'undone', 'failed') AND COALESCE(done_at, scheduled_at) > ?))",
+            (kind, item_id, rule["id"], cooldown)).fetchone()
+        if held:
+            continue
+        facts = _title_facts(conn, kind, int(item_id))
+        if facts is None or _gate(facts):
+            continue
+        out.append(facts)
+    return out
+
+
+def _row(r) -> Dict[str, Any]:
+    d = dict(r)
+    try:
+        d["result"] = json.loads(d.get("result") or "null")
+    except (TypeError, ValueError):
+        d["result"] = None
+    return d
+
+
+# ── the dry run ──────────────────────────────────────────────────────────────
+
+def preview(db, *, rule: Optional[Dict[str, Any]] = None, now: Optional[float] = None) -> Dict[str, Any]:
+    """the dry run: no writes. ``rule`` (a body, saved or not) or every
+    switched-on rule. what would be put on the list now and when it would
+    leave, what's on it and when, and what's due"""
+    now = time.time() if now is None else float(now)
+    rules = [dict(normalize_rule(rule), id=rule.get("id") or 0)] if rule is not None else \
+        [r for r in list_rules(db) if r["enabled"]]
+    conn = db._get_connection()
+    try:
+        new = []
+        for r in rules:
+            for f in _candidates(conn, r, now):
+                new.append({"rule_id": r["id"], "rule": r["name"], "kind": r["kind"], "item_id": f["id"],
+                            "title": f["title"], "year": f["year"], "action": r["action"],
+                            "leaves_at": now + r["grace_days"] * 86400})
+        pending = [_row(x) for x in conn.execute(
+            "SELECT * FROM video_leaving_soon WHERE status = 'pending' ORDER BY leaves_at").fetchall()]
+    finally:
+        conn.close()
+    return {"enabled": is_enabled(db), "now": now, "new": new, "pending": pending,
+            "due": [p for p in pending if p["leaves_at"] <= now]}
+
+
+# ── the loop ─────────────────────────────────────────────────────────────────
+
+def run(db, *, now: Optional[float] = None, act: Optional[Callable] = None,
+        sync: Optional[Callable] = None) -> Dict[str, int]:
+    """one pass: rescue, put new titles on the list, act on the due ones.
+    nothing while the feature is off."""
+    out = {"added": 0, "rescued": 0, "done": 0, "failed": 0}
+    if not is_enabled(db):
+        return out
+    now = time.time() if now is None else float(now)
+    act = act or act_on
+    rules = {r["id"]: r for r in list_rules(db)}
+    conn = db._get_connection()
+    try:
+        # 1. rescue
+        for row in [dict(x) for x in conn.execute(
+                "SELECT * FROM video_leaving_soon WHERE status = 'pending'").fetchall()]:
+            why = _rescue(conn, row, rules.get(row["rule_id"]))
+            if why:
+                conn.execute("UPDATE video_leaving_soon SET status='rescued', reason=?, done_at=? WHERE id=?",
+                             (why, now, row["id"]))
+                out["rescued"] += 1
+                logger.info("leaving soon: %s comes off the list (%s)", row["title"], why)
+        # 2. new titles
+        for r in rules.values():
+            if not r["enabled"]:
+                continue
+            try:
+                found = _candidates(conn, r, now)
+            except Exception:   # noqa: BLE001 - one broken rule never stops the others
+                logger.warning("leaving soon: rule %s didn't run", r["name"], exc_info=True)
+                continue
+            for f in found:
+                conn.execute(
+                    "INSERT OR IGNORE INTO video_leaving_soon (rule_id, kind, item_id, tmdb_id, title, year, "
+                    "scheduled_at, leaves_at, action, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')",
+                    (r["id"], r["kind"], f["id"], f["tmdb_id"], f["title"], f["year"], now,
+                     now + r["grace_days"] * 86400, r["action"]))
+                out["added"] += 1
+                logger.info("leaving soon: %s leaves in %d days (%s)", f["title"], r["grace_days"], r["name"])
+        conn.commit()
+        due = [dict(x) for x in conn.execute(
+            "SELECT * FROM video_leaving_soon WHERE status = 'pending' AND leaves_at <= ? "
+            "ORDER BY leaves_at", (now,)).fetchall()]
+    finally:
+        conn.close()
+    # 3. the due ones, each checked once more right before
+    for row in due:
+        conn = db._get_connection()
+        try:
+            why = _rescue(conn, row, rules.get(row["rule_id"]))
+        finally:
+            conn.close()
+        if why:
+            _finish(db, row["id"], "rescued", why, None, now)
+            out["rescued"] += 1
+            continue
+        try:
+            res = act(db, row)
+        except Exception as e:   # noqa: BLE001 - one title never stops the rest
+            logger.exception("leaving soon: %s failed", row["title"])
+            res = {"success": False, "error": str(e) or "it didn't work"}
+        if res.get("success"):
+            _finish(db, row["id"], "done", None, res, now)
+            out["done"] += 1
+            logger.info("leaving soon: %s (%s) done", row["title"], row["action"])
+        else:
+            _finish(db, row["id"], "failed", res.get("error") or "it didn't work", res, now)
+            out["failed"] += 1
+    if out["added"] or out["rescued"] or out["done"]:
+        try:
+            (sync or _sync_collections)(db)
+        except Exception:   # noqa: BLE001 - the collection catches up next pass
+            logger.debug("leaving soon collection sync failed", exc_info=True)
+    return out
+
+
+def _finish(db, row_id: int, status: str, reason: Optional[str], result: Any, now: float) -> None:
+    conn = db._get_connection()
+    try:
+        conn.execute("UPDATE video_leaving_soon SET status=?, reason=?, result=?, done_at=? WHERE id=?",
+                     (status, reason, json.dumps(result) if result is not None else None, now, row_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+# ── the actions ──────────────────────────────────────────────────────────────
+
+def act_on(db, row: Dict[str, Any]) -> Dict[str, Any]:
+    kind, item_id = row["kind"], int(row["item_id"])
+    if row["action"] == "recycle":
+        return _recycle(db, kind, item_id)
+    if row["action"] == "unmonitor":
+        if not db.set_monitored(kind, item_id, False):
+            return {"success": False, "error": "it's no longer in the library"}
+        return {"success": True, "action": "unmonitored"}
+    if row["action"] == "unwish":
+        tmdb = row.get("tmdb_id")
+        if not tmdb:
+            return {"success": False, "error": "it has no TMDB id to find its wishes by"}
+        from core.video import delete_title
+        cancelled = 0
+        for dl in db.title_active_downloads(kind, tmdb, [item_id]):
+            try:
+                delete_title._default_cancel(db, dl)
+                cancelled += 1
+            except Exception:   # noqa: BLE001
+                logger.debug("leaving soon: cancel failed", exc_info=True)
+        removed = db.remove_from_wishlist(kind, tmdb_id=int(tmdb), profile_id=None)
+        return {"success": True, "action": "unwished", "wishlist_removed": removed,
+                "downloads_cancelled": cancelled}
+    return {"success": False, "error": "unknown action"}
+
+
+def _recycle(db, kind: str, item_id: int) -> Dict[str, Any]:
+    """the whole title into the recycle bin. never a permanent delete: with
+    the bin off, or a file with nowhere to be recycled to, nothing is touched"""
+    from core.video import delete_title, organization, recycle
+    settings = organization.load(db)
+    if not settings.get("recycle_deletes", True):
+        return {"success": False, "error": "the recycle bin is off, so nothing was deleted "
+                                           "(Settings > Library > Folders, video)"}
+    plan = delete_title.plan(db, kind, item_id)
+    if not plan:
+        return {"success": False, "error": "it's no longer in the library"}
+    if plan.get("blocked"):
+        return {"success": False, "error": plan["blocked"]}
+    for p in [f["path"] for f in plan.get("folders", [])] + [f["path"] for f in plan.get("loose_files", [])]:
+        if not recycle.trash_dir_for(p, settings, db):
+            return {"success": False, "error": "%s sits outside your library folders, so there's no "
+                                               "recycle bin for it. nothing was deleted" % p}
+    res = delete_title.run(db, kind, item_id, typed_title=plan["title"], resolved_by=1)
+    res = dict(res)
+    res.setdefault("tmdb_id", plan.get("tmdb_id"))
+    return res
+
+
+def undo(db, row_id: Any) -> Dict[str, Any]:
+    """put a done title back: its bin entries where they were (the next scan
+    reads it in), or follow it again. it's marked Keep so no rule takes it
+    again"""
+    try:
+        rid = int(row_id)
+    except (TypeError, ValueError):
+        return {"success": False, "error": "No such entry."}
+    conn = db._get_connection()
+    try:
+        r = conn.execute("SELECT * FROM video_leaving_soon WHERE id = ?", (rid,)).fetchone()
+    finally:
+        conn.close()
+    if not r or r["status"] != "done":
+        return {"success": False, "error": "Only a title that left can be put back."}
+    row = _row(r)
+    if row["action"] == "recycle":
+        import os
+
+        from core.video import organization, recycle
+        settings = organization.load(db)
+        restored, errors = 0, []
+        for path in (row.get("result") or {}).get("trash_entries") or []:
+            got = recycle.restore_entry(os.path.dirname(path), os.path.basename(path), settings, db)
+            if got.get("success"):
+                restored += 1
+            else:
+                errors.append(got.get("error") or "couldn't put it back")
+        if errors and not restored:
+            return {"success": False, "error": errors[0]}
+        if row.get("tmdb_id"):
+            db.remove_ignored(row["kind"], row["tmdb_id"])
+        msg = "Put back. It's in the library again after the next scan."
+    elif row["action"] == "unmonitor":
+        db.set_monitored(row["kind"], int(row["item_id"]), True)
+        msg = "Followed again."
+    else:
+        return {"success": False, "error": "Wishes that were removed can't be put back; add it again."}
+    keep(db, row["kind"], row.get("tmdb_id"))
+    _finish(db, rid, "undone", "put back", row.get("result"), time.time())
+    return {"success": True, "message": msg + " Marked Keep, so no rule takes it again."}
+
+
+def keep(db, kind: str, tmdb_id: Any, by: Any = None) -> bool:
+    """exclude a title forever (Shelf Life's Keep, the same mark): it comes
+    off the list now and no rule picks it again"""
+    if not tmdb_id:
+        return False
+    conn = db._get_connection()
+    try:
+        conn.execute("INSERT OR IGNORE INTO video_shelf_life_keep (kind, tmdb_id, set_by) VALUES (?, ?, ?)",
+                     (kind, int(tmdb_id), by))
+        conn.execute("UPDATE video_leaving_soon SET status='rescued', reason='marked Keep', done_at=? "
+                     "WHERE kind=? AND tmdb_id=? AND status='pending'", (time.time(), kind, int(tmdb_id)))
+        conn.commit()
+        return True
+    finally:
+        conn.close()
+
+
+# ── what pages read ──────────────────────────────────────────────────────────
+
+def for_title(db, kind: str, item_id: Any) -> Optional[Dict[str, Any]]:
+    """the title's place on the list, for its page: {leaves_at, action,
+    rule} or None"""
+    try:
+        iid = int(item_id)
+    except (TypeError, ValueError):
+        return None
+    conn = db._get_connection()
+    try:
+        r = conn.execute(
+            "SELECT s.leaves_at, s.action, s.id, r.name AS rule FROM video_leaving_soon s "
+            "LEFT JOIN video_leaving_rules r ON r.id = s.rule_id "
+            "WHERE s.kind = ? AND s.item_id = ? AND s.status = 'pending'", (kind, iid)).fetchone()
+    except Exception:   # noqa: BLE001 - a database from before #2503
+        return None
+    finally:
+        conn.close()
+    return dict(r) if r else None
+
+
+def history(db, limit: int = 50) -> List[Dict[str, Any]]:
+    conn = db._get_connection()
+    try:
+        return [_row(x) for x in conn.execute(
+            "SELECT * FROM video_leaving_soon WHERE status != 'pending' ORDER BY COALESCE(done_at, 0) DESC "
+            "LIMIT ?", (int(limit),)).fetchall()]
+    finally:
+        conn.close()
+
+
+def pending_tmdb_ids(db, kind: str) -> List[int]:
+    conn = db._get_connection()
+    try:
+        return [int(r[0]) for r in conn.execute(
+            "SELECT tmdb_id FROM video_leaving_soon WHERE kind = ? AND status = 'pending' "
+            "AND tmdb_id IS NOT NULL ORDER BY leaves_at", (kind,)).fetchall()]
+    except Exception:   # noqa: BLE001
+        return []
+    finally:
+        conn.close()
+
+
+# ── the Leaving Soon collection on the media server ─────────────────────────
+
+def _collection_key(kind: str) -> str:
+    return "leaving_soon_collection_%s" % kind
+
+
+def ensure_collections(db, on: bool) -> None:
+    """a "Leaving Soon" collection per kind (collection kind 'leaving', the
+    collection sync pushes it like any other), switched with the feature"""
+    for kind in KINDS:
+        did = db.get_setting(_collection_key(kind))
+        if did and str(did).isdigit():
+            db.update_collection_definition(int(did), enabled=bool(on))
+            continue
+        if not on:
+            continue
+        new = db.create_collection_definition(
+            COLLECTION_NAME, kind="leaving", media_type=kind, definition={},
+            summary="Leaving the server soon. Watch it before it goes.", sort_order="release",
+            enabled=True)
+        if new:
+            db.set_setting(_collection_key(kind), str(new))
+
+
+def _sync_collections(db) -> None:
+    from core.video.collections.sync import sync_one_now
+    for kind in KINDS:
+        did = db.get_setting(_collection_key(kind))
+        if did and str(did).isdigit():
+            try:
+                sync_one_now(db, int(did))
+            except Exception:   # noqa: BLE001
+                logger.debug("leaving soon collection %s sync failed", kind, exc_info=True)
+
+
+__all__ = ["ENABLED_KEY", "ACTIONS", "KINDS", "is_enabled", "set_enabled", "field_schema", "compile_rule",
+           "list_rules", "get_rule", "save_rule", "delete_rule", "normalize_rule", "preview", "run",
+           "act_on", "undo", "keep", "for_title", "history", "pending_tmdb_ids", "ensure_collections"]

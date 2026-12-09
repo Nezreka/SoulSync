@@ -19,6 +19,7 @@ _JOB_MODULES = [
     "youtube_ghosts",
     "watched_cleanup",
     "shelf_life",
+    "leaving_soon_job",
     "naming_conformance",
     "missing_subtitles",
     "media_info",

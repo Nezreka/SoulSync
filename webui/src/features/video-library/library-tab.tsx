@@ -20,6 +20,7 @@ import { createPortal } from 'react-dom';
 import { ActionMenu, type ActionMenuItem } from '@/routes/artist-detail/-ui/action-menu';
 
 import type {
+  LeavingInfo,
   LibraryEpisode,
   LibraryFile,
   LibrarySeason,
@@ -408,6 +409,26 @@ function folderTrail(path: string | null | undefined): string {
  * status, and the foot says where the file came from. two copies sit side by
  * side so they can be compared; the best one is outlined.
  */
+/** "Leaving Jan 3": the title is on the Leaving Soon list (#2503). watching
+ *  or starting it keeps it */
+export function LeavingFact({ leaving }: { leaving?: LeavingInfo | null }) {
+  if (!leaving) return null;
+  const day = new Date(leaving.leaves_at * 1000).toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+  });
+  return (
+    <span
+      className={s.libFact}
+      data-tone="warn"
+      data-leaving=""
+      title={`On the Leaving Soon list${leaving.rule ? ` (${leaving.rule})` : ''}. Watching or starting it keeps it.`}
+    >
+      Leaving {day}
+    </span>
+  );
+}
+
 function FileCard({
   f,
   actions,
@@ -955,6 +976,7 @@ function MovieView({
       ) : (
         <span className={s.libFact}>No files on record for this movie.</span>
       )}
+      <LeavingFact leaving={data.leaving} />
       <span className={s.libDim}>{q.profile_name} profile</span>
       {data.summary.added_at ? (
         <span className={s.libDim}>Added {dateLabel(data.summary.added_at)}</span>
@@ -1384,6 +1406,7 @@ function ShowView({
         </span>
       ) : null}
       <span className={s.libFact}>{formatBytes(sm.size_bytes) || 'no files'}</span>
+      <LeavingFact leaving={data.leaving} />
       {sm.res_mix.length ? (
         <span className={s.libMix}>
           <span

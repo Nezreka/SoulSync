@@ -189,6 +189,14 @@ def _identity(db, kind: str, item_id: int) -> Dict[str, Any]:
             "server": ident.get("server_source")}
 
 
+def _leaving(db, kind: str, item_id) -> Optional[Dict[str, Any]]:
+    try:
+        from core.video.leaving_soon import for_title
+        return for_title(db, kind, item_id)
+    except Exception:   # noqa: BLE001 - the page never fails on it
+        return None
+
+
 def _recycle_on(db) -> bool:
     from core.video import organization
     try:
@@ -258,6 +266,8 @@ def movie_library(db, movie_id: int, *, disk: Optional[_Disk] = None,
         "extras": _title_extras(db, "movie", movie_id),
         "locked": db.is_hands_off("movie", movie_id),
         "recycle": _recycle_on(db),
+        # on the Leaving Soon list (#2503): when it leaves, and why
+        "leaving": _leaving(db, "movie", movie_id),
     }
 
 
@@ -497,6 +507,7 @@ def show_library(db, show_id: int, *, season: Optional[int] = None,
         "detail_season": season,
         "locked": db.is_hands_off("show", show_id),
         "recycle": _recycle_on(db),
+        "leaving": _leaving(db, "show", show_id),
     }
 
 

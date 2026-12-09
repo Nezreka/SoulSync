@@ -80,6 +80,17 @@ def resolve_collection(db, definition: Dict[str, Any], *,
         res = ResolvedCollection(media_type=media_type, owned=owned)
     elif kind == "list":
         res = _resolve_list(db, media_type, body, list_fetcher)
+    elif kind == "leaving":
+        # Leaving Soon (#2503): what's on the list, soonest to leave first
+        try:
+            from core.video.leaving_soon import pending_tmdb_ids
+            ids = pending_tmdb_ids(db, media_type)
+            owned = db.owned_by_tmdb_ids(media_type, ids) if ids else []
+            order = {t: i for i, t in enumerate(ids)}
+            owned.sort(key=lambda m: order.get(int(m.get("tmdb_id") or 0), len(order)))
+        except Exception as e:   # noqa: BLE001 - a DB hiccup shouldn't crash the batch
+            return ResolvedCollection(media_type=media_type, error=f"resolve failed: {e}")
+        res = ResolvedCollection(media_type=media_type, owned=owned)
     else:
         return ResolvedCollection(media_type=media_type, error=f"unknown collection kind {kind!r}")
 

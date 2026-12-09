@@ -17,6 +17,12 @@ export interface SubtitleTrack {
   forced: boolean;
 }
 
+export interface LeavingInfo {
+  leaves_at: number;
+  action: 'recycle' | 'unmonitor' | 'unwish';
+  rule: string | null;
+}
+
 export interface LibraryFile {
   id: number;
   path: string | null;
@@ -139,6 +145,8 @@ export interface MovieLibrary {
   /** the padlock: automation leaves this title and its files alone */
   locked?: boolean;
   recycle: boolean;
+  /** on the Leaving Soon list (#2503): when it leaves (epoch seconds), and how */
+  leaving?: LeavingInfo | null;
   can_manage: boolean;
 }
 
@@ -210,6 +218,8 @@ export interface ShowLibrary {
   /** the padlock: automation leaves this title and its files alone */
   locked?: boolean;
   recycle: boolean;
+  /** on the Leaving Soon list (#2503): when it leaves (epoch seconds), and how */
+  leaving?: LeavingInfo | null;
   can_manage: boolean;
 }
 

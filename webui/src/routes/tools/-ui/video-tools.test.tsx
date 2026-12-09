@@ -219,6 +219,8 @@ describe('the video tools tab', () => {
       'video-collection-studio-card',
       'video-backups-card',
       'video-rename-card',
+      // admins: Leaving Soon (#2503)
+      'video-leaving-soon-card',
     ]);
     expect(container.querySelector('#db-updater-card')).toBeNull();
     expect(container.querySelector('[data-tools-media="video"]')).not.toBeNull();

@@ -22,6 +22,7 @@ import {
   ManualLibraryMatchCard,
   MetadataCacheCard,
 } from './launcher-cards';
+import { LeavingSoonCard } from './leaving-soon';
 import { MaintenanceHero } from './maintenance-hero';
 import { DbUpdaterCard, DuplicateCleanerCard, ReconcileIdsCard } from './scanning-cards';
 import { BackupManagerCard, MediaScanCard, MetadataUpdaterCard } from './server-cards';
@@ -205,10 +206,11 @@ function ToolsPageBody({ media, isAdmin }: { media: ToolsMedia; isAdmin: boolean
                   </ToolsSection>
                   <ToolsSection
                     title="Management"
-                    blurb="Backups of the video database, and file names that follow your templates."
+                    blurb="Backups of the video database, file names that follow your templates, and what leaves the server."
                   >
                     <VideoBackupsCard />
                     <VideoMassRenameCard />
+                    <LeavingSoonCard />
                   </ToolsSection>
                 </>
               ) : null}

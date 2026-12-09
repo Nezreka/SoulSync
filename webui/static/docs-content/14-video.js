@@ -1593,6 +1593,18 @@ The score mixes five signals, each also 0 to 100. A signal with no data counts a
 > [!NOTE]
 > The first start after upgrading re-queues every already-enriched title once for the Trakt and streaming data Shelf Life reads. The enrichment page shows those titles as pending for a few hours on a big library. That is expected; nothing broke.
 
+### Leaving Soon
+
+**Leaving Soon** (Tools > Management, admins) is the loop Maintainerr runs: rules put titles nobody watches on a dated list, everyone gets a grace period to watch them, then each leaves the way its rule says. It's **off until you switch it on**, and a new rule starts off.
+
+- **Rules.** A rule is for movies or for shows and matches every condition or any. The conditions are the smart collection ones (genre, year, ratings, studio or network, content rating, date added, released, watched, resolution, ...) plus **Last watched** (never, in the last N days, not in the last N days; the server's watch and every profile's own), **Date added more than N days ago**, **Size (GB)**, **Library** (any library its files sit in) and **Requested**.
+- **Never picked:** a locked title (the padlock), one marked **Keep**, one someone is part-way through, and one requested and not watched yet by whoever asked.
+- **The date.** A picked title gets a date, its rule's **grace period** (1 to 365 days) from now. It's on its page ("Leaving Jan 3"), in a **Leaving Soon** collection SoulSync keeps on Plex or Jellyfin, and someone who has been watching a show on the list lately gets the leaving-soon notification with the date (starting a movie already keeps it). The date is kept as a real date, so a restart never moves it.
+- **Kept.** Until the date a title comes off the list when anyone watches, starts or requests it, it's locked or marked Keep, it no longer matches its rule, or its rule is switched off or deleted. **Keep** on the list keeps it for good: no rule takes it again.
+- **At the date** it's checked once more, then its rule's action happens: **Delete to the recycle bin** (the whole title, the way Delete Title does it, never a permanent delete: with the recycle bin off, or a folder with nowhere to be recycled to, nothing is touched and the list says why), **Stop following it**, or **Take it off the wishlist** (its downloads cancelled too).
+- **Undo.** A title that went to the recycle bin is put back where it was (the next scan reads it in again), an unfollowed one is followed again, and either way it's marked Keep. A wishlist that was cleared can't be put back.
+- **Preview** is a dry run: every title a rule (or every rule that's on) would put on the list now and its date, with nothing changed. **Run now** does one pass; otherwise it runs every 6 hours.
+
 > [!TIP]
 > Run maintenance after big imports or server migrations. It's the fastest way to reconcile the database with what's actually on disk.
 `
