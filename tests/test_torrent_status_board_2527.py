@@ -278,3 +278,122 @@ def test_an_adapter_built_without_init_still_gets_a_board(cls):
     a = cls.__new__(cls)
     a._fetch_many_sync = lambda ids: [_st(i) for i in ids]
     assert a._get_status_sync("x").id == "x"
+
+
+# --- one board and one login per configured client (round 2) ------------------
+# the factories build a new adapter on every call, so a board or a login kept
+# on the adapter was one per download again in production
+
+from core.torrent_clients import status_board as sb  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _fresh_registry():
+    sb.reset_shared()
+    yield
+    sb.reset_shared()
+
+
+def _config(monkeypatch, values):
+    from core.settings import config_manager
+    monkeypatch.setattr(config_manager, "get", lambda key, default=None: values.get(key, default))
+
+
+def test_thirty_downloads_each_building_its_adapter_cost_one_read_and_one_login(monkeypatch):
+    import core.torrent_clients as tc
+    import core.torrent_clients.qbittorrent as q
+    _config(monkeypatch, {"torrent_client.type": "qbittorrent", "torrent_client.url": "http://qbit:8080",
+                          "torrent_client.username": "admin", "torrent_client.password": "pw"})
+    logins, infos = [], []
+    lock = threading.Lock()
+
+    def make_session():
+        s = MagicMock()
+
+        def post(url, **kw):
+            with lock:
+                logins.append(url)
+            time.sleep(0.05)
+            return _resp(200)
+
+        def request(method, url, **kw):
+            if url.endswith("/api/v2/torrents/info"):
+                with lock:
+                    infos.append(kw["params"]["hashes"])
+                time.sleep(0.3)
+                return _resp(200, [_qbit_item(h) for h in kw["params"]["hashes"].split("|")])
+            return _resp(404)
+        s.post.side_effect = post
+        s.request.side_effect = request
+        s.cookies.get.return_value = "sid"
+        return s
+    monkeypatch.setattr(q.http_requests, "Session", make_session)
+
+    hashes = [f"{i:040x}" for i in range(30)]
+    board = sb.board_of(tc.get_active_adapter())
+    for h in hashes:          # the steady state: every download already watched
+        board._watched[h] = board._now()
+    out = {}
+
+    def poll(h):
+        out[h] = tc.get_active_adapter()._get_status_sync(h)   # a new adapter, as each worker gets
+    threads = [threading.Thread(target=poll, args=(h,)) for h in hashes]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert len(infos) == 1, infos
+    assert len(logins) == 1, logins
+    assert all(out[h] is not None and out[h].download_speed == 50000 for h in hashes)
+
+
+def test_two_clients_never_share_and_new_credentials_start_over(monkeypatch):
+    import core.torrent_clients as tc
+    values = {"torrent_client.type": "qbittorrent", "torrent_client.url": "http://qbit:8080",
+              "torrent_client.username": "admin", "torrent_client.password": "pw"}
+    _config(monkeypatch, values)
+    one = sb.board_of(tc.get_active_adapter())
+    assert sb.board_of(tc.get_active_adapter()) is one
+    values["torrent_client.url"] = "http://other:8080"
+    assert sb.board_of(tc.get_active_adapter()) is not one
+    values["torrent_client.url"] = "http://qbit:8080"
+    values["torrent_client.password"] = "changed"
+    assert sb.board_of(tc.get_active_adapter()) is not one
+    # the password itself is never kept, only a hash of it
+    assert all("changed" not in str(k) and k[3] != "pw" for k in sb._SHARED)
+
+
+def test_a_read_that_breaks_never_leaves_the_board_stuck():
+    class Bad:
+        @property
+        def id(self):
+            raise RuntimeError("bad row")
+    calls = []
+
+    def fetch(ids):
+        calls.append(ids)
+        return [Bad()]
+    board = StatusBoard(fetch, wait_timeout=30)
+    assert board.get("aa") is None
+    t0 = time.monotonic()
+    assert board.get("aa") is None        # reads again, never waits on a dead read
+    assert time.monotonic() - t0 < 5
+    assert len(calls) == 2
+
+
+def test_waiters_wait_as_long_as_the_read_can_take():
+    assert sb.wait_timeout_for(15, 0) == sb.wait_timeout_for(15, 100)
+    assert sb.wait_timeout_for(15, 250) > sb.wait_timeout_for(15, 100)
+    assert sb.wait_timeout_for(15, 30) >= 15 * 2   # a login and a read
+
+
+def test_removed_and_paused_torrents_leave_the_read():
+    a = _qbit()
+    a._call = lambda *args, **kw: _resp(200)
+    a._stop_start = lambda *args: True
+    board = sb.board_of(a)
+    board._watched["aa"] = board._now()
+    board._watched["bb"] = board._now()
+    a._remove_sync("aa", False)
+    a._pause_sync("bb")
+    assert "aa" not in board._watched and "bb" not in board._watched

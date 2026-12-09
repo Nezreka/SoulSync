@@ -19,7 +19,8 @@ import requests as http_requests
 from core.settings import config_manager
 from core.async_utils import run_control
 from core.torrent_clients.base import TorrentStatus, normalize_client_url, tracker_host
-from core.torrent_clients.status_board import StatusBoard, board_of, chunks
+from core.torrent_clients.status_board import (
+    SharedClient, board_of, chunks, forget_torrent, shared_client)
 from utils.logging_config import get_logger
 
 logger = get_logger("torrent.transmission")
@@ -101,8 +102,6 @@ class TransmissionAdapter:
     def __init__(self) -> None:
         self._session_id: Optional[str] = None
         self._session_id_lock = threading.Lock()
-        # one batched torrent-get serves every download's poll (#2527)
-        self._board = StatusBoard(self._fetch_many_sync)
         self._load_config()
 
     def _load_config(self) -> None:
@@ -113,8 +112,16 @@ class TransmissionAdapter:
             config_manager.get('torrent_client.category', 'soulsync') or 'soulsync'
         ).strip() or 'soulsync'
         self._save_path = config_manager.get('torrent_client.save_path', '') or ''
+        # every adapter for this client shares one batched status read (#2527)
+        self._shared = shared_client('transmission', self._url, self._username, self._password)
         with self._session_id_lock:
             self._session_id = None
+
+    def _auth(self):
+        """where the session lives: the client's shared one (#2527), or this
+        adapter's own when it was built without __init__ (tests)"""
+        shared = getattr(self, '_shared', None)
+        return shared if isinstance(shared, SharedClient) else self
 
     def reload_settings(self) -> None:
         self._load_config()
@@ -143,8 +150,8 @@ class TransmissionAdapter:
         payload = {'method': method, 'arguments': arguments}
         for _attempt in range(2):
             try:
-                with self._session_id_lock:
-                    sid = self._session_id
+                with self._auth()._session_id_lock:
+                    sid = self._auth()._session_id
                 headers = {'Content-Type': 'application/json'}
                 if sid:
                     headers['X-Transmission-Session-Id'] = sid
@@ -158,8 +165,8 @@ class TransmissionAdapter:
                     if not new_sid:
                         logger.error("Transmission 409 with no X-Transmission-Session-Id header")
                         return None
-                    with self._session_id_lock:
-                        self._session_id = new_sid
+                    with self._auth()._session_id_lock:
+                        self._auth()._session_id = new_sid
                     continue
                 if not resp.ok:
                     logger.warning("Transmission RPC %s returned HTTP %s", method, resp.status_code)
@@ -341,13 +348,16 @@ class TransmissionAdapter:
             'ids': [torrent_id],
             'delete-local-data': bool(delete_files),
         })
+        forget_torrent(self, torrent_id)   # out of the batched read (#2527)
         return data is not None
 
     async def pause(self, torrent_id: str) -> bool:
         return await run_control(self._pause_sync, torrent_id)
 
     def _pause_sync(self, torrent_id: str) -> bool:
-        return self._rpc('torrent-stop', {'ids': [torrent_id]}) is not None
+        ok = self._rpc('torrent-stop', {'ids': [torrent_id]}) is not None
+        forget_torrent(self, torrent_id)   # the next poll reads it paused, not the old snapshot
+        return ok
 
     async def resume(self, torrent_id: str) -> bool:
         return await run_control(self._resume_sync, torrent_id)

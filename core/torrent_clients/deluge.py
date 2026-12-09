@@ -21,7 +21,8 @@ import requests as http_requests
 from core.settings import config_manager
 from core.async_utils import run_control
 from core.torrent_clients.base import TorrentStatus, normalize_client_url, tracker_host
-from core.torrent_clients.status_board import StatusBoard, board_of, chunks
+from core.torrent_clients.status_board import (
+    SharedClient, board_of, chunks, forget_torrent, shared_client)
 from utils.logging_config import get_logger
 
 logger = get_logger("torrent.deluge")
@@ -74,8 +75,6 @@ class DelugeAdapter:
         self._session: Optional[http_requests.Session] = None
         self._session_lock = threading.Lock()
         self._id_counter = count(1)
-        # one batched get_torrents_status serves every download's poll (#2527)
-        self._board = StatusBoard(self._fetch_many_sync)
         self._load_config()
 
     def _load_config(self) -> None:
@@ -91,8 +90,16 @@ class DelugeAdapter:
             config_manager.get('torrent_client.category', 'soulsync') or 'soulsync'
         ).strip() or 'soulsync'
         self._save_path = config_manager.get('torrent_client.save_path', '') or ''
+        # every adapter for this client shares one batched status read (#2527)
+        self._shared = shared_client('deluge', self._url, '', self._password)
         with self._session_lock:
             self._session = None
+
+    def _auth(self):
+        """where the session lives: the client's shared one (#2527), or this
+        adapter's own when it was built without __init__ (tests)"""
+        shared = getattr(self, '_shared', None)
+        return shared if isinstance(shared, SharedClient) else self
 
     def reload_settings(self) -> None:
         self._load_config()
@@ -122,32 +129,32 @@ class DelugeAdapter:
         return self._rpc_sync('auth.check_session', []) is not None
 
     def _ensure_session_sync(self) -> Optional[http_requests.Session]:
-        with self._session_lock:
-            if self._session is not None:
-                return self._session
+        with self._auth()._session_lock:
+            if self._auth()._session is not None:
+                return self._auth()._session
             sess = http_requests.Session()
-            self._session = sess
+            self._auth()._session = sess
         # Log in. auth.login takes the password as a single positional arg.
         result = self._rpc_sync('auth.login', [self._password])
         if result is not True:
             logger.error("Deluge auth.login returned %r", result)
-            with self._session_lock:
-                self._session = None
+            with self._auth()._session_lock:
+                self._auth()._session = None
             return None
-        with self._session_lock:
-            return self._session
+        with self._auth()._session_lock:
+            return self._auth()._session
 
     def _rpc_sync(self, method: str, params: list) -> Any:
         if not self._url:
             return None
-        with self._session_lock:
-            sess = self._session
+        with self._auth()._session_lock:
+            sess = self._auth()._session
         if sess is None:
             # Bootstrap a session container; auth.login will populate it.
-            with self._session_lock:
-                if self._session is None:
-                    self._session = http_requests.Session()
-                sess = self._session
+            with self._auth()._session_lock:
+                if self._auth()._session is None:
+                    self._auth()._session = http_requests.Session()
+                sess = self._auth()._session
         payload = {
             'id': next(self._id_counter),
             'method': method,
@@ -350,6 +357,7 @@ class DelugeAdapter:
 
     def _remove_sync(self, torrent_id: str, delete_files: bool) -> bool:
         result = self._rpc_sync('core.remove_torrent', [torrent_id, bool(delete_files)])
+        forget_torrent(self, torrent_id)   # out of the batched read (#2527)
         return result is True
 
     async def pause(self, torrent_id: str) -> bool:
@@ -357,7 +365,9 @@ class DelugeAdapter:
 
     def _pause_sync(self, torrent_id: str) -> bool:
         # Deluge 2.x core.pause_torrent takes a list of hashes.
-        return self._rpc_sync('core.pause_torrent', [[torrent_id]]) is not None
+        ok = self._rpc_sync('core.pause_torrent', [[torrent_id]]) is not None
+        forget_torrent(self, torrent_id)   # the next poll reads it paused, not the old snapshot
+        return ok
 
     async def resume(self, torrent_id: str) -> bool:
         return await run_control(self._resume_sync, torrent_id)

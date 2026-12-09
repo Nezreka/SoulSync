@@ -21,7 +21,7 @@ import requests as http_requests
 from core.settings import config_manager
 from core.async_utils import run_control
 from core.torrent_clients.base import TorrentStatus, normalize_client_url, tracker_host
-from core.torrent_clients.status_board import StatusBoard, board_of, chunks
+from core.torrent_clients.status_board import SharedClient, board_of, chunks, forget_torrent, shared_client
 from utils.logging_config import get_logger
 
 logger = get_logger("torrent.qbittorrent")
@@ -98,8 +98,6 @@ class QBittorrentAdapter:
     def __init__(self) -> None:
         self._session: Optional[http_requests.Session] = None
         self._session_lock = threading.Lock()
-        # one batched torrents/info read serves every download's poll (#2527)
-        self._board = StatusBoard(self._fetch_many_sync)
         self._load_config()
 
     def _load_config(self) -> None:
@@ -113,9 +111,18 @@ class QBittorrentAdapter:
         # Start what SoulSync adds even when qBittorrent's "add torrents stopped"
         # preference is on (other clients sharing qBittorrent keep that default).
         self._start_torrents = bool(config_manager.get('torrent_client.start_torrents', False))
-        # Drop any existing session — credentials may have changed.
+        # every adapter for this client shares one login and one batched
+        # torrents/info read (#2527): the factories build a new adapter per
+        # call. changed credentials are another client, with its own login
+        self._shared = shared_client('qbittorrent', self._url, self._username, self._password)
         with self._session_lock:
             self._session = None
+
+    def _auth(self):
+        """where the logged-in session lives: the client's shared one, or this
+        adapter's own when it was built without __init__ (tests)"""
+        shared = getattr(self, '_shared', None)
+        return shared if isinstance(shared, SharedClient) else self
 
     def reload_settings(self) -> None:
         self._load_config()
@@ -152,13 +159,14 @@ class QBittorrentAdapter:
             return False
 
     def _ensure_session_sync(self) -> Optional[http_requests.Session]:
-        with self._session_lock:
-            if self._session is not None:
-                return self._session
+        auth = self._auth()
+        with auth._session_lock:
+            if auth._session is not None:
+                return auth._session
             sess = http_requests.Session()
             # No-auth setup — skip login.
             if not self._username and not self._password:
-                self._session = sess
+                auth._session = sess
                 return sess
             try:
                 resp = sess.post(
@@ -185,7 +193,7 @@ class QBittorrentAdapter:
                 if not login_ok:
                     logger.error("qBittorrent login failed: HTTP %s body=%r", resp.status_code, resp.text[:200])
                     return None
-                self._session = sess
+                auth._session = sess
                 return sess
             except Exception as e:
                 logger.error("qBittorrent login error: %s", e)
@@ -205,9 +213,10 @@ class QBittorrentAdapter:
             # again, so each fresh login was thrown away by the next caller's
             # stale 403 and qBittorrent saw a burst of logins (#2527)
             if resp.status_code == 403:
-                with self._session_lock:
-                    if self._session is sess:
-                        self._session = None
+                auth = self._auth()
+                with auth._session_lock:
+                    if auth._session is sess:
+                        auth._session = None
                 sess = self._ensure_session_sync()
                 if sess is None:
                     return None
@@ -471,13 +480,16 @@ class QBittorrentAdapter:
             'hashes': torrent_id,
             'deleteFiles': 'true' if delete_files else 'false',
         })
+        forget_torrent(self, torrent_id)   # out of the batched read (#2527)
         return bool(resp and resp.ok)
 
     async def pause(self, torrent_id: str) -> bool:
         return await run_control(self._pause_sync, torrent_id)
 
     def _pause_sync(self, torrent_id: str) -> bool:
-        return self._stop_start('/api/v2/torrents/stop', '/api/v2/torrents/pause', torrent_id)
+        ok = self._stop_start('/api/v2/torrents/stop', '/api/v2/torrents/pause', torrent_id)
+        forget_torrent(self, torrent_id)   # the next poll reads it paused, not the old snapshot
+        return ok
 
     async def resume(self, torrent_id: str) -> bool:
         return await run_control(self._resume_sync, torrent_id)
