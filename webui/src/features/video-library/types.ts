@@ -287,6 +287,8 @@ export interface EpisodeListProps {
     tmdbId: number | null;
     /** a title in the library, or a TMDB preview of one that is not */
     source: 'library' | 'tmdb';
+    /** the page's anime mark (is_anime): an episode ask goes by anime's mode */
+    anime?: boolean;
   };
   season: PageSeason;
   missingOnly: boolean;

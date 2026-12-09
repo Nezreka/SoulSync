@@ -883,9 +883,10 @@
     // may this profile get this kind right away? per kind (#2166): movies and
     // shows each have their own mode, which VideoRequests loads at start.
     // until it's in, the old one switch answers
-    function canGetKind(kind) {
+    // ``anime``: the card's anime mark (an anime show goes by anime's mode)
+    function canGetKind(kind, anime) {
         var vr = window.VideoRequests;
-        if (vr && typeof vr.canGet === 'function') return vr.canGet(kind);
+        if (vr && typeof vr.canGet === 'function') return vr.canGet(kind, anime);
         return (typeof canDownload !== 'function') || canDownload();
     }
 
@@ -894,7 +895,7 @@
         // a profile that can't get this kind right away asks instead (or gets
         // nothing, when it can't request it at all): the get modal and the
         // watchlist are gated for it. owned titles have nothing left to ask for.
-        if ((o.kind === 'movie' || o.kind === 'show') && !canGetKind(o.kind)) {
+        if ((o.kind === 'movie' || o.kind === 'show') && !canGetKind(o.kind, o.anime)) {
             var ask = (o.source !== 'library' && window.VideoRequests) ? VideoRequests.cardButton(o) : '';
             return ask ? '<span class="vcard-ctrls">' + ask + '</span>' : '';
         }
