@@ -27777,6 +27777,14 @@ def start_runtime_services():
         # download_batches is empty here (no batch survives a restart), so every
         # tree on disk is an orphan by definition, and this runs before any new
         # batch can claim a staging directory.
+        # a move between music libraries a restart cut short (#2332): its
+        # copy is removed, or its source files deleted once the catalogue
+        # points at the copy. before any download can be filed
+        try:
+            from core.library_rules import recover_moves
+            recover_moves()  # says each one in the log
+        except Exception as _move_err:  # noqa: BLE001
+            logger.debug("[Startup] library move recovery skipped: %s", _move_err)
         try:
             from core.downloads.atomic_recovery import recover_orphan_staging
             from core.imports.paths import library_root_for_profile, shared_transfer_root

@@ -138,9 +138,14 @@ def is_audio_name(name: str) -> bool:
     return dot > 0 and low[dot:] in AUDIO_EXTS and not is_temp_name(low)
 
 
+#: an album folder SoulSync is moving between libraries: the copy being
+#: filled and the source being cleared (core/library_rules.py)
+MOVE_SUFFIXES = (".soulsync-moving", ".soulsync-old")
+
+
 def ignored_dir_name(name: str) -> bool:
     low = str(name or "").lower()
-    return low.startswith(".") or low in IGNORED_DIRS
+    return low.startswith(".") or low in IGNORED_DIRS or low.endswith(MOVE_SUFFIXES)
 
 
 def is_ignored(path: str, root: str, *, is_dir: bool = False,

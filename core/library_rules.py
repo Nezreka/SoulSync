@@ -44,7 +44,7 @@ import re
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from utils.logging_config import get_logger
 
@@ -576,7 +576,7 @@ def _library_album(database: Any, artist: str, album: str,
     then by the album title on the artist's library ids. an album the
     provider names differently from the library (a remaster suffix, an
     artist in another script) is still found by the first two"""
-    out: Dict[str, Any] = {"album_genres": [], "artist_genres": [], "paths": []}
+    out: Dict[str, Any] = {"album_genres": [], "artist_genres": [], "paths": [], "album_ids": []}
     if database is None:
         return out
     try:
@@ -614,6 +614,7 @@ def _library_album(database: Any, artist: str, album: str,
                     if not out["artist_genres"]:
                         out["artist_genres"] = _json_list(artist_genres)
                 out["paths"] = _album_paths(conn, album_ids)
+                out["album_ids"] = list(album_ids)
             if not out["artist_genres"] and artist_ids:
                 row = conn.execute("SELECT genres FROM lib2_artists WHERE id=?",
                                    (artist_ids[0],)).fetchone()
@@ -704,6 +705,18 @@ def _current_root(context: Dict[str, Any], libraries: List[Rules]) -> Tuple[bool
     if not current:
         return False, None
     held = _root_of([current], libraries)
+    if held:
+        return True, held.path
+    # a library turned off, or one whose folder clashes now, still holds
+    # its files: they stay where they are until the user moves them. never
+    # one around or inside the main folder, which would take main's files
+    try:
+        main = _main_root()
+    except Exception:  # noqa: BLE001
+        main = ""
+    configured = [lib for lib in all_rules() if lib.path and not (
+        main and (is_under(main, lib.path) or is_under(lib.path, main)))]
+    held = _root_of([current], configured)
     return True, held.path if held else None
 
 
@@ -713,12 +726,18 @@ def secondary_root_for_context(context: Any, database: Any = None) -> Optional[s
     if not isinstance(context, dict):
         return None
     try:
+        # an album moving to a library now: its new tracks go there too, never
+        # into the folder it is leaving
+        moving = moving_root(context, database)
+        if moving:
+            return moving
         libraries = active_list()
-        if not libraries:
-            return None
+        # a file the library has keeps its folder, even with every library off
         known, root = _current_root(context, libraries)
         if known:
             return root
+        if not libraries:
+            return None
         artist, album, album_genres, artist_genres = _album_of_context(context)
         unmatched = (any(lib.unmatched for lib in libraries)
                      and _context_unmatched(context, artist))
@@ -759,10 +778,38 @@ _TRACK_IDS_SQL = (
     " OR (external_ids IS NOT NULL AND external_ids NOT IN ('', '{}'))) LIMIT 1")
 
 
-def _owned_album_unmatched(conn: Any, album_id: int, artist: Any, album_ids: List[Any]) -> bool:
+def _sources_that_must_say_no() -> Set[str]:
+    """the metadata sources whose not_found settles "no metadata match": the
+    configured primary source and MusicBrainz. one small source (audiodb,
+    jiosaavn) not knowing an album says nothing about the others"""
+    must = {"musicbrainz"}
+    try:
+        from core.metadata.registry import get_configured_primary_source
+        primary = str(get_configured_primary_source() or "").strip().lower()
+    except Exception:  # noqa: BLE001
+        primary = ""
+    from core.library2.match_status import SERVICES
+    if primary in {name for name, _label, _types in SERVICES}:
+        must.add(primary)
+    return must
+
+
+def ledger_says_unmatched(states: Dict[str, str], must: Iterable[str]) -> bool:
+    """the attempt ledger (service -> status) settles that no source knows
+    the album: every source in ``must`` answered not_found, none matched or
+    was set by hand, and none failed (an error is a source that could not
+    answer, not one that said no). a source in ``must`` not asked yet is
+    still pending, so not settled"""
+    if set(states.values()) & {"matched", "manual", "error"}:
+        return False
+    return all(states.get(service) == "not_found" for service in must)
+
+
+def _owned_album_unmatched(conn: Any, album_id: int, artist: Any, album_ids: List[Any],
+                           must: Optional[Set[str]] = None) -> bool:
     """no metadata source matched this album you own: no id on the album or
-    on any of its tracks, and enrichment has asked and heard nothing (a
-    not_found in the attempt ledger, no match). an album nothing has looked
+    on any of its tracks, and the primary source and MusicBrainz have both
+    looked and said no (ledger_says_unmatched). an album nothing has looked
     for yet, a media server scan before enrichment, is not unmatched"""
     if str(artist or "").strip().casefold() == "unknown artist":
         return True
@@ -771,12 +818,12 @@ def _owned_album_unmatched(conn: Any, album_id: int, artist: Any, album_ids: Lis
     if conn.execute(_TRACK_IDS_SQL, (int(album_id),)).fetchone():
         return False
     try:
-        states = {str(r[0]) for r in conn.execute(
-            "SELECT status FROM lib2_provider_attempts WHERE entity_type = 'album'"
+        states = {str(r[0]): str(r[1]) for r in conn.execute(
+            "SELECT service, status FROM lib2_provider_attempts WHERE entity_type = 'album'"
             " AND entity_id = ?", (int(album_id),)).fetchall()}
     except Exception:  # noqa: BLE001 - no ledger: nothing has looked
         return False
-    return "not_found" in states and not states & {"matched", "manual"}
+    return ledger_says_unmatched(states, _sources_that_must_say_no() if must is None else must)
 
 
 def _ordered_up_to(current: Rules) -> List[Rules]:
@@ -807,6 +854,7 @@ def matching_owned_albums(database: Any = None, current: Optional[Rules] = None)
     any_unmatched = any(lib.unmatched for lib in ordered)
     overrides = H.load_overrides(database) if any_holiday else None
     mostly_holiday = set(H.holiday_album_ids(database)) if any_holiday else set()
+    must = _sources_that_must_say_no() if any_unmatched else set()
     low, high = prefix_range(main)
     out: List[Dict[str, Any]] = []
     with database._get_connection() as conn:
@@ -821,7 +869,8 @@ def matching_owned_albums(database: Any = None, current: Optional[Rules] = None)
             " AND f.owner_profile_id IS NULL)",
             (low, high)).fetchall()
         for album_id, title, artist, album_genres, artist_genres, *album_ids in rows:
-            unmatched = any_unmatched and _owned_album_unmatched(conn, album_id, artist, album_ids)
+            unmatched = any_unmatched and _owned_album_unmatched(conn, album_id, artist,
+                                                                album_ids, must)
             taker, why = None, ""
             for lib in ordered:
                 hit, why = album_matches(lib, artist=artist, album=title,
@@ -899,53 +948,336 @@ def _same_drive(src: str, dst_parent: str) -> bool:
         return False
 
 
-def _tree_files(root: str) -> Dict[str, int]:
-    out: Dict[str, int] = {}
+def _tree_files(root: str) -> Dict[str, List[int]]:
+    """every file under root: relative path -> [size, mtime_ns]"""
+    out: Dict[str, List[int]] = {}
     for base, _dirs, files in os.walk(root):
         for name in files:
             full = os.path.join(base, name)
-            out[os.path.relpath(full, root)] = os.path.getsize(full)
+            st = os.stat(full)
+            out[os.path.relpath(full, root)] = [int(st.st_size), int(st.st_mtime_ns)]
     return out
 
 
-def _move_folder(src: str, dst: str) -> None:
-    """move one album folder and its catalogue paths, all or nothing.
-    on one drive: a rename, then the repoint; a failed repoint renames it
-    back. across drives: copy, check every file arrived whole, repoint, and
-    only then delete the source. a failure before the source is deleted
-    removes only the copy this run made"""
+# ── moving one album folder, safe through a restart ─────────────────────────
+#
+# a cross-drive copy fills a hidden folder beside the destination,
+# ``.<album>.soulsync-moving``, renamed into place once every file is there
+# and checked. the source goes the same way: renamed to ``.<album>.soulsync-old``
+# and only the files that were copied and checked are deleted from it. the
+# scanner, the folder watcher and adoption skip both (dot folders, and the
+# suffixes in core/library/folder_watch_paths.py). each step is written to
+# lib2_library_moves first, and recover_moves() finishes or undoes a move a
+# restart cut short: before the catalogue points at the copy, the copy goes;
+# after, the source files go.
+
+MOVING_SUFFIX = ".soulsync-moving"
+OLD_SUFFIX = ".soulsync-old"
+
+_MOVES_DDL = (
+    "CREATE TABLE IF NOT EXISTS lib2_library_moves ("
+    " album_id INTEGER PRIMARY KEY, src TEXT NOT NULL, dst TEXT NOT NULL,"
+    " tmp TEXT NOT NULL, mode TEXT NOT NULL, stage TEXT NOT NULL,"
+    " files TEXT, started_at REAL)")
+
+# albums moving now: lib2 album id -> the library folder. a download of one
+# of their tracks goes to the library it is moving to (routing asks
+# moving_root), so it never lands in a folder that is about to go
+_moving: Dict[int, str] = {}
+_moving_lock = threading.Lock()
+
+
+def _beside(path: str, suffix: str) -> str:
+    parent, name = os.path.split(os.path.normpath(path))
+    return os.path.join(parent, f".{name}{suffix}")
+
+
+def _journal(database: Any, album_id: int, **fields: Any) -> None:
+    """write a move's step (or, with no fields, drop it: the move is over)"""
+    with database._get_connection() as conn:
+        conn.execute(_MOVES_DDL)
+        if not fields:
+            conn.execute("DELETE FROM lib2_library_moves WHERE album_id = ?", (int(album_id),))
+        elif "src" in fields:
+            conn.execute(
+                "INSERT OR REPLACE INTO lib2_library_moves"
+                " (album_id, src, dst, tmp, mode, stage, files, started_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (int(album_id), fields["src"], fields["dst"], fields["tmp"], fields["mode"],
+                 fields["stage"], json.dumps(fields.get("files")), time.time()))
+        else:
+            sets = ", ".join(f"{k} = ?" for k in fields)
+            values = [json.dumps(v) if k == "files" else v for k, v in fields.items()]
+            conn.execute(f"UPDATE lib2_library_moves SET {sets} WHERE album_id = ?",
+                         (*values, int(album_id)))
+        conn.commit()
+
+
+def _repoint(database: Any, src: str, dst: str, only: Optional[Iterable[str]] = None) -> int:
+    """point the catalogue's paths under src at dst, in one transaction. only
+    a file that is really at its new place: with ``only`` (relative paths),
+    those files; without, every file that is at dst and gone from src. run
+    twice, the second does nothing"""
+    from core.library2.track_files import repoint_file_path
+    wanted = None if only is None else {os.path.normpath(r) for r in only}
+    low, high = prefix_range(src)
+    moved = 0
+    with database._get_connection() as conn:
+        rows = conn.execute(
+            "SELECT path FROM lib2_track_files WHERE COALESCE(file_state,'active')<>'deleted'"
+            " AND path >= ? AND path < ? UNION"
+            " SELECT file_path FROM track_downloads WHERE file_path >= ? AND file_path < ?",
+            (low, high, low, high)).fetchall()
+        for (old,) in rows:
+            rel = os.path.normpath(os.path.relpath(old, src))
+            new = os.path.join(dst, rel)
+            if wanted is not None:
+                if rel not in wanted or not os.path.isfile(new):
+                    continue
+            elif not os.path.isfile(new) or os.path.lexists(old):
+                continue
+            repoint_file_path(conn, old, new)
+            conn.execute("UPDATE track_downloads SET file_path=? WHERE file_path=?", (new, old))
+            conn.execute("UPDATE manual_metadata_files SET file_path=? WHERE file_path=?",
+                         (new, old))
+            moved += 1
+        conn.commit()
+    return moved
+
+
+def _copy_file(src: str, dst: str) -> None:
+    """the bytes, then the times and modes when the share allows: SMB and NAS
+    shares often refuse those, and they are not what makes the copy good"""
     import shutil
-    from core.audiobook_routing import _repoint_moved_album
-    parent = os.path.dirname(dst)
-    os.makedirs(parent, exist_ok=True)
-    if os.path.lexists(dst):
-        raise FileExistsError(f"{dst} exists")
-    if _same_drive(src, parent):
-        os.rename(src, dst)
+    shutil.copyfile(src, dst)
+    try:
+        shutil.copystat(src, dst)
+    except OSError:
+        pass
+
+
+def _prune_empty(folder: str, stop: str) -> None:
+    """remove folder and its parents while they are empty, never stop itself"""
+    folder = os.path.normpath(folder)
+    while is_under(folder, stop) and folder != os.path.normpath(stop):
         try:
-            _repoint_moved_album(src, dst)
-        except Exception:
-            if not os.path.lexists(src):
-                os.rename(dst, src)
-            raise
-        return
-    created = False
+            os.rmdir(folder)
+        except OSError:
+            return
+        folder = os.path.dirname(folder)
+
+
+def _merge_into(src: str, dst: str) -> Tuple[List[str], List[str]]:
+    """move each file under src into dst, never over a file there.
+    (moved, kept) relative paths: a kept file is still under src"""
+    moved, kept = [], []
+    for rel in sorted(_tree_files(src)):
+        target = os.path.join(dst, rel)
+        if os.path.lexists(target):
+            kept.append(rel)
+            continue
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        os.rename(os.path.join(src, rel), target)
+        moved.append(rel)
+    return moved, kept
+
+
+def _left_in(folder: str) -> List[str]:
+    return [os.path.join(folder, rel) for rel in sorted(_tree_files(folder))] \
+        if os.path.isdir(folder) else []
+
+
+def _delete_compared(src: str, placed: Dict[str, List[int]]) -> List[str]:
+    """remove the source files that were copied and checked. the folder is
+    renamed out of the way first, so a download writing into it now makes a
+    new one; a file that changed since it was copied (a retag) or arrived
+    since stays, and goes back where it was. returns the files left behind"""
+    import shutil
+    tomb = _beside(src, OLD_SUFFIX)
+    if os.path.isdir(src) and not os.path.lexists(tomb):
+        os.rename(src, tomb)
+    if not os.path.isdir(tomb):
+        return _left_in(src)
+    now = _tree_files(tomb)
+    for rel, stamp in placed.items():
+        if now.get(rel) == list(stamp):
+            os.remove(os.path.join(tomb, rel))
+    for base, dirs, _files in os.walk(tomb, topdown=False):
+        for name in dirs:
+            try:
+                os.rmdir(os.path.join(base, name))
+            except OSError:
+                pass
+    if not _tree_files(tomb):
+        shutil.rmtree(tomb, ignore_errors=True)
+        return _left_in(src)
+    # something arrived or changed while it moved: it goes back
+    if not os.path.lexists(src):
+        os.rename(tomb, src)
+        return _left_in(src)
+    _moved, kept = _merge_into(tomb, src)
+    if not kept:
+        shutil.rmtree(tomb, ignore_errors=True)
+    return [*_left_in(src), *(os.path.join(tomb, rel) for rel in kept)]
+
+
+def _finish_copy(database: Any, album_id: int, src: str, dst: str,
+                 files: Dict[str, List[int]], library_root: str) -> List[str]:
+    """the copy is in place: point the catalogue at it, then delete the
+    source files it replaces. a failed repoint removes the copy instead"""
+    placed = {rel: stamp for rel, stamp in files.items()
+              if os.path.isfile(os.path.join(dst, rel))
+              and os.path.getsize(os.path.join(dst, rel)) == stamp[0]}
+    _journal(database, album_id, stage="repointing")
     try:
-        shutil.copytree(src, dst, copy_function=shutil.copy2)
-        created = True
-        if _tree_files(src) != _tree_files(dst):
-            raise OSError("the copy does not match the source")
-        _repoint_moved_album(src, dst)
+        _repoint(database, src, dst, only=placed)
     except Exception:
-        if created or os.path.isdir(dst):
-            shutil.rmtree(dst, ignore_errors=True)
+        for rel in placed:
+            try:
+                os.remove(os.path.join(dst, rel))
+            except OSError:
+                pass
+        for base, _dirs, _files in os.walk(dst, topdown=False):
+            _prune_empty(base, library_root)
+        _journal(database, album_id)
         raise
+    _journal(database, album_id, stage="deleting")
     try:
-        shutil.rmtree(src)
+        left = _delete_compared(src, placed)
     except OSError as exc:
         # the library points at the copy now; the source is only a leftover
-        logger.warning("[Secondary library] moved %s, but could not remove the old folder: %s",
+        logger.warning("[Secondary library] moved %s, but could not remove the old files: %s",
                        src, exc)
+        left = _left_in(src)
+    _journal(database, album_id)
+    return left
+
+
+def _move_folder(src: str, dst: str, *, database: Any = None, album_id: int = 0,
+                 library_root: str = "") -> List[str]:
+    """move one album folder and its catalogue paths. on one drive: a rename
+    (or, when a download already made the destination, a merge that never
+    overwrites), then the repoint; a failed repoint puts the files back.
+    across drives: copy into a hidden folder beside the destination, check
+    every file arrived whole, rename it into place, repoint, then delete the
+    source files that were copied. a failure before the repoint removes only
+    what this run wrote. returns the files left behind in the source"""
+    import shutil
+    database = _db(database)
+    library_root = library_root or os.path.dirname(dst)
+    parent = os.path.dirname(dst)
+    os.makedirs(parent, exist_ok=True)
+    if _same_drive(src, parent):
+        _journal(database, album_id, src=src, dst=dst, tmp="", mode="rename", stage="renaming")
+        whole = not os.path.lexists(dst)
+        moved: List[str] = []
+        try:
+            if whole:
+                os.rename(src, dst)
+            else:
+                moved, _kept = _merge_into(src, dst)
+            _repoint(database, src, dst)
+        except Exception:
+            if whole and os.path.isdir(dst) and not os.path.lexists(src):
+                os.rename(dst, src)
+            for rel in moved:
+                back = os.path.join(src, rel)
+                os.makedirs(os.path.dirname(back), exist_ok=True)
+                os.rename(os.path.join(dst, rel), back)
+            _journal(database, album_id)
+            raise
+        _journal(database, album_id)
+        if whole:
+            return []
+        for base, _dirs, _files in os.walk(src, topdown=False):
+            _prune_empty(base, os.path.dirname(src))
+        return _left_in(src)
+    tmp = _beside(dst, MOVING_SUFFIX)
+    if os.path.lexists(tmp):
+        raise FileExistsError(f"{tmp} exists: an earlier move is not finished")
+    files = _tree_files(src)
+    _journal(database, album_id, src=src, dst=dst, tmp=tmp, mode="copy", stage="copying",
+             files=files)
+    try:
+        for rel in files:
+            target = os.path.join(tmp, rel)
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            _copy_file(os.path.join(src, rel), target)
+        copied = {rel: stamp[0] for rel, stamp in _tree_files(tmp).items()}
+        if copied != {rel: stamp[0] for rel, stamp in files.items()}:
+            raise OSError("the copy does not match the source")
+        _journal(database, album_id, stage="placing")
+        if not os.path.lexists(dst):
+            os.rename(tmp, dst)
+        else:
+            # a download of this album made the folder while it copied
+            _moved, kept = _merge_into(tmp, dst)
+            for rel in kept:
+                files.pop(rel, None)
+            shutil.rmtree(tmp, ignore_errors=True)
+    except Exception:
+        shutil.rmtree(tmp, ignore_errors=True)  # only ever this run's copy
+        _journal(database, album_id)
+        raise
+    return _finish_copy(database, album_id, src, dst, files, library_root)
+
+
+def recover_moves(database: Any = None) -> List[Dict[str, Any]]:
+    """run at startup: finish or undo each move a restart cut short. a copy
+    not yet in place is removed (the source was never touched); one in
+    place is pointed at and its source files deleted; a rename on one drive
+    is pointed at wherever its files are now. never raises"""
+    import shutil
+    done: List[Dict[str, Any]] = []
+    try:
+        database = _db(database)
+        with database._get_connection() as conn:
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table'"
+                                " AND name='lib2_library_moves'").fetchone():
+                return done
+            rows = conn.execute("SELECT album_id, src, dst, tmp, mode, stage, files"
+                                " FROM lib2_library_moves").fetchall()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("library move journal unreadable: %s", exc)
+        return done
+    for album_id, src, dst, tmp, mode, stage, files in rows:
+        try:
+            if mode == "rename":
+                _repoint(database, src, dst)
+                outcome = "pointed at its new folder"
+            elif stage == "copying":
+                shutil.rmtree(tmp, ignore_errors=True)
+                outcome = "unfinished copy removed"
+            else:
+                if tmp and os.path.isdir(tmp):
+                    shutil.rmtree(tmp, ignore_errors=True)
+                stamps = {k: list(v) for k, v in (json.loads(files or "{}") or {}).items()}
+                _finish_copy(database, int(album_id), src, dst, stamps, os.path.dirname(dst))
+                outcome = "finished"
+            _journal(database, int(album_id))
+            done.append({"album_id": int(album_id), "src": src, "dst": dst, "outcome": outcome})
+            logger.info("[Secondary library] a move cut short by a restart: %s -> %s, %s",
+                        src, dst, outcome)
+        except Exception as exc:  # noqa: BLE001 - the next start tries again
+            logger.warning("[Secondary library] could not recover the move of %s: %s", src, exc)
+    return done
+
+
+def moving_root(context: Dict[str, Any], database: Any = None) -> Optional[str]:
+    """the library folder this download's album is moving to right now, or None"""
+    with _moving_lock:
+        moving = dict(_moving)
+    if not moving:
+        return None
+    artist, album, _ag, _arg = _album_of_context(context)
+    if database is None:
+        try:
+            from database.music_database import get_database
+            database = get_database()
+        except Exception:  # noqa: BLE001
+            return None
+    known = _library_album(database, artist, album, context)
+    return next((moving[a] for a in known.get("album_ids", []) if a in moving), None)
 
 
 def move_owned(apply: bool = False, database: Any = None,
@@ -973,18 +1305,32 @@ def move_owned(apply: bool = False, database: Any = None,
     todo = [i for i in plan.get("items", [])
             if i["action"] == "move" and (wanted is None or i["album_id"] in wanted)]
     result["skipped"] = len(plan.get("items", [])) - len(todo)
+    result["left"] = 0
     for done, item in enumerate(todo, 1):
         if not apply:
             continue
+        album_id = int(item["album_id"])
+        with _moving_lock:
+            _moving[album_id] = plan["folder"]
         try:
-            _move_folder(item["src"], item["dst"])
+            left = _move_folder(item["src"], item["dst"], database=_db(database),
+                                album_id=album_id, library_root=plan["folder"])
             item["action"] = "moved"
             result["moved"] += 1
+            if left:
+                # arrived or changed while it moved: never deleted, said
+                item["left"] = left
+                result["left"] += len(left)
+                logger.warning("[Secondary library] %d file(s) arrived in %s while it moved,"
+                               " left where they are", len(left), item["src"])
         except Exception as exc:  # noqa: BLE001 - one album never stops the rest
             item["action"] = "failed"
             item["error"] = str(exc)
             result["failed"] += 1
             logger.warning("[Secondary library] could not move %s: %s", item["src"], exc)
+        finally:
+            with _moving_lock:
+                _moving.pop(album_id, None)
         if progress is not None:
             progress(done, len(todo))
     if apply and result["moved"]:
@@ -1121,17 +1467,19 @@ def visibility_check(database: Any = None, server: Optional[str] = None,
     if not on_disk:
         return out
     from core.library2.library_roots import normalize_prefix
-    prefix = normalize_prefix(current.path)
+    # a range on the path: the path index serves it, where substr read
+    # every file row after each scan
+    low, high = prefix_range(normalize_prefix(current.path))
     seen = 0
     try:
         with _db(database)._get_connection() as conn:
             row = conn.execute(
                 "SELECT COUNT(*) FROM (SELECT 1 FROM lib2_track_files f"
                 " JOIN lib2_tracks t ON t.id = f.track_id"
-                " WHERE COALESCE(f.file_state, 'active') = 'active' AND substr(f.path, 1, ?) = ?"
+                " WHERE f.path >= ? AND f.path < ? AND COALESCE(f.file_state, 'active') = 'active'"
                 " AND (t.server_source = ? OR EXISTS (SELECT 1 FROM lib2_media_server_mappings m"
                 "  WHERE m.entity_type = 'track' AND m.entity_id = t.id AND m.server_source = ?))"
-                " LIMIT 1)", (len(prefix), prefix, server, server)).fetchone()
+                " LIMIT 1)", (low, high, server, server)).fetchone()
             seen = int(row[0] or 0)
     except Exception as exc:  # noqa: BLE001
         logger.debug("secondary library visibility check failed: %s", exc)

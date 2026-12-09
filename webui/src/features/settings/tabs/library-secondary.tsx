@@ -52,6 +52,8 @@ export type MoveResult = {
   to_move?: number;
   moved?: number;
   failed?: number;
+  /** files that arrived or changed while an album moved: left where they were */
+  left?: number;
 };
 
 const WHY: Record<string, string> = {
@@ -215,6 +217,9 @@ export function SecondaryLibrary({
         say:
           `Moved ${moved} album${moved === 1 ? '' : 's'}.` +
           (data.failed ? ` ${data.failed} failed, see below.` : '') +
+          (data.left
+            ? ` ${data.left} file${data.left === 1 ? '' : 's'} that arrived while it moved stayed where they were.`
+            : '') +
           ' Your media server was asked to rescan.',
       });
       toast(`Moved ${moved} album${moved === 1 ? '' : 's'} to ${values.name}`, 'success');

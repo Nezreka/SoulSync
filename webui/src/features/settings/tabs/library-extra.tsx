@@ -154,8 +154,20 @@ export function ExtraLibraries({
     const wait = asked.current ? 600 : 0;
     asked.current = true;
     const timer = setTimeout(() => {
-      void store
-        .flush()
+      // with autosave on the change saves now, then is asked about. with it
+      // off (or the page still filling) nothing saves until the save
+      // button: the server says what it makes of the list as saved
+      const w = shell() as ReturnType<typeof shell> & {
+        _settingsAutosaveOff?: boolean;
+        _settingsLoadFailed?: boolean;
+        _suppressSettingsAutoSave?: boolean;
+      };
+      const autosaves = !(
+        w._settingsAutosaveOff === true ||
+        w._settingsLoadFailed ||
+        w._suppressSettingsAutoSave
+      );
+      void (autosaves ? store.flush() : Promise.resolve(true))
         .then(() => fetch('/api/secondary-library'))
         .then((r) => r.json() as Promise<{ checks?: Record<string, Check>; libraries?: Status[] }>)
         .then((data) => {
@@ -330,6 +342,9 @@ function ExtraLibraryRow({
         say:
           `Moved ${done} album${done === 1 ? '' : 's'}.` +
           (data.failed ? ` ${data.failed} failed, see below.` : '') +
+          (data.left
+            ? ` ${data.left} file${data.left === 1 ? '' : 's'} that arrived while it moved stayed where they were.`
+            : '') +
           ' Your media server was asked to rescan.',
       });
       toast(`Moved ${done} album${done === 1 ? '' : 's'} to ${label}`, 'success');

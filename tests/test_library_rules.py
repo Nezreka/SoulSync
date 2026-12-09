@@ -7,6 +7,7 @@ check see the folder."""
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -50,6 +51,8 @@ def config(folders, monkeypatch):
     monkeypatch.setattr(R, "_config", lambda: cfg)
     # no profile has a library of its own unless a test says so
     monkeypatch.setattr(R, "_own_library_roots", lambda: [])
+    # the primary metadata source, never the live one
+    monkeypatch.setattr("core.metadata.registry.get_configured_primary_source", lambda: "spotify")
     R.forget_decisions()
     H.forget_cache()
     yield cfg
@@ -332,7 +335,8 @@ def test_the_server_not_seeing_the_folder_is_a_warning(config, db, folders, monk
         track_id = seed.track(conn, "Mariah Carey", "Merry Christmas", "All I Want",
                               path=str(folder / "01.flac"))
         conn.commit()
-    result = R.visibility_check(db, server="navidrome")
+    real = R.visibility_check
+    result = real(db, server="navidrome")
     assert result["hidden"] and result["files_on_disk"] == 1
     monkeypatch.setattr(R, "visibility_check",
                         lambda database=None, server=None, current=None: result)
@@ -342,8 +346,16 @@ def test_the_server_not_seeing_the_folder_is_a_warning(config, db, folders, monk
     with db._get_connection() as conn:
         conn.execute("UPDATE lib2_tracks SET server_source = 'navidrome' WHERE id = ?", (track_id,))
         conn.commit()
-    monkeypatch.undo()
-    assert not R.visibility_check(db, server="navidrome")["hidden"]
+    # the same check, with the stand-in config still on: the server sees it now
+    seen = real(db, server="navidrome")
+    assert seen["checked"] and seen["server_sees"] and not seen["hidden"]
+    # and a file beside the folder, not in it, is not the folder's
+    beside = str(second) + "-old"
+    with db._get_connection() as conn:
+        conn.execute("UPDATE lib2_track_files SET path = ? WHERE track_id = ?",
+                     (os.path.join(beside, "01.flac"), track_id))
+        conn.commit()
+    assert real(db, server="navidrome")["hidden"]
 
 
 def test_an_empty_folder_or_standalone_is_not_a_warning(config, db):
@@ -393,10 +405,12 @@ def _tagged(ctx):
     return ctx
 
 
-def _not_found(conn, album_id, service="spotify", status="not_found"):
-    """enrichment asked about the album and heard this"""
+def _not_found(conn, album_id, service=None, status="not_found"):
+    """enrichment asked about the album and heard this. no service: the
+    primary source (spotify here) and MusicBrainz both said no"""
     from core.library2.provider_attempts import record_attempt
-    record_attempt(conn, entity_type="album", entity_id=album_id, service=service, status=status)
+    for one in ([service] if service else ["spotify", "musicbrainz"]):
+        record_attempt(conn, entity_type="album", entity_id=album_id, service=one, status=status)
 
 
 def _album_id(conn, title):
@@ -588,12 +602,37 @@ def test_an_album_nothing_looked_for_is_not_unmatched(config, db, folders, extra
         _album_on_disk(conn, str(main / "Half" / "Found"), "Half", "Found", ["Three"])
         _not_found(conn, _album_id(conn, "Found"))
         _not_found(conn, _album_id(conn, "Found"), service="deezer", status="matched")
+        # only a small source said no: the primary and MusicBrainz never answered
+        _album_on_disk(conn, str(main / "Small" / "Source"), "Small", "Source", ["Five"])
+        _not_found(conn, _album_id(conn, "Source"), service="audiodb")
+        _not_found(conn, _album_id(conn, "Source"), service="jiosaavn")
+        # the primary said no, MusicBrainz still pending
+        _album_on_disk(conn, str(main / "Pending" / "Mb"), "Pending", "Mb", ["Six"])
+        _not_found(conn, _album_id(conn, "Mb"), service="spotify")
+        # both said no, but another source failed to answer
+        _album_on_disk(conn, str(main / "Error" / "Deezer"), "Error", "Deezer", ["Seven"])
+        _not_found(conn, _album_id(conn, "Deezer"))
+        _not_found(conn, _album_id(conn, "Deezer"), service="deezer", status="error")
         # asked and nothing anywhere
         _album_on_disk(conn, str(main / "Really" / "Obscure"), "Really", "Obscure", ["Four"])
         _not_found(conn, _album_id(conn, "Obscure"))
         conn.commit()
     titles = [i["title"] for i in R.plan_move(db, "underground")["items"]]
     assert titles == ["Obscure"]
+
+
+def test_the_primary_source_and_musicbrainz_settle_unmatched(monkeypatch):
+    nos = {"spotify": "not_found", "musicbrainz": "not_found"}
+    assert R.ledger_says_unmatched(nos, {"spotify", "musicbrainz"})
+    assert not R.ledger_says_unmatched({"audiodb": "not_found"}, {"spotify", "musicbrainz"})
+    assert not R.ledger_says_unmatched({**nos, "tidal": "error"}, {"spotify", "musicbrainz"})
+    assert not R.ledger_says_unmatched({**nos, "tidal": "matched"}, {"spotify", "musicbrainz"})
+    # the primary is whatever is configured, here deezer
+    monkeypatch.setattr("core.metadata.registry.get_configured_primary_source", lambda: "deezer")
+    must = R._sources_that_must_say_no()
+    assert must == {"deezer", "musicbrainz"}
+    assert not R.ledger_says_unmatched(nos, must)
+    assert R.ledger_says_unmatched({"deezer": "not_found", "musicbrainz": "not_found"}, must)
 
 
 def test_a_download_with_no_metadata_context_is_not_unmatched(config, db, folders, extras):
@@ -685,12 +724,45 @@ def test_a_file_the_library_has_keeps_its_folder(config, db, folders, extras):
     assert R.secondary_root_for_context(other, db) == str(extras["Classical"])
 
 
-def test_reorganize_contexts_carry_the_current_file():
-    import inspect
-
+def _reorganize_roots(db, main, album_title):
+    """where a real reorganize plan files each track of the album: the
+    planner builds the context, the real routing picks the folder"""
+    from core.imports.paths import transfer_root_for_context
     from core.library2 import reorganize_plan
-    source = inspect.getsource(reorganize_plan)
-    assert 'context["_library_current_path"]' in source and 'context["_library_album_id"]' in source
+
+    def build(context, artist, album_info, file_ext, create_dirs=True):
+        return os.path.join(transfer_root_for_context(context), "x" + file_ext), True
+
+    with db._get_connection() as conn:
+        plan = reorganize_plan.plan_album_reorganize(
+            conn, _album_id(conn, album_title), build_final_path_fn=build,
+            transfer_dir=str(main), resolve_file_path_fn=lambda p: p)
+    assert plan["status"] == "planned", plan
+    return {os.path.dirname(t["new_path_abs"]) for t in plan["tracks"]}
+
+
+def test_reorganize_keeps_each_album_in_its_library(config, db, folders, extras):
+    main, _ = folders
+    with db._get_connection() as conn:
+        # a karaoke album filed in the main folder before the rule existed
+        seed.track(conn, "Someone", "Karaoke Party", "Song",
+                   path=str(main / "Someone" / "Karaoke Party" / "01.flac"))
+        seed.track(conn, "Bach", "Suites", "Prelude",
+                   path=str(extras["Classical"] / "Bach" / "Suites" / "01.flac"))
+        conn.commit()
+    assert _reorganize_roots(db, main, "Karaoke Party") == {str(main)}
+    assert _reorganize_roots(db, main, "Suites") == {str(extras["Classical"])}
+    # turned off, the library still holds its files: reorganize never moves
+    # them out to the main folder
+    config.values[R.EXTRA_KEY][0]["enabled"] = False
+    R.forget_decisions()
+    assert _reorganize_roots(db, main, "Suites") == {str(extras["Classical"])}
+    # nor with every library off
+    for lib in config.values[R.EXTRA_KEY]:
+        lib["enabled"] = False
+    config.values["library.secondary_enabled"] = False
+    R.forget_decisions()
+    assert _reorganize_roots(db, main, "Suites") == {str(extras["Classical"])}
 
 
 # ── round 2: genres, moves across drives, the folders a library keeps clear of
@@ -738,14 +810,204 @@ def test_a_failed_move_across_drives_leaves_the_source(config, db, folders, extr
     main, _ = folders
     monkeypatch.setattr(R, "_same_drive", lambda src, dst: False)
 
-    def broken(src, dst):
+    def broken(*args, **kwargs):
         raise RuntimeError("database locked")
-    monkeypatch.setattr("core.audiobook_routing._repoint_moved_album", broken)
+    monkeypatch.setattr(R, "_repoint", broken)
     shown = _owned_demo(db, main)
     done = R.move_owned(apply=True, database=db, library="underground", album_ids=shown)
     assert done["failed"] == 1 and done["moved"] == 0
     assert (main / "Basement" / "Demo" / "cover.jpg").is_file()
     assert not (extras["Underground"] / "Basement" / "Demo").exists()
+    assert not list(extras["Underground"].rglob("*soulsync-moving*"))
+    assert _journal_rows(db) == []
+
+
+def _journal_rows(db):
+    with db._get_connection() as conn:
+        conn.execute(R._MOVES_DDL)
+        return [tuple(r) for r in conn.execute(
+            "SELECT album_id, stage FROM lib2_library_moves").fetchall()]
+
+
+def _paths(db, title):
+    with db._get_connection() as conn:
+        return [r[0] for r in conn.execute(
+            "SELECT f.path FROM lib2_track_files f JOIN lib2_tracks t ON t.id = f.track_id"
+            " WHERE t.title = ?", (title,)).fetchall()]
+
+
+def test_a_failed_move_never_removes_a_folder_it_did_not_make(config, db, folders, extras,
+                                                              monkeypatch):
+    main, _ = folders
+    monkeypatch.setattr(R, "_same_drive", lambda src, dst: False)
+    shown = _owned_demo(db, main)
+    # a download of the album made the destination while the move ran
+    dst = extras["Underground"] / "Basement" / "Demo"
+    real_copy = R._copy_file
+
+    def copy_and_download(a, b):
+        if not dst.exists():
+            dst.mkdir(parents=True)
+            (dst / "02 - New.flac").write_bytes(b"new")
+        real_copy(a, b)
+    monkeypatch.setattr(R, "_copy_file", copy_and_download)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("database locked")
+    monkeypatch.setattr(R, "_repoint", broken)
+    done = R.move_owned(apply=True, database=db, library="underground", album_ids=shown)
+    assert done["failed"] == 1
+    # the download's file and folder stay; only this run's copies went
+    assert sorted(p.name for p in dst.iterdir()) == ["02 - New.flac"]
+    assert (main / "Basement" / "Demo" / "01 - Take 1.flac").is_file()
+
+
+def test_a_share_that_refuses_file_times_still_moves(config, db, folders, extras, monkeypatch):
+    import shutil
+    main, _ = folders
+    monkeypatch.setattr(R, "request_media_scan", lambda reason: True)
+    monkeypatch.setattr(R, "_same_drive", lambda src, dst: False)
+
+    def refused(*args, **kwargs):
+        raise PermissionError("operation not permitted")
+    monkeypatch.setattr(shutil, "copystat", refused)
+    shown = _owned_demo(db, main)
+    done = R.move_owned(apply=True, database=db, library="underground", album_ids=shown)
+    assert done["moved"] == 1, done
+
+
+def test_a_download_during_a_move_goes_to_the_new_library(config, db, folders, extras,
+                                                         monkeypatch):
+    from core.imports.paths import transfer_root_for_context
+    main, _ = folders
+    monkeypatch.setattr(R, "request_media_scan", lambda reason: True)
+    monkeypatch.setattr(R, "_same_drive", lambda src, dst: False)
+    shown = _owned_demo(db, main)
+    src = main / "Basement" / "Demo"
+    routed = []
+    real_copy = R._copy_file
+
+    def copy_while_downloading(a, b):
+        if not routed:
+            # the album's next track is filed while the move runs
+            routed.append(transfer_root_for_context(_ctx("Basement", "Demo")))
+            # and one an earlier download already decided lands in the old folder
+            (src / "03 - Late.flac").write_bytes(b"late")
+        real_copy(a, b)
+    monkeypatch.setattr(R, "_copy_file", copy_while_downloading)
+    done = R.move_owned(apply=True, database=db, library="underground", album_ids=shown)
+    assert routed == [str(extras["Underground"])]
+    assert done["moved"] == 1 and done["left"] == 1
+    # the late file was never compared, so it is never deleted: it stays and is said
+    assert (src / "03 - Late.flac").is_file()
+    assert done["items"][0]["left"] == [str(src / "03 - Late.flac")]
+    # what was copied and checked moved, catalogue and all
+    moved = extras["Underground"] / "Basement" / "Demo"
+    assert (moved / "01 - Take 1.flac").is_file() and not (src / "01 - Take 1.flac").exists()
+    assert _paths(db, "Take 1") == [str(moved / "01 - Take 1.flac")]
+    # and after the move the album is not moving any more
+    assert R.moving_root(_ctx("Basement", "Demo"), db) is None
+
+
+def test_a_file_changed_during_the_copy_is_kept(config, db, folders, extras, monkeypatch):
+    main, _ = folders
+    monkeypatch.setattr(R, "request_media_scan", lambda reason: True)
+    monkeypatch.setattr(R, "_same_drive", lambda src, dst: False)
+    shown = _owned_demo(db, main)
+    src = main / "Basement" / "Demo"
+    real_copy = R._copy_file
+
+    def copy_then_retag(a, b):
+        real_copy(a, b)
+        if a.endswith("cover.jpg"):
+            (src / "cover.jpg").write_bytes(b"a new, bigger cover")
+    monkeypatch.setattr(R, "_copy_file", copy_then_retag)
+    done = R.move_owned(apply=True, database=db, library="underground", album_ids=shown)
+    assert done["moved"] == 1
+    assert (src / "cover.jpg").read_bytes() == b"a new, bigger cover"
+
+
+def test_a_move_copies_into_a_hidden_folder_and_keeps_a_journal(config, db, folders, extras,
+                                                                monkeypatch):
+    main, _ = folders
+    monkeypatch.setattr(R, "request_media_scan", lambda reason: True)
+    monkeypatch.setattr(R, "_same_drive", lambda src, dst: False)
+    shown = _owned_demo(db, main)
+    seen = []
+    real_copy = R._copy_file
+
+    def copy_and_look(a, b):
+        seen.append((b, _journal_rows(db)))
+        real_copy(a, b)
+    monkeypatch.setattr(R, "_copy_file", copy_and_look)
+    done = R.move_owned(apply=True, database=db, library="underground", album_ids=shown)
+    assert done["moved"] == 1
+    tmp = R._beside(str(extras["Underground"] / "Basement" / "Demo"), R.MOVING_SUFFIX)
+    assert os.path.basename(tmp) == ".Demo.soulsync-moving"
+    # every file is copied into the hidden folder, with the move written down first
+    assert seen and all(b.startswith(tmp + os.sep) for b, _rows in seen)
+    assert all(rows == [(shown[0], "copying")] for _b, rows in seen)
+    # and when it is over the journal is empty and the hidden folder gone
+    assert _journal_rows(db) == [] and not os.path.exists(tmp)
+
+
+def _cut_short(db, album_id, src, dst, stage, mode="copy", files=None):
+    R._journal(db, album_id, src=str(src), dst=str(dst),
+               tmp=str(R._beside(str(dst), R.MOVING_SUFFIX)) if mode == "copy" else "",
+               mode=mode, stage=stage, files=files)
+
+
+def test_a_restart_mid_copy_removes_the_copy(config, db, folders, extras):
+    main, _ = folders
+    album_id = _owned_demo(db, main)[0]
+    src = main / "Basement" / "Demo"
+    dst = extras["Underground"] / "Basement" / "Demo"
+    tmp = Path(R._beside(str(dst), R.MOVING_SUFFIX))
+    tmp.mkdir(parents=True)
+    (tmp / "01 - Take 1.flac").write_bytes(b"x")
+    _cut_short(db, album_id, src, dst, "copying", files=R._tree_files(str(src)))
+    assert R.recover_moves(db)[0]["outcome"] == "unfinished copy removed"
+    assert not tmp.exists() and not dst.exists()
+    assert (src / "01 - Take 1.flac").is_file()
+    assert _paths(db, "Take 1") == [str(src / "01 - Take 1.flac")]
+    assert _journal_rows(db) == []
+
+
+def test_a_restart_after_the_copy_finishes_the_move(config, db, folders, extras):
+    import shutil
+    main, _ = folders
+    album_id = _owned_demo(db, main)[0]
+    src = main / "Basement" / "Demo"
+    dst = extras["Underground"] / "Basement" / "Demo"
+    files = R._tree_files(str(src))
+    shutil.copytree(src, dst)
+    _cut_short(db, album_id, src, dst, "placing", files=files)
+    assert R.recover_moves(db)[0]["outcome"] == "finished"
+    assert _paths(db, "Take 1") == [str(dst / "01 - Take 1.flac")]
+    assert not src.exists() and (dst / "cover.jpg").is_file()
+    assert not list(main.rglob("*soulsync-old*"))
+    assert _journal_rows(db) == []
+
+
+def test_a_restart_after_a_rename_points_at_the_new_folder(config, db, folders, extras):
+    main, _ = folders
+    album_id = _owned_demo(db, main)[0]
+    src = main / "Basement" / "Demo"
+    dst = extras["Underground"] / "Basement" / "Demo"
+    dst.parent.mkdir(parents=True)
+    os.rename(src, dst)
+    _cut_short(db, album_id, src, dst, "renaming", mode="rename")
+    R.recover_moves(db)
+    assert _paths(db, "Take 1") == [str(dst / "01 - Take 1.flac")]
+    assert _journal_rows(db) == []
+
+
+def test_the_scanners_skip_a_move_in_progress():
+    from core.library.folder_watch_paths import ignored_dir_name
+    for name in (".Demo.soulsync-moving", "Demo.soulsync-moving", ".Demo.soulsync-old",
+                 "Demo.SoulSync-Old"):
+        assert ignored_dir_name(name), name
+    assert not ignored_dir_name("Demo")
 
 
 def test_a_library_keeps_clear_of_other_folders(config, folders, tmp_path, monkeypatch):

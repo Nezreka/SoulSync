@@ -179,7 +179,7 @@ describe('the card', () => {
               state: 'done',
               done: 1,
               total: 1,
-              result: { items: [{ ...items[0], action: 'moved' }, items[1]], moved: 1 },
+              result: { items: [{ ...items[0], action: 'moved' }, items[1]], moved: 1, left: 1 },
             },
           };
         if ((body as { apply?: boolean }).apply)
@@ -204,6 +204,7 @@ describe('the card', () => {
     expect(plan()).toContain('Bach: Suites (genre)');
     fireEvent.click(el('extra-library-classical-move'));
     await waitFor(() => expect(plan()).toContain('Moved 1 album.'));
+    expect(plan()).toContain('1 file that arrived while it moved stayed where they were.');
     expect(calls.filter((c) => c.url.endsWith('/move')).map((c) => c.body)).toEqual([
       { apply: false, library: 'classical' },
       { apply: true, album_ids: [1], library: 'classical' },
@@ -228,6 +229,23 @@ describe('the card', () => {
         'Off until fixed: the folder is the download folder',
       ),
     );
+  });
+
+  it('never saves the page itself with autosave off', async () => {
+    const calls = stubFetch({ '/api/secondary-library': { success: true, checks: {} } });
+    shell._settingsAutosaveOff = true;
+    try {
+      act(() => store.hydrate({ library: { extra_libraries: [classical] } }));
+      render(<ExtraLibraries store={store} />);
+      await waitFor(() => expect(calls.length).toBe(1));
+      fireEvent.change(el('extra-library-classical-genres'), { target: { value: 'opera' } });
+      // the server is asked again after the change, and nothing was saved
+      await waitFor(() => expect(calls.length).toBe(2), { timeout: 2000 });
+      expect(posted).toEqual([]);
+      expect(store.hasPending()).toBe(true);
+    } finally {
+      delete shell._settingsAutosaveOff;
+    }
   });
 
   it('stops adding at the most there can be', () => {
