@@ -93,10 +93,57 @@ def test_both_bins_merge_without_losing_an_entry(db, tmp_path):
     entries = recycle.list_entries(_settings(), db)
     assert not (tmp_path / "TV" / "ss_recycle").exists()
     names = sorted(e["name"] for e in entries)
-    assert names == ["(2)_20260101_120000_same.mkv", "20260101_120000_same.mkv"]
-    moved = [e for e in entries if e["name"].startswith("(2)_")][0]
+    # the stamp stays first, like _move_to_trash's own same-second clash, so
+    # the entry keeps its age and the purge window still reads it
+    assert names == ["20260101_120000_(2)_same.mkv", "20260101_120000_same.mkv"]
+    moved = [e for e in entries if e["name"] == "20260101_120000_(2)_same.mkv"][0]
     assert moved["reason"] == "upgrade"   # the manifest came along
-    assert (new / "(2)_20260101_120000_same.mkv").read_bytes() == b"old"
+    assert (new / "20260101_120000_(2)_same.mkv").read_bytes() == b"old"
+    assert recycle._stamp_epoch("20260101_120000_(2)_same.mkv") == recycle._stamp_epoch(
+        "20260101_120000_same.mkv")
+
+
+def test_a_clashing_folder_entry_is_listed_restored_and_purged(db, tmp_path):
+    # a whole recycled show folder in both bins under the same name
+    old = tmp_path / "TV" / "ss_recycle"
+    name = "20260101_120000_Show (2020)"
+    _mk(old / name / "Season 1" / "Show S01E01.mkv", b"old ep")
+    (old / ".soulsync_recycle.json").write_text(json.dumps(
+        {name: {"original_path": str(tmp_path / "TV" / "Show (2020)"), "reason": "delete"}}))
+    _mk(tmp_path / "TV" / ".ss_recycle" / name / "Season 1" / "Show S01E02.mkv", b"new ep")
+    entries = recycle.list_entries(_settings(), db)
+    moved = [e for e in entries if e["name"] == "20260101_120000_(2)_Show (2020)"]
+    assert len(moved) == 1 and moved[0]["is_folder"] and moved[0]["reason"] == "delete"
+    out = recycle.restore_entry(moved[0]["trash_dir"], moved[0]["name"], _settings(), db)
+    assert out["success"]
+    assert (tmp_path / "TV" / "Show (2020)" / "Season 1" / "Show S01E01.mkv").read_bytes() == b"old ep"
+    other = [e for e in recycle.list_entries(_settings(), db) if e["name"] == name][0]
+    assert recycle.purge_entry(other["trash_dir"], name, _settings(), db)["success"]
+    assert not (tmp_path / "TV" / ".ss_recycle" / name).exists()
+
+
+def test_two_readers_at_once_move_the_old_bin_once(db, tmp_path, monkeypatch):
+    import threading
+    import time as _time
+    _legacy_entry(tmp_path, name="20260101_120000_a.mkv")
+    _mk(tmp_path / "TV" / ".ss_recycle" / "20260101_130000_b.mkv")
+    real_move = recycle.shutil.move
+    moves = []
+
+    def slow_move(src, dst):
+        moves.append(src)
+        _time.sleep(0.2)       # the second reader arrives mid-move
+        return real_move(src, dst)
+    monkeypatch.setattr(recycle.shutil, "move", slow_move)
+    roots = [str(tmp_path / "TV")]
+    threads = [threading.Thread(target=recycle.migrate_legacy_bins, args=(roots,)) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert len(moves) == 1
+    assert (tmp_path / "TV" / ".ss_recycle" / "20260101_120000_a.mkv").read_bytes() == b"old"
+    assert not (tmp_path / "TV" / "ss_recycle").exists()
 
 
 def test_an_entry_that_cannot_move_stays_listed(db, tmp_path, monkeypatch):
@@ -206,3 +253,57 @@ def test_a_scan_never_adds_a_recycled_movie(db, monkeypatch):
     monkeypatch.setattr(db, "upsert_movie", spy)
     VideoLibraryScanner(db).scan_sync(lambda: _Source([], movies))
     assert written == ["m1"]
+
+
+# --- per file (round 2): a kept title's copy in the bin -----------------------
+
+def test_a_kept_movie_keeps_only_its_real_file(db, monkeypatch):
+    movies = [{"server_id": "m1", "title": "Heat", "files": [
+        {"relative_path": "/m/Heat (1995)/Heat 2160p.mkv"},
+        {"relative_path": "/m/.ss_recycle/20260101_120000_Heat 1080p.mkv"}]}]
+    seen = []
+    real = db.upsert_movie
+
+    def spy(server, item, **kw):
+        seen.append([f["relative_path"] for f in item.get("files") or []])
+        return real(server, item, **kw)
+    monkeypatch.setattr(db, "upsert_movie", spy)
+    VideoLibraryScanner(db).scan_sync(lambda: _Source([], movies))
+    assert seen == [["/m/Heat (1995)/Heat 2160p.mkv"]]
+
+
+def test_an_episode_only_in_the_bin_is_not_the_shows(db, monkeypatch):
+    show = {"server_id": "s1", "title": "Real Show", "seasons": [{"season_number": 1, "episodes": [
+        {"episode_number": 1, "title": "E1", "file": {"relative_path": "/tv/Real Show/S01E01.mkv"}},
+        {"episode_number": 2, "title": "E2",
+         "file": {"relative_path": "/tv/ss_recycle/20260101_120000_S01E02.mkv"}}]}]}
+    seen = []
+    real = db.upsert_show_tree
+
+    def spy(server, item, **kw):
+        seen.append([e["episode_number"] for s in item["seasons"] for e in s["episodes"]])
+        return real(server, item, **kw)
+    monkeypatch.setattr(db, "upsert_show_tree", spy)
+    VideoLibraryScanner(db).scan_sync(lambda: _Source([show]))
+    assert seen == [[1]]
+
+
+def test_a_bin_copy_row_of_a_kept_title_is_forgotten_and_the_real_one_stays(db, tmp_path):
+    binned = _mk(tmp_path / "Movies" / ".ss_recycle" / "20260101_120000_Heat.mkv", b"keep me")
+    db.upsert_movie("plex", {"server_id": "m1", "title": "Heat", "files": [
+        {"relative_path": "/m/Heat (1995)/Heat.mkv"}, {"relative_path": str(binned)}]})
+    VideoLibraryScanner(db).scan_sync(lambda: _Source([]), mode="incremental")
+    conn = db._get_connection()
+    try:
+        paths = [r[0] for r in conn.execute("SELECT relative_path FROM media_files")]
+        has_file = conn.execute("SELECT has_file FROM movies WHERE title='Heat'").fetchone()[0]
+    finally:
+        conn.close()
+    assert paths == ["/m/Heat (1995)/Heat.mkv"]
+    assert has_file == 1
+    assert binned.read_bytes() == b"keep me"
+
+
+def test_strip_leaves_a_clean_item_alone():
+    item = {"server_id": "m", "title": "A", "file": {"relative_path": "/m/A/A.mkv"}}
+    assert recycle.strip_soulsync_files(item) == item

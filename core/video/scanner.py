@@ -26,7 +26,7 @@ import time
 from datetime import datetime
 
 from utils.logging_config import get_logger
-from core.video.recycle import item_in_soulsync_folder
+from core.video.recycle import item_in_soulsync_folder, strip_soulsync_files
 
 logger = get_logger("video_scanner")
 
@@ -285,6 +285,8 @@ class VideoLibraryScanner:
                     # a recycled title the media server indexed (#2526): never media
                     if item_in_soulsync_folder(item):
                         continue
+                    # a kept movie whose old copy also sits in the bin: only the real file
+                    item = strip_soulsync_files(item)
                     # Known already: re-upsert it anyway (don't skip) so a metadata
                     # change on an existing movie — e.g. a Plex re-match that fixed a bad
                     # title — actually propagates. In DELTA mode the source already
@@ -347,6 +349,8 @@ class VideoLibraryScanner:
                     # the "Ss Recycle" show of #2526: soulsync's own bin, never a show
                     if item_in_soulsync_folder(show):
                         continue
+                    # episodes (or copies) that are only in the bin aren't the show's
+                    show = strip_soulsync_files(show)
                     # In DELTA mode the source only returned shows that changed since the
                     # last scan, so re-upsert every one (apply the change). Only the
                     # recent-window fallback uses the 'skip fully-present + early-stop'
@@ -446,6 +450,10 @@ class VideoLibraryScanner:
                         n = self.db.drop_title_rows(kind, bins[kind])
                         logger.info("video scan: forgot %d %s row(s) that were soulsync's own "
                                     "recycle/staging folders", n, kind)
+                # and single copies of kept titles that point into the bin
+                files = self.db.drop_files_in_soulsync_folders()
+                if files:
+                    logger.info("video scan: forgot %d file row(s) inside soulsync's own folders", files)
             except Exception:   # noqa: BLE001 - never fails the scan itself
                 logger.debug("video scan: bin row cleanup failed", exc_info=True)
 

@@ -31,6 +31,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import time
 from datetime import datetime
 from typing import Any, Callable, Dict, Optional
@@ -95,6 +96,57 @@ def item_in_soulsync_folder(item: Dict[str, Any]) -> bool:
         return all(in_soulsync_folder(p) for p in paths)
     folder = item.get("folder") or item.get("path") or item.get("location")
     return bool(folder) and in_soulsync_folder(str(folder).rstrip("/\\") + "/x")
+
+
+def _file_path(f) -> str:
+    if isinstance(f, dict):
+        return str(f.get("relative_path") or f.get("path") or "")
+    return str(f or "")
+
+
+def _without_bin_files(d: Dict[str, Any]) -> tuple:
+    """(copy of ``d`` without its files in soulsync folders, had files, has files left)"""
+    out = dict(d)
+    had = False
+    if isinstance(d.get("files"), list) and d["files"]:
+        had = True
+        out["files"] = [f for f in d["files"] if not in_soulsync_folder(_file_path(f))]
+    one = d.get("file")
+    if one:
+        had = True
+        if in_soulsync_folder(_file_path(one)):
+            out["file"] = None
+    left = bool(out.get("files")) or bool(out.get("file"))
+    return out, had, left
+
+
+def strip_soulsync_files(item: Dict[str, Any]) -> Dict[str, Any]:
+    """A scanned movie or show without the copies that sit in soulsync's own
+    folders (#2526): a kept title the server also found in the recycle bin
+    keeps its real file only, and an episode whose only file is in the bin is
+    left out, so the bin copy never becomes the library's file. An item with
+    nothing in our folders comes back as it was."""
+    out, _had, _left = _without_bin_files(item)
+    seasons = item.get("seasons")
+    if isinstance(seasons, list):
+        new_seasons = []
+        for season in seasons:
+            eps = season.get("episodes") if isinstance(season, dict) else None
+            if not isinstance(eps, list):
+                new_seasons.append(season)
+                continue
+            kept = []
+            for ep in eps:
+                if not isinstance(ep, dict):
+                    kept.append(ep)
+                    continue
+                clean, had, left = _without_bin_files(ep)
+                if had and not left:
+                    continue          # its only copy is in the bin: not an episode we have
+                kept.append(clean)
+            new_seasons.append(dict(season, episodes=kept))
+        out["seasons"] = new_seasons
+    return out
 
 
 def write_ignore_files(trash: str) -> None:
@@ -421,6 +473,18 @@ def trash_dirs(settings: Dict[str, Any], db) -> list:
 
 
 _MIGRATED: set = set()
+_MIGRATE_LOCK = threading.Lock()
+
+
+def _clash_name(name: str, n: int) -> str:
+    """an entry's name when the hidden bin already holds one by it: the stamp
+    stays first, so its age and the purge window still read off the name
+    (the same shape _move_to_trash gives a same-second clash)"""
+    m = _STAMP_RE.match(name)
+    if m:
+        return f"{m.group(1)}_{m.group(2)}_({n})_{name[m.end():]}"
+    stamp = datetime.fromtimestamp(time.time()).strftime("%Y%m%d_%H%M%S")
+    return f"{stamp}_({n})_{name}"
 
 
 def migrate_legacy_bins(roots) -> int:
@@ -428,11 +492,20 @@ def migrate_legacy_bins(roots) -> int:
     ``.ss_recycle`` (#2526). One rename when the new bin doesn't exist yet
     (same drive, nothing copied); otherwise entry by entry with the manifest
     carried over. Nothing is ever deleted: an entry that can't move stays
-    where it is and is still listed. Returns how many entries moved."""
+    where it is and is still listed. Returns how many entries moved.
+
+    One at a time: two requests listing the bin at once would otherwise both
+    try to move the same folder."""
+    with _MIGRATE_LOCK:
+        return _migrate_legacy_bins(roots)
+
+
+def _migrate_legacy_bins(roots) -> int:
     moved = 0
     for root in roots or []:
         old = os.path.join(root, LEGACY_TRASH_DIRNAME)
         key = os.path.abspath(old)
+        # checked again under the lock: another caller may have just moved it
         if key in _MIGRATED or not os.path.isdir(old) or os.path.islink(old):
             continue
         new = os.path.join(root, TRASH_DIRNAME)
@@ -454,7 +527,7 @@ def migrate_legacy_bins(roots) -> int:
                 dest_name = name
                 n = 2
                 while os.path.lexists(os.path.join(new, dest_name)):
-                    dest_name = f"({n})_{name}"
+                    dest_name = _clash_name(name, n)
                     n += 1
                 try:
                     shutil.move(src, os.path.join(new, dest_name))
