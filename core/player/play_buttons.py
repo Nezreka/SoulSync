@@ -2,10 +2,14 @@
 
 the manager's cards and detail pages ask before they show one: a title
 plays when it has a file on disk (a show: any episode with one) and the
-caller's ``allowed`` (the profile's kinds, rating cap and hidden libraries,
-api/video/kids.py) keeps it. ``resume`` is the ones this profile is part way
-into: a movie with a saved place, a show with an episode that has one. the
-guest keeps no places, so it resumes nothing.
+caller's ``allowed`` (the profile's kinds, rating cap, hidden libraries and
+the player's own library visibility, api/player.py) keeps it.
+
+``resume`` is the ones this profile is part way into, by the same rules as
+Continue watching (core/player/watched_overlay.home_overlay): the newer of
+the player's place and the media server's, under the profile's watch scope,
+a tap under 15 seconds in the player (10 on the server) not counting. a
+show resumes when any of its episodes has a place. the guest keeps none.
 
 the player's own check (core/player/playable.py) still runs on every play:
 this only decides which buttons to draw.
@@ -13,11 +17,9 @@ this only decides which buttons to draw.
 
 from __future__ import annotations
 
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Optional
 
 MAX_IDS = 200
-# the same "part way" the player's Resume uses (routes/player resumeFrom)
-RESUME_AFTER_SECONDS = 10
 
 
 def clean_ids(raw: Any) -> list[int]:
@@ -55,43 +57,69 @@ def with_files(conn, kind: str, ids: list[int]) -> set[int]:
     return {int(r[0]) for r in conn.execute(sql, ids) if r[0] is not None}
 
 
-def _started(player_conn, profile_id: int, item_type: str) -> list[int]:
-    """this profile's part watched items of one type"""
-    rows = player_conn.execute(
-        "SELECT item_id FROM watch_progress WHERE profile_id = ? AND item_type = ? "
-        "AND finished = 0 AND position_seconds > ?",
-        (int(profile_id), item_type, RESUME_AFTER_SECONDS))
-    return [int(r[0]) for r in rows if str(r[0]).isdigit()]
-
-
-def resuming(video_conn, player_conn, profile_id: int | None,
-             movies: Iterable[int], shows: Iterable[int]) -> dict:
-    """{"movie": ids, "show": ids} this profile is part way into"""
-    out: dict = {"movie": [], "show": []}
-    movies, shows = set(movies), set(shows)
-    if profile_id is None or player_conn is None or not (movies or shows):
-        return out
-    if movies:
-        out["movie"] = sorted(movies & set(_started(player_conn, profile_id, "movie")))
-    if shows:
-        eps = _started(player_conn, profile_id, "episode")
-        found: set[int] = set()
+def _episode_candidates(video_db, player_db, watcher_rows, profile_id: int,
+                        shows: list[int]) -> dict[int, int]:
+    """{episode id: show id} for the episodes of ``shows`` that may have a
+    place: one the player saved, or one the media server holds. home_overlay
+    then decides by Continue watching's rules."""
+    from core.player import progress
+    from database.video_database import _watch_cols
+    started: set[int] = set()
+    progress.ensure_schema(player_db)
+    with player_db._get_connection() as pconn:
+        for r in pconn.execute(
+                f"SELECT item_id FROM {progress.TABLE} WHERE profile_id = ? AND item_type = 'episode' "
+                "AND finished = 0 AND position_seconds > 0", (int(profile_id),)):
+            if str(r[0]).isdigit():
+                started.add(int(r[0]))
+    out: dict[int, int] = {}
+    ej, _epc, _elv, evo = _watch_cols("e", "episode", watcher_rows)
+    conn = video_db._get_connection()
+    try:
+        q = _marks(len(shows))
+        for r in conn.execute(f"SELECT e.id, e.show_id FROM episodes e{ej} "
+                              f"WHERE e.show_id IN ({q}) AND COALESCE({evo}, 0) > 0", shows):
+            out[int(r[0])] = int(r[1])
+        eps = sorted(started)
         for at in range(0, len(eps), 500):
             chunk = eps[at:at + 500]
-            found |= {int(r[0]) for r in video_conn.execute(
-                f"SELECT DISTINCT show_id FROM episodes WHERE id IN ({_marks(len(chunk))})", chunk)}
-        out["show"] = sorted(shows & found)
+            for r in conn.execute(f"SELECT id, show_id FROM episodes WHERE id IN ({_marks(len(chunk))}) "
+                                  f"AND show_id IN ({q})", [*chunk, *shows]):
+                out[int(r[0])] = int(r[1])
+    finally:
+        conn.close()
     return out
 
 
-def playable(video_conn, player_conn, profile_id: int | None, movies: Any, shows: Any,
+def resuming(video_db, player_db, watcher_rows, profile_id: Optional[int],
+             movies: Iterable[int], shows: Iterable[int]) -> dict:
+    """{"movie": ids, "show": ids} this profile is part way into"""
+    from core.player.watched_overlay import home_overlay
+    out: dict = {"movie": [], "show": []}
+    movies, shows = sorted(set(movies)), sorted(set(shows))
+    if profile_id is None or not (movies or shows):
+        return out
+    eps = _episode_candidates(video_db, player_db, watcher_rows, profile_id, shows) if shows else {}
+    _watched, places = home_overlay(video_db, player_db, watcher_rows, profile_id,
+                                    movie_ids=movies, episode_ids=list(eps))
+    out["movie"] = sorted(int(m) for m in (places.get("movie") or {}) if int(m) in set(movies))
+    out["show"] = sorted({eps[int(e)] for e in (places.get("episode") or {}) if int(e) in eps})
+    return out
+
+
+def playable(video_db, player_db, watcher_rows, profile_id: Optional[int], movies: Any, shows: Any,
              allowed: Callable[[str, list[int]], set[int]]) -> dict:
     """{"movie": ids, "show": ids, "resume": {"movie": ids, "show": ids}}"""
     picked: dict = {}
-    for kind, raw in (("movie", movies), ("show", shows)):
-        ids = clean_ids(raw)
-        have = with_files(video_conn, kind, ids)
-        ok = allowed(kind, [i for i in ids if i in have]) if have else set()
-        picked[kind] = [i for i in ids if i in have and i in ok]
-    picked["resume"] = resuming(video_conn, player_conn, profile_id, picked["movie"], picked["show"])
+    conn = video_db._get_connection()
+    try:
+        for kind, raw in (("movie", movies), ("show", shows)):
+            ids = clean_ids(raw)
+            have = with_files(conn, kind, ids)
+            ok = allowed(kind, [i for i in ids if i in have]) if have else set()
+            picked[kind] = [i for i in ids if i in have and i in ok]
+    finally:
+        conn.close()
+    picked["resume"] = resuming(video_db, player_db, watcher_rows, profile_id,
+                                picked["movie"], picked["show"])
     return picked

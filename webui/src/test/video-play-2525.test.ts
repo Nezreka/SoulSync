@@ -17,7 +17,7 @@ import {
   seasonHref,
   showPlayable,
 } from '@/features/video-library/play-in-player';
-import { arrivalEpisode, playSearch, withoutPlay } from '@/routes/player/-lib/play-on-arrival';
+import { arrivalEpisode, playSearch } from '@/routes/player/-lib/play-on-arrival';
 
 const PLAY_JS = readFileSync(resolve(process.cwd(), 'static/video/video-play.js'), 'utf8');
 const INDEX = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8');
@@ -58,13 +58,11 @@ afterEach(() => {
 });
 
 describe('the player plays on arrival', () => {
-  it('reads the flag and takes it off the url', () => {
+  it('reads the flag', () => {
     expect(playSearch({ play: '1' })).toEqual({ play: true });
     expect(playSearch({ play: 1 })).toEqual({ play: true });
     expect(playSearch({ play: '0' })).toEqual({});
     expect(playSearch({})).toEqual({});
-    expect(withoutPlay('/player/tv/4?play=1&season=2')).toBe('/player/tv/4?season=2');
-    expect(withoutPlay('/player/movies/9?play=1')).toBe('/player/movies/9');
   });
 
   it('a season plays its first unwatched owned episode', () => {
@@ -187,6 +185,30 @@ describe('the manager links into the player', () => {
     btn.dispatchEvent(event);
     expect(event.defaultPrevented).toBe(true);
     expect(go).toHaveBeenCalledWith('/player/movies/7?play=1');
+  });
+});
+
+describe('answers belong to one profile', () => {
+  it('a profile switch, a watch or a delete asks again', async () => {
+    let who = 1;
+    vi.stubGlobal('getCurrentProfileContext', () => ({ profileId: who }));
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ success: true, movies: [7], shows: [], resume: {} }),
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const vp = loadPlay();
+    vp.forget();
+    document.body.innerHTML = vp.cardButton({ kind: 'movie', libraryId: 7, title: 'Heat' });
+    await vp.hydrate(document);
+    await vp.hydrate(document);
+    expect(fetchMock).toHaveBeenCalledTimes(1); // the same profile: remembered
+    who = 2; // a kids profile may not see it
+    await vp.hydrate(document);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    vp.forget(); // marked watched or deleted on the detail page
+    await vp.hydrate(document);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });
 

@@ -1672,6 +1672,7 @@
                         return;
                     }
                     closeDeleteTitleModal();
+                    if (window.VideoPlay) VideoPlay.forget();   // its Play buttons go with it (#2525)
                     toast('Deleted “' + p.title + '”' +
                         (res.server_refresh === 'failed' ? '. Your media server didn’t answer the rescan; it catches up on its own scan.' : ''),
                         res.server_refresh === 'failed' ? 'warning' : 'success');
@@ -1733,6 +1734,7 @@
             .then(function (res) {
                 btn.disabled = false;
                 if (!res || !res.ok) throw new Error();
+                if (window.VideoPlay) VideoPlay.forget();   // Play / Resume reads again (#2525)
                 // Mirror what the backend did so the page reacts instantly.
                 data.watched = target;
                 if (kind === 'movie') {
@@ -3082,6 +3084,7 @@
             .then(function (res) {
                 btn.disabled = false;
                 if (!res || !res.ok) throw new Error();
+                if (window.VideoPlay) VideoPlay.forget();   // Play / Resume reads again (#2525)
                 if (data !== d0) return;
                 // mirror the backend so the rows and the hero count move at once
                 var n = 0, total = 0;

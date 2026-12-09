@@ -714,25 +714,39 @@ def playable_titles():
     try:
         sees_movies, sees_shows, _yt, cap = _video_view()
         vdb = get_video_db()
+        pdb = player_db()
+        pid = _profile()
+        # the libraries the player hides from this profile (its own list of
+        # libraries, core/player/libraries.visible), with or without a kids cap
+        hidden = frozenset()
+        if not _is_player_admin():
+            try:
+                from core.player import libraries as player_libraries
+                hidden = player_libraries.hidden_for(pdb, pid)
+            except Exception:  # noqa: BLE001 - can't tell what's hidden: show nothing
+                logger.exception("playable: hidden libraries unreadable")
+                return jsonify({"success": True, "movies": [], "shows": [],
+                                "resume": {"movies": [], "shows": []}})
 
         def allowed(kind, ids):
             if not (sees_movies if kind == "movie" else sees_shows):
                 return set()
-            kept = filter_library_items(vdb, [{"id": i} for i in ids], cap, kind)
-            return {int(x["id"]) for x in kept}
+            kept = {int(x["id"]) for x in filter_library_items(vdb, [{"id": i} for i in ids], cap, kind)}
+            if hidden and kept:
+                from core.player.libraries import library_ids_for
+                where = library_ids_for(vdb, pdb, kind, sorted(kept))
+                kept = {i for i in kept if where.get(i) not in hidden}
+            return kept
 
-        pid = _profile()
+        watcher = None
+        try:
+            from core.video.watch_scope import current_watcher
+            watcher = current_watcher().rows
+        except Exception:  # noqa: BLE001 - the shared watch state, as Continue watching falls back
+            logger.debug("playable: watch scope unreadable", exc_info=True)
         if _is_guest(pid):
             pid = None   # the guest keeps no places: nothing resumes
-        pdb = player_db()
-        progress.ensure_schema(pdb)
-        vconn = vdb._get_connection()
-        try:
-            with pdb._get_connection() as pconn:
-                out = play_buttons.playable(vconn, pconn, pid, body.get("movies"), body.get("shows"),
-                                            allowed)
-        finally:
-            vconn.close()
+        out = play_buttons.playable(vdb, pdb, watcher, pid, body.get("movies"), body.get("shows"), allowed)
         return jsonify({"success": True, "movies": out["movie"], "shows": out["show"],
                         "resume": {"movies": out["resume"]["movie"], "shows": out["resume"]["show"]}})
     except Exception:  # noqa: BLE001

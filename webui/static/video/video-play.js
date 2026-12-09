@@ -13,9 +13,26 @@
 (function () {
     'use strict';
 
-    var CACHE_MS = 60000;
+    var CACHE_MS = 15000;   // short: a play in the player turns Play into Resume
     var known = {};          // 'movie:12' -> { play, resume, at }
+    var knownFor = null;     // the profile those answers are for
     var pending = null;      // the batch being gathered this tick
+
+    function profileId() {
+        try {
+            var ctx = typeof window.getCurrentProfileContext === 'function'
+                ? window.getCurrentProfileContext() : null;
+            return ctx && ctx.profileId != null ? String(ctx.profileId) : '';
+        } catch (e) { return ''; }
+    }
+
+    /** the answers, emptied when the profile changed since they were given:
+     *  another profile has its own kids rules, libraries and places */
+    function answers() {
+        var who = profileId();
+        if (who !== knownFor) { known = {}; knownFor = who; }
+        return known;
+    }
 
     function href(kind, id, opts) {
         opts = opts || {};
@@ -110,7 +127,7 @@
               ['movie', 'show'].forEach(function (kind) {
                   Object.keys(batch[kind]).forEach(function (id) {
                       // a failed check isn't remembered: the next render asks again
-                      if (ok) known[kind + ':' + id] = { play: !!play[kind][id], resume: !!resume[kind][id], at: now };
+                      if (ok) answers()[kind + ':' + id] = { play: !!play[kind][id], resume: !!resume[kind][id], at: now };
                   });
               });
           })
@@ -127,7 +144,7 @@
         btns.forEach(function (b) {
             var kind = b.getAttribute('data-vplay'), id = b.getAttribute('data-vplay-id');
             if (kind !== 'movie' && kind !== 'show') return;
-            var hit = known[kind + ':' + id];
+            var hit = answers()[kind + ':' + id];
             if (hit && now - hit.at < CACHE_MS) { apply(b, hit); return; }
             batch[kind][id] = 1;
             batch.btns.push(b);
@@ -148,14 +165,18 @@
             return Promise.all(chunks);
         }).then(function () {
             batch.btns.forEach(function (b) {
-                apply(b, known[b.getAttribute('data-vplay') + ':' + b.getAttribute('data-vplay-id')]);
+                apply(b, answers()[b.getAttribute('data-vplay') + ':' + b.getAttribute('data-vplay-id')]);
             });
         });
         return batch.promise;
     }
 
     /** forget what was checked (a watch, a delete): the next render asks again */
-    function forget() { known = {}; }
+    function forget() {
+        known = {};
+        // the React pages (Library grid, episode list) keep their own answers
+        try { window.dispatchEvent(new Event('soulsync:video-play-forget')); } catch (e) { /* old browser */ }
+    }
 
     // one listener for every Play: the cards are links, the button must not open them
     document.addEventListener('click', function (event) {

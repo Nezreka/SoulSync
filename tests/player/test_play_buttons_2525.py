@@ -63,6 +63,7 @@ def _client(monkeypatch, pdb, vdb, view=(True, True, True, None), pid=1):
     monkeypatch.setattr(player_api, "player_db", lambda: pdb)
     monkeypatch.setattr(player_api, "get_video_db", lambda: vdb)
     monkeypatch.setattr(player_api, "_video_view", lambda: view)
+    monkeypatch.setattr(player_api, "_is_player_admin", lambda: True)
     app = Flask(__name__)
     app.secret_key = "test"
     app.register_blueprint(player_api.create_blueprint())
@@ -111,3 +112,26 @@ def test_ids_are_cleaned_and_capped():
     assert play_buttons.clean_ids([3, "3", "x", -1, 0, True, None, "7"]) == [3, 7]
     assert play_buttons.clean_ids("1,2") == []
     assert len(play_buttons.clean_ids(list(range(1, 1000)))) == play_buttons.MAX_IDS
+
+
+def test_a_library_the_player_hides_from_this_profile_gets_no_button(monkeypatch, pdb, vdb):
+    from core.player import libraries as player_libraries
+    c = _client(monkeypatch, pdb, vdb)
+    monkeypatch.setattr(player_api, "_is_player_admin", lambda: False)
+    monkeypatch.setattr(player_libraries, "hidden_for", lambda db, pid: frozenset({5}))
+    monkeypatch.setattr(player_libraries, "library_ids_for",
+                        lambda vdb_, pdb_, kind, ids: {1: 5, 2: 1} if kind == "movie" else {})
+    d = _ask(c, movies=[1, 2])
+    assert d["movies"] == [2]
+
+
+def test_the_media_servers_place_resumes_like_continue_watching(monkeypatch, pdb, vdb):
+    c = vdb._get_connection()
+    try:
+        # watched part way on plex, never in the player
+        c.execute("UPDATE movies SET view_offset_ms = 1800000, runtime_minutes = 100 WHERE id = 2")
+        c.commit()
+    finally:
+        c.close()
+    d = _ask(_client(monkeypatch, pdb, vdb), movies=[1, 2])
+    assert d["resume"]["movies"] == [1, 2]

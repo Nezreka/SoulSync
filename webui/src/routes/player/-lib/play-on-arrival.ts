@@ -1,3 +1,4 @@
+import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef } from 'react';
 
 import type { DetailSeason } from '../-player.types';
@@ -14,14 +15,6 @@ export function playSearch(search: Record<string, unknown>): { play?: true } {
   return v === 1 || v === '1' || v === true || v === 'true' ? { play: true } : {};
 }
 
-/** the url without its play flag, everything else kept */
-export function withoutPlay(href: string): string {
-  const url = new URL(href, 'http://x');
-  url.searchParams.delete('play');
-  const q = url.searchParams.toString();
-  return url.pathname + (q ? `?${q}` : '') + url.hash;
-}
-
 /**
  * run ``play`` once, when ``wanted`` and the page has something to play
  * (``play`` defined). ``settled``: the page knows it can't (no file, not
@@ -33,16 +26,20 @@ export function usePlayOnArrival(
   settled = false,
 ) {
   const done = useRef(false);
+  const navigate = useNavigate();
   useEffect(() => {
     if (!wanted || done.current) return;
     if (!play && !settled) return;
     done.current = true;
-    if (typeof window !== 'undefined') {
-      const here = window.location.pathname + window.location.search + window.location.hash;
-      window.history.replaceState(window.history.state, '', withoutPlay(here));
-    }
+    // through the router, so its own location drops the flag too: a later
+    // re-render or remount never sees play=1 again
+    void navigate({
+      to: '.',
+      search: ((prev: Record<string, unknown>) => ({ ...prev, play: undefined })) as never,
+      replace: true,
+    });
     play?.();
-  }, [wanted, play, settled]);
+  }, [wanted, play, settled, navigate]);
 }
 
 /** the episode the manager's Play starts (#2525): in ``season``, its first
