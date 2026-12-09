@@ -190,6 +190,33 @@ def review_queue_summary():
         return jsonify({"success": False, "error": str(e)}), 500
 
 
+def _settle_after_delete(track_infos):
+    """#2519: a deleted entry whose song the library has (another version went
+    in) clears its wishlist row and asks for one scan. off the request: the
+    owned check reads the library."""
+    if not track_infos:
+        return
+
+    def run():
+        try:
+            from core.imports.quarantine_settle import settle_deleted
+            from core.wishlist.resolution import check_and_remove_track_from_wishlist_by_metadata
+            scan_manager = _web_scan_manager() if callable(_web_scan_manager) else None
+            settle_deleted(
+                track_infos,
+                database=get_database(),
+                active_server=config_manager.get_active_media_server(),
+                remove_owned=lambda ti, path: check_and_remove_track_from_wishlist_by_metadata(
+                    ti, matched_path=path),
+                request_scan=(lambda why: scan_manager.request_scan(why, scope="downloads"))
+                if scan_manager else None,
+            )
+        except Exception as exc:  # noqa: BLE001 - the delete already happened
+            logger.warning(f"[Quarantine] settling deleted entries failed: {exc}")
+
+    threading.Thread(target=run, name="quarantine-settle", daemon=True).start()
+
+
 @bp.route('/api/quarantine/<entry_id>', methods=['DELETE'])
 @admin_only
 def delete_quarantine_item(entry_id):
@@ -213,6 +240,8 @@ def delete_quarantine_item(entry_id):
                 sibling_ids = find_quarantine_siblings(_get_quarantine_dir(), entry_id)
             except Exception as sib_exc:
                 logger.warning(f"[Quarantine] Sibling lookup for {entry_id} failed: {sib_exc}")
+        from core.imports.quarantine_settle import track_infos_for
+        track_infos = track_infos_for(_get_quarantine_dir(), [entry_id] + list(sibling_ids))
         ok = delete_quarantine_entry(_get_quarantine_dir(), entry_id)
         if not ok:
             return jsonify({"success": False, "error": "Entry not found"}), 404
@@ -223,6 +252,7 @@ def delete_quarantine_item(entry_id):
                     deleted += 1
             except Exception as sib_exc:
                 logger.warning(f"[Quarantine] Failed deleting sibling {sib_id}: {sib_exc}")
+        _settle_after_delete(track_infos)
         if deleted > 1:
             logger.info(f"[Quarantine] Deleted {entry_id} + {deleted - 1} sibling candidate(s)")
         return jsonify({"success": True, "deleted": deleted})
@@ -249,11 +279,14 @@ def delete_quarantine_items():
     safe = [entry_id for entry_id in ids
             if isinstance(entry_id, str) and entry_id not in ('', '.', '..')
             and os.path.basename(entry_id) == entry_id]
+    from core.imports.quarantine_settle import track_infos_for
+    track_infos = track_infos_for(_get_quarantine_dir(), safe)
     try:
         deleted, missing = delete_quarantine_entries(_get_quarantine_dir(), safe)
     except Exception as exc:  # noqa: BLE001
         logger.warning(f"[Quarantine] Failed deleting listed entries: {exc}")
         return jsonify({"success": False, "error": str(exc)}), 500
+    _settle_after_delete(track_infos)
     missing += len(ids) - len(safe)
     logger.info(f"[Quarantine] Deleted {deleted} of {len(ids)} listed entries")
     return jsonify({"success": True, "deleted": deleted, "missing": missing})
