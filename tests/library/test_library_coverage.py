@@ -436,3 +436,55 @@ def test_a_real_second_library_is_not_rolled_up(conn):
          + [f"/data/lossless/A{i}/B/{i}.flac" for i in range(300)])
     got = coverage.infer_folders(conn, "navidrome", random.Random(10))
     assert got == ["/data/music", "/data/lossless"] or got == ["/data/lossless", "/data/music"]
+
+
+def _picks(conn, n, seed):
+    """raw picks of the sampler (no fill-up walk, which would hide a skew)"""
+    rng, cache = random.Random(seed), {}
+    return [coverage._random_row(conn, "navidrome", "", "\U0010ffff", rng, cache) for _ in range(n)]
+
+
+def _share(rows, needle):
+    return sum(1 for r in rows if r and needle in r[2]) / max(1, len(rows))
+
+
+def test_one_cjk_artist_does_not_take_the_sample(conn):
+    # a random code point between "$" and a CJK character lands on the CJK
+    # name almost every time: the picks are among branches that exist
+    _add(conn, "navidrome", [f"/music/{_name(i)}/Album/{i}.flac" for i in range(3000)]
+         + [f"/music/鬼束ちひろ/Album/{t}.flac" for t in range(20)], start=1)
+    assert _share(_picks(conn, 300, 11), "鬼束ちひろ") < 0.1
+
+
+def test_a_rare_accented_artist_does_not_take_the_sample(conn):
+    # "Ólafur" is 0.2% of the library and sorts after every plain letter
+    _add(conn, "navidrome", [f"/music/{_name(i)}/Album/{i}.flac" for i in range(5000)]
+         + [f"/music/Ólafur Arnalds/Album/{t}.flac" for t in range(10)], start=1)
+    assert _share(_picks(conn, 300, 12), "Ólafur") < 0.1
+
+
+def test_lowercase_names_spread_too(conn):
+    _add(conn, "navidrome", [f"/music/{_name(i)}/Album/{i}.flac" for i in range(2000)]
+         + [f"/music/{_name(i).lower()}/Album/{i}.flac" for i in range(2000, 4000)], start=1)
+    rows = _picks(conn, 300, 13)
+    lower = sum(1 for r in rows if r and r[2].split("/")[2][:1].islower())
+    assert 0.3 < lower / len(rows) < 0.7
+    assert len({r[2].split("/")[2][:1] for r in rows if r}) > 30   # many first letters
+
+
+def test_an_emoji_artist_never_crashes_the_sample(conn):
+    _add(conn, "navidrome", [f"/music/{_name(i)}/Album/{i}.flac" for i in range(500)]
+         + [f"/music/🎸 Band/Album/{t}.flac" for t in range(10)]
+         + ["/music/\U0010fffd edge/Album/1.flac", "/music/\ud7ff gap/Album/1.flac"], start=1)
+    assert all(_picks(conn, 300, 14))
+    got = coverage.sample_tracks(conn, "navidrome", None, 100, random.Random(14))
+    assert len(got) == 100
+
+
+def test_small_sibling_libraries_never_swallow_a_big_one(conn):
+    # sixty tiny libraries beside a big one: each is too small to count, and
+    # rolling them up into /mnt/user would swallow /mnt/user/music
+    _add(conn, "navidrome", [f"/mnt/user/music/{_name(i)}/Album/{i}.flac" for i in range(3000)]
+         + [f"/mnt/user/x{i:02d}/Artist/Album/{i}.flac" for i in range(60)], start=1)
+    got = coverage.infer_folders(conn, "navidrome", random.Random(15))
+    assert "/mnt/user/music" in got and "/mnt/user" not in got

@@ -78,20 +78,71 @@ def count_tracks(conn: Any, server_kind: str, folder: Optional[str] = None) -> i
     return int(conn.execute(sql, (server_kind, low, high)).fetchone()[0] or 0)
 
 
+_FIRST_SQL = ("SELECT id, entity_id, server_path {tracks}"
+              " AND server_path >= ? AND server_path < ? ORDER BY server_path LIMIT 1")
+_LAST_SQL = ("SELECT id, entity_id, server_path {tracks}"
+             " AND server_path >= ? AND server_path < ? ORDER BY server_path DESC LIMIT 1")
+# a split with more branches than this is cut short: the rest of it is still
+# reached through the last branch's range
+_MAX_BRANCHES = 512
+
+
+def _after(ch: str) -> Optional[str]:
+    """the character right after ``ch``, never a surrogate (sqlite can't
+    store one); None past the last code point"""
+    code = ord(ch) + 1
+    if 0xD800 <= code <= 0xDFFF:
+        code = 0xE000
+    return chr(code) if code <= 0x10FFFF else None
+
+
+def _branches(conn: Any, server_kind: str, lo: str, hi: str, k: int,
+              cache: Dict[Tuple[str, str], List[Optional[str]]]) -> List[Optional[str]]:
+    """the characters paths in [lo, hi) actually have at position ``k`` (they
+    all share the first ``k``), each found by one seek to the next one up.
+    None is the path that ends at ``k``. cached per range for one sample."""
+    key = (lo, hi)
+    if key in cache:
+        return cache[key]
+    first_sql = _FIRST_SQL.format(tracks=_TRACKS)
+    out: List[Optional[str]] = []
+    cur = lo
+    while len(out) < _MAX_BRANCHES:
+        row = conn.execute(first_sql, (server_kind, cur, hi)).fetchone()
+        if not row:
+            break
+        path = str(row[2])
+        if len(path) <= k:
+            out.append(None)
+            cur = path + "\x01"
+            continue
+        ch = path[k]
+        out.append(ch)
+        nxt = _after(ch)
+        if nxt is None:
+            break
+        cur = max(lo, path[:k] + nxt)
+    cache[key] = out
+    return out
+
+
 def _random_row(conn: Any, server_kind: str, low: str, high: str,
-                rng: random.Random) -> Optional[Tuple[Any, Any, Any]]:
-    """one path from [low, high), spread over the folder tree: at each step the
-    first and last paths in range show where they part, and a random character
-    between theirs narrows the range to that branch. a few index seeks per
-    pick, no scan. letters from a fixed alphabet missed every path starting
-    with "/" or "D:\\" (Navidrome with no folder, #2480), and names sharing
-    a long start ("Artist0001".."Artist2999") all landed on one row"""
-    first_sql = (f"SELECT id, entity_id, server_path {_TRACKS}"
-                 " AND server_path >= ? AND server_path < ? ORDER BY server_path LIMIT 1")
-    last_sql = (f"SELECT id, entity_id, server_path {_TRACKS}"
-                " AND server_path >= ? AND server_path < ? ORDER BY server_path DESC LIMIT 1")
+                rng: random.Random,
+                cache: Optional[Dict[Tuple[str, str], List[Optional[str]]]] = None
+                ) -> Optional[Tuple[Any, Any, Any]]:
+    """one path from [low, high), spread over the folder tree: where the first
+    and last paths in range part, one of the branches that really exist there
+    is picked at random, and so on down. every branch counts the same, so one
+    oddly named artist (a CJK name, an emoji, an "Ó") is one branch among
+    many, not a pile of code points between two letters (#2480). a few index
+    seeks per new split, cached across the sample, no scan. letters from a
+    fixed alphabet missed every path starting with "/" or "D:\\\\" (Navidrome
+    with no folder), and names sharing a long start all landed on one row."""
+    cache = {} if cache is None else cache
+    first_sql = _FIRST_SQL.format(tracks=_TRACKS)
+    last_sql = _LAST_SQL.format(tracks=_TRACKS)
     lo, hi = low, high
-    for _ in range(12):
+    for _ in range(64):
         first = conn.execute(first_sql, (server_kind, lo, hi)).fetchone()
         if not first:
             return None
@@ -102,13 +153,19 @@ def _random_row(conn: Any, server_kind: str, low: str, high: str,
         k = 0
         while k < min(len(a), len(b)) and a[k] == b[k]:
             k += 1
-        if k >= len(a):
-            return first if rng.random() < 0.5 else last
-        c = rng.randint(ord(a[k]), ord(b[k]))
-        nlo, nhi = max(lo, a[:k] + chr(c)), min(hi, a[:k] + chr(c + 1))
-        if not conn.execute(first_sql, (server_kind, nlo, nhi)).fetchone():
-            # nothing on that branch: the next path up
-            return conn.execute(first_sql, (server_kind, nlo, hi)).fetchone() or first
+        branches = _branches(conn, server_kind, lo, hi, k, cache)
+        if not branches:
+            return first
+        pick = rng.randrange(len(branches))
+        ch = branches[pick]
+        if ch is None:
+            return first   # the path that ends at the split
+        nlo = max(lo, a[:k] + ch)
+        nxt = _after(ch)
+        # the last branch of a cut-short split keeps the rest of the range
+        nhi = hi if (nxt is None or pick == len(branches) - 1) else min(hi, a[:k] + nxt)
+        if nlo >= nhi:
+            return first
         lo, hi = nlo, nhi
     return conn.execute(first_sql, (server_kind, lo, hi)).fetchone()
 
@@ -126,10 +183,11 @@ def sample_tracks(conn: Any, server_kind: str, folder: Optional[str], n: int = S
     else:
         low, high = folder_range(folder)
     picked: Dict[int, Tuple[int, int, str]] = {}
+    splits: Dict[Tuple[str, str], List[Optional[str]]] = {}
     for _ in range(n * 2):
         if len(picked) >= n:
             break
-        row = _random_row(conn, server_kind, low, high, rng)
+        row = _random_row(conn, server_kind, low, high, rng, splits)
         if not row:
             return []
         picked.setdefault(int(row[0]), (int(row[0]), int(row[1]), str(row[2])))
@@ -459,6 +517,10 @@ def _roll_up_artist_folders(votes: Counter, floor: int) -> Counter:
     with at least one other small guess are artist folders: their votes go to
     that parent. a real second library holds a big share and stays put."""
     out = Counter(votes)
+    # a folder that holds a real share on its own is a library: never roll
+    # small ones up into a parent above it, or two small sibling libraries
+    # would promote /mnt/user and swallow /mnt/user/music
+    big = [f for f, c in votes.items() if f and c >= floor]
     for _ in range(4):
         small: Dict[str, List[str]] = {}
         for folder, count in out.items():
@@ -468,6 +530,8 @@ def _roll_up_artist_folders(votes: Counter, floor: int) -> Counter:
         moved = False
         for parent, kids in small.items():
             if len(kids) < 2:
+                continue
+            if any(b != parent and inside(b, parent) for b in big):
                 continue
             for kid in kids:
                 out[parent] += out.pop(kid)
