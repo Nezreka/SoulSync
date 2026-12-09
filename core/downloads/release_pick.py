@@ -17,15 +17,20 @@ from running a settled release again):
   audio files of the release.
   - a plain pick lands as-is, like a soulseek as-is pick (the simple download
     path), but under ``<artist>/<album>``, never loose at the library root:
-    the files are grouped per album (tag, else folder) and each album takes
-    its own artist, so a discography or a mixed release lands as its albums.
-    a release too big for that (MAX_AS_IS_FILES) is refused with a note to
-    grab it as an album instead.
+    the files are grouped per album (tag, else folder, a CD1/Disc 2 folder
+    counting as the album above it, else the release's own album or name)
+    and album artist, and each album takes its album artist (else its main
+    artist), so a discography, a compilation or a mixed release lands as its
+    albums. one file per song (a FLAC+MP3 release keeps the FLAC). a release
+    with more songs than MAX_AS_IS_FILES is refused with a note to grab it
+    as an album instead.
   - an album grab holds each file to the album track it is (the disc breaks
     ties) and imports it through the full pipeline. files from another album
-    of the release, files that name none of its tracks and second copies of
-    a track (a FLAC+MP3 release keeps the FLAC) are left out, never filed
-    under a wrong track.
+    of the release (edition notes aside: "Rumours (Super Deluxe)" is still
+    Rumours), files that name none of its tracks and second copies of a
+    track are left out, never filed under a wrong track.
+- a release pick is never retried as a track from the Downloads page: its
+  plan lived on the context it used, so it is grabbed again from search.
   - a CUE-split image (one audio file of a whole disc plus a .cue sheet) is
     skipped with the reason: imported whole it would be one hour-long track.
 - ``requested``: a track-scoped Library v2 grab keeps the requested-track
@@ -82,7 +87,12 @@ MAX_AS_IS_FILES = 300
 FREE_SPACE_MARGIN = 256 * 1024 * 1024
 
 _LOSSLESS = {'.flac', '.wav', '.aiff', '.aif', '.ape', '.wv', '.dsf', '.dff', '.alac'}
-_LEADING_NUMBER = re.compile(r'^\s*(?:\d{1,2}[-.]?)?\d{1,3}\s*(?:[-._)]\s*|\s+)')
+# a track number only where it clearly is one: "03 - x", "3. x", "03_x",
+# "3) x", a zero-padded "03 x", a disc-track "1-02 x". never "99 Luftballons"
+_LEADING_NUMBER = re.compile(
+    r'^\s*(?:\d{1,2}-\d{1,3}\s*(?:[-._)]\s*|\s+)'      # 1-02 x, 1-02 - x
+    r'|\d{1,3}\s*(?:\s-\s|\.\s+|[_)]\s*)'               # 03 - x, 3. x, 03_x, 3) x (not "3.5 x")
+    r'|0\d{1,2}(?:\s+|-(?=\S)))')                       # 03 x, 03-x (never "10-Year Plan")
 
 
 def is_release_pick_source(username: Any) -> bool:
@@ -208,12 +218,96 @@ def _size(path: str) -> int:
 
 
 def clean_title(item) -> str:
-    """the file's title; an untagged file's name loses its track number"""
+    """the file's title; an untagged file's name loses its track number, but
+    only one that is clearly a track number ("03 - x", "3. x", "03 x",
+    "1-02 x"): "99 Luftballons" and "1999" keep theirs"""
     title = item.title or Path(item.path).stem
     if not getattr(item, 'tagged', False):
         stripped = _LEADING_NUMBER.sub('', title, count=1).strip()
         title = stripped or title
     return title
+
+
+def _without_edition(name: Any) -> str:
+    """an album title without its edition note: "Rumours (Super Deluxe)",
+    "Rumours [2004 Remaster]" and "Rumours" are one album; "&" is "and".
+    real subtitles stay ("Greatest Hits (Live)" is its own album)"""
+    from core.edition_grouping import edition_group_key
+
+    text = str(name or '').replace('_', ' ')
+    text = re.sub(r'\s*&\s*|\s+\+\s+', ' and ', text)
+    key = edition_group_key(text)
+    key = re.sub(r'[\(\[\{][\s\d,./-]*[\)\]\}]', ' ', key)       # "[2004 ]" left by a remaster note
+    return re.sub(r'\s+', ' ', key).strip(' -')
+
+
+def _album_core(name: Any) -> str:
+    return _text(_without_edition(name))
+
+
+def same_album(a: Any, b: Any) -> bool:
+    """two album titles name the same album, edition notes aside (both ways).
+    the variant/sequence check reads the titles without their edition notes,
+    so a remaster's year is never taken for a "Vol. 2011\""""
+    if not a or not b:
+        return False
+    from core.library2.native_enrich import titles_are_same_release
+    left, right = _without_edition(a), _without_edition(b)
+    return _text(left) == _text(right) and titles_are_same_release(left, right)
+
+
+def _folder_names_album(folder: str, album: str) -> bool:
+    core = _album_core(album)
+    return bool(core) and core in _text(folder.replace('_', ' '))
+
+
+_DISC_FOLDER = re.compile(r'^\s*(?:cd|disc|disk|dvd|side|vol(?:ume)?\.?)\s*[-_.#]?\s*\w{1,3}\b', re.IGNORECASE)
+_RELEASE_NOISE = re.compile(
+    r'\s*(?:[\(\[\{][^\)\]\}]*(?:\b(?:19|20)\d{2}\b|flac|mp3|aac|alac|ogg|web|vinyl|\bcd\b|lossless|'
+    r'\d+\s*(?:bit|khz|kbps)|\b(?:320|v0|v2)\b)[^\)\]\}]*[\)\]\}]'
+    r'|\s(?:flac|mp3|aac|web|vinyl|320|v0|lossless|24bit|16bit)\b.*)\s*$',
+    re.IGNORECASE)
+
+
+_SCENE_TAG = re.compile(r'(?:19|20)\d{2}|web|cd|cdda|vinyl|flac|mp3|aac|\d+bit|\d+khz|320|v0|lossless|retail',
+                        re.IGNORECASE)
+
+
+def _clean_release_name(name: str) -> str:
+    """an album name out of a release or folder name: no year, format or
+    quality tags ("Album (2020) [FLAC]" -> "Album")"""
+    text = str(name or '').replace('_', ' ').strip()
+    previous = None
+    while previous != text:
+        previous = text
+        text = _RELEASE_NOISE.sub('', text).strip(' -')
+    return text or str(name or '').strip()
+
+
+def _split_scene_name(name: str) -> Optional[Tuple[str, str]]:
+    """Artist-Album-(Edition)-WEB-2013-GRP -> (Artist, Album (Edition));
+    None when the name isn't scene style (it has spaces, or no tag)"""
+    text = str(name or '').strip()
+    if ' ' in text or '-' not in text:
+        return None
+    parts = [p.replace('_', ' ').strip() for p in text.split('-') if p.strip()]
+    for index, part in enumerate(parts):
+        if index >= 2 and _SCENE_TAG.fullmatch(part):
+            return parts[0], ' '.join(parts[1:index])
+    return None
+
+
+def _parse_release_name(name: str) -> Tuple[str, str]:
+    """(artist, album) out of a release or folder name, either may be ''"""
+    scene = _split_scene_name(name)
+    if scene:
+        return scene
+    try:
+        from core.acquisition.prowlarr_adapter import parse_release_title
+        artist, album = parse_release_title(name)
+    except Exception:  # noqa: BLE001 - a name we can't split is all album
+        artist, album = '', name
+    return (artist or '').strip(), _clean_release_name(album or name)
 
 
 def _is_cue_image(path: str) -> bool:
@@ -237,13 +331,28 @@ def _is_cue_image(path: str) -> bool:
     return False
 
 
-def _album_key(item, root: Optional[Path]) -> str:
-    if getattr(item, 'tagged', False) and item.album:
-        return item.album
+def _album_folder(item, root: Optional[Path]) -> Optional[Path]:
+    """the folder that is this file's album: a disc folder (CD1, Disc 2)
+    belongs to the album above it. None at (or above) the release's top"""
     parent = Path(item.path).parent
-    if root is not None and parent != root:
-        return parent.name
-    return ''
+    while root is not None and parent != root and _DISC_FOLDER.match(parent.name):
+        parent = parent.parent
+    if root is None or parent == root or root not in parent.parents:
+        return None
+    return parent
+
+
+def _song_key(item) -> tuple:
+    """which song of its album a file is, so a second format of it is seen
+    as a copy. the disc (tag, else a CD1/Disc 2 folder) keeps two discs'
+    same-named songs apart; a FLAC/ and an MP3/ folder are the same song"""
+    disc: Any = item.disc_number or 0
+    if not disc:
+        parent = Path(item.path).parent.name
+        disc = _text(parent) if _DISC_FOLDER.match(parent) else 0
+    if item.track_number:
+        return (disc, item.track_number)
+    return (disc, _text(clean_title(item)))
 
 
 def _rank(path: str) -> Tuple[int, int]:
@@ -331,15 +440,16 @@ def plan_files(context: Dict[str, Any], items: List[Any], *, username: str,
         by_track: Dict[Any, List[PlannedFile]] = {}
         for item in items:
             name = os.path.basename(item.path)
-            # a discography: another album's file never maps onto this one
+            # a discography: another album's file never maps onto this one.
+            # edition notes aside: "Rumours (Super Deluxe)" is still Rumours
             if getattr(item, 'tagged', False) and item.album and album_name \
-                    and _text(item.album) != _text(album_name):
+                    and not same_album(item.album, album_name):
                 result.left_out.append((name, f"from another album ({item.album})"))
                 continue
-            parent = Path(item.path).parent
-            if not (getattr(item, 'tagged', False) and item.album) and root is not None \
-                    and parent != root and album_name and _text(album_name) not in _text(parent.name):
-                result.left_out.append((name, f"in another folder ({parent.name})"))
+            folder = _album_folder(item, root)
+            if not (getattr(item, 'tagged', False) and item.album) and folder is not None \
+                    and album_name and not _folder_names_album(folder.name, album_name):
+                result.left_out.append((name, f"in another folder ({folder.name})"))
                 continue
             data = data_for(item, item.artist or plan.get('release_artist'), album_name)
             candidates = album_tracks
@@ -363,31 +473,74 @@ def plan_files(context: Dict[str, Any], items: List[Any], *, username: str,
         planned.sort(key=lambda f: Path(f.item.path).name.casefold())
         return planned
 
-    # a plain as-is pick: each album of the release under its own artist
-    if len(items) > MAX_AS_IS_FILES:
-        for item in items:
-            result.failed.append((os.path.basename(item.path),
-                                  f"too big for an as-is pick ({len(items)} songs): grab it for an "
+    return _plan_as_is(context, plan, items, root, result, data_for)
+
+
+def _plan_as_is(context, plan, items, root, result, data_for) -> List[PlannedFile]:
+    """a plain as-is pick: each album of the release under its own artist.
+
+    a file's album is its tag, else its album folder (a disc folder counts as
+    the album above it, a release-style folder name is cleaned), else the
+    release's own album, else the release's name: never loose at the root.
+    albums are told apart by album artist too, so two "Greatest Hits" never
+    merge; a compilation tagged Various Artists lands under that."""
+    display = release_display_name((context.get('search_result') or {}).get('filename'))
+    parsed_artist, parsed_album = _parse_release_name(display) if display else ('', '')
+    release_album = plan.get('release_album') or parsed_album or display
+    release_artist = plan.get('release_artist') or parsed_artist
+
+    # (album core, album artist) -> files; untagged files have no artist key
+    groups: Dict[Tuple[str, str], List[Any]] = {}
+    names: Dict[Tuple[str, str], Tuple[str, str]] = {}
+    for item in items:
+        tagged = getattr(item, 'tagged', False)
+        folder_artist = ''
+        if tagged and item.album:
+            album = item.album
+        else:
+            folder = _album_folder(item, root)
+            if folder is not None:
+                folder_artist, album = _parse_release_name(folder.name)
+            else:
+                album = release_album
+        owner = (getattr(item, 'album_artist', '') or item.artist or '') if tagged else ''
+        key = (_album_core(album) or _text(album), _text(owner))
+        names.setdefault(key, (album, folder_artist))
+        groups.setdefault(key, []).append(item)
+    # an untagged file joins the one tagged group of its album, if there is one
+    for key in [k for k in groups if not k[1]]:
+        tagged_twins = [k for k in groups if k[0] == key[0] and k[1]]
+        if len(tagged_twins) == 1:
+            groups[tagged_twins[0]].extend(groups.pop(key))
+
+    planned: List[PlannedFile] = []
+    for key, group in groups.items():
+        album, folder_artist = names[key]
+        album_artists = Counter(i.album_artist for i in group if getattr(i, 'album_artist', ''))
+        artists = Counter(i.artist for i in group if getattr(i, 'tagged', False) and i.artist)
+        artist = (album_artists.most_common(1)[0][0] if album_artists
+                  else artists.most_common(1)[0][0] if artists
+                  else folder_artist or release_artist or '')
+        # one file per song: a FLAC+MP3 release keeps the FLAC
+        by_song: Dict[Any, List[Any]] = {}
+        for item in group:
+            by_song.setdefault(_song_key(item), []).append(item)
+        for copies in by_song.values():
+            copies.sort(key=lambda i: _rank(i.path))
+            best = copies[0]
+            for extra in copies[1:]:
+                result.left_out.append((os.path.basename(extra.path),
+                                        f"another copy of {clean_title(best)} (took {os.path.basename(best.path)})"))
+            data = data_for(best, best.artist or artist, album)
+            data['artist_folder'] = artist
+            planned.append(PlannedFile(best, data))
+    # counted after the duplicate formats are dropped
+    if len(planned) > MAX_AS_IS_FILES:
+        for pf in planned:
+            result.failed.append((os.path.basename(pf.item.path),
+                                  f"too big for an as-is pick ({len(planned)} songs): grab it for an "
                                   "album in your library, or import it from the Import page"))
         return []
-    # an untagged file at the release's top is the release's own album, so it
-    # joins the tagged files of that album (and takes their artist)
-    groups: Dict[str, List[Any]] = {}
-    names: Dict[str, str] = {}
-    for item in items:
-        name = _album_key(item, root) or plan.get('release_album') or ''
-        key = _text(name)
-        names.setdefault(key, name)
-        groups.setdefault(key, []).append(item)
-    planned = []
-    for key, group in groups.items():
-        album = names[key]
-        artists = Counter(item.artist for item in group if getattr(item, 'tagged', False) and item.artist)
-        artist = artists.most_common(1)[0][0] if artists else (plan.get('release_artist') or '')
-        for item in group:
-            data = data_for(item, item.artist or artist, album)
-            data['artist_folder'] = artist
-            planned.append(PlannedFile(item, data))
     planned.sort(key=lambda f: Path(f.item.path).name.casefold())
     return planned
 
@@ -443,19 +596,45 @@ def _failure_reason(ctx: Dict[str, Any]) -> str:
     return ctx.get('_import_error') or 'the import did not take it'
 
 
-def _enough_space(planned: List[PlannedFile], transfer_dir: str) -> Optional[str]:
-    """None when the copies fit, else why not"""
-    need = sum(f.data.get('size') or 0 for f in planned) + FREE_SPACE_MARGIN
-    probe = Path(transfer_dir)
+def _existing(folder: str) -> Path:
+    probe = Path(folder)
     while not probe.exists() and probe.parent != probe:
         probe = probe.parent
+    return probe
+
+
+def _destination_root(context: Dict[str, Any], planned: List[PlannedFile], username: str) -> Optional[str]:
+    """where the imports put the files: the profile's or the selected
+    library, which need not be on the staging folder's drive"""
     try:
-        free = shutil.disk_usage(str(probe)).free
-    except OSError:
-        return None   # can't tell: the copy itself reports a full disk
-    if free < need:
-        return (f"not enough free space in {transfer_dir} "
-                f"({free // (1024 * 1024)} MB free, {need // (1024 * 1024)} MB needed)")
+        from core.imports.paths import transfer_root_for_context
+        return transfer_root_for_context(file_context(context, planned[0], username=username))
+    except Exception:  # noqa: BLE001 - the staging folder's check still runs
+        return None
+
+
+def _enough_space(planned: List[PlannedFile], *folders: Optional[str]) -> Optional[str]:
+    """None when the copies fit on every drive they pass through, else why
+    not. the staging copy and the final move share the space when they are
+    on one drive (a rename); on two drives each needs it"""
+    need = sum(f.data.get('size') or 0 for f in planned) + FREE_SPACE_MARGIN
+    drives: Dict[Any, str] = {}
+    for folder in folders:
+        if not folder:
+            continue
+        probe = _existing(folder)
+        try:
+            drives.setdefault(os.stat(probe).st_dev, folder)
+        except OSError:
+            continue
+    for folder in drives.values():
+        try:
+            free = shutil.disk_usage(str(_existing(folder))).free
+        except OSError:
+            continue   # can't tell: the copy itself reports a full disk
+        if free < need:
+            return (f"not enough free space in {folder} "
+                    f"({free // (1024 * 1024)} MB free, {need // (1024 * 1024)} MB needed)")
     return None
 
 
@@ -490,7 +669,8 @@ def import_whole_release(context_key: str, context: Dict[str, Any], audio_files:
         except Exception as exc:  # noqa: BLE001 - one unreadable file never stops the rest
             result.failed.append((name, f"couldn't read it: {exc}"))
     planned = plan_files(context, items, username=username, result=result)
-    no_room = _enough_space(planned, transfer_dir) if planned else None
+    no_room = (_enough_space(planned, transfer_dir, _destination_root(context, planned, username))
+               if planned else None)
     if no_room:
         result.failed.extend((os.path.basename(f.item.path), no_room) for f in planned)
         planned = []

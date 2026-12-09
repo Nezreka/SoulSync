@@ -9750,6 +9750,12 @@ def download_selected_candidate(task_id):
                 return jsonify({"error": "Task not found"}), 404
             if task['status'] not in ('not_found', 'failed'):
                 return jsonify({"error": f"Task is {task['status']}, not eligible for retry"}), 400
+            if task.get('_release_pick'):
+                # a torrent/usenet release picked from search: its import
+                # plan lived on the old context, and a candidate retry would
+                # import whatever comes back as one track. grab it again
+                return jsonify({"error": "This is a whole release picked from search: "
+                                         "search for it again to grab it"}), 409
 
             batch_id = task.get('batch_id')
             track_info = task.get('track_info', {})

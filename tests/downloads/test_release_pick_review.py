@@ -174,12 +174,14 @@ def test_a_discography_lands_as_its_albums_under_their_own_artists(real, task):
     rel = real.client / 'Various - Collection'
     a = _audio(rel / 'X' / '01 a.flac', title='A', artist='Artist A', album='Album X')
     b = _audio(rel / 'Y' / '01 b.mp3', ext='mp3', title='B', artist='Artist B', album='Album Y')
-    c = _audio(rel / 'Z (2001)' / '03 - Cee.flac')             # untagged: its folder is its album
-    _finish(real, _plain_context(artist='Various'), [a, b, c])
+    c = _audio(rel / 'Z (2001) [FLAC]' / '03 - Cee.flac')     # untagged: its folder is its album
+    d = _audio(rel / 'Artist D - Album W (1999)' / 'CD2' / '01 - Dee.flac')   # a disc folder: the album above
+    _finish(real, _plain_context(artist='Various'), [a, b, c, d])
     assert (real.library / 'Artist A' / 'Album X' / '01 a.flac').exists()
     assert (real.library / 'Artist B' / 'Album Y' / '01 b.mp3').exists()
-    assert (real.library / 'Various' / 'Z (2001)' / '03 - Cee.flac').exists()
-    assert _tags(real.library / 'Various' / 'Z (2001)' / '03 - Cee.flac')['title'] == 'Cee'
+    assert (real.library / 'Various' / 'Z' / '03 - Cee.flac').exists()
+    assert _tags(real.library / 'Various' / 'Z' / '03 - Cee.flac')['title'] == 'Cee'
+    assert (real.library / 'Artist D' / 'Album W' / '01 - Dee.flac').exists()
 
 
 def test_a_cue_image_is_skipped_with_its_reason_and_the_rest_import(real, task):
@@ -452,3 +454,153 @@ def test_a_claim_is_let_go_when_the_import_raises():
             assert rp.is_claimed('h')
             raise RuntimeError
     assert not rp.is_claimed('h')
+
+
+# ---------------------------------------------------------------------------
+# round three: editions, album artists, disc folders, formats, names
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize('tag', ['Album (Deluxe Edition)', 'Album [2004 Remaster]', 'ALBUM (Super Deluxe)',
+                                 'Album - Remastered 2011'])
+def test_an_album_grab_takes_its_files_whatever_the_edition_tag_says(tmp_path, tag):
+    rel = tmp_path / 'client' / 'R'
+    files = [_audio(rel / '01 Intro.flac', title='Intro', album=tag, tracknumber=1)]
+    rec = _Recorder()
+    result = rp.import_whole_release('k', _album_context([_track(1, 'Intro', 1)]), [str(f) for f in files],
+                                     str(tmp_path / 'lib'), process_file=rec,
+                                     copy_file=_copy_into(tmp_path / 'lib'), read_file=read_release_file)
+    assert rec.calls == [(1, '01 Intro.flac')] and result.left_out == []
+
+
+def test_edition_notes_fold_both_ways_but_subtitles_and_sequels_never():
+    assert rp.same_album('Rumours (Super Deluxe)', 'Rumours')
+    assert rp.same_album('Rumours', 'Rumours [2004 Remaster]')
+    assert rp.same_album('Rock & Roll', 'Rock and Roll')
+    assert not rp.same_album('Greatest Hits (Live)', 'Greatest Hits')
+    assert not rp.same_album('Volume 2', 'Volume 3')
+    assert not rp.same_album('Album', '')
+
+
+def test_an_album_grabs_disc_folders_are_its_own(tmp_path):
+    rel = tmp_path / 'client' / 'Artist - Album (Deluxe)'
+    files = [_audio(rel / 'Album' / 'CD1' / '01 Intro.flac'), _audio(rel / 'Album' / 'Disc 2' / '01 Outro.flac')]
+    rec = _Recorder()
+    result = rp.import_whole_release('k', _album_context([_track(1, 'Intro', 1, 1), _track(2, 'Outro', 1, 2)]),
+                                     [str(f) for f in files], str(tmp_path / 'lib'), process_file=rec,
+                                     copy_file=_copy_into(tmp_path / 'lib'), read_file=read_release_file)
+    assert sorted(t for t, _ in rec.calls) == [1, 2] and result.left_out == []
+
+
+def test_a_compilation_lands_under_its_album_artist(real, task):
+    rel = real.client / 'VA - Hits'
+    files = [_audio(rel / f'0{i} s.flac', title=f'S{i}', artist=f'Singer {i}', albumartist='Various Artists',
+                    album='Hits', tracknumber=i) for i in (1, 2)]
+    _finish(real, _plain_context(artist='VA'), files)
+    folder = real.library / 'Various Artists' / 'Hits'
+    assert sorted(p.name for p in folder.iterdir()) == ['01 s.flac', '02 s.flac']
+    assert _tags(folder / '01 s.flac')['artist'] == 'Singer 1'          # the song keeps its own artist
+
+
+def test_two_greatest_hits_by_two_artists_never_merge(real, task):
+    rel = real.client / 'Hits Pack'
+    a = _audio(rel / 'a' / '01 x.flac', title='X', artist='Abba', albumartist='Abba', album='Greatest Hits')
+    q = _audio(rel / 'q' / '01 y.flac', title='Y', artist='Queen', albumartist='Queen', album='Greatest Hits')
+    _finish(real, _plain_context(), [a, q])
+    assert (real.library / 'Abba' / 'Greatest Hits' / '01 x.flac').exists()
+    assert (real.library / 'Queen' / 'Greatest Hits' / '01 y.flac').exists()
+
+
+def test_an_as_is_flac_and_mp3_release_imports_the_flac_once(real, task):
+    rel = real.client / 'Artist - Album'
+    files = [_audio(rel / 'FLAC' / '01 - One.flac', title='One', artist='Artist', album='Album', tracknumber=1),
+             _audio(rel / 'MP3' / '01 - One.mp3', ext='mp3', title='One', artist='Artist', album='Album',
+                    tracknumber=1)]
+    _finish(real, _plain_context(), files)
+    assert sorted(p.name for p in (real.library / 'Artist' / 'Album').iterdir()) == ['01 - One.flac']
+    assert task['release_summary'].startswith('imported 1 of 2; 1 left out: 01 - One.mp3: another copy of One')
+
+
+def test_the_as_is_cap_counts_songs_not_formats(real, task, monkeypatch):
+    monkeypatch.setattr(rp, 'MAX_AS_IS_FILES', 2)
+    rel = real.client / 'R'
+    files = []
+    for i in (1, 2):
+        files.append(_audio(rel / 'FLAC' / f'0{i} t.flac', title=f'T{i}', artist='A', album='B', tracknumber=i))
+        files.append(_audio(rel / 'MP3' / f'0{i} t.mp3', ext='mp3', title=f'T{i}', artist='A', album='B',
+                            tracknumber=i))
+    _finish(real, _plain_context(), files)
+    assert task['status'] == 'completed' and task['release_summary'].startswith('imported 2 of 4')
+
+
+def test_untagged_root_files_without_a_release_album_go_under_the_release_name(real, task):
+    ctx = _plain_context(artist='', album='')
+    ctx['search_result']['filename'] = 'tok||Some Band - Some Record (2019) [FLAC]'
+    one = _audio(real.client / 'R' / '01 - First.flac')
+    _finish(real, ctx, [one])
+    assert (real.library / 'Some Band' / 'Some Record' / '01 - First.flac').exists()
+    assert not list(real.library.glob('*.flac'))
+
+
+@pytest.mark.parametrize('name, title', [
+    ('03 - Cee', 'Cee'), ('3. Cee', 'Cee'), ('03 Cee', 'Cee'), ('03_Cee', 'Cee'), ('1-02 Bee', 'Bee'),
+    ('03-Cee', 'Cee'), ('99 Luftballons', '99 Luftballons'), ('1999', '1999'), ('10-Year Plan', '10-Year Plan'),
+    ('3.5 Stars', '3.5 Stars'), ('22 Acacia Avenue', '22 Acacia Avenue'),
+])
+def test_only_a_clear_track_number_comes_off_an_untagged_title(name, title):
+    assert rp.clean_title(SimpleNamespace(path=f'/r/{name}.flac', title=name, tagged=False)) == title
+
+
+@pytest.mark.parametrize('name, parsed', [
+    ('Artist - Album (2020) [FLAC]', ('Artist', 'Album')),
+    ('Fleetwood_Mac-Rumours-(Super_Deluxe)-WEB-2013-GRP', ('Fleetwood Mac', 'Rumours (Super Deluxe)')),
+    ('Artist-Album-2004-FLAC', ('Artist', 'Album')),
+    ('Various Artists - Now 99 (2018) MP3 320', ('Various Artists', 'Now 99')),
+    ('Z (2001)', ('', 'Z')),
+])
+def test_release_and_scene_names_give_artist_and_album(name, parsed):
+    assert rp._parse_release_name(name) == parsed
+
+
+def test_free_space_is_checked_on_the_destination_drive_too(tmp_path, monkeypatch):
+    staging, library = tmp_path / 'staging', tmp_path / 'library'
+    staging.mkdir()
+    library.mkdir()
+    devices = {str(staging): 1, str(library): 2}
+    real_stat = rp.os.stat
+    monkeypatch.setattr(rp.os, 'stat', lambda p, *a, **k: SimpleNamespace(st_dev=devices[str(p)])
+                        if str(p) in devices else real_stat(p, *a, **k))
+    free = {str(staging): 10 ** 12, str(library): 1024}
+    monkeypatch.setattr(rp.shutil, 'disk_usage', lambda p: SimpleNamespace(free=free[str(p)]))
+    pf = rp.PlannedFile(SimpleNamespace(path='x'), {'size': 10})
+    assert rp._enough_space([pf], str(staging)) is None
+    assert 'not enough free space in ' + str(library) in rp._enough_space([pf], str(staging), str(library))
+
+
+def test_the_import_checks_the_profiles_library_drive(tmp_path, monkeypatch):
+    import core.imports.paths as paths
+    seen = []
+    monkeypatch.setattr(paths, 'transfer_root_for_context', lambda ctx: str(tmp_path / 'their-library'))
+    monkeypatch.setattr(rp, '_enough_space', lambda planned, *folders: seen.append(folders) or 'no room')
+    one = _audio(tmp_path / 'client' / 'R' / '01.flac', title='One', artist='A', album='B')
+    result = rp.import_whole_release('k', _plain_context(), [str(one)], str(tmp_path / 'lib'),
+                                     process_file=_Recorder(), copy_file=_copy_into(tmp_path / 'lib'),
+                                     read_file=read_release_file)
+    assert seen == [(str(tmp_path / 'lib'), str(tmp_path / 'their-library'))]
+    assert result.failed == [('01.flac', 'no room')]
+
+
+def test_a_release_pick_is_never_retried_as_a_track():
+    web_server = pytest.importorskip('web_server')
+    with tasks_lock:
+        download_tasks['t-x'] = {'status': 'failed', 'username': 'torrent', 'filename': 'tok||R',
+                                 '_release_pick': True, rp.DONE_KEY: True, 'track_info': {}}
+    try:
+        resp = web_server.app.test_client().post('/api/downloads/task/t-x/download-candidate',
+                                                 json={'username': 'torrent', 'filename': 'tok2||R2'})
+        assert resp.status_code == 409 and 'search for it again' in resp.get_json()['error']
+        assert download_tasks['t-x']['status'] == 'failed'
+        from core.downloads.status import _row_extras
+        assert _row_extras(download_tasks['t-x'])['release_pick'] is True
+    finally:
+        with tasks_lock:
+            download_tasks.pop('t-x', None)

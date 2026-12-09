@@ -40,6 +40,7 @@ class ReleaseFile:
     disc_number: int = 0
     duration_ms: float = 0
     tagged: bool = False
+    album_artist: str = ""
 
 
 def _text(value: Any) -> str:
@@ -72,6 +73,7 @@ def read_release_file(path: str) -> ReleaseFile:
         _number(tags.get("disc_number")),
         duration,
         not tags.get("error") and bool(tags.get("title")),
+        str(tags.get("album_artist") or ""),
     )
 
 

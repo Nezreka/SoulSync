@@ -383,6 +383,9 @@ def _row_extras(task: dict) -> dict:
     row reads "MP3 320 → FLAC" and the Upgrades filter can find it."""
     info = task.get('upgrade_of')
     extras = {'upgrade_of': dict(info) if isinstance(info, dict) else None}
+    if task.get('_release_pick'):
+        # a whole release, not a track: the row offers no candidate retry
+        extras['release_pick'] = True
     if task.get('release_summary'):
         # a torrent/usenet release picked from search: what its import did,
         # and whether some of its songs didn't make it (release_pick)

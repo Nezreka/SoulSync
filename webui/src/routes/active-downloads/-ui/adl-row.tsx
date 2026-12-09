@@ -339,10 +339,13 @@ export function AdlRow({
     ['pending', 'queued'].includes(String(dl.status)) && !dl.is_persistent_history;
   // a live failed task is still in memory, so the inspector can search for
   // it and /download-candidate can restart it. history rows can't.
+  // a torrent/usenet release picked from search is a whole release, not a
+  // track: it's grabbed again from search, never from the inspector
   const canSearch =
     canInspect &&
     (dl.status === 'failed' || dl.status === 'not_found') &&
-    !dl.is_persistent_history;
+    !dl.is_persistent_history &&
+    !dl.release_pick;
   const historyId = dl.status === 'completed' ? verificationHistoryId(dl) : null;
   // failed rows live only in memory, so a history row is never one of them
   const removable =

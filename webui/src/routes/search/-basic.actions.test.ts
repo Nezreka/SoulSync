@@ -97,9 +97,25 @@ describe('downloadTrack', () => {
     await downloadTrack(track());
     expect(toasts).toEqual([{ message: 'Failed to start download', type: 'error' }]);
   });
+
+  it('says so when a release started but the Downloads page could not take it', async () => {
+    stubDownload({ success: true, warning: "won't be imported by itself" });
+    await downloadTrack(track({ username: 'torrent' }));
+    expect(toasts).toEqual([{ message: "won't be imported by itself", type: 'warning' }]);
+  });
 });
 
 describe('downloadAlbum', () => {
+  it('gives an album release the warning too', async () => {
+    stubDownload({
+      success: true,
+      message: 'Started 1/1',
+      warning: 'import it from the Import page',
+    });
+    await downloadAlbum(album());
+    expect(toasts).toEqual([{ message: 'import it from the Import page', type: 'warning' }]);
+  });
+
   it('posts the album whole, tracks included', async () => {
     // The server iterates `tracks` itself; stripping them would queue nothing.
     const bodies = stubDownload({ success: true, message: 'Started 2 tracks' });

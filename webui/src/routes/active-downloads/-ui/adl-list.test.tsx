@@ -344,6 +344,10 @@ describe('AdlRow', () => {
       cleanup();
       const book = render(<AdlRow dl={row({ status: 'failed' })} canInspect={false} />);
       expect(book.container.querySelector('.dlc-acts .dlc-btn-primary')).toBeNull();
+      cleanup();
+      // a torrent/usenet release picked from search is grabbed again from search
+      const release = render(<AdlRow dl={row({ status: 'failed', release_pick: true })} />);
+      expect(release.container.querySelector('.dlc-acts .dlc-btn-primary')).toBeNull();
     });
   });
 

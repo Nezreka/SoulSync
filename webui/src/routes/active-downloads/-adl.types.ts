@@ -66,6 +66,8 @@ export interface AdlDownload {
    * of its songs didn't make it.
    */
   release_summary?: string | null;
+  /** Live rows only — a torrent/usenet release picked from search. */
+  release_pick?: boolean;
   release_partial?: boolean;
   /** Live rows only — retry-engine attempt info. */
   retry_info?: string | number | null;
