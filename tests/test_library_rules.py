@@ -1111,6 +1111,107 @@ def test_an_old_folder_windows_will_not_rename_is_retried(config, db, folders, e
     assert (extras["Underground"] / "Basement" / "Demo" / "cover.jpg").is_file()
 
 
+def test_recovery_never_touches_a_move_in_flight(config, db, folders, extras, monkeypatch):
+    main, _ = folders
+    monkeypatch.setattr(R, "request_media_scan", lambda reason: True)
+    monkeypatch.setattr(R, "_same_drive", lambda src, dst: False)
+    shown = _owned_demo(db, main)
+    tmp = R._beside(str(extras["Underground"] / "Basement" / "Demo"), R.MOVING_SUFFIX)
+    seen = []
+    real_copy = R._copy_file
+
+    def copy_while_a_scan_recovers(a, b):
+        real_copy(a, b)
+        if not seen:
+            # a media server scan (or a job starting) runs recovery now,
+            # with no job marked running: the live copy is not its business
+            seen.append(R.recover_moves(db))
+            seen.append(os.path.isdir(tmp))
+    monkeypatch.setattr(R, "_copy_file", copy_while_a_scan_recovers)
+    done = R.move_owned(apply=True, database=db, library="underground", album_ids=shown)
+    assert seen == [[], True]
+    assert done["moved"] == 1 and _journal_rows(db) == []
+    # and once the album is done, recovery runs again
+    assert R._moves_lock.acquire(blocking=False)
+    R._moves_lock.release()
+
+
+def _rename_blocked(monkeypatch):
+    real_rename = os.rename
+
+    def locked(a, b):
+        if str(b).endswith(R.OLD_SUFFIX):
+            raise PermissionError("[WinError 32] the folder is in use")
+        real_rename(a, b)
+    monkeypatch.setattr(os, "rename", locked)
+    return real_rename
+
+
+def test_a_retry_never_deletes_a_file_the_library_took_back(config, db, folders, extras,
+                                                            monkeypatch):
+    main, _ = folders
+    monkeypatch.setattr(R, "request_media_scan", lambda reason: True)
+    monkeypatch.setattr(R, "_same_drive", lambda src, dst: False)
+    shown = _owned_demo(db, main)
+    src = main / "Basement" / "Demo"
+    real_rename = _rename_blocked(monkeypatch)
+    done = R.move_owned(apply=True, database=db, library="underground", album_ids=shown)
+    assert done["pending"] == 2
+    # while the old folder could not go, a media server scan took its track back in
+    with db._get_connection() as conn:
+        seed.track(conn, "Basement", "Demo", "Take 1", path=str(src / "01 - Take 1.flac"))
+        conn.commit()
+    monkeypatch.setattr(os, "rename", real_rename)
+    R.recover_moves(db)
+    # the file a row names stays where the row says; the rest went
+    assert (src / "01 - Take 1.flac").is_file()
+    assert not (src / "cover.jpg").exists()
+    assert _journal_rows(db) == []
+    # the row the move pointed at the copy still points at the copy
+    moved = extras["Underground"] / "Basement" / "Demo" / "01 - Take 1.flac"
+    assert str(moved) in _paths(db, "Take 1") and str(src / "01 - Take 1.flac") in _paths(db, "Take 1")
+
+
+def test_a_retag_of_the_copy_never_strands_the_old_files(config, db, folders, extras,
+                                                         monkeypatch):
+    main, _ = folders
+    monkeypatch.setattr(R, "request_media_scan", lambda reason: True)
+    monkeypatch.setattr(R, "_same_drive", lambda src, dst: False)
+    shown = _owned_demo(db, main)
+    src = main / "Basement" / "Demo"
+    real_rename = _rename_blocked(monkeypatch)
+    done = R.move_owned(apply=True, database=db, library="underground", album_ids=shown)
+    assert done["pending"] == 2
+    # the new copy is retagged before the retry: its size changes
+    moved = extras["Underground"] / "Basement" / "Demo"
+    (moved / "01 - Take 1.flac").write_bytes(b"x with a longer tag block")
+    monkeypatch.setattr(os, "rename", real_rename)
+    R.recover_moves(db)
+    # the old copy still goes: the retry deletes what the catalogue was pointed at
+    assert not src.exists() and _journal_rows(db) == []
+    assert (moved / "01 - Take 1.flac").read_bytes() == b"x with a longer tag block"
+
+
+def test_the_journal_keeps_what_the_catalogue_was_pointed_at(config, db, folders, extras,
+                                                             monkeypatch):
+    import json
+    import shutil
+    main, _ = folders
+    album_id = _owned_demo(db, main)[0]
+    src = main / "Basement" / "Demo"
+    dst = extras["Underground"] / "Basement" / "Demo"
+    files = R._tree_files(str(src))
+    shutil.copytree(src, dst)
+    os.remove(dst / "cover.jpg")  # one copied file is gone from the copy by now
+    _cut_short(db, album_id, src, dst, "placing", files=files)
+    _rename_blocked(monkeypatch)
+    R._finish_copy(db, album_id, str(src), str(dst), files, str(extras["Underground"]))
+    with db._get_connection() as conn:
+        saved = json.loads(conn.execute("SELECT files FROM lib2_library_moves").fetchone()[0])
+    # the retry deletes exactly what was pointed at: never the cover it has no copy of
+    assert sorted(saved) == ["01 - Take 1.flac"]
+
+
 def test_recovery_waits_for_a_running_move(config, db, folders, extras, monkeypatch):
     main, _ = folders
     album_id = _owned_demo(db, main)[0]

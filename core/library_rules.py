@@ -991,6 +991,10 @@ _MOVES_DDL = (
 # moving_root), so it never lands in a folder that is about to go
 _moving: Dict[int, str] = {}
 _moving_lock = threading.Lock()
+# held while one album moves, and for the whole of a recovery pass: a
+# recovery never acts on the journal row of a move that is running. a plain
+# lock, taken without waiting by recovery: it tries again later
+_moves_lock = threading.Lock()
 
 
 def _beside(path: str, suffix: str) -> str:
@@ -1150,18 +1154,42 @@ def _delete_compared(src: str, placed: Dict[str, List[int]]) -> Tuple[List[str],
     return [*_left_in(src), *(os.path.join(tomb, rel) for rel in kept)], []
 
 
+def _active_paths(database: Any, paths: Iterable[str]) -> Set[str]:
+    """the paths an active catalogue file row names"""
+    wanted = list(paths)
+    found: Set[str] = set()
+    with database._get_connection() as conn:
+        for start in range(0, len(wanted), 400):
+            chunk = wanted[start:start + 400]
+            marks = ",".join("?" for _ in chunk)
+            found.update(str(r[0]) for r in conn.execute(
+                f"SELECT path FROM lib2_track_files WHERE path IN ({marks})"
+                f" AND COALESCE(file_state, 'active') = 'active'", chunk).fetchall())
+    return found
+
+
 def _finish_copy(database: Any, album_id: int, src: str, dst: str,
-                 files: Dict[str, List[int]], library_root: str) -> Tuple[List[str], List[str]]:
+                 files: Dict[str, List[int]], library_root: str, *,
+                 placed: Optional[Dict[str, List[int]]] = None,
+                 repointed: bool = False) -> Tuple[List[str], List[str]]:
     """the copy is in place: point the catalogue at it, then delete the
     source files it replaces. a failed repoint removes the copy instead.
+    the files the catalogue was pointed at (``placed``) are saved in the
+    journal, so a retry deletes exactly those, whatever happened to the copy
+    since (a retag changes its size). a retry after the repoint
+    (``repointed``) never repoints again: a file the scanner took back in
+    the meantime keeps its row. a source file an active catalogue row names
+    is never deleted, it is left.
     returns (left, pending) as _delete_compared; with anything pending the
     journal stays at "deleting" and the next start tries again"""
-    placed = {rel: stamp for rel, stamp in files.items()
-              if os.path.isfile(os.path.join(dst, rel))
-              and os.path.getsize(os.path.join(dst, rel)) == stamp[0]}
-    _journal(database, album_id, stage="repointing")
+    if placed is None:
+        placed = {rel: stamp for rel, stamp in files.items()
+                  if os.path.isfile(os.path.join(dst, rel))
+                  and os.path.getsize(os.path.join(dst, rel)) == stamp[0]}
+    _journal(database, album_id, stage="repointing", files=placed)
     try:
-        _repoint(database, src, dst, only=placed)
+        if not repointed:
+            _repoint(database, src, dst, only=placed)
     except Exception:
         for rel in placed:
             try:
@@ -1173,13 +1201,24 @@ def _finish_copy(database: Any, album_id: int, src: str, dst: str,
         _journal(database, album_id)
         raise
     _journal(database, album_id, stage="deleting")
+    # a file the catalogue names again (a scan took the old copy back while
+    # it could not be removed) stays: deleting it would break that row
+    tomb = _beside(src, OLD_SUFFIX)
+    in_use = _active_paths(database, [os.path.join(base, rel) for rel in placed
+                                      for base in (src, tomb)])
+    kept = [rel for rel in placed
+            if os.path.join(src, rel) in in_use or os.path.join(tomb, rel) in in_use]
+    deletable = {rel: stamp for rel, stamp in placed.items() if rel not in kept}
     try:
-        left, pending = _delete_compared(src, placed)
+        left, pending = _delete_compared(src, deletable)
     except OSError as exc:
         # the library points at the copy now; the source is only a leftover
         logger.warning("[Secondary library] moved %s, but could not remove the old files yet,"
                        " will retry: %s", src, exc)
         left, pending = [], [*_left_in(src), *_left_in(_beside(src, OLD_SUFFIX))]
+    if kept:
+        logger.warning("[Secondary library] %d old file(s) of %s are in the library again,"
+                       " left where they are", len(kept), src)
     if not pending:
         _journal(database, album_id)
     return left, pending
@@ -1263,10 +1302,21 @@ def recover_moves(database: Any = None) -> List[Dict[str, Any]]:
     removed (open in another program) are tried again. runs at startup,
     after each media server scan and before each move, never during one.
     never raises"""
-    import shutil
     done: List[Dict[str, Any]] = []
     if move_job().get("state") == "running":
         return done  # its own steps are in the journal right now
+    # an album moving now (here, or a job that started a moment ago) holds
+    # this: its journal row is live. the next start or scan tries again
+    if not _moves_lock.acquire(blocking=False):
+        return done
+    try:
+        return _recover_moves(database, done)
+    finally:
+        _moves_lock.release()
+
+
+def _recover_moves(database: Any, done: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    import shutil
     try:
         database = _db(database)
         with database._get_connection() as conn:
@@ -1290,9 +1340,14 @@ def recover_moves(database: Any = None) -> List[Dict[str, Any]]:
                 if tmp and os.path.isdir(tmp):
                     shutil.rmtree(tmp, ignore_errors=True)
                 stamps = {k: list(v) for k, v in (json.loads(files or "{}") or {}).items()}
-                # keeps its journal while old files still can't be removed
+                # from "repointing" on, the journal holds the files the
+                # catalogue was pointed at: exactly those, never recounted
+                # from the copy. keeps its journal while old files still
+                # can't be removed
+                saved = stamps if stage in ("repointing", "deleting") else None
                 _left, pending = _finish_copy(database, int(album_id), src, dst, stamps,
-                                              os.path.dirname(dst))
+                                              os.path.dirname(dst), placed=saved,
+                                              repointed=stage == "deleting")
                 outcome = (f"{len(pending)} old file(s) still in use, will retry" if pending
                            else "finished")
             if mode == "rename" or stage == "copying":
@@ -1355,6 +1410,7 @@ def move_owned(apply: bool = False, database: Any = None,
         album_id = int(item["album_id"])
         with _moving_lock:
             _moving[album_id] = plan["folder"]
+        _moves_lock.acquire()
         try:
             left, pending = _move_folder(item["src"], item["dst"], database=_db(database),
                                          album_id=album_id, library_root=plan["folder"])
@@ -1381,6 +1437,7 @@ def move_owned(apply: bool = False, database: Any = None,
             result["failed"] += 1
             logger.warning("[Secondary library] could not move %s: %s", item["src"], exc)
         finally:
+            _moves_lock.release()
             with _moving_lock:
                 _moving.pop(album_id, None)
         if progress is not None:
