@@ -53,6 +53,8 @@ _ALLOWED_WINDOW = {
     # video-side.js: the hand-off to the React calendar (the dashboard's upcoming row)
     "window.videoOpenCalendar",
     "window.VideoSubtitles",
+    # play in soulsync's own player (#2525): video-play.js, a sibling video module
+    "window.VideoPlay",
     # the detail page's Your library tab (a React island) and the bridge it
     # calls back through - both video-side
     "window.VideoLibraryTab", "window.SoulSyncVideoDetail",

@@ -289,7 +289,8 @@ def test_every_player_route_declares_its_access():
     playlists = [r for r in rules if r not in discover and ("/playlists" in r.rule or r.rule.endswith("/top") or "/music/radio/" in r.rule or r.rule.endswith("/music/adventure") or r.rule.endswith("/request-track")
                                                                   or r.rule.endswith("/more"))]
     library = [r for r in rules if r not in own and r not in music and r not in playlists and r not in discover]
-    assert len(own) == 70 and len(library) == 15 and len(music) == 2 and len(playlists) == 7
+    # library includes POST /playable (#2525): which owned titles can play here
+    assert len(own) == 70 and len(library) == 16 and len(music) == 2 and len(playlists) == 7
     # soulsync's discovery playlists: the manager's discover gate, the same as its discover page
     assert len(discover) == 3
     for rule in discover:
