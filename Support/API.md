@@ -135,6 +135,7 @@ Some actions ask the browser to prove again that it's you: making an API key (ei
 - A password beats a PIN: a profile with both can only confirm with the password. While sign-in is OIDC only, only OIDC counts.
 - A profile with no password, PIN or OIDC link isn't asked. A profile with one but no way to use it right now gets `403 reauth_unavailable`.
 - One confirm lasts `security.step_up_minutes` (15 by default, 1 to 60) for that profile in that browser. A sign-in or sign-out drops it.
+- A sign-in lasts `security.session_days` (30 by default, 0 to 365) since the last visit: the session cookie gets an expiry and slides with each request. 0 is a browser-session cookie, gone when the browser closes. Signing out still ends it at once.
 - A per-profile key always gets `403 reauth_unavailable` here. An admin key from Settings isn't asked.
 
 ### Sign in through an auth proxy

@@ -13,7 +13,7 @@ _TEXTS = ("auth_proxy_groups_header", "auth_proxy_admin_groups", "oidc_admin_gro
 
 def check_auth_settings(sec: Mapping[str, Any]) -> Optional[str]:
     """None when every new auth key in ``sec`` is fine, else why not"""
-    from core.security import proxy_signin, step_up
+    from core.security import proxy_signin, session_lifetime, step_up
     for key in _BOOLS:
         if key in sec and not isinstance(sec[key], bool):
             return f"{key} is on or off"
@@ -30,6 +30,10 @@ def check_auth_settings(sec: Mapping[str, Any]) -> Optional[str]:
         if isinstance(raw, bool) or not isinstance(raw, int) \
                 or not step_up.MIN_MINUTES <= raw <= step_up.MAX_MINUTES:
             return f"Confirm-it's-you lasts {step_up.MIN_MINUTES} to {step_up.MAX_MINUTES} minutes."
+    if "session_days" in sec:
+        err = session_lifetime.check_setting(sec["session_days"])
+        if err:
+            return err
     if "auth_proxy_group_templates" in sec:
         rows = sec["auth_proxy_group_templates"]
         if not isinstance(rows, list) or len(rows) > 50:
