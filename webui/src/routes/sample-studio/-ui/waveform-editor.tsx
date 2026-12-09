@@ -473,7 +473,17 @@ export function WaveformEditor({
   const fineQuery = useQuery(
     studioPeaksQueryOptions(tier > PEAK_TIERS[0] ? track.id : null, tier, stemSource),
   );
-  const drawPeaks = tier > PEAK_TIERS[0] && fineQuery.data ? fineQuery.data : peaks;
+  // while a tier loads, the finest one already here for this track and stem
+  // (not the base 1500): zooming out and back in never blurs
+  const fineRef = useRef<{ key: string; data: SamplePeaks } | null>(null);
+  const fineKey = `${track.id}|${stemSource ?? ''}`;
+  if (fineQuery.data && tier > PEAK_TIERS[0]) {
+    const was = fineRef.current;
+    if (!was || was.key !== fineKey || fineQuery.data.buckets >= was.data.buckets)
+      fineRef.current = { key: fineKey, data: fineQuery.data };
+  }
+  const cachedFine = fineRef.current?.key === fineKey ? fineRef.current.data : undefined;
+  const drawPeaks = tier > PEAK_TIERS[0] ? (fineQuery.data ?? cachedFine ?? peaks) : peaks;
 
   const draw = useCallback(() => {
     const canvas = canvasRef.current;
@@ -502,7 +512,15 @@ export function WaveformEditor({
 
     // Waveform: one column per pixel of the visible window, so a deep zoom
     // stretches the buckets across the whole width instead of stopping short
-    const { min, max } = peaksForPixels(pk.min, pk.max, pk.duration_s, v.start, v.end, w);
+    const { min, max } = peaksForPixels(
+      pk.min,
+      pk.max,
+      pk.duration_s,
+      v.start,
+      v.end,
+      w,
+      pk.bucket_s,
+    );
     ctx.fillStyle = '#a8a49a';
     const mid = h / 2;
     for (let x = 0; x < min.length; x++) {
@@ -646,6 +664,7 @@ export function WaveformEditor({
       0,
       peaks.duration_s,
       w,
+      peaks.bucket_s,
     );
     ctx.fillStyle = '#6e6b63';
     const mid = h / 2;

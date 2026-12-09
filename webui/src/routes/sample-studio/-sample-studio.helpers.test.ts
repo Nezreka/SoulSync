@@ -7,7 +7,6 @@ import {
   beatInterval,
   clamp,
   describeRenderParams,
-  downsamplePeaks,
   formatKeyBpm,
   formatTime,
   fxFromStashEntry,
@@ -21,7 +20,6 @@ import {
   suggestChopName,
   suggestChops,
   tempoBucket,
-  visiblePeakSlice,
 } from './-sample-studio.helpers';
 import { DEFAULT_FX } from './-sample-studio.types';
 
@@ -64,24 +62,6 @@ describe('beat math', () => {
   });
 });
 
-describe('downsamplePeaks', () => {
-  it('reduces bucket count preserving extremes', () => {
-    const min = [-0.1, -0.9, -0.2, -0.3];
-    const max = [0.2, 0.4, 0.8, 0.1];
-    const out = downsamplePeaks(min, max, 2);
-    expect(out.min).toEqual([-0.9, -0.3]);
-    expect(out.max).toEqual([0.4, 0.8]);
-  });
-  it('passes through when target >= length', () => {
-    const out = downsamplePeaks([-0.5], [0.5], 4);
-    expect(out.min).toEqual([-0.5]);
-    expect(out.max).toEqual([0.5]);
-  });
-  it('handles empty input', () => {
-    expect(downsamplePeaks([], [], 10)).toEqual({ min: [], max: [] });
-  });
-});
-
 describe('qualityTier', () => {
   it('classifies by container first', () => {
     expect(qualityTier(900, 'song.flac')).toBe('lossless');
@@ -114,35 +94,6 @@ describe('clamp', () => {
     expect(clamp(5, 0, 10)).toBe(5);
     expect(clamp(-1, 0, 10)).toBe(0);
     expect(clamp(99, 0, 10)).toBe(10);
-  });
-});
-
-describe('visiblePeakSlice', () => {
-  const min = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
-  const max = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
-
-  it('returns the whole array for a full-track view', () => {
-    const s = visiblePeakSlice(min, max, 100, 0, 100);
-    expect(s.min).toEqual(min);
-    expect(s.max).toEqual(max);
-  });
-
-  it('slices to the visible window when zoomed', () => {
-    // 10 buckets over 100s → bucket 2..5 covers 20..50s.
-    const s = visiblePeakSlice(min, max, 100, 20, 50);
-    expect(s.min).toEqual([2, 3, 4]);
-    expect(s.max).toEqual([12, 13, 14]);
-  });
-
-  it('clamps out-of-range windows', () => {
-    const s = visiblePeakSlice(min, max, 100, -50, 500);
-    expect(s.min).toEqual(min);
-    expect(s.max).toEqual(max);
-  });
-
-  it('returns at least one bucket for a degenerate window', () => {
-    const s = visiblePeakSlice(min, max, 100, 50, 50);
-    expect(s.min.length).toBeGreaterThan(0);
   });
 });
 
@@ -363,8 +314,36 @@ describe('peaksForPixels (zoomed waveform)', () => {
   it('merges buckets when the window holds more than the width', () => {
     const out = peaksForPixels(min, max, 180, 0, 180, 300);
     expect(out.max).toHaveLength(300);
-    // 5 buckets a column: the loudest of them wins
-    expect(Math.max(...out.max)).toBe(1);
+    // 5 buckets a column: column 0 is buckets 0-4 (0.1..0.5), column 1 is 5-9
+    expect(out.max[0]).toBeCloseTo(0.5, 9);
+    expect(out.min[0]).toBeCloseTo(-0.5, 9);
+    expect(out.max[1]).toBeCloseTo(1, 9);
+    expect(out.min[1]).toBeCloseTo(-1, 9);
+  });
+
+  it('places buckets by their real length, so every tier lines up', () => {
+    // 100 buckets of 0.11 s over a 10.5 s track: bucket 90 starts at 9.9 s.
+    // duration/n would put 9.9 s at bucket 94 (0.4 s off)
+    const pulse = Array.from({ length: 100 }, (_, i) => (i === 90 ? 1 : 0));
+    const at = peaksForPixels(
+      pulse.map((v) => -v),
+      pulse,
+      10.5,
+      9.9,
+      9.95,
+      1,
+      0.11,
+    );
+    expect(at.max[0]).toBe(1);
+    const naive = peaksForPixels(
+      pulse.map((v) => -v),
+      pulse,
+      10.5,
+      9.9,
+      9.95,
+      1,
+    );
+    expect(naive.max[0]).toBe(0);
   });
 
   it('shows the right part of the track for the window', () => {

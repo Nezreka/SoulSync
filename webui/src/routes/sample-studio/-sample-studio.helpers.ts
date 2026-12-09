@@ -63,24 +63,6 @@ export function barCount(
 }
 
 /**
- * Slice a peaks array down to the visible time window before downsampling,
- * so a zoomed view renders the zoomed audio instead of the whole track.
- */
-export function visiblePeakSlice(
-  min: number[],
-  max: number[],
-  duration: number,
-  viewStart: number,
-  viewEnd: number,
-): { min: number[]; max: number[] } {
-  const n = Math.min(min.length, max.length);
-  if (n === 0 || duration <= 0) return { min: [], max: [] };
-  const i0 = clamp(Math.floor((viewStart / duration) * n), 0, n - 1);
-  const i1 = clamp(Math.ceil((viewEnd / duration) * n), i0 + 1, n);
-  return { min: min.slice(i0, i1), max: max.slice(i0, i1) };
-}
-
-/**
  * The waveform for one canvas: exactly `width` columns covering
  * [viewStart, viewEnd], each the min-of-mins / max-of-maxes of the buckets
  * its time range touches. Zoomed in past the peaks' own resolution, a bucket
@@ -94,6 +76,9 @@ export function peaksForPixels(
   viewStart: number,
   viewEnd: number,
   width: number,
+  /** the real length of one bucket (the server's bucket_s): its buckets are a
+   *  little longer than duration/n, and n*duration/n drifts at fine tiers */
+  bucketS?: number,
 ): { min: number[]; max: number[] } {
   const n = Math.min(min.length, max.length);
   const cols = Math.max(0, Math.floor(width));
@@ -101,13 +86,14 @@ export function peaksForPixels(
   const outMin: number[] = Array.from({ length: cols }, () => 0);
   const outMax: number[] = Array.from({ length: cols }, () => 0);
   const span = viewEnd - viewStart;
-  const perSec = n / duration;
+  const perSec = bucketS && bucketS > 0 ? 1 / bucketS : n / duration;
   for (let x = 0; x < cols; x++) {
     const t0 = viewStart + (x / cols) * span;
     const t1 = viewStart + ((x + 1) / cols) * span;
     if (t1 <= 0 || t0 >= duration) continue;
     const i0 = clamp(Math.floor(t0 * perSec), 0, n - 1);
-    const i1 = clamp(Math.ceil(t1 * perSec), i0 + 1, n);
+    // less a hair: float error put 5.000000001 at ceil 6, one bucket into the next column
+    const i1 = clamp(Math.ceil(t1 * perSec - 1e-9), i0 + 1, n);
     let lo = Infinity;
     let hi = -Infinity;
     for (let j = i0; j < i1; j++) {
@@ -129,37 +115,6 @@ export function peakTierFor(duration: number, viewSpan: number, width: number): 
   if (!(duration > 0) || !(viewSpan > 0) || !(width > 0)) return PEAK_TIERS[0];
   const wanted = Math.ceil((width * duration) / viewSpan);
   return PEAK_TIERS.find((t) => t >= wanted) ?? PEAK_TIERS[PEAK_TIERS.length - 1];
-}
-
-/**
- * Downsample a peaks array to exactly `target` buckets by taking the
- * min-of-mins / max-of-maxes per window. Used when the cached peaks
- * (e.g. 1500 buckets) don't match the canvas pixel width.
- */
-export function downsamplePeaks(
-  min: number[],
-  max: number[],
-  target: number,
-): { min: number[]; max: number[] } {
-  if (target <= 0) return { min: [], max: [] };
-  const n = Math.min(min.length, max.length);
-  if (n === 0) return { min: [], max: [] };
-  if (target >= n) return { min: min.slice(0, n), max: max.slice(0, n) };
-  const outMin: number[] = Array.from({ length: target }, () => 0);
-  const outMax: number[] = Array.from({ length: target }, () => 0);
-  for (let i = 0; i < target; i++) {
-    const start = Math.floor((i * n) / target);
-    const end = Math.max(start + 1, Math.floor(((i + 1) * n) / target));
-    let lo = Infinity;
-    let hi = -Infinity;
-    for (let j = start; j < end; j++) {
-      if (min[j] < lo) lo = min[j];
-      if (max[j] > hi) hi = max[j];
-    }
-    outMin[i] = lo === Infinity ? 0 : lo;
-    outMax[i] = hi === -Infinity ? 0 : hi;
-  }
-  return { min: outMin, max: outMax };
 }
 
 export type QualityTier = 'hires' | 'lossless' | 'high' | 'other' | 'unknown';
