@@ -74,6 +74,8 @@ export interface SampleKey {
 export interface SamplePeaks {
   buckets: number;
   duration_s: number;
+  /** seconds per bucket (servers before it was sent: duration_s / buckets) */
+  bucket_s?: number;
   min: number[];
   max: number[];
 }

@@ -20,6 +20,8 @@ import {
   PathField,
   Pills,
   Row,
+  pillEdges,
+  pillScrollFor,
   SecretField,
   SectionLabel,
   Segmented,
@@ -80,6 +82,104 @@ describe('Pills', () => {
     render(<Pills label="Downloads" items={items} value="sources" onChange={() => undefined} />);
     expect(screen.getByTitle('Needs a look')).toBeTruthy();
     expect(screen.getByRole('tab', { name: /Filtering/ }).textContent).toBe('Filtering3');
+  });
+});
+
+describe('Pills on a narrow window', () => {
+  // the row scrolls with its scrollbar hidden: Library's fifth pill
+  // (Subtitles) was cut off with nothing to say it was there
+  it('says which ends hide pills', () => {
+    expect(pillEdges(0, 600, 600)).toEqual({ start: false, end: false });
+    expect(pillEdges(0, 320, 620)).toEqual({ start: false, end: true });
+    expect(pillEdges(300, 320, 620)).toEqual({ start: true, end: false });
+    expect(pillEdges(150, 320, 620)).toEqual({ start: true, end: true });
+  });
+  it('scrolls a pill cut off at either end clear of the fade, and leaves a whole one alone', () => {
+    // pad = the 36px fade + 4
+    expect(pillScrollFor(500, 90, 0, 320)).toBe(500 + 90 + 40 - 320);
+    expect(pillScrollFor(60, 90, 200, 320)).toBe(20);
+    expect(pillScrollFor(100, 90, 0, 320)).toBeNull();
+  });
+  it('lines up the start of a pill wider than the row can show', () => {
+    expect(pillScrollFor(400, 300, 0, 320)).toBe(360);
+    expect(pillScrollFor(400, 300, 360, 320)).toBeNull();
+  });
+  it('fades the cut-off end and brings the open pill into view, measured from the row', () => {
+    const libraryPills = [
+      { key: 'folders', label: 'Folders' },
+      { key: 'naming', label: 'Naming' },
+      { key: 'tags', label: 'Tags and artwork' },
+      { key: 'import', label: 'Import and files' },
+      { key: 'subtitles', label: 'Subtitles' },
+    ];
+    const order = libraryPills.map((p) => p.key);
+    // the row sits 70px into the page (a sidebar), as it does for real: a
+    // pill's offsetLeft is from the page, so only the rects place it in the row
+    const ROW_LEFT = 70;
+    const sizes = (name: 'clientWidth' | 'scrollWidth', value: number) =>
+      vi.spyOn(HTMLElement.prototype, name, 'get').mockImplementation(function (this: HTMLElement) {
+        return this.getAttribute('role') === 'tablist' ? value : 0;
+      });
+    const restore = [sizes('clientWidth', 320), sizes('scrollWidth', 640)];
+    const offsets = vi
+      .spyOn(HTMLElement.prototype, 'offsetLeft', 'get')
+      .mockImplementation(function (this: HTMLElement) {
+        // page-relative, like a positioned .page ancestor would give
+        return ROW_LEFT + order.indexOf(this.dataset.view ?? '') * 128;
+      });
+    const rects = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: HTMLElement) {
+        const row = this.closest('[role="tablist"]') as HTMLElement | null;
+        if (this.getAttribute('role') === 'tablist') {
+          return {
+            left: ROW_LEFT,
+            right: ROW_LEFT + 320,
+            width: 320,
+            top: 0,
+            bottom: 30,
+            height: 30,
+            x: ROW_LEFT,
+            y: 0,
+            toJSON: () => ({}),
+          } as DOMRect;
+        }
+        const left =
+          ROW_LEFT + order.indexOf(this.dataset.view ?? '') * 128 - (row?.scrollLeft ?? 0);
+        return {
+          left,
+          right: left + 120,
+          width: 120,
+          top: 0,
+          bottom: 30,
+          height: 30,
+          x: left,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      });
+    try {
+      const { rerender } = render(
+        <Pills label="Library" items={libraryPills} value="folders" onChange={() => undefined} />,
+      );
+      const row = screen.getByRole('tablist');
+      expect(row.hasAttribute('data-fade-end')).toBe(true);
+      expect(row.hasAttribute('data-fade-start')).toBe(false);
+      rerender(
+        <Pills label="Library" items={libraryPills} value="subtitles" onChange={() => undefined} />,
+      );
+      // subtitles sits at 512..632 in the row: it ends 40px clear of the edge
+      expect(row.scrollLeft).toBe(512 + 120 + 40 - 320);
+      rerender(
+        <Pills label="Library" items={libraryPills} value="naming" onChange={() => undefined} />,
+      );
+      // naming (128..248) was scrolled past the left: it starts 40px in
+      expect(row.scrollLeft).toBe(128 - 40);
+    } finally {
+      restore.forEach((r) => r.mockRestore());
+      offsets.mockRestore();
+      rects.mockRestore();
+    }
   });
 });
 
