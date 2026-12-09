@@ -5,6 +5,7 @@ import type {
   VideoMovieItem,
   VideoShowItem,
   VideoWishRowBase,
+  VideoWishWho,
 } from './-video.types';
 
 import { shortStamp } from './-wishlist.helpers';
@@ -221,6 +222,7 @@ export type VideoZoneKind =
   | 'unsearchable'
   | 'failed'
   | 'downloading'
+  | 'held'
   | 'awaiting'
   | 'hunting'
   | 'upgrade'
@@ -236,6 +238,7 @@ export const VIDEO_ZONE_ORDER: VideoZoneKind[] = [
   'unsearchable',
   'failed',
   'downloading',
+  'held',
   'awaiting',
   'hunting',
   'upgrade',
@@ -260,6 +263,7 @@ const ZONE_COPY: Record<VideoZoneKind, { title: string; sub: string }> = {
   unsearchable: { title: "Couldn't search", sub: "a source isn't set up or is down" },
   failed: { title: 'Keeps coming back empty', sub: 'searched three times or more' },
   downloading: { title: 'Downloading now', sub: 'on the way' },
+  held: { title: 'Waiting for a pick', sub: 'approved, a release gets picked by hand' },
   awaiting: { title: 'Not posted yet', sub: "the title is out there, this one isn't yet" },
   hunting: { title: 'Still hunting', sub: 'in line for the next pass' },
   upgrade: { title: 'Upgrading', sub: 'owned, watching for a better copy' },
@@ -286,6 +290,8 @@ export function rowZone(
 ): VideoZoneKind {
   const st = liveStatus(row, opts.muted);
   if (st === 'downloading') return 'downloading';
+  // #2199/#2517: held for a release pick, nothing searches it on its own
+  if (row.awaiting_selection && st !== 'downloaded') return 'held';
   if (opts.youtube && row.unavailable) return 'unavailable';
   if (isFailingItem(row, opts.muted)) {
     return (row.trouble && TROUBLE_ZONE[row.trouble]) || 'failed';
@@ -364,6 +370,7 @@ const HEADLINE: Partial<Record<VideoZoneKind, string>> = {
   failed: 'Keeps coming back empty',
   awaiting: 'Not posted yet',
   downloading: 'Downloading now',
+  held: 'Waiting for a pick',
   upgrade: 'Upgrading',
   notyet: 'Not out yet',
   muted: 'Not followed',
@@ -402,6 +409,8 @@ export function describeVideoRow(
     detail = `Own it in ${row.upgrade_from}, watching for a better copy.`;
   } else if (zone === 'notyet') {
     detail = "Not released yet, grabs automatically once it's out.";
+  } else if (zone === 'held') {
+    detail = 'Approved to be picked by hand: open Requests to pick a release.';
   } else if (zone === 'muted') {
     detail = "The show isn't followed, so its episodes aren't searched.";
   } else if (zone === 'hunting') {
@@ -547,6 +556,13 @@ function latestStamp(rows: VideoWishRowBase[]): string {
 }
 
 /** the quiet line under a show / channel orb: what's wrong, else how much is wanted. */
+/** #2517: a show card's line, then who it's for. */
+export function showCardMeta(show: VideoShowItem): string {
+  const meta = showMeta(show);
+  const who = show.source === 'youtube' ? '' : whoLine(show);
+  return who ? `${meta} · ${who}` : meta;
+}
+
 export function showMeta(show: VideoShowItem): string {
   const youtube = show.source === 'youtube';
   const eps = showEpisodes(show);
@@ -593,10 +609,36 @@ export function movieTarget(movie: VideoMovieItem): {
     : { ...base, video_library_id: movie.video_library_id ?? 0 };
 }
 
-/** #2029: the card line, with a copy's library first. */
+const SOURCE_WORDS: Record<string, string> = { seerr: 'Seerr', soulsync: 'Requests' };
+
+/**
+ * #2517: who it's for, in words. "asked by Maya via Seerr" from the approved
+ * requests behind it; in everyone's view, whose wishlists it's on when no
+ * request explains it. '' when there's nothing to say.
+ */
+export function whoLine(item: VideoWishWho): string {
+  const reqs = item.requests ?? [];
+  if (reqs.length) {
+    const people = [...new Set(reqs.map((r) => r.requester).filter(Boolean))] as string[];
+    const sources = [...new Set(reqs.map((r) => r.source || 'soulsync'))];
+    const via =
+      sources.length === 1 && sources[0] !== 'soulsync'
+        ? ` via ${SOURCE_WORDS[sources[0]] ?? sources[0]}`
+        : '';
+    return people.length ? `asked by ${people.join(', ')}${via}` : `requested${via}`;
+  }
+  const names = item.wanted_by_names ?? [];
+  if (names.length > 1) return `wanted by ${names.join(', ')}`;
+  if (names.length === 1) return `${names[0]}'s`;
+  return '';
+}
+
+/** #2029: the card line, with a copy's library first; #2517: then who it's for. */
 export function movieCardMeta(movie: VideoMovieItem): string {
   const meta = movieMeta(movie);
-  return movie.video_library_name ? `${movie.video_library_name} · ${meta}` : meta;
+  const who = whoLine(movie);
+  const line = movie.video_library_name ? `${movie.video_library_name} · ${meta}` : meta;
+  return who ? `${line} · ${who}` : line;
 }
 
 export function movieMeta(movie: VideoMovieItem): string {
@@ -608,6 +650,7 @@ export function movieMeta(movie: VideoMovieItem): string {
   } else if (zone === 'downloading') tail = 'downloading';
   else if (zone === 'upgrade') tail = `⇪ from ${movie.upgrade_from}`;
   else if (zone === 'notyet') tail = 'not out yet';
+  else if (zone === 'held') tail = 'waiting for a pick';
   else if (zone === 'done') tail = 'done';
   else tail = movie.library_id != null ? 'in library' : 'wanted';
   return movie.year ? `${movie.year} · ${tail}` : tail;

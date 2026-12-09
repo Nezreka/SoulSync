@@ -102,6 +102,46 @@ def _annotate_live_state(db, kind, items):
         logger.exception("wishlist live-state annotation failed")
 
 
+def _everyone() -> bool:
+    """?everyone=1 from someone who may see every profile's requests (#2517):
+    the wishlist of the whole server, each title once. anyone else asking for
+    it gets their own."""
+    if request.args.get("everyone") not in ("1", "true", "yes"):
+        return False
+    try:
+        from . import access
+        return bool(access.may_see_all_requests())
+    except Exception:  # noqa: BLE001 - unsure: their own
+        return False
+
+
+def _annotate_requests(db, kind, items, everyone: bool) -> None:
+    """#2517: each card says who asked for it and through what, from the
+    approved requests that haven't arrived yet, and in everyone's view whose
+    wishlists it is on (``wanted_by`` ids -> names). best-effort."""
+    try:
+        from .requests import _profiles_by_id
+        names = _profiles_by_id() if (everyone or items) else {}
+        reqs = db.open_requests_for("movie" if kind == "movie" else "show",
+                                    [it.get("tmdb_id") for it in items])
+        for it in items:
+            rows = reqs.get(it.get("tmdb_id")) or []
+            if rows:
+                it["requests"] = [{
+                    "id": r["id"],
+                    "requester": r.get("requester_name") or (names.get(int(r.get("profile_id") or 0)) or {}).get("name"),
+                    "source": r.get("source") or "soulsync",
+                    "season_number": r.get("season_number"),
+                    "episode_number": r.get("episode_number"),
+                    "held": r.get("acquisition") == "manual",
+                } for r in rows]
+            if everyone:
+                it["wanted_by_names"] = [(names.get(int(pid)) or {}).get("name") or f"Profile {pid}"
+                                         for pid in it.get("wanted_by") or []]
+    except Exception:   # noqa: BLE001 - the list shows without it
+        logger.exception("wishlist request annotation failed")
+
+
 def _annotate_trouble(kind, items):
     """Stamp each movie / episode row with ``trouble``: which kind of stuck its
     last search was (see core.video.wishlist_evidence.row_trouble), so the page
@@ -161,17 +201,21 @@ def register_routes(bp):
         from . import get_video_db
         try:
             db = get_video_db()
-            counts = db.wishlist_counts(profile_id=_profile())
+            everyone = _everyone()
+            whose = None if everyone else _profile()
+            counts = db.wishlist_counts(profile_id=whose)
             kind = request.args.get("kind")
             if kind in _KINDS:
                 res = db.query_wishlist(
                     kind, search=request.args.get("search", ""), sort=request.args.get("sort", "added"),
                     page=request.args.get("page", 1), limit=request.args.get("limit", 60),
-                    profile_id=_profile(),
+                    profile_id=whose,
                     # where it files (#2029): a copy's library, else its own's
                     video_library=request.args.get("video_library") or None)
                 _annotate_live_state(db, kind, res.get("items") or [])
                 _annotate_trouble(kind, res.get("items") or [])
+                _annotate_requests(db, kind, res.get("items") or [], everyone)
+                res["everyone"] = everyone
                 from .kids import filter_tmdb_items, video_cap
                 cap = video_cap()
                 if cap is not None:
@@ -216,7 +260,8 @@ def register_routes(bp):
         from . import get_video_db
         try:
             db = get_video_db()
-            counts = db.wishlist_counts(profile_id=_profile())  # {movie, show, episode, total(movie+ep)}
+            # {movie, show, episode, total(movie+ep)}; everyone's for #2517's view
+            counts = db.wishlist_counts(profile_id=None if _everyone() else _profile())
             yt = db.youtube_wishlist_counts(profile_id=_profile())  # {channel, video}  (its own table-shape)
             counts["video"] = yt.get("video", 0)
             counts["channel"] = yt.get("channel", 0)

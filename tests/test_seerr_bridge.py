@@ -116,8 +116,14 @@ def link(client, rid):
 
 
 def add_movie_file(h, tmdb):
-    h.sql("INSERT INTO movies (server_source, server_id, tmdb_id, title, added_at) "
-          "VALUES ('jellyfin', ?, ?, 'Landed', '2026-06-01 10:00:00')", ("m%d" % tmdb, tmdb))
+    h.sql("INSERT INTO movies (server_source, server_id, tmdb_id, title, added_at, has_file) "
+          "VALUES ('jellyfin', ?, ?, 'Landed', '2026-06-01 10:00:00', 1)", ("m%d" % tmdb, tmdb))
+
+
+def add_movie_row_without_file(h, tmdb):
+    """a row the library kept after its file was deleted"""
+    h.sql("INSERT INTO movies (server_source, server_id, tmdb_id, title, added_at, has_file) "
+          "VALUES ('jellyfin', ?, ?, 'Gone', '2026-06-01 10:00:00', 0)", ("g%d" % tmdb, tmdb))
 
 
 # ---- in: a request from seerr -------------------------------------------------
@@ -459,3 +465,61 @@ def test_video_events_start_a_sync_only_when_seerr_is_set(monkeypatch):
     sc.on_video_event("video_request_approved")       # one already running: runs again after
     assert len(started) == 1 and sc._sync_state["again"] is True
     monkeypatch.setitem(sc._sync_state, "again", False)
+
+
+# ---- #2516: available means a file, and an available seerr undid is said again ----
+
+def test_a_movie_row_without_its_file_is_not_available_in_seerr(wired, h, seerr):
+    add_movie_row_without_file(h, NEW_MOVIE)
+    seerr.add(31, media_id=3100, by={"plexUsername": "thibs_on_plex"})
+    hook(wired, default_payload(31))
+    wired.bridge.sync()
+    assert ("media", 3100, "available", False) not in seerr.pushes()
+    add_movie_file(h, NEW_MOVIE)
+    wired.bridge.sync()
+    assert seerr.pushes()[-1] == ("media", 3100, "available", False)
+
+
+def test_an_available_seerr_undid_is_said_again_once_per_round(wired, h, seerr):
+    seerr.add(32, media_id=3200, by={"plexUsername": "thibs_on_plex"})
+    hook(wired, default_payload(32))
+    add_movie_file(h, NEW_MOVIE)
+    wired.bridge.sync()
+    assert seerr.pushes()[-1] == ("media", 3200, "available", False)
+    told = len(seerr.pushes())
+
+    # seerr still has it: nothing to say
+    seerr.requests[32]["media"]["status"] = B.SEERR_MEDIA_AVAILABLE
+    assert wired.bridge.verify(now=1000.0) == 0
+    assert len(seerr.pushes()) == told
+
+    # seerr's own availability sync undid it (media server hadn't scanned yet)
+    seerr.requests[32]["media"]["status"] = 3
+    assert wired.bridge.verify(now=1000.0 + 60) == 0          # checked a minute ago: waits
+    assert wired.bridge.verify(now=1000.0 + B.VERIFY_EVERY_S + 1) == 1
+    assert seerr.pushes()[-1] == ("media", 3200, "available", False)
+
+
+def test_nothing_is_said_again_when_soulsync_lost_the_file_too(wired, h, seerr):
+    seerr.add(33, media_id=3300, by={"plexUsername": "thibs_on_plex"})
+    hook(wired, default_payload(33))
+    add_movie_file(h, NEW_MOVIE)
+    wired.bridge.sync()
+    told = len(seerr.pushes())
+    h.sql("UPDATE movies SET has_file=0 WHERE tmdb_id=?", (NEW_MOVIE,))
+    seerr.requests[33]["media"]["status"] = 1
+    assert wired.bridge.verify(now=5.0) == 0
+    assert len(seerr.pushes()) == told
+
+
+def test_the_status_round_syncs_and_checks_only_with_seerr_set(wired, h, seerr, monkeypatch):
+    calls = []
+    monkeypatch.setattr(wired.bridge, "sync", lambda only=None: calls.append("sync") or 0)
+    monkeypatch.setattr(wired.bridge, "verify", lambda now=None: calls.append("verify") or 0)
+    monkeypatch.setattr(sc, "enabled", lambda: True)
+    monkeypatch.setattr(sc, "seerr_remote", lambda: seerr)
+    sc.status_tick()
+    assert calls == ["sync", "verify"]
+    monkeypatch.setattr(sc, "seerr_remote", lambda: None)
+    sc.status_tick()
+    assert calls == ["sync", "verify"]

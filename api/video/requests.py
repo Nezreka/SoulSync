@@ -415,10 +415,16 @@ def sweep_arrivals():
     except Exception:  # noqa: BLE001 - the page still loads without it
         logger.exception("held video request settle failed")
     try:
-        return _sweep(get_video_db(), _notify)
+        arrived = _sweep(get_video_db(), _notify)
     except Exception:  # noqa: BLE001 - the page still loads without the sweep
         logger.exception("video request arrival sweep failed")
-        return 0
+        arrived = 0
+    try:      # #2517: an approved request that hasn't arrived stays wanted
+        from core.requests.video import keep_monitored
+        keep_monitored(get_video_db())
+    except Exception:  # noqa: BLE001 - the page still loads without it
+        logger.exception("approved video request re-wish failed")
+    return arrived
 
 
 def file_request(body):

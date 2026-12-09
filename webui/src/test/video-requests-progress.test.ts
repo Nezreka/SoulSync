@@ -99,6 +99,18 @@ describe('the status words', () => {
     expect(h.requestStatus({ status: 'denied' }).text).toBe('Declined');
   });
 
+  it('#2516: a title here with its upgrade still being looked for says both, and is available', () => {
+    const row = approved('movie', 'available', { owned: 1, total: 1, upgrading: 1 });
+    expect(h.requestStatus(row)).toEqual({
+      text: 'In your library · looking for a better copy',
+      tone: 'available',
+    });
+    expect(h.bucketOf(row)).toBe('available');
+    expect(h.requestStatus(approved('movie', 'available', { owned: 1, total: 1 })).text).toBe(
+      'In your library',
+    );
+  });
+
   it('falls back to in_library when a row has no state', () => {
     expect(h.requestStatus({ status: 'approved', in_library: true }).text).toBe('In your library');
     expect(h.requestStatus({ status: 'approved' }).text).toBe('On the way');

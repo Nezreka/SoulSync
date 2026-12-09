@@ -25,7 +25,7 @@ import {
   moviesNeedArt,
   rowZone,
   showEpisodes,
-  showMeta,
+  showCardMeta,
   showZone,
   showsNeedArt,
   sized,
@@ -54,6 +54,8 @@ interface Props {
   onMedia: (media: VideoMedia) => void;
   onQuery: (q: string) => void;
   onFailing: (on: boolean) => void;
+  /** #2517: an admin may switch to every profile's wishlist. */
+  canSeeEveryone?: boolean;
 }
 
 /**
@@ -69,9 +71,10 @@ export function VideoWishlist({
   onMedia,
   onQuery,
   onFailing,
+  canSeeEveryone = false,
 }: Props) {
   const queryClient = useQueryClient();
-  const actions = useVideoWishlistActions(media);
+  const ownActions = useVideoWishlistActions(media);
 
   // the video sidebar reopens the wishlist on the tab you last had (video-side.js).
   useEffect(() => {
@@ -102,8 +105,31 @@ export function VideoWishlist({
     libraryPick?.media === media && tabLibraries.some((l) => l.id === libraryPick.id)
       ? libraryPick.id
       : 0;
+  // #2517: an admin's view of every profile's wishlist, each title once.
+  // remembered for the session; YouTube stays your own
+  const [everyonePick, setEveryonePick] = useState<boolean>(() => {
+    try {
+      return window.sessionStorage.getItem('soulsync.videoWishlistEveryone') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const everyone = canSeeEveryone && everyonePick && media !== 'youtube';
+  // #2517: everyone's view is a look, so its panels change nothing
+  const actions = useMemo(
+    () => (everyone ? { ...ownActions, readOnly: true } : ownActions),
+    [everyone, ownActions],
+  );
+  const pickEveryone = (on: boolean) => {
+    setEveryonePick(on);
+    try {
+      window.sessionStorage.setItem('soulsync.videoWishlistEveryone', on ? '1' : '0');
+    } catch {
+      /* private mode: it opens on yours */
+    }
+  };
   // any change to what's listed starts again at page one.
-  const listKey = `${media}|${debounced}|${sort}|${library}`;
+  const listKey = `${media}|${debounced}|${sort}|${library}|${everyone ? 'all' : 'mine'}`;
   const [paging, setPaging] = useState({ key: listKey, page: 1 });
   const page = paging.key === listKey ? paging.page : 1;
   const setPage = (p: number) => setPaging({ key: listKey, page: p });
@@ -114,9 +140,16 @@ export function VideoWishlist({
   const setOpenKey = (key: string | null) => setOpen(key ? { media, key } : null);
 
   const list = useQuery(
-    videoWishlistListQueryOptions(profileId, { media, search: debounced, sort, page, library }),
+    videoWishlistListQueryOptions(profileId, {
+      media,
+      search: debounced,
+      sort,
+      page,
+      library,
+      everyone,
+    }),
   );
-  const counts = useQuery(videoWishlistCountsQueryOptions(profileId));
+  const counts = useQuery(videoWishlistCountsQueryOptions(profileId, everyone));
 
   // adds and removes elsewhere (the get modal, a detail page) refresh this page.
   useEffect(() => {
@@ -297,6 +330,19 @@ export function VideoWishlist({
             onChange={(event) => onQuery(event.target.value)}
           />
         </div>
+        {canSeeEveryone && media !== 'youtube' ? (
+          <label className="wlp-sort">
+            Whose
+            <select
+              aria-label="Whose wishlist"
+              value={everyone ? 'everyone' : 'mine'}
+              onChange={(event) => pickEveryone(event.target.value === 'everyone')}
+            >
+              <option value="mine">Mine</option>
+              <option value="everyone">Everyone's</option>
+            </select>
+          </label>
+        ) : null}
         {tabLibraries.length > 1 ? (
           <label className="wlp-sort">
             Library
@@ -328,7 +374,7 @@ export function VideoWishlist({
             ))}
           </select>
         </label>
-        {tabHasItems ? (
+        {tabHasItems && !everyone ? (
           <ActionMenu
             className="wlp-menu"
             items={[
@@ -527,7 +573,7 @@ function ShowOrb({
       initials={initials(show.title)}
       hue={artistHue(show.title)}
       sizeClass={orbSizeClass(wanted)}
-      meta={showMeta(show)}
+      meta={showCardMeta(show)}
       stuck={stuck}
       failingCount={stuck ? Math.max(1, failing) : 0}
       expanded={expanded}
