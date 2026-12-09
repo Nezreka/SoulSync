@@ -130,7 +130,7 @@ Some actions ask the browser to prove again that it's you: making an API key (ei
 |--------|------|------|
 | `GET` | `/api/auth/reauth` | `{needed, fresh, methods, minutes, expires_in}` for this browser |
 | `POST` | `/api/auth/reauth` | `{password}` or `{pin}`. `401` when wrong, `429` after too many tries |
-| `GET` | `/api/auth/oidc/reauth/start` | a fresh sign-in at the provider (`prompt=login`, `max_age=0`), opened in a small window. The provider has to send `auth_time` |
+| `GET` | `/api/auth/oidc/reauth/start` | a fresh sign-in at the provider (`prompt=login`, `max_age=600`, room for a consent screen), opened in a small window. The provider has to send `auth_time` |
 
 - A password beats a PIN: a profile with both can only confirm with the password. While sign-in is OIDC only, only OIDC counts.
 - A profile with no password, PIN or OIDC link isn't asked. A profile with one but no way to use it right now gets `403 reauth_unavailable`.
