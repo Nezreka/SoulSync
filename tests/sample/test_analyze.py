@@ -78,6 +78,26 @@ def test_compute_peaks_shape(tmp_path):
     assert abs(peaks["duration_s"] - 8.0) < 0.05
 
 
+def test_compute_peaks_bucket_s_places_audio_at_every_resolution(tmp_path):
+    """the samples are padded to a multiple of n, so a bucket is a little
+    longer than duration/n: the editor used k * duration/n and drifted
+    (most at the finest tier, by the end of the track). bucket_s is the
+    real length, and a click lands in the bucket it predicts"""
+    wav = tmp_path / "click.wav"
+    beats = _click_track(wav)
+    peaks = sample_analyze.compute_peaks(str(wav), buckets=20000)
+    n = len(peaks["max"])
+    assert peaks["bucket_s"] > peaks["duration_s"] / n
+    last = beats[-1]
+    predicted = int(last / peaks["bucket_s"])
+    window = peaks["max"][max(0, predicted - 2):predicted + 3]
+    assert max(window) > 0.5, "the last beat's click isn't where bucket_s says"
+    naive = int(last / (peaks["duration_s"] / n))
+    assert naive - predicted > 10, "the test track should show the drift it guards"
+    # 4 decimals at most
+    assert all(round(v, 4) == v for v in peaks["max"][:200])
+
+
 def test_compute_peaks_rejects_bad_buckets(tmp_path):
     wav = tmp_path / "click.wav"
     _click_track(wav)

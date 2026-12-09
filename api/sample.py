@@ -17,6 +17,7 @@ import io
 import json
 import os
 import re
+import threading
 import uuid
 import zipfile
 
@@ -237,6 +238,22 @@ def enqueue_track_analysis(track_id: str):
         raise SampleHttpError("ANALYSIS_ERROR", str(e), 500) from e
 
 
+# one decode per peaks file at a time: the editor asks for a finer tier as
+# soon as you zoom, and two tabs (or a double request) shouldn't decode twice
+_peaks_locks: dict = {}
+_peaks_locks_guard = threading.Lock()
+
+
+def _peaks_lock(key: str) -> "threading.Lock":
+    with _peaks_locks_guard:
+        lock = _peaks_locks.get(key)
+        if lock is None:
+            if len(_peaks_locks) > 256:
+                _peaks_locks.clear()
+            lock = _peaks_locks[key] = threading.Lock()
+        return lock
+
+
 def fetch_peaks(track_id: str, buckets: int, stem: str | None = None):
     """Min/max waveform peaks, computed once per (track, buckets, stem) then cached."""
     _require_track(track_id)
@@ -257,11 +274,16 @@ def fetch_peaks(track_id: str, buckets: int, stem: str | None = None):
         if os.path.isfile(cache_file):
             with open(cache_file, "r", encoding="utf-8") as f:
                 return json.load(f), 200
-        peaks = compute_peaks(path, buckets=buckets)
-        tmp = cache_file + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(peaks, f)
-        os.replace(tmp, cache_file)
+        with _peaks_lock(cache_file):
+            # the request that held the lock may have written it meanwhile
+            if os.path.isfile(cache_file):
+                with open(cache_file, "r", encoding="utf-8") as f:
+                    return json.load(f), 200
+            peaks = compute_peaks(path, buckets=buckets)
+            tmp = cache_file + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(peaks, f)
+            os.replace(tmp, cache_file)
         sample_store.drop_stale_peaks(track_id, buckets, stem, keep=cache_file)
         return peaks, 200
     except SampleHttpError:
