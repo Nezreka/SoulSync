@@ -20,6 +20,8 @@ import {
   PathField,
   Pills,
   Row,
+  pillEdges,
+  pillScrollFor,
   SecretField,
   SectionLabel,
   Segmented,
@@ -80,6 +82,68 @@ describe('Pills', () => {
     render(<Pills label="Downloads" items={items} value="sources" onChange={() => undefined} />);
     expect(screen.getByTitle('Needs a look')).toBeTruthy();
     expect(screen.getByRole('tab', { name: /Filtering/ }).textContent).toBe('Filtering3');
+  });
+});
+
+describe('Pills on a narrow window', () => {
+  // the row scrolls with its scrollbar hidden: Library's fifth pill
+  // (Subtitles) was cut off with nothing to say it was there
+  it('says which ends hide pills', () => {
+    expect(pillEdges(0, 600, 600)).toEqual({ start: false, end: false });
+    expect(pillEdges(0, 320, 620)).toEqual({ start: false, end: true });
+    expect(pillEdges(300, 320, 620)).toEqual({ start: true, end: false });
+    expect(pillEdges(150, 320, 620)).toEqual({ start: true, end: true });
+  });
+  it('scrolls a pill cut off at either end into view, and leaves a whole one alone', () => {
+    // a pill past the right edge: scroll so it ends inside, with room
+    expect(pillScrollFor(500, 90, 0, 320)).toBe(500 + 90 + 24 - 320);
+    // a pill past the left edge
+    expect(pillScrollFor(40, 90, 200, 320)).toBe(16);
+    // already whole: nothing moves
+    expect(pillScrollFor(100, 90, 0, 320)).toBeNull();
+  });
+  it('fades the cut-off end and brings the open pill into view', () => {
+    const libraryPills = [
+      { key: 'folders', label: 'Folders' },
+      { key: 'naming', label: 'Naming' },
+      { key: 'tags', label: 'Tags and artwork' },
+      { key: 'import', label: 'Import and files' },
+      { key: 'subtitles', label: 'Subtitles' },
+    ];
+    const props = (name: string, value: number) =>
+      vi
+        .spyOn(HTMLElement.prototype, name as 'clientWidth', 'get')
+        .mockImplementation(function (this: HTMLElement) {
+          if (this.getAttribute('role') === 'tablist') return value;
+          return 0;
+        });
+    const restore = [props('clientWidth', 320), props('scrollWidth', 640)];
+    const offsets = vi
+      .spyOn(HTMLElement.prototype, 'offsetLeft', 'get')
+      .mockImplementation(function (this: HTMLElement) {
+        return (
+          ['folders', 'naming', 'tags', 'import', 'subtitles'].indexOf(this.dataset.view ?? '') *
+          128
+        );
+      });
+    const widths = vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(120);
+    try {
+      const { rerender } = render(
+        <Pills label="Library" items={libraryPills} value="folders" onChange={() => undefined} />,
+      );
+      const row = screen.getByRole('tablist');
+      expect(row.hasAttribute('data-fade-end')).toBe(true);
+      expect(row.hasAttribute('data-fade-start')).toBe(false);
+      rerender(
+        <Pills label="Library" items={libraryPills} value="subtitles" onChange={() => undefined} />,
+      );
+      // subtitles sits at 512..632: the row scrolls so it ends inside it
+      expect(row.scrollLeft).toBe(512 + 120 + 24 - 320);
+    } finally {
+      restore.forEach((r) => r.mockRestore());
+      offsets.mockRestore();
+      widths.mockRestore();
+    }
   });
 });
 

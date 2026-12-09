@@ -352,6 +352,19 @@
   scrollbar-width: none;
 }
 
+/* pills cut off by a narrow window fade out at that edge */
+.pills[data-fade-end] {
+  mask-image: linear-gradient(90deg, black calc(100% - 36px), transparent);
+}
+
+.pills[data-fade-start] {
+  mask-image: linear-gradient(90deg, transparent, black 36px);
+}
+
+.pills[data-fade-start][data-fade-end] {
+  mask-image: linear-gradient(90deg, transparent, black 36px, black calc(100% - 36px), transparent);
+}
+
 .pill {
   display: inline-flex;
   align-items: center;

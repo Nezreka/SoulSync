@@ -88,6 +88,31 @@ export interface PillItem {
 }
 
 /** the views of a tab. A tablist: arrows move, the panel is the caller's */
+/** which ends of a scrolled pill row hide pills: a fade there says so (the
+ *  row scrolls with its scrollbar hidden, so a narrow window cut the last
+ *  pills off with nothing to show they were there) */
+export function pillEdges(scrollLeft: number, clientWidth: number, scrollWidth: number) {
+  const slack = 2;
+  return {
+    start: scrollLeft > slack,
+    end: scrollLeft + clientWidth < scrollWidth - slack,
+  };
+}
+
+/** the scrollLeft that shows a pill whole, or null when it already is */
+export function pillScrollFor(
+  pillLeft: number,
+  pillWidth: number,
+  scrollLeft: number,
+  clientWidth: number,
+): number | null {
+  const pad = 24;
+  if (pillLeft - pad < scrollLeft) return Math.max(0, pillLeft - pad);
+  if (pillLeft + pillWidth + pad > scrollLeft + clientWidth)
+    return pillLeft + pillWidth + pad - clientWidth;
+  return null;
+}
+
 export function Pills({
   label,
   items,
@@ -121,8 +146,49 @@ export function Pills({
     const buttons = event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]');
     buttons[items.indexOf(next)]?.focus();
   };
+
+  const row = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({ start: false, end: false });
+  useEffect(() => {
+    const el = row.current;
+    if (!el) return;
+    const measure = () => {
+      const next = pillEdges(el.scrollLeft, el.clientWidth, el.scrollWidth);
+      setEdges((was) => (was.start === next.start && was.end === next.end ? was : next));
+    };
+    measure();
+    el.addEventListener('scroll', measure, { passive: true });
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    return () => {
+      el.removeEventListener('scroll', measure);
+      ro?.disconnect();
+    };
+  }, [items.length]);
+  // the open pill is always in view, in the row only (the page never moves)
+  useEffect(() => {
+    const el = row.current;
+    const pill = el
+      ? Array.from(el.querySelectorAll<HTMLElement>('[role="tab"]')).find(
+          (b) => b.dataset.view === value,
+        )
+      : undefined;
+    if (!el || !pill) return;
+    const to = pillScrollFor(pill.offsetLeft, pill.offsetWidth, el.scrollLeft, el.clientWidth);
+    if (to !== null) el.scrollLeft = to;
+  }, [value]);
+
   return (
-    <div className={s.pills} role="tablist" aria-label={label} data-ui="" onKeyDown={onKeyDown}>
+    <div
+      ref={row}
+      className={s.pills}
+      role="tablist"
+      aria-label={label}
+      data-ui=""
+      data-fade-start={edges.start ? '' : undefined}
+      data-fade-end={edges.end ? '' : undefined}
+      onKeyDown={onKeyDown}
+    >
       {items.map((item) => (
         <button
           key={item.key}
