@@ -7815,12 +7815,16 @@ class MusicDatabase:
             if owner is None:
                 owner = SHARED_OWNER
             played_at = canonical_played_at(event.get('played_at')) or event.get('played_at')
+            # the title and artist too: a song with no track id (an unowned
+            # song, #2514) must never pick another NULL-id play from the same
+            # second and mark that one for scrobbling
             cursor.execute("""
                 SELECT id FROM listening_history
                 WHERE track_id IS ? AND played_at IS ?
+                  AND title IS ? AND artist IS ?
                   AND server_source = 'soulsync_web' AND profile_id = ?
                 ORDER BY id DESC LIMIT 1
-            """, (event.get('track_id'), played_at, owner))
+            """, (event.get('track_id'), played_at, event.get('title'), event.get('artist'), owner))
             row = cursor.fetchone()
             return row[0] if row else None
         except Exception as e:

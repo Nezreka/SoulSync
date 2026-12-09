@@ -43,6 +43,10 @@ def _map_state(deluge_state: str, progress: float) -> str:
     mapped = _DELUGE_STATE_MAP.get(deluge_state or '', "error")
     if mapped == "paused" and progress >= 1.0:
         return "completed"
+    if deluge_state == "Queued" and progress >= 1.0:
+        # downloaded, waiting for a seed slot (deluge's queue limits): done,
+        # not waiting to start (#2513)
+        return "seeding"
     return mapped
 
 

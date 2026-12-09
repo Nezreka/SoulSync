@@ -54,8 +54,22 @@ beforeAll(() => {
   server.listen({ onUnhandledRequest: 'error' });
 });
 
+// a mirrored playlist remembers its sort and status filter (#2511): one
+// test's pick must never open the next test's playlist pre-sorted or
+// pre-filtered. only those keys go, nothing else a test keeps there.
+function forgetPlaylistViewMemory() {
+  for (const store of [window.localStorage, window.sessionStorage]) {
+    if (!store) continue;
+    for (let i = store.length - 1; i >= 0; i -= 1) {
+      const key = store.key(i);
+      if (key?.startsWith('soulsync.mirrored.')) store.removeItem(key);
+    }
+  }
+}
+
 beforeEach(() => {
   restoreLocalStorage();
+  forgetPlaylistViewMemory();
   server.use(
     http.get('/status', () =>
       HttpResponse.json({ media_server: { type: 'plex', connected: true } }),

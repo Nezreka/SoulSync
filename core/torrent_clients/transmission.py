@@ -32,7 +32,7 @@ _TRANSMISSION_STATUS = {
     2: "queued",        # checking files
     3: "queued",        # queued to download
     4: "downloading",
-    5: "queued",        # queued to seed
+    5: "seeding",       # queued to seed: downloaded, waiting for a seed slot (#2513)
     6: "seeding",
 }
 

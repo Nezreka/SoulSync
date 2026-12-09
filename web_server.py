@@ -1916,6 +1916,9 @@ def _register_matched_download_context(context_key: str, context: dict) -> None:
     # name) is a new download. the key stayed in the processed set until a
     # restart, so the poll skipped it and the file sat in downloads (#1983)
     processed_download_ids.discard(context_key)
+    # and starts with a clean retry record: an earlier grab's failures
+    # (or its give-up) must not hold this one back (#2518)
+    _forget_taskless(context_key)
 
 
 IS_SHUTTING_DOWN = False
@@ -8412,6 +8415,9 @@ def start_download():
                             'lib2_entity': _file_ctx,
                             '_acquisition_grab_download_id': (
                                 _acq_markers or {}).get('download_id'),
+                            # which transfer this context is: a failed older
+                            # transfer of the same file never drops it (#2518)
+                            '_transfer_id': download_id,
                         }
                         attach_upgrade_intent(
                             _download_context, _upgrade_intent)
@@ -8596,6 +8602,9 @@ def start_download():
                     'lib2_entity': _file_ctx,
                     '_acquisition_grab_download_id': (
                         _acq_markers or {}).get('download_id'),
+                    # which transfer this context is: a failed older transfer
+                    # of the same file never drops it (#2518)
+                    '_transfer_id': download_id,
                 }
                 attach_upgrade_intent(_download_context, _upgrade_intent)
                 # stamps the profile and the selected library (#1279/#1199)
@@ -8828,364 +8837,14 @@ def get_download_status():
         return jsonify({"transfers": []})
 
     try:
-        global processed_download_ids
-        # Skip slskd API call if Soulseek is already known to be disconnected
-        soulseek_known_down = not _status_cache.get('soulseek', {}).get('connected', True)
-        transfers_data = None
-        if not soulseek_known_down:
-            transfers_data = run_async(download_orchestrator._make_request('GET', 'transfers/downloads'))
-
-        # Don't return early if no Soulseek transfers - YouTube/Tidal downloads need to be checked too!
-        all_transfers = []
-        completed_matched_downloads = []
-        # Track files already claimed this poll cycle to prevent two contexts from
-        # grabbing the same physical file when downloads share a basename (e.g.,
-        # "07 - Aurora.flac" from two different albums/artists).
-        _files_claimed_this_cycle = set()
-
-        if not transfers_data:
-            # No Soulseek transfers, but continue to check YouTube/Tidal downloads below
-            pass
-        else:
-            # This logic now correctly processes the nested structure from the slskd API
-            for user_data in transfers_data:
-                username = user_data.get('username', 'Unknown')
-                if 'directories' in user_data:
-                    for directory in user_data['directories']:
-                        if 'files' in directory:
-                            for file_info in directory['files']:
-                                file_info['username'] = username
-                                all_transfers.append(file_info)
-                                state = file_info.get('state', '').lower()
-
-                                # Check for completion state
-                                if ('succeeded' in state or 'completed' in state) and 'errored' not in state and 'rejected' not in state:
-                                    # Verify bytes actually transferred before trusting state
-                                    _fi_size = file_info.get('size', 0)
-                                    _fi_transferred = file_info.get('bytesTransferred', 0)
-                                    if _fi_size > 0 and _fi_transferred < _fi_size:
-                                        continue  # Not truly complete yet
-                                    filename_from_api = file_info.get('filename')
-                                    if not filename_from_api: continue
-
-                                    # Check if this completed download has a matched context
-                                    context_key = _make_context_key(username, filename_from_api)
-
-                                    # Check if this is an orphaned download that completed after retry
-                                    if context_key in _orphaned_download_keys:
-                                        # Safety check: if a new context exists for this key, the retry
-                                        # re-claimed the same source — treat it as active, not orphaned
-                                        with matched_context_lock:
-                                            has_active_context = context_key in matched_downloads_context
-                                        if has_active_context:
-                                            logger.warning(f"Orphaned key {context_key} has active context — retry re-used same source, treating as active")
-                                            _orphaned_download_keys.discard(context_key)
-                                            # Fall through to normal processing below
-                                        else:
-                                            download_dir = docker_resolve_path(config_manager.get('soulseek.download_path', './downloads'))
-                                            found_result = _find_completed_file_robust(download_dir, filename_from_api)
-                                            found_path = found_result[0] if found_result and found_result[0] else None
-                                            orphan_cleaned = False
-                                            if found_path:
-                                                try:
-                                                    os.remove(found_path)
-                                                    logger.warning(f"Deleted orphaned download: {os.path.basename(found_path)}")
-                                                    orphan_cleaned = True
-                                                except Exception as e:
-                                                    logger.error(f"Failed to delete orphaned file (will retry next poll): {e}")
-                                            else:
-                                                # File not on disk (already gone or never written) — nothing to clean
-                                                orphan_cleaned = True
-                                            if orphan_cleaned:
-                                                # Remove transfer from slskd
-                                                transfer_id = file_info.get('id')
-                                                if transfer_id:
-                                                    try:
-                                                        logger.info(
-                                                            f"[CancelTrigger:web.orphan_cleanup] "
-                                                            f"download_id={transfer_id} username={username}"
-                                                        )
-                                                        run_async(download_orchestrator.cancel_download(str(transfer_id), username, remove=True))
-                                                    except Exception as e:
-                                                        logger.debug("orphan transfer cancel failed: %s", e)
-                                                _orphaned_download_keys.discard(context_key)
-                                            continue  # Skip normal post-processing either way
-
-                                    # Skip downloads we've already processed (prevents log spam)
-                                    if context_key in processed_download_ids:
-                                        continue
-
-                                    with matched_context_lock:
-                                        context = matched_downloads_context.get(context_key)
-                                        available_keys = list(matched_downloads_context.keys())[:5] if not context else None
-
-                                    if context:
-                                        logger.info(f"[Context Lookup] Found context for key: {context_key}")
-                                    elif context_key not in _stale_transfer_keys:
-                                        # Only log once per stale key to avoid spamming every poll cycle
-                                        logger.warning(f"[Context Lookup] No context found for key: {context_key}")
-                                        logger.info(f"   Available keys: {available_keys}...")
-                                        _stale_transfer_keys.add(context_key)
-
-                                    if context:
-                                        download_dir = docker_resolve_path(config_manager.get('soulseek.download_path', './downloads'))
-                                        # Use the new robust file finder (only search downloads for post-processing candidates)
-                                        found_result = _find_completed_file_robust(download_dir, filename_from_api)
-                                        found_path = found_result[0] if found_result and found_result[0] else None
-
-                                        if found_path:
-                                            # Prevent two contexts from claiming the same physical file
-                                            _norm_path = os.path.normpath(found_path)
-                                            if _norm_path in _files_claimed_this_cycle:
-                                                logger.info(f"File already claimed by another context this cycle: {os.path.basename(found_path)} — deferring to next poll")
-                                            else:
-                                                _files_claimed_this_cycle.add(_norm_path)
-                                                logger.info(f"Found completed matched file on disk: {found_path}")
-                                                completed_matched_downloads.append((context_key, context, found_path))
-                                                # Don't add to processed_download_ids yet - wait until thread starts successfully
-
-                                                # Clean up retry tracking if file was found after retries
-                                                with _download_retry_lock:
-                                                    if context_key in _download_retry_attempts:
-                                                        retry_count = _download_retry_attempts[context_key]['count']
-                                                        elapsed = time.time() - _download_retry_attempts[context_key]['first_attempt']
-                                                        logger.warning(f"File found after {retry_count} retry attempt(s) ({elapsed:.1f}s): {os.path.basename(filename_from_api)}")
-                                                        del _download_retry_attempts[context_key]
-                                        else:
-                                            # File not found yet - implement retry logic instead of immediate give-up
-                                            # This fixes race condition where slskd reports completion before file is written to disk
-                                            with _download_retry_lock:
-                                                if context_key not in _download_retry_attempts:
-                                                    # First retry attempt
-                                                    _download_retry_attempts[context_key] = {
-                                                        'count': 1,
-                                                        'first_attempt': time.time()
-                                                    }
-                                                    logger.warning(f"File not found yet: '{os.path.basename(filename_from_api)}' - Will retry (attempt 1/{_download_retry_max})")
-                                                else:
-                                                    # Increment retry count
-                                                    _download_retry_attempts[context_key]['count'] += 1
-                                                    retry_count = _download_retry_attempts[context_key]['count']
-                                                    elapsed = time.time() - _download_retry_attempts[context_key]['first_attempt']
-
-                                                    if retry_count >= _download_retry_max:
-                                                        # Max retries reached, give up
-                                                        logger.error(f"CRITICAL: Could not find '{os.path.basename(filename_from_api)}' after {retry_count} attempts over {elapsed:.1f}s. Giving up.")
-                                                        processed_download_ids.add(context_key)
-                                                        # Clean up retry tracking
-                                                        del _download_retry_attempts[context_key]
-                                                    else:
-                                                        logger.warning(f"File not found yet: '{os.path.basename(filename_from_api)}' - Will retry (attempt {retry_count}/{_download_retry_max}, elapsed: {elapsed:.1f}s)")
-
-        # If we found completed matched downloads, start processing them in background threads
-        if completed_matched_downloads:
-            def process_completed_downloads():
-                for context_key, context, found_path in completed_matched_downloads:
-                    try:
-                        logger.info(f"Starting post-processing thread for: {context_key}")
-                        # Use verification wrapper if context has task tracking IDs,
-                        # otherwise call directly (race guard flag still gets set on context)
-                        _pp_task_id = context.get('task_id')
-                        _pp_batch_id = context.get('batch_id')
-                        if _pp_task_id and _pp_batch_id:
-                            # Atomic claim: the download monitor ALSO watches slskd
-                            # transfers and submits its own post-processing worker for
-                            # this task. Losing the claim means the monitor (or a
-                            # parallel poll) already owns it — skip to avoid a double
-                            # import and the quarantine-requeue race that produced the
-                            # bogus "missing file or source information" failure.
-                            if not claim_for_post_processing(_pp_task_id):
-                                logger.info(
-                                    f"Task {_pp_task_id} already claimed for post-processing "
-                                    f"by another path — skipping duplicate for {context_key}"
-                                )
-                                processed_download_ids.add(context_key)
-                                continue
-                            _pp_target = _post_process_matched_download_with_verification
-                            _pp_args = (context_key, context, found_path, _pp_task_id, _pp_batch_id)
-                        else:
-                            _pp_target = _post_process_matched_download
-                            _pp_args = (context_key, context, found_path)
-                        thread = threading.Thread(target=_pp_target, args=_pp_args)
-                        thread.daemon = True
-                        thread.start()
-
-                        # Only mark as processed AFTER thread starts successfully
-                        processed_download_ids.add(context_key)
-                        logger.info(f"Marked as processed: {context_key}")
-
-                        # DON'T remove context immediately - verification worker needs it
-                        # Context will be cleaned up by verification worker after both processors complete
-                        logger.info(f"Keeping context for verification worker: {context_key}")
-
-                    except Exception as e:
-                        logger.error(f"Error starting post-processing thread for {context_key}: {e}")
-                        # Don't add to processed set if thread failed to start
-                        logger.warning(f"Will retry {context_key} on next check")
-                        # Release the post-processing claim so a later poll (or the
-                        # monitor) can retry — otherwise the task is stuck in
-                        # 'post_processing' with no worker running.
-                        _failed_task_id = context.get('task_id')
-                        if _failed_task_id:
-                            with tasks_lock:
-                                _ft = download_tasks.get(_failed_task_id)
-                                if _ft and _ft.get('status') == 'post_processing':
-                                    _ft['status'] = 'downloading'
-
-            # Start a single thread to manage the launching of all processing threads
-            processing_thread = threading.Thread(target=process_completed_downloads)
-            processing_thread.daemon = True
-            processing_thread.start()
-
-        # Also include YouTube/Tidal downloads in the response
+        # the browser poll and the server's own sweep (#2518) take turns. a
+        # poll never waits behind a long sweep: it gets the last list instead
+        if not _download_sweep_lock.acquire(timeout=2):
+            return jsonify({"transfers": list(_last_sweep_transfers)})
         try:
-            all_streaming_downloads = run_async(download_orchestrator.get_all_downloads())
-
-            for download in all_streaming_downloads:
-                if download.username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon'):
-                    source_label = download.username.title()
-                    # Convert DownloadStatus to transfer format that frontend expects
-                    streaming_transfer = {
-                        'id': download.id,
-                        'filename': download.filename,
-                        'username': download.username,
-                        'state': download.state,
-                        'percentComplete': download.progress,
-                        'size': download.size,
-                        'bytesTransferred': download.transferred,
-                        'averageSpeed': download.speed,
-                        'direction': 'Download',  # Required by frontend
-                        'error': getattr(download, 'error', None),
-                    }
-                    _st_failure = _streaming_pickup_misses.failure(
-                        _make_context_key(download.username, download.filename))
-                    if _st_failure and not streaming_transfer['error']:
-                        streaming_transfer['error'] = f"Not imported: {_st_failure}"
-                    all_transfers.append(streaming_transfer)
-
-                    # Check if download is completed and needs post-processing
-                    # Verify bytes match before trusting state string
-                    _st_bytes_ok = download.size <= 0 or download.transferred >= download.size
-                    if _st_bytes_ok and download.state and ('succeeded' in download.state.lower() or 'completed' in download.state.lower()):
-                        context_key = _make_context_key(download.username, download.filename)
-
-                        with matched_context_lock:
-                            context = matched_downloads_context.get(context_key)
-
-                        if context and context_key not in processed_download_ids:
-                            download_dir = docker_resolve_path(config_manager.get('soulseek.download_path', './downloads'))
-                            # the plugin's reported path first: the saved name
-                            # often isn't the result title (#2231)
-                            _st_task_status = None
-                            if context.get('task_id'):
-                                with tasks_lock:
-                                    _st_task = download_tasks.get(context.get('task_id'))
-                                    if _st_task:
-                                        _st_task_status = ('completed' if _st_task.get('stream_processed')
-                                                           else _st_task.get('status'))
-                            _st_outcome, _st_value = check_streaming_pickup(
-                                download, context_key, download_dir,
-                                _find_completed_file_robust, _streaming_pickup_misses,
-                                task_status=_st_task_status)
-                            found_path = _st_value if _st_outcome == 'found' else None
-
-                            if found_path:
-                                # Prevent two contexts from claiming the same physical file
-                                _st_norm = os.path.normpath(found_path)
-                                if _st_norm in _files_claimed_this_cycle:
-                                    logger.info(f"[{source_label}] File already claimed this cycle: {os.path.basename(found_path)} — deferring")
-                                    continue
-                                _files_claimed_this_cycle.add(_st_norm)
-                                logger.info(f"[{source_label}] Found completed matched file on disk: {found_path}")
-                                # Start post-processing thread
-                                def process_streaming_download(_ctx_key=context_key, _ctx=context, _path=found_path, _label=source_label):
-                                    try:
-                                        logger.info(f"[{_label}] Starting post-processing thread for: {_ctx_key}")
-                                        # Use verification wrapper if context has task tracking IDs
-                                        _st_task_id = _ctx.get('task_id')
-                                        _st_batch_id = _ctx.get('batch_id')
-                                        if _st_task_id and _st_batch_id:
-                                            # Atomic claim — the download monitor watches
-                                            # these (non-soulseek) transfers too and would
-                                            # otherwise double-process this same task.
-                                            if not claim_for_post_processing(_st_task_id):
-                                                logger.info(
-                                                    f"[{_label}] Task {_st_task_id} already claimed "
-                                                    f"for post-processing — skipping duplicate for {_ctx_key}"
-                                                )
-                                                processed_download_ids.add(_ctx_key)
-                                                return
-                                            _st_target = _post_process_matched_download_with_verification
-                                            _st_args = (_ctx_key, _ctx, _path, _st_task_id, _st_batch_id)
-                                        else:
-                                            _st_target = _post_process_matched_download
-                                            _st_args = (_ctx_key, _ctx, _path)
-                                        thread = threading.Thread(target=_st_target, args=_st_args)
-                                        thread.daemon = True
-                                        thread.start()
-                                        processed_download_ids.add(_ctx_key)
-                                        logger.info(f"[{_label}] Marked as processed: {_ctx_key}")
-                                    except Exception as e:
-                                        logger.error(f"[{_label}] Error starting post-processing thread for {_ctx_key}: {e}")
-                                        # Release the claim so a later poll / the monitor retries.
-                                        _st_failed_id = _ctx.get('task_id')
-                                        if _st_failed_id:
-                                            with tasks_lock:
-                                                _stf = download_tasks.get(_st_failed_id)
-                                                if _stf and _stf.get('status') == 'post_processing':
-                                                    _stf['status'] = 'downloading'
-
-                                processing_thread = threading.Thread(target=process_streaming_download)
-                                processing_thread.daemon = True
-                                processing_thread.start()
-                            elif _st_outcome == 'handled':
-                                # its task already moved on through the monitor path
-                                processed_download_ids.add(context_key)
-                            elif _st_outcome == 'gave_up':
-                                # never just mark it processed: a miss alone left the
-                                # file orphaned in the download folder (#2231)
-                                processed_download_ids.add(context_key)
-                                logger.error(f"[{source_label}] Gave up importing {context_key}: {_st_value}")
-                                streaming_transfer['error'] = f"Not imported: {_st_value}"
-                                if not context.get('task_id'):
-                                    direct_download_state.mark_status(
-                                        download.id, 'failed', error=f"Not imported: {_st_value}")
-                            # 'wait': not found yet, look again on a later poll
-        except Exception as streaming_error:
-            import traceback
-            logger.error(f"Could not fetch YouTube/Tidal downloads for status: {streaming_error}")
-            traceback.print_exc()
-
-        # Enrich transfers with metadata from download context (artist, album, artwork)
-        with matched_context_lock:
-            for transfer in all_transfers:
-                ctx_key = _make_context_key(transfer.get('username', ''), transfer.get('filename', ''))
-                ctx = matched_downloads_context.get(ctx_key)
-                if ctx:
-                    _sp_artist = ctx.get('spotify_artist') or {}
-                    _sp_album = ctx.get('spotify_album') or {}
-                    _sp_track = ctx.get('track_info') or {}
-                    # Cover art can live in a few places depending on the
-                    # origin path: album.images[0].url (Spotify-shaped),
-                    # album.image_url (context-built / wishlist / fixes), or
-                    # track_info.image_url (some discovery flows). Try them
-                    # all so fixed-discovery tracks render their artwork.
-                    _sp_images = _sp_album.get('images') or []
-                    _art_url = ''
-                    if _sp_images and isinstance(_sp_images[0], dict):
-                        _art_url = _sp_images[0].get('url', '') or ''
-                    if not _art_url:
-                        _art_url = _sp_album.get('image_url') or ''
-                    if not _art_url:
-                        _art_url = _sp_track.get('image_url') or ''
-                    transfer['_meta'] = {
-                        'artist': _sp_artist.get('name', ''),
-                        'album': _sp_album.get('name', ''),
-                        'artwork_url': _art_url,
-                        'track_number': _sp_track.get('track_number'),
-                        'quality': ctx.get('_audio_quality', ''),
-                    }
-
+            all_transfers = _sweep_completed_downloads()
+        finally:
+            _download_sweep_lock.release()
         return jsonify({"transfers": all_transfers})
 
     except Exception as e:
@@ -9193,7 +8852,587 @@ def get_download_status():
         return jsonify({"error": str(e)}), 500
 
 
+_download_sweep_lock = threading.Lock()
+# what the last sweep saw, for a poll that arrives mid-sweep
+_last_sweep_transfers: list = []
 
+# slskd states a transfer never comes back from
+_SLSKD_DEAD_STATES = ('errored', 'rejected', 'cancelled', 'canceled', 'timedout', 'timed out', 'aborted')
+
+# a download with no task whose import fails is put back for another try
+# (pipeline.py). the sweep runs every few seconds, so without a gate it was
+# retried every sweep forever: wait this long before attempts 2, 3, 4, 5,
+# then give up and say so (#2518)
+_TASKLESS_RETRY_DELAYS = (30, 120, 600, 1800)
+_TASKLESS_MAX_ATTEMPTS = 5
+_taskless_attempts: dict = {}         # context_key -> (attempts, not_before)
+_taskless_first_seen: dict = {}       # context_key -> when the sweep first saw it waiting
+_taskless_lock = threading.Lock()
+# a context whose transfer the clients stopped listing: given this long, then
+# it's dropped so the sweep can go idle
+_TASKLESS_VANISHED_AFTER = 30 * 60
+
+
+def _taskless_import_gate(context_key) -> str:
+    """'go' (and counts the attempt), 'wait' (too soon after the last
+    failure) or 'give_up' (it failed too many times)"""
+    now = time.time()
+    with _taskless_lock:
+        attempts, not_before = _taskless_attempts.get(context_key, (0, 0.0))
+        if attempts >= _TASKLESS_MAX_ATTEMPTS:
+            return 'give_up'
+        if now < not_before:
+            return 'wait'
+        delay = _TASKLESS_RETRY_DELAYS[min(attempts, len(_TASKLESS_RETRY_DELAYS) - 1)]
+        _taskless_attempts[context_key] = (attempts + 1, now + delay)
+    return 'go'
+
+
+def _taskless_retry_pending(context_key) -> bool:
+    """an import that failed and is waiting out its backoff: the sweep skips
+    it without walking the download folder (doesn't count an attempt)"""
+    with _taskless_lock:
+        attempts, not_before = _taskless_attempts.get(context_key, (0, 0.0))
+    return attempts > 0 and time.time() < not_before
+
+
+def _forget_taskless(context_key) -> None:
+    with _taskless_lock:
+        _taskless_attempts.pop(context_key, None)
+        _taskless_first_seen.pop(context_key, None)
+
+
+def _give_up_taskless_import(context_key, download_id=None, reason="it failed every time it was tried") -> None:
+    """stop retrying a download with no task: its context goes, the card and
+    the activity feed say it wasn't imported, the file stays where it is"""
+    processed_download_ids.add(context_key)
+    with matched_context_lock:
+        ctx = matched_downloads_context.pop(context_key, None) or {}
+    _forget_taskless(context_key)
+    detail = ctx.get('_context_failure_msg') or reason
+    logger.error(f"[Download sweep] Gave up importing {context_key}: {detail}")
+    download_id = download_id or ctx.get('_transfer_id')
+    if download_id:
+        try:
+            direct_download_state.mark_status(download_id, 'failed', error=f"Not imported: {detail}")
+        except Exception as exc:  # noqa: BLE001 - the card is extra
+            logger.debug("marking %s not imported failed: %s", download_id, exc)
+    title = (ctx.get('search_result') or {}).get('title') or context_key
+    add_activity_item("", "Download Not Imported", f"'{title}': {detail}", "Now")
+
+
+def _drop_failed_taskless_transfer(context_key, state, transfer_id=None) -> None:
+    """a transfer with no task that slskd failed: nothing will ever import it.
+    only when the failed record is this context's own transfer: a newer grab
+    of the same file from the same user keeps its context (#2518)"""
+    with matched_context_lock:
+        ctx = matched_downloads_context.get(context_key)
+        if not isinstance(ctx, dict) or ctx.get('task_id'):
+            return
+        own = ctx.get('_transfer_id')
+        if own and transfer_id and str(own) != str(transfer_id):
+            return
+        matched_downloads_context.pop(context_key, None)
+    _forget_taskless(context_key)
+    logger.info(f"[Download sweep] {context_key} ended {state} in slskd: nothing to import")
+
+
+def _sweep_completed_downloads():
+    """Find finished transfers that have a post-processing context and import
+    them, and return the transfers for the status poll.
+
+    a download with no batch task (a basic search grab, a quick download)
+    is only ever imported here. this used to run only while a browser
+    polled /api/downloads/status, and once the downloads page stopped
+    polling it a finished search download sat in the download folder:
+    never imported, never off the wishlist, no library scan (#2518). the
+    server sweeps on its own now (_downloads_sweeper_loop)."""
+    global processed_download_ids
+    # Skip slskd API call if Soulseek is already known to be disconnected
+    soulseek_known_down = not _status_cache.get('soulseek', {}).get('connected', True)
+    transfers_data = None
+    if not soulseek_known_down:
+        transfers_data = run_async(download_orchestrator._make_request('GET', 'transfers/downloads'))
+
+    # Don't return early if no Soulseek transfers - YouTube/Tidal downloads need to be checked too!
+    all_transfers = []
+    completed_matched_downloads = []
+    # Track files already claimed this poll cycle to prevent two contexts from
+    # grabbing the same physical file when downloads share a basename (e.g.,
+    # "07 - Aurora.flac" from two different albums/artists).
+    _files_claimed_this_cycle = set()
+    # failed slskd records, and the keys that also have a live record: a
+    # context is only dropped when no live transfer of that file exists (#2518)
+    _dead_transfers = []
+    _live_transfer_keys = set()
+
+    if not transfers_data:
+        # No Soulseek transfers, but continue to check YouTube/Tidal downloads below
+        pass
+    else:
+        # This logic now correctly processes the nested structure from the slskd API
+        for user_data in transfers_data:
+            username = user_data.get('username', 'Unknown')
+            if 'directories' in user_data:
+                for directory in user_data['directories']:
+                    if 'files' in directory:
+                        for file_info in directory['files']:
+                            file_info['username'] = username
+                            all_transfers.append(file_info)
+                            state = file_info.get('state', '').lower()
+                            # a transfer with no task that failed in slskd never
+                            # imports: its context goes, so the sweep can go idle (#2518)
+                            _rec_key = _make_context_key(username, file_info.get('filename') or '')
+                            if any(w in state for w in _SLSKD_DEAD_STATES):
+                                _dead_transfers.append((_rec_key, file_info.get('id'), state))
+                            else:
+                                _live_transfer_keys.add(_rec_key)
+
+                            # Check for completion state
+                            if ('succeeded' in state or 'completed' in state) and 'errored' not in state and 'rejected' not in state:
+                                # Verify bytes actually transferred before trusting state
+                                _fi_size = file_info.get('size', 0)
+                                _fi_transferred = file_info.get('bytesTransferred', 0)
+                                if _fi_size > 0 and _fi_transferred < _fi_size:
+                                    continue  # Not truly complete yet
+                                filename_from_api = file_info.get('filename')
+                                if not filename_from_api: continue
+
+                                # Check if this completed download has a matched context
+                                context_key = _make_context_key(username, filename_from_api)
+
+                                # Check if this is an orphaned download that completed after retry
+                                if context_key in _orphaned_download_keys:
+                                    # Safety check: if a new context exists for this key, the retry
+                                    # re-claimed the same source — treat it as active, not orphaned
+                                    with matched_context_lock:
+                                        has_active_context = context_key in matched_downloads_context
+                                    if has_active_context:
+                                        logger.warning(f"Orphaned key {context_key} has active context — retry re-used same source, treating as active")
+                                        _orphaned_download_keys.discard(context_key)
+                                        # Fall through to normal processing below
+                                    else:
+                                        download_dir = docker_resolve_path(config_manager.get('soulseek.download_path', './downloads'))
+                                        found_result = _find_completed_file_robust(download_dir, filename_from_api)
+                                        found_path = found_result[0] if found_result and found_result[0] else None
+                                        orphan_cleaned = False
+                                        if found_path:
+                                            try:
+                                                os.remove(found_path)
+                                                logger.warning(f"Deleted orphaned download: {os.path.basename(found_path)}")
+                                                orphan_cleaned = True
+                                            except Exception as e:
+                                                logger.error(f"Failed to delete orphaned file (will retry next poll): {e}")
+                                        else:
+                                            # File not on disk (already gone or never written) — nothing to clean
+                                            orphan_cleaned = True
+                                        if orphan_cleaned:
+                                            # Remove transfer from slskd
+                                            transfer_id = file_info.get('id')
+                                            if transfer_id:
+                                                try:
+                                                    logger.info(
+                                                        f"[CancelTrigger:web.orphan_cleanup] "
+                                                        f"download_id={transfer_id} username={username}"
+                                                    )
+                                                    run_async(download_orchestrator.cancel_download(str(transfer_id), username, remove=True))
+                                                except Exception as e:
+                                                    logger.debug("orphan transfer cancel failed: %s", e)
+                                            _orphaned_download_keys.discard(context_key)
+                                        continue  # Skip normal post-processing either way
+
+                                # Skip downloads we've already processed (prevents log spam)
+                                if context_key in processed_download_ids:
+                                    continue
+
+                                with matched_context_lock:
+                                    context = matched_downloads_context.get(context_key)
+                                    available_keys = list(matched_downloads_context.keys())[:5] if not context else None
+
+                                # a download with no task waiting out its retry backoff:
+                                # no folder walk and no log every few seconds (#2518)
+                                if context and not context.get('task_id') and _taskless_retry_pending(context_key):
+                                    continue
+
+                                if context:
+                                    logger.info(f"[Context Lookup] Found context for key: {context_key}")
+                                elif context_key not in _stale_transfer_keys:
+                                    # Only log once per stale key to avoid spamming every poll cycle
+                                    logger.warning(f"[Context Lookup] No context found for key: {context_key}")
+                                    logger.info(f"   Available keys: {available_keys}...")
+                                    _stale_transfer_keys.add(context_key)
+
+                                if context:
+                                    download_dir = docker_resolve_path(config_manager.get('soulseek.download_path', './downloads'))
+                                    # Use the new robust file finder (only search downloads for post-processing candidates)
+                                    found_result = _find_completed_file_robust(download_dir, filename_from_api)
+                                    found_path = found_result[0] if found_result and found_result[0] else None
+
+                                    if found_path:
+                                        # Prevent two contexts from claiming the same physical file
+                                        _norm_path = os.path.normpath(found_path)
+                                        if _norm_path in _files_claimed_this_cycle:
+                                            logger.info(f"File already claimed by another context this cycle: {os.path.basename(found_path)} — deferring to next poll")
+                                        else:
+                                            _files_claimed_this_cycle.add(_norm_path)
+                                            logger.info(f"Found completed matched file on disk: {found_path}")
+                                            completed_matched_downloads.append(
+                                                (context_key, context, found_path, file_info.get('id')))
+                                            # Don't add to processed_download_ids yet - wait until thread starts successfully
+
+                                            # Clean up retry tracking if file was found after retries
+                                            with _download_retry_lock:
+                                                if context_key in _download_retry_attempts:
+                                                    retry_count = _download_retry_attempts[context_key]['count']
+                                                    elapsed = time.time() - _download_retry_attempts[context_key]['first_attempt']
+                                                    logger.warning(f"File found after {retry_count} retry attempt(s) ({elapsed:.1f}s): {os.path.basename(filename_from_api)}")
+                                                    del _download_retry_attempts[context_key]
+                                    else:
+                                        # File not found yet - implement retry logic instead of immediate give-up
+                                        # This fixes race condition where slskd reports completion before file is written to disk
+                                        with _download_retry_lock:
+                                            if context_key not in _download_retry_attempts:
+                                                # First retry attempt
+                                                _download_retry_attempts[context_key] = {
+                                                    'count': 1,
+                                                    'first_attempt': time.time()
+                                                }
+                                                logger.warning(f"File not found yet: '{os.path.basename(filename_from_api)}' - Will retry (attempt 1/{_download_retry_max})")
+                                            else:
+                                                # Increment retry count
+                                                _download_retry_attempts[context_key]['count'] += 1
+                                                retry_count = _download_retry_attempts[context_key]['count']
+                                                elapsed = time.time() - _download_retry_attempts[context_key]['first_attempt']
+
+                                                if retry_count >= _download_retry_max:
+                                                    # Max retries reached, give up
+                                                    logger.error(f"CRITICAL: Could not find '{os.path.basename(filename_from_api)}' after {retry_count} attempts over {elapsed:.1f}s. Giving up.")
+                                                    processed_download_ids.add(context_key)
+                                                    # Clean up retry tracking
+                                                    del _download_retry_attempts[context_key]
+                                                else:
+                                                    logger.warning(f"File not found yet: '{os.path.basename(filename_from_api)}' - Will retry (attempt {retry_count}/{_download_retry_max}, elapsed: {elapsed:.1f}s)")
+
+    for _dead_key, _dead_id, _dead_state in _dead_transfers:
+        if _dead_key not in _live_transfer_keys:      # a newer grab of the same file is alive
+            _drop_failed_taskless_transfer(_dead_key, _dead_state, transfer_id=_dead_id)
+
+    # If we found completed matched downloads, start processing them in background threads
+    if completed_matched_downloads:
+        def process_completed_downloads():
+            for context_key, context, found_path, transfer_id in completed_matched_downloads:
+                try:
+                    logger.info(f"Starting post-processing thread for: {context_key}")
+                    # Use verification wrapper if context has task tracking IDs,
+                    # otherwise call directly (race guard flag still gets set on context)
+                    _pp_task_id = context.get('task_id')
+                    _pp_batch_id = context.get('batch_id')
+                    if _pp_task_id and _pp_batch_id:
+                        # Atomic claim: the download monitor ALSO watches slskd
+                        # transfers and submits its own post-processing worker for
+                        # this task. Losing the claim means the monitor (or a
+                        # parallel poll) already owns it — skip to avoid a double
+                        # import and the quarantine-requeue race that produced the
+                        # bogus "missing file or source information" failure.
+                        if not claim_for_post_processing(_pp_task_id):
+                            logger.info(
+                                f"Task {_pp_task_id} already claimed for post-processing "
+                                f"by another path — skipping duplicate for {context_key}"
+                            )
+                            processed_download_ids.add(context_key)
+                            continue
+                        _pp_target = _post_process_matched_download_with_verification
+                        _pp_args = (context_key, context, found_path, _pp_task_id, _pp_batch_id)
+                    else:
+                        # no task: retried with backoff, given up after a few
+                        # failures, never every sweep forever (#2518)
+                        _gate = _taskless_import_gate(context_key)
+                        if _gate == 'wait':
+                            continue
+                        if _gate == 'give_up':
+                            _give_up_taskless_import(context_key, download_id=transfer_id)
+                            continue
+                        _pp_target = _post_process_matched_download
+                        _pp_args = (context_key, context, found_path)
+                    thread = threading.Thread(target=_pp_target, args=_pp_args)
+                    thread.daemon = True
+                    thread.start()
+
+                    # Only mark as processed AFTER thread starts successfully
+                    processed_download_ids.add(context_key)
+                    logger.info(f"Marked as processed: {context_key}")
+
+                    # DON'T remove context immediately - verification worker needs it
+                    # Context will be cleaned up by verification worker after both processors complete
+                    logger.info(f"Keeping context for verification worker: {context_key}")
+
+                except Exception as e:
+                    logger.error(f"Error starting post-processing thread for {context_key}: {e}")
+                    # Don't add to processed set if thread failed to start
+                    logger.warning(f"Will retry {context_key} on next check")
+                    # Release the post-processing claim so a later poll (or the
+                    # monitor) can retry — otherwise the task is stuck in
+                    # 'post_processing' with no worker running.
+                    _failed_task_id = context.get('task_id')
+                    if _failed_task_id:
+                        with tasks_lock:
+                            _ft = download_tasks.get(_failed_task_id)
+                            if _ft and _ft.get('status') == 'post_processing':
+                                _ft['status'] = 'downloading'
+
+        # Start a single thread to manage the launching of all processing threads
+        processing_thread = threading.Thread(target=process_completed_downloads)
+        processing_thread.daemon = True
+        processing_thread.start()
+
+    # Also include YouTube/Tidal downloads in the response
+    _streaming_listed = False
+    try:
+        all_streaming_downloads = run_async(download_orchestrator.get_all_downloads())
+        _streaming_listed = True
+
+        for download in all_streaming_downloads:
+            if download.username in ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon'):
+                source_label = download.username.title()
+                # Convert DownloadStatus to transfer format that frontend expects
+                streaming_transfer = {
+                    'id': download.id,
+                    'filename': download.filename,
+                    'username': download.username,
+                    'state': download.state,
+                    'percentComplete': download.progress,
+                    'size': download.size,
+                    'bytesTransferred': download.transferred,
+                    'averageSpeed': download.speed,
+                    'direction': 'Download',  # Required by frontend
+                    'error': getattr(download, 'error', None),
+                }
+                _st_failure = _streaming_pickup_misses.failure(
+                    _make_context_key(download.username, download.filename))
+                if _st_failure and not streaming_transfer['error']:
+                    streaming_transfer['error'] = f"Not imported: {_st_failure}"
+                all_transfers.append(streaming_transfer)
+
+                # Check if download is completed and needs post-processing
+                # Verify bytes match before trusting state string
+                _st_bytes_ok = download.size <= 0 or download.transferred >= download.size
+                if _st_bytes_ok and download.state and ('succeeded' in download.state.lower() or 'completed' in download.state.lower()):
+                    context_key = _make_context_key(download.username, download.filename)
+
+                    with matched_context_lock:
+                        context = matched_downloads_context.get(context_key)
+
+                    if context and context_key not in processed_download_ids:
+                        download_dir = docker_resolve_path(config_manager.get('soulseek.download_path', './downloads'))
+                        # the plugin's reported path first: the saved name
+                        # often isn't the result title (#2231)
+                        _st_task_status = None
+                        if context.get('task_id'):
+                            with tasks_lock:
+                                _st_task = download_tasks.get(context.get('task_id'))
+                                if _st_task:
+                                    _st_task_status = ('completed' if _st_task.get('stream_processed')
+                                                       else _st_task.get('status'))
+                        _st_outcome, _st_value = check_streaming_pickup(
+                            download, context_key, download_dir,
+                            _find_completed_file_robust, _streaming_pickup_misses,
+                            task_status=_st_task_status)
+                        found_path = _st_value if _st_outcome == 'found' else None
+
+                        if found_path:
+                            # Prevent two contexts from claiming the same physical file
+                            _st_norm = os.path.normpath(found_path)
+                            if _st_norm in _files_claimed_this_cycle:
+                                logger.info(f"[{source_label}] File already claimed this cycle: {os.path.basename(found_path)} — deferring")
+                                continue
+                            _files_claimed_this_cycle.add(_st_norm)
+                            logger.info(f"[{source_label}] Found completed matched file on disk: {found_path}")
+                            # Start post-processing thread
+                            def process_streaming_download(_ctx_key=context_key, _ctx=context, _path=found_path, _label=source_label,
+                                                           _dl_id=download.id):
+                                try:
+                                    logger.info(f"[{_label}] Starting post-processing thread for: {_ctx_key}")
+                                    # Use verification wrapper if context has task tracking IDs
+                                    _st_task_id = _ctx.get('task_id')
+                                    _st_batch_id = _ctx.get('batch_id')
+                                    if _st_task_id and _st_batch_id:
+                                        # Atomic claim — the download monitor watches
+                                        # these (non-soulseek) transfers too and would
+                                        # otherwise double-process this same task.
+                                        if not claim_for_post_processing(_st_task_id):
+                                            logger.info(
+                                                f"[{_label}] Task {_st_task_id} already claimed "
+                                                f"for post-processing — skipping duplicate for {_ctx_key}"
+                                            )
+                                            processed_download_ids.add(_ctx_key)
+                                            return
+                                        _st_target = _post_process_matched_download_with_verification
+                                        _st_args = (_ctx_key, _ctx, _path, _st_task_id, _st_batch_id)
+                                    else:
+                                        # no task: retried with backoff, given up after a
+                                        # few failures, never every sweep forever (#2518)
+                                        _gate = _taskless_import_gate(_ctx_key)
+                                        if _gate == 'wait':
+                                            return
+                                        if _gate == 'give_up':
+                                            _give_up_taskless_import(_ctx_key, download_id=_dl_id)
+                                            return
+                                        _st_target = _post_process_matched_download
+                                        _st_args = (_ctx_key, _ctx, _path)
+                                    thread = threading.Thread(target=_st_target, args=_st_args)
+                                    thread.daemon = True
+                                    thread.start()
+                                    processed_download_ids.add(_ctx_key)
+                                    logger.info(f"[{_label}] Marked as processed: {_ctx_key}")
+                                except Exception as e:
+                                    logger.error(f"[{_label}] Error starting post-processing thread for {_ctx_key}: {e}")
+                                    # Release the claim so a later poll / the monitor retries.
+                                    _st_failed_id = _ctx.get('task_id')
+                                    if _st_failed_id:
+                                        with tasks_lock:
+                                            _stf = download_tasks.get(_st_failed_id)
+                                            if _stf and _stf.get('status') == 'post_processing':
+                                                _stf['status'] = 'downloading'
+
+                            processing_thread = threading.Thread(target=process_streaming_download)
+                            processing_thread.daemon = True
+                            processing_thread.start()
+                        elif _st_outcome == 'handled':
+                            # its task already moved on through the monitor path
+                            processed_download_ids.add(context_key)
+                        elif _st_outcome == 'gave_up':
+                            # never just mark it processed: a miss alone left the
+                            # file orphaned in the download folder (#2231)
+                            processed_download_ids.add(context_key)
+                            logger.error(f"[{source_label}] Gave up importing {context_key}: {_st_value}")
+                            streaming_transfer['error'] = f"Not imported: {_st_value}"
+                            if not context.get('task_id'):
+                                direct_download_state.mark_status(
+                                    download.id, 'failed', error=f"Not imported: {_st_value}")
+                        # 'wait': not found yet, look again on a later poll
+    except Exception as streaming_error:
+        import traceback
+        logger.error(f"Could not fetch YouTube/Tidal downloads for status: {streaming_error}")
+        traceback.print_exc()
+
+    # Enrich transfers with metadata from download context (artist, album, artwork)
+    with matched_context_lock:
+        for transfer in all_transfers:
+            ctx_key = _make_context_key(transfer.get('username', ''), transfer.get('filename', ''))
+            ctx = matched_downloads_context.get(ctx_key)
+            if ctx:
+                _sp_artist = ctx.get('spotify_artist') or {}
+                _sp_album = ctx.get('spotify_album') or {}
+                _sp_track = ctx.get('track_info') or {}
+                # Cover art can live in a few places depending on the
+                # origin path: album.images[0].url (Spotify-shaped),
+                # album.image_url (context-built / wishlist / fixes), or
+                # track_info.image_url (some discovery flows). Try them
+                # all so fixed-discovery tracks render their artwork.
+                _sp_images = _sp_album.get('images') or []
+                _art_url = ''
+                if _sp_images and isinstance(_sp_images[0], dict):
+                    _art_url = _sp_images[0].get('url', '') or ''
+                if not _art_url:
+                    _art_url = _sp_album.get('image_url') or ''
+                if not _art_url:
+                    _art_url = _sp_track.get('image_url') or ''
+                transfer['_meta'] = {
+                    'artist': _sp_artist.get('name', ''),
+                    'album': _sp_album.get('name', ''),
+                    'artwork_url': _art_url,
+                    'track_number': _sp_track.get('track_number'),
+                    'quality': ctx.get('_audio_quality', ''),
+                }
+
+    global _last_sweep_transfers, _last_sweep_listing
+    _last_sweep_transfers = all_transfers
+    _last_sweep_listing = {'slskd': transfers_data is not None, 'streaming': _streaming_listed}
+    return all_transfers
+
+
+_DOWNLOAD_SWEEP_SECONDS = 5
+# which client listings the last sweep could read: a download is only called
+# vanished when its own client was read and didn't list it
+_last_sweep_listing: dict = {'slskd': False, 'streaming': False}
+_STREAMING_SOURCES = ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon')
+# release-level sources: a grab is a whole release, which only batch-task
+# post-processing (release import) can map to tracks. this single-file sweep
+# can't import one, so their contexts never keep it awake. NOTE a torrent or
+# usenet release grabbed straight from search (no batch task) is not imported
+# by anything today: see the open issue for routing those through a batch
+_CLIENT_MONITOR_SOURCES = ('torrent', 'usenet')
+
+
+def _taskless_download_waiting(now=None) -> bool:
+    """a download with a post-processing context and no batch task (a search
+    grab, a quick download) that hasn't been imported yet. batch tasks have
+    the download monitor; torrent and usenet releases are skipped (this sweep
+    can't import a release, see _CLIENT_MONITOR_SOURCES); these only have
+    the sweep.
+
+    idle must mean idle (#2518): a download its client stopped listing for
+    half an hour is dropped (only when that client's list was really read),
+    so a cancelled or cleared transfer doesn't keep the sweep running"""
+    now = time.time() if now is None else now
+    with matched_context_lock:
+        items = [(k, ctx) for k, ctx in matched_downloads_context.items()
+                 if isinstance(ctx, dict) and not ctx.get('task_id')]
+        present = set(matched_downloads_context)
+    # an import that succeeded took its context with it: its retry record goes too
+    with _taskless_lock:
+        for stale in [k for k in _taskless_attempts if k not in present]:
+            _taskless_attempts.pop(stale, None)
+        for stale in [k for k in _taskless_first_seen if k not in present]:
+            _taskless_first_seen.pop(stale, None)
+    listed = {_make_context_key(t.get('username', ''), t.get('filename', ''))
+              for t in (_last_sweep_transfers or []) if isinstance(t, dict)}
+    waiting = False
+    for key, ctx in items:
+        if key in processed_download_ids:
+            continue
+        source = str((ctx.get('search_result') or ctx.get('original_search_result') or {}).get('username') or '')
+        if source in _CLIENT_MONITOR_SOURCES:
+            continue
+        with _taskless_lock:
+            first = _taskless_first_seen.setdefault(key, now)
+        client_read = _last_sweep_listing.get('streaming' if source in _STREAMING_SOURCES else 'slskd')
+        if client_read and key not in listed and now - first > _TASKLESS_VANISHED_AFTER:
+            with matched_context_lock:
+                matched_downloads_context.pop(key, None)
+            _forget_taskless(key)
+            logger.info(f"[Download sweep] {key} hasn't been listed by its client for "
+                        f"{_TASKLESS_VANISHED_AFTER // 60} min: dropped, nothing to import")
+            continue
+        waiting = True
+    return waiting
+
+
+_sweep_warned_at = 0.0
+
+
+def _downloads_sweeper_loop():
+    """run the completed-download sweep on the server, so a search download
+    is imported whether or not a page is open (#2518). only while such a
+    download is waiting, and never on top of a browser's poll."""
+    while not globals().get('IS_SHUTTING_DOWN', False):
+        time.sleep(_DOWNLOAD_SWEEP_SECONDS)
+        try:
+            if not download_orchestrator or not _taskless_download_waiting():
+                continue
+            if not _download_sweep_lock.acquire(blocking=False):
+                continue        # a browser poll is sweeping right now
+            try:
+                _sweep_completed_downloads()
+            finally:
+                _download_sweep_lock.release()
+        except Exception as exc:  # noqa: BLE001 - the next pass tries again
+            # visible, but at most once every 10 minutes
+            global _sweep_warned_at
+            if time.time() - _sweep_warned_at > 600:
+                _sweep_warned_at = time.time()
+                logger.warning("download sweep failed (retrying every %ss): %s",
+                               _DOWNLOAD_SWEEP_SECONDS, exc, exc_info=True)
 
 
 # Cancel + clear logic lives in core/downloads/cancel.py — these routes are thin handlers.
@@ -15895,7 +16134,7 @@ _stale_transfer_keys = set()
 # Prevents race condition where slskd reports completion before file is written to disk
 # Tracks retry attempts per download to give files time to finish writing
 _download_retry_attempts = {}  # {context_key: {'count': N, 'first_attempt': timestamp}}
-_download_retry_max = 10  # Max retries before giving up (10 seconds with 1s poll interval)
+_download_retry_max = 10  # file-not-on-disk-yet checks before giving up, one per sweep (each poll or server sweep, a few seconds apart)
 _download_retry_lock = threading.Lock()
 
 def _automatic_wishlist_cleanup_after_db_update():
@@ -27285,6 +27524,11 @@ def start_runtime_services():
         except Exception as e:  # noqa: BLE001
             logger.warning("mp4 tag guard not installed: %s", e)
 
+        # search downloads (no batch task) are imported by the server itself,
+        # not only while a page polls /api/downloads/status (#2518)
+        threading.Thread(target=_downloads_sweeper_loop, daemon=True,
+                         name='downloads-sweeper').start()
+
         # Dump SOULSYNC_* env vars for diagnostics (helps debug Docker/Unraid env issues)
         _soulsync_env = {k: v for k, v in os.environ.items() if k.startswith('SOULSYNC_')}
         if _soulsync_env:
@@ -27460,6 +27704,36 @@ def start_runtime_services():
                 live_batch_ids=set(download_batches.keys()),
                 enabled=bool(config_manager.get('album_downloads.atomic_recover_orphans', True)),
             )
+            # copies a stopped import left in a library's hidden staging folder
+            # go to the recycle bin (never deleted: one can be the only copy),
+            # restorable to the import folder, and only once they are hours
+            # old. every root a copy is made under (the shared and own
+            # libraries, the lidarr imports folder, the secondary library, the
+            # audiobook folder) and every root that ever held one. now, and
+            # every hour after, so a quick restart never hides one for long
+            from core.downloads.atomic_album_publish import (
+                start_leftover_sweeper, sweep_all_release_copies)
+            _fixed_roots = list(_libraries)
+
+            def _leftover_roots():
+                roots = list(_fixed_roots)
+                for _root_fn in ('core.imports.paths:lidarr_transfer_root',
+                                 'core.library_rules:secondary_root',
+                                 'core.audiobook_routing:audiobook_root'):
+                    try:
+                        _mod, _fn = _root_fn.split(':')
+                        _extra = getattr(__import__(_mod, fromlist=[_fn]), _fn)()
+                        if _extra:
+                            roots.append(_extra)
+                    except Exception as _root_err:  # noqa: BLE001
+                        logger.debug("[Startup] %s unavailable: %s", _root_fn, _root_err)
+                return roots
+
+            try:
+                sweep_all_release_copies(_leftover_roots())
+            except Exception as _copy_err:  # noqa: BLE001
+                logger.debug("[Startup] Leftover copy sweep failed: %s", _copy_err)
+            start_leftover_sweeper(_leftover_roots)
             if _recovery.get('scanned'):
                 logger.warning(
                     "[Startup] Atomic staging reconciliation: %d tree(s) scanned, "

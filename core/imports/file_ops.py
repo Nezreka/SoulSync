@@ -813,6 +813,16 @@ def get_quality_tier_from_extension(file_path):
     return ("unknown", 999)
 
 
+def dot_temp_path(path) -> str:
+    """A work file beside ``path`` that nothing indexes while it is written:
+    dot-prefixed (the folder watcher and Navidrome skip dotfiles) and marked
+    ``.ssync-tmp``, keeping the real extension so ffmpeg picks the format.
+    The finished file is renamed onto ``path`` in one step."""
+    folder, name = os.path.split(str(path))
+    stem, ext = os.path.splitext(name)
+    return os.path.join(folder, f".{stem}.ssync-tmp{ext}")
+
+
 def downsample_hires_flac(final_path, context, enabled=None):
     """Downsample a hi-res FLAC to 16-bit/44.1kHz if enabled.
 
@@ -851,7 +861,9 @@ def downsample_hires_flac(final_path, context, enabled=None):
             logger.warning("[Downsample] ffmpeg not found - skipping hi-res conversion")
             return None
 
-    temp_path = final_path + ".tmp.flac"
+    # not "<name>.flac.tmp.flac": that was a .flac in the album folder the
+    # media server could index mid-write
+    temp_path = dot_temp_path(final_path)
     try:
         result = subprocess.run(
             [
@@ -885,16 +897,25 @@ def downsample_hires_flac(final_path, context, enabled=None):
             os.remove(temp_path)
             return None
 
-        os.replace(temp_path, final_path)
-        logger.info(f"[Downsample] Converted to 16-bit/44.1kHz: {os.path.basename(final_path)}")
-
         new_quality = "FLAC 16bit"
         try:
-            updated_audio = FLAC(final_path)
+            # tagged before it takes the final name, so it lands finished
+            updated_audio = FLAC(temp_path)
             updated_audio["QUALITY"] = new_quality
             updated_audio.save()
         except Exception as tag_err:
             logger.error(f"[Downsample] Could not update QUALITY tag: {tag_err}")
+
+        try:
+            os.replace(temp_path, final_path)
+        except OSError as replace_err:
+            # windows refuses to replace a file another program holds open:
+            # the hi-res file stays, the work file goes
+            logger.warning(f"[Downsample] Could not put the 16-bit file in place: {replace_err}")
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+            return None
+        logger.info(f"[Downsample] Converted to 16-bit/44.1kHz: {os.path.basename(final_path)}")
 
         old_quality = context.get("_audio_quality", "")
         context["_audio_quality"] = new_quality
@@ -1056,6 +1077,7 @@ def create_lossy_copy(final_path, settings=None):
             logger.warning(f"[Lossy Copy] ffmpeg not found - skipping {codec.upper()} conversion")
             return None
 
+    tmp_out = dot_temp_path(out_path)
     try:
         logger.info(f"[Lossy Copy] Converting to {quality_label}: {os.path.basename(final_path)}")
         cmd = [
@@ -1063,23 +1085,31 @@ def create_lossy_copy(final_path, settings=None):
             "-codec:a", ffmpeg_codec,
             "-b:a", f"{bitrate}k",
             "-map_metadata", "0",
-        ] + extra_args + ["-y", out_path]
+        ] + extra_args + ["-y", tmp_out]
 
         result = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120)
 
         if result.returncode == 0:
-            logger.info(f"[Lossy Copy] Created {quality_label} copy: {os.path.basename(out_path)}")
             # ffmpeg's -map_metadata leaves vorbis names in an mp3 and -vn drops
-            # the cover, so rebuild the copy's tags from the source (#1422)
+            # the cover, so rebuild the copy's tags from the source (#1422).
+            # on the work file, so the copy only appears under its real name
+            # finished and tagged (it used to be written straight to it)
             from core.metadata.lossy_tags import carry_tags_to_lossy_copy
-            carry_tags_to_lossy_copy(final_path, out_path, quality_label)
+            replaced = False
+            if os.path.isfile(tmp_out) and os.path.getsize(tmp_out) > 0:
+                carry_tags_to_lossy_copy(final_path, tmp_out, quality_label)
+                os.replace(tmp_out, out_path)
+                replaced = True
+            logger.info(f"[Lossy Copy] Created {quality_label} copy: {os.path.basename(out_path)}")
 
             # Honor the delete-original setting — without this the original
             # FLAC was always kept alongside the converted MP3/OPUS/AAC even
             # when the user explicitly opted into a lossy-only library
             # (Discord-reported by CAL).
             # the original goes only when the copy is really there (#2496)
-            copy_written = os.path.isfile(out_path) and os.path.getsize(out_path) > 0
+            # written by THIS run: a copy an earlier run left at that name is
+            # never proof enough to delete the original
+            copy_written = replaced and os.path.isfile(out_path) and os.path.getsize(out_path) > 0
             # and still reads as audio after its tags were rewritten in place
             # (a tag save that died halfway leaves a non-empty, broken file)
             if delete_original and copy_written and probe_audio_quality(out_path) is None:
@@ -1114,16 +1144,19 @@ def create_lossy_copy(final_path, settings=None):
             f"(rc={result.returncode}): {summarize_ffmpeg_error(result.stderr)}"
         )
         logger.debug(f"[Lossy Copy] full ffmpeg stderr:\n{result.stderr}")
-        if os.path.exists(out_path):
-            try:
-                os.remove(out_path)
-            except Exception as _e:
-                logger.debug("cleanup lossy copy artifact: %s", _e)
         return None
     except subprocess.TimeoutExpired:
         logger.warning(f"[Lossy Copy] Conversion timed out for: {os.path.basename(final_path)}")
     except Exception as e:
         logger.error(f"[Lossy Copy] Conversion error: {e}")
+    finally:
+        # only ever our own work file: the copy's real name may hold a copy
+        # from an earlier run, which a failed conversion must not take away
+        if os.path.exists(tmp_out):
+            try:
+                os.remove(tmp_out)
+            except Exception as _e:
+                logger.debug("cleanup lossy copy work file: %s", _e)
     return None
 
 
