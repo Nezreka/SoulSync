@@ -701,6 +701,45 @@ def video_catalog():
         return jsonify({"success": False, "error": "Could not read the video library"}), 500
 
 
+@bp.route("/api/player/playable", methods=["POST"])
+@requires_any("movies.access", "tv.access")
+def playable_titles():
+    """which of these owned movies and shows this profile can play in the
+    player, and which it is part way into (#2525): the manager's cards and
+    detail pages draw a Play or Resume button off this. body: {movies: [ids],
+    shows: [ids]} (library ids, at most 200 of each)."""
+    from api.video.kids import filter_library_items
+    from core.player import play_buttons
+    body = request.get_json(silent=True) or {}
+    try:
+        sees_movies, sees_shows, _yt, cap = _video_view()
+        vdb = get_video_db()
+
+        def allowed(kind, ids):
+            if not (sees_movies if kind == "movie" else sees_shows):
+                return set()
+            kept = filter_library_items(vdb, [{"id": i} for i in ids], cap, kind)
+            return {int(x["id"]) for x in kept}
+
+        pid = _profile()
+        if _is_guest(pid):
+            pid = None   # the guest keeps no places: nothing resumes
+        pdb = player_db()
+        progress.ensure_schema(pdb)
+        vconn = vdb._get_connection()
+        try:
+            with pdb._get_connection() as pconn:
+                out = play_buttons.playable(vconn, pconn, pid, body.get("movies"), body.get("shows"),
+                                            allowed)
+        finally:
+            vconn.close()
+        return jsonify({"success": True, "movies": out["movie"], "shows": out["show"],
+                        "resume": {"movies": out["resume"]["movie"], "shows": out["resume"]["show"]}})
+    except Exception:  # noqa: BLE001
+        logger.exception("player playable lookup failed")
+        return jsonify({"success": False, "error": "Could not check what can play"}), 500
+
+
 @bp.route("/api/player/guide/premieres", methods=["GET"])
 @device_playback
 @requires_any("movies.access", "tv.access")

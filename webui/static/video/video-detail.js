@@ -1210,7 +1210,13 @@
         }
         var links = externalLinks(d);
         var more = moreGroup('Get', getMore) + moreGroup('Library', libMore) + moreGroup('Open on', links);
-        var html = primary + companions;
+        // Play in soulsync's own player (#2525): first, once the server says
+        // this profile can play it; the media server's Play stays beside it
+        var spLib = ((d.kind === 'movie' || d.kind === 'show') && ownLibItem)
+            ? (d.source !== 'tmdb' ? d.id : d.library_id) : null;
+        var spPlay = (spLib != null && window.VideoPlay)
+            ? VideoPlay.detailButton({ kind: d.kind, libraryId: spLib, title: d.title || '' }) : '';
+        var html = spPlay + primary + companions;
         // One button instead of many. With a single item behind it the menu is
         // pure overhead, so that item just rides in the main row.
         if (more) {
@@ -1223,6 +1229,7 @@
                 '</div>';
         }
         a.innerHTML = html;
+        if (spPlay) VideoPlay.hydrate(a);
     }
 
     function moreCount(html) { return (html.match(/<button/g) || []).length; }

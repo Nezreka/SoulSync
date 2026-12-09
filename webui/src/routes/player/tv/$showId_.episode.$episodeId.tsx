@@ -8,6 +8,7 @@ import { resumeFrom } from '../-engine/resume';
 import { remaining, runtime, shortDate } from '../-lib/format';
 import { backdropSet, stillSet, WIDE_SIZES } from '../-lib/images';
 import { episodeItems } from '../-lib/play-items';
+import { playSearch, usePlayOnArrival } from '../-lib/play-on-arrival';
 import { backdropUrl, fraction, posterUrl } from '../-lib/rails';
 import { rankVersions, resolutionLabel } from '../-lib/video';
 import { progressLookupQuery, showDetailQuery, showFilesQuery } from '../-player.api';
@@ -27,6 +28,8 @@ import { Facts } from '../-ui/video-facts';
 import { CastRow, VersionPicker } from '../-ui/video-parts';
 
 export const Route = createFileRoute('/player/tv/$showId_/episode/$episodeId')({
+  // ?play=1: the manager's Play button (#2525)
+  validateSearch: playSearch,
   component: EpisodePage,
 });
 
@@ -35,6 +38,7 @@ function EpisodePage() {
   const params = Route.useParams();
   const showId = Number(params.showId);
   const episodeId = Number(params.episodeId);
+  const { play: playNow } = Route.useSearch();
 
   const detail = useQuery({
     ...showDetailQuery(showId),
@@ -89,6 +93,17 @@ function EpisodePage() {
   });
 
   const [selectedFileId, setSelectedFileId] = useState<number | undefined>(undefined);
+  const arrivalOwned = !!located && located.entry.ep.owned !== false;
+  usePlayOnArrival(
+    playNow,
+    show && arrivalOwned
+      ? () => {
+          const queue = episodeItems(show, show.seasons ?? [], episodeId);
+          if (queue.length) playItems(queue, 0);
+        }
+      : undefined,
+    !sections.video || detail.isError || (!!show && !arrivalOwned),
+  );
 
   if (!sections.video) return <NotPartOfProfile what="Movies and TV" />;
   if (detail.isLoading)

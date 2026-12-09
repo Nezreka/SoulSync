@@ -6,6 +6,7 @@ import { resumeFrom } from '../-engine/resume';
 import { runtime, shortDate } from '../-lib/format';
 import { backdropSet } from '../-lib/images';
 import { movieItem } from '../-lib/play-items';
+import { playSearch, usePlayOnArrival } from '../-lib/play-on-arrival';
 import { backdropUrl, moreLikeThis, posterUrl, proxiedImage } from '../-lib/rails';
 import { rankVersions, resolutionLabel } from '../-lib/video';
 import {
@@ -56,12 +57,15 @@ import { CastRow, OtherLibraryCopies, VersionPicker } from '../-ui/video-parts';
 import { WatchlistButton } from '../-ui/watchlist';
 
 export const Route = createFileRoute('/player/movies/$movieId')({
+  // ?play=1: the manager's Play button (#2525)
+  validateSearch: playSearch,
   component: MoviePage,
 });
 
 function MoviePage() {
   const sections = useSections();
   const id = Number(Route.useParams().movieId);
+  const { play: playNow } = Route.useSearch();
   const navigate = useNavigate();
   const ok = sections.movies && Number.isFinite(id);
   const detail = useQuery({ ...movieDetailQuery(id), enabled: ok, retry: false });
@@ -73,6 +77,12 @@ function MoviePage() {
   const extras = useQuery({ ...extrasQuery('movie', id), enabled: ok });
   // the version play uses: the one picked, else the best
   const [version, setVersion] = useState<number | null>(null);
+  const arrived = detail.data && files.data ? rankVersions(files.data.files ?? [])[0] : undefined;
+  usePlayOnArrival(
+    playNow,
+    detail.data && arrived ? () => playItems([movieItem(detail.data, arrived.id)], 0) : undefined,
+    !sections.movies || detail.isError || (!!files.data && !arrived) || files.isError,
+  );
 
   if (!sections.movies) return <NotPartOfProfile what="Movies" />;
   if (detail.isLoading)
