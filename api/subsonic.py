@@ -899,6 +899,13 @@ def scrobble(ctx):
             otf_row = OTF.get_track(ctx.db, tid)
             if not otf_row:
                 raise R.not_found("Song")
+            otf_track = {
+                "title": otf_row.get("title") or "",
+                "artist": otf_row.get("artist") or "",
+                "album": otf_row.get("album") or "",
+                "lib2_track_id": None,
+            }
+            otf_duration_ms = int(otf_row.get("duration_ms") or 0)
             if submission:
                 # this app scrobbles: its plays count here from now on (#2439).
                 # the first time, its stream start may have counted already (#2433)
@@ -907,6 +914,25 @@ def scrobble(ctx):
                 updated = OTF.record_play(ctx.db, tid, same_listen_ok=first) or otf_row
                 if int(updated.get("play_count") or 0) >= 2:
                     _promote_otf(ctx, updated, "Replayed on-the-fly track in music app")
+                record_play(
+                    ctx.db,
+                    ctx.profile_id,
+                    otf_track,
+                    played_at=_played_at(times[i] if i < len(times) else None),
+                    duration_ms=otf_duration_ms,
+                    eligible=True,
+                    flush=_hooks.get("flush_scrobbles"),
+                )
+            else:
+                try:
+                    now_playing(ctx.db, config_manager, ctx.profile_id, {
+                        "title": otf_track["title"],
+                        "artist": otf_track["artist"],
+                        "album": otf_track["album"],
+                        "duration_seconds": otf_duration_ms / 1000.0,
+                    })
+                except Exception:  # noqa: BLE001 - a scrobble account being down isn't the app's problem
+                    logger.debug("now playing send failed", exc_info=True)
             continue
         if not may_play_track(ctx.conn, tid, scope=ctx.scope, hide_explicit=ctx.hide_explicit):
             raise R.not_found("Song")
