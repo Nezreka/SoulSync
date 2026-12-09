@@ -73,11 +73,16 @@
 - **same-named releases stay on the synced one (#2475)**, songs from a partly owned album keep their track total (#2474), re-tag job findings leave a quiet year alone (#2476), scanned songs get their length (#2465), discogs discographies keep their eps (#2489), and a qobuz mirror isn't wiped by a failed page (#2484). thanks @PfannkuchenWolf, @XBadFellaX, @chasecaleb, @Randomname653 and @Gambit-Checkmate (#2485).
 - **a track whose file is gone takes the file the server plays**, and alac is measured as lossless. thanks @savemosca (#2471).
 - **cache health's clean up now works during an upgrade (#2478).** thanks @wishx.
+- **more libraries (genre sorted).** after the secondary one, add as many as you want, each with a name, a folder and its own rules: a genre (classical takes baroque and opera through the genre tree), whole words like karaoke, music no metadata source knows, or holiday. first match wins and you set the order. presets for classical, karaoke, underground and holiday. preview then move files what you already have, and a move to another drive copies, checks every file and only then deletes the originals, finishing or undoing itself after a restart. thanks DriedOunce7 on discord.
+- **re-tag keeps the version (#2549).** a full retag or a media server sync could strip "(Instrumental)" from a title, so a playlist wanting the instrumental called it missing. re-tag, make it perfect and the sync keep a version word now, and a song renamed that way takes its title back from a verified file, on the record with an undo. thanks @cremonies.
 
 ## music apps and unowned songs
 
 - **unowned listens count (#2514).** a finished listen of an unowned song reaches history, stats and scrobbling.
 - **guest artists are real artists (#2512).** an artist credited only on songs shows in the artist list, search, info and top songs.
+- **the library scrolls (#2548).** artists, albums and songs load as you scroll, no more pages, and stay quick on huge libraries. thanks @cremonies.
+- **top chart actions (#2545).** a song you don't own plays a preview from your stream source, and every song gets add to playlist, wishlist and download. thanks @cremonies.
+- **search play (#2547).** the whole number column plays the track, it used to open the download window. thanks @cremonies.
 - **titles in another script play (#2515)**, "*asterisk" for "＊〜アスタリスク〜", from the artist's own upload. thanks @SHANNWD for the matching fixes (#2522, #2524).
 - **the fast start lets yt-dlp pick its youtube clients (#2457)**, english versions nobody asked for are skipped (#2459, thanks @hedigrrr1), preloads don't count as plays (#2460), a broken stream link leaves the cache (#2463), and a promoted song keeps its artists and cover (#2497). thanks @PfannkuchenWolf.
 

@@ -6,14 +6,14 @@
 
 **Paste a music link.** Spotify, Tidal, Qobuz, YouTube, Bandcamp and more, in any search box: play it, wish it or download it.
 
-**Year in Listening.** A new beat-synced story with music videos, trading cards, a quiz and a keepsake card studio, and the soundtrack now plays on iPhones (#2483).
+**Year in Listening.** A new beat-synced story with music videos, trading cards, a quiz and a keepsake card studio (#2483).
 
 **Video.** A movie in two libraries (#2501), Leaving Soon (#2503), download cleanup and malware refusal (#2502), Play buttons on owned titles (#2525), a hidden recycle bin (#2526), per-library naming and faster request searches.
 
 **Downloads.** Torrent and usenet grabs from search now import, search downloads import with no page open (#2518), files finish in hidden staging so no ghosts reach the library, and one shared status read per torrent client (#2527).
 
-**Profiles and more.** Kids profiles can't reach explicit music by any URL, admins can share the household weather, mirrored playlists can be arranged by hand (#2506), and Finish together keeps its start point.
+**Library and more.** Genre-sorted extra libraries, a Library that scrolls (#2548), chart songs you can preview, wish or download (#2545), kids profiles kept off explicit music by any URL, shared household weather and hand-arranged mirrored playlists (#2506).
 
-**Fixes.** #2454 to #2527 across genres, Deezer credits, quality caps, lossless checks, music apps and unowned songs, plus Navidrome libraries (#2480) and covers (#2520). Thanks @DCFrost, @hedigrrr1, @nick2000713, @savemosca, @TaunGadd, @zhyph, @Gambit-Checkmate and @SHANNWD for PRs, and @PfannkuchenWolf, @SeadogsBooty, @cremonies and everyone who reported.
+**Fixes.** #2454 to #2549 across genres, Deezer credits, quality caps, lossless checks, music apps and unowned songs, plus Navidrome libraries (#2480) and covers (#2520). Thanks @DCFrost, @hedigrrr1, @nick2000713, @savemosca, @TaunGadd, @zhyph, @Gambit-Checkmate and @SHANNWD for PRs, and @PfannkuchenWolf, @SeadogsBooty, @cremonies and everyone who reported.
 
 Full notes on GitHub.
