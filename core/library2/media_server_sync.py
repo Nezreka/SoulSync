@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Any, Dict, Optional
 
 from utils.logging_config import get_logger
@@ -267,6 +268,47 @@ def resolve_track(cursor, server_source: str, server_id: Any) -> Optional[int]:
     return int(row[0]) if row else None
 
 
+_YEAR_TAIL = re.compile(r"\s*[\(\[]\s*(?:19|20)\d{2}\s*[\)\]]\s*$")
+
+
+def _edition_key(title: Any) -> str:
+    """an album title without its edition or year brackets: "X (10th
+    Anniversary Edition)" and "X (2010)" are both "x". a real subtitle,
+    live, disc or volume stays (wishlist.library_match's own rules)"""
+    from core.wishlist.library_match import _strip_metadata_annotations
+    text = _strip_metadata_annotations(str(title or ""))
+    text = _YEAR_TAIL.sub("", text)
+    return _name_key(text)
+
+
+def _edition_fallback(cursor, server_source: str, server_id: Any, artist_id: int, title: str):
+    """the server names the release another way than the catalogue (an
+    edition or a year in brackets, #2535). only when exactly one of the
+    artist's albums with files matches the title without them, and it isn't
+    already the copy of another album on this server: two editions the
+    server keeps apart never land on one row"""
+    key = _edition_key(title)
+    if not key:
+        return None
+    rows = cursor.execute(
+        "SELECT id, title FROM lib2_albums"
+        " WHERE primary_artist_id=?"
+        "   AND EXISTS (SELECT 1 FROM lib2_tracks t JOIN lib2_track_files f"
+        "                ON f.track_id=t.id WHERE t.album_id=lib2_albums.id"
+        "                  AND f.file_state='active' AND TRIM(f.path)<>'')",
+        (artist_id,),
+    ).fetchall()
+    hits = [r for r in rows if _edition_key(r[1]) == key]
+    if len(hits) != 1:
+        return None
+    taken = cursor.execute(
+        "SELECT 1 FROM lib2_media_server_mappings WHERE entity_type='album'"
+        " AND entity_id=? AND server_source=? AND server_id<>? LIMIT 1",
+        (int(hits[0][0]), server_source, str(server_id)),
+    ).fetchone()
+    return None if taken else (hits[0][0],)
+
+
 def upsert_album(cursor, *, server_source: str, server_id: str, artist_id: int,
                  title: str, year=None, image_url: Optional[str] = None,
                  genres_json: Optional[str] = None,
@@ -297,6 +339,8 @@ def upsert_album(cursor, *, server_source: str, server_id: str, artist_id: int,
             (artist_id, title),
         ).fetchall()
         row = candidates[0] if len(candidates) == 1 else None
+        if row is None and not candidates:
+            row = _edition_fallback(cursor, server_source, server_id, artist_id, title)
     if row is None:
         if not allow_create:
             return None

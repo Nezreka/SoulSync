@@ -5,6 +5,7 @@
  *                       each with what it would take and its drive's room
  *   where they go       beside the videos (Jellyfin reads them too) or
  *                       SoulSync's own folder
+ *   song analysis       on or off (bpm, key, waveform, the sonic index)
  *   when it runs        smart (steps aside for streams), when nobody is
  *                       playing, nights, or always
  *
@@ -35,6 +36,7 @@ interface ExtrasLibrary {
 interface ExtrasPayload {
   mode: WorkMode;
   thumbs: { location: 'beside' | 'data'; folder: string; fallback_path: string; cap_gb: number };
+  music?: { enabled: boolean };
   libraries: ExtrasLibrary[];
 }
 
@@ -207,6 +209,38 @@ export function SetupExtras() {
                 aria-label="SoulSync's preview folder"
               />
             </label>
+          </section>
+
+          <section className={s.extrasSection} aria-label="Song analysis">
+            <h2 className={s.extrasHead}>Song analysis</h2>
+            <p className={s.muted}>
+              Listens to every song once for its bpm, key and how it sounds, for radio, sonic
+              adventure and automix. It takes a while on a big library.
+            </p>
+            <div className={s.extrasChoices} role="radiogroup" aria-label="Song analysis">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={data.music?.enabled !== false}
+                className={s.extrasChoice}
+                onClick={() => void put({ music_enabled: true })}
+              >
+                <b>On</b>
+                <span>Recommended. It steps aside like everything else here.</span>
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={data.music?.enabled === false}
+                className={s.extrasChoice}
+                onClick={() => void put({ music_enabled: false })}
+              >
+                <b>Off</b>
+                <span>
+                  For a machine that can’t spare the time. Settings can turn it on later.
+                </span>
+              </button>
+            </div>
           </section>
 
           <section className={s.extrasSection} aria-label="When it runs">
