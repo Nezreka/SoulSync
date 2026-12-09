@@ -27817,6 +27817,13 @@ def start_runtime_services():
             start_startup_sweep()
         except Exception as _lidarr_sweep_err:
             logger.warning("[Startup] Lidarr imports sweep failed to start: %s", _lidarr_sweep_err)
+        # seerr in front (#2324, #2516): a round every 20 minutes says what
+        # an event missed and repeats an "available" seerr undid
+        try:
+            from api.seerr_compat import start_status_loop as _seerr_status_loop
+            _seerr_status_loop()
+        except Exception as _seerr_loop_err:
+            logger.warning("seerr status loop failed to start: %s", _seerr_loop_err)
 
         # Establish the barrier before any runtime service that can mutate the
         # music catalogue. It treats an unclaimed-but-required upgrade as
