@@ -96,6 +96,24 @@ def _mark_wanted_episodes(db, data) -> None:
                 ep["wanted"] = wanted.get((season.get("season_number"), ep.get("episode_number")))
 
 
+def _mark_anime(db, data, tmdb_id) -> dict:
+    """``is_anime`` on a show's payload, only when it changes this profile's
+    Request / Get button: its tv and anime switches or get modes differ
+    (access.splits_gets, the gate's own rule). otherwise the page does no
+    lookup and the dialog asks the server, which places the show itself.
+    the anime rule here is the one an ask is placed by. (``anime`` on these
+    payloads is the AniList layer, so the mark is ``is_anime``.)"""
+    from . import access
+    if not tmdb_id or not access.anime_live() or not access.splits_gets():
+        return data
+    try:
+        anime = access.place_show(db, tmdb_id) == "anime"
+    except Exception:   # noqa: BLE001 - unplaceable reads as tv, like an ask
+        logger.debug("couldn't place show %s", tmdb_id, exc_info=True)
+        anime = False
+    return dict(data, is_anime=anime)
+
+
 def register_routes(bp):
     # ── how this profile likes its movie and show pages (#2498) ──────────────
     @bp.route("/detail-layout", methods=["GET"])
@@ -443,6 +461,7 @@ def register_routes(bp):
         if not data:
             return jsonify({"error": "not found"}), 404
         data["hands_off"] = get_video_db().is_hands_off("show", show_id)
+        data = _mark_anime(get_video_db(), data, data.get("tmdb_id"))
         _mark_wanted_episodes(get_video_db(), data)
         from .library import _display_titles
         _display_titles(get_video_db(), "show", [data])
@@ -586,6 +605,8 @@ def register_routes(bp):
         # a redirect points at the library detail, which does its own check
         if not d.get("redirect"):
             from . import get_video_db
+            if kind == "show":
+                d = _mark_anime(get_video_db(), d, tmdb_id)
             from .kids import rating_allowed, restricted_response, title_cap_kind, video_cap
             cap = video_cap()
             if cap is not None:

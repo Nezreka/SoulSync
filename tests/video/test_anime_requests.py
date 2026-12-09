@@ -360,3 +360,109 @@ def test_with_no_anime_folder_every_show_follows_tv(no_anime, modes_cfg):
     modes_cfg.set("requests.acquisition.tv", "manual")
     modes_cfg.set("requests.acquisition.anime", "auto")
     assert _approve(client, _episode_ask(db, FRIEREN, "Frieren", 3)) == "manual"
+
+
+# ---- R-D2 / R-D5 / R-D6: requests tell anime apart, server side -------------
+
+def test_kind_anime_files_a_show_or_its_episode(world):
+    client, db, as_member, _ids = world
+    as_member(**{"tv.get": "ask", "anime.get": "ask"})
+    out = _ask(client, "anime", ANIME_NEW).get_json()
+    assert out["asked"] is True
+    assert _filed(db, ANIME_NEW)["kind"] == "show"
+    assert _ask(client, "anime", FRIEREN, season=1, episode=2).get_json()["asked"] is True
+    assert _filed(db, FRIEREN)["kind"] == "episode"
+
+
+def test_kind_anime_is_refused_for_a_tv_show(world):
+    client, db, as_member, _ids = world
+    as_member(**{"tv.get": "ask", "anime.get": "ask"})
+    r = _ask(client, "anime", TV_NEW)
+    assert r.status_code == 400 and "TV, not anime" in r.get_json()["error"]
+    assert not [x for x in db.list_video_requests(profile_id=2) if int(x["tmdb_id"]) == TV_NEW]
+
+
+def test_with_no_anime_folder_kind_anime_is_refused(no_anime):
+    client, _db, as_member, _ids = no_anime
+    as_member(**{"tv.get": "ask"})
+    r = _ask(client, "anime", FRIEREN)
+    assert r.status_code == 400 and "no anime library" in r.get_json()["error"]
+
+
+def _asks(client, as_member):
+    as_member(**{"tv.get": "ask", "anime.get": "ask"})
+    for kind, tmdb, extra in (("show", ANIME_NEW, {}), ("episode", FRIEREN, {"season": 1, "episode": 2}),
+                              ("show", TV_NEW, {})):
+        assert _ask(client, kind, tmdb, **extra).get_json()["asked"] is True
+
+
+def test_request_rows_and_counts_mark_anime(world):
+    client, _db, as_member, _ids = world
+    _asks(client, as_member)
+    rows = client.get("/api/video/requests").get_json()["requests"]
+    assert {int(r["tmdb_id"]): r["anime"] for r in rows} == {ANIME_NEW: True, FRIEREN: True, TV_NEW: False}
+    counts = client.get("/api/video/requests/counts").get_json()
+    assert counts["pending"] == 3 and counts["anime"] == 2
+
+
+def test_with_no_anime_folder_nothing_is_marked_anime(no_anime):
+    client, _db, as_member, _ids = no_anime
+    as_member(**{"tv.get": "ask"})
+    for kind, tmdb, extra in (("episode", FRIEREN, {"season": 1, "episode": 2}), ("show", TV_NEW, {})):
+        assert _ask(client, kind, tmdb, **extra).get_json()["asked"] is True
+    rows = client.get("/api/video/requests").get_json()["requests"]
+    assert [r["anime"] for r in rows] == [False, False]
+    counts = client.get("/api/video/requests/counts").get_json()
+    assert counts["pending"] == 2 and "anime" not in counts
+
+
+def _show_id(db, tmdb):
+    conn = db._get_connection()
+    try:
+        return conn.execute("SELECT id FROM shows WHERE tmdb_id=?", (tmdb,)).fetchone()[0]
+    finally:
+        conn.close()
+
+
+@pytest.fixture()
+def tmdb_engine(monkeypatch):
+    import core.video.enrichment.engine as eng
+
+    class _Eng:
+        def tmdb_detail(self, kind, tmdb_id):
+            return {"kind": kind, "tmdb_id": tmdb_id, "title": "Show %d" % tmdb_id, "content_rating": "TV-14"}
+
+    monkeypatch.setattr(eng, "get_video_enrichment_engine", lambda: _Eng())
+
+
+def test_show_payloads_carry_the_anime_mark_when_it_changes_the_button(world, tmdb_engine):
+    client, db, as_member, _ids = world
+    # tv and anime get differently: the page needs the mark to draw Request
+    as_member(**{"tv.get": "none", "anime.get": "ask"})
+    assert client.get("/api/video/detail/show/%d" % _show_id(db, FRIEREN)).get_json()["is_anime"] is True
+    assert client.get("/api/video/detail/show/%d" % _show_id(db, SEVERANCE)).get_json()["is_anime"] is False
+    assert client.get("/api/video/tmdb/show/%d" % ANIME_NEW).get_json()["is_anime"] is True
+    assert client.get("/api/video/tmdb/show/%d" % TV_NEW).get_json()["is_anime"] is False
+
+
+def test_no_mark_and_no_lookup_when_tv_and_anime_agree(world, tmdb_engine, monkeypatch):
+    client, db, as_member, _ids = world
+    asked = []
+    real = db.anime_side_refs
+    monkeypatch.setattr(db, "anime_side_refs", lambda **kw: asked.append(kw) or real(**kw))
+    as_member(**{"tv.get": "ask", "anime.get": "ask"})
+    assert "is_anime" not in client.get("/api/video/detail/show/%d" % _show_id(db, FRIEREN)).get_json()
+    assert "is_anime" not in client.get("/api/video/tmdb/show/%d" % ANIME_NEW).get_json()
+    assert asked == []
+    # the dialog asks by title, and the server says it placed it on anime
+    opts = client.get("/api/video/requests/options?kind=show&tmdb_id=%d" % ANIME_NEW).get_json()
+    assert opts["anime"] is True and opts["kind"] == "show"
+    assert client.get("/api/video/requests/options?kind=show&tmdb_id=%d" % TV_NEW).get_json()["anime"] is False
+
+
+def test_with_no_anime_folder_no_show_is_marked(no_anime, tmdb_engine):
+    client, db, as_member, _ids = no_anime
+    as_member(**{"tv.get": "none", "anime.get": "ask"})
+    assert "is_anime" not in client.get("/api/video/detail/show/%d" % _show_id(db, FRIEREN)).get_json()
+    assert "is_anime" not in client.get("/api/video/tmdb/show/%d" % FRIEREN).get_json()
+    assert client.get("/api/video/requests/options?kind=show&tmdb_id=%d" % FRIEREN).get_json()["anime"] is False
