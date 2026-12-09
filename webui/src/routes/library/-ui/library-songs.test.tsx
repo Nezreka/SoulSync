@@ -452,6 +452,30 @@ describe('best in class: choosing songs', () => {
     delete window.playTrackList;
   });
 
+  it('#2548: a shift range still runs from the song ticked after the window drops a page', async () => {
+    songs = THREE;
+    songTotal = 75 * 8;
+    songPages = 8;
+    renderPage('/library?section=songs');
+    await screen.findAllByText('You Proof');
+    const loadUpTo = async (page: number) => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+      await waitFor(() => expect(row((page - 1) * 100 + 1)).toBeTruthy());
+    };
+    for (let p = 2; p <= 6; p += 1) await loadUpTo(p);
+    // tick page 2's first song
+    fireEvent.click(within(row(101)).getByLabelText('Select Hangin On'));
+    expect(screen.getByText('1 selected')).toBeTruthy();
+    // page 7 arrives, page 1 drops off the top: every row moves up by 3
+    await loadUpTo(7);
+    await waitFor(() => expect(row(1)).toBeNull());
+    // shift to page 3's last song: page 2's first through page 3's last
+    fireEvent.click(within(row(203)).getByLabelText('Select Sand in My Boots'), {
+      shiftKey: true,
+    });
+    expect(screen.getByText('6 selected')).toBeTruthy();
+  }, 90_000);
+
   it('the heart likes a song, and says so', async () => {
     songs = THREE;
     renderPage('/library?section=songs');

@@ -365,7 +365,9 @@ export function LibrarySongList({
   const nowPlaying = useNowPlaying();
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
   const [knownById, setKnownById] = useState<ReadonlyMap<string, LibrarySong>>(() => new Map());
-  const [anchor, setAnchor] = useState<number | null>(null);
+  // #2548: the anchor is a song id, found in the list at click time. an index
+  // goes stale when the scroll window drops or adds a page above it
+  const [anchor, setAnchor] = useState<string | null>(null);
   const [likes, setLikes] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const [deleting, setDeleting] = useState<{
     ids: string[];
@@ -414,8 +416,9 @@ export function LibrarySongList({
     setSelected((prev) => {
       const next = new Set(prev);
       const id = String(songs[index].id);
-      if (shiftKey && anchor !== null) {
-        const [from, to] = anchor < index ? [anchor, index] : [index, anchor];
+      const at = anchor === null ? -1 : songs.findIndex((s) => String(s.id) === anchor);
+      if (shiftKey && at >= 0) {
+        const [from, to] = at < index ? [at, index] : [index, at];
         for (let i = from; i <= to; i += 1) next.add(String(songs[i].id));
       } else if (next.has(id)) {
         next.delete(id);
@@ -424,7 +427,7 @@ export function LibrarySongList({
       }
       return next;
     });
-    setAnchor(index);
+    setAnchor(String(songs[index].id));
   };
 
   const allOnPageSelected = songs.length > 0 && songs.every((s) => selected.has(String(s.id)));

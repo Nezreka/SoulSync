@@ -8,7 +8,7 @@
  * scroll up. so the dom stays bounded and a refresh asks for a handful of
  * pages, never every one you scrolled past.
  */
-import { useEffect, useRef } from 'react';
+import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react';
 
 /** how far past the screen the next page starts loading */
 export const LOAD_MORE_MARGIN = '800px 0px';
@@ -46,15 +46,66 @@ export function flattenUnique<P, T>(
 }
 
 /** the nearest ancestor that scrolls: the observer's root, so the margin
- *  reaches past the scroll box's edge, not the window's */
-export function scrollRoot(el: Element | null): Element | null {
+ *  reaches past the scroll box's edge, not the window's. a box that could
+ *  scroll but has nothing to scroll isn't it */
+export function scrollRoot(el: Element | null): HTMLElement | null {
   let node = el?.parentElement ?? null;
   while (node) {
     const overflow = getComputedStyle(node).overflowY;
-    if (overflow === 'auto' || overflow === 'scroll') return node;
+    if ((overflow === 'auto' || overflow === 'scroll') && node.scrollHeight > node.clientHeight)
+      return node;
     node = node.parentElement;
   }
   return null;
+}
+
+/** the browser keeps what you're looking at in place on its own */
+function nativeAnchoring(): boolean {
+  return typeof CSS !== 'undefined' && CSS.supports?.('overflow-anchor', 'auto') === true;
+}
+
+/**
+ * #2548: when the window drops a page above what you're looking at, or adds
+ * one back, the first row on screen stays where it was. chrome and firefox
+ * do this themselves (scroll anchoring); this covers an engine that doesn't,
+ * which would otherwise jump a whole page.
+ *
+ * `firstPage` is the window's first page: it changes exactly when rows above
+ * the screen come or go.
+ */
+export function useKeepRowInPlace(
+  listRef: RefObject<HTMLElement | null>,
+  rowSelector: string,
+  firstPage: unknown,
+) {
+  const seen = useRef<{ el: Element; top: number } | null>(null);
+  // runs first on a change: the row noted before it, measured after it
+  useLayoutEffect(() => {
+    const was = seen.current;
+    if (!was || !was.el.isConnected || nativeAnchoring()) return;
+    const shift = was.el.getBoundingClientRect().top - was.top;
+    if (shift) (scrollRoot(was.el) ?? window).scrollBy(0, shift);
+  }, [firstPage]);
+  useEffect(() => {
+    const list = listRef.current;
+    if (!list || nativeAnchoring()) return undefined;
+    const root = scrollRoot(list);
+    const note = () => {
+      const edge = root ? root.getBoundingClientRect().top : 0;
+      seen.current = null;
+      for (const el of list.querySelectorAll(rowSelector)) {
+        const box = el.getBoundingClientRect();
+        if (box.bottom > edge) {
+          seen.current = { el, top: box.top };
+          return;
+        }
+      }
+    };
+    note();
+    const target: HTMLElement | Window = root ?? window;
+    target.addEventListener('scroll', note, { passive: true });
+    return () => target.removeEventListener('scroll', note);
+  }, [listRef, rowSelector, firstPage]);
 }
 
 export function LoadMore({

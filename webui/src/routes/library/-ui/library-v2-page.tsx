@@ -315,7 +315,7 @@ import {
 import styles from './library-v2-page.module.css';
 import { LineIcon } from './line-icon';
 import { WatchlistIcon, WishlistIcon } from './list-icons';
-import { flattenUnique, LoadMore, windowRange } from './load-more';
+import { flattenUnique, LoadMore, useKeepRowInPlace, windowRange } from './load-more';
 import { MediaServerRecognitionBadges } from './media-server-badges';
 import { AlbumUpgradeButton } from './owned-album-upgrade';
 import { useArtistBack } from './owned-artist-back';
@@ -5478,8 +5478,12 @@ function ArtistIndexView() {
     window.showLibraryDownloadsSection?.();
   }, []);
 
+  // #2548: a page dropped or added above the screen never moves what you see
+  const pageRef = useRef<HTMLDivElement>(null);
+  useKeepRowInPlace(pageRef, '[data-artist-id], tbody tr', artistsQuery.data?.pageParams[0]);
+
   return (
-    <div className={styles.page}>
+    <div className={styles.page} ref={pageRef}>
       <header className={`${styles.header} library-header`}>
         <div>
           <h1 className={styles.title}>Library</h1>
@@ -5749,8 +5753,12 @@ function AlbumIndexView() {
     Boolean(search.review) ||
     Boolean(search.holiday);
 
+  // #2548: a page dropped or added above the screen never moves what you see
+  const pageRef = useRef<HTMLDivElement>(null);
+  useKeepRowInPlace(pageRef, '[data-album-id]', albumsQuery.data?.pageParams[0]);
+
   return (
-    <div className={styles.page}>
+    <div className={styles.page} ref={pageRef}>
       <header className={`${styles.header} library-header`}>
         <div>
           <h1 className={styles.title}>Library</h1>
@@ -6177,8 +6185,12 @@ function SongIndexView() {
     },
   ] as const;
 
+  // #2548: a page dropped or added above the screen never moves what you see
+  const pageRef = useRef<HTMLDivElement>(null);
+  useKeepRowInPlace(pageRef, '[data-song-id]', songsQuery.data?.pageParams[0]);
+
   return (
-    <div className={styles.page}>
+    <div className={styles.page} ref={pageRef}>
       <header className={`${styles.header} library-header`}>
         <div>
           <h1 className={styles.title}>Library</h1>

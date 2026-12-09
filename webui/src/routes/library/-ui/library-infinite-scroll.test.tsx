@@ -1,5 +1,6 @@
 import { createMemoryHistory } from '@tanstack/react-router';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppRouterProvider, createAppRouter } from '@/app/router';
@@ -12,7 +13,13 @@ import {
   libraryV2AlbumsListQueryOptions,
   libraryV2ArtistsListQueryOptions,
 } from '../-library-v2.api';
-import { flattenUnique, LoadMore, type ScrollListQuery } from './load-more';
+import {
+  flattenUnique,
+  LoadMore,
+  type ScrollListQuery,
+  scrollRoot,
+  useKeepRowInPlace,
+} from './load-more';
 
 /**
  * #2548: the library lists load the next page as you near the bottom instead
@@ -77,6 +84,8 @@ let PAGES = 3;
 let failPages = new Set<number>();
 /** page numbers that answer with no rows (a filter the server applies late) */
 let emptyPages = new Set<number>();
+/** pages whose first row repeats the page before's last (a row that shifted) */
+let overlapPages = new Set<number>();
 
 const listRequests = (kind: 'artists' | 'albums') =>
   requested.filter((u) => u.pathname.endsWith(`/library/v2/${kind}`));
@@ -100,6 +109,7 @@ beforeEach(() => {
   PAGES = 3;
   failPages = new Set();
   emptyPages = new Set();
+  overlapPages = new Set();
   window.SoulSyncWebShellBridge = createShellBridge();
   window.showLibraryDownloadsSection = vi.fn();
   vi.stubGlobal('IntersectionObserver', FakeObserver);
@@ -122,7 +132,11 @@ beforeEach(() => {
         } else {
           body = {
             success: true,
-            artists: two.map((i) => ({ id: page * 10 + i, name: `Artist p${page} n${i}` })),
+            artists: two.map((i) =>
+              overlapPages.has(page) && i === 0
+                ? { id: (page - 1) * 10 + 1, name: `Artist p${page - 1} n1` }
+                : { id: page * 10 + i, name: `Artist p${page} n${i}` },
+            ),
             pagination: pagination(page),
           };
         }
@@ -232,6 +246,23 @@ describe('#2548: library lists scroll instead of paging', () => {
     expect(again).toHaveLength(LIST_WINDOW_PAGES);
     expect(again[0]).toBe(4);
   }, 60_000);
+
+  it('a row two pages both carry shows once, and the count says what is shown', async () => {
+    overlapPages = new Set([2]);
+    renderRoute('/library');
+    await screen.findByText('Artist p1 n0', undefined, { timeout: 10_000 });
+    await waitFor(() => {
+      if (!screen.queryByText('Artist p2 n1')) {
+        act(() => {
+          scrollTo('next');
+        });
+      }
+      expect(screen.getByText('Artist p2 n1')).toBeInTheDocument();
+    });
+    expect(screen.getAllByText('Artist p1 n1')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-artist-id]')).toHaveLength(3);
+    expect(screen.getByText('1 to 3 of 6 artists')).toBeInTheDocument();
+  }, 30_000);
 
   it('artists: a sort or filter starts over from the first page with it', async () => {
     const { router } = renderRoute('/library?monitored=monitored');
@@ -351,15 +382,70 @@ describe('LoadMore', () => {
   });
 
   it('watches from the scroll box, not the window, so its margin reaches past it', () => {
+    const box = document.createElement('div');
+    box.style.overflowY = 'auto';
+    Object.defineProperty(box, 'scrollHeight', { value: 900, configurable: true });
+    Object.defineProperty(box, 'clientHeight', { value: 300, configurable: true });
+    document.body.appendChild(box);
+    try {
+      render(<LoadMore query={query()} total={6} noun="artists" />, { container: box });
+      const watcher = observers.filter((o) => o.on).at(-1)!;
+      expect(watcher.options?.root).toBe(box);
+      expect(watcher.options?.rootMargin).toBe('800px 0px');
+    } finally {
+      cleanup();
+      box.remove();
+    }
+  });
+
+  it('a box that could scroll but has nothing to scroll is not the root', () => {
     const { container } = render(
-      <div style={{ overflowY: 'auto' }} data-testid="box">
-        <LoadMore query={query()} total={6} noun="artists" />
+      <div style={{ overflowY: 'auto' }}>
+        <p data-testid="inner" />
       </div>,
     );
-    const box = container.querySelector('[data-testid="box"]');
-    const watcher = observers.filter((o) => o.on).at(-1)!;
-    expect(watcher.options?.root).toBe(box);
-    expect(watcher.options?.rootMargin).toBe('800px 0px');
+    expect(scrollRoot(container.querySelector('[data-testid="inner"]'))).toBeNull();
+  });
+
+  it('a page dropped above the screen leaves the first row where it was', () => {
+    // jsdom has no scroll anchoring, like the engines this is for
+    const tops: Record<string, number> = { a: -50, b: 0, c: 50 };
+    const rect = vi
+      .spyOn(Element.prototype, 'getBoundingClientRect')
+      .mockImplementation(function (this: Element) {
+        const top = tops[this.getAttribute('data-row') ?? ''] ?? 0;
+        return { top, bottom: top + 50 } as DOMRect;
+      });
+    const scrollBy = vi.fn();
+    vi.stubGlobal('scrollBy', scrollBy);
+    function List({ rows, first }: { rows: string[]; first: number }) {
+      const ref = useRef<HTMLDivElement>(null);
+      useKeepRowInPlace(ref, '[data-row]', first);
+      return (
+        <div ref={ref}>
+          {rows.map((r) => (
+            <p key={r} data-row={r} />
+          ))}
+        </div>
+      );
+    }
+    try {
+      const { rerender } = render(<List rows={['a', 'b', 'c']} first={1} />);
+      // page 1 drops: everything under it moves up by its height
+      tops.b = -50;
+      tops.c = 0;
+      rerender(<List rows={['b', 'c']} first={2} />);
+      expect(scrollBy).toHaveBeenCalledWith(0, -50);
+
+      // a browser that anchors on its own is left alone
+      scrollBy.mockClear();
+      vi.stubGlobal('CSS', { supports: () => true });
+      tops.c = -50;
+      rerender(<List rows={['c']} first={3} />);
+      expect(scrollBy).not.toHaveBeenCalled();
+    } finally {
+      rect.mockRestore();
+    }
   });
 
   it('draws nothing at the end of the list', () => {
