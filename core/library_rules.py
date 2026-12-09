@@ -1102,17 +1102,39 @@ def _left_in(folder: str) -> List[str]:
         if os.path.isdir(folder) else []
 
 
-def _delete_compared(src: str, placed: Dict[str, List[int]]) -> Tuple[List[str], List[str]]:
+def _copy_is_there(dst: str, rel: str, stamp: List[int], tracked: Set[str]) -> bool:
+    """the one rule every delete of a source file goes through: its copy is
+    in the new folder right now, the size the source had. a copy the
+    catalogue names (a track, retagged since: its size changed) only has to
+    be there and not empty"""
+    copy = os.path.join(dst, rel)
+    try:
+        if not os.path.isfile(copy):
+            return False
+        size = os.path.getsize(copy)
+    except OSError:
+        return False
+    return size == int(stamp[0]) or (os.path.normpath(copy) in tracked and size > 0)
+
+
+def _delete_compared(src: str, placed: Dict[str, List[int]], dst: str,
+                     tracked: Iterable[str] = ()) -> Tuple[List[str], List[str]]:
     """remove the source files that were copied and checked. the folder is
     renamed out of the way first, so a download writing into it now makes a
     new one; a file that changed since it was copied (a retag) or arrived
-    since stays, and goes back where it was.
+    since stays, and goes back where it was. a source file is deleted only
+    while its copy is in ``dst`` (_copy_is_there): every path that ends here
+    inherits that, whatever its journal says. ``tracked`` are the copies the
+    catalogue names.
     returns (left, pending): left are files that stay for good (arrived or
     changed during the move); pending are copied files that could not be
     removed yet (open in another program, a share that said no), tried
     again on the next start. while anything is pending the old folder keeps
     its hidden name"""
     import shutil
+    tracked = {os.path.normpath(p) for p in tracked}
+    placed = {rel: stamp for rel, stamp in placed.items()
+              if _copy_is_there(dst, rel, stamp, tracked)}
     tomb = _beside(src, OLD_SUFFIX)
     if os.path.isdir(src) and not os.path.lexists(tomb):
         try:
@@ -1127,7 +1149,7 @@ def _delete_compared(src: str, placed: Dict[str, List[int]]) -> Tuple[List[str],
     now = _tree_files(tomb)
     pending: List[str] = []
     for rel, stamp in placed.items():
-        if now.get(rel) != list(stamp):
+        if now.get(rel) != list(stamp) or not _copy_is_there(dst, rel, stamp, tracked):
             continue
         try:
             os.remove(os.path.join(tomb, rel))
@@ -1204,6 +1226,11 @@ def _finish_copy(database: Any, album_id: int, src: str, dst: str,
         placed = {rel: stamp for rel, stamp in files.items()
                   if os.path.isfile(os.path.join(dst, rel))
                   and os.path.getsize(os.path.join(dst, rel)) == stamp[0]}
+    else:
+        # a retry: a copy gone since (removed by a failed repoint, or by
+        # hand) is not placed any more, and its source is never deleted
+        placed = {rel: stamp for rel, stamp in placed.items()
+                  if os.path.isfile(os.path.join(dst, rel))}
     tomb = _beside(src, OLD_SUFFIX)
     if not repointed:
         # never back from "deleting": a crash after this write would make the
@@ -1214,12 +1241,13 @@ def _finish_copy(database: Any, album_id: int, src: str, dst: str,
         if not repointed:
             _repoint(database, src, dst, only=placed)
     except Exception:
-        # the copy goes only where its source is still there as it was: a
-        # copy whose source is gone is the only one left, and stays
+        # the copy goes wherever its source is still there (as it was, or
+        # changed since: the source is the one to keep). a copy whose source
+        # is gone is the only one left, and stays
         stranded = []
-        for rel, stamp in placed.items():
+        for rel in placed:
             sources = [os.path.join(base, rel) for base in (src, tomb)]
-            if not any(os.path.isfile(p) and _stamp(p) == list(stamp) for p in sources):
+            if not any(os.path.isfile(p) for p in sources):
                 stranded.append(rel)
                 continue
             try:
@@ -1234,6 +1262,8 @@ def _finish_copy(database: Any, album_id: int, src: str, dst: str,
             logger.warning("[Secondary library] %d file(s) of %s exist only in %s now;"
                            " the catalogue will be pointed there at the next start",
                            len(stranded), src, dst)
+            # the journal keeps only those: nothing else is placed any more
+            _journal(database, album_id, files={rel: placed[rel] for rel in stranded})
         else:
             _journal(database, album_id)
         raise
@@ -1245,8 +1275,9 @@ def _finish_copy(database: Any, album_id: int, src: str, dst: str,
     kept = [rel for rel in placed
             if os.path.join(src, rel) in in_use or os.path.join(tomb, rel) in in_use]
     deletable = {rel: stamp for rel, stamp in placed.items() if rel not in kept}
+    tracked = _active_paths(database, [os.path.join(dst, rel) for rel in deletable])
     try:
-        left, pending = _delete_compared(src, deletable)
+        left, pending = _delete_compared(src, deletable, dst, tracked)
     except OSError as exc:
         # the library points at the copy now; the source is only a leftover
         logger.warning("[Secondary library] moved %s, but could not remove the old files yet,"

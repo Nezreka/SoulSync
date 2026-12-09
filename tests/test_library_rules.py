@@ -6,6 +6,7 @@ check see the folder."""
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -1279,8 +1280,78 @@ def test_a_failed_repoint_never_removes_the_only_copy(config, db, folders, extra
     assert (dst / "cover.jpg").is_file()
     # the track's source is there as it was: its copy goes, as before
     assert not (dst / "01 - Take 1.flac").exists() and (src / "01 - Take 1.flac").is_file()
-    # and the next start tries the repoint again
+    # and the next start tries the repoint again, for the stranded copy only
     assert _journal_rows(db) == [(album_id, "repointing")]
+    with db._get_connection() as conn:
+        saved = conn.execute("SELECT files FROM lib2_library_moves").fetchone()[0]
+    assert list(json.loads(saved)) == ["cover.jpg"]
+
+
+def test_a_failed_repoint_with_a_changed_source_keeps_every_source(config, db, folders,
+                                                                  extras, monkeypatch):
+    import shutil
+    main, _ = folders
+    album_id = _owned_demo(db, main)[0]
+    src = main / "Basement" / "Demo"
+    dst = extras["Underground"] / "Basement" / "Demo"
+    files = R._tree_files(str(src))
+    shutil.copytree(src, dst)
+    _cut_short(db, album_id, src, dst, "repointing", files=files)
+    (src / "01 - Take 1.flac").write_bytes(b"retagged since the copy")
+    real_repoint = R._repoint
+
+    def locked(*args, **kwargs):
+        raise RuntimeError("database is locked")
+    monkeypatch.setattr(R, "_repoint", locked)
+    with pytest.raises(RuntimeError):
+        R._finish_copy(db, album_id, str(src), str(dst), files, str(extras["Underground"]),
+                       placed=files)
+    copies_left, rows = dst.exists(), _journal_rows(db)
+    # the next start loses nothing
+    monkeypatch.setattr(R, "_repoint", real_repoint)
+    R.recover_moves(db)
+    assert (src / "cover.jpg").is_file() and (src / "01 - Take 1.flac").is_file()
+    # every source was still there, so no copy was the only one
+    assert not copies_left and rows == []
+
+
+def test_a_stale_journal_never_deletes_a_source_whose_copy_is_gone(config, db, folders,
+                                                                    extras):
+    import shutil
+    main, _ = folders
+    album_id = _owned_demo(db, main)[0]
+    src = main / "Basement" / "Demo"
+    dst = extras["Underground"] / "Basement" / "Demo"
+    files = R._tree_files(str(src))
+    shutil.copytree(src, dst)
+    os.remove(dst / "cover.jpg")  # the copy went (a failed repoint, or by hand)
+    for stage in ("repointing", "deleting"):
+        _cut_short(db, album_id, src, dst, stage, files=files)
+        R.recover_moves(db)
+        assert (src / "cover.jpg").is_file()
+    # the track's copy is there, so its old copy goes as before
+    assert (dst / "01 - Take 1.flac").is_file() and not (src / "01 - Take 1.flac").exists()
+
+
+def test_the_delete_step_checks_every_copy_itself(folders, extras, tmp_path):
+    import shutil
+    main, _ = folders
+    src = tmp_path / "old"
+    dst = tmp_path / "new"
+    src.mkdir()
+    (src / "cover.jpg").write_bytes(b"art")
+    (src / "a.flac").write_bytes(b"audio")
+    placed = R._tree_files(str(src))
+    shutil.copytree(src, dst)
+    os.remove(dst / "cover.jpg")
+    (dst / "a.flac").write_bytes(b"cut")  # wrong size: not a copy
+    left, pending = R._delete_compared(str(src), placed, str(dst))
+    assert pending == []
+    assert (src / "cover.jpg").is_file() and (src / "a.flac").is_file()
+    # a copy the catalogue names may be retagged (another size) and still counts
+    left, pending = R._delete_compared(str(src), placed, str(dst),
+                                       tracked=[str(dst / "a.flac")])
+    assert not (src / "a.flac").exists() and (src / "cover.jpg").is_file()
 
 
 def test_a_kept_file_goes_back_while_others_wait(config, db, folders, extras, monkeypatch):
