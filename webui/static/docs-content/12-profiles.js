@@ -566,7 +566,7 @@ With **Let them change it** on, they can change what shows in **Customize**, and
 
 A profile that can only use the video side can't hide it, since it would have nothing left.
 
-Once **every** profile has Podcasts or Audiobooks hidden, an admin sees **Also pause its background jobs** under it. Paused, its scheduled checks and downloads stop. If anyone turns the part back on, they start again by themselves. **Run now** on the Automations page always works. The video side's jobs have their own switch on the video Automations page.
+Once **every** profile has Podcasts, Audiobooks or Movies & TV hidden, an admin sees **Also pause its background jobs** under it. Paused, its scheduled checks and downloads stop. For Movies & TV that is all of the video side's background work: no video library scans (not even of a Plex or Jellyfin you connected for music), no preview thumbnails, no skip markers, no video enrichment or AI subtitles, and none of the video automations. If anyone turns the part back on, they start again by themselves. **Run now** on the Automations page always works. Setup pauses what you didn't pick it for: answer music only and the video side stays still.
 
 First-run setup asks what SoulSync is for and starts you off with the rest hidden. A music-only install, for example, starts without podcasts, audiobooks and the video side. Profiles that existed before see a one-time card above **Customize** until they pick something (**Keep everything** counts).
 `
