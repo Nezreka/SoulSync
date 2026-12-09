@@ -1149,7 +1149,7 @@ A request is for the title, not for a quality. A movie or an episode reads **In 
 
 An approved request goes onto the wishlist of whoever asked, where the wishlist automation searches it and retries it until it lands. A show arrives once an episode of the seasons it asked for has its file. If a movie or episode request's wish drops off the wishlist without its asker taking it off (a library change, say), it's put back once, still held when it was approved to be picked by hand, and the request's history says **Back on the wishlist**; the wishlist automation does this on its own runs. A request that gave up stays given up.
 
-Taking an approved request's title off your own wishlist stops it: it isn't put back, and its history says so. Withdrawing an approved request that hasn't arrived takes its wish off the asker's wishlist too, unless another of their requests still wants the title.
+Taking an approved request's title off your own wishlist stops it: it isn't put back, it reads **Taken off the wishlist** with no next search, and its history says so. One that dropped off again after its one put-back reads **No longer on the wishlist**. Withdrawing an approved request that hasn't arrived takes its wish off the asker's wishlist too, unless another of their requests still wants the title.
 
 Admins and moderators see every profile's wishlist: on **Wishlist**, set **Whose** to **Everyone's**. Each title shows once, with whose wishlists it's on and who asked for it (and **via Seerr** when it came from there), and a request held for a release pick has its own **Waiting for a pick** group. That view is a look across the server: search, pick and remove from your own view, or from the request on **Requests**. A member sees only their own asks named.
 `
