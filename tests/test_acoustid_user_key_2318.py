@@ -9,6 +9,7 @@ key, or acoustid answers error 21. pinned here, with acoustid's http mocked:
     stops a scan, and never reads as a bad file or a bad app key
   - the user key is a secret: encrypted, masked, never in an answer
   - the new routes are admin only
+  - the settings card reads "Set up" from a key the person gave
 """
 
 from __future__ import annotations
@@ -638,3 +639,60 @@ def test_other_errors_are_not_retried(tmp_path, monkeypatch, http):
     http.answers['lookup'] = {"status": "error", "error": {"code": 3, "message": "invalid fingerprint"}}
     assert c.lookup_with_status(str(f))['status'] == 'error'
     assert len(http.calls) == 1
+
+
+# ── the settings card says "Set up" when the person set it up ──
+
+BEFORE = date(2026, 12, 31)
+AFTER = date(2027, 1, 1)
+
+
+@pytest.fixture
+def cutoff(monkeypatch):
+    """the real cutoff: conftest moves it out of the way for everything else"""
+    monkeypatch.setattr(aa, 'USER_KEY_REQUIRED_FROM', AFTER)
+
+
+def test_a_linked_key_alone_is_set_up(monkeypatch, builtin, cutoff):
+    """a one click link stores only the user key, never acoustid.api_key, so
+    the card read every linked install as "Not set up" """
+    monkeypatch.delenv(aa.APP_KEY_ENV, raising=False)
+    cfg = FakeConfig({'acoustid.user_key': 'U1'})
+    assert aa.configured(cfg, today=BEFORE)
+    assert aa.configured(cfg, today=AFTER)
+
+
+def test_an_env_app_key_is_set_up_until_the_cutoff(monkeypatch, cutoff):
+    """ACOUSTID_APP_KEY never shows in the api_key field"""
+    monkeypatch.setenv(aa.APP_KEY_ENV, 'FROMENV')
+    cfg = FakeConfig({})
+    assert aa.configured(cfg, today=BEFORE)
+    assert not aa.configured(cfg, today=AFTER)
+    cfg.set('acoustid.user_key', 'U1')
+    assert aa.configured(cfg, today=AFTER)
+
+
+def test_the_installs_own_app_key_is_set_up_until_the_cutoff(monkeypatch, cutoff):
+    monkeypatch.delenv(aa.APP_KEY_ENV, raising=False)
+    cfg = FakeConfig({'acoustid.api_key': 'mine'})
+    assert aa.configured(cfg, today=BEFORE)
+    assert not aa.configured(cfg, today=AFTER)
+
+
+def test_soulsyncs_built_in_key_alone_is_not_set_up(monkeypatch, builtin, cutoff):
+    """nothing the person gave: the card keeps saying "Not set up" """
+    monkeypatch.delenv(aa.APP_KEY_ENV, raising=False)
+    cfg = FakeConfig({'acoustid.api_key': '  ', 'acoustid.user_key': ''})
+    assert aa.app_key(cfg) == 'APP'
+    assert not aa.configured(cfg, today=BEFORE)
+    assert not aa.configured(cfg, today=AFTER)
+
+
+def test_the_config_status_check_uses_the_acoustid_rule(monkeypatch, builtin):
+    """/api/settings/config-status feeds the card"""
+    import web_server
+    monkeypatch.delenv(aa.APP_KEY_ENV, raising=False)
+    monkeypatch.setattr(web_server, 'config_manager', FakeConfig({'acoustid.user_key': 'U1'}))
+    assert web_server._is_service_configured('acoustid') is True
+    monkeypatch.setattr(web_server, 'config_manager', FakeConfig({}))
+    assert web_server._is_service_configured('acoustid') is False

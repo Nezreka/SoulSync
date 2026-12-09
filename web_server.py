@@ -4043,7 +4043,10 @@ SERVICE_CONFIG_REGISTRY = {
     'qobuz':        {'any_of': [['email', 'password'], ['token'], ['user_auth_token'], ['session']]},
     'lastfm':       {'required': ['api_key']},
     'genius':       {'required': ['access_token']},
-    'acoustid':     {'required': ['api_key']},
+    # AcoustID keys don't all live in acoustid.api_key: a one click link
+    # stores only the user key, and ACOUSTID_APP_KEY is an env var. checking
+    # that field alone read a linked install as "Not set up"
+    'acoustid':     {'custom': lambda _svc: _acoustid_account.configured(config_manager)},
     'listenbrainz': {'required': ['token']},
     'hydrabase':    {'required': ['url', 'api_key']},
     # Soulseek (slskd) needs a base URL. Used by the search source picker
