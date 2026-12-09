@@ -12771,14 +12771,22 @@ class VideoDatabase:
         finally:
             conn.close()
 
-    def wishlist_counts(self, profile_id: int = 1) -> dict:
-        """{'movie': n, 'show': n, 'episode': n, 'total': movies+episodes}."""
+    def wishlist_counts(self, profile_id: int | None = 1) -> dict:
+        """{'movie': n, 'show': n, 'episode': n, 'total': movies+episodes}.
+
+        Passing ``profile_id=None`` aggregates across all profiles (admin view, #2517).
+        """
         conn = self._get_connection()
         try:
-            pid = (int(profile_id),)
-            movie = conn.execute("SELECT COUNT(*) c FROM video_wishlist WHERE profile_id=? AND kind='movie'", pid).fetchone()["c"]
-            episode = conn.execute("SELECT COUNT(*) c FROM video_wishlist WHERE profile_id=? AND kind='episode'", pid).fetchone()["c"]
-            shows = conn.execute("SELECT COUNT(DISTINCT tmdb_id) c FROM video_wishlist WHERE profile_id=? AND kind='episode'", pid).fetchone()["c"]
+            if profile_id is None:
+                movie = conn.execute("SELECT COUNT(*) c FROM video_wishlist WHERE kind='movie'").fetchone()["c"]
+                episode = conn.execute("SELECT COUNT(*) c FROM video_wishlist WHERE kind='episode'").fetchone()["c"]
+                shows = conn.execute("SELECT COUNT(DISTINCT tmdb_id) c FROM video_wishlist WHERE kind='episode'").fetchone()["c"]
+            else:
+                pid = (int(profile_id),)
+                movie = conn.execute("SELECT COUNT(*) c FROM video_wishlist WHERE profile_id=? AND kind='movie'", pid).fetchone()["c"]
+                episode = conn.execute("SELECT COUNT(*) c FROM video_wishlist WHERE profile_id=? AND kind='episode'", pid).fetchone()["c"]
+                shows = conn.execute("SELECT COUNT(DISTINCT tmdb_id) c FROM video_wishlist WHERE profile_id=? AND kind='episode'", pid).fetchone()["c"]
             return {"movie": movie, "show": shows, "episode": episode, "total": movie + episode}
         finally:
             conn.close()
@@ -12907,7 +12915,7 @@ class VideoDatabase:
 
 
     def query_wishlist(self, kind: str, *, search=None, sort="added", page=1, limit=60,
-                         profile_id: int = 1, video_library=None) -> dict:
+                         profile_id: int | None = 1, video_library=None) -> dict:
         """One paged slice of the wishlist. kind='movie' → movie cards; kind='show'
         → shows grouped show→season→episode with wanted/done roll-ups. ``sort`` ∈
         added | title | wanted (wanted = most episodes, shows only). {items,
@@ -12933,7 +12941,9 @@ class VideoDatabase:
                         "WHERE t.kind='%s' AND t.tmdb_id=video_wishlist.tmdb_id), filed_library_id) = ?"
                         % tkind)
             if kind == "movie":
-                where, args = ["kind='movie'", "profile_id=?"], [int(profile_id)]
+                where, args = ["kind='movie'"], []
+                if profile_id is not None:
+                    where.append("profile_id=?"); args.append(int(profile_id))
                 if vlib:
                     where.append(lib_sql("movie")); args.append(vlib)
                 if s:
@@ -12943,14 +12953,14 @@ class VideoDatabase:
                          "added": "date_added DESC, id DESC"}.get(sort, "date_added DESC, id DESC")
                 total = conn.execute("SELECT COUNT(*) c FROM video_wishlist" + wsql, args).fetchone()["c"]
                 rows = conn.execute(
-                    "SELECT tmdb_id, title, poster_url, year, status, library_id, date_added, "
+                    "SELECT profile_id, tmdb_id, title, poster_url, year, status, library_id, date_added, "
                     "search_attempts, last_search_at, last_refusal, last_refusal_quality, search_snapshot, "
                     # a copy wanted in another library (#2029) is its own card
                     "video_library_id, (SELECT l.name FROM video_libraries l "
                     "  WHERE l.id = video_wishlist.video_library_id) AS video_library_name "
                     "FROM video_wishlist" + wsql + " ORDER BY " + order + " LIMIT ? OFFSET ?",
                     args + [limit, (page - 1) * limit]).fetchall()
-                items = [{"kind": "movie", "tmdb_id": r["tmdb_id"], "title": r["title"],
+                items = [{"kind": "movie", "profile_id": r["profile_id"], "tmdb_id": r["tmdb_id"], "title": r["title"],
                           "poster_url": r["poster_url"], "year": r["year"], "status": r["status"],
                           "library_id": r["library_id"],
                           "video_library_id": r["video_library_id"],
@@ -12961,7 +12971,9 @@ class VideoDatabase:
                           "last_refusal_quality": r["last_refusal_quality"],
                           "search_snapshot": _load_snapshot(r["search_snapshot"])} for r in rows]
             else:   # shows (grouped from episode rows)
-                where, args = ["kind='episode'", "profile_id=?"], [int(profile_id)]
+                where, args = ["kind='episode'"], []
+                if profile_id is not None:
+                    where.append("profile_id=?"); args.append(int(profile_id))
                 if vlib:
                     where.append(lib_sql("show")); args.append(vlib)
                 if s:
@@ -12981,14 +12993,18 @@ class VideoDatabase:
                     args + [limit, (page - 1) * limit]).fetchall()
                 items = []
                 for sr in show_rows:
+                    if profile_id is None:
+                        ep_where, ep_args = "kind='episode' AND tmdb_id=?", (sr["tmdb_id"],)
+                    else:
+                        ep_where, ep_args = "kind='episode' AND profile_id=? AND tmdb_id=?", (int(profile_id), sr["tmdb_id"])
                     eps = conn.execute(
                         "SELECT season_number, episode_number, episode_title, still_url, "
                         "episode_overview, season_poster_url, air_date, status, "
                         "search_attempts, last_search_at, last_refusal, last_refusal_quality, "
                         "search_snapshot "
-                        "FROM video_wishlist WHERE kind='episode' AND profile_id=? AND tmdb_id=? "
+                        f"FROM video_wishlist WHERE {ep_where} "
                         "ORDER BY season_number, episode_number",
-                        (int(profile_id), sr["tmdb_id"])).fetchall()
+                        ep_args).fetchall()
                     by_season: dict = {}
                     season_poster: dict = {}
                     for e in eps:
@@ -13007,10 +13023,13 @@ class VideoDatabase:
                                 "episodes": by_season[sn]} for sn in sorted(by_season)]
                     # A muted show's episodes are no longer searched (the drain
                     # skips them), so say so — otherwise they read as stuck.
-                    muted = conn.execute(
-                        "SELECT 1 FROM video_watchlist WHERE kind='show' AND profile_id=? "
-                        "AND tmdb_id=? AND state='mute'",
-                        (int(profile_id), sr["tmdb_id"])).fetchone() is not None
+                    muted = (
+                        conn.execute(
+                            "SELECT 1 FROM video_watchlist WHERE kind='show' AND profile_id=? "
+                            "AND tmdb_id=? AND state='mute'",
+                            (int(profile_id), sr["tmdb_id"])).fetchone() is not None
+                        if profile_id is not None else False
+                    )
                     items.append({"kind": "show", "tmdb_id": sr["tmdb_id"], "title": sr["title"],
                                   "poster_url": sr["poster_url"], "library_id": sr["library_id"],
                                   "wanted": sr["wanted"], "done": sr["done"] or 0,

@@ -39,6 +39,20 @@ def _profile() -> int:
         return 1
 
 
+def _wishlist_scope():
+    """Return None (all profiles) for admins unless ``?scope=mine`` is requested,
+    so approved unavailable movie/show requests from any profile remain visible in
+    Video > Wishlist without profile switching (#2517). Non-admins always see only
+    their own profile."""
+    try:
+        from core.profile_context import is_current_profile_admin
+        if is_current_profile_admin() and request.args.get("scope") != "mine":
+            return None
+    except Exception:
+        pass
+    return _profile()
+
+
 def _annotate_live_state(db, kind, items):
     """Stamp reality onto the page's rows: ``downloading`` (an active download
     row exists for the item) and ``upgrade_from`` (owned below the profile
@@ -161,13 +175,14 @@ def register_routes(bp):
         from . import get_video_db
         try:
             db = get_video_db()
-            counts = db.wishlist_counts(profile_id=_profile())
+            scope = _wishlist_scope()
+            counts = db.wishlist_counts(profile_id=scope)
             kind = request.args.get("kind")
             if kind in _KINDS:
                 res = db.query_wishlist(
                     kind, search=request.args.get("search", ""), sort=request.args.get("sort", "added"),
                     page=request.args.get("page", 1), limit=request.args.get("limit", 60),
-                    profile_id=_profile(),
+                    profile_id=scope,
                     # where it files (#2029): a copy's library, else its own's
                     video_library=request.args.get("video_library") or None)
                 _annotate_live_state(db, kind, res.get("items") or [])
@@ -216,7 +231,7 @@ def register_routes(bp):
         from . import get_video_db
         try:
             db = get_video_db()
-            counts = db.wishlist_counts(profile_id=_profile())  # {movie, show, episode, total(movie+ep)}
+            counts = db.wishlist_counts(profile_id=_wishlist_scope())  # {movie, show, episode, total(movie+ep)}
             yt = db.youtube_wishlist_counts(profile_id=_profile())  # {channel, video}  (its own table-shape)
             counts["video"] = yt.get("video", 0)
             counts["channel"] = yt.get("channel", 0)
