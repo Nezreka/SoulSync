@@ -22,7 +22,17 @@ def sweeper(monkeypatch):
         if passes["n"] > 1:
             monkeypatch.setattr(web_server, "IS_SHUTTING_DOWN", True)
 
-    monkeypatch.setattr(web_server.time, "sleep", one_pass)
+    # the loop's own clock: patching the shared time module let any leaked
+    # worker's sleep count as a pass and stop the loop before it swept
+    import threading
+    import time as _real_time
+    import types
+    clock = types.SimpleNamespace(sleep=one_pass, time=_real_time.time,
+                                  monotonic=_real_time.monotonic)
+    monkeypatch.setattr(web_server, "time", clock)
+    monkeypatch.setattr(web_server, "_download_sweep_lock", threading.Lock())
+    monkeypatch.setattr(web_server, "_taskless_attempts", {})
+    monkeypatch.setattr(web_server, "_taskless_first_seen", {})
     monkeypatch.setattr(web_server, "IS_SHUTTING_DOWN", False)
     return calls
 
