@@ -26,6 +26,7 @@ import time
 from datetime import datetime
 
 from utils.logging_config import get_logger
+from core.video.recycle import item_in_soulsync_folder
 
 logger = get_logger("video_scanner")
 
@@ -281,6 +282,9 @@ class VideoLibraryScanner:
                     if self._cancel:
                         return self._finish_cancelled(movies, 0, 0)
                     sid = str(item["server_id"])
+                    # a recycled title the media server indexed (#2526): never media
+                    if item_in_soulsync_folder(item):
+                        continue
                     # Known already: re-upsert it anyway (don't skip) so a metadata
                     # change on an existing movie — e.g. a Plex re-match that fixed a bad
                     # title — actually propagates. In DELTA mode the source already
@@ -340,6 +344,9 @@ class VideoLibraryScanner:
                     if self._cancel:
                         return self._finish_cancelled(movies, shows, episodes)
                     sid = str(show["server_id"])
+                    # the "Ss Recycle" show of #2526: soulsync's own bin, never a show
+                    if item_in_soulsync_folder(show):
+                        continue
                     # In DELTA mode the source only returned shows that changed since the
                     # last scan, so re-upsert every one (apply the change). Only the
                     # recent-window fallback uses the 'skip fully-present + early-stop'
@@ -428,6 +435,19 @@ class VideoLibraryScanner:
                     server_links.run_async(self.db, incremental=incremental, since=since)
             except Exception:   # noqa: BLE001 - never fails the scan itself
                 logger.debug("video scan: server link pass not started", exc_info=True)
+
+            # rows a media server made out of soulsync's own folders, from
+            # before the bin was hidden: forgotten (rows only, the recycled
+            # files stay in the bin and can still be restored) (#2526)
+            try:
+                bins = self.db.titles_in_soulsync_folders()
+                for kind in ("movie", "show"):
+                    if bins.get(kind):
+                        n = self.db.drop_title_rows(kind, bins[kind])
+                        logger.info("video scan: forgot %d %s row(s) that were soulsync's own "
+                                    "recycle/staging folders", n, kind)
+            except Exception:   # noqa: BLE001 - never fails the scan itself
+                logger.debug("video scan: bin row cleanup failed", exc_info=True)
 
             # what reconciling found, removed and kept, and why it kept any (#2488)
             self._set(state="done", phase="complete", finished_at=time.time(),

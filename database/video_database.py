@@ -11717,6 +11717,40 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    def titles_in_soulsync_folders(self) -> dict:
+        """Movie and show rows whose every file sits in one of soulsync's own
+        folders (the recycle bin, quarantine, staging): a recycled title a
+        media server indexed as if it were media, like the "Ss Recycle" show
+        of #2526. Only the rows; the files are never touched here.
+
+        The LIKE prefilter keeps this to the handful of rows with a bin-ish
+        segment, so it's cheap to run after every scan."""
+        from core.video.recycle import in_soulsync_folder
+        like = ("relative_path LIKE '%recycle%' OR relative_path LIKE '%quarantine%' "
+                "OR relative_path LIKE '%soulsync_atomic_staging%' OR relative_path LIKE '%.deleted%'")
+        conn = self._get_connection()
+        try:
+            out: dict = {"movie": [], "show": []}
+            movie_ids = {r[0] for r in conn.execute(
+                f"SELECT DISTINCT movie_id FROM media_files WHERE movie_id IS NOT NULL AND ({like})")}
+            for mid in movie_ids:
+                paths = [r[0] for r in conn.execute(
+                    "SELECT relative_path FROM media_files WHERE movie_id=?", (mid,))]
+                if paths and all(in_soulsync_folder(p) for p in paths):
+                    out["movie"].append(int(mid))
+            show_ids = {r[0] for r in conn.execute(
+                "SELECT DISTINCT e.show_id FROM media_files f JOIN episodes e ON e.id=f.episode_id "
+                f"WHERE f.episode_id IS NOT NULL AND ({like.replace('relative_path', 'f.relative_path')})")}
+            for sid in show_ids:
+                paths = [r[0] for r in conn.execute(
+                    "SELECT f.relative_path FROM media_files f JOIN episodes e ON e.id=f.episode_id "
+                    "WHERE e.show_id=?", (sid,))]
+                if paths and all(in_soulsync_folder(p) for p in paths):
+                    out["show"].append(int(sid))
+            return out
+        finally:
+            conn.close()
+
     def drop_title_rows(self, kind: str, row_ids) -> int:
         """forget the title's library rows; seasons, episodes and file rows go
         with them (ON DELETE CASCADE). what the next deep scan would do once

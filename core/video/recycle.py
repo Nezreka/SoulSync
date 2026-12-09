@@ -39,7 +39,76 @@ from utils.logging_config import get_logger
 
 logger = get_logger("video.recycle")
 
-TRASH_DIRNAME = "ss_recycle"
+# hidden, so plex / jellyfin / navidrome skip it on their own, with an ignore
+# file each inside for the ones that don't skip dot folders (#2526). the old
+# visible "ss_recycle" was scanned as a show called "Ss Recycle".
+TRASH_DIRNAME = ".ss_recycle"
+LEGACY_TRASH_DIRNAME = "ss_recycle"
+# what each media server reads to leave a folder alone
+_IGNORE_FILES = {
+    ".plexignore": "*\n",
+    ".ignore": "",
+    ".ndignore": "",
+}
+# soulsync's own folders inside a library: never a title, an episode or a file
+# to count (the video bins, the music quarantine and staging)
+SOULSYNC_FOLDER_NAMES = frozenset({
+    ".ss_recycle", "ss_recycle", "ss_quarantine", ".ss_quarantine",
+    ".soulsync_atomic_staging", ".deleted",
+})
+_SEP = re.compile(r"[\\/]+")
+
+
+def in_soulsync_folder(path: Optional[str]) -> bool:
+    """True when ``path`` lies inside one of soulsync's own folders (a bin,
+    quarantine, staging), whatever the separator."""
+    if not path:
+        return False
+    parts = _SEP.split(str(path))
+    return any(p.lower() in SOULSYNC_FOLDER_NAMES for p in parts[:-1])
+
+
+def _paths_of(d: Dict[str, Any], out: list) -> None:
+    for f in d.get("files") or []:
+        p = (f.get("relative_path") or f.get("path")) if isinstance(f, dict) else f
+        if p:
+            out.append(str(p))
+    one = d.get("file")
+    if isinstance(one, dict):
+        p = one.get("relative_path") or one.get("path")
+        if p:
+            out.append(str(p))
+    elif isinstance(one, str) and one:
+        out.append(one)
+
+
+def item_in_soulsync_folder(item: Dict[str, Any]) -> bool:
+    """A scanned movie, or a show with its episodes, whose every file sits in
+    one of soulsync's own folders: a recycled title a media server indexed.
+    An item with no files is judged by its folder, if it has one."""
+    paths: list = []
+    _paths_of(item, paths)
+    for season in item.get("seasons") or []:
+        for ep in season.get("episodes") or []:
+            _paths_of(ep, paths)
+    if paths:
+        return all(in_soulsync_folder(p) for p in paths)
+    folder = item.get("folder") or item.get("path") or item.get("location")
+    return bool(folder) and in_soulsync_folder(str(folder).rstrip("/\\") + "/x")
+
+
+def write_ignore_files(trash: str) -> None:
+    """the ignore files that keep media servers out of the bin. best effort:
+    a read-only bin still works as a bin."""
+    for name, body in _IGNORE_FILES.items():
+        target = os.path.join(trash, name)
+        if os.path.exists(target):
+            continue
+        try:
+            with open(target, "w", encoding="utf-8") as fh:
+                fh.write(body)
+        except OSError:
+            logger.debug("recycle: could not write %s", target, exc_info=True)
 
 def _library_roots(db) -> list:
     """the folders a recycled file can have a trash folder in: the library
@@ -99,6 +168,8 @@ def _move_to_trash(path: str, trash: str, settings: Dict[str, Any], db, reason: 
     where it came from. a failed move leaves it where it was."""
     try:
         os.makedirs(trash, exist_ok=True)
+        if os.path.basename(os.path.normpath(trash)) in (TRASH_DIRNAME, LEGACY_TRASH_DIRNAME):
+            write_ignore_files(trash)
         stamp = datetime.fromtimestamp(time.time()).strftime("%Y%m%d_%H%M%S")
         dest = os.path.join(trash, f"{stamp}_{os.path.basename(path)}")
         n = 2
@@ -189,6 +260,8 @@ def _is_entry(fp: str) -> bool:
     the stamp). an unstamped folder is someone else's -- recycle_path can
     point at a folder that holds other things -- and is never listed, purged
     or deleted as an entry."""
+    if os.path.basename(fp) in _IGNORE_FILES:
+        return False
     if os.path.isfile(fp) or os.path.islink(fp):
         return True
     return os.path.isdir(fp) and _stamp_epoch(os.path.basename(fp)) is not None
@@ -247,8 +320,7 @@ def purge_old_detailed(settings: Dict[str, Any], db, roots_hint=None):
     dirs = list(roots_hint or [])
     if not dirs:
         override = str((settings or {}).get("recycle_path") or "").strip()
-        dirs = [override] if override else [
-            os.path.join(r, TRASH_DIRNAME) for r in _library_roots(db)]
+        dirs = [override] if override else trash_dirs(settings, db)
     removed = 0
     freed = 0
     for d in dirs:
@@ -335,11 +407,73 @@ def _manifest_drop(trash: str, name: str) -> None:
 
 
 def trash_dirs(settings: Dict[str, Any], db) -> list:
-    """Every trash dir the current config can produce (override or per-root)."""
+    """Every trash dir the current config can produce (override or per-root),
+    plus any old visible ``ss_recycle`` still holding entries."""
     override = str((settings or {}).get("recycle_path") or "").strip()
     if override:
         return [override]
-    return [os.path.join(r, TRASH_DIRNAME) for r in _library_roots(db)]
+    roots = _library_roots(db)
+    migrate_legacy_bins(roots)
+    out = [os.path.join(r, TRASH_DIRNAME) for r in roots]
+    out += [os.path.join(r, LEGACY_TRASH_DIRNAME) for r in roots
+            if os.path.isdir(os.path.join(r, LEGACY_TRASH_DIRNAME))]
+    return out
+
+
+_MIGRATED: set = set()
+
+
+def migrate_legacy_bins(roots) -> int:
+    """Move each library root's old visible ``ss_recycle`` into the hidden
+    ``.ss_recycle`` (#2526). One rename when the new bin doesn't exist yet
+    (same drive, nothing copied); otherwise entry by entry with the manifest
+    carried over. Nothing is ever deleted: an entry that can't move stays
+    where it is and is still listed. Returns how many entries moved."""
+    moved = 0
+    for root in roots or []:
+        old = os.path.join(root, LEGACY_TRASH_DIRNAME)
+        key = os.path.abspath(old)
+        if key in _MIGRATED or not os.path.isdir(old) or os.path.islink(old):
+            continue
+        new = os.path.join(root, TRASH_DIRNAME)
+        try:
+            if not os.path.lexists(new):
+                os.rename(old, new)
+                write_ignore_files(new)
+                logger.info("recycle: moved %s to %s (#2526)", old, new)
+                _MIGRATED.add(key)
+                continue
+            os.makedirs(new, exist_ok=True)
+            write_ignore_files(new)
+            old_manifest = _manifest_read(old)
+            new_manifest = _manifest_read(new)
+            for name in os.listdir(old):
+                if name == _MANIFEST or name.endswith(".tmp") or name in _IGNORE_FILES:
+                    continue
+                src = os.path.join(old, name)
+                dest_name = name
+                n = 2
+                while os.path.lexists(os.path.join(new, dest_name)):
+                    dest_name = f"({n})_{name}"
+                    n += 1
+                try:
+                    shutil.move(src, os.path.join(new, dest_name))
+                except OSError:
+                    logger.warning("recycle: could not move %s into %s", src, new, exc_info=True)
+                    continue
+                if name in old_manifest:
+                    new_manifest[dest_name] = old_manifest.pop(name)
+                moved += 1
+            _manifest_write(new, new_manifest)
+            if old_manifest:
+                _manifest_write(old, old_manifest)
+            leftovers = [n for n in os.listdir(old) if n not in (_MANIFEST,) and n not in _IGNORE_FILES]
+            if not leftovers:
+                shutil.rmtree(old, ignore_errors=True)
+                _MIGRATED.add(key)
+        except OSError:
+            logger.warning("recycle: could not move the old bin %s", old, exc_info=True)
+    return moved
 
 
 def list_entries(settings: Dict[str, Any], db) -> list:
@@ -402,7 +536,7 @@ def restore_entry(trash_dir: str, name: str, settings: Dict[str, Any], db) -> Di
     if not dest:
         base = _COLLISION_RE.sub("", name) or name
         parent = os.path.dirname(trash_abs) \
-            if os.path.basename(trash_abs) == TRASH_DIRNAME else trash_abs
+            if os.path.basename(trash_abs) in (TRASH_DIRNAME, LEGACY_TRASH_DIRNAME) else trash_abs
         dest = os.path.join(parent, "_restored", base)
     if os.path.exists(dest):
         return {"success": False, "error": f"A file already exists at {dest}"}

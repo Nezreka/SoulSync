@@ -53,7 +53,9 @@ SERVER_NAME = "soulsync"
 
 # folders that are never a title or an episode's home
 _SKIP_DIRS = re.compile(
-    r"^(?:\.|@eadir$|#recycle$|\$recycle\.bin$|lost\+found$|extras?$|featurettes?$|"
+    # ss_recycle / ss_quarantine: soulsync's own bins, never a title (#2526)
+    r"^(?:\.|@eadir$|#recycle$|\$recycle\.bin$|lost\+found$|ss_recycle$|ss_quarantine$|"
+    r"extras?$|featurettes?$|"
     r"behind the scenes$|deleted scenes$|interviews?$|scenes?$|shorts?$|trailers?$|"
     r"samples?$|other$|bonus$|subs?$|subtitles?$)", re.I)
 

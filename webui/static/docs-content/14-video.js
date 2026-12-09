@@ -1053,6 +1053,8 @@ The replaced job is taken out of the client with its partial files, so a stalled
 
 When an upgrade replaces an existing file, the old file isn't deleted outright — it lands in a **recycle bin** first. If the "upgrade" turns out to be worse, you can recover the original.
 
+The bin is a hidden \`.ss_recycle\` folder inside each library, with \`.plexignore\`, \`.ignore\` and \`.ndignore\` files in it so Plex, Jellyfin and Navidrome skip it. SoulSync's own scans never read it, or its other working folders, as media. A visible \`ss_recycle\` folder from an older version is moved into the hidden one the first time the bin is read, entry by entry, so nothing is lost and restore still works. A title your media server already indexed from the old folder (a show called "Ss Recycle") is forgotten at the next scan; its files stay in the bin. If you set your own recycle folder, keep it outside every folder your media server scans: SoulSync doesn't write ignore files into a folder you chose.
+
 > [!NOTE]
 > Blocklist management is admin-gated, since it affects what the whole server will download.
 `
