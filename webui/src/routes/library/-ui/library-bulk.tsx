@@ -508,7 +508,7 @@ export function ArtistBulkBar({
           className={css.link}
           onClick={() => selection.setMany(pageIds, !allOnPage)}
         >
-          {allOnPage ? 'Unselect this page' : 'Select this page'}
+          {allOnPage ? 'Unselect shown' : 'Select shown'}
         </button>
         {totalMatching > count ? (
           <button

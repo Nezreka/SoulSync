@@ -23,6 +23,7 @@ The Library page shows every artist in your collection as cards with images, alb
   - **N copies** opens the copies side by side, best file first (lossless, then bitrate), each playable; admins can **Keep this one** and remove the rest, from the library or from disk
   - **Tick songs** (or shift-click a range) to play, queue, add to a playlist, like or (admins) delete them together
   - On a big library a broad search or filter counts up to 1,000 songs and says "1,000+"
+- **No page numbers**: artists, albums and songs load the next batch as you scroll near the bottom, the same size as before, so a big library stays quick. **Load more** under the list does the same from the keyboard, and **Try again** shows if a batch fails. A new sort or filter starts the list over from the top
 - **Alphabet navigation** (A–Z, #) — jump through large collections
 - **Watchlist filter** — All, Watched, or Unwatched artists
 - **Metadata source filter** — find artists unmatched to a specific service (e.g. "No Discogs") or matched to one (e.g. "Has Spotify")
@@ -34,8 +35,8 @@ The Library page shows every artist in your collection as cards with images, alb
 - **Copy a track here** (was **I Have This**): the same ⋯ menu, for when you want the track in both places, a song on a single and on the album say. It copies the file through the import pipeline into the slot and leaves the original where it is. Use **Use a file I have** when the old copy should go.
 - **Collection filters** live in the Filters menu: complete or incomplete, missing count and completion ranges, and artists only credited on other people's tracks. Sort by completion, missing tracks, could be better or incomplete albums, and turn any sort around with the arrow
 - **Overview** opens a summary above the list: artists, tracks owned, complete and incomplete collections, tracks missing, could be better, and Watchlist artists
-- **Card size** slider in the toolbar, separate for artist and album cards (and posters on the video library), with a reset. The list also remembers its view, sort, filters and scroll when you come back from an artist
-- **Select artists** with the checkbox on a card or row (shift-click for a range, or select the page or everything that matches). The bar can add or remove them from the Watchlist, run Automatic Search, refresh discographies, lock or unlock, and change the quality profile. It runs in the background, shows done, skipped and failed, and asks first before undoing anything
+- **Card size** slider in the toolbar, separate for artist and album cards (and posters on the video library), with a reset. The list also remembers its view, sort, filters and scroll when you come back from an artist or an album, with the batches you had already loaded
+- **Select artists** with the checkbox on a card or row (shift-click for a range, or select what's shown or everything that matches). The bar can add or remove them from the Watchlist, run Automatic Search, refresh discographies, lock or unlock, and change the quality profile. It runs in the background, shows done, skipped and failed, and asks first before undoing anything
 
 #### Reviewed and locked
 

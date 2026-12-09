@@ -1,6 +1,6 @@
 import type { ResponsePromise } from 'ky';
 
-import { queryOptions, type QueryClient } from '@tanstack/react-query';
+import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/react-query';
 
 import type { CandidateDecision } from '@/features/downloads/decisions';
 
@@ -2574,18 +2574,32 @@ export function libraryV2EnabledQueryOptions() {
   });
 }
 
-export function libraryV2ArtistsQueryOptions(
-  search: Pick<LibraryV2Search, 'q' | 'sort' | 'page' | 'monitored'> & {
-    includeSize?: boolean;
-  } & LibraryV2ListFilters,
-) {
-  const queryKey = [
+/** #2548: the next page after this one, or none at the end */
+export function nextListPage(last: {
+  pagination?: LibraryV2Pagination | null;
+}): number | undefined {
+  const p = last.pagination;
+  return p?.has_next ? p.page + 1 : undefined;
+}
+
+/** a loaded list is kept a minute: the trip to an artist and back shows the
+ *  pages already scrolled through without asking for each one again */
+const LIST_STALE_MS = 60_000;
+
+type ArtistsListSearch = Pick<LibraryV2Search, 'q' | 'sort' | 'monitored'> & {
+  includeSize?: boolean;
+} & LibraryV2ListFilters;
+
+/** #2548: the artists list, one page at a time as the user scrolls. same
+ *  endpoint and page size as before, only the next page is asked for */
+export function libraryV2ArtistsListQueryOptions(search: ArtistsListSearch) {
+  const keyOf = (page: number) => [
     ...LIBRARY_V2_QUERY_KEY,
     'artists',
     search.q,
     search.sort,
     search.monitored,
-    search.page,
+    page,
     Boolean(search.includeSize),
     search.letter ?? 'all',
     search.source ?? '',
@@ -2600,38 +2614,49 @@ export function libraryV2ArtistsQueryOptions(
     search.pctMax ?? '',
     search.credit ?? '',
   ];
-  return queryOptions({
-    queryKey,
-    queryFn: async () => {
-      const data = await fetchLibraryV2Artists(search);
-      rememberPage(queryKey, data);
+  const firstKey = keyOf(1);
+  return infiniteQueryOptions({
+    queryKey: [...firstKey.slice(0, 5), 'scroll', ...firstKey.slice(6)],
+    initialPageParam: 1,
+    queryFn: async ({ pageParam }) => {
+      const data = await fetchLibraryV2Artists({ ...search, page: pageParam });
+      if (pageParam === 1) rememberPage(firstKey, data);
       return data;
     },
-    // a fresh load paints the last list this browser saw, then refetches at
-    // once (updated at 0 = stale): cards in a frame, the real list right after
-    initialData: () => recallPage<ArtistsResponse>(queryKey),
+    getNextPageParam: nextListPage,
+    staleTime: LIST_STALE_MS,
+    // a fresh load paints the last first page this browser saw, then refetches
+    // at once (updated at 0 = stale): cards in a frame, the real list right after
+    initialData: () => {
+      const first = recallPage<ArtistsResponse>(firstKey);
+      return first ? { pages: [first], pageParams: [1] } : undefined;
+    },
     initialDataUpdatedAt: 0,
   });
 }
 
-export function libraryV2AlbumsQueryOptions(
-  search: Pick<LibraryV2Search, 'q' | 'albumSort' | 'page' | 'monitored'> &
-    Pick<LibraryV2ListFilters, 'letter' | 'source' | 'review' | 'holiday'>,
-) {
-  return queryOptions({
+type AlbumsListSearch = Pick<LibraryV2Search, 'q' | 'albumSort' | 'monitored'> &
+  Pick<LibraryV2ListFilters, 'letter' | 'source' | 'review' | 'holiday'>;
+
+/** #2548: the albums list, a page at a time as the user scrolls */
+export function libraryV2AlbumsListQueryOptions(search: AlbumsListSearch) {
+  return infiniteQueryOptions({
     queryKey: [
       ...LIBRARY_V2_QUERY_KEY,
       'albums',
+      'scroll',
       search.q,
       search.albumSort,
       search.monitored,
-      search.page,
       search.letter ?? 'all',
       search.source ?? '',
       search.review ?? '',
       search.holiday ?? '',
     ],
-    queryFn: () => fetchLibraryV2Albums(search),
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) => fetchLibraryV2Albums({ ...search, page: pageParam }),
+    getNextPageParam: nextListPage,
+    staleTime: LIST_STALE_MS,
   });
 }
 
