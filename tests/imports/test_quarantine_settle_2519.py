@@ -167,3 +167,28 @@ def test_a_wish_for_a_better_copy_is_not_cleared_by_owning_one(monkeypatch, sour
     ctx = {'track_info': {**TRACK, 'source_info': source_info}}
     pipeline._settle_wishlist_for_kept_existing(ctx, '/music/a.flac')
     assert calls == []
+
+
+@pytest.mark.parametrize("extra", [
+    {'source_info': {'job': 'quality_upgrade'}},
+    {'source_info': {'enhance': True}},
+    {'source_info': json.dumps({'source': 'library_v2', 'upgrade_check': True, 'lib2_track_id': 3})},
+    {'_forced': True},
+])
+def test_deleting_an_upgrade_candidate_keeps_the_upgrade_wish(monkeypatch, extra):
+    """the admin deleted a quarantined UPGRADE candidate: the library owning
+    the old copy is not what that wish asked for"""
+    out, removed, scans = _settle(monkeypatch, True, [{**TRACK, **extra}])
+    assert out == {'owned': 0, 'removed': 0} and removed == [] and scans == []
+
+
+def test_a_forced_download_is_read_from_the_sidecar(tmp_path):
+    qdir = str(tmp_path)
+    with open(os.path.join(qdir, "f1.flac.quarantined"), 'wb') as f:
+        f.write(b'audio')
+    with open(os.path.join(qdir, "f1.json"), 'w', encoding='utf-8') as f:
+        json.dump({'context': {'track_info': TRACK, '_approved_quarantine_trigger': 'acoustid'}}, f)
+    _entry(qdir, 'plain')
+    got = {t['id'] if t['name'] == 'Wild Thing' else '?': t['_forced'] for t in track_infos_for(qdir, ['f1'])}
+    assert got == {'sp-1': True}
+    assert [t['_forced'] for t in track_infos_for(qdir, ['plain'])] == [False]

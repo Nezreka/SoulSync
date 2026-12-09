@@ -861,16 +861,9 @@ def _discard_redundant_download(file_path: str, config_manager) -> bool:
 def _is_improvement_wish(context: dict) -> bool:
     """the request is for a better copy than the one owned (#2519)"""
     try:
-        source_info = get_import_track_info(context).get('source_info') or {}
-        if isinstance(source_info, str):
-            source_info = json.loads(source_info)
-        if not isinstance(source_info, dict):
-            source_info = {}
-        from core.library2.upgrade_attempts import is_upgrade_wish
-        return bool(source_info.get('enhance')
-                    or source_info.get('job') == 'quality_upgrade'
-                    or is_upgrade_wish(source_info)
-                    or _batch_force_replace(context))
+        from core.wishlist.improvement import is_improvement_source
+        return (is_improvement_source(get_import_track_info(context).get('source_info'))
+                or _batch_force_replace(context))
     except Exception:  # noqa: BLE001 - unknown: keep the wish
         return True
 

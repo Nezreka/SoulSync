@@ -37,10 +37,16 @@ def settle_deleted(track_infos: Iterable[Optional[Dict[str, Any]]], *,
     clears one track's wishlist row given (track_info, matched path)."""
     from core.wishlist.library_match import find_owned_match, wishlist_row_requires_album
 
+    from core.wishlist.improvement import is_improvement_source
+
     seen = set()
     owned = removed = 0
     for ti in track_infos:
         if not isinstance(ti, dict) or not ti.get("name") or not ti.get("artists"):
+            continue
+        # a wish for a better copy (an enhance, an upgrade, a forced
+        # re-download) isn't met by the library owning a copy
+        if ti.get("_forced") or is_improvement_source(ti.get("source_info")):
             continue
         key = _key(ti)
         if key in seen:
@@ -77,16 +83,25 @@ def settle_deleted(track_infos: Iterable[Optional[Dict[str, Any]]], *,
 
 
 def track_infos_for(quarantine_dir: str, entry_ids: List[str]) -> List[Dict[str, Any]]:
-    """each entry's track, read before the entries are deleted."""
-    from core.imports.quarantine import entry_track_info
+    """each entry's track, read before the entries are deleted, with
+    ``_forced`` when the download was a forced re-download."""
+    from core.imports.quarantine import entry_context
     out = []
     for entry_id in entry_ids:
         try:
-            ti = entry_track_info(quarantine_dir, entry_id)
+            ctx = entry_context(quarantine_dir, entry_id)
         except Exception:  # noqa: BLE001
-            ti = None
-        if ti:
-            out.append(ti)
+            ctx = None
+        ti = ctx.get("track_info") if isinstance(ctx, dict) else None
+        if not isinstance(ti, dict) or not ti.get("name"):
+            continue
+        ti = dict(ti)
+        try:
+            from core.imports.pipeline import _batch_force_replace
+            ti["_forced"] = bool(_batch_force_replace(ctx))
+        except Exception:  # noqa: BLE001 - unknown: treat as forced, keep the wish
+            ti["_forced"] = True
+        out.append(ti)
     return out
 
 
