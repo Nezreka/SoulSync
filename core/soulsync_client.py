@@ -364,6 +364,10 @@ class SoulSyncClient(MediaServerBase):
             # none of which is ever a music library.
             _dirs[:] = [d for d in _dirs if not d.startswith('.')]
             for filename in files:
+                # a dotfile is never a library track: soulsync's own work
+                # files (.name.ssync-tmp.flac) and the system's ._ junk
+                if filename.startswith('.'):
+                    continue
                 ext = os.path.splitext(filename)[1].lower()
                 if ext not in AUDIO_EXTENSIONS:
                     continue

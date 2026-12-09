@@ -428,6 +428,8 @@ def import_album_tracks(context_key: str, context: dict, files: list[ReleaseFile
                         os.unlink(path)
                     except OSError as exc:
                         logger.warning("[Album Tracks] Could not remove unused copy %s: %s", path, exc)
+                from core.downloads.atomic_album_publish import drop_release_copy_folder
+                drop_release_copy_folder(path)
             if ctx.get("_pipeline_import_succeeded"):
                 imported += 1
                 _recently_imported(key, published_path=ctx.get('_final_processed_path') or ctx.get('_final_path'))

@@ -27433,6 +27433,36 @@ def start_runtime_services():
                 live_batch_ids=set(download_batches.keys()),
                 enabled=bool(config_manager.get('album_downloads.atomic_recover_orphans', True)),
             )
+            # copies a stopped import left in a library's hidden staging folder
+            # go to the recycle bin (never deleted: one can be the only copy),
+            # restorable to the import folder, and only once they are hours
+            # old. every root a copy is made under (the shared and own
+            # libraries, the lidarr imports folder, the secondary library, the
+            # audiobook folder) and every root that ever held one. now, and
+            # every hour after, so a quick restart never hides one for long
+            from core.downloads.atomic_album_publish import (
+                start_leftover_sweeper, sweep_all_release_copies)
+            _fixed_roots = list(_libraries)
+
+            def _leftover_roots():
+                roots = list(_fixed_roots)
+                for _root_fn in ('core.imports.paths:lidarr_transfer_root',
+                                 'core.library_rules:secondary_root',
+                                 'core.audiobook_routing:audiobook_root'):
+                    try:
+                        _mod, _fn = _root_fn.split(':')
+                        _extra = getattr(__import__(_mod, fromlist=[_fn]), _fn)()
+                        if _extra:
+                            roots.append(_extra)
+                    except Exception as _root_err:  # noqa: BLE001
+                        logger.debug("[Startup] %s unavailable: %s", _root_fn, _root_err)
+                return roots
+
+            try:
+                sweep_all_release_copies(_leftover_roots())
+            except Exception as _copy_err:  # noqa: BLE001
+                logger.debug("[Startup] Leftover copy sweep failed: %s", _copy_err)
+            start_leftover_sweeper(_leftover_roots)
             if _recovery.get('scanned'):
                 logger.warning(
                     "[Startup] Atomic staging reconciliation: %d tree(s) scanned, "

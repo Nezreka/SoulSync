@@ -601,6 +601,10 @@ def _run_soulsync_full_refresh(incremental=False):
         for root, _dirs, files in walk_library(transfer_path):
             _skip_hidden_dirs(_dirs)
             for fname in files:
+                # a dotfile is never a library track (soulsync's own work
+                # files, .name.ssync-tmp.flac, mid-write)
+                if fname.startswith('.'):
+                    continue
                 if os.path.splitext(fname)[1].lower() in audio_exts:
                     audio_files.append(os.path.join(root, fname))
 
