@@ -156,6 +156,12 @@ def resolve_video_server(db=None):
     'plex' | 'jellyfin' | None. Order: explicit video pick → the single configured
     one → Plex when both → None. 'Configured' means video's EFFECTIVE config
     (its own creds, or inherited from music) has a base_url."""
+    # #2523: video paused for everyone (a music-only install): no server, so no
+    # library scans and no plex/jellyfin video calls, though the music server's
+    # address would otherwise count as configured
+    from core.video import background_gate
+    if background_gate.paused():
+        return None
     db = _vdb(db)
     plex_ok = bool(video_plex_config(db).get("base_url"))
     jelly_ok = bool(video_jellyfin_config(db).get("base_url"))

@@ -588,7 +588,11 @@ def default_payload(db) -> Dict[str, Any]:
 # says so. the video side already has its own master switch for its jobs
 # (and ships paused), so this covers the two spoken-word sides.
 
-BACKGROUND_FEATURES = ("podcasts", "audiobooks")
+# the parts whose install-wide jobs an admin can pause once every profile hid
+# them. video too (#2523): a music-only install kept scanning the jellyfin
+# video libraries, making preview thumbnails and hunting skip markers because
+# the video side inherits the music server's address
+BACKGROUND_FEATURES = ("podcasts", "audiobooks", "video")
 _PAUSED_KEY = "ui_features_paused"
 
 
@@ -601,6 +605,10 @@ def feature_for_automation(auto: Optional[Dict[str, Any]]) -> Optional[str]:
         return "audiobooks"
     if "podcast" in action or "podcast" in trigger:
         return "podcasts"
+    # every video automation (scans, wishlist hunting, rss, collections,
+    # overlays, repair) is video_*
+    if action.startswith("video_") or trigger.startswith("video_"):
+        return "video"
     return None
 
 
@@ -648,6 +656,12 @@ def set_paused(db, feature: str, paused: bool) -> List[str]:
     db.set_metadata(_PAUSED_KEY, json.dumps(clean))
     if load_paused(db) != clean:
         raise RuntimeError("couldn't save the background pause")
+    if feature == "video":
+        try:
+            from core.video import background_gate
+            background_gate.forget()
+        except Exception:  # noqa: BLE001 - the cache times out on its own
+            logger.debug("video pause cache not cleared", exc_info=True)
     return clean
 
 
@@ -658,6 +672,43 @@ def background_paused(db, feature: Optional[str]) -> bool:
     if feature not in BACKGROUND_FEATURES:
         return False
     return feature in load_paused(db) and everyone_hid(db, feature)
+
+
+_SETUP_PAUSE_KEY = "ui_features_paused_from_setup"
+# which setup answers keep a part's background jobs running
+_PURPOSE_FOR = {"podcasts": ("podcasts",), "audiobooks": ("audiobooks",),
+                "video": ("video", "youtube")}
+
+
+def pause_from_setup(db, purposes: Any, *, force: bool = False) -> List[str]:
+    """setup said what soulsync is for: pause the background jobs of the parts
+    it wasn't picked for (#2523: "music only" kept scanning the jellyfin video
+    libraries). a pause only bites while every profile hides the part, so a
+    profile switching it on resumes it. without ``force`` it runs once per
+    install (at boot, for installs whose setup came before this): an admin who
+    later unpaused something keeps it unpaused. returns what it paused."""
+    if not isinstance(purposes, (list, tuple)):
+        return []
+    try:
+        if not force and db.get_metadata(_SETUP_PAUSE_KEY):
+            return []
+    except Exception:  # noqa: BLE001 - unreadable: don't guess
+        return []
+    picked = {str(p) for p in purposes}
+    paused = []
+    for feature, wanted in _PURPOSE_FOR.items():
+        on = not any(w in picked for w in wanted)
+        try:
+            set_paused(db, feature, on)
+            if on:
+                paused.append(feature)
+        except Exception:  # noqa: BLE001 - the picker can still pause it
+            logger.warning("couldn't pause %s from setup", feature, exc_info=True)
+    try:
+        db.set_metadata(_SETUP_PAUSE_KEY, "1")
+    except Exception:  # noqa: BLE001 - it runs again next boot, which is harmless
+        logger.debug("setup pause mark not saved", exc_info=True)
+    return paused
 
 
 def background_state(db) -> Dict[str, Dict[str, bool]]:
@@ -692,5 +743,5 @@ __all__ = ["FEATURES", "FEATURE_IDS", "GROUPS", "PRESETS", "normalize_off", "pre
            "is_locked", "set_locked", "reset", "profile_payload", "default_payload",
            "admin_set_off", "own_off", "carry_over_2157", "save_admin_off", "admin_lock", "reset_own", "admin_payload",
            "BACKGROUND_FEATURES", "feature_for_automation", "everyone_hid", "load_paused",
-           "set_paused", "background_paused", "background_state",
+           "set_paused", "background_paused", "background_state", "pause_from_setup",
            "payload"]

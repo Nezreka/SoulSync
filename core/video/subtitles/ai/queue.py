@@ -423,8 +423,14 @@ def _loop(db_provider) -> None:
         db.ai_job_prune()
     except Exception:  # noqa: BLE001
         logger.exception("ai subtitles: startup tidy failed")
+    from core.video import background_gate
     while True:
         ran = None
+        if background_gate.paused():
+            # nobody uses video and an admin paused it (#2523): queued jobs wait
+            _wake.wait(60)
+            _wake.clear()
+            continue
         try:
             ran = run_once(db)
         except Exception:  # noqa: BLE001

@@ -408,7 +408,9 @@ class ThumbsJob:
         self._sleep(120)
         while not self._stop.is_set():
             try:
-                if self.paused or not self.enabled():
+                from core.video import background_gate
+                if self.paused or not self.enabled() or background_gate.paused():
+                    # background_gate: nobody uses video and an admin paused it (#2523)
                     self.waiting = "paused" if self.paused else "switched off"
                     self._sleep(30)
                     continue

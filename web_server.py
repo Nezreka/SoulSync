@@ -791,6 +791,17 @@ _set_colart_emit(socketio.emit)
 # Live bulk-metadata progress → 'video:bulk' socket events (bell + library bar).
 from core.video.bulk_ops import set_bulk_progress_emitter as _set_bulk_emit
 _set_bulk_emit(socketio.emit)
+# #2523: video's background work stops when nobody uses the video side and an
+# admin paused it (the #1909 switch podcasts and audiobooks already had). the
+# video jobs below and the video server lookup ask this before any work.
+# core/video can't read the music db, so the check is handed in here.
+try:
+    from core.video import background_gate as _video_gate
+    from core import ui_features as _ui_features
+    _video_gate.set_check(lambda: _ui_features.background_paused(get_database(), "video"))
+    _ui_features.pause_from_setup(get_database(), config_manager.get('setup.purposes'))
+except Exception:   # noqa: BLE001 - video then runs as it always did
+    logger.exception("the video background pause couldn't be wired")
 # Video Library Maintenance (jobs & findings): live 'video:repair:progress'
 # socket events + the scheduler thread (force-runs work even when disabled).
 from core.video.repair.worker import get_video_repair_worker as _get_video_repair
@@ -5588,6 +5599,9 @@ def setup_complete_endpoint():
         try:
             from core import ui_features
             ui_features.seed_from_purposes(get_database(), get_current_profile_id(), purposes)
+            # and their background jobs: a music-only install doesn't scan the
+            # media server's video libraries (#2523)
+            ui_features.pause_from_setup(get_database(), purposes, force=True)
         except Exception as e:  # noqa: BLE001 - setup still finishes, the picker can fix it
             logger.warning("setup: couldn't save visible features: %s", e)
     return jsonify({"success": True})
