@@ -239,3 +239,43 @@ def test_the_engine_skips_video_automations_while_paused():
     eng = AutomationEngine(db)
     assert eng.feature_paused({'action_type': 'video_scan_library'})
     assert eng.feature_paused({'action_type': 'process_wishlist'}) is None
+
+
+def test_the_franchise_backfill_doesnt_start_while_paused():
+    from core.video.collections import presets
+
+    class _Db:
+        def movies_missing_collection(self, limit=5000):
+            raise AssertionError('the backfill ran')
+
+    background_gate.set_check(lambda: True)
+    assert presets.kick_franchise_backfill(_Db()) is False
+
+
+def test_downloads_and_a_custom_library_count_as_video_in_use(tmp_path):
+    from core.video.background_gate import video_in_use
+    from database.video_database import VideoDatabase
+
+    vdb = VideoDatabase(database_path=str(tmp_path / 'video.db'))
+    assert video_in_use(vdb) is False                       # the built-in libraries alone don't count
+    conn = vdb._get_connection()
+    try:
+        conn.execute("INSERT INTO video_libraries (kind, name, path) VALUES ('movie', 'Kids', '/media/kids')")
+        conn.commit()
+    finally:
+        conn.close()
+    assert video_in_use(vdb) is True
+
+
+def test_a_scan_an_admin_starts_by_hand_still_runs_while_paused(monkeypatch):
+    from core.video import library_scan
+    ran = []
+    monkeypatch.setattr(library_scan, '_run', lambda db, build, scanner: ran.append(1))
+    monkeypatch.setattr(library_scan, '_worker', None)
+    monkeypatch.setattr(library_scan, '_queue', [])
+    monkeypatch.setattr(library_scan, '_state', {})
+    background_gate.set_check(lambda: True)
+    assert library_scan.start(None, [('movie', 'Movies')]) is False
+    assert library_scan.start(None, [('movie', 'Movies')], manual=True) is True
+    library_scan._worker.join(5)
+    assert ran == [1]

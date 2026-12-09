@@ -77,13 +77,22 @@ def paused(clock: Callable[[], float] = time.monotonic) -> bool:
 
 _SETTINGS_IN_USE = ("video_server", "video_plex_url", "video_jellyfin_url",
                     "movies_path", "tv_path", "youtube_path")
-_TABLES_IN_USE = ("video_wishlist", "video_watchlist", "video_requests")
+# table -> the rows that show video is in use. the built-in Movies/TV library
+# rows exist on every install, so only a custom library with a folder counts
+_TABLES_IN_USE = {
+    "video_wishlist": "",
+    "video_watchlist": "",
+    "video_requests": "",
+    "video_downloads": "",
+    "video_download_history": "",
+    "video_libraries": " WHERE builtin IS NULL AND path <> ''",
+}
 
 
 def video_in_use(vdb) -> bool:
     """somebody set the video side up or used it on purpose: a video server or
-    its own address picked, a video folder set, or anything on the video
-    wishlist, watchlist or requests. watch state doesn't count: it is copied in
+    its own address picked, a video folder set, a custom video library with a
+    folder, or anything on the video wishlist, watchlist, requests or downloads. watch state doesn't count: it is copied in
     from the server account. unknown reads as in use (never pause on a guess)."""
     if vdb is None:
         return True
@@ -94,8 +103,8 @@ def video_in_use(vdb) -> bool:
         conn = vdb._get_connection()
         try:
             names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            for table in _TABLES_IN_USE:
-                if table in names and conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+            for table, where in _TABLES_IN_USE.items():
+                if table in names and conn.execute(f"SELECT 1 FROM {table}{where} LIMIT 1").fetchone():
                     return True
         finally:
             conn.close()
