@@ -14087,10 +14087,13 @@ class VideoDatabase:
                     w = conn.execute("SELECT status FROM video_wishlist WHERE kind='movie' "
                                      "AND profile_id=? AND tmdb_id=?",
                                      (pid, tid)).fetchone()
-                    owned = conn.execute("SELECT COUNT(*) FROM movies WHERE tmdb_id=? AND has_file=1",
-                                         (tid,)).fetchone()[0]
-                    failed = 1 if (w and w["status"] == "failed") else 0
-                    wanted = 1 if (w and w["status"] not in ("downloaded", "failed")) else 0
+                    owned = conn.execute(
+                        "SELECT COUNT(*) FROM movies WHERE tmdb_id=? AND has_file=1",
+                        (tid,)).fetchone()[0]
+                    if not owned and (r.get("in_library") or r.get("available_at")):
+                        owned = 1
+                    failed = 0 if owned else (1 if (w and w["status"] == "failed") else 0)
+                    wanted = 0 if owned else (1 if (w and w["status"] not in ("downloaded", "failed")) else 0)
                     total = 1
                 elif r.get("kind") == "episode":
                     sn, en = r.get("season_number"), r.get("episode_number")
@@ -14102,8 +14105,10 @@ class VideoDatabase:
                         "SELECT COUNT(*) FROM episodes e JOIN shows s ON s.id=e.show_id "
                         "WHERE s.tmdb_id=? AND e.season_number=? AND e.episode_number=? AND e.has_file=1",
                         (tid, sn, en)).fetchone()[0]
-                    failed = 1 if (w and w["status"] == "failed") else 0
-                    wanted = 1 if (w and w["status"] not in ("downloaded", "failed")) else 0
+                    if not owned and (r.get("in_library") or r.get("available_at")):
+                        owned = 1
+                    failed = 0 if owned else (1 if (w and w["status"] == "failed") else 0)
+                    wanted = 0 if owned else (1 if (w and w["status"] not in ("downloaded", "failed")) else 0)
                     total = 1
                 else:
                     wanted = conn.execute(
@@ -14255,22 +14260,39 @@ class VideoDatabase:
         ph = ",".join("?" * len(ids))
         conn = self._get_connection()
         try:
-            pending_ids = [r[0] for r in conn.execute(
-                f"SELECT id FROM video_requests WHERE available_at IS NULL AND id IN ({ph})",
-                ids).fetchall()]
-            if not pending_ids:
+            pending_rows = conn.execute(
+                f"SELECT id, kind, tmdb_id, season_number, episode_number FROM video_requests "
+                f"WHERE available_at IS NULL AND id IN ({ph})",
+                ids).fetchall()
+            if not pending_rows:
                 return 0
+            pending_ids = [r["id"] for r in pending_rows]
             pph = ",".join("?" * len(pending_ids))
             cur = conn.execute(
                 f"UPDATE video_requests SET available_at=datetime('now'), "
                 f"modified_by=NULL, modified_by_name='System', modified_at=datetime('now') "
                 f"WHERE available_at IS NULL AND id IN ({pph})", pending_ids)
-            for rid in pending_ids:
+            for r in pending_rows:
+                rid = int(r["id"])
                 conn.execute(
                     "INSERT INTO video_request_events "
                     "(request_id, event_type, actor_id, actor_name, source, details) "
                     "VALUES (?, 'available', NULL, 'System', 'system', 'Arrived in library')",
-                    (int(rid),))
+                    (rid,))
+                # Mark corresponding wishlist rows downloaded so pending searches/retries stop (#2516).
+                tid = r["tmdb_id"]
+                if tid is not None:
+                    if r["kind"] == "movie":
+                        conn.execute(
+                            "UPDATE video_wishlist SET status='downloaded' "
+                            "WHERE kind='movie' AND tmdb_id=? AND status <> 'downloaded'",
+                            (int(tid),))
+                    elif r["kind"] == "episode" and r["season_number"] is not None and r["episode_number"] is not None:
+                        conn.execute(
+                            "UPDATE video_wishlist SET status='downloaded' "
+                            "WHERE kind='episode' AND tmdb_id=? AND season_number=? AND episode_number=? "
+                            "AND status <> 'downloaded'",
+                            (int(tid), int(r["season_number"]), int(r["episode_number"])))
             conn.commit()
             return cur.rowcount
         except sqlite3.Error:

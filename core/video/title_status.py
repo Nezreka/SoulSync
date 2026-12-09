@@ -203,7 +203,7 @@ class TitleStatusStore:
             for chunk, ph in _chunks(ids):
                 for r in conn.execute(
                         "SELECT tmdb_id, SUM(status <> 'failed'), SUM(status = 'failed') "
-                        f"FROM video_wishlist WHERE kind=? AND tmdb_id IN ({ph}) GROUP BY tmdb_id",
+                        f"FROM video_wishlist WHERE kind=? AND status <> 'downloaded' AND tmdb_id IN ({ph}) GROUP BY tmdb_id",
                         [wish_kind] + chunk):
                     mark(r[0], "wished")
                     if not r[1] and r[2]:
