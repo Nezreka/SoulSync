@@ -102,7 +102,7 @@ export function waitingLine(w: NonNullable<AdlDownload['waiting']>): string {
 }
 
 /** the row's second line, picked by what the row is doing right now. */
-function subLine(
+export function subLine(
   dl: AdlDownload,
   compact: boolean,
 ): { text: string; tone?: 'bad' | 'live' | 'wait'; who?: boolean } {
@@ -140,6 +140,10 @@ function subLine(
   }
   if (dl.status === 'post_processing')
     return { text: 'Checking the file and importing it', tone: 'live' };
+  // a torrent/usenet release picked from search: what its import did; some
+  // songs that didn't make it is a warning, never a plain success
+  if (cls === 'completed' && dl.release_summary)
+    return { text: dl.release_summary, tone: dl.release_partial ? 'wait' : undefined };
   if (dl.waiting) return { text: waitingLine(dl.waiting), tone: 'wait' };
   return { text: who, who: true };
 }
@@ -335,10 +339,13 @@ export function AdlRow({
     ['pending', 'queued'].includes(String(dl.status)) && !dl.is_persistent_history;
   // a live failed task is still in memory, so the inspector can search for
   // it and /download-candidate can restart it. history rows can't.
+  // a torrent/usenet release picked from search is a whole release, not a
+  // track: it's grabbed again from search, never from the inspector
   const canSearch =
     canInspect &&
     (dl.status === 'failed' || dl.status === 'not_found') &&
-    !dl.is_persistent_history;
+    !dl.is_persistent_history &&
+    !dl.release_pick;
   const historyId = dl.status === 'completed' ? verificationHistoryId(dl) : null;
   // failed rows live only in memory, so a history row is never one of them
   const removable =

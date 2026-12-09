@@ -8184,6 +8184,32 @@ def _pinned_batch_deps():
     )
 
 
+from core.downloads import release_pick as _release_pick
+
+
+def _adopt_release_pick(download_id, username, filename, file_size, context, *, name=''):
+    """A dispatched torrent/usenet release becomes a one-task batch, so the
+    monitor sees it finish and post-processing imports it (release_pick).
+    The context is registered already and carries its release plan."""
+    try:
+        batch_id, _task_id = _release_pick.adopt_release_grab(
+            download_id=download_id, username=username, filename=filename, size=file_size,
+            context=context, profile_id=get_current_profile_id(),
+            start_monitoring=download_monitor.start_monitoring,
+            library_owner_id=context.get('library_owner_id'), name=name)
+    except Exception as adopt_error:  # noqa: BLE001 - the client already has it
+        # never a 500 here: the release is already in the client, and a
+        # browser retry would grab it a second time
+        logger.error("Release %r started but couldn't be added to the Downloads page: %s",
+                     filename, adopt_error, exc_info=True)
+        return None
+    return batch_id
+
+
+_RELEASE_NOT_WATCHED = ("Download started, but it couldn't be added to the Downloads page, "
+                        "so it won't be imported by itself: import it from the Import page when it finishes")
+
+
 @app.route('/api/download', methods=['POST'])
 @requires("music.access")
 def start_download():
@@ -8354,6 +8380,8 @@ def start_download():
 
             started_downloads = 0
             failed_downloads = 0
+            _release_batch_ids = []
+            _release_unwatched = False
             # Each file is checked against the album track it is (AcoustID,
             # length) and links to exactly that row; see match_album_grab_file.
             # A torrent/usenet release maps its files to tracks on import.
@@ -8421,8 +8449,24 @@ def start_download():
                         }
                         attach_upgrade_intent(
                             _download_context, _upgrade_intent)
+                        _is_release_pick = _release_pick.is_release_pick_source(username)
+                        if _is_release_pick:
+                            _download_context[_release_pick.RELEASE_PICK_KEY] = _release_pick.release_pick_plan(
+                                _lib2_ctx, album_tracks=_album_tracks,
+                                album_name=data.get('album_title') or data.get('album_name') or '',
+                                release_artist=track_data.get('artist') or '',
+                                release_album=data.get('album_title') or data.get('album_name') or '',
+                                skip_checks=_album_skip_checks)
                         # stamps the profile and the selected library (#1279/#1199)
                         _register_matched_download_context(context_key, _download_context)
+                        if _is_release_pick:
+                            _adopted = _adopt_release_pick(
+                                download_id, username, filename, file_size, _download_context,
+                                name=data.get('album_title') or data.get('album_name') or '')
+                            if _adopted:
+                                _release_batch_ids.append(_adopted)
+                            else:
+                                _release_unwatched = True
                         if _album_skip_checks:
                             _audit_manual_skip(
                                 context_key, track_data.get('title'),
@@ -8435,7 +8479,7 @@ def start_download():
                         # here: a grab that resolved a Library-v2 entity goes
                         # through the import pipeline, which tracks it already,
                         # and a second card would double-count the transfer.
-                        if _pipeline_fields.get('is_simple_download', True):
+                        if _pipeline_fields.get('is_simple_download', True) and not _is_release_pick:
                             _track_quick_download(
                                 download_id,
                                 title=track_data.get('title') or filename,
@@ -8460,13 +8504,20 @@ def start_download():
             logger.info(f"Starting simple album download: '{album_name}' with {started_downloads}/{len(tracks)} tracks")
             add_activity_item("", "Album Download Started", f"'{album_name}' - {started_downloads} tracks", "Now")
 
-            return jsonify({
+            _album_body = {
                 "success": True,
                 "message": f"Started {started_downloads}/{len(tracks)} downloads from album",
                 "started": started_downloads,
                 "failed": failed_downloads,
                 "requested": len(tracks),
-            })
+            }
+            if _release_batch_ids:
+                # a torrent/usenet release's own batch, like a pinned album's
+                _album_body["batch_id"] = _release_batch_ids[0]
+                _album_body["batch_ids"] = _release_batch_ids
+            if _release_unwatched:
+                _album_body["warning"] = _RELEASE_NOT_WATCHED
+            return jsonify(_album_body)
 
         else:
             # Single track download
@@ -8607,10 +8658,34 @@ def start_download():
                     '_transfer_id': download_id,
                 }
                 attach_upgrade_intent(_download_context, _upgrade_intent)
+                _is_release_pick = _release_pick.is_release_pick_source(username)
+                if _is_release_pick:
+                    _download_context[_release_pick.RELEASE_PICK_KEY] = _release_pick.release_pick_plan(
+                        _lib2_ctx, album_tracks=album_grab_tracks(get_database(), _lib2_ctx),
+                        album_name=data.get('album_name') or '',
+                        release_artist=data.get('artist') or '',
+                        release_album=data.get('album_name') or data.get('album') or '',
+                        skip_checks=_skip_checks)
                 # stamps the profile and the selected library (#1279/#1199)
                 _register_matched_download_context(context_key, _download_context)
                 source_label = username.title() if is_streaming_source else 'Soulseek'
                 logger.info(f"[{source_label}] Registered download for post-processing: {context_key}")
+                if _is_release_pick:
+                    # a torrent/usenet release: its batch shows on the Downloads
+                    # page and post-processing imports it (release_pick)
+                    if _skip_checks:
+                        _audit_manual_skip(
+                            context_key, data.get('title'), data.get('artist'),
+                            _skip_checks, _requesting_profile)
+                    _release_batch_id = _adopt_release_pick(
+                        download_id, username, filename, file_size, _download_context)
+                    _release_name = _release_pick.release_display_name(filename)
+                    add_activity_item("", "Release Download Started", f"'{_release_name}'", "Now")
+                    if not _release_batch_id:
+                        return jsonify({"success": True, "message": "Download started",
+                                        "warning": _RELEASE_NOT_WATCHED})
+                    return jsonify({"success": True, "batch_id": _release_batch_id,
+                                    "message": "Download started"})
 
                 # Audit a user-initiated override: record which profile-enforced
                 # checks were skipped so cleanup/repair jobs (and the user) know it
@@ -9358,9 +9433,9 @@ _last_sweep_listing: dict = {'slskd': False, 'streaming': False}
 _STREAMING_SOURCES = ('youtube', 'tidal', 'qobuz', 'hifi', 'deezer_dl', 'lidarr', 'soundcloud', 'amazon')
 # release-level sources: a grab is a whole release, which only batch-task
 # post-processing (release import) can map to tracks. this single-file sweep
-# can't import one, so their contexts never keep it awake. NOTE a torrent or
-# usenet release grabbed straight from search (no batch task) is not imported
-# by anything today: see the open issue for routing those through a batch
+# can't import one, so their contexts never keep it awake. a torrent or usenet
+# release grabbed straight from search is adopted into its own one-task batch
+# and imported by post-processing (core/downloads/release_pick.py)
 _CLIENT_MONITOR_SOURCES = ('torrent', 'usenet')
 
 
@@ -9702,6 +9777,12 @@ def download_selected_candidate(task_id):
                 return jsonify({"error": "Task not found"}), 404
             if task['status'] not in ('not_found', 'failed'):
                 return jsonify({"error": f"Task is {task['status']}, not eligible for retry"}), 400
+            if task.get('_release_pick'):
+                # a torrent/usenet release picked from search: its import
+                # plan lived on the old context, and a candidate retry would
+                # import whatever comes back as one track. grab it again
+                return jsonify({"error": "This is a whole release picked from search: "
+                                         "search for it again to grab it"}), 409
 
             batch_id = task.get('batch_id')
             track_info = task.get('track_info', {})

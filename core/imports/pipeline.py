@@ -2194,7 +2194,10 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
             _attach_manual_skip_path(context_key, destination)
             record_download_provenance(context, True)
             activity_target = f"{album_name}/{filename}" if album_name else filename
-            add_activity_item("", "Download Complete", activity_target, "Now")
+            if not context.get('_release_pick_file'):
+                # a file of a release picked from search: its release posts
+                # one summary for all of them (core/downloads/release_pick)
+                add_activity_item("", "Download Complete", activity_target, "Now")
             logger.info(f"Simple download post-processing complete: {activity_target}")
             emit_track_downloaded(context, automation_engine)
             record_library_history_download(context)

@@ -75,6 +75,11 @@ export interface DownloadResponse {
   success?: boolean;
   message?: string;
   error?: string;
+  /**
+   * the download started but something about it needs saying: a torrent or
+   * usenet release the Downloads page couldn't take, so nothing imports it
+   */
+  warning?: string;
   /** set on the 409 the blocklist answers with, see postDownload */
   blocked?: boolean;
   blocked_entity_type?: string;

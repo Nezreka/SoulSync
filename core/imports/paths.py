@@ -532,12 +532,21 @@ def build_simple_download_destination(context, file_path: str):
             album_name = album_value
 
     filename = Path(file_path).name
+    # a file of a release picked from search lands under its album's artist
+    # (core/downloads/release_pick), never loose at the library root
+    artist_folder = str(search_result.get("artist_folder") or "").strip()
+    if artist_folder.lower() in {"unknown", "unknown artist"}:
+        artist_folder = ""
+    base_dir = transfer_dir / sanitize_filename(artist_folder) if artist_folder else transfer_dir
     if album_name and str(album_name).lower() not in {"unknown", "unknown album", ""}:
         album_name = sanitize_filename(str(album_name))
-        destination_dir = transfer_dir / album_name
+        # two albums of one name by one artist (self-titled ones) each keep
+        # their own folder; the tags still say the album's own name
+        album_folder = str(search_result.get("album_folder") or "").strip()
+        destination_dir = base_dir / (sanitize_filename(album_folder) if album_folder else album_name)
     else:
         album_name = ""
-        destination_dir = transfer_dir
+        destination_dir = base_dir
 
     destination_dir.mkdir(parents=True, exist_ok=True)
     return destination_dir / filename, album_name, filename
