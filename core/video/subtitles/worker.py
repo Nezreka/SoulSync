@@ -955,7 +955,8 @@ def _load_settings(db) -> dict:
 def _run(db_provider) -> None:
     while True:
         try:
-            db = db_provider()
+            from core.video import background_gate
+            db = db_provider() if not background_gate.paused() else None
             if db is not None:
                 settings = _load_settings(db)
                 interval = settings.get("subtitle_worker_interval_min",

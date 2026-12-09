@@ -240,6 +240,11 @@ class MarkerJob:
         if not self.enabled():
             self.waiting = "switched off"
             return False
+        from core.video import background_gate
+        if background_gate.paused():
+            # nobody uses the video side and an admin paused it (#2523)
+            self.waiting = "paused"
+            return False
         why = self.busy()
         if why:
             self.waiting = why

@@ -858,6 +858,35 @@ def _discard_redundant_download(file_path: str, config_manager) -> bool:
         return False
 
 
+def _is_improvement_wish(context: dict) -> bool:
+    """the request is for a better copy than the one owned (#2519)"""
+    try:
+        from core.wishlist.improvement import is_improvement_source
+        return (is_improvement_source(get_import_track_info(context).get('source_info'))
+                or _batch_force_replace(context))
+    except Exception:  # noqa: BLE001 - unknown: keep the wish
+        return True
+
+
+def _settle_wishlist_for_kept_existing(context: dict, final_path: str) -> None:
+    """the library already had this track and kept its own copy (#2519): the
+    request is met all the same. a fresh import clears its wishlist row, this
+    exit returned without it, so the song stayed wished for and was hunted
+    again. the library file is the proof (already owned, not a download).
+
+    not for a wish that exists to IMPROVE the song (an enhance, a quality
+    upgrade, a library upgrade check, a forced re-download): owning a copy is
+    not what it asked for, and this download didn't beat it."""
+    if _is_improvement_wish(context):
+        return
+    try:
+        from core.wishlist.removal_guard import REASON_ALREADY_OWNED
+        check_and_remove_from_wishlist(context, published_path=str(final_path),
+                                       reason=REASON_ALREADY_OWNED)
+    except Exception as exc:  # noqa: BLE001 - the wishlist cleanup catches it later
+        logger.warning("[Protection] wishlist not settled for a kept library file: %s", exc)
+
+
 def _is_soulsync_work_copy(file_path: str, config_manager) -> bool:
     """Whether ``file_path`` is a copy SoulSync owns and may transform before
     the move: in the downloads folder, or in a library's hidden staging folder
@@ -2770,6 +2799,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 # Keep the staged source; optional staging cleanup owns it.
                 if _confirm_existing_file_bookkeeping(context, artist_context, album_info):
                     context['_kept_existing_library_file'] = True
+                    _settle_wishlist_for_kept_existing(context, final_path)
                     # ...a file in the import/staging folder is the person's
                     # own and stays. a file SoulSync downloaded is not: it was
                     # left in the downloads folder for good, and the next grab
@@ -2804,6 +2834,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                         elif _confirm_existing_file_bookkeeping(
                                 context, artist_context, album_info):
                             context['_kept_existing_library_file'] = True
+                            _settle_wishlist_for_kept_existing(context, final_path)
                         return
                 elif is_enhance_download or force_replace:
                     if is_enhance_download:

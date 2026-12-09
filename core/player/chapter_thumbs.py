@@ -560,7 +560,9 @@ class ChapterThumbWorker:
         self.paused = False
 
     def _interrupted(self) -> bool:
-        return self._stop.is_set() or self.paused or bool(self._busy())
+        from core.video import background_gate
+        # background_gate: nobody uses video and an admin paused it (#2523)
+        return self._stop.is_set() or self.paused or bool(self._busy()) or background_gate.paused()
 
     def _loop(self) -> None:
         while not self._stop.is_set():
@@ -574,6 +576,11 @@ class ChapterThumbWorker:
     def run_pass(self, limit: Optional[int] = None) -> bool:
         """one walk over the library. True when it got to the end (nothing
         left to do), False when it stopped for something more important"""
+        from core.video import background_gate
+        if background_gate.paused():
+            # nobody uses video and an admin paused it (#2523)
+            self.status.update(state="paused", waiting_for=None)
+            return False
         ffmpeg = self._ffmpeg()
         if not ffmpeg:
             self.status.update(state="no ffmpeg")

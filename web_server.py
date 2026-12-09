@@ -791,6 +791,24 @@ _set_colart_emit(socketio.emit)
 # Live bulk-metadata progress → 'video:bulk' socket events (bell + library bar).
 from core.video.bulk_ops import set_bulk_progress_emitter as _set_bulk_emit
 _set_bulk_emit(socketio.emit)
+# #2523: video's background work stops when nobody uses the video side and an
+# admin paused it (the #1909 switch podcasts and audiobooks already had). the
+# video jobs below and the video server lookup ask this before any work.
+# core/video can't read the music db, so the check is handed in here.
+try:
+    from core.video import background_gate as _video_gate
+    from core import ui_features as _ui_features
+    _video_gate.set_check(lambda: _ui_features.background_paused(get_database(), "video"))
+except Exception:   # noqa: BLE001 - video then runs as it always did
+    logger.exception("the video background pause couldn't be wired")
+# a setup that said music only, from before this existed: pause video once,
+# unless video is in use or an admin still shows it (core.ui_features)
+try:
+    from api.video import get_video_db as _gvdb
+    _ui_features.pause_from_setup(get_database(), config_manager.get('setup.purposes'),
+                                  video_in_use=_video_gate.video_in_use(_gvdb()))
+except Exception:   # noqa: BLE001 - nothing paused: video runs as it always did
+    logger.warning("the music-only video pause wasn't checked", exc_info=True)
 # Video Library Maintenance (jobs & findings): live 'video:repair:progress'
 # socket events + the scheduler thread (force-runs work even when disabled).
 from core.video.repair.worker import get_video_repair_worker as _get_video_repair
@@ -5591,6 +5609,12 @@ def setup_complete_endpoint():
         try:
             from core import ui_features
             ui_features.seed_from_purposes(get_database(), get_current_profile_id(), purposes)
+            # and their background jobs: a music-only install doesn't scan the
+            # media server's video libraries (#2523)
+            from api.video import get_video_db
+            from core.video.background_gate import video_in_use
+            ui_features.pause_from_setup(get_database(), purposes, force=True,
+                                         video_in_use=video_in_use(get_video_db()))
         except Exception as e:  # noqa: BLE001 - setup still finishes, the picker can fix it
             logger.warning("setup: couldn't save visible features: %s", e)
     return jsonify({"success": True})
@@ -6245,6 +6269,9 @@ def navidrome_cover(cover_id):
         client = media_server_engine.client('navidrome')
         if not client:
             return '', 404
+        # the client connects lazily: until something else had connected it,
+        # build_cover_art_url had no base url and every cover 404'd (#2520)
+        client.ensure_connection()
         url = client.build_cover_art_url(cover_id)
         if not url:
             return '', 404
