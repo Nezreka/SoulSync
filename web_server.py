@@ -799,9 +799,16 @@ try:
     from core.video import background_gate as _video_gate
     from core import ui_features as _ui_features
     _video_gate.set_check(lambda: _ui_features.background_paused(get_database(), "video"))
-    _ui_features.pause_from_setup(get_database(), config_manager.get('setup.purposes'))
 except Exception:   # noqa: BLE001 - video then runs as it always did
     logger.exception("the video background pause couldn't be wired")
+# a setup that said music only, from before this existed: pause video once,
+# unless video is in use or an admin still shows it (core.ui_features)
+try:
+    from api.video import get_video_db as _gvdb
+    _ui_features.pause_from_setup(get_database(), config_manager.get('setup.purposes'),
+                                  video_in_use=_video_gate.video_in_use(_gvdb()))
+except Exception:   # noqa: BLE001 - nothing paused: video runs as it always did
+    logger.warning("the music-only video pause wasn't checked", exc_info=True)
 # Video Library Maintenance (jobs & findings): live 'video:repair:progress'
 # socket events + the scheduler thread (force-runs work even when disabled).
 from core.video.repair.worker import get_video_repair_worker as _get_video_repair
@@ -5601,7 +5608,10 @@ def setup_complete_endpoint():
             ui_features.seed_from_purposes(get_database(), get_current_profile_id(), purposes)
             # and their background jobs: a music-only install doesn't scan the
             # media server's video libraries (#2523)
-            ui_features.pause_from_setup(get_database(), purposes, force=True)
+            from api.video import get_video_db
+            from core.video.background_gate import video_in_use
+            ui_features.pause_from_setup(get_database(), purposes, force=True,
+                                         video_in_use=video_in_use(get_video_db()))
         except Exception as e:  # noqa: BLE001 - setup still finishes, the picker can fix it
             logger.warning("setup: couldn't save visible features: %s", e)
     return jsonify({"success": True})

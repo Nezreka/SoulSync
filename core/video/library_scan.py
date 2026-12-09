@@ -107,6 +107,11 @@ def start(db, libraries: Iterable[Tuple[str, str]], *, keep: Optional[Iterable[T
     ``keep``: every library still switched on; a queued one no longer in it
     is dropped (switched off before it was read). True when a thread started."""
     global _worker
+    # #2523: nobody uses video and an admin paused it (a music-only install
+    # whose plex/jellyfin was connected for music): no library is read
+    from core.video import background_gate
+    if background_gate.paused():
+        return False
     todo = [(k, str(t)) for k, t in libraries if k in KINDS and str(t or "").strip()]
     with _lock:
         if keep is not None:

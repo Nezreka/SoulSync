@@ -75,4 +75,34 @@ def paused(clock: Callable[[], float] = time.monotonic) -> bool:
     return value
 
 
-__all__ = ["CACHE_S", "set_check", "forget", "paused"]
+_SETTINGS_IN_USE = ("video_server", "video_plex_url", "video_jellyfin_url",
+                    "movies_path", "tv_path", "youtube_path")
+_TABLES_IN_USE = ("video_wishlist", "video_watchlist", "video_requests")
+
+
+def video_in_use(vdb) -> bool:
+    """somebody set the video side up or used it on purpose: a video server or
+    its own address picked, a video folder set, or anything on the video
+    wishlist, watchlist or requests. watch state doesn't count: it is copied in
+    from the server account. unknown reads as in use (never pause on a guess)."""
+    if vdb is None:
+        return True
+    try:
+        for key in _SETTINGS_IN_USE:
+            if str(vdb.get_setting(key) or "").strip():
+                return True
+        conn = vdb._get_connection()
+        try:
+            names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+            for table in _TABLES_IN_USE:
+                if table in names and conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
+                    return True
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001
+        logger.debug("video in-use check failed", exc_info=True)
+        return True
+    return False
+
+
+__all__ = ["CACHE_S", "set_check", "forget", "paused", "video_in_use"]

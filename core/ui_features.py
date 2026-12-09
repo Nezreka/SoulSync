@@ -632,7 +632,14 @@ def everyone_hid(db, feature: str) -> bool:
         return False
     if not profiles or any("allowed_pages" not in p for p in profiles):
         return False
-    return all(_profile_hides(db, p, feature) for p in profiles)
+    # the people who use soulsync. the guest has no choices of its own (made
+    # with nothing hidden, it follows what the admins allow), and a disabled
+    # profile can't sign in: counting them meant no pause ever took effect on
+    # an install that has a guest, podcasts and audiobooks too (#2523)
+    people = [p for p in profiles if not p.get("is_guest") and not p.get("disabled")]
+    if not people:
+        return False
+    return all(_profile_hides(db, p, feature) for p in people)
 
 
 def load_paused(db) -> List[str]:
@@ -675,18 +682,22 @@ def background_paused(db, feature: Optional[str]) -> bool:
 
 
 _SETUP_PAUSE_KEY = "ui_features_paused_from_setup"
-# which setup answers keep a part's background jobs running
-_PURPOSE_FOR = {"podcasts": ("podcasts",), "audiobooks": ("audiobooks",),
-                "video": ("video", "youtube")}
 
 
-def pause_from_setup(db, purposes: Any, *, force: bool = False) -> List[str]:
-    """setup said what soulsync is for: pause the background jobs of the parts
-    it wasn't picked for (#2523: "music only" kept scanning the jellyfin video
-    libraries). a pause only bites while every profile hides the part, so a
-    profile switching it on resumes it. without ``force`` it runs once per
-    install (at boot, for installs whose setup came before this): an admin who
-    later unpaused something keeps it unpaused. returns what it paused."""
+def pause_from_setup(db, purposes: Any, *, video_in_use: bool = False,
+                     force: bool = False) -> List[str]:
+    """setup said music only: pause the video side's background jobs (#2523,
+    "music only" kept scanning the jellyfin video libraries).
+
+    only ever pauses video, never unpauses anything and never touches
+    podcasts or audiobooks (an admin's own #1909 pauses stand). it leaves video
+    alone when video is in use (``video_in_use``: a video server or folder set
+    on purpose, or wishlist / watchlist / request rows) or when any admin still
+    shows Movies & TV. the pause itself only bites while every profile hides it.
+
+    without ``force`` it runs once per install (the first boot after the update,
+    for installs whose setup came before it): an admin who unpauses later stays
+    unpaused. ``force`` is setup itself finishing. returns what it paused."""
     if not isinstance(purposes, (list, tuple)):
         return []
     try:
@@ -694,21 +705,31 @@ def pause_from_setup(db, purposes: Any, *, force: bool = False) -> List[str]:
             return []
     except Exception:  # noqa: BLE001 - unreadable: don't guess
         return []
-    picked = {str(p) for p in purposes}
-    paused = []
-    for feature, wanted in _PURPOSE_FOR.items():
-        on = not any(w in picked for w in wanted)
+
+    def done(paused: List[str]) -> List[str]:
         try:
-            set_paused(db, feature, on)
-            if on:
-                paused.append(feature)
-        except Exception:  # noqa: BLE001 - the picker can still pause it
-            logger.warning("couldn't pause %s from setup", feature, exc_info=True)
+            db.set_metadata(_SETUP_PAUSE_KEY, "1")
+        except Exception:  # noqa: BLE001 - it runs again next boot, which is harmless
+            logger.debug("setup pause mark not saved", exc_info=True)
+        return paused
+
+    picked = {str(p) for p in purposes}
+    if picked & {"video", "youtube"} or video_in_use:
+        return done([])
     try:
-        db.set_metadata(_SETUP_PAUSE_KEY, "1")
-    except Exception:  # noqa: BLE001 - it runs again next boot, which is harmless
-        logger.debug("setup pause mark not saved", exc_info=True)
-    return paused
+        admins = [p for p in (db.get_all_profiles() or []) if p.get("is_admin")]
+        if any(not _profile_hides(db, p, "video") for p in admins):
+            return done([])   # an admin still has Movies & TV on: they use it
+    except Exception:  # noqa: BLE001 - unknown: leave video running
+        return done([])
+    if "video" in load_paused(db):
+        return done([])
+    try:
+        set_paused(db, "video", True)
+    except Exception:  # noqa: BLE001 - the picker can still pause it
+        logger.warning("couldn't pause video from setup", exc_info=True)
+        return done([])
+    return done(["video"])
 
 
 def background_state(db) -> Dict[str, Dict[str, bool]]:

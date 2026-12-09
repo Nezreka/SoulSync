@@ -66,21 +66,39 @@ def test_video_pauses_only_while_every_profile_hides_it():
     assert not uf.background_paused(db, 'video')
 
 
-def test_setup_music_only_pauses_video_podcasts_and_audiobooks():
-    db = _Db([ADMIN])
-    assert sorted(uf.pause_from_setup(db, ['music'], force=True)) == ['audiobooks', 'podcasts', 'video']
-    assert sorted(uf.load_paused(db)) == ['audiobooks', 'podcasts', 'video']
+def test_setup_music_only_pauses_video_and_nothing_else():
+    db = _Db([ADMIN], off={1: ['video']})
+    assert uf.pause_from_setup(db, ['music'], force=True) == ['video']
+    assert uf.load_paused(db) == ['video']          # podcasts and audiobooks untouched
 
 
 def test_setup_with_video_or_youtube_keeps_video_running():
     for picked in (['music', 'video'], ['music', 'youtube']):
-        db = _Db([ADMIN])
-        uf.pause_from_setup(db, picked, force=True)
+        db = _Db([ADMIN], off={1: ['video']})
+        assert uf.pause_from_setup(db, picked, force=True) == []
         assert 'video' not in uf.load_paused(db)
 
 
+def test_video_in_use_is_never_paused_from_setup():
+    db = _Db([ADMIN], off={1: ['video']})
+    assert uf.pause_from_setup(db, ['music'], video_in_use=True) == []
+    assert uf.load_paused(db) == []
+
+
+def test_an_admin_who_shows_video_is_never_paused_from_setup():
+    db = _Db([ADMIN])                                # Movies & TV still on for the admin
+    assert uf.pause_from_setup(db, ['music']) == []
+    assert uf.load_paused(db) == []
+
+
+def test_setup_never_unpauses_or_newly_pauses_the_other_parts():
+    db = _Db([ADMIN], off={1: ['video']}, paused=['podcasts'])
+    uf.pause_from_setup(db, ['music', 'podcasts'], force=True)
+    assert sorted(uf.load_paused(db)) == ['podcasts', 'video']   # the admin's pause stands
+
+
 def test_the_boot_pass_runs_once_and_never_undoes_an_admin_unpause():
-    db = _Db([ADMIN])
+    db = _Db([ADMIN], off={1: ['video']})
     uf.pause_from_setup(db, ['music'])                     # first boot after the update
     assert 'video' in uf.load_paused(db)
     uf.set_paused(db, 'video', False)                      # the admin wants video
@@ -89,9 +107,50 @@ def test_the_boot_pass_runs_once_and_never_undoes_an_admin_unpause():
 
 
 def test_no_setup_answer_pauses_nothing():
-    db = _Db([ADMIN])
+    db = _Db([ADMIN], off={1: ['video']})
     assert uf.pause_from_setup(db, None) == []
     assert uf.load_paused(db) == []
+
+
+# ── the guest and disabled profiles ──────────────────────────────────────────
+
+def test_the_guest_and_disabled_profiles_dont_keep_a_part_running():
+    guest = {'id': 9, 'is_admin': False, 'allowed_pages': None, 'is_guest': True}
+    gone = {'id': 4, 'is_admin': False, 'allowed_pages': None, 'disabled': True}
+    db = _Db([ADMIN, guest, gone], off={1: ['video']}, paused=['video'])
+    assert uf.background_paused(db, 'video')
+    db.rows['ui_features_off:1'] = json.dumps([])          # the admin turns video on
+    assert not uf.background_paused(db, 'video')
+
+
+def test_a_real_guest_row_doesnt_block_the_pause(tmp_path):
+    from core import guest
+    from database.music_database import MusicDatabase
+
+    db = MusicDatabase(str(tmp_path / 'music.db'))
+    assert guest.ensure_guest(db, login_required=False)
+    guest.forget()
+    profiles = db.get_all_profiles()
+    assert any(p.get('is_guest') for p in profiles)
+    admin = next(p for p in profiles if p.get('is_admin'))
+    uf.save_off(db, admin['id'], ['video', 'podcasts'])
+    uf.set_paused(db, 'video', True)
+    uf.set_paused(db, 'podcasts', True)
+    assert uf.background_paused(db, 'video')
+    assert uf.background_paused(db, 'podcasts')             # #1909's pause works again too
+
+
+def test_in_use_reads_settings_and_wishes_not_watch_state(tmp_path):
+    from core.video.background_gate import video_in_use
+    from database.video_database import VideoDatabase
+
+    vdb = VideoDatabase(database_path=str(tmp_path / 'video.db'))
+    assert video_in_use(vdb) is False
+    vdb.set_setting('video_jellyfin_url', 'http://jf:8096')
+    assert video_in_use(vdb) is True
+    vdb.set_setting('video_jellyfin_url', '')
+    assert video_in_use(vdb) is False
+    assert video_in_use(None) is True                       # unknown: never pause on a guess
 
 
 # ── the gate core/video reads ────────────────────────────────────────────────
@@ -122,14 +181,42 @@ def test_a_failing_check_never_pauses_video():
 
 # ── what it stops ────────────────────────────────────────────────────────────
 
-def test_no_video_server_while_paused_even_with_the_music_jellyfin(monkeypatch):
+def test_the_video_server_lookup_is_not_gated(monkeypatch):
+    # the apps, seerr and ingest ask for the server: only the background work stops
     from core.video import sources
     monkeypatch.setattr(sources, 'video_jellyfin_config', lambda db=None: {'base_url': 'http://jf:8096'})
     monkeypatch.setattr(sources, 'video_plex_config', lambda db=None: {})
     monkeypatch.setattr(sources, '_vdb', lambda db: None)
-    assert sources.resolve_video_server() == 'jellyfin'      # inherited from music
     background_gate.set_check(lambda: True)
-    assert sources.resolve_video_server() is None
+    assert sources.resolve_video_server() == 'jellyfin'
+
+
+def test_no_library_is_read_while_paused():
+    from core.video import library_scan
+    background_gate.set_check(lambda: True)
+    assert library_scan.start(None, [('movie', 'Movies')]) is False
+    assert not any(v.get('library') == 'Movies' for v in library_scan.status().values())
+
+
+def test_chapter_thumbnails_wait_while_paused():
+    from core.player.chapter_thumbs import ChapterThumbWorker
+
+    w = ChapterThumbWorker.__new__(ChapterThumbWorker)
+    w.status = {}
+    w._ffmpeg = lambda: (_ for _ in ()).throw(AssertionError('must not start work'))
+    background_gate.set_check(lambda: True)
+    assert w.run_pass() is False
+    assert w.status['state'] == 'paused'
+
+
+def test_the_collections_refresh_doesnt_start_while_paused(monkeypatch):
+    from core.player import collections
+    spawned = []
+    monkeypatch.setattr(collections, '_spawn', spawned.append)   # its own errors are swallowed
+    monkeypatch.setattr(collections, '_refreshing', False)
+    background_gate.set_check(lambda: True)
+    assert collections.refresh_in_background(object()) is False
+    assert spawned == []
 
 
 def test_the_skip_marker_job_waits_while_paused():
@@ -142,7 +229,7 @@ def test_the_skip_marker_job_waits_while_paused():
     job = MarkerJob(_VDb(), busy_check=lambda: None, idle_check=lambda: True)
     background_gate.set_check(lambda: True)
     assert job.tick() is False
-    assert job.waiting == 'switched off'
+    assert job.waiting == 'paused'
 
 
 def test_the_engine_skips_video_automations_while_paused():
