@@ -1985,6 +1985,7 @@ class MusicDatabase:
             self._add_mirrored_playlist_sync_mode_column(cursor)
             self._add_mirrored_playlist_quality_profile_column(cursor)
             self._add_mirrored_playlist_rotating_column(cursor)
+            self._add_curated_mirror_columns(cursor)
             self._add_mirrored_playlist_uncatalogued_column(cursor)
             self._add_mirrored_playlist_source_skipped_column(cursor)
             self._add_mirrored_playlist_track_added_at_column(cursor)
@@ -3466,6 +3467,27 @@ class MusicDatabase:
                 logger.info("Added allow_uncatalogued column to mirrored_playlists table")
         except Exception as e:
             logger.error(f"Error adding allow_uncatalogued column to mirrored_playlists: {e}")
+
+    def _add_curated_mirror_columns(self, cursor):
+        """curated mirrors (#2506, core/playlists/curated): ``curated`` keeps
+        your arrangement through a refresh, ``keep_removed`` keeps the songs
+        the source drops, ``curated_hidden`` the source ids you removed (JSON).
+        each track row's ``origin`` says where it came from."""
+        try:
+            cursor.execute("PRAGMA table_info(mirrored_playlists)")
+            cols = {c[1] for c in cursor.fetchall()}
+            if cols:
+                for name, decl in (("curated", "INTEGER NOT NULL DEFAULT 0"),
+                                   ("keep_removed", "INTEGER NOT NULL DEFAULT 0"),
+                                   ("curated_hidden", "TEXT DEFAULT NULL")):
+                    if name not in cols:
+                        cursor.execute(f"ALTER TABLE mirrored_playlists ADD COLUMN {name} {decl}")
+            cursor.execute("PRAGMA table_info(mirrored_playlist_tracks)")
+            tcols = {c[1] for c in cursor.fetchall()}
+            if tcols and 'origin' not in tcols:
+                cursor.execute("ALTER TABLE mirrored_playlist_tracks ADD COLUMN origin TEXT DEFAULT NULL")
+        except Exception as e:
+            logger.error(f"Error adding curated mirror columns: {e}")
 
     def _add_mirrored_playlist_rotating_column(self, cursor):
         """Rotating playlists (#2039). a rotating playlist's downloads are
@@ -27635,6 +27657,10 @@ class MusicDatabase:
         """
         from core.playlists.source_refs import coalesce_mirror_track, stable_source_track_id
 
+        # an edit (core/playlists/user_playlists) hands the list exactly as it
+        # should be; a refresh of a curated mirror merges into yours (#2506)
+        edit = bool(kwargs.pop('edit', False))
+
         # #990: accept mirror-shaped AND Spotify-shaped tracks (the GET playlist
         # endpoints return the Spotify shape, which users feed straight back in).
         tracks = [coalesce_mirror_track(t) for t in (tracks or [])]
@@ -27776,6 +27802,9 @@ class MusicDatabase:
                     logger.debug("Failed to preserve mirrored playlist added_by: %s", e)
                 now_utc = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
 
+                if not edit:
+                    tracks = self._curated_refresh(cursor, playlist_id, tracks)
+
                 # Replace all tracks
                 from core.playlists.source_refs import stable_source_track_id
                 cursor.execute("DELETE FROM mirrored_playlist_tracks WHERE playlist_id=?", (playlist_id,))
@@ -27793,22 +27822,71 @@ class MusicDatabase:
                         extra = old_extra_map[sid]
                     added_at = t.get('added_at') or (old_added_map.get(sid) if sid else None) or now_utc
                     added_by = t.get('added_by_profile_id') or (old_by_map.get(sid) if sid else None)
+                    origin = t.get('origin')
+                    origin = origin if origin in ('manual', 'kept') else None
                     cursor.execute("""
                         INSERT INTO mirrored_playlist_tracks
-                            (playlist_id, position, track_name, artist_name, album_name, duration_ms, image_url, source_track_id, extra_data, added_at, added_by_profile_id)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            (playlist_id, position, track_name, artist_name, album_name, duration_ms, image_url, source_track_id, extra_data, added_at, added_by_profile_id, origin)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, (
                         playlist_id, i + 1,
                         t.get('track_name', ''), t.get('artist_name', ''),
                         t.get('album_name', ''), t.get('duration_ms', 0),
-                        t.get('image_url'), sid or None, extra, added_at, added_by
+                        t.get('image_url'), sid or None, extra, added_at, added_by, origin
                     ))
+                cursor.execute("UPDATE mirrored_playlists SET track_count=? WHERE id=?",
+                               (len(tracks), playlist_id))
                 conn.commit()
                 logger.info(f"Mirrored playlist '{name}' ({source}) with {len(tracks)} tracks")
                 return playlist_id
         except Exception as e:
             logger.error(f"Error mirroring playlist: {e}")
             return None
+
+    def _curated_refresh(self, cursor, playlist_id: int, tracks: List[Dict]) -> List[Dict]:
+        """a refresh of a curated mirror merges into its rows (#2506); any
+        other mirror takes the source's list as it is."""
+        try:
+            row = cursor.execute(
+                "SELECT curated, keep_removed, curated_hidden FROM mirrored_playlists WHERE id=?",
+                (playlist_id,)).fetchone()
+        except Exception:  # noqa: BLE001 - columns not there yet: a plain mirror
+            return tracks
+        if not row or not row['curated']:
+            return tracks
+        from core.playlists.curated import merge_refresh
+        current = [dict(r) for r in cursor.execute(
+            "SELECT * FROM mirrored_playlist_tracks WHERE playlist_id=? ORDER BY position",
+            (playlist_id,)).fetchall()]
+        for r in current:
+            for k in ('id', 'playlist_id', 'position'):
+                r.pop(k, None)
+        try:
+            hidden = json.loads(row['curated_hidden'] or '[]')
+        except (TypeError, ValueError):
+            hidden = []
+        return merge_refresh(current, tracks, keep_removed=bool(row['keep_removed']),
+                             hidden=hidden if isinstance(hidden, list) else [])
+
+    def hide_curated_source_track(self, playlist_id: int, source_track_id: str) -> None:
+        """a source song you removed from a curated mirror stays out (#2506)."""
+        sid = str(source_track_id or '').strip()
+        if not sid:
+            return
+        with self._get_connection() as conn:
+            row = conn.execute("SELECT curated_hidden FROM mirrored_playlists WHERE id=?",
+                               (int(playlist_id),)).fetchone()
+            try:
+                hidden = json.loads((row['curated_hidden'] if row else None) or '[]')
+            except (TypeError, ValueError):
+                hidden = []
+            if not isinstance(hidden, list):
+                hidden = []
+            if sid not in hidden:
+                hidden.append(sid)
+                conn.execute("UPDATE mirrored_playlists SET curated_hidden=? WHERE id=?",
+                             (json.dumps(hidden[-5000:]), int(playlist_id)))
+                conn.commit()
 
     def link_mirrored_playlist_to_server(
         self,
@@ -28214,6 +28292,9 @@ class MusicDatabase:
             import re
             upstream_id = re.sub(r'_req_[a-f0-9]+$', '', str(upstream_id))
 
+        # a copy starts as a plain list: where a curated row came from
+        # (#2506) belongs to the playlist it was curated in
+        tracks = [{k: v for k, v in t.items() if k != 'origin'} for t in tracks or []]
         return self.mirror_playlist(
             source=original_source,
             source_playlist_id=new_source_playlist_id,
@@ -28471,6 +28552,8 @@ class MusicDatabase:
         rotating: Optional[bool] = None,
         allow_uncatalogued: Optional[bool] = None,
         private_plays: Optional[bool] = None,
+        curated: Optional[bool] = None,
+        keep_removed: Optional[bool] = None,
     ) -> str:
         """Atomically update the per-playlist download preferences.
 
@@ -28521,6 +28604,18 @@ class MusicDatabase:
                 if private_plays is not None:
                     assignments.append("private_plays=?")
                     params.append(1 if private_plays else 0)
+
+                # #2506: curation, in the same statement as the rest
+                if curated is not None:
+                    assignments.append("curated=?")
+                    params.append(1 if curated else 0)
+                    if not curated:
+                        # handed back to its source: what you removed goes with it
+                        assignments.append("curated_hidden=NULL")
+
+                if keep_removed is not None:
+                    assignments.append("keep_removed=?")
+                    params.append(1 if keep_removed else 0)
 
                 if not assignments:
                     return 'ok'

@@ -246,6 +246,40 @@ def plan_align_rewrite(current_ids, matched_ids, keep_extras: bool = False):
     return ordered
 
 
+def plan_align_keep_extras_in_place(current_ids, matched_ids):
+    """like ``plan_align_rewrite(keep_extras=True)``, but a server track not in
+    ``matched_ids`` (one someone added on the server) stays right after the
+    track it followed there, instead of going to the end (#2506, a curated
+    mirror). extras before any matched track stay first. None when a matched
+    id isn't on the playlist, like plan_align_rewrite."""
+    aligned = plan_align_rewrite(current_ids, matched_ids, keep_extras=False)
+    if aligned is None:
+        return None
+    current = [str(c) for c in current_ids]
+    used = Counter(aligned)
+    leading: list = []
+    after: dict = {}          # (matched id, its occurrence) -> extras behind it
+    seen: Counter = Counter()
+    anchor = None
+    for c in current:
+        if used[c] > 0:
+            used[c] -= 1
+            seen[c] += 1
+            anchor = (c, seen[c])
+            continue
+        if anchor is None:
+            leading.append(c)
+        else:
+            after.setdefault(anchor, []).append(c)
+    out = list(leading)
+    seen = Counter()
+    for m in aligned:
+        seen[m] += 1
+        out.append(m)
+        out.extend(after.get((m, seen[m]), []))
+    return out
+
+
 VALID_SYNC_MODES = ("replace", "append", "reconcile")
 
 
@@ -281,6 +315,7 @@ __all__ = [
     "plan_playlist_reconcile",
     "plan_playlist_append",
     "plan_align_rewrite",
+    "plan_align_keep_extras_in_place",
     "normalize_sync_mode",
     "resolve_sync_mode",
     "VALID_SYNC_MODES",

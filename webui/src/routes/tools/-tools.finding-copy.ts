@@ -262,11 +262,14 @@ type Writer = (finding: FindingLike, d: Details, s: Subject, verb: string) => Pa
  * unexplained rather than guessed at.
  */
 const redownload = (verb: string) =>
-  /delete/i.test(verb)
-    ? `${verb} removes this file. It asks first.`
-    : /download|upgrade/i.test(verb)
-      ? `${verb} lets you pick where to get a fresh copy from.`
-      : '';
+  /or remove/i.test(verb)
+    ? // dead files (#2505): the click asks which, and nothing is on disk to delete
+      `${verb} asks whether to get a fresh copy or take the track out of your library.`
+    : /delete/i.test(verb)
+      ? `${verb} removes this file. It asks first.`
+      : /download|upgrade/i.test(verb)
+        ? `${verb} lets you pick where to get a fresh copy from.`
+        : '';
 
 const WRITERS: Record<string, Writer> = {
   library_retag: (finding, d, s, verb) => {

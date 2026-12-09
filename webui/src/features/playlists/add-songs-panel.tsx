@@ -205,6 +205,33 @@ export function AddSongsPanel({
     }
   };
 
+  // a song no search finds (#2506): added by its name, it waits as a
+  // placeholder and is matched like any other song when it turns up
+  const [byName, setByName] = useState<{ open: boolean; artist: string; title: string }>({
+    open: false,
+    artist: '',
+    title: '',
+  });
+  const addByName = async () => {
+    const artist = byName.artist.trim();
+    const title = byName.title.trim();
+    if (!artist || !title) return;
+    try {
+      const result = await addToUserPlaylist(playlistId, [
+        { track_name: title, artist_name: artist },
+      ]);
+      if (result.added > 0) {
+        window.showToast?.(`Added ${title}. It's matched as soon as it turns up`, 'success');
+        setByName({ open: true, artist: '', title: '' });
+        onAdded();
+      } else {
+        window.showToast?.(`${title} is already in it`, 'info');
+      }
+    } catch (err) {
+      window.showToast?.(err instanceof Error ? err.message : 'Could not add that song', 'error');
+    }
+  };
+
   const showing = query.trim() ? results : recent;
   const heading = query.trim() ? 'Results' : 'From your recent plays';
 
@@ -281,6 +308,50 @@ export function AddSongsPanel({
           ))
         )}
       </div>
+      {byName.open ? (
+        <form
+          className="as-section"
+          aria-label="Add a song by name"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void addByName();
+          }}
+        >
+          <label className="as-search">
+            <input
+              className="as-input"
+              placeholder="Artist"
+              aria-label="Artist"
+              value={byName.artist}
+              onChange={(e) => setByName((b) => ({ ...b, artist: e.target.value }))}
+            />
+          </label>
+          <label className="as-search">
+            <input
+              className="as-input"
+              placeholder="Title"
+              aria-label="Title"
+              value={byName.title}
+              onChange={(e) => setByName((b) => ({ ...b, title: e.target.value }))}
+            />
+          </label>
+          <button
+            type="submit"
+            className="mm-pill"
+            disabled={!byName.artist.trim() || !byName.title.trim()}
+          >
+            Add it
+          </button>
+        </form>
+      ) : (
+        <button
+          type="button"
+          className="mm-pill mm-pill--quiet"
+          onClick={() => setByName((b) => ({ ...b, open: true }))}
+        >
+          Can’t find it? Add it by name
+        </button>
+      )}
     </section>
   );
 }

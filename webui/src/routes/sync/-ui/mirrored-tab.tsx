@@ -850,6 +850,41 @@ export function MirroredTab({
     [load],
   );
 
+  /** curated (#2506): the mirror becomes yours to arrange, or its source's again */
+  const setCuration = useCallback(
+    async (row: MirroredPlaylistRow, key: 'curated' | 'keep_removed', enabled: boolean) => {
+      const name = row.display_name || row.name || 'Playlist';
+      try {
+        if (key === 'curated' && !enabled) {
+          const ok = await window.showConfirmDialog?.({
+            title: 'Hand it back to its source?',
+            message: `The next refresh puts "${name}" back in its source's order, and the songs you added go.`,
+            confirmText: 'Hand it back',
+            destructive: true,
+          });
+          if (!ok) return;
+        }
+        const res = await patchMirroredPreferences(row.id, { [key]: enabled });
+        const data = (await res.json()) as { error?: string };
+        if (!res.ok || data.error) throw new Error(data.error || 'Failed to update preference');
+        window.showToast?.(
+          key === 'curated'
+            ? enabled
+              ? `"${name}" is yours to arrange`
+              : `"${name}" follows its source again`
+            : enabled
+              ? `"${name}" keeps the songs its source drops`
+              : `"${name}" lets dropped songs go`,
+          'success',
+        );
+        await load();
+      } catch (err) {
+        window.showToast?.(`Error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    },
+    [load],
+  );
+
   /** Find uncatalogued tracks (#2097): the next sync starts looking. */
   const setUncatalogued = useCallback(
     async (row: MirroredPlaylistRow, enabled: boolean) => {
@@ -1847,6 +1882,16 @@ export function MirroredTab({
           onRename={(value) => void renameTo(settingsRow, value)}
           onToggleOrganize={(enabled) => void setOrganize(settingsRow, enabled)}
           onToggleRotating={(enabled) => void setRotating(settingsRow, enabled)}
+          onToggleCurated={
+            isUserPlaylist(settingsRow)
+              ? undefined
+              : (enabled) => void setCuration(settingsRow, 'curated', enabled)
+          }
+          onToggleKeepRemoved={
+            isUserPlaylist(settingsRow)
+              ? undefined
+              : (enabled) => void setCuration(settingsRow, 'keep_removed', enabled)
+          }
           onTogglePrivatePlays={(enabled) => void setPlaysPrivate(settingsRow, enabled)}
           onToggleUncatalogued={(enabled) => void setUncatalogued(settingsRow, enabled)}
           onSetSyncMode={(mode) => void setSyncMode(settingsRow, mode)}
@@ -1993,7 +2038,7 @@ export function MirroredTab({
               : 'Identify'
           }
           onRemoveTrack={
-            isUserPlaylist(detail.data)
+            isUserPlaylist(detail.data) || detail.data.curated
               ? (position) =>
                   void editTracks(detail.playlistId, () =>
                     removeFromUserPlaylist(detail.playlistId, position),
@@ -2001,7 +2046,7 @@ export function MirroredTab({
               : undefined
           }
           onReorder={
-            isUserPlaylist(detail.data)
+            isUserPlaylist(detail.data) || detail.data.curated
               ? (order) =>
                   void editTracks(detail.playlistId, () =>
                     reorderUserPlaylist(detail.playlistId, order),

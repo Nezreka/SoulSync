@@ -2256,7 +2256,14 @@ transfer_data_cache = {
     'last_update': 0,
     'update_lock': threading.Lock(),
     'cache_duration': 0.75,
+    # #2500: the last slskd answer that came back, kept through a slow or
+    # failed read so the page doesn't drop every soulseek download's state
+    'slskd': {},
+    'slskd_at': 0,
 }
+
+# how long the last good slskd answer stands in for one that failed (#2500)
+_SLSKD_STALE_OK_SECONDS = 60
 
 
 # --- Restored Web UI Helper State ---
@@ -3022,7 +3029,13 @@ def get_cached_transfer_data():
     """
     current_time = time.time()
 
-    with transfer_data_cache['update_lock']:
+    # #2500: with lots of transfers slskd answers slowly, and every status poll
+    # used to queue behind the one refresh holding this lock. a poll that finds
+    # a refresh under way gets the last answer instead of waiting on it.
+    lock = transfer_data_cache['update_lock']
+    if not lock.acquire(blocking=not transfer_data_cache['data']):
+        return transfer_data_cache['data']
+    try:
         # Check if cache is still valid
         if (current_time - transfer_data_cache['last_update']) < transfer_data_cache['cache_duration']:
             return transfer_data_cache['data']
@@ -3040,8 +3053,14 @@ def get_cached_transfer_data():
             # First, get Soulseek downloads from API
             transfers_data = None
             _slsk = download_orchestrator.client("soulseek") if download_orchestrator else None
-            if not soulseek_known_down and _slsk and _slsk.base_url:
+            slskd_asked = bool(not soulseek_known_down and _slsk and _slsk.base_url)
+            if slskd_asked:
                 transfers_data = run_async(download_orchestrator._make_request('GET', 'transfers/downloads'))
+            if slskd_asked and transfers_data is None:
+                # the read failed (a timeout or an error answer), it didn't say
+                # "nothing": the last good answer stands in for a minute (#2500)
+                if current_time - transfer_data_cache.get('slskd_at', 0) < _SLSKD_STALE_OK_SECONDS:
+                    live_transfers_lookup.update(transfer_data_cache.get('slskd') or {})
             if transfers_data:
                 all_transfers = []
                 for user_data in transfers_data:
@@ -3055,6 +3074,9 @@ def get_cached_transfer_data():
                 for transfer in all_transfers:
                     key = _make_context_key(transfer.get('username'), transfer.get('filename', ''))
                     live_transfers_lookup[key] = transfer
+            if slskd_asked and transfers_data is not None:
+                transfer_data_cache['slskd'] = dict(live_transfers_lookup)
+                transfer_data_cache['slskd_at'] = current_time
 
             # Also add non-Soulseek downloads. Soulseek is excluded
             # because slskd's transfers endpoint was already pulled
@@ -3099,9 +3121,11 @@ def get_cached_transfer_data():
 
         except Exception as e:
             logger.error(f"Could not fetch live transfers (cached): {e}")
-            # Return empty dict on error, but don't update cache timestamp
-            # This way we'll retry on the next request
-            return {}
+            # keep what the page last saw; the timestamp stays old, so the next
+            # request retries (an empty answer read as every download gone)
+            return transfer_data_cache['data']
+    finally:
+        lock.release()
 
     return live_transfers_lookup
 

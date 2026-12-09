@@ -525,6 +525,8 @@ export async function checkMirroredLibrary(playlistId: number | string): Promise
 export interface MirroredPlaylistDetail {
   error?: string;
   name?: string;
+  /** curated (#2506): its songs are yours to edit, like your own playlist's */
+  curated?: boolean;
   /** the rename when there is one, else name */
   display_name?: string;
   source?: string;

@@ -258,7 +258,7 @@ export function findingTypeLabel(findingType: string): string {
  *  `missing_discography_track` is fixable but has NO entry in the type labels
  *  above — that asymmetry is in the vanilla and is preserved. */
 export const FINDING_FIXABLE_TYPES: Record<string, string> = {
-  dead_file: 'Re-download',
+  dead_file: 'Re-download or remove',
   library_unreachable: 'They are gone',
   orphan_file: 'Resolve',
   track_number_mismatch: 'Fix',
