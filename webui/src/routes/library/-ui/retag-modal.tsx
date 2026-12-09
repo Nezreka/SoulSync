@@ -72,6 +72,25 @@ function TagChanges({ track }: { track: LibraryV2TagPreviewTrack }) {
   );
 }
 
+/** What re-tag leaves alone on purpose, and why. */
+export function KeptNote({ track }: { track: LibraryV2TagPreviewTrack }) {
+  const kept = (track.kept ?? []).filter((d) => d.reason === 'version_word');
+  if (!kept.length) return null;
+  return (
+    <div className={styles.tagChanges}>
+      {kept.map((d) => (
+        <div className={styles.tagChange} key={d.field}>
+          <span className={styles.tagField}>{d.field}</span>
+          <span className={styles.tagBefore}>
+            kept as {fieldValue(d.file_value)}: it names a version the library&apos;s title leaves
+            out
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** One key per released field. A blanket "overwrite everything" flag would let
  *  settling a track title hand the album title over with it. */
 function releaseKey(trackId: number, field: string): string {
@@ -617,6 +636,7 @@ export function RetagModal({
                         ) : (
                           <span className={styles.statusOk}>tags match</span>
                         )}
+                        {!t.error && !t.protected ? <KeptNote track={t} /> : null}
                       </td>
                     </tr>
                   ))}

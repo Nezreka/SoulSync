@@ -596,6 +596,15 @@ def default_artwork_fetcher(name: str, source_ids: Dict[str, str]) -> Optional[s
 _IDENTITY_COLUMNS = {"title": "COALESCE(title,'')=''", "duration": "COALESCE(duration,0)=0"}
 
 
+def _drops_row_version(conn: Any, track_id: int, title: Any) -> bool:
+    """the provider's title is the row's minus its version qualifier: "Song"
+    for "Song (Instrumental)". the row keeps its own, a Full Retag wrote the
+    plain one and a playlist wanting the instrumental lost it (#2549)."""
+    from core.library2.version_words import drops_version_qualifier
+    row = conn.execute("SELECT title FROM lib2_tracks WHERE id=?", (int(track_id),)).fetchone()
+    return bool(row) and drops_version_qualifier(row[0], title)
+
+
 def _apply_descriptive_metadata(
     conn: Any, entity_type: str, entity_id: int, metadata: Any,
     *, fill_identity_only: bool = False, provider: Optional[str] = None,
@@ -636,6 +645,8 @@ def _apply_descriptive_metadata(
     for attribute, column in columns.items():
         value = getattr(metadata, attribute, None)
         if value is None:
+            continue
+        if entity_type == "track" and column == "title" and _drops_row_version(conn, entity_id, value):
             continue
         if attribute == "genres":
             if entity_type in ("artist", "album"):

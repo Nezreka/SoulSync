@@ -1,14 +1,16 @@
-"""#2549: re-tag never strips a version word from a file's title.
+"""#2549: a version qualifier in a title is never dropped, and a dropped one heals.
 
 a file tagged "Wish Liszt (Toy Shop Madness) (Instrumental)" sat under a
-library title without the "(Instrumental)". re-tag wrote the plain title over
-it, the mirrored playlist that wants the instrumental stopped seeing it as
-owned (the matcher reads "(Instrumental)" as another recording, rightly) and
-the Wanted tab listed it. the next scan then offered the word back: a loop.
+library title without the "(Instrumental)". a Full Retag had written the
+provider's plain name onto the row, re-tag then offered the plain title for
+the file, the mirrored playlist that wants the instrumental stopped seeing it
+owned (owned matches on the title) and the Wanted tab listed it. the next scan
+offered the word back: a loop.
 
-the file's version word is the evidence, so the diff, the writer and the tag
-check all keep it. adding a version word the file lacks still writes, and a
-title the user set by hand still wins.
+the rule (version_words.drops_version_qualifier): one title is the other plus a
+bracketed or " - " qualifier holding a recording word. re-tag, Make it perfect,
+a Full Retag and the media server sync keep the fuller title, and the scan
+gives the library row its file's qualifier back. a title set by hand wins.
 """
 
 import json
@@ -17,7 +19,8 @@ from contextlib import closing
 from mutagen.flac import FLAC
 
 from core.library2 import retag
-from core.library2.validation import settle_scan_findings
+from core.library2.validation import settle_scan_findings, validate_tags
+from core.library2.version_words import drops_version_qualifier
 from core.tag_writer import build_tag_diff, keeps_version_title, write_tags_to_file
 from tests.library2.test_metadata_consistency import (  # noqa: F401 - fixtures
     _no_cover_art_artist_name_search, library, observe,
@@ -27,82 +30,152 @@ INSTRUMENTAL = 'Wish Liszt (Toy Shop Madness) (Instrumental)'
 PLAIN = 'Wish Liszt (Toy Shop Madness)'
 
 
-def _title_row(file_title, db_title, **db_data):
-    rows = build_tag_diff({'title': file_title}, {'title': db_title, **db_data})
+def _title_row(file_title, db_title, keep=True, **db_data):
+    rows = build_tag_diff({'title': file_title}, {'title': db_title, **db_data},
+                          keep_version_titles=keep)
     return next(d for d in rows if d['file_key'] == 'title')
 
 
-def test_the_diff_keeps_a_version_word_the_library_lacks():
+def _set_file_title(path, title):
+    audio = FLAC(path)
+    audio['title'] = [title]
+    audio.save()
+
+
+def _track_title(db, track_id=7):
+    with closing(db._get_connection()) as conn:
+        return conn.execute('SELECT title FROM lib2_tracks WHERE id=?', (track_id,)).fetchone()[0]
+
+
+def _hand_set_title(db, title, track_id=7):
+    from core.library2.metadata_overrides import set_field_override
+    with closing(db._get_connection()) as conn, conn:
+        set_field_override(conn, entity_type='track', entity_id=track_id, field_name='title', value=title)
+
+
+# --- the rule ---------------------------------------------------------------
+
+def test_only_a_qualifier_counts():
+    assert drops_version_qualifier(INSTRUMENTAL, PLAIN)
+    assert drops_version_qualifier('Song - Live at Wembley', 'song')
+    assert drops_version_qualifier('Song [Acoustic Version]', 'Song')
+    # a different song that shares a version word is a wrong title (M1)
+    assert not drops_version_qualifier('Live Forever', 'Wonderwall')
+    assert not drops_version_qualifier('Live Forever', 'Forever')
+    assert not drops_version_qualifier('Song (Live)', 'Song (Acoustic)')
+    # a remaster is the same recording
+    assert not drops_version_qualifier('Song (Remastered 2009)', 'Song')
+
+
+# --- re-tag's diff, writer and check ----------------------------------------
+
+def test_the_diff_keeps_the_qualifier_and_says_why():
     row = _title_row(INSTRUMENTAL, PLAIN)
-    assert row['changed'] is False
-    assert row['protected'] is True
+    assert (row['changed'], row['protected'], row.get('reason')) == (False, True, 'version_word')
 
 
-def test_the_diff_still_adds_a_version_word_the_file_lacks():
-    # the stuck file from the issue: applying this puts the word back
-    row = _title_row(PLAIN, INSTRUMENTAL)
-    assert row['changed'] is True
-    assert row['protected'] is False
+def test_a_wrong_title_is_still_fixed():
+    row = _title_row('Live Forever', 'Wonderwall')
+    assert row['changed'] is True and 'reason' not in row
+
+
+def test_the_diff_still_adds_a_qualifier_the_file_lacks():
+    assert _title_row(PLAIN, INSTRUMENTAL)['changed'] is True
 
 
 def test_a_hand_set_title_still_writes():
-    row = _title_row(INSTRUMENTAL, PLAIN, _manual_fields={'title': INSTRUMENTAL})
-    assert row['changed'] is True
+    assert _title_row(INSTRUMENTAL, PLAIN, _title_hand_set=True)['changed'] is True
+    assert _title_row(INSTRUMENTAL, PLAIN, _manual_fields={'title': INSTRUMENTAL})['changed'] is True
 
 
-def test_other_title_fixes_still_write():
-    assert _title_row('wish list', PLAIN)['changed'] is True
-    # a remaster is the same recording, not a version word
-    assert _title_row('Song - Remastered 2009', 'Song')['changed'] is True
-    assert not keeps_version_title('Song (Live)', 'Song (Live at Wembley)')
-    assert keeps_version_title('Song (Live)', 'Song (Acoustic)')
+def test_only_retag_asks_for_the_guard():
+    """an import or album upgrade writing a new file still takes the
+    library's title (S3)"""
+    assert _title_row(INSTRUMENTAL, PLAIN, keep=False)['changed'] is True
 
 
-def test_the_writer_keeps_the_version_word(library):
+def test_the_writer_keeps_the_qualifier_only_for_retag(library):
     _db, path, _cfg = library
-    audio = FLAC(path)
-    audio['title'] = [INSTRUMENTAL]
-    audio.save()
-    result = write_tags_to_file(str(path), {'title': PLAIN}, embed_cover=False)
-    assert result['success'] is True
+    _set_file_title(path, INSTRUMENTAL)
+    assert write_tags_to_file(str(path), {'title': PLAIN}, embed_cover=False,
+                              keep_version_titles=True)['success'] is True
     assert FLAC(path)['title'] == [INSTRUMENTAL]
-    # and still adds it the other way
-    audio = FLAC(path)
-    audio['title'] = [PLAIN]
-    audio.save()
-    write_tags_to_file(str(path), {'title': INSTRUMENTAL}, embed_cover=False)
-    assert FLAC(path)['title'] == [INSTRUMENTAL]
+    # the album upgrade's swap passes nothing: the library title writes
+    write_tags_to_file(str(path), {'title': PLAIN}, embed_cover=False)
+    assert FLAC(path)['title'] == [PLAIN]
 
 
-def test_a_retag_of_the_track_keeps_the_version_word(library):
+def test_a_retag_of_the_track_keeps_the_qualifier(library):
     db, path, _cfg = library
-    audio = FLAC(path)
-    audio['title'] = ['Track 7 (Instrumental)']
-    audio.save()
-    stats = retag.write_tags(db, [7], embed_cover=False,
-                             options=retag.retag_options({'fields': ['title']}))
-    assert stats.get('errors', 0) in (0, [], None), stats
+    _set_file_title(path, 'Track 7 (Instrumental)')
+    retag.write_tags(db, [7], embed_cover=False, options=retag.retag_options({'fields': ['title']}))
     assert FLAC(path)['title'] == ['Track 7 (Instrumental)']
 
 
-def test_the_tag_check_files_no_finding_for_it(library):
+def test_a_hand_set_plain_title_is_written_by_retag(library):
+    """the override table is read directly: a hand-set title equal to the
+    catalogue's carries no _manual_fields entry, and still wins"""
     db, path, _cfg = library
-    audio = FLAC(path)
-    audio['title'] = ['Track 7 (Instrumental)']
-    audio.save()
-    row = observe(library)
-    assert 'title' not in json.loads(row['metadata_gaps_json'])
+    _set_file_title(path, 'Track 7 (Instrumental)')
+    _hand_set_title(db, 'Track 7')
+    retag.write_tags(db, [7], embed_cover=False, options=retag.retag_options({'fields': ['title']}))
+    assert FLAC(path)['title'] == ['Track 7']
+
+
+def test_the_preview_lists_the_kept_title(library):
+    db, path, _cfg = library
+    _set_file_title(path, 'Track 7 (Instrumental)')
     with closing(db._get_connection()) as conn:
-        assert conn.execute(
-            "SELECT COUNT(*) FROM repair_findings WHERE details_json LIKE '%title%mismatch%'"
-        ).fetchone()[0] == 0
+        contexts = retag.track_contexts(conn, [7], lyrics=False)
+    entry = retag.tag_preview(contexts)[0]
+    assert [(d['file_key'], d['reason']) for d in entry['kept']] == [('title', 'version_word')]
+    assert not [d for d in entry['diff'] if d['file_key'] == 'title']
 
 
-def test_an_old_finding_that_strips_the_word_settles(library):
+def test_the_check_calls_it_a_difference_not_a_fault(library):
     db, path, cfg = library
-    audio = FLAC(path)
-    audio['title'] = ['Track 7 (Instrumental)']
-    audio.save()
+    with closing(db._get_connection()) as conn:
+        checks = validate_tags(conn, 1, {'title': 'Track 7 (Instrumental)'}, cfg)['checks']
+        assert checks['title'] == 'differs'
+        assert validate_tags(conn, 1, {'title': 'Live Forever'}, cfg)['checks']['title'] == 'mismatch'
+
+
+def test_an_applied_strip_finding_verifies_done(library):
+    from core.library2.validation import finding_verified
+    db, path, cfg = library
+    snapshot = {'title': 'Track 7 (Instrumental)'}
+    with closing(db._get_connection()) as conn:
+        validation = validate_tags(conn, 1, snapshot, cfg)
+        assert json.loads(json.dumps(validation['checks']))['title'] == 'differs'
+        row = {'tags_json': json.dumps({**snapshot, '_validation': validation})}
+        finding = {'finding_type': 'library_retag', 'details': {'required_fields': ['title']}}
+        assert finding_verified(conn, finding, [row]) is True
+
+
+# --- the heal: the scan gives the row its file's qualifier back -------------
+
+def test_the_scan_heals_the_library_title(library):
+    db, path, _cfg = library
+    _set_file_title(path, 'Track 7 (Instrumental)')
+    row = observe(library)
+    assert _track_title(db) == 'Track 7 (Instrumental)'
+    assert json.loads(row['tags_json'])['_validation']['checks']['title'] == 'correct'
+
+
+def test_the_scan_leaves_a_wrong_title_and_a_hand_set_one(library):
+    db, path, _cfg = library
+    _set_file_title(path, 'Live Forever')
+    observe(library)
+    assert _track_title(db) == 'Track 7'
+    _set_file_title(path, 'Track 7 (Instrumental)')
+    _hand_set_title(db, 'Track 7 (Radio)')
+    observe(library)
+    assert _track_title(db) == 'Track 7'
+
+
+def test_an_old_strip_finding_settles(library):
+    db, path, cfg = library
+    _set_file_title(path, 'Track 7 (Instrumental)')
     observe(library)
     with closing(db._get_connection()) as conn, conn:
         conn.execute('DELETE FROM repair_findings')
@@ -112,22 +185,77 @@ def test_an_old_finding_that_strips_the_word_settles(library):
             "INSERT INTO repair_findings(job_id,finding_type,severity,entity_type,entity_id,file_path,"
             "title,description,details_json) VALUES('library_retag','library_retag','info','track',"
             "'lib2:7',?,'Metadata issues','x',?)", (str(path), json.dumps(payload)))
-    stats = settle_scan_findings(db, cfg)
-    assert stats['closed'] == 1
+    assert settle_scan_findings(db, cfg)['closed'] == 1
 
 
-def test_an_applied_strip_finding_verifies_done(library):
-    """a finding filed before the fix asked to strip the word. applying it
-    writes nothing to the title now, and the check has to call that done,
-    or the finding stays open forever"""
-    from core.library2.validation import finding_verified, validate_tags
-    db, path, cfg = library
-    audio = FLAC(path)
-    audio['title'] = ['Track 7 (Instrumental)']
-    audio.save()
-    row = observe(library)
+def test_the_wanted_row_clears_after_the_heal(library):
+    """end to end: the playlist's instrumental is a wanted, fileless track on
+    the same recording as the owned one. owned matches on the title, so it
+    stays in Missing while the owned row says "Track 7"; the scan heals the
+    row and Missing lets it go"""
+    from core.library2.wanted import ensure_wanted_schema
+    from core.library2.wanted_views import list_missing
+    db, path, _cfg = library
+    with closing(db._get_connection()) as conn, conn:
+        ensure_wanted_schema(conn.cursor())
+        conn.execute("INSERT INTO lib2_albums(id,primary_artist_id,title) VALUES(2,1,'Playlist Single')")
+        conn.execute("INSERT INTO lib2_tracks(id,album_id,title,track_number,disc_number,monitored)"
+                     " VALUES(20,2,'Track 7 (Instrumental)',1,1,1)")
+        conn.execute("INSERT INTO lib2_release_editions(id,release_group_id,track_count,disc_count) VALUES(2,2,1,1)")
+        conn.execute("INSERT INTO lib2_release_tracks(release_edition_id,recording_id,track_id,track_number,"
+                     "disc_number) VALUES(2,7,20,1,1)")
+        conn.execute("INSERT INTO lib2_wanted_tracks(profile_id,track_id,wanted,reason,projection_version)"
+                     " VALUES(1,20,1,'track',2)")
+
+    def missing():
+        with closing(db._get_connection()) as conn:
+            return [r['track_id'] for r in list_missing(conn)[0]]
+
+    _set_file_title(path, 'Track 7 (Instrumental)')
+    assert missing() == [20]
+    observe(library)
+    assert missing() == []
+
+
+# --- the writers that put the plain title on the row ------------------------
+
+def test_a_full_retag_keeps_the_rows_qualifier(library):
+    from types import SimpleNamespace
+    from core.library2.native_enrich import _apply_descriptive_metadata
+    db, _path, _cfg = library
+    with closing(db._get_connection()) as conn, conn:
+        conn.execute("UPDATE lib2_tracks SET title='Track 7 (Instrumental)' WHERE id=7")
+        _apply_descriptive_metadata(conn, 'track', 7, SimpleNamespace(title='Track 7'))
+        _apply_descriptive_metadata(conn, 'track', 8, SimpleNamespace(title='Wonderwall'))
+    assert _track_title(db) == 'Track 7 (Instrumental)'
+    assert _track_title(db, 8) == 'Wonderwall'
+
+
+def test_the_media_server_sync_keeps_the_rows_qualifier(library):
+    from core.library2.media_server_sync import upsert_track
+    db, path, _cfg = library
+    with closing(db._get_connection()) as conn, conn:
+        conn.execute("UPDATE lib2_tracks SET title='Track 7 (Instrumental)' WHERE id=7")
+        conn.execute("UPDATE lib2_track_files SET file_state='active' WHERE id=1")
+        tid = upsert_track(conn.cursor(), server_source='plex', server_id='p7', album_id=1, artist_id=1,
+                           title='Track 7', track_number=7, file_path=str(path), allow_create=True)
+    assert tid == 7
+    assert _track_title(db) == 'Track 7 (Instrumental)'
+
+
+def test_make_it_perfect_keeps_the_files_qualifier(library):
+    from core.metadata.make_perfect import _build_track_desired_fields
+    db, path, _cfg = library
+    _set_file_title(path, 'Track 7 (Instrumental)')
     with closing(db._get_connection()) as conn:
-        checks = validate_tags(conn, 1, {'title': 'Track 7 (Instrumental)'}, cfg)['checks']
-        assert checks['title'] == 'differs'
-        finding = {'finding_type': 'library_retag', 'details': {'required_fields': ['title']}}
-        assert finding_verified(conn, finding, [row]) is True
+        fields = _build_track_desired_fields(conn, {'track_id': 7, 'title': 'Track 7'}, str(path))
+        assert 'title' not in fields
+        assert _build_track_desired_fields(conn, {'track_id': 7, 'title': 'Track 7'})['title'] == 'Track 7'
+    _hand_set_title(db, 'Track 7')
+    with closing(db._get_connection()) as conn:
+        assert _build_track_desired_fields(conn, {'track_id': 7, 'title': 'Track 7'}, str(path))['title'] == 'Track 7'
+
+
+def test_keeps_version_title_is_the_narrow_rule():
+    assert keeps_version_title(INSTRUMENTAL, PLAIN)
+    assert not keeps_version_title('Live Forever', 'Wonderwall')

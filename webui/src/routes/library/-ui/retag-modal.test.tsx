@@ -5,7 +5,47 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HttpResponse, http, server } from '@/test/msw';
 import { createTestQueryClient } from '@/test/query-client';
 
-import { RetagModal } from './retag-modal';
+import { KeptNote, RetagModal } from './retag-modal';
+
+describe('a title kept for its version word (#2549)', () => {
+  const track = {
+    track_id: 1,
+    album_id: 5,
+    title: 'Song',
+    track_number: 1,
+    album_title: 'Album',
+    album_type: 'album',
+    file_path: '/music/song.flac',
+    has_changes: false,
+    diff: [],
+  };
+
+  it('says why the title stays', () => {
+    render(
+      <KeptNote
+        track={{
+          ...track,
+          kept: [
+            {
+              field: 'Title',
+              file_value: 'Song (Instrumental)',
+              db_value: 'Song',
+              changed: false,
+              reason: 'version_word',
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByText(/kept as Song \(Instrumental\)/)).toBeTruthy();
+    expect(screen.getByText(/names a version/)).toBeTruthy();
+  });
+
+  it('shows nothing when nothing was kept', () => {
+    const { container } = render(<KeptNote track={track} />);
+    expect(container.textContent).toBe('');
+  });
+});
 
 beforeEach(() => {
   server.use(

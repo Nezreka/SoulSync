@@ -688,21 +688,20 @@ def keeps_various_album_artist(file_val: Any, db_album_artist: Any, db_track_art
 
 
 def keeps_version_title(file_val: Any, db_val: Any, db_data: Optional[Dict[str, Any]] = None) -> bool:
-    """the file's title names a version the library's title doesn't
-    (instrumental, live, remix...): the file is right, keep it.
+    """the file's title is the library's plus a version qualifier
+    ("Song (Instrumental)" over "Song"): the file is right, keep it.
 
-    "Song (Instrumental)" is another recording from "Song". writing the plain
-    title over it made a mirrored playlist that wants the instrumental call it
-    missing, and the next scan offered the word back (#2549). a title the user
-    set by hand still writes."""
+    an instrumental is another recording. writing the plain title over it made
+    a mirrored playlist that wants the instrumental call it missing, and the
+    next scan offered the word back (#2549). only a qualifier counts: "Live
+    Forever" over "Wonderwall" is a wrong title and still gets fixed. a title
+    the user set by hand still writes."""
     try:
-        if not file_val or not db_val:
+        data = db_data or {}
+        if data.get('_title_hand_set') or 'title' in (data.get('_manual_fields') or {}):
             return False
-        manual = (db_data or {}).get('_manual_fields') or {}
-        if 'title' in manual:
-            return False
-        from core.library2.version_words import version_words
-        return bool(version_words(str(file_val)) - version_words(str(db_val)))
+        from core.library2.version_words import drops_version_qualifier
+        return drops_version_qualifier(file_val, db_val)
     except Exception:  # noqa: BLE001 - a compare helper never breaks a write
         return False
 
@@ -775,7 +774,8 @@ def _stored_bpm(value: Any) -> Optional[int]:
         return None
 
 
-def build_tag_diff(file_tags: Dict[str, Any], db_data: Dict[str, Any]) -> List[Dict[str, Any]]:
+def build_tag_diff(file_tags: Dict[str, Any], db_data: Dict[str, Any], *,
+                   keep_version_titles: bool = False) -> List[Dict[str, Any]]:
     """
     Compare file tags against DB metadata. Returns a list of diffs:
     [{ field, file_value, db_value, changed, protected }]
@@ -783,6 +783,10 @@ def build_tag_diff(file_tags: Dict[str, Any], db_data: Dict[str, Any]) -> List[D
     ``protected`` marks a field the #800 guard is holding back: the DB value is
     a placeholder and the file's real value would be preserved, so it's shown
     as no-change rather than a wrong overwrite.
+
+    ``keep_version_titles`` is re-tag's: a file title that is the library's
+    plus a version qualifier stays, its row carries ``reason: version_word``
+    (#2549). an import or upgrade writing a new file passes nothing.
     """
     fields = [
         ('title', 'title', 'Title'),
@@ -907,16 +911,18 @@ def build_tag_diff(file_tags: Dict[str, Any], db_data: Dict[str, Any]) -> List[D
         # placeholder (Various Artists / [Unknown Album] / …), hold it back:
         # the writer preserves the file's value, so show it as no-change.
         # A genre borrowed from the artist only fills an empty tag, never
-        # replaces the file's own (same hold-back, same preview). a title
-        # whose version word the library lacks stays too (#2549).
+        # replaces the file's own (same hold-back, same preview).
         protected = False
         if changed and (guard_placeholder_overwrite(db_val, file_val) is None
                         or (db_key == 'genres' and file_str and db_data.get('genres_from_artist'))
                         or (file_key == 'album_artist' and keeps_various_album_artist(
-                            file_val, db_val, db_data.get('track_artist')))
-                        or (file_key == 'title' and keeps_version_title(file_val, db_val, db_data))):
+                            file_val, db_val, db_data.get('track_artist')))):
             changed = False
             protected = True
+        reason = None
+        if (changed and keep_version_titles and file_key == 'title'
+                and keeps_version_title(file_val, db_val, db_data)):
+            changed, protected, reason = False, True, 'version_word'
 
         diffs.append({
             'field': label,
@@ -925,6 +931,7 @@ def build_tag_diff(file_tags: Dict[str, Any], db_data: Dict[str, Any]) -> List[D
             'db_value': str(db_val) if db_val is not None else '',
             'changed': changed,
             'protected': protected,
+            **({'reason': reason} if reason else {}),
         })
 
     for key, db_key, number, label in (('total_tracks', 'track_count', 'track_number', 'Track total'),
@@ -1012,7 +1019,8 @@ def write_tags_to_file(file_path: str, db_data: Dict[str, Any],
                        embed_cover: bool = True,
                        cover_url: Optional[str] = None,
                        cover_data: Optional[Tuple[bytes, str]] = None,
-                       force_locked: bool = False) -> Dict[str, Any]:
+                       force_locked: bool = False,
+                       keep_version_titles: bool = False) -> Dict[str, Any]:
     """
     Write DB metadata into audio file tags. Only writes fields that have DB values.
     Returns { success, written_fields, error }
@@ -1074,7 +1082,7 @@ def write_tags_to_file(file_path: str, db_data: Dict[str, Any],
             album_artist = guard_placeholder_overwrite(album_artist, _current.get('album_artist'))
             if keeps_various_album_artist(_current.get('album_artist'), album_artist, artist):
                 album_artist = None
-            if keeps_version_title(_current.get('title'), title, db_data):
+            if keep_version_titles and keeps_version_title(_current.get('title'), title, db_data):
                 title = None
 
         # Phase 9 (#2420, #2426): never write placeholder identity strings even into

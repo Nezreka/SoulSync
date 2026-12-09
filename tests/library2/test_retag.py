@@ -168,7 +168,7 @@ def test_unchanged_retag_refreshes_stale_gap_cache(
     }
     monkeypatch.setattr("core.library2.paths.resolve_lib2_path", lambda _path: str(file_path))
     monkeypatch.setattr("core.tag_writer.read_file_tags", lambda _path: file_tags)
-    monkeypatch.setattr("core.tag_writer.build_tag_diff", lambda *_args: [])
+    monkeypatch.setattr("core.tag_writer.build_tag_diff", lambda *_args, **_kw: [])
 
     stats = retag.write_tags(legacy_db, [track_id], embed_cover=False)
 
@@ -200,7 +200,7 @@ def test_successful_retag_reloads_written_tags_instead_of_leaving_old_gaps(
     monkeypatch.setattr("core.tag_writer.read_file_tags", lambda _path: next(reads))
     monkeypatch.setattr(
         "core.tag_writer.build_tag_diff",
-        lambda *_args: [{"changed": True}],
+        lambda *_args, **_kw: [{"changed": True}],
     )
     monkeypatch.setattr(
         "core.tag_writer.write_tags_to_file",
@@ -239,10 +239,10 @@ def test_force_cover_embeds_even_when_text_tags_are_unchanged(
     }
     monkeypatch.setattr("core.library2.paths.resolve_lib2_path", lambda _path: str(file_path))
     monkeypatch.setattr("core.tag_writer.read_file_tags", lambda _path: file_tags)
-    monkeypatch.setattr("core.tag_writer.build_tag_diff", lambda *_args: [])
+    monkeypatch.setattr("core.tag_writer.build_tag_diff", lambda *_args, **_kw: [])
     captured = {}
 
-    def _fake_write(path, db_data, *, embed_cover, cover_data):
+    def _fake_write(path, db_data, *, embed_cover, cover_data, **_kw):
         captured["embed_cover"] = embed_cover
         captured["cover_data"] = cover_data
         return {"success": True}
@@ -274,7 +274,7 @@ def test_force_cover_without_a_cache_file_still_skips_unchanged(
     }
     monkeypatch.setattr("core.library2.paths.resolve_lib2_path", lambda _path: str(file_path))
     monkeypatch.setattr("core.tag_writer.read_file_tags", lambda _path: file_tags)
-    monkeypatch.setattr("core.tag_writer.build_tag_diff", lambda *_args: [])
+    monkeypatch.setattr("core.tag_writer.build_tag_diff", lambda *_args, **_kw: [])
 
     stats = retag.write_tags(legacy_db, [track_id], embed_cover=True, force_cover=True)
 
@@ -318,7 +318,7 @@ def test_write_closes_snapshot_connection_before_file_io(
 
     monkeypatch.setattr("core.library2.paths.resolve_lib2_path", _assert_closed)
     monkeypatch.setattr("core.tag_writer.read_file_tags", _read_tags)
-    monkeypatch.setattr("core.tag_writer.build_tag_diff", lambda *_args: [])
+    monkeypatch.setattr("core.tag_writer.build_tag_diff", lambda *_args, **_kw: [])
 
     stats = retag.write_tags(_Shim(), [track_id], embed_cover=False)
 
@@ -371,10 +371,10 @@ def test_missing_cover_is_embedded_without_an_explicit_force(
     }
     monkeypatch.setattr("core.library2.paths.resolve_lib2_path", lambda _path: str(file_path))
     monkeypatch.setattr("core.tag_writer.read_file_tags", lambda _path: file_tags)
-    monkeypatch.setattr("core.tag_writer.build_tag_diff", lambda *_args: [])
+    monkeypatch.setattr("core.tag_writer.build_tag_diff", lambda *_args, **_kw: [])
     captured = {}
 
-    def _fake_write(path, db_data, *, embed_cover, cover_data):
+    def _fake_write(path, db_data, *, embed_cover, cover_data, **_kw):
         captured["cover_data"] = cover_data
         return {"success": True}
 
@@ -588,7 +588,7 @@ def _capture_write(monkeypatch, tmp_path, file_tags=None):
     monkeypatch.setattr("core.tag_writer.read_file_tags",
                         lambda _p: {"error": None, **(file_tags or {})})
     monkeypatch.setattr("core.tag_writer.build_tag_diff",
-                        lambda *_a: [{"changed": True}])
+                        lambda *_a, **_kw: [{"changed": True}])
     monkeypatch.setattr(
         "core.tag_writer.write_tags_to_file",
         lambda _p, db_data, **_kw: (written.append(dict(db_data)),
@@ -890,7 +890,7 @@ def test_write_tags_keeps_a_files_lyrics_and_respects_tag_settings(
     conn.commit()
     monkeypatch.setattr("core.library2.paths.resolve_lib2_path", lambda _path: str(file_path))
     monkeypatch.setattr("core.tag_writer.read_file_tags", lambda _path: {"error": None, "has_cover_art": True})
-    monkeypatch.setattr("core.tag_writer.build_tag_diff", lambda *_args: [{"changed": True}])
+    monkeypatch.setattr("core.tag_writer.build_tag_diff", lambda *_args, **_kw: [{"changed": True}])
     written = []
     monkeypatch.setattr("core.tag_writer.write_tags_to_file",
                         lambda path, db_data, **_kw: written.append(dict(db_data)) or {"success": True})
@@ -929,7 +929,7 @@ def test_write_tags_applies_the_strict_genre_whitelist(
                         lambda: SimpleNamespace(get=lambda key, default=None: values.get(key, default)))
     monkeypatch.setattr("core.library2.paths.resolve_lib2_path", lambda _path: str(file_path))
     monkeypatch.setattr("core.tag_writer.read_file_tags", lambda _path: {"error": None, "has_cover_art": True})
-    monkeypatch.setattr("core.tag_writer.build_tag_diff", lambda *_args: [{"changed": True}])
+    monkeypatch.setattr("core.tag_writer.build_tag_diff", lambda *_args, **_kw: [{"changed": True}])
     written = []
     monkeypatch.setattr("core.tag_writer.write_tags_to_file",
                         lambda path, db_data, **_kw: written.append(dict(db_data)) or {"success": True})

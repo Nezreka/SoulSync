@@ -411,9 +411,36 @@ def _overlay_metadata_overrides(conn: Any, row: Dict[str, Any], fields: Dict[str
             fields[tag_k] = trk_ov[ov_k]
 
 
-def _build_track_desired_fields(conn: Any, row: Dict[str, Any]) -> Dict[str, Any]:
+def _title_hand_set(conn: Any, track_id: Any) -> bool:
+    """the track's title is in the override table (an edit or 'Use file tags')"""
+    try:
+        return bool(track_id) and conn.execute(
+            "SELECT 1 FROM lib2_metadata_overrides WHERE entity_type='track' "
+            "AND entity_id=? AND LOWER(field_name)='title'", (int(track_id),)).fetchone() is not None
+    except Exception:  # noqa: BLE001 - no override table: nothing hand-set
+        return False
+
+
+def _keep_file_version_title(conn: Any, row: Dict[str, Any], fields: Dict[str, Any],
+                             file_path: Optional[str]) -> None:
+    """re-tag's #2549 rule: a file titled "Song (Instrumental)" under a library
+    "Song" keeps its title, unless the user set the title by hand."""
+    if not file_path or not fields.get("title") or _title_hand_set(conn, row.get("track_id")):
+        return
+    try:
+        from core.tag_writer import keeps_version_title, read_file_tags
+        current = read_file_tags(file_path).get("title")
+    except Exception:  # noqa: BLE001 - unreadable: the write decides as before
+        return
+    if keeps_version_title(current, fields["title"]):
+        fields.pop("title", None)
+
+
+def _build_track_desired_fields(conn: Any, row: Dict[str, Any],
+                                file_path: Optional[str] = None) -> Dict[str, Any]:
     """Assemble the complete desired tag dict for one track from catalogue + analysis
-    + consensus provenance + user metadata overrides."""
+    + consensus provenance + user metadata overrides. ``file_path``: the file
+    the fields go to, so its version qualifier can stay (#2549)."""
     from core.metadata.consensus import get_track_provenance
 
     fields: Dict[str, Any] = {}
@@ -434,6 +461,7 @@ def _build_track_desired_fields(conn: Any, row: Dict[str, Any]) -> Dict[str, Any
 
     # User overrides (Edit dialogs and 'Use file tags') always outrank raw provider columns.
     _overlay_metadata_overrides(conn, row, fields)
+    _keep_file_version_title(conn, row, fields, file_path)
 
     # Phase 9: enrich genuine classical tracks with grouping and safe composer sort.
     from core.metadata.classical import apply_classical_tags
@@ -523,7 +551,7 @@ def run_make_it_perfect(
             fp = resolve_path(row["file_path"]) if resolve_path else row["file_path"]
             if not fp or not os.path.isfile(fp):
                 continue
-            fields = _build_track_desired_fields(conn, row)
+            fields = _build_track_desired_fields(conn, row, fp)
             if lyrics_provider:
                 lrc = lyrics_provider(row)
                 if lrc:
@@ -696,7 +724,7 @@ def run_make_it_perfect(
                 processed += 1
                 if not fp or not os.path.isfile(fp):
                     continue
-                fields = _build_track_desired_fields(conn, row)
+                fields = _build_track_desired_fields(conn, row, fp)
                 if lyrics_provider:
                     lrc = lyrics_provider(row)
                     if lrc:
