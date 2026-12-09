@@ -101,3 +101,27 @@ def test_the_approve_url_still_runs_the_approve_view():
 
     assert app.view_functions[endpoint] is q.approve_quarantine_item
     assert args == {'entry_id': 'abc'}
+
+
+def test_approved_quarantine_settles_wishlist_and_scans_even_when_batch_auto_scan_off(tmp_path, monkeypatch):
+    scan, registered = _wire(monkeypatch)
+    settled = []
+
+    class _DisabledAutoEngine:
+        def is_event_action_enabled(self, event, action):
+            return False
+
+    monkeypatch.setattr(q, "_automation_engine", lambda: _DisabledAutoEngine())
+    monkeypatch.setattr(
+        "core.imports.pipeline._settle_wishlist_for_completed_track",
+        lambda ctx, path: settled.append((ctx, path)),
+    )
+    song = tmp_path / "Approved.flac"
+    song.write_bytes(b"audio")
+    ctx = {"_final_processed_path": str(song), "track_info": {"name": "Approved"}}
+
+    q._after_approved_import(ctx, {})
+
+    assert settled == [(ctx, str(song))]
+    assert scan.reasons == ["Quarantine approval completed"]
+    assert scan.scopes == ["downloads"]

@@ -276,6 +276,12 @@ def _after_approved_import(context, batch):
     except Exception as exc:  # noqa: BLE001
         logger.warning("[Quarantine] post-approval check failed: %s", exc)
         return
+    # Settle any matching wishlist entry for the approved track (#2519).
+    try:
+        from core.imports.pipeline import _settle_wishlist_for_completed_track
+        _settle_wishlist_for_completed_track(context, final_path)
+    except Exception as wl_exc:  # noqa: BLE001
+        logger.warning("[Quarantine] post-approval wishlist settlement failed: %s", wl_exc)
     # the playlist it was downloaded for: synced again once the scan and the
     # database update below have the track (the same chain a batch uses)
     try:
@@ -285,13 +291,8 @@ def _after_approved_import(context, batch):
     except Exception as exc:  # noqa: BLE001
         logger.warning("[Quarantine] post-approval playlist sync not queued: %s", exc)
     try:
-        automation_engine = _automation_engine()
         web_scan_manager = _web_scan_manager()
-        auto_scan_on = (
-            automation_engine is None
-            or automation_engine.is_event_action_enabled('batch_complete', 'scan_library')
-        )
-        if web_scan_manager and auto_scan_on:
+        if web_scan_manager:
             web_scan_manager.request_scan("Quarantine approval completed", scope="downloads")
     except Exception as scan_exc:  # noqa: BLE001
         logger.warning("[Quarantine] Post-approval media scan failed: %s", scan_exc)
