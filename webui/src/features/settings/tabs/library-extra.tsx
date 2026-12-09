@@ -25,6 +25,7 @@ import {
   useLoads,
   useSettings,
 } from './library-card';
+import { type Item, type MoveResult, moveAlbums, previewMove } from './library-secondary';
 import { text } from './source-panels';
 
 export const EXTRA_KEY = 'extra_libraries';
@@ -41,15 +42,10 @@ export type ExtraLibrary = {
 };
 
 type Check = { checked?: boolean; hidden?: boolean; server?: string; folder?: string };
-type Item = { album_id: number; title: string; artist: string; why: string; action: string };
-type MoveResult = {
-  success?: boolean;
-  error?: string;
-  items?: Item[];
-  to_move?: number;
-  moved?: number;
-  failed?: number;
-};
+type Status = { id: string; problem?: string };
+
+/** as many as the server takes (core/library_rules.py MAX_EXTRA) */
+export const MAX_EXTRA = 20;
 
 /** the presets "Add" offers. holiday music is the secondary library's own
  *  rule, here for a second holiday folder */
@@ -68,14 +64,31 @@ const WHY: Record<string, string> = {
   unmatched: 'no metadata match',
 };
 
-/** the saved list as the card shows it; anything that isn't a library is left out */
+/** an id as the server reads it (core/library_rules.py _slug) */
+export function slug(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+}
+
+/** the saved list as the card shows it; anything that isn't a library is left
+ *  out, and a repeated id gets the same suffix the server gives it */
 export function extraLibraries(library: Record<string, unknown>): ExtraLibrary[] {
   const raw = library[EXTRA_KEY];
   if (!Array.isArray(raw)) return [];
+  const seen = new Set(['secondary']);
   return raw
     .filter((r): r is Record<string, unknown> => !!r && typeof r === 'object')
-    .map((r, i) => ({
-      id: text(r.id) || `library-${i + 2}`,
+    .map((r, i) => {
+      let id = slug(text(r.id)) || `library-${i + 2}`;
+      while (seen.has(id)) id += '-x';
+      seen.add(id);
+      return { r, id };
+    })
+    .map(({ r, id }) => ({
+      id,
       enabled: r.enabled === true,
       name: text(r.name),
       path: text(r.path),
@@ -126,15 +139,39 @@ export function ExtraLibraries({
   const loads = useLoads(store);
   const list = extraLibraries((settings.library || {}) as Record<string, unknown>);
   const [checks, setChecks] = useState<Record<string, Check>>({});
+  const [problems, setProblems] = useState<Record<string, string>>({});
   const save = (next: ExtraLibrary[]) => store.set('library', EXTRA_KEY, next);
+  const saved = JSON.stringify(list);
 
+  // what the server makes of the saved list: each library's problem (a
+  // folder another library or another part of SoulSync uses) and its last
+  // check. asked again a moment after each change, once it is saved
+  const asked = useRef(false);
   useEffect(() => {
     if (!loads) return;
-    void fetch('/api/secondary-library')
-      .then((r) => r.json() as Promise<{ checks?: Record<string, Check> }>)
-      .then((data) => setChecks(data.checks || {}))
-      .catch(() => setChecks({}));
-  }, [loads]);
+    let live = true;
+    // at once on a load, a moment after a change so typing is not chased
+    const wait = asked.current ? 600 : 0;
+    asked.current = true;
+    const timer = setTimeout(() => {
+      void store
+        .flush()
+        .then(() => fetch('/api/secondary-library'))
+        .then((r) => r.json() as Promise<{ checks?: Record<string, Check>; libraries?: Status[] }>)
+        .then((data) => {
+          if (!live) return;
+          setChecks(data.checks || {});
+          setProblems(
+            Object.fromEntries((data.libraries || []).map((l) => [l.id, l.problem || ''])),
+          );
+        })
+        .catch(() => undefined);
+    }, wait);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [loads, saved]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the latest list, for a row's change: two quick edits never undo each other
   const latest = () =>
@@ -161,6 +198,7 @@ export function ExtraLibraries({
             first={index === 0}
             last={index === list.length - 1}
             check={checks[lib.id]}
+            problem={problems[lib.id]}
             onFolder={onFolder}
             onChange={(patch) => change(lib.id, patch)}
             onMove={(step) => {
@@ -180,6 +218,9 @@ export function ExtraLibraries({
           label="Add a library"
           help="Pick a starting point. You can change every rule after."
           id="extra-libraries-add"
+          warn={
+            list.length >= MAX_EXTRA ? `That is the most there can be: ${MAX_EXTRA}.` : undefined
+          }
         >
           {PRESETS.map((preset) => (
             <Btn
@@ -187,6 +228,7 @@ export function ExtraLibraries({
               key={preset.key}
               icon="plus"
               id={`extra-library-add-${preset.key}`}
+              disabled={list.length >= MAX_EXTRA}
               onClick={() => {
                 const now = latest();
                 save([
@@ -213,6 +255,7 @@ function ExtraLibraryRow({
   first,
   last,
   check,
+  problem,
   onFolder,
   onChange,
   onMove,
@@ -223,6 +266,8 @@ function ExtraLibraryRow({
   first: boolean;
   last: boolean;
   check?: Check;
+  /** what the server says stops it working, as saved */
+  problem?: string;
   onFolder?: (path: string, replaces: string | null) => boolean;
   onChange: (patch: Partial<ExtraLibrary>) => void;
   onMove: (step: number) => void;
@@ -254,13 +299,18 @@ function ExtraLibraryRow({
   async function move(apply: boolean) {
     setPlan((p) => ({ ...p, busy: true }));
     try {
-      const response = await fetch('/api/secondary-library/move', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apply, library: lib.id }),
-      });
-      const data = (await response.json()) as MoveResult;
-      if (!data.success) throw new Error(data.error || 'failed');
+      let data: MoveResult;
+      if (apply) {
+        // only what the preview showed; the server refuses the rest
+        const ids = (plan.items || []).filter((i) => i.action === 'move').map((i) => i.album_id);
+        data = await moveAlbums({ album_ids: ids, library: lib.id }, (done, total) =>
+          setPlan((p) => ({ ...p, say: `Moving: ${done} of ${total} done.` })),
+        );
+      } else {
+        // the rules on screen are the rules previewed
+        await store.flush();
+        data = await previewMove({ library: lib.id });
+      }
       const items = data.items || [];
       if (!apply) {
         const todo = data.to_move || 0;
@@ -451,7 +501,9 @@ function ExtraLibraryRow({
             ? 'No rule is on, so nothing goes to this folder.'
             : lib.enabled && !lib.path.trim()
               ? 'Set a folder first.'
-              : undefined
+              : lib.enabled && problem
+                ? `Off until fixed: ${problem}.`
+                : undefined
         }
       >
         <Switch

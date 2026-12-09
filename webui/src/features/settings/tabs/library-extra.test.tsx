@@ -8,7 +8,7 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createSettingsStore, type SettingsPayload, type SettingsStore } from '../settings-store';
-import { ExtraLibraries, extraLibraries, moved, newLibrary } from './library-extra';
+import { ExtraLibraries, MAX_EXTRA, extraLibraries, moved, newLibrary } from './library-extra';
 
 type Shell = Window & Record<string, unknown>;
 const shell = window as unknown as Shell;
@@ -163,28 +163,89 @@ describe('the card', () => {
     );
   });
 
-  it('previews then moves for this library only', async () => {
-    const items = [{ album_id: 1, title: 'Suites', artist: 'Bach', why: 'genre', action: 'move' }];
+  it('previews then moves for this library only, what the preview showed', async () => {
+    const items = [
+      { album_id: 1, title: 'Suites', artist: 'Bach', why: 'genre', action: 'move' },
+      { album_id: 2, title: 'Mass', artist: 'Bach', why: 'genre', action: 'exists' },
+    ];
+    let savedAtPreview = -1;
     const calls = stubFetch({
       '/api/secondary-library': { success: true, checks: {} },
-      '/api/secondary-library/move': (body: unknown) =>
-        (body as { apply?: boolean }).apply
-          ? { success: true, items: [{ ...items[0], action: 'moved' }], moved: 1 }
-          : { success: true, items, to_move: 1 },
+      '/api/secondary-library/move': (body: unknown) => {
+        if (body === undefined)
+          return {
+            success: true,
+            job: {
+              state: 'done',
+              done: 1,
+              total: 1,
+              result: { items: [{ ...items[0], action: 'moved' }, items[1]], moved: 1 },
+            },
+          };
+        if ((body as { apply?: boolean }).apply)
+          return { success: true, job: { state: 'running', done: 0, total: 1 } };
+        savedAtPreview = posted.length;
+        return { success: true, items, to_move: 1 };
+      },
     });
     shell.showConfirmDialog = vi.fn(() => Promise.resolve(true));
     act(() => store.hydrate({ library: { extra_libraries: [classical] } }));
     render(<ExtraLibraries store={store} />);
+    await waitFor(() => expect(store.hasPending()).toBe(false));
+    // a rule typed a moment ago is saved before the preview asks
+    fireEvent.change(el('extra-library-classical-genres'), {
+      target: { value: 'classical|opera' },
+    });
+    const before = posted.length;
     fireEvent.click(el('extra-library-classical-preview'));
     const plan = () => el('extra-library-classical-plan').textContent;
     await waitFor(() => expect(plan()).toContain('1 album would move to Classical.'));
+    expect(savedAtPreview).toBeGreaterThan(before);
     expect(plan()).toContain('Bach: Suites (genre)');
     fireEvent.click(el('extra-library-classical-move'));
     await waitFor(() => expect(plan()).toContain('Moved 1 album.'));
     expect(calls.filter((c) => c.url.endsWith('/move')).map((c) => c.body)).toEqual([
       { apply: false, library: 'classical' },
-      { apply: true, library: 'classical' },
+      { apply: true, album_ids: [1], library: 'classical' },
+      undefined,
     ]);
+  });
+
+  it("says what the server makes of a library's folder", async () => {
+    stubFetch({
+      '/api/secondary-library': {
+        success: true,
+        checks: {},
+        libraries: [
+          { id: 'classical', problem: 'the folder is the download folder, inside it or around it' },
+        ],
+      },
+    });
+    act(() => store.hydrate({ library: { extra_libraries: [classical] } }));
+    render(<ExtraLibraries store={store} />);
+    await waitFor(() =>
+      expect(document.body.textContent).toContain(
+        'Off until fixed: the folder is the download folder',
+      ),
+    );
+  });
+
+  it('stops adding at the most there can be', () => {
+    stubFetch({ '/api/secondary-library': { success: true, checks: {} } });
+    const many = Array.from({ length: MAX_EXTRA }, (_, i) => ({ ...classical, id: `c${i}` }));
+    act(() => store.hydrate({ library: { extra_libraries: many } }));
+    render(<ExtraLibraries store={store} />);
+    expect(el('extra-library-add-karaoke').disabled).toBe(true);
+  });
+
+  it('a repeated id gets its own row, as the server reads it', () => {
+    expect(extraLibraries({ extra_libraries: [classical, classical] }).map((l) => l.id)).toEqual([
+      'classical',
+      'classical-x',
+    ]);
+    expect(extraLibraries({ extra_libraries: [{ ...classical, id: 'Secondary' }] })[0].id).toBe(
+      'secondary-x',
+    );
   });
 
   it('says so when no rule is on', () => {

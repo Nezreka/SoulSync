@@ -48,6 +48,8 @@ def config(folders, monkeypatch):
     monkeypatch.setattr(R, "rules", lambda config=None: real(config or cfg))
     # the libraries after the secondary one read the same stand-in, never live config
     monkeypatch.setattr(R, "_config", lambda: cfg)
+    # no profile has a library of its own unless a test says so
+    monkeypatch.setattr(R, "_own_library_roots", lambda: [])
     R.forget_decisions()
     H.forget_cache()
     yield cfg
@@ -247,7 +249,8 @@ def test_preview_then_move(config, db, folders, monkeypatch):
     assert [(i["title"], i["action"]) for i in preview["items"]] == [("Merry Christmas", "move")]
     assert xmas.is_dir() and not scans  # nothing touched
 
-    done = R.move_owned(apply=True, database=db)
+    done = R.move_owned(apply=True, database=db,
+                        album_ids=[i["album_id"] for i in preview["items"]])
     assert done["moved"] == 1 and done["failed"] == 0
     moved = second / "Mariah Carey" / "Merry Christmas"
     assert (moved / "cover.jpg").is_file() and not xmas.exists()
@@ -268,7 +271,9 @@ def test_loose_files_in_an_artist_folder_are_not_moved(config, db, folders):
         conn.commit()
     items = R.plan_move(db)["items"]
     assert [(i["title"], i["action"]) for i in items] == [("White Christmas", "shared folder")]
-    assert R.move_owned(apply=True, database=db)["moved"] == 0
+    # nothing the preview would move can be named
+    with pytest.raises(R.NotPreviewed):
+        R.move_owned(apply=True, database=db, album_ids=[items[0]["album_id"]])
 
 
 def test_an_existing_destination_is_never_overwritten(config, db, folders):
@@ -382,6 +387,22 @@ def extras(config, folders, tmp_path):
     return made
 
 
+def _tagged(ctx):
+    """an auto-import whose metadata lookup missed: it fell back to the tags"""
+    ctx["source"] = "tags"
+    return ctx
+
+
+def _not_found(conn, album_id, service="spotify", status="not_found"):
+    """enrichment asked about the album and heard this"""
+    from core.library2.provider_attempts import record_attempt
+    record_attempt(conn, entity_type="album", entity_id=album_id, service=service, status=status)
+
+
+def _album_id(conn, title):
+    return conn.execute("SELECT id FROM lib2_albums WHERE title = ?", (title,)).fetchone()[0]
+
+
 def _matched(ctx, album_id="1A2B3C"):
     ctx["album"]["id"] = album_id
     ctx["source"] = "spotify"
@@ -458,12 +479,12 @@ def test_downloads_go_to_the_first_library_that_matches(config, db, folders, ext
     assert route(_matched(_ctx("Yo-Yo Ma", "Bach", ["Baroque"]))) == str(extras["Classical"])
     assert route(_matched(_ctx("Someone", "Karaoke Party"))) == str(extras["Karaoke"])
     # no metadata source matched it
-    assert route(_ctx("Basement Tapes", "Demo")) == str(extras["Underground"])
+    assert route(_tagged(_ctx("Basement Tapes", "Demo"))) == str(extras["Underground"])
     assert route(_matched(_ctx("Queen", "Jazz", ["rock"]))) == str(main)
 
 
 def test_order_decides_between_two_matching_libraries(config, db, folders, extras):
-    unknown_baroque = _ctx("Nobody", "Suites", ["Baroque"])
+    unknown_baroque = _tagged(_ctx("Nobody", "Suites", ["Baroque"]))
     assert R.secondary_root_for_context(unknown_baroque, db) == str(extras["Classical"])
     config.values[R.EXTRA_KEY] = list(reversed(config.values[R.EXTRA_KEY]))
     R.forget_decisions()
@@ -492,6 +513,8 @@ def test_owned_albums_preview_per_library_first_match_wins(config, db, folders, 
         _album_on_disk(conn, str(main / "Basement" / "Demo"), "Basement", "Demo", ["Take 1"])
         _album_on_disk(conn, str(main / "Queen" / "Jazz"), "Queen", "Jazz", ["Mustapha"],
                        spotify_id="sp1", genres='["rock"]')
+        for title in ("Suites", "Demo"):
+            _not_found(conn, _album_id(conn, title))
         conn.commit()
     # bach has no ids either, but classical is asked before underground
     assert [i["title"] for i in R.plan_move(db, "classical")["items"]] == ["Suites"]
@@ -502,7 +525,8 @@ def test_owned_albums_preview_per_library_first_match_wins(config, db, folders, 
     assert R.plan_move(db, "nope") == {"active": False, "items": [], "problem": "no such library"}
     # nothing moved by a preview
     assert (main / "Basement" / "Demo").is_dir()
-    done = R.move_owned(apply=True, database=db, library="underground")
+    done = R.move_owned(apply=True, database=db, library="underground",
+                        album_ids=[i["album_id"] for i in under["items"]])
     assert done["moved"] == 1
     assert (extras["Underground"] / "Basement" / "Demo").is_dir()
     assert (main / "Bach" / "Suites").is_dir() and (main / "Queen" / "Jazz").is_dir()
@@ -547,3 +571,238 @@ def test_every_library_is_checked_after_a_scan(config, db, folders, extras, monk
     from core.help import health
     found = {f["id"]: f for f in health.check_secondary_library()}
     assert found["paths.secondary_library.karaoke"]["severity"] == "warning"
+
+
+# ── round 2: what counts as unmatched ───────────────────────────────────────
+
+def test_an_album_nothing_looked_for_is_not_unmatched(config, db, folders, extras):
+    main, _ = folders
+    with db._get_connection() as conn:
+        # scanned off a media server, enrichment never ran
+        _album_on_disk(conn, str(main / "Scanned" / "Fresh"), "Scanned", "Fresh", ["One"])
+        # enrichment matched the tracks, not the album
+        _album_on_disk(conn, str(main / "Tracks" / "Only"), "Tracks", "Only", ["Two"])
+        conn.execute("UPDATE lib2_tracks SET spotify_id = 'trk1' WHERE title = 'Two'")
+        _not_found(conn, _album_id(conn, "Only"))
+        # one provider missed, another matched
+        _album_on_disk(conn, str(main / "Half" / "Found"), "Half", "Found", ["Three"])
+        _not_found(conn, _album_id(conn, "Found"))
+        _not_found(conn, _album_id(conn, "Found"), service="deezer", status="matched")
+        # asked and nothing anywhere
+        _album_on_disk(conn, str(main / "Really" / "Obscure"), "Really", "Obscure", ["Four"])
+        _not_found(conn, _album_id(conn, "Obscure"))
+        conn.commit()
+    titles = [i["title"] for i in R.plan_move(db, "underground")["items"]]
+    assert titles == ["Obscure"]
+
+
+def test_a_download_with_no_metadata_context_is_not_unmatched(config, db, folders, extras):
+    main, _ = folders
+    # a plain download carrying no ids: nothing looked yet
+    assert R.secondary_root_for_context(_ctx("Basement", "Tape"), db) is None
+    # an auto-import whose lookup missed and fell back to the tags
+    assert R.secondary_root_for_context(_tagged(_ctx("Basement", "Tape 2")), db) == str(extras["Underground"])
+    # the file nobody could identify
+    assert R.secondary_root_for_context(_ctx("Unknown Artist", "Unknown"), db) == str(extras["Underground"])
+
+
+def test_a_move_takes_only_what_the_preview_showed(config, db, folders, extras):
+    main, _ = folders
+    with db._get_connection() as conn:
+        _album_on_disk(conn, str(main / "Basement" / "Demo"), "Basement", "Demo", ["Take 1"])
+        _not_found(conn, _album_id(conn, "Demo"))
+        _album_on_disk(conn, str(main / "Basement" / "Demo 2"), "Basement", "Demo 2", ["Take 2"])
+        _not_found(conn, _album_id(conn, "Demo 2"))
+        conn.commit()
+    preview = R.plan_move(db, "underground")
+    shown = [i["album_id"] for i in preview["items"]]
+    assert len(shown) == 2
+    with pytest.raises(R.NotPreviewed):
+        R.move_owned(apply=True, database=db, library="underground")  # names nothing
+    # the rules change after the preview: what it showed is not what moves now
+    config.values[R.EXTRA_KEY][2]["unmatched"] = False
+    config.values[R.EXTRA_KEY][2]["keywords"] = "nothing"
+    with pytest.raises(R.NotPreviewed):
+        R.move_owned(apply=True, database=db, library="underground", album_ids=shown)
+    assert (main / "Basement" / "Demo").is_dir()
+
+
+def test_a_move_runs_in_the_background_with_progress(config, db, folders, extras, monkeypatch):
+    main, _ = folders
+    monkeypatch.setattr(R, "request_media_scan", lambda reason: True)
+    monkeypatch.setattr(R, "_job", {})
+    with db._get_connection() as conn:
+        _album_on_disk(conn, str(main / "Basement" / "Demo"), "Basement", "Demo", ["Take 1"])
+        _not_found(conn, _album_id(conn, "Demo"))
+        conn.commit()
+    shown = [i["album_id"] for i in R.plan_move(db, "underground")["items"]]
+    job = R.start_move_job(shown, library="underground", database=db, run_inline=True)
+    assert job["state"] == "done" and job["done"] == job["total"] == 1
+    assert job["result"]["moved"] == 1
+    R._job["state"] = "running"
+    with pytest.raises(RuntimeError):
+        R.start_move_job(shown, library="underground", database=db)
+
+
+# ── round 2: an album the library has keeps its library ─────────────────────
+
+def test_a_renamed_album_is_found_by_its_provider_id(config, db, folders, extras):
+    with db._get_connection() as conn:
+        seed.track(conn, "The Beatles", "Abbey Road", "Something",
+                   path=str(extras["Karaoke"] / "The Beatles" / "Abbey Road" / "01.flac"),
+                   album_cols={"spotify_id": "0ETFjACtuP2ADo6LFhL6HN"})
+        seed.track(conn, "澤野弘之", "Attack on Titan OST", "Vogel im Käfig",
+                   path=str(extras["Karaoke"] / "Sawano" / "AoT" / "01.flac"),
+                   album_cols={"spotify_id": "4pTNJ2Rh0LGhJQhDXXVbfl"})
+        conn.commit()
+    renamed = _matched(_ctx("The Beatles", "Abbey Road (Remastered 2019)"),
+                       album_id="0ETFjACtuP2ADo6LFhL6HN")
+    assert R.secondary_root_for_context(renamed, db) == str(extras["Karaoke"])
+    other_script = _matched(_ctx("Hiroyuki Sawano", "Attack on Titan (Original Soundtrack)"),
+                            album_id="4pTNJ2Rh0LGhJQhDXXVbfl")
+    assert R.secondary_root_for_context(other_script, db) == str(extras["Karaoke"])
+
+
+def test_a_file_the_library_has_keeps_its_folder(config, db, folders, extras):
+    from core.imports.paths import transfer_root_for_context
+    main, _ = folders
+    # reorganize of a karaoke album filed in the main folder: it stays there,
+    # whatever the rules say about it now
+    ctx = _matched(_ctx("Someone", "Karaoke Party"))
+    ctx["_library_current_path"] = str(main / "Someone" / "Karaoke Party" / "01.flac")
+    assert transfer_root_for_context(ctx) == str(main)
+    # and one filed in a library stays in that library
+    ctx["_library_current_path"] = str(extras["Classical"] / "Someone" / "x.flac")
+    assert transfer_root_for_context(ctx) == str(extras["Classical"])
+    # by its library album id: the album's files decide
+    with db._get_connection() as conn:
+        seed.track(conn, "Bach", "Suites", "Prelude",
+                   path=str(extras["Classical"] / "Bach" / "Suites" / "01.flac"))
+        album_id = _album_id(conn, "Suites")
+        conn.commit()
+    other = _matched(_ctx("J.S. Bach", "Cello Suites BWV 1007"), album_id="zzz")
+    other["_library_album_id"] = album_id
+    assert R.secondary_root_for_context(other, db) == str(extras["Classical"])
+
+
+def test_reorganize_contexts_carry_the_current_file():
+    import inspect
+
+    from core.library2 import reorganize_plan
+    source = inspect.getsource(reorganize_plan)
+    assert 'context["_library_current_path"]' in source and 'context["_library_album_id"]' in source
+
+
+# ── round 2: genres, moves across drives, the folders a library keeps clear of
+
+def test_extra_library_genres_never_match_a_piece_of_a_name(config, extras):
+    classical = R.library_by_id("classical")
+    assert not R.album_matches(classical, artist="X", album="Y",
+                               album_genres=["Neoclassical Metal"])[0]
+    assert R.album_matches(classical, artist="X", album="Y", album_genres=["Classical"])[0]
+    rap = R.Rules(id="rap", genres=["rap"], roll_up=True, match_holiday=False)
+    assert not R.album_matches(rap, artist="X", album="Y", album_genres=["Trap"])[0]
+    # the secondary library's "genre contains" is unchanged
+    config.values["library.secondary_genres"] = "classical"
+    assert R.album_matches(R.rules(), artist="X", album="Y",
+                           album_genres=["Neoclassical Metal"])[0]
+
+
+def test_prefix_range_is_the_folder_only():
+    low, high = R.prefix_range(os.path.join("m", "a"))
+    inside, beside = os.path.join("m", "a", "x.flac"), os.path.join("m", "ab", "x.flac")
+    assert low <= inside < high
+    assert not (low <= beside < high)
+
+
+def _owned_demo(db, main):
+    with db._get_connection() as conn:
+        _album_on_disk(conn, str(main / "Basement" / "Demo"), "Basement", "Demo", ["Take 1"])
+        _not_found(conn, _album_id(conn, "Demo"))
+        conn.commit()
+    return [i["album_id"] for i in R.plan_move(db, "underground")["items"]]
+
+
+def test_a_move_across_drives_copies_checks_then_deletes(config, db, folders, extras, monkeypatch):
+    main, _ = folders
+    monkeypatch.setattr(R, "request_media_scan", lambda reason: True)
+    monkeypatch.setattr(R, "_same_drive", lambda src, dst: False)
+    shown = _owned_demo(db, main)
+    done = R.move_owned(apply=True, database=db, library="underground", album_ids=shown)
+    assert done["moved"] == 1
+    moved = extras["Underground"] / "Basement" / "Demo"
+    assert (moved / "cover.jpg").is_file() and not (main / "Basement" / "Demo").exists()
+
+
+def test_a_failed_move_across_drives_leaves_the_source(config, db, folders, extras, monkeypatch):
+    main, _ = folders
+    monkeypatch.setattr(R, "_same_drive", lambda src, dst: False)
+
+    def broken(src, dst):
+        raise RuntimeError("database locked")
+    monkeypatch.setattr("core.audiobook_routing._repoint_moved_album", broken)
+    shown = _owned_demo(db, main)
+    done = R.move_owned(apply=True, database=db, library="underground", album_ids=shown)
+    assert done["failed"] == 1 and done["moved"] == 0
+    assert (main / "Basement" / "Demo" / "cover.jpg").is_file()
+    assert not (extras["Underground"] / "Basement" / "Demo").exists()
+
+
+def test_a_library_keeps_clear_of_other_folders(config, folders, tmp_path, monkeypatch):
+    downloads = tmp_path / "downloads"
+    own = tmp_path / "kim"
+    config.values["soulseek.download_path"] = str(downloads)
+    monkeypatch.setattr(R, "_own_library_roots", lambda: [str(own)])
+    config.values[R.EXTRA_KEY] = [
+        {"id": "a", "enabled": True, "path": str(downloads / "classical"), "genres": "classical"},
+        {"id": "b", "enabled": True, "path": str(own), "genres": "jazz"},
+        {"id": "c", "enabled": True, "path": str(tmp_path / "fine"), "genres": "jazz"},
+    ]
+    R.forget_decisions()
+    a, b, c = R.all_rules()[1:]
+    assert "download folder" in a.problem and "own library" in b.problem and c.active
+
+
+def test_no_clash_with_a_library_that_is_off(config, folders, tmp_path):
+    _, second = folders
+    config.values["library.secondary_enabled"] = False
+    config.values[R.EXTRA_KEY] = [
+        {"id": "kids", "enabled": True, "path": str(second / "Kids"), "genres": "kids"}]
+    assert R.all_rules()[1].active
+    # nor with one that is on but cannot work
+    config.values["library.secondary_enabled"] = True
+    config.values["library.secondary_match_holiday"] = False
+    assert R.all_rules()[1].active
+
+
+@pytest.mark.parametrize("value,error", [
+    ("x", "must be a list"),
+    ([{}] * (R.MAX_EXTRA + 1), "At most"),
+    (["x"], "must be an object"),
+    ([{"enabled": "yes"}], "true or false"),
+    ([{"path": 5}], "must be text"),
+    ([{"id": "a"}, {"id": "A"}], "used twice"),
+    ([{"id": "secondary"}], "used twice"),
+])
+def test_a_bad_list_is_refused_on_save(value, error):
+    assert error in R.validate_extra_libraries(value)
+
+
+def test_a_good_list_saves():
+    assert R.validate_extra_libraries([{"id": "a", "enabled": True, "path": "/x",
+                                        "genres": "classical", "unmatched": False}]) == ""
+
+
+def test_other_libraries_folders_are_for_admins(config, extras, monkeypatch):
+    from flask import Flask
+
+    from api import secondary_library as api
+    app = Flask(__name__)
+    view = api.secondary_library_status.__wrapped__
+    for admin, shows in ((True, True), (False, False)):
+        monkeypatch.setattr(api, "_is_admin", lambda admin=admin: admin)
+        with app.test_request_context():
+            data = view().get_json()
+        paths = {lib["id"]: lib.get("path") for lib in data["libraries"]}
+        assert paths["secondary"]  # the secondary card's folder, as before
+        assert bool(paths["classical"]) is shows

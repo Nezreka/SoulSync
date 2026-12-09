@@ -36,7 +36,7 @@ type Check = {
   name?: string;
   message?: string;
 };
-type Item = {
+export type Item = {
   album_id: number;
   title: string;
   artist: string;
@@ -45,7 +45,7 @@ type Item = {
   src: string;
   dst: string;
 };
-type MoveResult = {
+export type MoveResult = {
   success?: boolean;
   error?: string;
   items?: Item[];
@@ -59,6 +59,54 @@ const WHY: Record<string, string> = {
   genre: 'genre',
   'album title': 'album title',
 };
+
+/** how often a running move is asked how far it got */
+export const MOVE_POLL_MS = 500;
+
+type MoveJob = {
+  state?: string;
+  done?: number;
+  total?: number;
+  result?: MoveResult;
+};
+
+/** what moving the owned albums would do, for one library (none: the secondary one) */
+export async function previewMove(body: { library?: string }): Promise<MoveResult> {
+  const response = await fetch('/api/secondary-library/move', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ apply: false, ...body }),
+  });
+  const data = (await response.json()) as MoveResult;
+  if (!data.success) throw new Error(data.error || 'failed');
+  return data;
+}
+
+/** move the albums a preview showed. the server runs it in the background;
+ *  this asks how far it got until it is done, and says each step */
+export async function moveAlbums(
+  body: { album_ids: number[]; library?: string },
+  onStep: (done: number, total: number) => void,
+): Promise<MoveResult> {
+  const response = await fetch('/api/secondary-library/move', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ apply: true, ...body }),
+  });
+  const data = (await response.json()) as { success?: boolean; error?: string; job?: MoveJob };
+  if (!data.success) throw new Error(data.error || 'failed');
+  let job: MoveJob = data.job || {};
+  while (job.state === 'running') {
+    onStep(job.done || 0, job.total || 0);
+    await new Promise((resolve) => setTimeout(resolve, MOVE_POLL_MS));
+    const polled = (await (await fetch('/api/secondary-library/move')).json()) as {
+      job?: MoveJob;
+    };
+    job = polled.job || {};
+  }
+  if (job.state !== 'done') throw new Error(job.result?.error || 'the move stopped');
+  return { ...job.result, success: true };
+}
 
 /** what the card shows from the saved settings */
 export function secondaryValues(library: Record<string, unknown>) {
@@ -136,13 +184,18 @@ export function SecondaryLibrary({
   async function move(apply: boolean) {
     setPlan((p) => ({ ...p, busy: true }));
     try {
-      const response = await fetch('/api/secondary-library/move', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apply }),
-      });
-      const data = (await response.json()) as MoveResult;
-      if (!data.success) throw new Error(data.error || 'failed');
+      let data: MoveResult;
+      if (apply) {
+        // only what the preview showed; the server refuses the rest
+        const ids = (plan.items || []).filter((i) => i.action === 'move').map((i) => i.album_id);
+        data = await moveAlbums({ album_ids: ids }, (done, total) =>
+          setPlan((p) => ({ ...p, say: `Moving: ${done} of ${total} done.` })),
+        );
+      } else {
+        // the rules on screen are the rules previewed
+        await store.flush();
+        data = await previewMove({});
+      }
       const items = data.items || [];
       if (!apply) {
         const todo = data.to_move || 0;

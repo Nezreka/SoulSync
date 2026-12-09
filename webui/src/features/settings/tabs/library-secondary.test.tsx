@@ -52,7 +52,7 @@ function stubFetch(routes: Record<string, unknown>) {
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string, init?: RequestInit) => {
-      calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      calls.push({ url, body: init?.body ? JSON.parse(init.body as string) : undefined });
       const key = Object.keys(routes).find((k) => url.endsWith(k)) ?? '';
       const value =
         typeof routes[key] === 'function'
@@ -158,10 +158,21 @@ describe('the card', () => {
     ];
     const calls = stubFetch({
       '/api/secondary-library': { success: true, check: {} },
+      // the move runs in the background: started, then asked how it went
       '/api/secondary-library/move': (body: unknown) =>
-        (body as { apply?: boolean }).apply
-          ? { success: true, items: [{ ...items[0], action: 'moved' }, items[1]], moved: 1 }
-          : { success: true, items, to_move: 1 },
+        body === undefined
+          ? {
+              success: true,
+              job: {
+                state: 'done',
+                done: 1,
+                total: 1,
+                result: { items: [{ ...items[0], action: 'moved' }, items[1]], moved: 1 },
+              },
+            }
+          : (body as { apply?: boolean }).apply
+            ? { success: true, job: { state: 'running', done: 0, total: 1 } }
+            : { success: true, items, to_move: 1 },
     });
     const confirm = vi.fn(() => Promise.resolve(true));
     shell.showConfirmDialog = confirm;
@@ -179,9 +190,11 @@ describe('the card', () => {
     fireEvent.click(input('secondary-move'));
     await waitFor(() => expect(plan()).toContain('Moved 1 album.'));
     expect(confirm).toHaveBeenCalled();
+    // only the album the preview said would move is named
     expect(calls.filter((c) => c.url.endsWith('/move')).map((c) => c.body)).toEqual([
       { apply: false },
-      { apply: true },
+      { apply: true, album_ids: [1] },
+      undefined,
     ]);
   });
 

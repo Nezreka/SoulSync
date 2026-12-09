@@ -400,6 +400,10 @@ def _build_context(
     context["source_size"] = os.path.getsize(source_path) if os.path.exists(source_path) else 0
     context["explicit_album_context"] = True
     context["from_existing_library_track"] = True
+    # the album is in the library: the file joins the library folder its
+    # album is in (#2332), never another one a rule would pick by name
+    if album_data.get("id") not in (None, ""):
+        context["_library_album_id"] = album_data.get("id")
     context["batch_id"] = f"existing_import_{album_data.get('id')}_{uuid.uuid4().hex[:8]}"
     context["task_id"] = task_id
     return context
