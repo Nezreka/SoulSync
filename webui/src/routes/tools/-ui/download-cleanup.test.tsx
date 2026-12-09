@@ -105,6 +105,25 @@ describe('download cleanup', () => {
     expect(screen.queryByText(/Nothing orphaned/)).toBeNull();
   });
 
+  it('says which folders were not checked and why', async () => {
+    fetchMock.mockImplementation((url: string) =>
+      url.endsWith('/orphans')
+        ? answer({
+            items: [],
+            shared: ['/downloads'],
+            shared_with: { '/downloads': 'Soulseek' },
+            missing: ['Lost.Film'],
+          })
+        : answer(STATE),
+    );
+    render(<DownloadCleanupCard />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Find' }));
+    expect(
+      await screen.findByText('Not checked: /downloads is shared with Soulseek.'),
+    ).toBeTruthy();
+    expect(screen.getByText(/Lost.Film is missing its files/)).toBeTruthy();
+  });
+
   it('puts a recycled entry back', async () => {
     fetchMock.mockImplementation((url: string) =>
       url.endsWith('/put-back') ? answer({ success: true }) : answer(STATE),

@@ -464,7 +464,8 @@ class QBittorrentAdapter:
                     return None
                 names.update(top_name(f.get("name")) for f in files if isinstance(f, dict))
             torrents.append(inventory_entry(save, names, [t.get("download_path") or ""],
-                                            complete=float(t.get("progress") or 0) >= 1.0, name=t.get("name") or ""))
+                                            complete=float(t.get("progress") or 0) >= 1.0, name=t.get("name") or "",
+                                            missing=t.get("state") in ("error", "missingFiles")))
         return {"paths": [p for p in paths if p], "torrents": torrents}
 
     def _get_all_sync(self) -> List[TorrentStatus]:

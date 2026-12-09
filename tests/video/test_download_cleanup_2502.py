@@ -268,7 +268,7 @@ def test_a_torrent_saved_into_a_library_offers_nothing(db, downloads, monkeypatc
 def test_every_other_app_folder_is_known(db, monkeypatch, tmp_path):
     _real_apps(monkeypatch, {k: str(tmp_path / k) for k in orph.OTHER_APP_KEYS})
     db.set_setting("import_folder_path", str(tmp_path / "import"))
-    got = set(orph._other_app_paths(db))
+    got = {p for p, _label in orph._other_app_paths(db)}
     assert {str(tmp_path / k) for k in orph.OTHER_APP_KEYS} | {str(tmp_path / "import")} <= got
 
 
@@ -326,7 +326,9 @@ def test_a_client_set_up_but_not_complete_stops_the_pass(monkeypatch):
         def is_configured(self):
             return False
     monkeypatch.setattr(tc, "get_adapter_for_client", lambda cid=None: Half())
-    views = orph._client_views(lambda: [{"id": "qb", "name": "qBittorrent"}])
+    views = orph._client_views(lambda: [{"id": "qb", "name": "qBittorrent", "url": "http://qb:8080"},
+                                        {"id": "default", "name": "Default", "url": ""}])
+    # an address but nothing else stops the pass; the never-set-up default is just skipped
     assert views == [{"client_id": "qb", "name": "qBittorrent", "inventory": None}]
 
 
@@ -337,10 +339,70 @@ def test_a_torrent_with_no_save_path_stops_the_pass(db, downloads):
     assert out["items"] == [] and "Somewhere" in out["blocked"]
 
 
-def test_an_adopted_torrent_is_remembered(db, monkeypatch):
+def test_an_adopted_torrent_keeps_its_files_whoever_removes_it(db, monkeypatch):
     import api.video as videoapi
+    import core.torrent_clients as tc
     from core.video import client_grab
-    monkeypatch.setattr(videoapi, "get_video_db", lambda: db)
-    assert client_grab.was_adopted(db, "abc") is False
-    client_grab.remember_adopted("abc")
-    assert client_grab.was_adopted(db, "abc") is True
+    monkeypatch.setattr(videoapi, "_video_db", db)
+    seen = []
+
+    class Client:
+        def is_configured(self):
+            return True
+
+        async def remove(self, ref, delete_files=False):
+            seen.append((ref, delete_files))
+            return True
+    monkeypatch.setattr(tc, "get_adapter_for_client", lambda cid=None: Client())
+    client_grab.remember_adopted("theirs")
+    client_grab.remove("torrent", "theirs", delete_files=True)
+    client_grab.remove("torrent", "ours", delete_files=True)
+    assert seen == [("theirs", False), ("ours", True)]
+
+
+def test_a_path_mapping_is_honoured_exactly(monkeypatch, tmp_path):
+    import core.downloads.routing as routing
+    import core.torrent_clients as tc
+    from core.settings import config_manager
+    (tmp_path / "seed" / "movies").mkdir(parents=True)
+    (tmp_path / "seed" / "X" / "movies").mkdir(parents=True)  # a loose prefix would land here
+    monkeypatch.setattr(routing, "resolve_library_routing", lambda *a, **k: routing.LibraryDownloadRouting(library_key=""))
+    monkeypatch.setattr(tc, "get_client_profile", lambda cid=None, **k: {})
+    maps = [{"from": "/data/torrents", "to": str(tmp_path / "seed")}]
+    monkeypatch.setattr(config_manager, "get", lambda key, default=None: maps if key == "download_source.path_mappings"
+                        else default)
+    strict = routing.resolve_completed_path_strict
+    assert strict("/data/torrents/movies") == str(tmp_path / "seed" / "movies")
+    assert strict("/data/torrents/tv") is None          # not there: no guess
+    assert strict("/data/torrentsX/movies") is None     # a prefix, not a word
+
+
+def test_the_blocked_message_says_what_to_set(db, downloads):
+    root, views, resolve = downloads
+    views[0]["inventory"]["torrents"].append(_torrent("/mnt/gone", "Gone.Movie.2019"))
+    assert "remote path mapping" in orph.find(db, views=views, resolve=resolve)["blocked"]
+
+
+def test_a_torrent_missing_its_files_doesnt_stop_the_pass_and_is_named(db, downloads):
+    root, views, resolve = downloads
+    t = _torrent("/client/downloads", "Lost.Film.2020")
+    t.update(complete=True, missing=True, name="Lost.Film.2020")
+    views[0]["inventory"]["torrents"].append(t)
+    out = orph.find(db, views=views, resolve=resolve)
+    assert out["blocked"] is None and out["missing"] == ["Lost.Film.2020"]
+
+
+def test_a_shared_folder_says_what_its_shared_with(db, downloads, monkeypatch):
+    root, views, resolve = downloads
+    monkeypatch.setattr(orph, "_other_app_paths", lambda db: [(str(root), "Soulseek")])
+    out = orph.find(db, views=views, resolve=resolve)
+    assert out["shared_with"] == {str(root): "Soulseek"}
+
+
+def test_a_finished_torrent_still_wearing_a_download_suffix_counts(db, downloads):
+    root, views, resolve = downloads
+    (root / "Seed.Film.2020.mkv.!qB").write_bytes(b"x")
+    t = _torrent("/client/downloads", "Seed.Film.2020.mkv")
+    t.update(complete=True, name="Seed.Film.2020.mkv")
+    views[0]["inventory"]["torrents"].append(t)
+    assert orph.find(db, views=views, resolve=resolve)["blocked"] is None

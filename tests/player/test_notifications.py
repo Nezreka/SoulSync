@@ -334,6 +334,25 @@ def test_leaving_soon_only_for_titles_you_started(db, vdb):
     assert notes(db, 3) == []
 
 
+def test_leaving_soon_tells_a_new_date_again(db, vdb, monkeypatch):
+    # #2503 review: a rule turned to deleting gives its titles a fresh date;
+    # the same group key used to read as already told
+    from core.video import leaving_soon
+    from core.video.repair import shelf_life
+    N.put_prefs(db, 2, {**UTC, "kinds": {"leaving_soon": True}})
+    progress.save(db, 2, "movie", "4", 600, 6000, now=NOON - DAY)
+    monkeypatch.setattr(shelf_life, "_config", lambda vdb: {"enabled": False})
+    monkeypatch.setattr(G, "_due", lambda *a, **k: True)
+    monkeypatch.setattr(leaving_soon, "is_enabled", lambda vdb: True)
+    when = {"at": NOON + 5 * DAY}
+    monkeypatch.setattr(leaving_soon, "pending_rows", lambda vdb: [
+        {"kind": "movie", "item_id": 4, "title": "Long Film", "leaves_at": when["at"]}])
+    G._leaving_soon(ctx(db, vdb), {})
+    when["at"] = NOON + 20 * DAY
+    G._leaving_soon(ctx(db, vdb, now=NOON + 7 * 3600), {})
+    assert len([n for n in notes(db, 2) if n["title"].startswith("Long Film leaves on")]) == 2
+
+
 def test_memories_once_a_day_after_the_chosen_time(db, vdb, monkeypatch):
     from core.player import home_access
     from core.video import home_videos as H

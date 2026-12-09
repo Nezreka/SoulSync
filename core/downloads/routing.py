@@ -265,6 +265,38 @@ def resolve_completed_path_for_client(
         return raw
 
 
+STRICT_MAPPING_KEYS = ("download_source.path_mappings", "download_source.usenet_path_mappings")
+
+
+def _explicit_mapping(raw: str) -> Optional[str]:
+    """a reported path through download_source.path_mappings (or the older
+    usenet_path_mappings): {from, to} prefixes, the longest match wins, and
+    only a folder that exists"""
+    try:
+        from core.settings import config_manager
+        mappings = []
+        for key in STRICT_MAPPING_KEYS:
+            got = config_manager.get(key, None) or []
+            if isinstance(got, (list, tuple)):
+                mappings += [m for m in got if isinstance(m, dict)]
+    except Exception:  # noqa: BLE001
+        return None
+    norm = raw.replace("\\", "/").rstrip("/")
+    best = None
+    for m in mappings:
+        frm = str(m.get("from") or "").replace("\\", "/").rstrip("/")
+        to = str(m.get("to") or "").strip()
+        if not frm or not to:
+            continue
+        if norm == frm or norm.startswith(frm + "/"):
+            rest = norm[len(frm):].lstrip("/")
+            if ".." in rest.split("/"):
+                continue
+            if best is None or len(frm) > len(best[0]):
+                best = (frm, os.path.join(to, *rest.split("/")) if rest else to)
+    return best[1] if best and os.path.isdir(best[1]) else None
+
+
 def resolve_completed_path_strict(
     reported_path: str,
     *,
@@ -286,6 +318,10 @@ def resolve_completed_path_strict(
         return None
     if os.path.isdir(raw):
         return raw
+    # the remote path mappings you set (Settings > Downloads): exact prefixes
+    mapped = _explicit_mapping(raw)
+    if mapped:
+        return mapped
     routing = resolve_library_routing(None, None)
     cid = client_id or (routing.torrent_client_id if source == "torrent" else routing.usenet_client_id)
     from core.torrent_clients import get_client_profile as get_torrent_profile

@@ -162,13 +162,6 @@ def test_a_replaced_release_leaves_the_client_with_its_files(db):
     assert db.removed == [("torrent", "SABnzbd_nzo_x", True)]
 
 
-def test_a_torrent_the_client_already_had_keeps_its_files(db):
-    # #2502 review: a grab that picked up an existing torrent; slow or stalled,
-    # it's let go, but the files were there before SoulSync and stay
-    db.set_setting("video_adopted_torrent_refs", json.dumps(["SABnzbd_nzo_x"]))
-    monitor._fail_or_retry(db, _row(db, source="torrent"), "Too slow", client_failure=True)
-    assert db.removed == [("torrent", "SABnzbd_nzo_x", False)]
-
 
 def test_a_release_it_gave_up_on_stays_in_the_client(db):
     from core.video.download_config import save

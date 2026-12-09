@@ -97,8 +97,10 @@ def remember_adopted(ref: str) -> None:
     try:
         import json
 
-        from api.video import get_video_db
-        db = get_video_db()
+        import api.video as video_api
+        db = getattr(video_api, "_video_db", None)
+        if db is None:
+            return   # no server database open; removal keeps files when it can't tell anyway
         refs = [r for r in json.loads(db.get_setting(ADOPTED_KEY) or "[]") if r != ref]
         db.set_setting(ADOPTED_KEY, json.dumps((refs + [ref])[-500:]))
     except Exception:   # noqa: BLE001 - bookkeeping never fails a grab
@@ -170,10 +172,23 @@ def grab(source: str, url: Any, *, save_path: Optional[str] = None,
 
 def remove(source: str, ref: Any, *, delete_files: bool = True,
            client_id: Optional[str] = None) -> bool:
-    """Take one job out of the torrent/usenet client that owns it."""
+    """Take one job out of the torrent/usenet client that owns it. A torrent
+    the client already had before SoulSync grabbed it (adopted) never loses
+    its files here, whoever asks: the slow rule, a stall, Delete Title or the
+    Downloads page."""
     source = str(source or "").lower()
     if not ref or source not in ("torrent", "usenet"):
         return False
+    if delete_files and source == "torrent":
+        try:
+            # the handle the server already opened, never a new one: with
+            # none there's no telling, so the files stay
+            import api.video as video_api
+            db = getattr(video_api, "_video_db", None)
+            if db is None or was_adopted(db, ref):
+                delete_files = False
+        except Exception:  # noqa: BLE001 - can't tell: keep the files
+            delete_files = False
     try:
         if source == "torrent":
             from core.torrent_clients import get_adapter_for_client

@@ -54,6 +54,12 @@ OTHER_APP_KEYS = ("soulseek.download_path", "soulseek.transfer_path", "lidarr_do
                   "usenet_client.completed_path", "download_source.usenet_download_path",
                   "import.staging_path", "playlists.materialize_path", "audiobooks.download_path",
                   "podcasts.download_path")
+# what the card calls each one ("Not checked: X is shared with Soulseek")
+APP_LABELS = {"soulseek.download_path": "Soulseek", "soulseek.transfer_path": "your music library",
+              "lidarr_download.download_path": "Lidarr downloads", "usenet_client.completed_path": "usenet",
+              "download_source.usenet_download_path": "usenet", "import.staging_path": "music import staging",
+              "playlists.materialize_path": "playlist files", "audiobooks.download_path": "audiobooks",
+              "podcasts.download_path": "podcasts"}
 
 
 def _norm(p: str) -> str:
@@ -67,6 +73,10 @@ def _client_views(list_clients: Optional[Callable] = None) -> List[Dict[str, Any
     out = []
     for c in (list_clients or list_configured_clients)():
         cid = c.get("id")
+        # a client never set up (the default entry with no address) has no
+        # torrents to hide; one with an address but missing the rest does
+        if not str(c.get("url") or "").strip():
+            continue
         inv = None
         try:
             adapter = get_adapter_for_client(cid)
@@ -87,23 +97,32 @@ def _other_app_paths(db) -> List[str]:
     out: List[Any] = []
     try:
         from core.settings import config_manager
-        out += [config_manager.get(k) for k in OTHER_APP_KEYS]
+        out += [(config_manager.get(k), APP_LABELS.get(k, "another app")) for k in OTHER_APP_KEYS]
     except Exception:   # noqa: BLE001
         pass
     try:
         from core.video import recycle
-        out += list(recycle._library_roots(db))
+        out += [(p, "a video library") for p in recycle._library_roots(db)]
     except Exception:   # noqa: BLE001
         pass
     try:
         from core.video.library_roots import home_paths
-        out += list(home_paths(db))
-        out.append(db.get_setting("import_folder_path"))
+        out += [(p, "home videos") for p in home_paths(db)]
+        out.append((db.get_setting("import_folder_path"), "the video import folder"))
     except Exception:   # noqa: BLE001
         pass
     # a relative path (soulseek.download_path defaults to ./downloads) is
     # where the app runs, as everything else reads it
-    return [os.path.abspath(str(p)) for p in out if p and str(p).strip()]
+    return [(os.path.abspath(str(p)), label) for p, label in out if p and str(p).strip()]
+
+
+def _app_paths(db) -> Dict[str, str]:
+    """normalized path -> what it is. tolerates plain paths"""
+    got = {}
+    for item in _other_app_paths(db):
+        path, label = item if isinstance(item, tuple) else (item, "another app")
+        got.setdefault(_norm(path), label)
+    return got
 
 
 def _strict_resolve(path, client_id):
@@ -141,7 +160,7 @@ def find(db, *, older_than_days: int = DEFAULT_DAYS, now: Optional[float] = None
         out["blocked"] = "%s can't be asked what it has, so nothing was judged." % ", ".join(down)
         return out
 
-    apps = {_norm(p) for p in _other_app_paths(db)}
+    apps = _app_paths(db)
     protected = set(apps)
     claimed: Dict[str, set] = {}
     folders: Dict[str, str] = {}
@@ -163,7 +182,9 @@ def find(db, *, older_than_days: int = DEFAULT_DAYS, now: Optional[float] = None
             local = resolve(save, cid)
             if not local or not os.path.isdir(local):
                 out["blocked"] = ("A torrent's folder (%s) can't be reached, so nothing was judged: its "
-                                  "files could be in any of them." % save)
+                                  "files could be in any of them. If SoulSync sees it under another path, "
+                                  "set that client's completed path, or add a remote path mapping in "
+                                  "Settings > Downloads." % save)
                 return out
             key = _norm(local)
             folders[key] = local
@@ -191,12 +212,17 @@ def find(db, *, older_than_days: int = DEFAULT_DAYS, now: Optional[float] = None
     for key, done in finished.items():
         if key not in listings:
             continue
-        present = {n.casefold() for n in listings[key]}
+        # an entry still carrying a download suffix counts under its own name
+        present = {n.casefold() for n in listings[key]} | {_base_name(n) for n in listings[key]}
         for t in done:
+            if t.get("missing"):
+                out.setdefault("missing", []).append(t.get("name") or next(iter(t.get("names") or []), "?"))
+                continue
             if not ({str(n).casefold() for n in t.get("names") or []} & present):
                 label = t.get("name") or next(iter(t.get("names") or []), "A torrent")
                 out["blocked"] = ("%s is finished but isn't in %s, so that folder can't be what its client "
-                                  "sees. nothing was judged." % (label, folders[key]))
+                                  "sees. nothing was judged. If its files are gone, remove it from the client."
+                                  % (label, folders[key]))
                 out["items"] = []
                 return out
     for key, names in claimed.items():
@@ -205,8 +231,10 @@ def find(db, *, older_than_days: int = DEFAULT_DAYS, now: Optional[float] = None
             continue
         # a download folder that is, or sits in, another app's folder or a
         # library is shared with files no torrent will ever claim: not scanned
-        if any(key == a or key.startswith(a + os.sep) for a in apps):
+        owner = next((label for a, label in apps.items() if key == a or key.startswith(a + os.sep)), None)
+        if owner:
             out["shared"] = sorted(set(out.get("shared", [])) | {folder})
+            out.setdefault("shared_with", {})[folder] = owner
             continue
         entries = listings[key]
         for name in entries:

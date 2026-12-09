@@ -416,8 +416,10 @@ def test_a_row_is_claimed_once(db, acted):
 def test_the_request_gate_reads_the_requesters_own_watching(db, acted):
     seen, act = acted
     mid = _movie(db, "a", 1, title="Alpha", watched="2029-06-01 10:00:00")   # the owner watched it
-    _set(db, "INSERT INTO video_requests (profile_id, requester_name, kind, tmdb_id, title, status, created_at) "
-             "VALUES (2, 'Sam', 'movie', 1, 'Alpha', 'approved', '2029-01-01 10:00:00')")
+    # approved and arrived (an open one is never picked at all)
+    _set(db, "INSERT INTO video_requests (profile_id, requester_name, kind, tmdb_id, title, status, created_at, "
+             "available_at) VALUES (2, 'Sam', 'movie', 1, 'Alpha', 'approved', '2029-01-01 10:00:00', "
+             "'2029-01-02 10:00:00')")
     rule = {"name": "x", "kind": "movie", "definition": {"rules": [{"field": "year", "op": "lte", "value": 3000}]}}
     _set(db, "UPDATE movies SET year = 2000 WHERE id = ?", (mid,))
     # someone else watching it doesn't count: Sam hasn't
@@ -760,6 +762,24 @@ def test_a_request_is_never_declined_by_a_schedule(db, monkeypatch):
     monkeypatch.setattr(delete_title, "run", lambda *a, **k: seen.update(k) or {"success": True})
     ls.act_on(db, {"kind": "movie", "item_id": mid, "action": "recycle", "tmdb_id": 1})
     assert seen.get("deny_requests") is False
+
+
+def test_an_open_approved_request_is_never_picked_and_rescues(db, acted):
+    seen, act = acted
+    _movie(db, "a", 1, title="Alpha")
+    _scheduled(db, act)
+    # approved, not marked arrived: the requests side would file the wish again
+    _set(db, "INSERT INTO video_requests (profile_id, requester_name, kind, tmdb_id, title, status, created_at) "
+             "VALUES (2, 'Sam', 'movie', 1, 'Alpha', 'approved', '2000-01-01 00:00:00')")
+    # and a title with one is never picked in the first place
+    _movie(db, "b", 2, title="Beta")
+    rule = {"name": "x", "kind": "movie", "definition": UNWATCHED}
+    assert [n["title"] for n in ls.preview(db, rule=rule, now=NOW)["new"]] == ["Beta"]
+    _set(db, "INSERT INTO video_requests (profile_id, requester_name, kind, tmdb_id, title, status, created_at) "
+             "VALUES (2, 'Sam', 'movie', 2, 'Beta', 'approved', '2000-01-01 00:00:00')")
+    assert ls.preview(db, rule=rule, now=NOW)["new"] == []
+    ls.run(db, now=NOW + 15 * DAY, act=act, sync=lambda db: None)
+    assert seen == [] and _status(db)["Alpha"] == ("rescued", "someone's request for it is still open")
 
 
 def test_held_wishes_come_back_while_leaving_soon_is_off(db):

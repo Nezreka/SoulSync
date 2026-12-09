@@ -134,12 +134,14 @@ def top_name(path) -> str:
     return parts[0] if parts else ""
 
 
-def inventory_entry(save_path, names, extra_paths=(), *, complete=False, name="") -> dict:
+def inventory_entry(save_path, names, extra_paths=(), *, complete=False, name="", missing=False) -> dict:
     """one torrent in a client's inventory: where it is, the top-level names
     it owns in that folder, any other folder it uses (incomplete), and whether
     it's finished (its files must then be in its folder)"""
     return {"save_path": save_path or "", "names": sorted({n for n in names if n}),
-            "paths": [p for p in extra_paths if p], "complete": bool(complete), "name": name or ""}
+            "paths": [p for p in extra_paths if p], "complete": bool(complete), "name": name or "",
+            # the client itself says it's in error or its files are gone
+            "missing": bool(missing)}
 
 
 # Adapters may also offer ``inventory()`` (sync): {"paths": [every folder the

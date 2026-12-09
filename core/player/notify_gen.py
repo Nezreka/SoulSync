@@ -597,7 +597,10 @@ def _leaving_soon(ctx: Ctx, out: Dict[str, int], findings: Optional[List[Dict[st
                               "It's on the list to make room on the server. Finish it while you can.")
             _sent(out, "leaving_soon", N.deliver(
                 ctx.pdb, pid, "leaving_soon", head, body,
-                image=_poster(kind, iid), link=link, group_key=f"leaving:{kind}:{iid}", prefs=prefs, now=ctx.now))
+                image=_poster(kind, iid), link=link,
+                # a dated one is keyed by its date: a new date (a rule turned
+                # to deleting starts a fresh grace) is told again
+                group_key=f"leaving:{kind}:{iid}" + (f":{int(when)}" if when else ""), prefs=prefs, now=ctx.now))
 
 
 # ── new music ────────────────────────────────────────────────────────────

@@ -169,6 +169,7 @@ class Aria2Adapter:
             if isinstance(bt, dict):
                 names.add((bt.get('info') or {}).get('name') or '')
             torrents.append(inventory_entry(item.get('dir'), names, complete=item.get('status') == 'complete',
+                                            missing=item.get('status') == 'error',
                                             name=next(iter(sorted(n for n in names if n)), '')))
         return {"paths": [opts.get('dir') or ''], "torrents": torrents}
 

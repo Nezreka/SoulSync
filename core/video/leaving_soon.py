@@ -403,7 +403,7 @@ def _title_facts(conn, kind: str, item_id: int) -> Optional[Dict[str, Any]]:
         "SELECT 1 FROM video_shelf_life_keep WHERE kind = ? AND tmdb_id = ?", (kind, tmdb)).fetchone() is not None
     rkinds = ("movie",) if kind == "movie" else ("show", "episode")
     reqs = [dict(r) for r in conn.execute(
-        "SELECT profile_id, requester_name, status, created_at FROM video_requests WHERE tmdb_id = ? "
+        "SELECT profile_id, requester_name, status, created_at, available_at FROM video_requests WHERE tmdb_id = ? "
         "AND kind IN (%s) AND status IN ('pending', 'approved')" % ",".join("?" * len(rkinds)),
         (tmdb, *rkinds)).fetchall()] if tmdb else []
     for r in reqs:
@@ -411,6 +411,13 @@ def _title_facts(conn, kind: str, item_id: int) -> Optional[Dict[str, Any]]:
     return {"id": row["id"], "tmdb_id": tmdb, "title": row["title"] or "", "year": row["year"],
             "locked": bool(row["hands_off"]), "keep": keep, "partway": bool(partway),
             "last_watched": _stamp_epoch(lw), "requests": reqs}
+
+
+def _open_request(facts: Dict[str, Any]) -> bool:
+    """an approved request not yet marked arrived: the requests side keeps
+    its wish filed (keep_monitored), so a title taken now would be grabbed
+    straight back"""
+    return any(r.get("status") == "approved" and not r.get("available_at") for r in facts["requests"])
 
 
 def _gate(facts: Dict[str, Any]) -> Optional[str]:
@@ -421,6 +428,8 @@ def _gate(facts: Dict[str, Any]) -> Optional[str]:
         return "marked Keep"
     if facts["partway"]:
         return "someone is part-way through it"
+    if _open_request(facts):
+        return "someone's request for it is still open"
     for r in facts["requests"]:
         # the person who asked hasn't watched it since asking (their own
         # watch state, not anyone's)
@@ -460,6 +469,8 @@ def _rescue(conn, row: Dict[str, Any], rule: Optional[Dict[str, Any]]) -> Option
         return "watched on %s" % datetime.fromtimestamp(facts["last_watched"]).strftime("%b %d").replace(" 0", " ")
     if facts["partway"]:
         return "someone started it"
+    if _open_request(facts):
+        return "someone's request for it is still open"
     for r in facts["requests"]:
         asked = _stamp_epoch(r.get("created_at"), utc=True)
         if asked is None or asked > since:
@@ -801,10 +812,12 @@ def act_on(db, row: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _profile_ids(db) -> List[int]:
-    """every profile the video side knows of"""
+    """every profile: the household's (as Delete Title lists them), and any
+    the video side has rows for"""
+    from core.video.delete_title import _all_profile_ids
     conn = db._get_connection()
     try:
-        ids = {1}
+        ids = {1} | set(_all_profile_ids())
         for table in ("video_watchlist", "video_wishlist", "video_watch_state"):
             try:
                 ids |= {int(r[0]) for r in conn.execute(

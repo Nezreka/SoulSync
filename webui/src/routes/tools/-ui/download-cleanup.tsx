@@ -50,6 +50,8 @@ export function DownloadCleanupCard() {
   const [days, setDays] = useState(14);
   const [found, setFound] = useState<OrphanItem[] | null>(null);
   const [blocked, setBlocked] = useState<string | null>(null);
+  const [shared, setShared] = useState<Array<{ folder: string; with: string }>>([]);
+  const [missing, setMissing] = useState<string[]>([]);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState('');
 
@@ -93,6 +95,13 @@ export function DownloadCleanupCard() {
       const got = await findOrphans(days);
       setFound(got.items ?? []);
       setBlocked(got.blocked ?? null);
+      setShared(
+        (Array.isArray(got.shared) ? got.shared : []).map((folder) => ({
+          folder,
+          with: got.shared_with?.[folder] ?? 'another app',
+        })),
+      );
+      setMissing(Array.isArray(got.missing) ? got.missing : []);
       // nothing starts ticked: you pick what goes
       setPicked(new Set());
     } finally {
@@ -187,6 +196,18 @@ export function DownloadCleanupCard() {
           {blocked ? (
             <p className={s.muted} role="status">
               {blocked}
+            </p>
+          ) : null}
+          {shared.map((x) => (
+            <p key={x.folder} className={s.muted} data-shared={x.folder}>
+              Not checked: {x.folder} is shared with {x.with}.
+            </p>
+          ))}
+          {missing.length ? (
+            <p className={s.muted} data-missing="">
+              Your client says {missing.join(', ')} {missing.length === 1 ? 'is' : 'are'} missing
+              {missing.length === 1 ? ' its' : ' their'} files. Remove{' '}
+              {missing.length === 1 ? 'it' : 'them'} from the client if they&apos;re gone for good.
             </p>
           ) : null}
           {found && !found.length && !blocked ? (
