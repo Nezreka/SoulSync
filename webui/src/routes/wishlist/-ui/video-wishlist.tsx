@@ -114,7 +114,11 @@ export function VideoWishlist({
       return false;
     }
   });
-  const everyone = canSeeEveryone && everyonePick && media !== 'youtube';
+  // admins know it up front; moderators and see-all profiles hear it from
+  // the first list the server sends
+  const [serverSaysEveryone, setServerSaysEveryone] = useState(false);
+  const mayToggle = canSeeEveryone || serverSaysEveryone;
+  const everyone = mayToggle && everyonePick && media !== 'youtube';
   // #2517: everyone's view is a look, so its panels change nothing
   const actions = useMemo(
     () => (everyone ? { ...ownActions, readOnly: true } : ownActions),
@@ -150,6 +154,12 @@ export function VideoWishlist({
     }),
   );
   const counts = useQuery(videoWishlistCountsQueryOptions(profileId, everyone));
+  const canSwitch = Boolean(
+    list.data && 'can_see_everyone' in list.data && list.data.can_see_everyone,
+  );
+  useEffect(() => {
+    if (canSwitch) setServerSaysEveryone(true);
+  }, [canSwitch]);
 
   // adds and removes elsewhere (the get modal, a detail page) refresh this page.
   useEffect(() => {
@@ -330,7 +340,7 @@ export function VideoWishlist({
             onChange={(event) => onQuery(event.target.value)}
           />
         </div>
-        {canSeeEveryone && media !== 'youtube' ? (
+        {mayToggle && media !== 'youtube' ? (
           <label className="wlp-sort">
             Whose
             <select
@@ -405,7 +415,7 @@ export function VideoWishlist({
             )}
           />
         ) : null}
-        {tabHasItems ? (
+        {tabHasItems && !everyone ? (
           <button
             type="button"
             className="wlp-btn wlp-btn--primary"

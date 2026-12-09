@@ -79,6 +79,75 @@ def test_an_approved_request_that_lost_its_wish_gets_it_back_once(client):  # no
         conn.close()
     assert n == 1
 
+    # dropped again: once means once, it isn't put back a second time
+    db.remove_from_wishlist("movie", tmdb_id=438631, profile_id=2)
+    vreq.sweep_arrivals()
+    vreq.sweep_arrivals()
+    assert not _wishlist(c, profile=2)["items"]
+
+
+def _events(db, rid, kind):
+    conn = db._get_connection()
+    try:
+        return conn.execute("SELECT COUNT(*) FROM video_request_events WHERE request_id=? "
+                            "AND event_type=?", (rid, kind)).fetchone()[0]
+    finally:
+        conn.close()
+
+
+def test_taking_an_approved_request_off_your_wishlist_stops_it(client):  # noqa: F811
+    c, db, _notes, vreq = client
+    rid = _file(c, 2).get_json()["id"]
+    c.post(f"/api/video/requests/{rid}/approve")
+    for _ in range(2):                                    # removed, swept, removed again
+        r = c.post("/api/video/wishlist/remove", json={"scope": "movie", "tmdb_id": 438631},
+                   headers={"X-Test-Profile": "2"})
+        assert r.get_json()["success"]
+        vreq.sweep_arrivals()
+        vreq.sweep_arrivals()
+        assert not _wishlist(c, profile=2)["items"]
+    assert _events(db, rid, "wish_removed") == 1          # said once, not per removal
+    assert _events(db, rid, "requeued") == 0
+
+
+def test_a_held_request_that_lost_its_row_stays_held(client):  # noqa: F811
+    c, db, _notes, vreq = client
+    rid = _file(c, 2).get_json()["id"]
+    c.post(f"/api/video/requests/{rid}/approve", json={"acquisition": "manual"})
+    db.remove_from_wishlist("movie", tmdb_id=438631, profile_id=2)   # not by the asker
+    vreq.sweep_arrivals()
+    row = _wishlist(c, profile=2)["items"][0]
+    assert row["awaiting_selection"] is True                      # back, and still held
+    assert db.get_video_request(rid)["acquisition"] == "manual"   # nothing grabs it unpicked
+    assert db.movie_wishlist_to_download(due_only=False) == []
+
+
+def test_withdrawing_an_approved_request_drops_its_wish_unless_still_wanted(client):  # noqa: F811
+    c, db, _notes, _v = client
+    rid = _file(c, 2).get_json()["id"]
+    c.post(f"/api/video/requests/{rid}/approve")
+    assert c.delete(f"/api/video/requests/{rid}", headers={"X-Test-Profile": "2"}).get_json()["success"]
+    assert not _wishlist(c, profile=2)["items"]
+
+    # another approved request of theirs still wants the show: the wish stays
+    a, _ = db.add_video_request(profile_id=3, requester_name="Sam", kind="episode", tmdb_id=55,
+                                title="Show S01E02", season_number=1, episode_number=2)
+    b, _ = db.add_video_request(profile_id=3, requester_name="Sam", kind="show", tmdb_id=55, title="Show")
+    db.claim_video_requests("episode", 55, resolved_by=1, season_number=1, episode_number=2)
+    db.claim_video_requests("show", 55, resolved_by=1)
+    db.add_episodes_to_wishlist(55, "Show", [{"season_number": 1, "episode_number": 2}], profile_id=3)
+    assert c.delete(f"/api/video/requests/{a}", headers={"X-Test-Profile": "3"}).get_json()["success"]
+    assert db.wishlist_has_episode(55, 1, 2, profile_id=3)
+
+
+def test_a_member_sees_only_their_own_asks_on_the_cards(client):  # noqa: F811
+    c, db, _notes, _v = client
+    rid = _file(c, 2).get_json()["id"]
+    _file(c, 3)
+    c.post(f"/api/video/requests/{rid}/approve")
+    mine = _wishlist(c, profile=2)["items"][0]
+    assert [r["requester"] for r in mine["requests"]] == ["Tester 2"]
+
 
 def test_a_request_that_arrived_or_gave_up_is_not_put_back(client):  # noqa: F811
     c, db, _notes, vreq = client

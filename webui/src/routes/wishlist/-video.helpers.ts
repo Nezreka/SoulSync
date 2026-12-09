@@ -609,7 +609,7 @@ export function movieTarget(movie: VideoMovieItem): {
     : { ...base, video_library_id: movie.video_library_id ?? 0 };
 }
 
-const SOURCE_WORDS: Record<string, string> = { seerr: 'Seerr', soulsync: 'Requests' };
+const SOURCE_WORDS: Record<string, string> = { seerr: 'Seerr' };
 
 /**
  * #2517: who it's for, in words. "asked by Maya via Seerr" from the approved

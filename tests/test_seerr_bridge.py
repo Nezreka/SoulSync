@@ -488,16 +488,56 @@ def test_an_available_seerr_undid_is_said_again_once_per_round(wired, h, seerr):
     assert seerr.pushes()[-1] == ("media", 3200, "available", False)
     told = len(seerr.pushes())
 
+    assert link(wired, 32)["told_available_at"]          # when it was first told
+
     # seerr still has it: nothing to say
     seerr.requests[32]["media"]["status"] = B.SEERR_MEDIA_AVAILABLE
-    assert wired.bridge.verify(now=1000.0) == 0
+    assert wired.bridge.verify() == 0
     assert len(seerr.pushes()) == told
 
     # seerr's own availability sync undid it (media server hadn't scanned yet)
     seerr.requests[32]["media"]["status"] = 3
-    assert wired.bridge.verify(now=1000.0 + 60) == 0          # checked a minute ago: waits
-    assert wired.bridge.verify(now=1000.0 + B.VERIFY_EVERY_S + 1) == 1
+    assert wired.bridge.verify() == 0                   # checked moments ago: waits (kept in the link)
+    h.sql("UPDATE seerr_request_links SET checked_at=datetime('now', '-7 hours') "
+          "WHERE seerr_request_id=32")
+    assert wired.bridge.verify() == 1
     assert seerr.pushes()[-1] == ("media", 3200, "available", False)
+
+
+def test_the_check_window_counts_from_the_first_telling_not_the_last_write(wired, h, seerr):
+    seerr.add(34, media_id=3400, by={"plexUsername": "thibs_on_plex"})
+    hook(wired, default_payload(34))
+    add_movie_file(h, NEW_MOVIE)
+    wired.bridge.sync()
+    seerr.requests[34]["media"]["status"] = 3
+    # told 15 days ago, written to just now: outside the window
+    h.sql("UPDATE seerr_request_links SET told_available_at=datetime('now', '-15 days'), "
+          "updated_at=CURRENT_TIMESTAMP WHERE seerr_request_id=34")
+    assert wired.bridge.verify() == 0
+
+
+def test_the_check_stops_at_the_first_request_seerr_does_not_answer(wired, h, seerr):
+    for rid, tmdb in ((35, NEW_MOVIE), (36, NEW_MOVIE + 1)):
+        seerr.add(rid, media_id=rid * 100, tmdb=tmdb, by={"plexUsername": "thibs_on_plex"})
+        hook(wired, default_payload(rid, tmdb=tmdb))
+        add_movie_file(h, tmdb)
+    wired.bridge.sync()
+    seerr.fail.add("get")
+    gets = len([c for c in seerr.calls if c[0] == "get"])
+    assert wired.bridge.verify() == 0
+    assert len([c for c in seerr.calls if c[0] == "get"]) == gets + 1     # one try, then stop
+
+
+def test_a_4k_request_needs_a_4k_file(wired, h, seerr):
+    mid = h.sql("INSERT INTO movies (server_source, server_id, tmdb_id, title, added_at, has_file) "
+                "VALUES ('jellyfin', 'k1', 7007, 'Four', '2026-06-01 10:00:00', 1)")
+    h.sql("INSERT INTO media_files (movie_id, relative_path, size_bytes, resolution) "
+          "VALUES (?, '/four.mkv', 5, '1080p')", (mid,))
+    assert wired.bridge._movie_has_file(7007) is True
+    assert wired.bridge._movie_has_file(7007, four_k=True) is False
+    h.sql("INSERT INTO media_files (movie_id, relative_path, size_bytes, resolution) "
+          "VALUES (?, '/four-uhd.mkv', 5, '2160p')", (mid,))
+    assert wired.bridge._movie_has_file(7007, four_k=True) is True
 
 
 def test_nothing_is_said_again_when_soulsync_lost_the_file_too(wired, h, seerr):
@@ -508,14 +548,14 @@ def test_nothing_is_said_again_when_soulsync_lost_the_file_too(wired, h, seerr):
     told = len(seerr.pushes())
     h.sql("UPDATE movies SET has_file=0 WHERE tmdb_id=?", (NEW_MOVIE,))
     seerr.requests[33]["media"]["status"] = 1
-    assert wired.bridge.verify(now=5.0) == 0
+    assert wired.bridge.verify() == 0
     assert len(seerr.pushes()) == told
 
 
 def test_the_status_round_syncs_and_checks_only_with_seerr_set(wired, h, seerr, monkeypatch):
     calls = []
     monkeypatch.setattr(wired.bridge, "sync", lambda only=None: calls.append("sync") or 0)
-    monkeypatch.setattr(wired.bridge, "verify", lambda now=None: calls.append("verify") or 0)
+    monkeypatch.setattr(wired.bridge, "verify", lambda: calls.append("verify") or 0)
     monkeypatch.setattr(sc, "enabled", lambda: True)
     monkeypatch.setattr(sc, "seerr_remote", lambda: seerr)
     sc.status_tick()

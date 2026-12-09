@@ -156,6 +156,10 @@ export interface VideoWishlistCounts {
 
 export interface VideoWishlistResponse<T> {
   success?: boolean;
+  /** #2517: the list is everyone's (asked for, and allowed). */
+  everyone?: boolean;
+  /** #2517: this profile may switch to everyone's (admins, moderators, see-all). */
+  can_see_everyone?: boolean;
   counts?: VideoWishlistCounts;
   items?: T[];
   pagination?: VideoPagination;

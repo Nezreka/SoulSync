@@ -27468,7 +27468,7 @@ def start_runtime_services():
             from api.seerr_compat import start_status_loop as _seerr_status_loop
             _seerr_status_loop()
         except Exception as _seerr_loop_err:
-            logger.debug("seerr status loop failed to start: %s", _seerr_loop_err)
+            logger.warning("seerr status loop failed to start: %s", _seerr_loop_err)
 
         # Establish the barrier before any runtime service that can mutate the
         # music catalogue. It treats an unclaimed-but-required upgrade as

@@ -619,6 +619,10 @@ _COLUMN_MIGRATIONS = [
     ("video_requests", "modified_by", "INTEGER"),
     ("video_requests", "modified_by_name", "TEXT"),
     ("video_requests", "modified_at", "TIMESTAMP"),
+    # #2516: when seerr was first told a title is available (the window its
+    # availability is checked again in) and when it was last checked
+    ("seerr_request_links", "told_available_at", "TIMESTAMP"),
+    ("seerr_request_links", "checked_at", "TIMESTAMP"),
 ]
 
 
@@ -13276,6 +13280,9 @@ class VideoDatabase:
                        "GROUP BY tmdb_id, COALESCE(video_library_id, 0))")
     _EVERYONE_EPISODE = ("id IN (SELECT MIN(id) FROM video_wishlist WHERE kind='episode' "
                          "GROUP BY tmdb_id, season_number, episode_number)")
+    # the same pick for one show (its tmdb id bound as the second ?)
+    _EVERYONE_SHOW_EPISODES = ("id IN (SELECT MIN(id) FROM video_wishlist WHERE kind='episode' "
+                               "AND tmdb_id=? GROUP BY season_number, episode_number)")
 
     def query_wishlist(self, kind: str, *, search=None, sort="added", page=1, limit=60,
                          profile_id: int | None = 1, video_library=None) -> dict:
@@ -13372,9 +13379,10 @@ class VideoDatabase:
                         "search_attempts, last_search_at, last_refusal, last_refusal_quality, "
                         "search_snapshot, COALESCE(awaiting_selection, 0) AS awaiting_selection "
                         "FROM video_wishlist WHERE kind='episode' AND tmdb_id=? AND "
-                        + (self._EVERYONE_EPISODE if everyone else "profile_id=?") +
+                        + (self._EVERYONE_SHOW_EPISODES if everyone else "profile_id=?") +
                         " ORDER BY season_number, episode_number",
-                        (sr["tmdb_id"],) if everyone else (sr["tmdb_id"], int(profile_id))).fetchall()
+                        (sr["tmdb_id"], sr["tmdb_id"]) if everyone
+                        else (sr["tmdb_id"], int(profile_id))).fetchall()
                     by_season: dict = {}
                     season_poster: dict = {}
                     for e in eps:
@@ -14392,8 +14400,30 @@ class VideoDatabase:
                 owned_yt = set(self.owned_youtube_video_ids()) & want_youtube
             except Exception:  # noqa: BLE001 - annotation is best-effort
                 owned_yt = set()
+        show_files: dict = {}
+        if wanted["show"]:
+            conn = self._get_connection()
+            try:
+                ids = list(wanted["show"])
+                ph = ",".join("?" * len(ids))
+                for row in conn.execute(
+                        f"SELECT DISTINCT s.tmdb_id, e.season_number FROM episodes e "
+                        f"JOIN shows s ON s.id=e.show_id WHERE s.tmdb_id IN ({ph}) AND e.has_file=1",
+                        ids):
+                    show_files.setdefault(int(row[0]), set()).add(int(row[1]))
+            except sqlite3.Error:
+                logger.exception("annotate_requests_in_library show files failed")
+            finally:
+                conn.close()
         for r in rows:
             kind = r.get("kind")
+            if kind == "show":
+                # a show is here once an episode of what it asked for is
+                # (#2516): a row without files, or another season, isn't it
+                have = show_files.get(int(r["tmdb_id"])) if r.get("tmdb_id") else None
+                want = set(self._requested_seasons(r))
+                r["in_library"] = bool(have) and (not want or bool(have & want))
+                continue
             if kind == "episode":
                 r["in_library"] = self.episode_in_library(
                     r.get("tmdb_id"), r.get("season_number"), r.get("episode_number"))
@@ -14546,9 +14576,12 @@ class VideoDatabase:
                     owned = conn.execute("SELECT COUNT(*) FROM movies WHERE tmdb_id=? AND has_file=1",
                                          (tid,)).fetchone()[0]
                     owned = 1 if owned else 0
+                    # the title's own row: a copy wanted in another library
+                    # (#2029) is its own thing, not this request's upgrade
                     statuses = [x["status"] for x in conn.execute(
                         "SELECT status FROM video_wishlist WHERE kind='movie' "
-                        "AND profile_id=? AND tmdb_id=?", (pid, tid)).fetchall()]
+                        "AND profile_id=? AND tmdb_id=? AND video_library_id IS NULL",
+                        (pid, tid)).fetchall()]
                     is_open = any(st not in ("downloaded", "failed") for st in statuses)
                     if owned:
                         upgrading = 1 if is_open else 0
@@ -14765,6 +14798,67 @@ class VideoDatabase:
         except sqlite3.Error:
             logger.exception("release_held_wishlist failed")
             return 0
+        finally:
+            conn.close()
+
+    def note_wish_removed(self, profile_id, scope: str, tmdb_id=None, season_number=None,
+                          episode_number=None, actor_name=None) -> int:
+        """#2517: a person took an approved request's title off their own
+        wishlist. that's them saying they don't want it anymore: their open
+        approved requests it covers get a ``wish_removed`` history line, and
+        keep_monitored never puts the wish back. ``scope`` is the wishlist's
+        (movie | show | season | episode), or 'all-movie' / 'all-show' for
+        clearing a tab. returns requests marked."""
+        if scope in ("movie", "all-movie"):
+            kinds, extra, args = ("movie",), "", []
+        elif scope in ("show", "all-show"):
+            kinds, extra, args = ("show", "episode"), "", []
+        elif scope == "season":
+            kinds, extra, args = ("episode", "show"), " AND (kind='show' OR season_number=?)", [season_number]
+        elif scope == "episode":
+            kinds = ("episode",)
+            extra, args = " AND season_number=? AND episode_number=?", [season_number, episode_number]
+        else:
+            return 0
+        where = ("status='approved' AND available_at IS NULL AND profile_id=? AND kind IN (%s)"
+                 % ",".join("?" * len(kinds)))
+        params = [int(profile_id), *kinds]
+        if not scope.startswith("all-"):
+            where += " AND tmdb_id=?"
+            params.append(int(tmdb_id))
+        where += extra
+        params += [int(a) if a is not None else None for a in args]
+        conn = self._get_connection()
+        try:
+            ids = [r[0] for r in conn.execute(f"SELECT id FROM video_requests WHERE {where}", params)]
+        except (sqlite3.Error, TypeError, ValueError):
+            logger.exception("note_wish_removed failed")
+            return 0
+        finally:
+            conn.close()
+        if ids:
+            self.record_video_request_event(ids, "wish_removed", actor_id=int(profile_id),
+                                            actor_name=actor_name, source="soulsync",
+                                            details="Taken off the wishlist")
+        return len(ids)
+
+    def requests_not_refiled(self, ids) -> set:
+        """#2517: of these request ids, the ones keep_monitored must leave
+        alone: put back once already (``requeued``) or taken off the wishlist
+        by their asker (``wish_removed``). read from the history, so it holds
+        across restarts."""
+        ids = [int(i) for i in ids or []]
+        if not ids:
+            return set()
+        conn = self._get_connection()
+        try:
+            ph = ",".join("?" * len(ids))
+            return {int(r[0]) for r in conn.execute(
+                f"SELECT DISTINCT request_id FROM video_request_events WHERE request_id IN ({ph}) "
+                f"AND event_type IN ('requeued', 'wish_removed')", ids)}
+        except sqlite3.Error:
+            logger.exception("requests_not_refiled failed")
+            return set(ids)        # unsure: re-file nothing
         finally:
             conn.close()
 

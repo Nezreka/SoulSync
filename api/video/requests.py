@@ -410,21 +410,22 @@ def sweep_arrivals():
     from core.requests.video import sweep_arrivals as _sweep
 
     from . import get_video_db
+    # #2517 first: a held request whose row dropped off gets it back, still
+    # held, before the settle below would read "no held rows" as "picked"
+    try:
+        from core.requests.video import keep_monitored
+        keep_monitored(get_video_db())
+    except Exception:  # noqa: BLE001 - the page still loads without it
+        logger.exception("approved video request re-wish failed")
     try:
         settle_manual(get_video_db())
     except Exception:  # noqa: BLE001 - the page still loads without it
         logger.exception("held video request settle failed")
     try:
-        arrived = _sweep(get_video_db(), _notify)
+        return _sweep(get_video_db(), _notify)
     except Exception:  # noqa: BLE001 - the page still loads without the sweep
         logger.exception("video request arrival sweep failed")
-        arrived = 0
-    try:      # #2517: an approved request that hasn't arrived stays wanted
-        from core.requests.video import keep_monitored
-        keep_monitored(get_video_db())
-    except Exception:  # noqa: BLE001 - the page still loads without it
-        logger.exception("approved video request re-wish failed")
-    return arrived
+        return 0
 
 
 def file_request(body):
@@ -651,6 +652,34 @@ def _anything_held(db, req, pids) -> bool:
     if req.get("kind") == "episode":
         scope = {"season_number": req.get("season_number"), "episode_number": req.get("episode_number")}
     return bool(db.held_wishlist_rows(req.get("kind"), req.get("tmdb_id"), profile_ids=list(pids), **scope))
+
+
+def _drop_withdrawn_wish(db, req) -> int:
+    """#2517: the wish a withdrawn approved request put on its asker's
+    wishlist, unless another approved request of theirs still wants it.
+    other people's wishes are their own rows and stay."""
+    kind, tid = req.get("kind"), req.get("tmdb_id")
+    if kind not in ("movie", "episode", "show") or not tid:
+        return 0
+    pid = int(req.get("profile_id") or 1)
+    sn, en = req.get("season_number"), req.get("episode_number")
+    for other in db.approved_requests_awaiting_arrival():
+        if int(other.get("profile_id") or 0) != pid or other.get("id") == req.get("id"):
+            continue
+        if int(other.get("tmdb_id") or 0) != int(tid):
+            continue
+        if kind == "movie" and other.get("kind") == "movie":
+            return 0
+        if kind in ("episode", "show") and other.get("kind") == "show":
+            return 0
+        if kind == "show" and other.get("kind") == "episode":
+            return 0
+        if kind == "episode" and other.get("kind") == "episode" and \
+                (other.get("season_number"), other.get("episode_number")) == (sn, en):
+            return 0
+    scope = {"movie": "movie", "show": "show", "episode": "episode"}[kind]
+    return db.remove_from_wishlist(scope, tmdb_id=int(tid), season_number=sn, episode_number=en,
+                                   profile_id=pid) or 0
 
 
 def settle_manual(db) -> int:
@@ -1117,14 +1146,22 @@ def register_routes(bp):
     @bp.route("/requests/<int:request_id>", methods=["DELETE"])
     def video_request_withdraw(request_id):
         """Pending: a member withdraws their OWN request (admins any).
-        Approved/denied: remove the row from history (same ownership rules) —
-        the approval's wishlist/watchlist entry is untouched."""
+        Approved/denied: remove the row from history (same ownership rules).
+        #2517: withdrawing an approved request that hasn't arrived stops it:
+        its asker's wish goes too, unless another of their requests still
+        wants the title. a request that arrived leaves the wishlist alone."""
         from . import get_video_db
         db = get_video_db()
+        req = db.get_video_request(request_id)
         ok = db.delete_video_request(
             request_id,
             profile_id=None if _is_admin() else _me(),
             include_resolved=True)
         if not ok:
             return jsonify({"success": False, "error": "Not yours, or already gone."}), 404
+        if req and req.get("status") == "approved" and not req.get("available_at"):
+            try:
+                _drop_withdrawn_wish(db, req)
+            except Exception:  # noqa: BLE001 - the request is gone either way
+                logger.exception("withdrawn request %s: its wish wasn't removed", request_id)
         return jsonify({"success": True})

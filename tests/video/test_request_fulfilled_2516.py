@@ -94,3 +94,28 @@ def test_a_show_request_counts_only_the_seasons_it_asked_for(client):  # noqa: F
     db.add_episodes_to_wishlist(55, "Show", [{"season_number": 2, "episode_number": 1}], profile_id=3)
     row_all = _row(c, rid_all)
     assert row_all["progress"]["wanted"] == 1 and row_all["state"] == "partial"
+
+
+def test_a_show_row_without_files_is_not_an_arrival(client):  # noqa: F811
+    c, db, _notes, vreq = client
+    db.upsert_show_tree("plex", {"server_id": "s1", "title": "Show", "tmdb_id": 55, "seasons": [
+        {"season_number": 1, "episodes": [{"episode_number": 1, "title": "a"}]}]})
+    rid = _file(c, 2, kind="show", tmdb_id=55, title="Show").get_json()["id"]
+    c.post(f"/api/video/requests/{rid}/approve")
+    assert vreq.sweep_arrivals() == 0
+    assert _row(c, rid)["in_library"] is False
+
+
+def test_a_show_arrives_with_a_file_in_a_season_it_asked_for(client):  # noqa: F811
+    c, db, _notes, vreq = client
+    db.upsert_show_tree("plex", {"server_id": "s1", "title": "Show", "tmdb_id": 55, "seasons": [
+        {"season_number": 1, "episodes": [
+            {"episode_number": 1, "title": "a", "file": {"relative_path": "/a.mkv", "size_bytes": 5}}]},
+        {"season_number": 2, "episodes": [{"episode_number": 1, "title": "b"}]}]})
+    rid = _file(c, 2, kind="show", tmdb_id=55, title="Show", requested_seasons=[2]).get_json()["id"]
+    c.post(f"/api/video/requests/{rid}/approve")
+    assert vreq.sweep_arrivals() == 0                    # season 1 is here, season 2 was asked
+    assert _row(c, rid)["in_library"] is False
+    rid_all = _file(c, 3, kind="show", tmdb_id=55, title="Show").get_json()["id"]
+    c.post(f"/api/video/requests/{rid_all}/approve")
+    assert _row(c, rid_all)["in_library"] is True        # every season asked: season 1 counts
