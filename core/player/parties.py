@@ -610,9 +610,11 @@ def update_state(
 
         if action == "start":
             new_status = "playing"
-            # a position sent with start wins; else the party's own start point
+            # a position sent with start wins (0 included: from the beginning);
+            # else the party's own start point
             start_at = existing_meta.pop("start_at", None)
-            new_pos = _position(body.get("position") or start_at or 0.0)
+            sent = body.get("position")
+            new_pos = _position(sent if sent is not None else (start_at or 0.0))
             existing_meta.pop("pee_break", None)
             existing_meta.pop("resume_at", None)
             sys_note = "Started the feature presentation!"

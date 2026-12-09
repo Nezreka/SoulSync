@@ -189,6 +189,9 @@ def test_a_position_sent_with_start_wins_and_no_start_point_starts_at_zero(tmp_p
     p = _two_member_party(db, t0, start_at=2530.0)
     started = parties.update_state(db, p["id"], profile_id=1, body={"action": "start", "position": 60}, now=t0 + 5)
     assert started["position"] == 60.0
+    # an explicit 0 is "from the beginning", not "no position"
+    zero = _two_member_party(db, t0, start_at=2530.0)
+    assert parties.update_state(db, zero["id"], profile_id=1, body={"action": "start", "position": 0}, now=t0 + 5)["position"] == 0.0
     plain = _two_member_party(db, t0)
     assert "start_at" not in plain["meta"]
     assert parties.update_state(db, plain["id"], profile_id=1, body={"action": "start"}, now=t0 + 5)["position"] == 0.0
