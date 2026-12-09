@@ -63,7 +63,10 @@ export function BackgroundWorkCard({ shown = true }: { shown?: boolean } = {}) {
 
   return (
     <div className={s.cards}>
-      <SectionLabel title="Background work" hint="What SoulSync works out on its own time, and when" />
+      <SectionLabel
+        title="Background work"
+        hint="What SoulSync works out on its own time, and when"
+      />
       <Card>
         <Row
           label="Song analysis"
