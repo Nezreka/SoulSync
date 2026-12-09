@@ -770,12 +770,14 @@ def copy_anime_settings(db) -> List[str]:
 # ── per-library quality profile (#2029 step 2) ───────────────────────────────
 
 def default_profile_for(db, kind: Any, *, tmdb_id: Any = None, explicit_id: Any = None,
-                        title: Any = None) -> Optional[int]:
+                        title: Any = None, series_type: Any = None) -> Optional[int]:
     """The default quality profile of the library a title files into (its
     pick, the 4K one by the title's profile, the rules, the default), or None
     when that library has none, which leaves the kind's default and the
     Default exactly as before. The 4K step reads the profile the title would
-    have without a library, so this never asks itself. Best-effort."""
+    have without a library, so this never asks itself. ``series_type`` is
+    the show's routing type when the caller already knows it (an anime ask),
+    as :func:`choose` takes it. Best-effort."""
     k = kind_of(kind)
     if not k:
         return None
@@ -789,7 +791,7 @@ def default_profile_for(db, kind: Any, *, tmdb_id: Any = None, explicit_id: Any 
         def profile_library():
             return str(profile_by_id(db, None, kind=k).get("library") or "main")
         lib = choose(db, k, tmdb_id=tmdb_id, explicit_id=explicit_id,
-                     profile_library=profile_library, title=title)
+                     profile_library=profile_library, title=title, series_type=series_type)
     except Exception:   # noqa: BLE001 - no libraries: the defaults as before
         return None
     pid = (lib or {}).get("quality_profile_id") or 0

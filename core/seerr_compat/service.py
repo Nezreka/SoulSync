@@ -325,14 +325,35 @@ class SeerrCompat:
             return pick
         return ids[0] if ids else None
 
-    def _kind_default(self, kind: str) -> Optional[int]:
-        """the household's default quality for this kind (Settings > Quality;
-        anime takes the show one)."""
+    def _kind_default(self, kind: str, tmdb_id=None) -> Optional[int]:
+        """the household's default quality for this kind (Settings > Quality).
+        anime takes the default of the library the series files into (Anime,
+        or Anime 4K), else the show one."""
         try:
             from core.video.quality_profile import kind_default_id
-            return kind_default_id(self._db(), "movie" if kind == "movie" else "show") or 0
+            db = self._db()
+            if kind == "anime":
+                from core.video.libraries import default_profile_for
+                lib_default = default_profile_for(db, "show", tmdb_id=_int(tmdb_id), series_type="anime")
+                if lib_default:
+                    return lib_default
+            return kind_default_id(db, "movie" if kind == "movie" else "show") or 0
         except Exception:  # noqa: BLE001 - the resolver falls back to the first allowed
             return None
+
+    def anime_default_quality(self, p: dict, allowed: List[dict]) -> Optional[int]:
+        """what seerr's activeAnimeProfileId says for one of its servers: of
+        the anime profiles ``allowed`` there, this profile's anime default,
+        else the anime library's (_kind_default), else the first. None when it
+        can't ask for anime, so a client falls back to activeProfileId."""
+        if not self.anime_on() or not self.may(p, "anime") or not allowed:
+            return None
+        ids = [q["id"] for q in allowed]
+        own = (self.ctx(p).get("perms") or {}).get("anime.quality_default")
+        if own is not None and own in ids:
+            return own
+        lib = self._kind_default("anime")
+        return lib if lib in ids else ids[0]
 
     def resolve_quality(self, p: dict, kind: str, body: Mapping[str, Any]):
         """(quality profile id or None, needs approval) for a request body.
@@ -363,7 +384,8 @@ class SeerrCompat:
             # there): then every id in the allowed set counts, as before
             options = self._all_qualities() or None
             d = P.resolve_request_quality(p, mt, wanted, perms=perms, options=options,
-                                          kind_default=self._kind_default(kind) if options else None)
+                                          kind_default=self._kind_default(kind, body.get("mediaId"))
+                                          if options else None)
         if d.refused:
             raise SeerrError(403, "That quality profile isn't part of your profile.")
         qid = d.profile_id
@@ -375,7 +397,10 @@ class SeerrCompat:
     def services(self, p: dict, kind: str, server_id: Optional[int] = None):
         """/service/radarr|sonarr: soulsync's quality profiles this person may
         ask for, as overseerr servers (one for 4K when they may ask for 4K).
-        a profile that may ask for anime shows but not tv ones gets anime's."""
+        a profile that may ask for anime shows but not tv ones gets anime's.
+        a sonarr server names anime's default as activeAnimeProfileId, which
+        seerr's clients send for a series TMDB tags anime (activeProfileId
+        otherwise, or when it is empty), and lists anime's profiles too."""
         if not self.may(p, kind):
             if kind != "show" or not self.anime_on() or not self.may(p, "anime"):
                 return [] if server_id is None else None
@@ -383,19 +408,24 @@ class SeerrCompat:
         else:
             kind_rows = kind
         allowed = self.qualities(p, kind_rows)
-        groups = [(0, "SoulSync", False, [q for q in allowed if not is_4k(q)]),
-                  (1, "SoulSync 4K", True, [q for q in allowed if is_4k(q)])]
+        anime = self.qualities(p, "anime") if kind == "show" and self.anime_on() and self.may(p, "anime") else []
+        groups = [(0, "SoulSync", False), (1, "SoulSync 4K", True)]
         servers = []
-        for sid, name, four, qs in groups:
+        for sid, name, four in groups:
+            qs = [q for q in allowed if is_4k(q) == four]
             if not qs:
                 continue
             srv = {"id": sid, "name": name, "is4k": four, "isDefault": True,
                    "activeProfileId": self.default_quality(p, kind_rows, qs), "activeDirectory": "",
                    "activeTags": []}
             if kind == "show":
-                srv.update(activeAnimeProfileId=None, activeAnimeDirectory=None,
+                anime_qs = [q for q in anime if is_4k(q) == four]
+                srv.update(activeAnimeProfileId=self.anime_default_quality(p, anime_qs), activeAnimeDirectory=None,
                            activeLanguageProfileId=None, activeAnimeLanguageProfileId=None,
                            activeAnimeTags=[], enableSeasonFolders=True)
+                if srv["activeAnimeProfileId"] is not None:
+                    have = {q["id"] for q in qs}
+                    qs = qs + [q for q in anime_qs if q["id"] not in have]
             if server_id is None:
                 servers.append(srv)
             elif sid == server_id:

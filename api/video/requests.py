@@ -233,7 +233,7 @@ def _approve_quality(db, req, claim_pids, picked):
     chosen = None
     kind = _req_kind(db, req)
     for pid in claim_pids:
-        d = access.resolve(db, kind, picked, context=_requester_context(pid))
+        d = access.resolve(db, kind, picked, context=_requester_context(pid), tmdb_id=req.get("tmdb_id"))
         if d.refused:
             return None, access.quality_refusal(d)
         chosen = d.profile_id
@@ -539,7 +539,7 @@ def file_request(body):
     quality = None
     needs_ok = mode != "download"
     if kind != "youtube":
-        decision = access.resolve(db, rk, body.get("quality_profile_id"))
+        decision = access.resolve(db, rk, body.get("quality_profile_id"), tmdb_id=tmdb_id)
         if decision.refused:
             return access.quality_refusal(decision)
         quality, needs_ok = decision.profile_id, decision.needs_approval
@@ -833,7 +833,8 @@ def register_routes(bp):
         if kind:
             out["kind"] = "show" if kind == "anime" else kind
             out["mode"] = modes[kind]
-            out["qualities"] = access.allowed_qualities(db, kind) if modes[kind] != "none" else []
+            out["qualities"] = (access.allowed_qualities(db, kind, tmdb_id=request.args.get("tmdb_id"))
+                                if modes[kind] != "none" else [])
             from core.requests.quota import quota_state
             try:
                 quota = _quota(kind) if not _is_admin() else None
