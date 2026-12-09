@@ -234,23 +234,41 @@ def board_of(adapter) -> StatusBoard:
     return board
 
 
-# after a failed login, callers get "can't reach it" at once for this long
-# instead of each waiting out its own login timeout against a client that's down
-LOGIN_RETRY_AFTER = 8.0
+# after a failed login, callers get "can't reach it" at once for a while
+# instead of each waiting out its own login timeout against a client that's down.
+# every poll in that window is a miss to the download, so it stays well inside
+# the miss threshold: a single failed login must never fail a download
+LOGIN_RETRY_AFTER = 8.0      # the most it waits
+_LOGIN_RETRY_FLOOR = 1.0
+_clock = time.monotonic
+
+
+def login_retry_after() -> float:
+    """how long a failed login is remembered: at most LOGIN_RETRY_AFTER, and
+    short enough that the polls it answers leave three misses to spare"""
+    try:
+        from core.download_plugins.album_bundle import (
+            get_poll_interval, get_transient_miss_threshold)
+        window = get_poll_interval() * (get_transient_miss_threshold() - 3)
+    except Exception:  # noqa: BLE001 - settings unreadable: the short default
+        logger.debug("login retry window: settings unreadable", exc_info=True)
+        window = 3.0
+    return max(_LOGIN_RETRY_FLOOR, min(LOGIN_RETRY_AFTER, window))
 
 
 def ensure_login(holder, login: Callable[[], object], *, wait: float = 20.0,
-                 retry_failed: bool = False, now: Callable[[], float] = time.monotonic):
+                 retry_failed: bool = False, now: Optional[Callable[[], float]] = None):
     """The holder's logged in session, logging in at most once at a time.
 
     ``holder`` keeps ``_session`` and ``_session_lock`` (a SharedClient, or an
     adapter built without __init__ in tests). ``login()`` returns a logged in
     session or None. The login runs outside the lock: one caller logs in while
     the rest wait for it, and a session is only published once it is logged
-    in. A failed login is remembered for LOGIN_RETRY_AFTER seconds so a client
+    in. A failed login is remembered for login_retry_after() seconds so a client
     that is down costs one timeout, not one per poller (``retry_failed``
     skips that, for a connection test the user asked for).
     """
+    now = now or _clock
     lock = holder._session_lock
     while True:
         with lock:
@@ -259,7 +277,7 @@ def ensure_login(holder, login: Callable[[], object], *, wait: float = 20.0,
                 return sess
             failed = getattr(holder, "_login_failed_at", None)
             if (not retry_failed and failed is not None
-                    and now() - failed < LOGIN_RETRY_AFTER):
+                    and now() - failed < login_retry_after()):
                 return None
             event = getattr(holder, "_login_event", None)
             leader = event is None

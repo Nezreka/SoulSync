@@ -560,3 +560,55 @@ def test_shared_entries_nobody_uses_are_dropped():
     # the one asked for is never the one dropped
     new.used -= sb._IDLE_SECONDS + 1
     assert sb.shared_client("qbittorrent", "http://qbit:8080", "admin", "new") is new
+
+
+@pytest.mark.parametrize("poll", [1.0, 2.0])
+def test_one_failed_login_never_fails_a_download(monkeypatch, poll):
+    # every poll inside the "login just failed" window is a miss to the
+    # download, and enough misses fail it as gone from the client. one failed
+    # login (qbittorrent restarting) must leave misses to spare
+    import core.torrent_clients.qbittorrent as q
+    from core.download_plugins.album_bundle import TransientMissCounter
+    _config(monkeypatch, {"download_source.album_bundle_poll_interval_seconds": poll})
+    clock = _Clock()
+    monkeypatch.setattr(sb, "_clock", clock)
+    logins = []
+
+    def make_session():
+        s = MagicMock()
+
+        def post(url, **kw):
+            logins.append(url)
+            if len(logins) == 1:
+                raise ConnectionError("restarting")
+            return _resp(200)
+        s.post.side_effect = post
+        s.request.return_value = _resp(200)
+        s.cookies.get.return_value = "sid"
+        return s
+    monkeypatch.setattr(q.http_requests, "Session", make_session)
+    a = _qbit()
+    misses = TransientMissCounter()
+    assert misses.threshold == 5
+    seen = []
+    for _ in range(20):
+        ok = a._call("GET", "/api/v2/torrents/info") is not None
+        seen.append(ok)
+        if ok:
+            misses.reset()
+        else:
+            assert not misses.record_miss(), f"failed as gone at poll {len(seen)}: {seen}"
+        clock.t += poll
+    assert seen[0] is False and seen[-1] is True
+    assert len(logins) == 2
+
+
+def test_the_failed_login_window_stays_inside_the_miss_threshold(monkeypatch):
+    values = {"download_source.album_bundle_poll_interval_seconds": 1,
+              "download_source.album_bundle_transient_miss_threshold": 5}
+    _config(monkeypatch, values)
+    assert sb.login_retry_after() == 2.0
+    values["download_source.album_bundle_poll_interval_seconds"] = 30
+    assert sb.login_retry_after() == sb.LOGIN_RETRY_AFTER      # capped
+    values["download_source.album_bundle_transient_miss_threshold"] = 2
+    assert sb.login_retry_after() == 1.0                       # floor
