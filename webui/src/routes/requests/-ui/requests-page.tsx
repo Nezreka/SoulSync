@@ -670,6 +670,7 @@ export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
           <ApprovalSettingsDialog
             open={settingsOpen}
             modes={modes}
+            animeSide={listQuery.data?.animeSide ?? false}
             saving={saveModes.isPending}
             onClose={() => setSettingsOpen(false)}
             onSave={(changed) => saveModes.mutate(changed)}

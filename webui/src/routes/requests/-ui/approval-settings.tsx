@@ -7,7 +7,8 @@ import type { AcquisitionKind, AcquisitionMode, AcquisitionModes } from '../-req
 
 import styles from './requests-page.module.css';
 
-/** the four kinds a release can be picked for, in the order people think of them */
+/** the kinds a release can be picked for, in the order people think of them.
+ *  anime only while there is an anime side */
 export const ACQUISITION_ROWS: ReadonlyArray<{
   kind: AcquisitionKind;
   label: string;
@@ -16,8 +17,32 @@ export const ACQUISITION_ROWS: ReadonlyArray<{
   { kind: 'music', label: 'Music', hint: 'Albums and tracks' },
   { kind: 'movie', label: 'Movies', hint: 'Every movie request' },
   { kind: 'tv', label: 'TV', hint: 'Shows and single episodes' },
+  { kind: 'anime', label: 'Anime', hint: 'Anime shows and single episodes' },
   { kind: 'audiobook', label: 'Audiobooks', hint: 'Books, not podcast episodes' },
 ];
+
+/** the rows to show: anime's only with an anime side */
+export function acquisitionRows(animeSide: boolean) {
+  return ACQUISITION_ROWS.filter((row) => row.kind !== 'anime' || animeSide);
+}
+
+/**
+ * what a save sends: every row whose choice changed. anime reads tv's until
+ * its own is saved, so a change to tv saves anime's row as shown too, or
+ * anime would quietly follow tv somewhere the dialog didn't say.
+ */
+export function changedModes(
+  draft: AcquisitionModes,
+  modes: AcquisitionModes,
+  animeSide: boolean,
+): Partial<AcquisitionModes> {
+  const changed: Partial<AcquisitionModes> = {};
+  for (const row of acquisitionRows(animeSide)) {
+    if (draft[row.kind] !== modes[row.kind]) changed[row.kind] = draft[row.kind];
+  }
+  if (animeSide && changed.tv && !changed.anime) changed.anime = draft.anime;
+  return changed;
+}
 
 export type AcquisitionRow = (typeof ACQUISITION_ROWS)[number];
 
@@ -79,12 +104,15 @@ export function ApprovalModeRows({
 export function ApprovalSettingsDialog({
   open,
   modes,
+  animeSide = false,
   saving,
   onClose,
   onSave,
 }: {
   open: boolean;
   modes: AcquisitionModes;
+  /** show anime's row (there is an anime side) */
+  animeSide?: boolean;
   saving: boolean;
   onClose: () => void;
   onSave: (changed: Partial<AcquisitionModes>) => void;
@@ -95,10 +123,7 @@ export function ApprovalSettingsDialog({
     if (open) setDraft(modes);
   }, [open, modes]);
 
-  const changed: Partial<AcquisitionModes> = {};
-  for (const row of ACQUISITION_ROWS) {
-    if (draft[row.kind] !== modes[row.kind]) changed[row.kind] = draft[row.kind];
-  }
+  const changed = changedModes(draft, modes, animeSide);
   const dirty = Object.keys(changed).length > 0;
   const set = (kind: AcquisitionKind, mode: AcquisitionMode) =>
     setDraft((d) => ({ ...d, [kind]: mode }));
@@ -109,7 +134,7 @@ export function ApprovalSettingsDialog({
         <span>What happens next, for each kind of request</span>
       </DialogHeader>
       <DialogBody>
-        <ApprovalModeRows rows={ACQUISITION_ROWS} modes={draft} onChange={set} />
+        <ApprovalModeRows rows={acquisitionRows(animeSide)} modes={draft} onChange={set} />
         <p className={styles.modeNote}>
           Picking it yourself: an approved request waits on the Pick a release tab, and nothing
           automatic downloads it until you choose one. You can still go the other way for one

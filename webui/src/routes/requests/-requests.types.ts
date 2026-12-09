@@ -130,9 +130,10 @@ export interface MediaRequest extends RequestEnrichmentFields {
   seen_at?: string | null;
 }
 
-/** how an approved request gets its release, per kind (#2199). */
+/** how an approved request gets its release, per kind (#2199). anime reads
+ *  tv's until its own is saved. */
 export type AcquisitionMode = 'auto' | 'manual';
-export type AcquisitionKind = 'music' | 'movie' | 'tv' | 'audiobook';
+export type AcquisitionKind = 'music' | 'movie' | 'tv' | 'anime' | 'audiobook';
 export type AcquisitionModes = Record<AcquisitionKind, AcquisitionMode>;
 
 /** GET /api/requests/acquisition: the modes, and whether this viewer may change them */
@@ -204,6 +205,8 @@ export interface MusicRequestListResponse {
   asks_first: boolean;
   quota?: Partial<RequestQuota> | null;
   acquisition?: Partial<AcquisitionModes>;
+  /** is there an anime side (an anime library): anime gets its own setting */
+  anime_side?: boolean;
   /** asks waiting for this viewer to pick a release */
   awaiting?: number;
 }
@@ -220,6 +223,8 @@ export interface MusicRequestList {
   quota: RequestQuota | null;
   /** how approved requests download, per kind (#2199); every kind automatic when absent */
   acquisition?: AcquisitionModes;
+  /** anime's row shows in the approval settings only with an anime side */
+  animeSide?: boolean;
   awaiting?: number;
 }
 

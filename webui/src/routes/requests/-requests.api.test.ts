@@ -82,7 +82,8 @@ describe('music requests api', () => {
       counts: { pending: 1, approved: 1, available: 0, declined: 0, removed: 0 },
       asksFirst: true,
       quota: null,
-      acquisition: { music: 'auto', movie: 'auto', tv: 'auto', audiobook: 'auto' },
+      acquisition: { music: 'auto', movie: 'auto', tv: 'auto', anime: 'auto', audiobook: 'auto' },
+      animeSide: false,
       awaiting: 0,
     });
   });
@@ -259,6 +260,8 @@ describe('music requests api', () => {
       music: 'auto',
       movie: 'auto',
       tv: 'manual',
+      // anime with nothing saved reads tv's (PR 4)
+      anime: 'manual',
       audiobook: 'auto',
     });
   });

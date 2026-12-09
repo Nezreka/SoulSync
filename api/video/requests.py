@@ -1013,9 +1013,11 @@ def register_routes(bp):
         # dedupes to a single download.
         claim_pids = sorted({int(r.get("profile_id") or 1) for r in claimed})
         # automatic, or held for a release pick (#2199): the approver's
-        # choice, else the kind's setting. youtube has nothing to pick
+        # choice, else the kind's setting (anime's for a show the anime rule
+        # places, read after its type is stored above). youtube has nothing
+        # to pick
         from core.requests import acquisition
-        vkind = acquisition.video_kind(req["kind"])
+        vkind = acquisition.video_kind(req["kind"], anime=_req_kind(db, req) == "anime")
         held = vkind is not None and acquisition.resolve(
             vkind, acquisition.override_from(body)) == acquisition.MANUAL
         try:

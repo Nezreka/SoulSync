@@ -288,3 +288,75 @@ def test_a_seerr_anime_ask_takes_the_anime_librarys_default(seerr):
                     headers=KEY(pid))
     assert r.status_code == 201, r.get_json()
     assert h.db.list_video_requests(profile_id=pid)[0]["quality_profile_id"] == ids["anime"]
+
+
+# ---- R-D4: anime gets its own approval setting, reading tv's until set ------
+
+class _Config:
+    def __init__(self):
+        self.data = {}
+
+    def get(self, key, default=None):
+        node = self.data
+        for k in key.split("."):
+            if not isinstance(node, dict) or k not in node:
+                return default
+            node = node[k]
+        return node
+
+    def set(self, key, value):
+        node = self.data
+        keys = key.split(".")
+        for k in keys[:-1]:
+            node = node.setdefault(k, {})
+        node[keys[-1]] = value
+
+
+def test_anime_reads_tvs_approval_setting_until_its_own_is_saved():
+    from core.requests import acquisition
+    cfg = _Config()
+    assert acquisition.modes(cfg)["anime"] == "auto"
+    cfg.set("requests.acquisition.tv", "manual")
+    assert acquisition.modes(cfg)["anime"] == "manual"
+    assert acquisition.set_modes({"anime": "auto"}, cfg)["anime"] == "auto"
+    assert acquisition.modes(cfg)["tv"] == "manual"
+    assert acquisition.resolve("anime", None, cfg) == "auto"
+    assert [acquisition.video_kind(k, anime=True) for k in ("movie", "show", "episode", "youtube")] == \
+        ["movie", "anime", "anime", None]
+
+
+@pytest.fixture()
+def modes_cfg(monkeypatch):
+    from core.requests import acquisition
+    cfg = _Config()
+    monkeypatch.setattr(acquisition, "_config", lambda config=None: config if config is not None else cfg)
+    return cfg
+
+
+def _episode_ask(db, tmdb, title, ep):
+    rid, _ = db.add_video_request(profile_id=5, requester_name="Maya", kind="episode", tmdb_id=tmdb,
+                                  title="%s S01E%02d" % (title, ep), season_number=1, episode_number=ep)
+    return rid
+
+
+def _approve(client, rid):
+    out = client.post("/api/video/requests/%d/approve" % rid).get_json()
+    assert out["success"], out
+    return out["acquisition"]
+
+
+def test_an_anime_approval_follows_animes_own_setting(world, modes_cfg):
+    client, db, _as_member, _ids = world
+    modes_cfg.set("requests.acquisition.tv", "manual")
+    # nothing saved for anime: it holds like tv
+    assert _approve(client, _episode_ask(db, FRIEREN, "Frieren", 3)) == "manual"
+    modes_cfg.set("requests.acquisition.anime", "auto")
+    assert _approve(client, _episode_ask(db, FRIEREN, "Frieren", 4)) == "auto"
+    assert _approve(client, _episode_ask(db, SEVERANCE, "Severance", 3)) == "manual"
+
+
+def test_with_no_anime_folder_every_show_follows_tv(no_anime, modes_cfg):
+    client, db, _as_member, _ids = no_anime
+    modes_cfg.set("requests.acquisition.tv", "manual")
+    modes_cfg.set("requests.acquisition.anime", "auto")
+    assert _approve(client, _episode_ask(db, FRIEREN, "Frieren", 3)) == "manual"

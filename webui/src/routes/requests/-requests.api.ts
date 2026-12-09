@@ -54,12 +54,14 @@ export function normalizeQuota(raw: Partial<RequestQuota> | null | undefined): R
 
 const ACQUISITION_KINDS = ['music', 'movie', 'tv', 'audiobook'] as const;
 
-/** every kind automatic unless the payload says manual (#2199). */
+/** every kind automatic unless the payload says manual (#2199). anime with
+ *  nothing said reads tv's, as the server does. */
 export function normalizeModes(
   raw: Partial<AcquisitionModes> | null | undefined,
 ): AcquisitionModes {
   const out = {} as AcquisitionModes;
   for (const kind of ACQUISITION_KINDS) out[kind] = raw?.[kind] === 'manual' ? 'manual' : 'auto';
+  out.anime = raw?.anime === 'manual' || raw?.anime === 'auto' ? raw.anime : out.tv;
   return out;
 }
 
@@ -82,6 +84,7 @@ export async function fetchMusicRequests(profileId: number): Promise<MusicReques
     asksFirst: payload.asks_first === true,
     quota: normalizeQuota(payload.quota),
     acquisition: normalizeModes(payload.acquisition),
+    animeSide: payload.anime_side === true,
     awaiting: Number(payload.awaiting) || 0,
   };
 }
