@@ -522,7 +522,7 @@ export function findOrphans(olderThanDays: number): Promise<{
   shared?: string[];
   /** each shared folder: what it's shared with */
   shared_with?: Record<string, string>;
-  /** finished torrents the client says are in error or missing their files */
+  /** finished torrents the client says are in error (a local error, not tracker trouble) */
   missing?: string[];
   error?: string;
 }> {

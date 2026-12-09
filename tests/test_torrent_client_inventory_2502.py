@@ -125,3 +125,12 @@ def test_wrong_shaped_answers_are_no_answer():
     a._rpc = lambda method, *p: {"aria2.tellActive": [], "aria2.tellWaiting": [],
                                  "aria2.tellStopped": full, "aria2.getGlobalOption": {"dir": "/dl"}}[method]
     assert a.inventory() is None
+
+
+def test_transmission_tracker_trouble_is_not_a_torrent_in_error():
+    a = TransmissionAdapter.__new__(TransmissionAdapter)
+    torrents = [{"name": "T%d" % e, "downloadDir": "/dl", "files": [], "percentDone": 1, "error": e}
+                for e in (0, 1, 2, 3)]
+    a._rpc = lambda method, args: {"torrent-get": {"torrents": torrents},
+                                   "session-get": {"download-dir": "/dl"}}[method]
+    assert [t["missing"] for t in a.inventory()["torrents"]] == [False, False, False, True]

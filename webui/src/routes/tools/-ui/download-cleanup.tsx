@@ -205,9 +205,10 @@ export function DownloadCleanupCard() {
           ))}
           {missing.length ? (
             <p className={s.muted} data-missing="">
-              Your client says {missing.join(', ')} {missing.length === 1 ? 'is' : 'are'} missing
-              {missing.length === 1 ? ' its' : ' their'} files. Remove{' '}
-              {missing.length === 1 ? 'it' : 'them'} from the client if they&apos;re gone for good.
+              Your client says {missing.join(', ')} {missing.length === 1 ? 'is' : 'are'} in error,
+              so
+              {missing.length === 1 ? ' it was' : ' they were'} left out. Remove{' '}
+              {missing.length === 1 ? 'it' : 'them'} from the client if the files are gone for good.
             </p>
           ) : null}
           {found && !found.length && !blocked ? (

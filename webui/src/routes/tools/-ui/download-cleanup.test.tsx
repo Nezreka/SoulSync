@@ -121,7 +121,7 @@ describe('download cleanup', () => {
     expect(
       await screen.findByText('Not checked: /downloads is shared with Soulseek.'),
     ).toBeTruthy();
-    expect(screen.getByText(/Lost.Film is missing its files/)).toBeTruthy();
+    expect(screen.getByText(/Lost.Film is in error/)).toBeTruthy();
   });
 
   it('puts a recycled entry back', async () => {

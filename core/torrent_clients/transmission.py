@@ -300,7 +300,8 @@ class TransmissionAdapter:
         torrents = [inventory_entry(t.get('downloadDir'),
                                     {t.get('name') or ''} | {top_name(f.get('name')) for f in t.get('files') or []},
                                     complete=float(t.get('percentDone') or 0) >= 1.0, name=t.get('name') or '',
-                                    missing=bool(t.get('error')))
+                                    # 3 is a local error (files gone, disk); 1 and 2 are only tracker trouble
+                                    missing=t.get('error') == 3)
                     for t in data['torrents']]
         return {"paths": [p for p in paths if p], "torrents": torrents}
 
