@@ -41,6 +41,14 @@ describe('mirrored playlist sort memory', () => {
     expect(loadTrackSort(7, 'added').sort).toBe('added');
   });
 
+  it('the default sort writes nothing', () => {
+    saveTrackSort(7, 'artist', 1);
+    saveTrackSort(7, 'custom', 1);
+    expect(window.localStorage.getItem('soulsync.mirrored.sort.7')).toBeNull();
+    saveTrackSort(8, 'added', 1, 'added'); // liked songs: newest first is its default
+    expect(window.localStorage.getItem('soulsync.mirrored.sort.8')).toBeNull();
+  });
+
   it('keeps the status filter for the tab, and clears it', () => {
     expect(loadStatusFilter(7)).toBeNull();
     saveStatusFilter(7, 'missing');

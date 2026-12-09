@@ -209,8 +209,18 @@ export function loadTrackSort(
   return { sort: fallback, seed: null };
 }
 
-export function saveTrackSort(playlistId: number | string, sort: TrackSort, seed: number): void {
+export function saveTrackSort(
+  playlistId: number | string,
+  sort: TrackSort,
+  seed: number,
+  fallback: TrackSort = 'custom',
+): void {
   try {
+    // the playlist's default needs no entry: opening a playlist never writes
+    if (sort === fallback) {
+      window.localStorage.removeItem(sortKey(playlistId));
+      return;
+    }
     window.localStorage.setItem(
       sortKey(playlistId),
       JSON.stringify(sort === 'shuffle' ? { sort, seed } : { sort }),
@@ -631,14 +641,15 @@ export function MirroredDetailModal({
     }
   };
   // the last sort this playlist was shown in, kept per playlist (#2511)
-  const [initialSort] = useState(() => loadTrackSort(playlistId, liked ? 'added' : 'custom'));
+  const defaultSort: TrackSort = liked ? 'added' : 'custom';
+  const [initialSort] = useState(() => loadTrackSort(playlistId, defaultSort));
   const [sort, setSort] = useState<TrackSort>(initialSort.sort);
   const [seed, setSeed] = useState(
     () => initialSort.seed ?? Math.floor(Math.random() * 2 ** 31) + 1,
   );
   useEffect(() => {
-    saveTrackSort(playlistId, sort, seed);
-  }, [playlistId, sort, seed]);
+    saveTrackSort(playlistId, sort, seed, defaultSort);
+  }, [playlistId, sort, seed, defaultSort]);
   // an empty playlist of yours opens straight onto finding songs for it
   const [addOpen, setAddOpen] = useState(own && role !== 'viewer' && tracks.length === 0);
   const [playing, setPlaying] = useState<PlaylistPlayMode | null>(null);
@@ -672,6 +683,18 @@ export function MirroredDetailModal({
   useEffect(() => {
     saveStatusFilter(playlistId, statusFilter);
   }, [playlistId, statusFilter]);
+  // a filter with nothing left in it (the last needs-attention row got
+  // fixed, or one restored from before) has no chip to turn it off: drop it
+  // instead of showing an empty list for good (#2511)
+  const filterCount =
+    statusFilter === null
+      ? null
+      : statusFilter === 'not_on_server' || statusFilter === 'duplicate'
+        ? (data.placement_counts?.[statusFilter] ?? 0)
+        : (data.status_counts?.[statusFilter] ?? 0);
+  useEffect(() => {
+    if (statusFilter !== null && filterCount === 0) setStatusFilter(null);
+  }, [statusFilter, filterCount]);
   // tracks nothing has checked against the library yet get checked now, so
   // the line says what's owned instead of "not checked yet" (#1910)
   const checkingLibrary = useLibraryCheck(

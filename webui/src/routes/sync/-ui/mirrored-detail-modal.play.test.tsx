@@ -4,19 +4,12 @@
  */
 
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { MirroredTrack } from '../-sync.mirrored';
 
 import { MirroredDetailModal, sortedOrder, sortTracks, TRACK_SORTS } from './mirrored-detail-modal';
 import { LikedArt } from './playlist-art';
-
-// each test opens a fresh playlist: the sort and filter memory (#2511) must
-// not carry from one test into the next
-beforeEach(() => {
-  window.localStorage.clear();
-  window.sessionStorage.clear();
-});
 
 const playPlaylist = vi.hoisted(() => vi.fn(async () => true));
 vi.mock('../../../features/playlists/play-playlist', () => ({ playPlaylist }));
@@ -138,6 +131,14 @@ describe('sort', () => {
     renderModal(MINE, EDITS);
     expect(screen.getByLabelText('Sort tracks')).toHaveValue('artist');
     expect(titles()).toEqual(['Bravo', 'Charlie', 'alpha']);
+  });
+
+  it('#2511: a kept filter with nothing left in it is dropped, never an empty list', () => {
+    // a filter kept from before, for a status no row has any more
+    window.sessionStorage.setItem('soulsync.mirrored.filter.3', 'missing');
+    renderModal(MINE, EDITS);
+    expect(titles()).toEqual(['Charlie', 'alpha', 'Bravo']);
+    expect(window.sessionStorage.getItem('soulsync.mirrored.filter.3')).toBeNull();
   });
 
   it('remove still takes the right track out of a sorted view', () => {
