@@ -2,7 +2,7 @@
 
 import type { ChartRow } from '../-charts.api';
 
-import { Art, Move, Owned, moveTitle } from './chart-row';
+import { Art, ChartSongActions, Move, Owned, moveTitle } from './chart-row';
 import s from './charts.module.css';
 
 function numberOneNote(top: ChartRow): string {
@@ -47,6 +47,8 @@ export function ChartHero({
           {row.owned === true ? <span className={s.factOwned}>In your library</span> : null}
           {row.owned === false ? <span>Not in your library</span> : null}
         </div>
+        {/* #2545: the #1 gets the same actions as every row */}
+        {kind === 'songs' ? <ChartSongActions row={row} className={s.heroActions} /> : null}
       </div>
     </section>
   );
@@ -84,6 +86,7 @@ export function ChartCards({
               {kind === 'songs' && r.album ? ` · ${r.album}` : ''}
             </span>
           </span>
+          {kind === 'songs' ? <ChartSongActions row={r} className={s.cardActions} /> : null}
         </li>
       ))}
     </ol>

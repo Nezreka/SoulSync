@@ -1,5 +1,11 @@
 import { Tooltip } from '@base-ui/react/tooltip';
-import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type UseQueryResult,
+} from '@tanstack/react-query';
 import {
   getRouteApi,
   useRouter,
@@ -105,8 +111,8 @@ import {
   libraryV2ArtistAliasesQueryOptions,
   libraryV2ArtistMatchStatusQueryOptions,
   libraryV2ArtistQueryOptions,
-  libraryV2AlbumsQueryOptions,
-  libraryV2ArtistsQueryOptions,
+  libraryV2AlbumsListQueryOptions,
+  libraryV2ArtistsListQueryOptions,
   libraryV2EnabledQueryOptions,
   libraryV2ImportStatusQueryOptions,
   libraryV2MirrorStatusQueryOptions,
@@ -164,7 +170,7 @@ import {
   fetchSongsToPlay,
   type LibrarySearch,
   type LibrarySong,
-  librarySongsQueryOptions,
+  librarySongsListQueryOptions,
   PLAY_ALL_LIMIT,
   readSongsResponse,
   shuffled,
@@ -309,6 +315,7 @@ import {
 import styles from './library-v2-page.module.css';
 import { LineIcon } from './line-icon';
 import { WatchlistIcon, WishlistIcon } from './list-icons';
+import { flattenUnique, LoadMore, useKeepRowInPlace, windowRange } from './load-more';
 import { MediaServerRecognitionBadges } from './media-server-badges';
 import { AlbumUpgradeButton } from './owned-album-upgrade';
 import { useArtistBack } from './owned-artist-back';
@@ -5318,6 +5325,10 @@ function UnmatchedImportsBanner() {
   );
 }
 
+/** #2548: the server's list page; a page that arrives as you scroll fades in
+ *  from its own first card instead of waiting out the whole stagger */
+const LIST_PAGE_SIZE = 75;
+
 /** #2108: the grids' card sizes; base is what their css picks on a desktop */
 const ARTIST_CARD_SIZES: CardSizeRange = { min: 130, max: 360, base: 200 };
 const ALBUM_CARD_SIZES: CardSizeRange = { min: 110, max: 320, base: 160 };
@@ -5364,11 +5375,11 @@ function ArtistIndexView() {
   // view can actually render it, not derived from the preference server-side
   // — so toggling the column is part of the query key and refetches, instead
   // of rendering "—" from an already-cached total_size_bytes: 0 payload.
-  const artistsQuery = useQuery(
-    libraryV2ArtistsQueryOptions({
+  // #2548: no page numbers, the next page loads as the list nears its end
+  const artistsQuery = useInfiniteQuery(
+    libraryV2ArtistsListQueryOptions({
       q: search.q,
       sort: search.sort,
-      page: search.page,
       monitored: search.monitored,
       includeSize: isTableView && Boolean(artistTableColumns.size),
       letter: search.letter,
@@ -5385,9 +5396,12 @@ function ArtistIndexView() {
     }),
   );
 
-  const artists = artistsQuery.data?.artists ?? [];
+  const artists = useMemo(
+    () => flattenUnique(artistsQuery.data?.pages, (p) => p.artists, (a) => a.id),
+    [artistsQuery.data],
+  );
   // #2109: pick several artists, run one action on them all. shift-click
-  // ranges follow the page's order
+  // ranges follow the list's order
   const pageOrder = useMemo(() => artists.map((a) => a.id), [artists]);
   const selection = useArtistSelection(pageOrder);
   // #2108: each grid keeps its own card size, through a trip to the table
@@ -5404,10 +5418,19 @@ function ArtistIndexView() {
   }, [profileId, search]);
   // ...and the trip to an artist and back lands where you were
   const scrollAnchor = useIndexScrollMemory(
-    JSON.stringify([search.view, search.sort, search.dir, search.page, search.q]),
+    JSON.stringify([search.view, search.sort, search.dir, search.q]),
     !artistsQuery.isLoading && artists.length > 0,
   );
-  const pagination = artistsQuery.data?.pagination;
+  const pagination = artistsQuery.data?.pages[0]?.pagination;
+  // a later page or a refresh failing keeps the list; only nothing to show is an error
+  const listFailed = artistsQuery.isError && !artistsQuery.data;
+  // a window with no rows but more pages either side is still loading them
+  const morePages = artistsQuery.hasNextPage || artistsQuery.hasPreviousPage;
+  const artistRange = windowRange(
+    artistsQuery.data?.pageParams[0] as number | undefined,
+    pagination?.limit ?? LIST_PAGE_SIZE,
+    artists.length,
+  );
   const hasActiveArtistFilters =
     Boolean(search.q.trim()) ||
     search.monitored !== 'all' ||
@@ -5423,7 +5446,8 @@ function ArtistIndexView() {
     Boolean(search.credit);
   const hasNoArtistResults =
     !artistsQuery.isLoading &&
-    !artistsQuery.isError &&
+    !listFailed &&
+    !morePages &&
     artists.length === 0 &&
     (hasActiveArtistFilters || (pagination?.total_count ?? 0) > 0);
   // iss29-C03: a FAILED fetch is not an empty library. `retry: 1` means that
@@ -5436,7 +5460,8 @@ function ArtistIndexView() {
   // the end, is "no artists match", not "import your library"
   const isEmpty =
     !artistsQuery.isLoading &&
-    !artistsQuery.isError &&
+    !listFailed &&
+    !morePages &&
     artists.length === 0 &&
     !hasActiveArtistFilters &&
     (pagination?.total_count ?? 0) === 0;
@@ -5453,8 +5478,12 @@ function ArtistIndexView() {
     window.showLibraryDownloadsSection?.();
   }, []);
 
+  // #2548: a page dropped or added above the screen never moves what you see
+  const pageRef = useRef<HTMLDivElement>(null);
+  useKeepRowInPlace(pageRef, '[data-artist-id], tbody tr', artistsQuery.data?.pageParams[0]);
+
   return (
-    <div className={styles.page}>
+    <div className={styles.page} ref={pageRef}>
       <header className={`${styles.header} library-header`}>
         <div>
           <h1 className={styles.title}>Library</h1>
@@ -5559,9 +5588,20 @@ function ArtistIndexView() {
 
       <SongMatchesStrip />
 
+      {/* #2548: the window's top dropped off as you scrolled; this brings it back */}
+      {listFailed ? null : (
+        <LoadMore
+          query={artistsQuery}
+          direction="previous"
+          total={pagination?.total_count ?? artists.length}
+          noun="artists"
+          className={styles.pagination}
+        />
+      )}
+
       {artistsQuery.isLoading ? (
         <div className={styles.loading}>Loading…</div>
-      ) : artistsQuery.isError ? (
+      ) : listFailed ? (
         // iss29-C03: say the list could not be loaded. Anything else here is a
         // statement about the user's library derived from a failed request.
         <div className={styles.emptyState}>
@@ -5579,7 +5619,7 @@ function ArtistIndexView() {
           <p>
             {hasActiveArtistFilters
               ? 'Try a different name or reset the filters.'
-              : 'There are no artists on this page.'}
+              : 'There are no artists to show.'}
           </p>
           <SongMatchesNote />
           <button
@@ -5607,7 +5647,7 @@ function ArtistIndexView() {
               });
             }}
           >
-            {hasActiveArtistFilters ? 'Reset filters' : 'Back to first page'}
+            {hasActiveArtistFilters ? 'Reset filters' : 'Start over'}
           </button>
           <LibrarySearchFallback noun="artists" />
         </div>
@@ -5631,12 +5671,15 @@ function ArtistIndexView() {
         </ShowMissingProvider>
       )}
 
-      <PageNav
-        pagination={pagination}
-        id="library-pagination"
-        onStep={(step) => void navigate({ search: (p) => ({ ...p, page: p.page + step }) })}
-        onGo={(to) => void navigate({ search: (p) => ({ ...p, page: to }) })}
-      />
+      {listFailed ? null : (
+        <LoadMore
+          query={artistsQuery}
+          {...artistRange}
+          total={pagination?.total_count ?? artists.length}
+          noun="artists"
+          className={styles.pagination}
+        />
+      )}
     </div>
   );
 }
@@ -5664,11 +5707,11 @@ function AlbumIndexView() {
     search.q,
     (value) => void navigate({ search: (prev) => ({ ...prev, q: value, page: 1 }), replace: true }),
   );
-  const albumsQuery = useQuery(
-    libraryV2AlbumsQueryOptions({
+  // #2548: no page numbers, the next page loads as the list nears its end
+  const albumsQuery = useInfiniteQuery(
+    libraryV2AlbumsListQueryOptions({
       q: search.q,
       albumSort: search.albumSort,
-      page: search.page,
       monitored: search.monitored,
       letter: search.letter,
       source: search.source,
@@ -5676,8 +5719,32 @@ function AlbumIndexView() {
       holiday: search.holiday,
     }),
   );
-  const albums = albumsQuery.data?.albums ?? [];
-  const pagination = albumsQuery.data?.pagination;
+  const albums = useMemo(
+    () => flattenUnique(albumsQuery.data?.pages, (p) => p.albums, (a) => a.id),
+    [albumsQuery.data],
+  );
+  const pagination = albumsQuery.data?.pages[0]?.pagination;
+  const listFailed = albumsQuery.isError && !albumsQuery.data;
+  const morePages = albumsQuery.hasNextPage || albumsQuery.hasPreviousPage;
+  const albumRange = windowRange(
+    albumsQuery.data?.pageParams[0] as number | undefined,
+    pagination?.limit ?? LIST_PAGE_SIZE,
+    albums.length,
+  );
+  // the trip to an album and back lands where you were, as artists do
+  const scrollAnchor = useIndexScrollMemory(
+    JSON.stringify([
+      'albums',
+      search.albumSort,
+      search.q,
+      search.monitored,
+      search.letter,
+      search.source,
+      search.review,
+      search.holiday,
+    ]),
+    !albumsQuery.isLoading && albums.length > 0,
+  );
   const filtered =
     Boolean(search.q.trim()) ||
     search.monitored !== 'all' ||
@@ -5686,8 +5753,12 @@ function AlbumIndexView() {
     Boolean(search.review) ||
     Boolean(search.holiday);
 
+  // #2548: a page dropped or added above the screen never moves what you see
+  const pageRef = useRef<HTMLDivElement>(null);
+  useKeepRowInPlace(pageRef, '[data-album-id]', albumsQuery.data?.pageParams[0]);
+
   return (
-    <div className={styles.page}>
+    <div className={styles.page} ref={pageRef}>
       <header className={`${styles.header} library-header`}>
         <div>
           <h1 className={styles.title}>Library</h1>
@@ -5742,11 +5813,23 @@ function AlbumIndexView() {
 
       <LibraryAlphabetBar />
 
+      <div ref={scrollAnchor} aria-hidden="true" />
+
       <SongMatchesStrip />
+
+      {listFailed ? null : (
+        <LoadMore
+          query={albumsQuery}
+          direction="previous"
+          total={pagination?.total_count ?? albums.length}
+          noun="albums"
+          className={styles.pagination}
+        />
+      )}
 
       {albumsQuery.isLoading ? (
         <div className={styles.loading}>Loading albums…</div>
-      ) : albumsQuery.isError ? (
+      ) : listFailed ? (
         <div className={styles.emptyState}>
           <h2>Could not load your albums</h2>
           <p>{mutationErrorMessage(albumsQuery.error, 'The album list failed to load.')}</p>
@@ -5754,7 +5837,7 @@ function AlbumIndexView() {
             Try again
           </button>
         </div>
-      ) : albums.length === 0 ? (
+      ) : albums.length === 0 && morePages ? null : albums.length === 0 ? (
         <div className={styles.emptyState}>
           <h2>{filtered ? 'No albums match this view' : 'No albums yet'}</h2>
           <SongMatchesNote />
@@ -5769,7 +5852,7 @@ function AlbumIndexView() {
           {albums.map((album, index) => (
             <AlbumListCard
               key={album.id}
-              index={index}
+              index={index % LIST_PAGE_SIZE}
               album={album}
               onOpen={() => void navigate({ search: (p) => ({ ...p, album: album.id }) })}
               onOpenArtist={openArtist}
@@ -5778,11 +5861,15 @@ function AlbumIndexView() {
         </div>
       )}
 
-      <PageNav
-        pagination={pagination}
-        onStep={(step) => void navigate({ search: (p) => ({ ...p, page: p.page + step }) })}
-        onGo={(to) => void navigate({ search: (p) => ({ ...p, page: to }) })}
-      />
+      {listFailed ? null : (
+        <LoadMore
+          query={albumsQuery}
+          {...albumRange}
+          total={pagination?.total_count ?? albums.length}
+          noun="albums"
+          className={styles.pagination}
+        />
+      )}
     </div>
   );
 }
@@ -6008,15 +6095,39 @@ function SongIndexView() {
     (value) => void navigate({ search: (prev) => ({ ...prev, q: value, page: 1 }) }),
   );
   const asked = songSearch(search);
-  const songsQuery = useQuery(librarySongsQueryOptions(profileId, asked));
-  const pagination = songsQuery.data?.pagination;
-  let songs: LibrarySong[] = [];
-  let failed = songsQuery.isError;
-  try {
-    songs = readSongsResponse(songsQuery.data).songs;
-  } catch {
-    failed = true;
-  }
+  // #2548: no page numbers, the next page loads as the list nears its end
+  const songsQuery = useInfiniteQuery(librarySongsListQueryOptions(profileId, asked));
+  const pagination = songsQuery.data?.pages[0]?.pagination;
+  // the last filter's list, shown while this one loads: its first page only,
+  // never an old window, and nothing more is asked for under it
+  const placeholder = songsQuery.isPlaceholderData;
+  const { songs, unreadable } = useMemo(() => {
+    const pages = songsQuery.data?.pages ?? [];
+    try {
+      return {
+        songs: flattenUnique(
+          placeholder ? pages.slice(0, 1) : pages,
+          (p) => readSongsResponse(p).songs,
+          (s) => s.id,
+        ),
+        unreadable: false,
+      };
+    } catch {
+      return { songs: [] as LibrarySong[], unreadable: true };
+    }
+  }, [songsQuery.data, placeholder]);
+  const failed = (songsQuery.isError && !songsQuery.data) || unreadable;
+  const morePages = !placeholder && (songsQuery.hasNextPage || songsQuery.hasPreviousPage);
+  const songRange = windowRange(
+    songsQuery.data?.pageParams[0] as number | undefined,
+    pagination?.limit ?? LIST_PAGE_SIZE,
+    songs.length,
+  );
+  // the trip to a song's album and back lands where you were
+  const songScroll = useIndexScrollMemory(
+    JSON.stringify(['songs', asked]),
+    !songsQuery.isPending && songs.length > 0,
+  );
   const q = search.q.trim();
   const filtered =
     Boolean(q) || search.dupes || Boolean(search.quality) || (search.letter || 'all') !== 'all';
@@ -6074,8 +6185,12 @@ function SongIndexView() {
     },
   ] as const;
 
+  // #2548: a page dropped or added above the screen never moves what you see
+  const pageRef = useRef<HTMLDivElement>(null);
+  useKeepRowInPlace(pageRef, '[data-song-id]', songsQuery.data?.pageParams[0]);
+
   return (
-    <div className={styles.page}>
+    <div className={styles.page} ref={pageRef}>
       <header className={`${styles.header} library-header`}>
         <div>
           <h1 className={styles.title}>Library</h1>
@@ -6155,6 +6270,18 @@ function SongIndexView() {
 
       <LibraryAlphabetBar />
 
+      <div ref={songScroll} aria-hidden="true" />
+
+      {failed || placeholder ? null : (
+        <LoadMore
+          query={songsQuery}
+          direction="previous"
+          total={pagination?.total_count ?? songs.length}
+          noun="songs"
+          className={styles.pagination}
+        />
+      )}
+
       {songsQuery.isPending ? (
         <LibrarySongSkeleton />
       ) : failed ? (
@@ -6165,7 +6292,7 @@ function SongIndexView() {
             Try again
           </button>
         </div>
-      ) : songs.length === 0 ? (
+      ) : songs.length === 0 && morePages ? null : songs.length === 0 ? (
         <div className={styles.emptyState}>
           <h2>{filtered ? 'No songs match this view' : 'No songs yet'}</h2>
           <LibrarySearchFallback noun="songs" />
@@ -6183,11 +6310,16 @@ function SongIndexView() {
         />
       )}
 
-      <PageNav
-        pagination={pagination}
-        onStep={(step) => void navigate({ search: (p) => ({ ...p, page: p.page + step }) })}
-        onGo={(to) => void navigate({ search: (p) => ({ ...p, page: to }) })}
-      />
+      {failed || placeholder ? null : (
+        <LoadMore
+          query={songsQuery}
+          {...songRange}
+          total={pagination?.total_count ?? songs.length}
+          noun="songs"
+          capped={pagination?.total_capped === true}
+          className={styles.pagination}
+        />
+      )}
     </div>
   );
 }
@@ -6645,7 +6777,7 @@ function ArtistCards({
       {artists.map((artist, index) => (
         <ArtistCard
           key={artist.id}
-          index={index}
+          index={index % LIST_PAGE_SIZE}
           artist={artist}
           upgradable={upgradable.get(artist.id)}
           selection={selection}
@@ -6760,7 +6892,7 @@ function ArtistTable({
               <th className={styles.colSelect}>
                 <SelectBox
                   checked={artists.length > 0 && artists.every((a) => selection.selected.has(a.id))}
-                  label="Select every artist on this page"
+                  label="Select every artist shown"
                   onToggle={() =>
                     selection.setMany(
                       artists.map((a) => a.id),

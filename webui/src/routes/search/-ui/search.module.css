@@ -711,14 +711,23 @@
   font-size: 11.5px;
   color: var(--sp-faint);
   text-align: right;
+  /* #2547: the number sits under play; a click there is a click on play */
+  pointer-events: none;
 }
 
 .trackPlay {
   /* hidden by opacity, never display: a display:none button can't take focus,
      and keyboard users reach play by tabbing to it */
   opacity: 0;
-  justify-self: end;
-  padding: 0;
+  /* #2547: the whole first column plays, edge of the row to the cover. a
+     14px button left the rest of the column opening the download modal */
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  align-self: stretch;
+  justify-self: stretch;
+  margin: -9px -6px -9px -10px;
+  padding: 0 6px 0 10px;
   border: none;
   background: none;
   cursor: pointer;
@@ -737,6 +746,18 @@
 .trackRow:hover .trackPlay,
 .trackRow:focus-within .trackPlay {
   opacity: 1;
+}
+
+/* #2547: a touch tablet wider than a phone never hovers: play shows for good
+   there too, so a tap on it is never a tap on something unseen */
+@media (hover: none) {
+  .trackNum {
+    opacity: 0;
+  }
+
+  .trackPlay {
+    opacity: 1;
+  }
 }
 
 .thumb {

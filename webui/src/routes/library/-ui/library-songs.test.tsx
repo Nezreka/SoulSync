@@ -1,5 +1,5 @@
 import { createMemoryHistory } from '@tanstack/react-router';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppRouterProvider, createAppRouter } from '@/app/router';
@@ -63,6 +63,8 @@ let canWrite = true;
 let songs: LibrarySong[] = PROOF;
 let songTotal = 2;
 let capped = false;
+/** #2548: pages past the first; 0 keeps the list to one page */
+let songPages = 0;
 let artistRows: { id: number; name: string }[] = [{ id: 1, name: 'Morgan Wallen' }];
 let copiesRows: LibrarySong[] = [];
 /** the disk refuses the delete: the route answers success with a failed item */
@@ -110,7 +112,15 @@ function stubFetch() {
         const page = Number(new URL(url, 'http://x').searchParams.get('page') ?? 1);
         body = {
           success: true,
-          songs,
+          // a later page's songs are other songs: their ids move on
+          songs:
+            page > 1
+              ? songs.map((x) => ({
+                  ...x,
+                  id: Number(x.id) + (page - 1) * 100,
+                  track_id: Number(x.track_id) + (page - 1) * 100,
+                }))
+              : songs,
           pagination: {
             page,
             limit: 75,
@@ -118,7 +128,7 @@ function stubFetch() {
             total_capped: capped,
             total_pages: Math.max(1, Math.ceil(songTotal / 75)),
             has_prev: page > 1,
-            has_next: false,
+            has_next: page < songPages,
           },
         };
       } else if (url.includes('/api/library/v2/artists')) {
@@ -158,6 +168,7 @@ beforeEach(() => {
   songs = PROOF;
   songTotal = 2;
   capped = false;
+  songPages = 0;
   artistRows = [{ id: 1, name: 'Morgan Wallen' }];
   copiesRows = [];
   fileDeleteFails = false;
@@ -370,32 +381,47 @@ describe('best in class: playing', () => {
     delete window.playTrackList;
   });
 
-  it('numbered pages: a click on one opens that page', async () => {
+  it('#2548: no page numbers, the next page joins the list as you scroll', async () => {
     songs = THREE;
-    songTotal = 75 * 12;
+    songTotal = 75 * 3;
+    songPages = 3;
     renderPage('/library?section=songs&page=6');
-    await screen.findByText('You Proof');
-    const nav = await screen.findByRole('navigation', { name: 'Pages' });
-    const labels = within(nav)
-      .getAllByRole('button')
-      .map((b) => b.getAttribute('aria-label'));
-    expect(labels).toEqual([
-      'Previous page',
-      'Page 1',
-      'Page 4',
-      'Page 5',
-      'Page 6',
-      'Page 7',
-      'Page 8',
-      'Page 12',
-      'Next page',
-    ]);
-    expect(within(nav).getByRole('button', { name: 'Page 6' }).getAttribute('aria-current')).toBe(
-      'page',
-    );
-    fireEvent.click(within(nav).getByRole('button', { name: 'Page 12' }));
-    await waitFor(() => expect(lastSongsParams().get('page')).toBe('12'));
+    await screen.findAllByText('You Proof', undefined, { timeout: 10_000 });
+    expect(screen.queryByRole('navigation', { name: 'Pages' })).toBeNull();
+    // the list starts at its top whatever page an old link names
+    expect(lastSongsParams().get('page')).toBe('1');
+    expect(screen.getByText('1 to 3 of 225 songs')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await waitFor(() => expect(lastSongsParams().get('page')).toBe('2'), { timeout: 10_000 });
+    // page two is added under page one, not swapped in for it
+    await waitFor(() => expect(screen.getAllByText('You Proof')).toHaveLength(2), {
+      timeout: 10_000,
+    });
+    // the filters ride along on every page
+    expect(lastSongsParams().get('limit')).toBe('75');
   });
+
+  it('#2548: while a new filter loads, the old list shows its first page only, nothing more', async () => {
+    songs = THREE;
+    songTotal = 75 * 3;
+    songPages = 3;
+    holdSearch = 'zzz';
+    const { router } = renderPage('/library?section=songs');
+    await screen.findAllByText('You Proof', undefined, { timeout: 10_000 });
+    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    await waitFor(() => expect(screen.getAllByText('You Proof')).toHaveLength(2), {
+      timeout: 10_000,
+    });
+    await act(async () => {
+      await router.navigate({ to: '/library', search: (p) => ({ ...p, q: 'zzz' }) as never });
+    });
+    await waitFor(() => expect(lastSongsParams().get('search')).toBe('zzz'), { timeout: 10_000 });
+    // the old filter's second page is gone, and no Load more asks under it
+    await waitFor(() => expect(screen.getAllByText('You Proof')).toHaveLength(1), {
+      timeout: 10_000,
+    });
+    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+  }, 30_000);
 
   it('the playing song wears moving bars, still ones when paused', async () => {
     songs = THREE;

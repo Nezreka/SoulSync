@@ -20,6 +20,10 @@ export interface ChartRow {
   image?: string | null;
   deezer_id?: string | null;
   apple_id?: string | null;
+  /** #2545: the song's real album on deezer; the apple feed has none */
+  album_id?: string | null;
+  /** deezer's explicit flag; null when the feed doesn't say */
+  explicit?: boolean | null;
   owned: boolean | null;
   /** an owned song's library file, so play starts from the library */
   file_path?: string | null;
