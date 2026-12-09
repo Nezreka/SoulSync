@@ -397,3 +397,166 @@ def test_removed_and_paused_torrents_leave_the_read():
     a._remove_sync("aa", False)
     a._pause_sync("bb")
     assert "aa" not in board._watched and "bb" not in board._watched
+
+
+# --- round 3: logins that survive sharing ---------------------------------------
+
+class _DelugeWeb:
+    """a deluge web api: a session is good once auth.login said yes, until
+    expire() drops every cookie it handed out"""
+
+    def __init__(self):
+        self.logins = 0
+        self.calls = []
+        self.good = set()
+        self.denied = 0
+        self.lock = threading.Lock()
+
+    def expire(self):
+        with self.lock:
+            self.good.clear()
+
+    def session(self):
+        web = self
+        s = MagicMock()
+
+        def post(url, json=None, **kw):
+            method = json["method"]
+            with web.lock:
+                web.calls.append(method)
+                if method == "auth.login":
+                    web.logins += 1
+                    web.good.add(id(s))
+                    return _resp(200, {"result": True, "error": None, "id": json["id"]})
+                authed = id(s) in web.good
+            time.sleep(0.02)
+            if not authed:
+                with web.lock:
+                    web.denied += 1
+                return _resp(200, {"result": None, "id": json["id"],
+                                   "error": {"message": "Not authenticated", "code": 1}})
+            if method == "core.get_torrents_status":
+                ids = json["params"][0].get("id") or []
+                return _resp(200, {"result": {h: {"name": h, "state": "Downloading", "progress": 40.0,
+                                                  "total_size": 10, "total_done": 4,
+                                                  "download_payload_rate": 9} for h in ids},
+                                   "error": None, "id": json["id"]})
+            if method == "core.add_torrent_magnet":
+                return _resp(200, {"result": "ab" * 20, "error": None, "id": json["id"]})
+            return _resp(200, {"result": True, "error": None, "id": json["id"]})
+        s.post.side_effect = post
+        return s
+
+
+def _deluge_config(monkeypatch):
+    import core.torrent_clients.deluge as d
+    _config(monkeypatch, {"torrent_client.type": "deluge", "torrent_client.url": "http://deluge:8112",
+                          "torrent_client.password": "pw"})
+    web = _DelugeWeb()
+    monkeypatch.setattr(d.http_requests, "Session", web.session)
+    return web
+
+
+def test_deluge_a_poll_before_any_add_logs_in_once_and_works(monkeypatch):
+    # a restart resumes polling before anything is added: the first call must
+    # log in, not publish a bare session every other call then shares
+    import core.torrent_clients as tc
+    web = _deluge_config(monkeypatch)
+    st = tc.get_active_adapter()._get_status_sync("aa")
+    assert st is not None and st.download_speed == 9
+    assert tc.get_active_adapter()._add_torrent_sync("magnet:?xt=urn:btih:ab", "music", None) == "ab" * 20
+    assert web.logins == 1, web.calls
+    # it logged in first: no call went out on a session that wasn't logged in
+    assert web.calls[0] == "auth.login" and web.denied == 0, web.calls
+
+
+def test_deluge_an_expired_session_logs_in_again_once(monkeypatch):
+    import core.torrent_clients as tc
+    web = _deluge_config(monkeypatch)
+    assert tc.get_active_adapter()._get_all_sync() == []
+    web.expire()
+    out = []
+
+    def call():
+        out.append(tc.get_active_adapter()._rpc_sync("web.connected", []))
+    threads = [threading.Thread(target=call) for _ in range(12)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert out == [True] * 12
+    assert web.logins == 2, web.calls       # the first login and one more
+
+
+def test_qbit_a_client_that_is_down_costs_one_login_not_one_each(monkeypatch):
+    import core.torrent_clients.qbittorrent as q
+    a = _qbit()
+    logins = []
+    lock = threading.Lock()
+
+    def make_session():
+        s = MagicMock()
+
+        def post(url, **kw):
+            with lock:
+                logins.append(url)
+            time.sleep(0.4)            # the login's timeout
+            raise ConnectionError("refused")
+        s.post.side_effect = post
+        return s
+    monkeypatch.setattr(q.http_requests, "Session", make_session)
+    out = []
+    t0 = time.monotonic()
+    threads = [threading.Thread(target=lambda: out.append(a._call("GET", "/api/v2/torrents/info")))
+               for _ in range(10)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    took = time.monotonic() - t0
+    assert out == [None] * 10
+    assert len(logins) == 1, len(logins)
+    assert took < 2.0, took          # one timeout, not ten in a row
+    # a poll right after doesn't wait out another timeout
+    assert a._call("GET", "/api/v2/torrents/info") is None
+    assert len(logins) == 1
+    # but a connection test the user asked for tries again
+    assert a._check_connection_sync() is False
+    assert len(logins) == 2
+
+
+def test_a_paused_torrent_is_read_again_not_reported_gone():
+    # the seeding check calls get right after a pause: an id left in the last
+    # read's asked list came back None ("gone") and the torrent was released
+    calls = []
+
+    def fetch(ids):
+        calls.append(list(ids))
+        return [_st(i, state="paused") for i in ids]
+    board = StatusBoard(fetch, max_age=60)
+    assert board.get("bb") is not None
+    board.forget("bb")
+    st = board.get("bb")
+    assert st is not None and st.state == "paused"
+    assert len(calls) == 2
+
+
+def test_the_adapter_reads_a_paused_torrent_again():
+    a = _qbit()
+    a._stop_start = lambda *args: True
+    a._fetch_many_sync = lambda ids: [_st(i, state="paused") for i in ids]
+    board = sb.board_of(a)
+    board._max_age = 60
+    assert a._get_status_sync("bb") is not None
+    a._pause_sync("bb")
+    assert a._get_status_sync("bb") is not None
+
+
+def test_shared_entries_nobody_uses_are_dropped():
+    old = sb.shared_client("qbittorrent", "http://qbit:8080", "admin", "old")
+    old.used -= sb._IDLE_SECONDS + 1
+    new = sb.shared_client("qbittorrent", "http://qbit:8080", "admin", "new")
+    assert old.key not in sb._SHARED and new.key in sb._SHARED
+    # the one asked for is never the one dropped
+    new.used -= sb._IDLE_SECONDS + 1
+    assert sb.shared_client("qbittorrent", "http://qbit:8080", "admin", "new") is new

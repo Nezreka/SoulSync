@@ -21,7 +21,9 @@ import requests as http_requests
 from core.settings import config_manager
 from core.async_utils import run_control
 from core.torrent_clients.base import TorrentStatus, normalize_client_url, tracker_host
-from core.torrent_clients.status_board import SharedClient, board_of, chunks, forget_torrent, shared_client
+from core.torrent_clients.status_board import (
+    SharedClient, board_of, chunks, drop_session, ensure_login, forget_torrent,
+    shared_client)
 from utils.logging_config import get_logger
 
 logger = get_logger("torrent.qbittorrent")
@@ -149,7 +151,8 @@ class QBittorrentAdapter:
 
     def _check_connection_sync(self) -> bool:
         try:
-            sess = self._ensure_session_sync()
+            # the user asked: try now, even if a login just failed
+            sess = self._ensure_session_sync(retry_failed=True)
             if sess is None:
                 return False
             resp = sess.get(f"{self._url}/api/v2/app/version", timeout=self.DEFAULT_TIMEOUT)
@@ -158,46 +161,48 @@ class QBittorrentAdapter:
             logger.error("qBittorrent connection probe failed: %s", e)
             return False
 
-    def _ensure_session_sync(self) -> Optional[http_requests.Session]:
-        auth = self._auth()
-        with auth._session_lock:
-            if auth._session is not None:
-                return auth._session
-            sess = http_requests.Session()
-            # No-auth setup — skip login.
-            if not self._username and not self._password:
-                auth._session = sess
-                return sess
-            try:
-                resp = sess.post(
-                    f"{self._url}/api/v2/auth/login",
-                    data={'username': self._username, 'password': self._password},
-                    # qBittorrent rejects login attempts that arrive without a
-                    # Referer matching its configured host (CSRF guard). Sending
-                    # the WebUI's own URL satisfies the check.
-                    headers={'Referer': self._url},
-                    timeout=self.DEFAULT_TIMEOUT,
-                )
-                body = resp.text.strip()
-                has_sid = bool(sess.cookies.get('SID'))
-                # qBittorrent reports BAD credentials as HTTP 200 + body "Fails."
-                # (it does NOT use a 4xx). SUCCESS is the SID auth cookie and/or a
-                # success body: "Ok." on <= 5.1, or an empty HTTP 204 on 5.2.0+,
-                # which changed /api/v2/auth/login to return 204 No Content.
-                # The old check required body == "Ok." and so rejected 5.2.0+.
-                login_ok = (
-                    resp.ok
-                    and body.lower() != 'fails.'
-                    and (has_sid or resp.status_code == 204 or body in ('', 'Ok.'))
-                )
-                if not login_ok:
-                    logger.error("qBittorrent login failed: HTTP %s body=%r", resp.status_code, resp.text[:200])
-                    return None
-                auth._session = sess
-                return sess
-            except Exception as e:
-                logger.error("qBittorrent login error: %s", e)
+    def _ensure_session_sync(self, *, retry_failed: bool = False) -> Optional[http_requests.Session]:
+        # one login at a time for the client, outside its lock: with the
+        # session shared process wide (#2527), a login held under the lock
+        # made every poller queue behind it, N x 15s against a qBittorrent
+        # that's down. a failed login is remembered for a few seconds
+        return ensure_login(self._auth(), self._login_sync,
+                            wait=self.DEFAULT_TIMEOUT + 5, retry_failed=retry_failed)
+
+    def _login_sync(self) -> Optional[http_requests.Session]:
+        sess = http_requests.Session()
+        # No-auth setup — skip login.
+        if not self._username and not self._password:
+            return sess
+        try:
+            resp = sess.post(
+                f"{self._url}/api/v2/auth/login",
+                data={'username': self._username, 'password': self._password},
+                # qBittorrent rejects login attempts that arrive without a
+                # Referer matching its configured host (CSRF guard). Sending
+                # the WebUI's own URL satisfies the check.
+                headers={'Referer': self._url},
+                timeout=self.DEFAULT_TIMEOUT,
+            )
+            body = resp.text.strip()
+            has_sid = bool(sess.cookies.get('SID'))
+            # qBittorrent reports BAD credentials as HTTP 200 + body "Fails."
+            # (it does NOT use a 4xx). SUCCESS is the SID auth cookie and/or a
+            # success body: "Ok." on <= 5.1, or an empty HTTP 204 on 5.2.0+,
+            # which changed /api/v2/auth/login to return 204 No Content.
+            # The old check required body == "Ok." and so rejected 5.2.0+.
+            login_ok = (
+                resp.ok
+                and body.lower() != 'fails.'
+                and (has_sid or resp.status_code == 204 or body in ('', 'Ok.'))
+            )
+            if not login_ok:
+                logger.error("qBittorrent login failed: HTTP %s body=%r", resp.status_code, resp.text[:200])
                 return None
+            return sess
+        except Exception as e:
+            logger.error("qBittorrent login error: %s", e)
+            return None
 
     def _call(self, method: str, path: str, **kwargs) -> Optional[http_requests.Response]:
         sess = self._ensure_session_sync()
@@ -213,10 +218,7 @@ class QBittorrentAdapter:
             # again, so each fresh login was thrown away by the next caller's
             # stale 403 and qBittorrent saw a burst of logins (#2527)
             if resp.status_code == 403:
-                auth = self._auth()
-                with auth._session_lock:
-                    if auth._session is sess:
-                        auth._session = None
+                drop_session(self._auth(), sess)
                 sess = self._ensure_session_sync()
                 if sess is None:
                     return None

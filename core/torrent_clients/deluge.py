@@ -22,7 +22,8 @@ from core.settings import config_manager
 from core.async_utils import run_control
 from core.torrent_clients.base import TorrentStatus, normalize_client_url, tracker_host
 from core.torrent_clients.status_board import (
-    SharedClient, board_of, chunks, forget_torrent, shared_client)
+    SharedClient, board_of, chunks, drop_session, ensure_login, forget_torrent,
+    shared_client)
 from utils.logging_config import get_logger
 
 logger = get_logger("torrent.deluge")
@@ -116,7 +117,8 @@ class DelugeAdapter:
         return await run_control(self._check_connection_sync)
 
     def _check_connection_sync(self) -> bool:
-        sess = self._ensure_session_sync()
+        # the user asked: try now, even if a login just failed
+        sess = self._ensure_session_sync(retry_failed=True)
         if sess is None:
             return False
         # web.connected() returns True iff the WebUI's daemon link is up.
@@ -128,33 +130,57 @@ class DelugeAdapter:
         # Fall back to a generic auth probe.
         return self._rpc_sync('auth.check_session', []) is not None
 
-    def _ensure_session_sync(self) -> Optional[http_requests.Session]:
-        with self._auth()._session_lock:
-            if self._auth()._session is not None:
-                return self._auth()._session
-            sess = http_requests.Session()
-            self._auth()._session = sess
-        # Log in. auth.login takes the password as a single positional arg.
-        result = self._rpc_sync('auth.login', [self._password])
+    def _ensure_session_sync(self, *, retry_failed: bool = False) -> Optional[http_requests.Session]:
+        """the client's logged in session. the session is shared process wide
+        (#2527), so it is only handed out once auth.login said yes: a bare
+        one published early answered "Not authenticated" to every call
+        everywhere. one login at a time, a failed one remembered briefly"""
+        return ensure_login(self._auth(), self._login_sync,
+                            wait=self.DEFAULT_TIMEOUT + 5, retry_failed=retry_failed)
+
+    def _login_sync(self) -> Optional[http_requests.Session]:
+        sess = http_requests.Session()
+        # auth.login takes the password as a single positional arg.
+        result, _err = self._post_sync(sess, 'auth.login', [self._password])
         if result is not True:
             logger.error("Deluge auth.login returned %r", result)
-            with self._auth()._session_lock:
-                self._auth()._session = None
             return None
-        with self._auth()._session_lock:
-            return self._auth()._session
+        return sess
+
+    @staticmethod
+    def _is_auth_error(err: Any) -> bool:
+        # deluge's web api answers code 1 "Not authenticated" once the
+        # session cookie has expired (2 is unknown method, 3 anything else)
+        if isinstance(err, dict):
+            if err.get('code') == 1:
+                return True
+            err = err.get('message')
+        return 'not authenticated' in str(err or '').lower()
 
     def _rpc_sync(self, method: str, params: list) -> Any:
         if not self._url:
             return None
-        with self._auth()._session_lock:
-            sess = self._auth()._session
+        sess = self._ensure_session_sync()
         if sess is None:
-            # Bootstrap a session container; auth.login will populate it.
-            with self._auth()._session_lock:
-                if self._auth()._session is None:
-                    self._auth()._session = http_requests.Session()
-                sess = self._auth()._session
+            return None
+        result, err = self._post_sync(sess, method, params)
+        if err is not None and self._is_auth_error(err):
+            # the session expired: drop it only if it is still the one in use
+            # (another caller may have logged in already), log in once, retry once
+            drop_session(self._auth(), sess)
+            sess = self._ensure_session_sync()
+            if sess is None:
+                return None
+            result, err = self._post_sync(sess, method, params)
+        if err is not None:
+            # Code 1 = not authenticated, 2 = unknown method, 3 = other.
+            logger.warning("Deluge %s error: %r", method, err)
+            return None
+        return result
+
+    def _post_sync(self, sess: http_requests.Session, method: str, params: list):
+        """one JSON-RPC call on ``sess``: (result, error). a call that never
+        got an answer is (None, None) and logged here"""
         payload = {
             'id': next(self._id_counter),
             'method': method,
@@ -168,18 +194,12 @@ class DelugeAdapter:
             )
             if not resp.ok:
                 logger.warning("Deluge %s returned HTTP %s", method, resp.status_code)
-                return None
+                return None, None
             data = resp.json()
-            err = data.get('error')
-            if err:
-                # Code 1 = unknown method, 2 = bad params, etc.
-                # Code 'No Auth' surfaces as a string in some versions.
-                logger.warning("Deluge %s error: %r", method, err)
-                return None
-            return data.get('result')
+            return data.get('result'), data.get('error') or None
         except Exception as e:
             logger.error("Deluge %s call failed: %s", method, e)
-            return None
+            return None, None
 
     async def add_torrent(
         self,

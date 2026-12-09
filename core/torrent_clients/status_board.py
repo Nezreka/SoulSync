@@ -70,6 +70,9 @@ class StatusBoard:
         with self._lock:
             self._watched.pop(key, None)
             self._snap.pop(key, None)
+            # left in _asked, a get within max_age read as "gone from the
+            # client" and the seeding check released a torrent we only paused
+            self._asked.discard(key)
 
     def get(self, torrent_id: str) -> Optional[TorrentStatus]:
         key = self._key(torrent_id)
@@ -160,6 +163,9 @@ class SharedClient:
         self._session_id_lock = threading.Lock()
         self.board: Optional[StatusBoard] = None
         self.latest = None                   # the newest adapter seen for this key
+        self.used = time.monotonic()         # last handed out (idle entries are dropped)
+        self._login_event: Optional[threading.Event] = None   # a login under way
+        self._login_failed_at: Optional[float] = None         # when the last one failed
 
     def reader(self):
         """the adapter the board reads through: the newest one for this
@@ -173,6 +179,10 @@ class SharedClient:
 
 _SHARED: Dict[tuple, SharedClient] = {}
 
+# an entry nobody asked for in this long is dropped (old credentials, a client
+# that was removed). an adapter still holding it keeps working, alone
+_IDLE_SECONDS = 3600.0
+
 
 def client_key(kind: str, url: str, username: str = "", password: str = "") -> tuple:
     digest = hashlib.sha256(str(password or "").encode("utf-8")).hexdigest()
@@ -182,10 +192,15 @@ def client_key(kind: str, url: str, username: str = "", password: str = "") -> t
 
 def shared_client(kind: str, url: str, username: str = "", password: str = "") -> SharedClient:
     key = client_key(kind, url, username, password)
+    now = time.monotonic()
     with _BOARD_LOCK:
+        for k, old in list(_SHARED.items()):
+            if k != key and now - old.used > _IDLE_SECONDS:
+                del _SHARED[k]
         entry = _SHARED.get(key)
         if entry is None:
             entry = _SHARED[key] = SharedClient(key)
+        entry.used = now
         return entry
 
 
@@ -203,6 +218,7 @@ def board_of(adapter) -> StatusBoard:
     if isinstance(shared, SharedClient):
         with _BOARD_LOCK:
             shared.latest = adapter
+            shared.used = time.monotonic()
             if shared.board is None:
                 timeout = float(getattr(adapter, "DEFAULT_TIMEOUT", 15) or 15)
                 shared.board = StatusBoard(shared.fetch_many, client_timeout=timeout)
@@ -216,6 +232,69 @@ def board_of(adapter) -> StatusBoard:
                 board = StatusBoard(adapter._fetch_many_sync, client_timeout=timeout)
                 adapter._board = board
     return board
+
+
+# after a failed login, callers get "can't reach it" at once for this long
+# instead of each waiting out its own login timeout against a client that's down
+LOGIN_RETRY_AFTER = 8.0
+
+
+def ensure_login(holder, login: Callable[[], object], *, wait: float = 20.0,
+                 retry_failed: bool = False, now: Callable[[], float] = time.monotonic):
+    """The holder's logged in session, logging in at most once at a time.
+
+    ``holder`` keeps ``_session`` and ``_session_lock`` (a SharedClient, or an
+    adapter built without __init__ in tests). ``login()`` returns a logged in
+    session or None. The login runs outside the lock: one caller logs in while
+    the rest wait for it, and a session is only published once it is logged
+    in. A failed login is remembered for LOGIN_RETRY_AFTER seconds so a client
+    that is down costs one timeout, not one per poller (``retry_failed``
+    skips that, for a connection test the user asked for).
+    """
+    lock = holder._session_lock
+    while True:
+        with lock:
+            sess = getattr(holder, "_session", None)
+            if sess is not None:
+                return sess
+            failed = getattr(holder, "_login_failed_at", None)
+            if (not retry_failed and failed is not None
+                    and now() - failed < LOGIN_RETRY_AFTER):
+                return None
+            event = getattr(holder, "_login_event", None)
+            leader = event is None
+            if leader:
+                event = threading.Event()
+                holder._login_event = event
+        if not leader:
+            if not event.wait(wait):
+                return None
+            retry_failed = False      # that login was the retry
+            continue
+        sess = None
+        try:
+            sess = login()
+        except Exception:  # noqa: BLE001 - a login that throws is a failed login
+            logger.debug("login failed", exc_info=True)
+            sess = None
+        finally:
+            with lock:
+                if sess is not None:
+                    holder._session = sess
+                    holder._login_failed_at = None
+                else:
+                    holder._login_failed_at = now()
+                holder._login_event = None
+                event.set()
+        return sess
+
+
+def drop_session(holder, sess) -> None:
+    """forget a session that stopped working, but only if it is still the
+    one in use: a stale answer must not throw away a fresh login"""
+    with holder._session_lock:
+        if getattr(holder, "_session", None) is sess:
+            holder._session = None
 
 
 def forget_torrent(adapter, torrent_id: str) -> None:
