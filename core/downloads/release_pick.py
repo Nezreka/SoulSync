@@ -279,11 +279,14 @@ def import_whole_release(context_key: str, context: Dict[str, Any], audio_files:
             published = ctx.get('_final_processed_path') or ctx.get('_final_path')
             took_copy = (ctx.get('_pipeline_import_succeeded') and published
                          and os.path.normcase(os.path.realpath(copy)) == os.path.normcase(os.path.realpath(published)))
+            from core.downloads.atomic_album_publish import discard_unused_copy, drop_release_copy_folder
             if os.path.exists(copy) and not took_copy:
-                try:
-                    os.unlink(copy)
-                except OSError as exc:
-                    logger.warning("[Release pick] Could not remove unused copy %s: %s", copy, exc)
+                # the staging rules: only a copy soulsync made, and only
+                # while the client still has the original
+                discard_unused_copy(copy, original=path)
+            else:
+                # moved into the library: its emptied staging folder goes
+                drop_release_copy_folder(copy)
         if ctx.get('_kept_existing_library_file'):
             result.kept += 1
         elif ctx.get('_pipeline_import_succeeded'):

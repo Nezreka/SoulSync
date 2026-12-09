@@ -162,6 +162,11 @@ def test_a_plain_pick_imports_every_file_as_is(tmp_path):
     assert untagged['title'] == '02 Two' and untagged['artist'] == 'Artist'    # release fills the gaps
     assert all(Path(p).exists() for p in rel.iterdir())                        # originals stay for seeding
     assert not any(k.startswith('ctx::release-file') for k in matched_downloads_context)
+    # every copy went through the hidden staging folder, never the library root,
+    # and no emptied copy folder is left behind
+    assert all('.release-copies' in Path(path).parts for _k, _c, path in pipe.calls)
+    copies = library / '.soulsync_atomic_staging' / '.release-copies'
+    assert not copies.exists() or not any(copies.iterdir())
 
 
 def test_an_album_grab_imports_only_the_files_of_its_tracks(tmp_path):
@@ -202,7 +207,26 @@ def test_a_file_gone_from_the_client_and_a_refused_file_are_reported(tmp_path):
     assert reasons['c.flac'] == 'the file was gone from the client'
     assert reasons['b.flac'] == 'Quality filter: below the profile'
     assert not (library / 'b.flac').exists()         # the refused copy never stays loose in the library
+    staged = library / '.soulsync_atomic_staging' / '.release-copies'
+    assert not list(staged.rglob('b.flac'))          # nor in staging: the client still has the original
     assert 'not imported' in result.summary()
+
+
+def test_a_refused_copy_whose_original_vanished_is_kept_for_the_recycle_bin(tmp_path):
+    rel = _release(tmp_path, 'R', ['only.flac'])
+    library = tmp_path / 'library'
+    original = rel / 'only.flac'
+
+    def refuse_and_lose_original(key, ctx, path):
+        os.remove(original)                          # the client dropped it meanwhile
+        ctx['_quarantine_reject_reason'] = 'Audio guard: too short'
+
+    result = rp.import_whole_release('ctx', _plain_context(), [str(original)], str(library),
+                                     process_file=refuse_and_lose_original, copy_file=_copy(library),
+                                     read_file=_reader())
+    assert not result.ok
+    left = list((library / '.soulsync_atomic_staging' / '.release-copies').rglob('only.flac'))
+    assert len(left) == 1                            # the only copy left: never deleted here
 
 
 def test_an_import_that_raises_is_that_files_failure_not_the_releases(tmp_path):
