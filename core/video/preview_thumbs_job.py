@@ -74,13 +74,14 @@ def _ts(v: Any) -> float:
 
 
 class ThumbsJob:
-    def __init__(self, db: Any, *, resolve=None, make=None, gate=None, modes=None, clock=None):
+    def __init__(self, db: Any, *, resolve=None, make=None, gate=None, modes=None, clock=None, video_enabled_check=None):
         self.db = db
         self._resolve = resolve
         self._make = make
         self._gate = gate
         self._modes = modes
         self._clock = clock or time.time
+        self._video_enabled_check = video_enabled_check
         self.running = False
         self.paused = False
         self.waiting: Optional[str] = None
@@ -100,8 +101,19 @@ class ThumbsJob:
         self._rest_until = 0.0
         self._rest_why: Optional[str] = None
 
+    def set_video_enabled_check(self, fn) -> None:
+        """Gate thumbnail generation behind the video side's master toggle."""
+        self._video_enabled_check = fn
+
     # ── settings ──
     def enabled(self) -> bool:
+        if self._video_enabled_check is not None:
+            try:
+                if not self._video_enabled_check():
+                    return False
+            except Exception:  # noqa: BLE001
+                logger.debug("video_enabled_check failed; treating preview thumbs as disabled", exc_info=True)
+                return False
         return str(_cfg(ENABLED_KEY, True)).lower() not in ("0", "false", "off", "no")
 
     def since(self) -> float:

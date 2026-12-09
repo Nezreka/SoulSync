@@ -47,13 +47,14 @@ FIRST_PLAY = 10
 
 
 class MarkerJob:
-    def __init__(self, db, *, ffmpeg=None, fpcalc=None, idle_check=None, busy_check=None, clock=None):
+    def __init__(self, db, *, ffmpeg=None, fpcalc=None, idle_check=None, busy_check=None, clock=None, video_enabled_check=None):
         self.db = db
         self._ffmpeg = ffmpeg
         self._fpcalc = fpcalc
         self._idle_check = idle_check
         self._busy_check = busy_check
         self._clock = clock or datetime.now
+        self._video_enabled_check = video_enabled_check
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
         self._wake = threading.Event()
@@ -85,7 +86,18 @@ class MarkerJob:
             v = None
         return str(v) if v not in (None, "") else default
 
+    def set_video_enabled_check(self, fn) -> None:
+        """Gate marker generation behind the video side's master toggle."""
+        self._video_enabled_check = fn
+
     def enabled(self) -> bool:
+        if self._video_enabled_check is not None:
+            try:
+                if not self._video_enabled_check():
+                    return False
+            except Exception:  # noqa: BLE001
+                logger.debug("video_enabled_check failed; treating markers as disabled", exc_info=True)
+                return False
         return self._setting(ENABLED, "1") == "1"
 
     def when(self) -> str:

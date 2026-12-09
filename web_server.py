@@ -783,18 +783,28 @@ _set_bulk_emit(socketio.emit)
 from core.video.repair.worker import get_video_repair_worker as _get_video_repair
 _get_video_repair().set_emitter(socketio.emit)
 _get_video_repair().start()
+def _video_side_enabled() -> bool:
+    """True only when the video side's master toggle is enabled (#2523)."""
+    eng = globals().get("automation_engine")
+    return eng.master_enabled("video") if eng is not None else False
+
+
 # skip markers (intro / credits / recap): the background job that finds them
 # (core/video/markers/job.py). it waits for scans, syncs and anyone watching
 try:
     from core.video.markers.job import get_job as _get_marker_job
-    _get_marker_job().start()
+    _marker_job = _get_marker_job()
+    _marker_job.set_video_enabled_check(_video_side_enabled)
+    _marker_job.start()
 except Exception:   # noqa: BLE001 - no markers is still a working server
     logger.exception("the skip marker job didn't start")
 # video preview thumbnails (the pictures above the seek bar), library by
 # library, stepping aside for streams (core/video/preview_thumbs_job.py)
 try:
     from core.video.preview_thumbs_job import get_job as _get_thumbs_job
-    _get_thumbs_job().start()
+    _thumbs_job = _get_thumbs_job()
+    _thumbs_job.set_video_enabled_check(_video_side_enabled)
+    _thumbs_job.start()
 except Exception:   # noqa: BLE001 - no previews is still a working server
     logger.exception("the preview thumbnail job didn't start")
 # ai subtitles: live 'video:subtitles:ai' job progress (player, title page, settings)
