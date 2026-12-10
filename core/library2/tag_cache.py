@@ -146,7 +146,7 @@ def persist_tag_cache_changed(conn, file_id: int, file_tags: Dict[str, Any], con
     from core.library2.compilation_credits import heal_compilation_credit
     changed |= bool(heal_compilation_credit(conn, int(file_id), file_tags))
     before = getattr(conn, "total_changes", None)
-    persist_validation(conn, file_id, validation)
+    persist_validation(conn, file_id, validation, config_manager)
     changed |= before is None or conn.total_changes != before
     changed |= adopt_file_bpm(conn, int(file_id), file_tags.get("bpm"))
     changed |= adopt_file_isrc(conn, int(file_id), file_tags.get("isrc"))

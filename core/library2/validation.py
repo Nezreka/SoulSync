@@ -495,7 +495,24 @@ def album_is_hand_tagged(conn, track_id) -> bool:
         return False
 
 
-def persist_validation(conn, file_id, validation):
+def retag_job_on(config) -> bool:
+    """is Library Re-tag switched on? the scan only files new Re-tag findings
+    when it is: switched off, nothing should keep showing up (#2576).
+    off by default, like the job; an unreadable setting counts as off"""
+    if config is None:
+        try:
+            from core.metadata.common import get_config_manager
+            config = get_config_manager()
+        except Exception:  # noqa: BLE001 - no config: the job's default
+            return False
+    try:
+        job = config.get('repair.jobs.library_retag', {}) or {}
+    except Exception:  # noqa: BLE001
+        return False
+    return isinstance(job, dict) and job.get('enabled') is True
+
+
+def persist_validation(conn, file_id, validation, config=None):
     """Called inside the same transaction as file observations; no file writes."""
     file = dict(conn.execute('SELECT * FROM lib2_track_files WHERE id=?', (file_id,)).fetchone())
     findings = linked_findings(conn, file)
@@ -535,6 +552,17 @@ def persist_validation(conn, file_id, validation):
     from core.library.read_only import skips_finding
     if issues and skips_finding('library_retag', file['path']):
         issues = {}   # a read-only folder: a re-tag can never be applied there
+    if issues and not current and not retag_job_on(config):
+        # Re-tag is switched off (#2576): only what tag fill writes on its own
+        # gets a finding (fill drains them and closes each one). a difference
+        # only Re-tag would replace is left alone, so nothing piles up under
+        # a job that is off
+        from core.library2.tag_fill import fill_mode
+        mode = fill_mode(config)
+        if mode == 'off':
+            issues = {}
+        elif mode != 'update':
+            issues = {k: v for k, v in issues.items() if v == 'missing'}
     if issues and not current and not any(f['finding_type'] == 'library_retag' for f in findings) and conn.execute("SELECT 1 FROM sqlite_master WHERE name='repair_findings'").fetchone():
         dismissed = conn.execute("SELECT 1 FROM repair_findings WHERE finding_type='library_retag' AND file_path=? AND status='dismissed'", (file['path'],)).fetchone()
         if not dismissed:
