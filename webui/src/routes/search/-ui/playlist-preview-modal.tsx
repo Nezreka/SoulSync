@@ -1,8 +1,20 @@
 import { useCallback, useEffect, useId, useState } from 'react';
 
 import { useAccessibleModal } from '@/components/dialog';
-import { compactRows, mixCoverArt, mixMetaLine } from '@/routes/discover/-discover.mixes';
-import { CompactPlaylist, MixModalHeader, TrackListHead } from '@/routes/discover/-ui/mix-modal';
+import { openAddToPlaylist } from '@/features/playlists/add-to-playlist';
+import {
+  compactRows,
+  mixCoverArt,
+  mixMetaLine,
+  mixSelectionBar,
+  mixSetAllSelected,
+} from '@/routes/discover/-discover.mixes';
+import {
+  CompactPlaylist,
+  MixModalHeader,
+  MixSelectionBarView,
+  TrackListHead,
+} from '@/routes/discover/-ui/mix-modal';
 import {
   fetchDeezerLinkPlaylist,
   fetchSpotifyPlaylistTracks,
@@ -13,6 +25,35 @@ import { buildMirrorPayload } from '@/routes/sync/-sync.import';
 import type { SearchPlaylist } from '../-search.types';
 
 import { streamSearchTrack } from '../-search.actions';
+
+/** a preview row as the download dialog wants it (#2554). the deezer loader
+ *  gives the album as a bare name and the cover beside it */
+export function previewTrackForDownload(track: unknown): Record<string, unknown> {
+  const t = (track && typeof track === 'object' ? track : {}) as Record<string, unknown>;
+  const plain = (v: unknown): string =>
+    typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '';
+  const text = (v: unknown): string => {
+    if (v && typeof v === 'object') {
+      const named = v as { name?: unknown; title?: unknown };
+      return plain(named.name) || plain(named.title);
+    }
+    return plain(v);
+  };
+  const credits = Array.isArray(t.artists) ? t.artists : [t.artist ?? t.artist_name];
+  const album =
+    t.album && typeof t.album === 'object' ? (t.album as Record<string, unknown>) : null;
+  const cover = plain(t.album_cover_url) || plain(t.cover) || plain(t.image_url);
+  return {
+    id: plain(t.id),
+    name: text(t.name ?? t.title ?? t.track_name),
+    artists: credits.map(text).filter(Boolean),
+    album: album
+      ? { ...album, name: text(album) }
+      : { name: text(t.album ?? t.album_name), images: cover ? [{ url: cover }] : [] },
+    duration_ms: Number(t.duration_ms ?? t.durationMs ?? 0) || 0,
+    ...(t.track_number != null ? { track_number: t.track_number } : {}),
+  };
+}
 
 export interface PlaylistPreviewModalProps {
   playlist: SearchPlaylist;
@@ -31,6 +72,8 @@ export function PlaylistPreviewModal({
   const [mirroring, setMirroring] = useState(false);
   const [mirrored, setMirrored] = useState(false);
   const [playingIndex, setPlayingIndex] = useState<number | null>(null);
+  // #2554: tick songs, then get them (the download dialog has Add to Wishlist too)
+  const [selected, setSelected] = useState<number[]>([]);
 
   const titleId = useId();
   const { ref, onBackdropClick } = useAccessibleModal<HTMLDivElement>(onClose);
@@ -41,6 +84,7 @@ export function PlaylistPreviewModal({
     setError(null);
     setTracks(null);
     setMirrored(false);
+    setSelected([]);
 
     const playlistId = String(playlist.id ?? '');
     if (!playlistId) {
@@ -150,6 +194,32 @@ export function PlaylistPreviewModal({
     [tracks, onPlayTrack],
   );
 
+  const openDownload = useCallback(
+    (indices: number[]) => {
+      if (!tracks) return;
+      const picked = indices
+        .map((i) => tracks[i])
+        .filter(Boolean)
+        .map(previewTrackForDownload);
+      if (!picked.length) return;
+      const all = picked.length === tracks.length;
+      const name = playlist.name || 'Playlist';
+      onClose();
+      void window.openDownloadMissingModalForYouTube?.(
+        `preview_${playlist.source || 'deezer'}_${playlist.id ?? ''}_${Date.now()}`,
+        all ? name : `${name} (${picked.length} selected)`,
+        picked,
+      );
+    },
+    [tracks, playlist, onClose],
+  );
+
+  const toggleTrack = useCallback((index: number) => {
+    setSelected((prev) =>
+      prev.includes(index) ? prev.filter((i) => i !== index) : [...prev, index],
+    );
+  }, []);
+
   const rows = tracks ? compactRows(tracks) : [];
   const trackCountLabel = tracks
     ? mixMetaLine(rows)
@@ -161,7 +231,7 @@ export function PlaylistPreviewModal({
   return (
     <div className="modal-overlay" id="mix-modal-overlay" onClick={onBackdropClick}>
       <div
-        className="mix-modal"
+        className={selected.length > 0 ? 'mix-modal has-selection' : 'mix-modal'}
         ref={ref}
         role="dialog"
         aria-modal="true"
@@ -180,19 +250,38 @@ export function PlaylistPreviewModal({
           covers={playlist.image_url ? [playlist.image_url] : mixCoverArt(rows)}
           onClose={onClose}
           actions={
-            <button
-              type="button"
-              className="btn btn--sm btn--primary"
-              disabled={mirroring || mirrored || loading || !tracks || tracks.length === 0}
-              onClick={() => void handleMirror()}
-              title="Add as a mirrored playlist in Playlists"
-            >
-              {mirroring ? 'Mirroring…' : mirrored ? 'Added ✓' : '+ Add to Playlists'}
-            </button>
+            <>
+              <button
+                type="button"
+                className="btn btn--sm btn--primary"
+                disabled={mirroring || mirrored || loading || !tracks || tracks.length === 0}
+                onClick={() => void handleMirror()}
+                title="Add as a mirrored playlist in Playlists"
+              >
+                {mirroring ? 'Mirroring…' : mirrored ? 'Added ✓' : '+ Add to Playlists'}
+              </button>
+              <button
+                type="button"
+                className="btn btn--sm btn--secondary"
+                disabled={loading || !tracks || tracks.length === 0}
+                onClick={() => openDownload(rows.map((row) => row.index))}
+                title="Download these songs or add them to your Wishlist"
+              >
+                Download or wishlist
+              </button>
+            </>
           }
         />
 
-        {rows.length > 0 && !loading && !error ? <TrackListHead /> : null}
+        {rows.length > 0 && !loading && !error ? (
+          <TrackListHead
+            selectAll={{
+              id: 'preview-select-all',
+              checked: mixSelectionBar(selected.length, rows.length).selectAllChecked,
+              onChange: (checked) => setSelected(mixSetAllSelected(rows.length, checked)),
+            }}
+          />
+        ) : null}
 
         <div className="mix-modal-body" id="mix-modal-tracks">
           {loading ? (
@@ -207,13 +296,36 @@ export function PlaylistPreviewModal({
             tracks && (
               <CompactPlaylist
                 tracks={tracks}
-                selectable={false}
+                selectable
+                selected={selected}
+                onToggle={toggleTrack}
                 onPlay={handlePlay}
                 playingIndex={playingIndex}
               />
             )
           )}
         </div>
+
+        {rows.length > 0 && selected.length > 0 ? (
+          <MixSelectionBarView
+            selected={selected}
+            onClearSelection={() => setSelected([])}
+            onDownloadSelected={() => openDownload([...selected].sort((a, b) => a - b))}
+            onAddSelectedToPlaylist={(anchor) => {
+              const picked = new Set(selected);
+              openAddToPlaylist(
+                rows
+                  .filter((row) => picked.has(row.index))
+                  .map((row) => ({
+                    track_name: row.name,
+                    artist_name: row.artist,
+                    album_name: row.album,
+                  })),
+                anchor,
+              );
+            }}
+          />
+        ) : null}
       </div>
     </div>
   );

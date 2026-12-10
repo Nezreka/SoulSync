@@ -1,6 +1,6 @@
 /**
  * The Deezer editorial shelf on Discover: genre row, playlist search, and a
- * card click that hands the playlist to Sync while saying what it's doing.
+ * card click that opens the playlist to look at first (#2555).
  * the api module is mocked; its own wire shapes are pinned in
  * -discover.deezer-editorial.test.ts.
  */
@@ -8,7 +8,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { DeezerEditorialPlaylist, DeezerHandoffStage } from '../-discover.deezer-editorial';
+import type { DeezerEditorialPlaylist } from '../-discover.deezer-editorial';
 
 import * as api from '../-discover.deezer-editorial';
 import { DeezerEditorialShelf } from './deezer-editorial-shelf';
@@ -17,7 +17,27 @@ vi.mock('../-discover.deezer-editorial', () => ({
   fetchDeezerEditorial: vi.fn(),
   fetchDeezerEditorialGenres: vi.fn(),
   searchDeezerPlaylists: vi.fn(),
-  openDeezerPlaylistInSync: vi.fn(),
+}));
+
+const previewProps: Array<Record<string, unknown>> = [];
+vi.mock('@/routes/search/-ui/playlist-preview-modal', () => ({
+  PlaylistPreviewModal: ({
+    playlist,
+    onClose,
+  }: {
+    playlist: Record<string, unknown>;
+    onClose: () => void;
+  }) => {
+    previewProps.push(playlist);
+    return (
+      <div role="dialog">
+        {String(playlist.name)}
+        <button type="button" onClick={onClose}>
+          close preview
+        </button>
+      </div>
+    );
+  },
 }));
 
 function playlist(id: string, title: string, tracks = 50): DeezerEditorialPlaylist {
@@ -44,7 +64,6 @@ beforeEach(() => {
     genre === 152 ? ROCK : TOP,
   );
   vi.mocked(api.searchDeezerPlaylists).mockResolvedValue([]);
-  vi.mocked(api.openDeezerPlaylistInSync).mockResolvedValue(null);
 });
 
 afterEach(() => {
@@ -108,32 +127,17 @@ describe('DeezerEditorialShelf', () => {
     expect(await screen.findByText('Could not reach Deezer just now.')).toBeInTheDocument();
   });
 
-  it('a card click hands the playlist to Sync and narrates the load', async () => {
-    let report: ((stage: DeezerHandoffStage) => void) | undefined;
-    let finish: (error: string | null) => void = () => {};
-    vi.mocked(api.openDeezerPlaylistInSync).mockImplementation((_p, onStage) => {
-      report = onStage;
-      return new Promise((resolve) => {
-        finish = resolve;
-      });
-    });
-    const onToast = vi.fn();
-    render(<DeezerEditorialShelf onToast={onToast} />);
+  // #2555: it used to start adding the playlist straight away, unseen
+  it('a card click opens the playlist to look at first', async () => {
+    render(<DeezerEditorialShelf />);
     const card = await screen.findByRole('button', { name: /Top Worldwide by Deezer Editors/ });
 
     fireEvent.click(card);
-    expect(api.openDeezerPlaylistInSync).toHaveBeenCalledWith(TOP[0], expect.any(Function));
-    await act(async () => {
-      report?.({ phase: 'loading', done: 10, total: 50 });
-    });
-    expect(card).toHaveAttribute('aria-busy', 'true');
-    expect(card).toHaveTextContent('Loading 10 / 50 tracks…');
-    expect(screen.getByRole('progressbar').firstElementChild).toHaveStyle({ width: '20%' });
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveTextContent('Top Worldwide');
+    expect(previewProps.at(-1)).toMatchObject({ id: '1', name: 'Top Worldwide', source: 'deezer' });
 
-    await act(async () => {
-      finish('Deezer said no');
-    });
-    await waitFor(() => expect(card).not.toHaveAttribute('aria-busy'));
-    expect(onToast).toHaveBeenCalledWith('Deezer said no');
+    fireEvent.click(screen.getByRole('button', { name: 'close preview' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 });
