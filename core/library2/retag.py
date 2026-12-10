@@ -703,8 +703,12 @@ def _annotate_manual(diff: List[Dict[str, Any]],
 
 
 def tag_preview(contexts: List[Dict[str, Any]], *, on_observation=None, options=None,
-                hand_tagged_keys=None) -> List[Dict[str, Any]]:
-    """Per-track diff of file tags vs a materialized lib2 snapshot. Never raises."""
+                hand_tagged_keys=None, file_is_the_track: bool = False) -> List[Dict[str, Any]]:
+    """Per-track diff of file tags vs a materialized lib2 snapshot. Never raises.
+
+    ``file_is_the_track``: the user said this file is this track (a slot
+    move), so its title is written even over a version word (#2549 keeps
+    those on a plain re-tag)."""
     from core.library2.paths import resolve_lib2_path
     from core.tag_writer import build_tag_diff, read_file_tags
     from core.repair_jobs.base import is_hand_tagged_path
@@ -712,6 +716,8 @@ def tag_preview(contexts: List[Dict[str, Any]], *, on_observation=None, options=
     out: List[Dict[str, Any]] = []
     for row in contexts:
         row = {**row, 'db_data': dict(row['db_data'])}
+        if file_is_the_track:
+            row['db_data']['_title_hand_set'] = True
         policy = retag_options(options) if options is not None else None
         entry: Dict[str, Any] = {
             "track_id": row["id"],
@@ -997,7 +1003,8 @@ def _change_record(file, diff, written, before, after, cover):
 
 def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                        protect_hand_tagged=False, overwrite_manual=None,
-                       progress=None, lyrics_value=None, legacy=False, record_changes=False):
+                       progress=None, lyrics_value=None, legacy=False, record_changes=False,
+                       file_is_the_track=False):
     """Policy adapter around effective metadata, diff and the partial writer."""
     from core.library2.paths import resolve_lib2_path
     from core.library2.tag_cache import read_tag_snapshot
@@ -1051,6 +1058,8 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                     data = _db_data_for_row(conn, fresh[0])
             _release_manual_fields(data, row['id'], overwrite_manual)
             data = _gate_extra_tags(data, policy, legacy)
+            if file_is_the_track:
+                data['_title_hand_set'] = True
             if policy['lyrics'] == 'fetch' and ('fields' not in policy or 'lyrics' in policy['fields']):
                 data['lyrics'] = lyrics_value if lyrics_value is not None else _lyrics_for_row({**row, 'db_data': data})
             for index, file in enumerate(files):
@@ -1241,7 +1250,8 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
 def write_tags(database, track_ids: List[int], *, embed_cover: bool = True,
                force_cover: bool = False, overwrite_manual: Any = None,
                progress=None, file_ids=None, protect_hand_tagged: bool = True,
-               options=None, lyrics_value=None, record_changes: bool = False) -> Dict[str, Any]:
+               options=None, lyrics_value=None, record_changes: bool = False,
+               file_is_the_track: bool = False) -> Dict[str, Any]:
     """Write lib2 DB metadata into the files' tags.
 
     ``overwrite_manual`` releases fields a person set by hand back to the
@@ -1271,7 +1281,8 @@ def write_tags(database, track_ids: List[int], *, embed_cover: bool = True,
                               protect_hand_tagged=protect_hand_tagged,
                               overwrite_manual=overwrite_manual, progress=progress,
                               lyrics_value=lyrics_value, legacy=options is None,
-                              record_changes=record_changes)
+                              record_changes=record_changes,
+                              file_is_the_track=file_is_the_track)
 
 
 def write_approved(database, track_ids: List[int], fields: List[str], *,
