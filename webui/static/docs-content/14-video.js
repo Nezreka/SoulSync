@@ -1720,6 +1720,8 @@ Imports go through the same importer a finished download uses: your naming templ
 > [!TIP]
 > Tick **Import sure matches automatically** and a sure match is imported on its own once it has finished copying in, like the music side's auto-import. Anything SoulSync isn't sure about waits for you.
 
+> Tick **Pick up torrents added to the client by hand** and a torrent you add yourself to SoulSync's video category in the download client (or a library's own category) shows on Downloads and is imported like one SoulSync grabbed, into that library. Only a sure match is taken; anything else is listed under the switch for you to import by hand. Torrents in other categories are never looked at, and a picked-up torrent's files are never deleted, so it keeps seeding.
+
 > [!NOTE]
 > Keep the import folder apart from your download folder. Imported files leave the folder; what's left (an nfo, a sample) stays for you to clear.
 `

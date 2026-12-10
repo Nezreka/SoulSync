@@ -357,13 +357,17 @@ describe('the import folder (#2129)', () => {
     fireEvent.click(lockOf('video-import-folder-path'));
     expect(el('video-import-folder-path').readOnly).toBe(false);
     typeAndLeave(el('video-import-folder-path'), '/drop');
-    await waitFor(() => expect(sent()).toEqual([{ path: '/drop', auto: true }]));
+    await waitFor(() => expect(sent()).toEqual([{ path: '/drop', auto: true, adopt: false }]));
     expect(shell.showToast).toHaveBeenCalledWith('Import folder saved', 'success');
     fireEvent.click(el('video-import-folder-auto'));
     await waitFor(() => expect(sent()).toHaveLength(2));
-    expect(sent()[1]).toEqual({ path: '/drop', auto: false });
+    expect(sent()[1]).toEqual({ path: '/drop', auto: false, adopt: false });
     expect(el('video-import-folder-auto').checked).toBe(false);
     expect(posts()).toEqual([]);
+    // #2570: torrents added to the client by hand, saved with the rest
+    expect(el('video-adopt-client').checked).toBe(false);
+    fireEvent.click(el('video-adopt-client'));
+    await waitFor(() => expect(sent()[2]).toEqual({ path: '/drop', auto: false, adopt: true }));
   });
 
   it('a failed save says so', async () => {
