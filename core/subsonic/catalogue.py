@@ -164,7 +164,12 @@ def get(db, kind: str, n: int) -> Optional[Dict[str, Any]]:
 
 
 def _norm(text: Any) -> str:
-    return " ".join(str(text or "").casefold().split())
+    """a name as the library compares it (``fold``), so an owned Дом or
+    Sigur Rós is the catalogue's too (#2574). a name that folds to nothing
+    keeps its casefold, so it never matches every other such name"""
+    from core.library2.song_search import fold
+    raw = str(text or "")
+    return " ".join((fold(raw) or raw.casefold()).split())
 
 
 # ── from deezer's shapes ────────────────────────────────────────────────
@@ -373,6 +378,22 @@ def find_artist(db, name: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+def find_album(db, artist: str, album: str) -> Optional[Dict[str, Any]]:
+    """the deezer album an artist's release name is, or None: a searched song
+    by an artist the library doesn't have links to it (#2574). the title and
+    the artist both have to match, so a near miss links nothing"""
+    a, t = _norm(artist), _norm(album)
+    if not a or not t:
+        return None
+    hits = _cached(("album-by-name", a + "\x00" + t, 1),
+                   lambda: _client().search_albums(f"{artist} {album}", limit=5), [])
+    for al in hits or []:
+        facts = _album_facts(al)
+        if facts and _norm(facts["name"]) == t and _norm(facts.get("artist_name")) == a:
+            return _remember(db, "album", facts["provider_id"], **facts)
+    return None
+
+
 def album_row_for(db, provider_id: Any, **facts) -> Dict[str, Any]:
     return _remember(db, "album", provider_id, **facts)
 
@@ -382,5 +403,5 @@ def artist_for_provider_id(db, provider_id: Any, name: str) -> Dict[str, Any]:
 
 
 __all__ = ["SWITCH", "XARTIST", "XALBUM", "enabled", "get", "search", "releases", "tracklist",
-           "top_tracks", "find_artist", "artist_for_provider_id", "album_row_for", "artist_id3",
+           "top_tracks", "find_artist", "find_album", "artist_for_provider_id", "album_row_for", "artist_id3",
            "album_id3"]
