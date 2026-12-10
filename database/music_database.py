@@ -29529,20 +29529,25 @@ class MusicDatabase:
             logger.error(f"Error bulk toggling automations: {e}")
             return 0
 
-    def toggle_automation(self, automation_id: int) -> bool:
-        """Toggle the enabled state of an automation. Returns True on success."""
-        try:
-            with self._get_connection() as conn:
-                cursor = conn.cursor()
+    def toggle_automation(self, automation_id: int, enabled: Optional[bool] = None) -> bool:
+        """Switch an automation on or off. ``enabled`` sets it outright, so
+        asking twice lands on the same state (#2582); without it, it flips.
+        True when the automation exists. A database error raises: a locked
+        database was answered "not found" before"""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            if enabled is None:
                 cursor.execute(
                     "UPDATE automations SET enabled = CASE WHEN enabled = 1 THEN 0 ELSE 1 END, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                     (automation_id,)
                 )
-                conn.commit()
-                return cursor.rowcount > 0
-        except Exception as e:
-            logger.error(f"Error toggling automation {automation_id}: {e}")
-            return False
+            else:
+                cursor.execute(
+                    "UPDATE automations SET enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (1 if enabled else 0, automation_id)
+                )
+            conn.commit()
+            return cursor.rowcount > 0
 
     def update_automation_run(self, automation_id: int, next_run=None, error=None, last_result=None) -> bool:
         """Record a run: set last_run=now, increment run_count, optionally set next_run, last_error, last_result."""

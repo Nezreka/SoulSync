@@ -116,9 +116,12 @@ function assertOk(payload: MutationResponse, fallback: string): MutationResponse
   return payload;
 }
 
-export async function toggleAutomation(id: number): Promise<void> {
+/** switch it on or off: the state asked for, so asking again lands the same (#2582) */
+export async function toggleAutomation(id: number, enabled: boolean): Promise<void> {
   assertOk(
-    await readJson<MutationResponse>(apiClient.post(`automations/${id}/toggle`)),
+    await readJson<MutationResponse>(
+      apiClient.post(`automations/${id}/toggle`, { json: { enabled } }),
+    ),
     'Could not toggle the automation',
   );
 }
