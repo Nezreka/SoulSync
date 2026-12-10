@@ -196,10 +196,14 @@ def boot_profile(profile_id, get_profile, can=None) -> Optional[dict]:
     return out
 
 
-def counted_profiles(profiles) -> int:
+def counted_profiles(profiles, *, setup_done: bool = True) -> int:
     """the profiles that decide whether a request with no session is the
     admin's: every one but the built-in guest while it's switched off. 3.7.1
     made the guest on first boot, which made every single-user install look
-    like two profiles, and their tokenless scripts got 401 (#2428)"""
+    like two profiles, and their tokenless scripts got 401 (#2428).
+
+    until setup is finished the guest doesn't count at all: the browser
+    running setup is the admin's, and with the guest on it got 401
+    profile_required on its first save (#2578)"""
     return sum(1 for p in (profiles or [])
-               if not ((p or {}).get('is_guest') and (p or {}).get('disabled')))
+               if not ((p or {}).get('is_guest') and (not setup_done or (p or {}).get('disabled'))))

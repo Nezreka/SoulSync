@@ -1387,7 +1387,8 @@ def _set_profile_context():
     if _session_pid is None:
         try:
             from core.security.session_profile import counted_profiles
-            _profile_count = counted_profiles(get_database().get_all_profiles())
+            _profile_count = counted_profiles(get_database().get_all_profiles(),
+                                              setup_done=_setup_finished())
         except Exception as e:
             logger.debug("profile count for session resolve: %s", e)
     pid = resolve_session_profile(session_pid=_session_pid,
@@ -5595,18 +5596,27 @@ def rebuild_playlist_materialization_endpoint():
         logger.error(f"[Playlist Materialize] Rebuild endpoint failed: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
 
+def _setup_finished() -> bool:
+    """first-run setup is done: its flag, or a download source the user set
+    up (installs from before the wizard). unreadable counts as done, the
+    stricter side for the profile gate"""
+    try:
+        if config_manager.get('setup.completed', False):
+            return True
+        return bool(config_manager.get('download_source.mode', '')) and \
+            not config_manager.get('setup.in_progress', False)
+    except Exception:  # noqa: BLE001
+        return True
+
+
 @app.route('/api/setup/status', methods=['GET'])
 @signed_in
 def setup_status_endpoint():
     """Check if first-run setup has been completed."""
     # The setup wizard sets this flag when completed. download_source.mode is only
     # set by user action (wizard or settings page), never by config.json defaults.
-    setup_done = config_manager.get('setup.completed', False)
-    download_mode = config_manager.get('download_source.mode', '')
-    # Either the explicit flag or a user-configured download source means setup is done
-    has_user_config = bool(setup_done) or (bool(download_mode) and not config_manager.get('setup.in_progress', False))
     return jsonify({
-        "setup_complete": has_user_config,
+        "setup_complete": _setup_finished(),
     })
 
 @app.route('/api/setup/complete', methods=['POST'])
@@ -25409,7 +25419,8 @@ def _ws_session_profile():
     if _session_pid is None:
         try:
             from core.security.session_profile import counted_profiles
-            _count = counted_profiles(get_database().get_all_profiles())
+            _count = counted_profiles(get_database().get_all_profiles(),
+                                      setup_done=_setup_finished())
         except Exception:
             _count = 2
     pid = resolve_session_profile(session_pid=_session_pid,
