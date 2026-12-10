@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { DiscoverHero } from '../routes/discover/-ui/discover-hero';
 import { DiscoverMixCard } from '../routes/discover/-ui/mix-shelf';
+import { NebulaPoster, NebulaZone } from '../routes/wishlist/-ui/nebula-parts';
 
 /**
  * Markup for the browser layout probes in tests/layout.
@@ -78,5 +79,32 @@ describe('layout fixtures', () => {
       </div>,
     );
     emit('discover-mix-card.fixture.txt', container.innerHTML);
+  });
+  it('writes video wishlist cards with and without request metadata', () => {
+    const { container } = render(
+      <div className="wlp wlp--video">
+        <div className="wl-nebula-field wlp-field">
+          <NebulaZone kind="notfound" title="Nothing found" sub="" grid="posters">
+            <NebulaPoster
+              title="Valley of Hype: The Culture That Built Elizabeth Holmes"
+              meta="2021 · 8 tries · today · asked by Maya and Jonathan via Seerr"
+              image=""
+              stuck
+              expanded={false}
+              onToggle={() => {}}
+            />
+            <NebulaPoster
+              title="Black Clover: Sword of the Wizard King"
+              meta="2023 · 4 tries · yesterday"
+              image=""
+              stuck
+              expanded={false}
+              onToggle={() => {}}
+            />
+          </NebulaZone>
+        </div>
+      </div>,
+    );
+    emit('video-wishlist-posters.fixture.txt', container.innerHTML);
   });
 });
