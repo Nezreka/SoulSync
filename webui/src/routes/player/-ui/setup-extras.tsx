@@ -236,9 +236,7 @@ export function SetupExtras() {
                 onClick={() => void put({ music_enabled: false })}
               >
                 <b>Off</b>
-                <span>
-                  For a machine that can’t spare the time. Settings can turn it on later.
-                </span>
+                <span>For a machine that can’t spare the time. Settings can turn it on later.</span>
               </button>
             </div>
           </section>

@@ -46,6 +46,8 @@ _EXPECTED_TABLES = {
     "lib2_recording_identity_state", "lib2_recording_identity_dirty",
     # music analysis (waveform, BPM, key, transitions, sonic similarity)
     "lib2_track_analysis",
+    # #2549: version titles healed back, each with its undo
+    "lib2_title_heals",
 }
 
 
