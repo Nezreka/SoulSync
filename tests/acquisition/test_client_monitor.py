@@ -878,3 +878,36 @@ def test_a_grab_no_request_owns_is_not_live_work(tmp_path):
         import_pipeline_runner=lambda: None)
     monitor.run_once()
     assert calls == []
+
+
+def test_a_busy_database_is_said_once_a_streak_not_every_tick(monkeypatch):
+    """#2581: the reconciler logged the same bare 'database is locked' every
+    15 s. busy is said once with its code and where, again at 10 and every
+    100, and the run that works again says so"""
+    import sqlite3
+    from core.acquisition import client_monitor as cm
+
+    said = []
+    monkeypatch.setattr(cm.logger, "warning", lambda msg, *a: said.append(("warning", msg % a)))
+    monkeypatch.setattr(cm.logger, "info", lambda msg, *a: said.append(("info", msg % a)))
+    busy = {"on": True}
+
+    def runner():
+        if busy["on"]:
+            raise sqlite3.OperationalError("database is locked")
+        return {"observed": 0}
+
+    monitor = UsenetAcquisitionMonitor(lambda: None, persistent_reconciler_runner=runner)
+    for _ in range(12):
+        assert monitor._run_persistent_reconciler() is None
+    warnings = [m for k, m in said if k == "warning"]
+    assert len(warnings) == 2
+    assert "database busy" in warnings[0] and "1 tick(s)" in warnings[0] and "nothing applied" in warnings[0]
+    assert "test_client_monitor.py" in warnings[0]       # where it came from
+    busy["on"] = False
+    assert monitor._run_persistent_reconciler() == {"observed": 0}
+    assert ("info", "Persistent acquisition reconciliation ran again after 12 busy tick(s)") in said
+    # any other failure is still said every time
+    monitor._persistent_reconciler_runner = lambda: (_ for _ in ()).throw(RuntimeError("boom"))
+    monitor._run_persistent_reconciler()
+    assert said[-1] == ("warning", "Persistent acquisition reconciliation failed: boom")

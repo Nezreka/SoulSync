@@ -598,6 +598,8 @@ class UsenetAcquisitionMonitor:
         self._import_pipeline_runner = (
             import_pipeline_runner or self._default_import_pipeline)
         self._persistent_reconciler_runner = persistent_reconciler_runner
+        # ticks in a row the reconciler found the database busy (#2581)
+        self._reconcile_busy = 0
         self._missing_ttl_getter = missing_ttl_getter
         self._process_started_at = process_started_at or datetime.now(
             timezone.utc,
@@ -659,13 +661,31 @@ class UsenetAcquisitionMonitor:
         if self._persistent_reconciler_runner is None:
             return None
         try:
-            return self._persistent_reconciler_runner()
+            result = self._persistent_reconciler_runner()
         except Exception as exc:  # noqa: BLE001 - one audit must not stop monitor
+            if _is_lock_error(exc):
+                # busy: the run rolled back, nothing was applied or inferred,
+                # the next tick tries again. said once a streak with where and
+                # which code, not every 15 s (#2581)
+                self._reconcile_busy += 1
+                if self._reconcile_busy in (1, 10) or self._reconcile_busy % 100 == 0:
+                    logger.warning(
+                        "Persistent acquisition reconciliation skipped, database busy "
+                        "(%s, %d tick(s) in a row; nothing applied, retried next tick) at %s",
+                        getattr(exc, "sqlite_errorname", None) or "SQLITE_BUSY",
+                        self._reconcile_busy, _where(exc),
+                    )
+                return None
             logger.warning(
                 "Persistent acquisition reconciliation failed: %s",
                 redact_sensitive_text(exc),
             )
             return None
+        if self._reconcile_busy:
+            logger.info("Persistent acquisition reconciliation ran again after %d busy tick(s)",
+                        self._reconcile_busy)
+            self._reconcile_busy = 0
+        return result
 
     @staticmethod
     def _default_category() -> str:
@@ -1010,3 +1030,20 @@ __all__ = [
     "fail_unobservable_grabs",
     "reconcile_usenet_snapshot",
 ]
+
+
+def _is_lock_error(exc: BaseException) -> bool:
+    """sqlite said busy or locked: the run waited out its timeout"""
+    import sqlite3
+    return isinstance(exc, sqlite3.OperationalError) and any(
+        w in str(exc).lower() for w in ("database is locked", "database is busy", "busy"))
+
+
+def _where(exc: BaseException) -> str:
+    """the innermost SoulSync line the error came from"""
+    import traceback
+    for frame in reversed(traceback.extract_tb(exc.__traceback__)):
+        path = frame.filename.replace("\\", "/")
+        if "/site-packages/" not in path and "/lib/python" not in path:
+            return f"{path.rsplit('/', 2)[-2]}/{path.rsplit('/', 1)[-1]}:{frame.lineno} in {frame.name}"
+    return "unknown"
