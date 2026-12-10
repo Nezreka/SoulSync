@@ -290,10 +290,19 @@ def _drop_export() -> None:
         _remove_tree(folder)
 
 
+class _Cancelled(Exception):
+    """the admin cancelled the download while it was being prepared"""
+
+
 def discard_export() -> bool:
+    """throw the download away. one still being prepared is asked to stop
+    (#2589): it stops at its next step, removes its own copies and frees the
+    backup lock. the live databases and the backups are never touched"""
     with _lock:
-        if _export.get("state") == "preparing":
-            raise BundleError("The download is still being prepared.", 409, busy=True)
+        if _export.get("state") in ("preparing", "cancelling"):
+            _export.update(state="cancelling", cancel=True,
+                           stage="Stopping once the database check that is running is done")
+            return True
         had = bool(_export)
         _drop_export()
         return had
@@ -303,7 +312,7 @@ def start_export(include_key: bool, app_version: str) -> Dict[str, Any]:
     """snapshot every database into the data folder, in the background, for
     the zip to stream from"""
     with _lock:
-        if _export.get("state") == "preparing":
+        if _export.get("state") in ("preparing", "cancelling"):
             raise BundleError("A download is being prepared already.", 409, busy=True)
         _drop_export()
     _sweep(EXPORT_PREFIX, 0)
@@ -345,12 +354,17 @@ def _prepare(job_id: str, folder: str, dbs: List[Tuple[str, str]], include_key: 
                 with _lock:
                     if _export.get("id") != job_id:
                         return
+                    if _export.get("cancel"):
+                        # raised in the copy's progress: safe_backup stops
+                        # and removes its half-made file (#2589)
+                        raise _Cancelled()
                     _export["stage"] = {"check": f"Checking the {label.lower()} database",
                                         "copy": f"Copying the {label.lower()} database",
                                         "verify": f"Checking the {label.lower()} copy"}.get(stage, stage)
                     if stage == "copy" and done:
                         _export["done"] = base + done
 
+            _stop_if_cancelled(job_id)
             try:
                 dbi.safe_backup(path, snap, progress=report)
             except dbi.DBIntegrityError as e:
@@ -368,6 +382,7 @@ def _prepare(job_id: str, folder: str, dbs: List[Tuple[str, str]], include_key: 
                 p = os.path.join(art, n)
                 if _ART_NAME.match(n) and os.path.isfile(p) and not os.path.islink(p):
                     files.append({"path": f"artwork/{name}/{n}", "src": p, "kind": "artwork", "name": name})
+        _stop_if_cancelled(job_id)
         music_snap = os.path.join(folder, "music.db")
         tokens = encrypted_values(music_snap) if os.path.isfile(music_snap) else []
         key = _read_key(key_path())
@@ -378,6 +393,16 @@ def _prepare(job_id: str, folder: str, dbs: List[Tuple[str, str]], include_key: 
                            key=key if include_key else None, key_fingerprint=key_fingerprint(key),
                            encrypted_settings=len(tokens), key_needed=bool(tokens) and not (include_key and key),
                            size=sum(os.path.getsize(f["src"]) for f in files))
+    except _Cancelled:
+        # its own copies go, then it is gone: a new backup or download can start
+        with _lock:
+            mine = _export.get("id") == job_id
+        _remove_tree(folder)
+        if mine:
+            with _lock:
+                if _export.get("id") == job_id:
+                    _export.clear()
+        logger.info("backup download cancelled while it was being prepared")
     except BundleError as e:
         _fail_export(job_id, str(e))
     except Exception as e:  # noqa: BLE001
@@ -385,6 +410,12 @@ def _prepare(job_id: str, folder: str, dbs: List[Tuple[str, str]], include_key: 
         _fail_export(job_id, f"The download could not be prepared: {e}")
     finally:
         dbi.backup_lock.release()
+
+
+def _stop_if_cancelled(job_id: str) -> None:
+    with _lock:
+        if _export.get("id") == job_id and _export.get("cancel"):
+            raise _Cancelled()
 
 
 def _fail_export(job_id: str, message: str) -> None:

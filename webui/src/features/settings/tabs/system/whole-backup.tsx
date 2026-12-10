@@ -38,7 +38,7 @@ export interface BundlePlan {
 }
 interface ExportJob {
   id: string;
-  state: 'preparing' | 'ready' | 'sending' | 'failed';
+  state: 'preparing' | 'cancelling' | 'ready' | 'sending' | 'failed';
   stage: string | null;
   done: number;
   total: number;
@@ -196,7 +196,8 @@ export function WholeBackup({ shown }: { shown: boolean }) {
   const uploadState = status?.upload?.state;
   useEffect(() => {
     if (!shown) return;
-    if (exportState !== 'preparing' && uploadState !== 'checking') return;
+    if (exportState !== 'preparing' && exportState !== 'cancelling' && uploadState !== 'checking')
+      return;
     const t = window.setTimeout(() => void read(), 1000);
     return () => window.clearTimeout(t);
   }, [shown, status, exportState, uploadState, read]);
@@ -216,6 +217,21 @@ export function WholeBackup({ shown }: { shown: boolean }) {
     a.remove();
     toast('Your backup is downloading.', 'success');
   }, [ready, downloadUrl]);
+
+  /** stop a download still being prepared (#2589): it stops at its next
+   *  step, removes its own copies and frees the way for the next backup */
+  const cancelExport = async () => {
+    setBusy('cancel-export');
+    try {
+      const { body } = await call('/export', { method: 'DELETE' });
+      if (!body.success) toast(`Not cancelled: ${body.error}`, 'error');
+    } catch {
+      toast('That did not go through. Try again in a moment.', 'error');
+    } finally {
+      setBusy(null);
+      await read();
+    }
+  };
 
   const prepare = async () => {
     setBusy('export');
@@ -389,11 +405,22 @@ export function WholeBackup({ shown }: { shown: boolean }) {
         help={
           ex?.state === 'preparing'
             ? `${ex.stage ?? 'Preparing'}… ${pct(ex.done, ex.total)}%`
-            : ready
-              ? `Ready, ${sizeOf(ready.size)} before it is zipped.`
-              : 'The databases are copied and checked first. A big library takes a few minutes.'
+            : ex?.state === 'cancelling'
+              ? (ex.stage ?? 'Stopping…')
+              : ready
+                ? `Ready, ${sizeOf(ready.size)} before it is zipped.`
+                : 'The databases are copied and checked first. A big library takes a few minutes.'
         }
       >
+        {ex?.state === 'preparing' || ex?.state === 'cancelling' ? (
+          <Btn
+            small
+            busy={busy === 'cancel-export' || ex.state === 'cancelling'}
+            onClick={() => void cancelExport()}
+          >
+            Cancel
+          </Btn>
+        ) : null}
         {ready ? (
           <a className={`${s.btn} ${s.btnSm}`} href={downloadUrl}>
             Download
