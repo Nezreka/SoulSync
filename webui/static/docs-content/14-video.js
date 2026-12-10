@@ -179,6 +179,15 @@ Plex and Jellyfin report every file at the path *they* see it under, like \`/mnt
 - **Extra folders** (in the same section) is for folders SoulSync should also manage that the libraries it scans from your server don't include. On Standalone it's where you add more movie and TV folders to scan, like a second drive. New downloads never go there.
 - A folder left blank works the way it always did.
 
+## Stream folders
+
+**Settings › Library › Folders › Stream folders** takes folders of **.strm** files (one link inside, the Kodi and Jellyfin way) and links to a streaming mount (FUSE tools and the like). SoulSync only reads them. Each one is matched to a title in your library by its folder and file names (an id tag like {tmdb-603} first, else the title and year, and for an episode its show and S01E02).
+
+- A title with one shows **Stream** on its poster, next to **In Library** when you have the file too
+- It plays from the stream when its file can't be reached, and the movie page's **⋯** menu has **Play from stream** for when the server is busy
+- One that can't play says why under the folders: the .strm is empty, the link isn't http or https, it points at nothing, or it matched no title in your library yet
+- They're read again after every library scan, and when you press **Read them again**
+
 ## 4K libraries
 
 To keep 4K copies apart, like a separate **Movies 4K** library in Plex, switch on **Separate 4K movies folder** and / or **Separate 4K TV folder** under Settings > Library > Folders (Video) > 4K libraries and give each a folder. Then set **Save to: 4K library** on the [quality profile](#vdl-quality) those titles use.

@@ -35,7 +35,14 @@
     // ── the words and the look, one table for posters and the detail page ──
     // variant names reuse the ribbons the cards already had (owned, wish, req)
     function badgeFor(s) {
-        if (!s || !s.status) return null;
+        if (!s) return null;
+        // #2565: a stream folder can play it. beside In Library when both
+        if (s.stream && (!s.status || s.status === 'available')) {
+            return s.status === 'available'
+                ? { variant: 'owned', label: 'In Library · Stream' }
+                : { variant: 'stream', label: 'Stream' };
+        }
+        if (!s.status) return null;
         switch (s.status) {
             case 'available': return { variant: 'owned', label: 'In Library' };
             case 'partial': return { variant: 'partial', label: 'Partial' };

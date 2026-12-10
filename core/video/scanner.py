@@ -457,6 +457,17 @@ class VideoLibraryScanner:
             except Exception:   # noqa: BLE001 - never fails the scan itself
                 logger.debug("video scan: bin row cleanup failed", exc_info=True)
 
+            # stream folders (#2565): matched against the library just read, so
+            # a title the scan brought in picks up its .strm or link
+            try:
+                from core.settings import config_manager
+                from core.video import stream_links
+                roots = stream_links.stream_paths(config_manager.get)
+                if roots:
+                    stream_links.scan(self.db, roots)
+            except Exception:   # noqa: BLE001 - never fails the scan itself
+                logger.debug("video scan: stream folders not read", exc_info=True)
+
             # what reconciling found, removed and kept, and why it kept any (#2488)
             self._set(state="done", phase="complete", finished_at=time.time(),
                       movies=movies, shows=shows, episodes=episodes, percent=100,

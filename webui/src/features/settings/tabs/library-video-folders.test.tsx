@@ -13,6 +13,7 @@ import {
   VideoFoldersPanel,
   composeLines,
   drivePrefix,
+  streamSummary,
   videoFoldersSummary,
 } from './library-video-folders';
 import { videoDownloads } from './video-downloads';
@@ -436,5 +437,52 @@ describe('a suggested folder', () => {
     await shown();
     await waitFor(() => expect(row()).not.toBeNull());
     expect(row().querySelector('[data-drive-suggest]')).toBeNull();
+  });
+});
+
+// #2565: stream folders, .strm files and links to a streaming mount
+describe('stream folders', () => {
+  it('says what the last read found', () => {
+    expect(streamSummary(undefined)).toBe('Nothing found yet.');
+    expect(streamSummary({ ok: 1 })).toBe('1 title plays from a stream.');
+    expect(streamSummary({ ok: 3, empty: 1, unmatched: 2 })).toBe(
+      "3 titles play from a stream, 3 can't play yet.",
+    );
+  });
+
+  it("loads the folders and what can't play, and saves a removed folder", async () => {
+    answers['GET /api/video/stream-folders'] = {
+      success: true,
+      paths: ['/mnt/streams', '/mnt/other'],
+      counts: { ok: 4, empty: 1 },
+      problems: [
+        { path: '/mnt/streams/Heat.strm', state: 'empty', error: 'The .strm file is empty' },
+      ],
+    };
+    answers['PUT /api/video/stream-folders'] = {
+      success: true,
+      paths: ['/mnt/other'],
+      counts: {},
+      problems: [],
+    };
+    panel();
+    await shown();
+    await waitFor(() =>
+      expect(document.querySelector('[data-stream-summary]')?.textContent).toBe(
+        "4 titles play from a stream, 1 can't play yet.",
+      ),
+    );
+    expect(document.body.textContent).toContain('Heat.strm: The .strm file is empty');
+    const list = document.querySelector('[data-video-stream-paths]')!;
+    const remove = list.querySelector<HTMLButtonElement>('button[aria-label^="Remove"]');
+    expect(remove).toBeTruthy();
+    fireEvent.click(remove!);
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'PUT' && c.url === '/api/video/stream-folders')).toBe(
+        true,
+      ),
+    );
+    const put = calls.find((c) => c.method === 'PUT')!;
+    expect(put.body).toEqual({ paths: ['/mnt/other'] });
   });
 });

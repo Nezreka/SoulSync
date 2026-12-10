@@ -5338,6 +5338,24 @@
       "asked": "/media/movies2-guard",
       "showsEndpoint": "/api/video/downloads/config"
     },
+    "input[data-folder-check=\"video\"][data-folder-label=\"Stream folder\"][data-folder-role=\"existing\"][data-folder-own]": {
+      "sel": "input[data-folder-check=\"video\"][data-folder-label=\"Stream folder\"][data-folder-role=\"existing\"][data-folder-own]",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "/mnt/streams",
+      "to": "/mnt/streams-guard",
+      "saves": {
+        "requests": [
+          {
+            "method": "PUT",
+            "url": "/api/video/stream-folders",
+            "body": "{\"paths\":[\"/mnt/streams-guard\"]}"
+          }
+        ]
+      },
+      "asked": "/mnt/streams-guard"
+    },
     "#file-organization-enabled": {
       "sel": "#file-organization-enabled",
       "kind": "checkbox",
@@ -16317,7 +16335,21 @@
     "#folders-video-panel \"Add folder\"": {
       "label": "Add folder",
       "anchor": "folders-video-panel",
-      "count": 3,
+      "count": 4,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#video-stream-paths \"Remove /mnt/streams\"": {
+      "label": "Remove /mnt/streams",
+      "anchor": "video-stream-paths",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#folders-video-panel \"Read them again\"": {
+      "label": "Read them again",
+      "anchor": "folders-video-panel",
+      "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
     },

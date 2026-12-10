@@ -294,6 +294,8 @@ def allowed_qualities(db, kind) -> list:
 
 ADMIN_ANY = ("/api/video/overlays", "/api/video/import", "/api/video/collections",
              "/api/video/repair",
+             # stream folders (#2565): paths on the server, read and scanned
+             "/api/video/stream-folders",
              "/api/video/server-config", "/api/video/jellyfin", "/api/video/libraries",
              "/api/video/organization", "/api/video/downloads/slskd",
              # the enrichment workers, reads and writes: their status, what

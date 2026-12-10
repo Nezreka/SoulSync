@@ -4154,6 +4154,16 @@
     "tvdb_api_key": "",
     "watch_region": "JP"
   },
+  "/api/video/stream-folders": {
+    "counts": {
+      "ok": 2
+    },
+    "paths": [
+      "/mnt/streams"
+    ],
+    "problems": [],
+    "success": true
+  },
   "/api/video/import/folder/settings": {
     "auto": true,
     "path": "/media/import"

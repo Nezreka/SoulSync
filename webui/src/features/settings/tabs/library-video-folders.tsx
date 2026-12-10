@@ -150,6 +150,134 @@ function ExtraPaths({ kind }: { kind: 'movies' | 'tv' | 'home' }) {
   );
 }
 
+// ── stream folders (#2565) ──
+
+const STREAM_URL = '/api/video/stream-folders';
+
+interface StreamReport {
+  paths?: string[];
+  counts?: Record<string, number>;
+  problems?: Array<{ path: string; state: string; error?: string | null; title?: string | null }>;
+}
+
+/** what the last read found, in words */
+export function streamSummary(counts: Record<string, number> | undefined): string {
+  const c = counts || {};
+  const ok = c.ok || 0;
+  const bad = Object.entries(c)
+    .filter(([k]) => k !== 'ok')
+    .reduce((n, [, v]) => n + (v || 0), 0);
+  if (!ok && !bad) return 'Nothing found yet.';
+  const parts = [`${ok} ${ok === 1 ? 'title plays' : 'titles play'} from a stream`];
+  if (bad) parts.push(`${bad} can't play yet`);
+  return `${parts.join(', ')}.`;
+}
+
+/** .strm files and links to a streaming mount, read never written */
+function StreamFolders() {
+  // loaded with the rest of the page, the first time it's shown
+  const { loads } = useVideoDownloads();
+  const [rows, setRows] = useState<string[]>([]);
+  const [report, setReport] = useState<StreamReport | null>(null);
+  const [busy, setBusy] = useState(false);
+  const rowsRef = useRef<string[]>([]);
+  rowsRef.current = rows;
+
+  useEffect(() => {
+    if (!loads) return;
+    let live = true;
+    void (async () => {
+      try {
+        const r = await fetch(STREAM_URL, { headers: { Accept: 'application/json' } });
+        const d = r.ok ? ((await r.json()) as StreamReport) : null;
+        if (!live || !d) return;
+        setRows(d.paths || []);
+        setReport(d);
+      } catch {
+        // the card stays empty, the rest of the page works
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [loads]);
+
+  async function save(next: string[]) {
+    setBusy(true);
+    try {
+      const r = await fetch(STREAM_URL, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ paths: next }),
+      });
+      const d = (await r.json()) as StreamReport & { error?: string };
+      if (!r.ok) throw new Error(d.error || 'Could not save the stream folders');
+      setRows(d.paths || []);
+      setReport(d);
+    } catch (err) {
+      shell().showToast?.(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function rescan() {
+    setBusy(true);
+    try {
+      const r = await fetch(`${STREAM_URL}/scan`, { method: 'POST' });
+      const d = (await r.json()) as StreamReport & { error?: string };
+      if (!r.ok) throw new Error(d.error || 'The scan failed');
+      setReport(d);
+    } catch (err) {
+      shell().showToast?.(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const commitAll = useCommit<HTMLDivElement>(() => void save(rowsRef.current));
+  const problems = report?.problems || [];
+  return (
+    <>
+      <FolderRows
+        id="video-stream-paths"
+        listAttrs={{ 'data-video-stream-paths': '' }}
+        listRef={commitAll}
+        rows={rows}
+        onRows={setRows}
+        onRemove={(next) => void save(next)}
+        onAdd={setRows}
+        placeholder="/mnt/streams"
+        itemLabel="Stream folder"
+        check={checkAttrs('video', 'Stream folder', 'existing')}
+        addAttrs={{ 'data-video-add-path': 'stream' }}
+      />
+      <div className={s.cardPad}>
+        <p className={s.cardFoot} data-stream-summary="">
+          {streamSummary(report?.counts)}
+        </p>
+        {problems.length ? (
+          <ul className={s.cardFoot} aria-label="Streams that can't play">
+            {problems.slice(0, 20).map((p) => (
+              <li key={p.path} title={p.path}>
+                {p.title || p.path.split(/[\\/]/).pop()}: {p.error || p.state}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <button
+          type="button"
+          className="test-button"
+          disabled={busy || !rows.length}
+          onClick={() => void rescan()}
+        >
+          {busy ? 'Reading…' : 'Read them again'}
+        </button>
+      </div>
+    </>
+  );
+}
+
 // ── more libraries (#2029) ──
 
 const LIBS_URL = '/api/video/libraries/folders';
@@ -1612,6 +1740,16 @@ export function VideoFolders({ docker }: { docker: boolean | null }) {
         </Row>
         <Row stack label="TV folders">
           <ExtraPaths kind="tv" />
+        </Row>
+      </Card>
+
+      <SectionLabel
+        title="Stream folders"
+        hint="Folders of .strm files and links to a streaming mount, beside your library. A title with one shows Stream, and plays from it when its file can't be reached. SoulSync only reads these folders."
+      />
+      <Card>
+        <Row stack label="Folders">
+          <StreamFolders />
         </Row>
       </Card>
 

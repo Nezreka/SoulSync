@@ -92,6 +92,9 @@ function MoviePage() {
 
   const best = rankVersions(files.data?.files ?? [])[0];
   const playFile = version ?? best?.id ?? null;
+  // #2565: a stream folder plays it: with no file it's the play, with one
+  // it's a choice for when the server is busy or the drive is elsewhere
+  const stream = files.data?.stream?.state === 'ok' ? files.data.stream : null;
   const resumeAt = resumeFrom(saved.data?.[String(id)]);
   const director = m.crew?.filter((c) => c.job === 'Director');
   const writers = m.crew?.filter(
@@ -133,6 +136,7 @@ function MoviePage() {
               {best?.playable ? (
                 <VerdictBadge verdict={best.playable.verdict} reasons={best.playable.reasons} />
               ) : null}
+              {stream ? <Badge>Stream</Badge> : null}
               {m.watched ? <Badge tone="yes">Watched</Badge> : null}
             </div>
             <Ratings d={m} extra={<ServerScore kind="movie" id={String(id)} />} />
@@ -143,8 +147,18 @@ function MoviePage() {
           <>
             <ResumePlay
               at={resumeAt}
-              onPlay={best ? (from) => playItems([movieItem(m, playFile)], 0, { from }) : undefined}
-              why="There's no file for this yet."
+              onPlay={
+                best
+                  ? (from) => playItems([movieItem(m, playFile)], 0, { from })
+                  : stream
+                    ? (from) => playItems([movieItem(m, 'stream')], 0, { from })
+                    : undefined
+              }
+              why={
+                files.data?.stream
+                  ? `Its stream can't play: ${files.data.stream.error || files.data.stream.state}.`
+                  : "There's no file for this yet."
+              }
             />
             <WatchlistButton kind="movie" id={id} />
             <RateButton kind="movie" id={String(id)} meta={rateMeta} />
@@ -167,25 +181,38 @@ function MoviePage() {
                   version,
                   m.year ? String(m.year) : undefined,
                 ),
-                extraActions: best
-                  ? [
-                      {
-                        label: 'Start a Watch Party',
-                        onSelect: () =>
-                          void navigate({
-                            to: '/player/watching',
-                            search: {
-                              start: `movie:${id}`,
-                              title: m.title,
-                              artwork: m.has_poster ? `/api/video/poster/movie/${id}` : undefined,
-                              backdrop: m.has_backdrop
-                                ? `/api/video/backdrop/movie/${id}`
-                                : undefined,
-                            },
-                          }),
-                      },
-                    ]
-                  : undefined,
+                extraActions: [
+                  ...(best && stream
+                    ? [
+                        {
+                          label: 'Play from stream',
+                          onSelect: () =>
+                            playItems([movieItem(m, 'stream')], 0, {
+                              from: resumeAt ? 'saved' : 'start',
+                            }),
+                        },
+                      ]
+                    : []),
+                  ...(best
+                    ? [
+                        {
+                          label: 'Start a Watch Party',
+                          onSelect: () =>
+                            void navigate({
+                              to: '/player/watching',
+                              search: {
+                                start: `movie:${id}`,
+                                title: m.title,
+                                artwork: m.has_poster ? `/api/video/poster/movie/${id}` : undefined,
+                                backdrop: m.has_backdrop
+                                  ? `/api/video/backdrop/movie/${id}`
+                                  : undefined,
+                              },
+                            }),
+                        },
+                      ]
+                    : []),
+                ],
               })}
             />
             {ends ? (

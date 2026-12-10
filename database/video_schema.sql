@@ -1641,3 +1641,29 @@ CREATE TABLE IF NOT EXISTS video_marker_sidecars (
     mtime          REAL,
     written_at     TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- stream folders (v90, #2565): every .strm and every symlink to a video file
+-- under the folders set as stream folders, matched to a library movie or
+-- episode. read only: soulsync never writes those folders. state is ok,
+-- empty (a .strm with nothing in it), unsupported (a link scheme the player
+-- can't play), unreachable (a link to nothing) or unmatched (no library title)
+CREATE TABLE IF NOT EXISTS video_stream_links (
+    id             INTEGER PRIMARY KEY,
+    path           TEXT NOT NULL UNIQUE,
+    link_type      TEXT NOT NULL,             -- strm | link
+    kind           TEXT NOT NULL,             -- movie | episode
+    tmdb_id        INTEGER,                   -- the movie's, or the episode's show's
+    title          TEXT,
+    year           INTEGER,
+    season_number  INTEGER,
+    episode_number INTEGER,
+    movie_id       INTEGER,
+    episode_id     INTEGER,
+    target         TEXT,                      -- the url in the .strm, or where the link goes
+    state          TEXT NOT NULL,
+    error          TEXT,
+    checked_at     REAL
+);
+CREATE INDEX IF NOT EXISTS idx_video_stream_links_movie   ON video_stream_links(movie_id);
+CREATE INDEX IF NOT EXISTS idx_video_stream_links_episode ON video_stream_links(episode_id);
+CREATE INDEX IF NOT EXISTS idx_video_stream_links_tmdb    ON video_stream_links(kind, tmdb_id);

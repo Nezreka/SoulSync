@@ -11,6 +11,7 @@ whether a browser can play it as it is.
 
 from __future__ import annotations
 
+import os
 import re
 from typing import Any, Dict, Optional
 
@@ -97,10 +98,15 @@ def locate(kind: str, item_id: str, part: Any = None) -> Source:
         # over the cap is refused before anything about its files is read
         if not kind_allows(video_cap(), "movie" if kind == "movie" else "show", title["rating"]):
             raise Refused(403, "restricted", "That isn't available on this profile.")
-        f = _file(conn, kind, ident, part)
+        # #2565: 'stream' asks for the stream folder's copy on purpose (a busy
+        # server, a file that's elsewhere); without a file it's the fallback
+        f = None if str(part or "") == "stream" else _file(conn, kind, ident, part)
     finally:
         conn.close()
     if not f:
+        streamed = _stream_source(db, kind, ident, title)
+        if streamed:
+            return streamed
         raise Refused(404, "no_file", "There's no file for that yet.")
 
     verdict = direct_play_verdict(f["path"], f["video_codec"], f["audio_codec"])
@@ -136,5 +142,40 @@ def locate(kind: str, item_id: str, part: Any = None) -> Source:
         extra["via"] = target.get("server")
         return Source("relay", mime_for(f["path"]), url=target["url"], duration=duration,
                       verdict=verdict, extra=extra, private=private)
+    streamed = _stream_source(db, kind, ident, title)
+    if streamed:
+        return streamed
     why = (target or {}).get("error") or "your media server had no file for it"
     raise Refused(404, "no_file", f"SoulSync can't reach the file, and {why}.")
+
+
+def _stream_source(db, kind: str, ident: int, title: Dict[str, Any]) -> Optional[Source]:
+    """the title's stream folder pointer as a source (#2565), or None. a
+    .strm url plays through the relay, a link or a .strm path as a file. one
+    that can't play says why instead of a plain no file"""
+    from core.video.direct_play import mime_for
+    from core.video.stream_links import stream_for
+    try:
+        link = stream_for(db, "movie" if kind == "movie" else "episode", ident)
+    except Exception:  # noqa: BLE001 - an install without stream folders
+        return None
+    if not link:
+        return None
+    if link["state"] != "ok":
+        raise Refused(404, "stream_broken", f"Its stream can't play: {link['error'] or link['state']}.")
+    target = str(link["target"] or "")
+    duration = None
+    try:
+        mins = float(title.get("runtime_minutes") or 0)
+        duration = mins * 60.0 if mins > 0 else None
+    except (TypeError, ValueError):
+        pass
+    extra = {"via": "stream", "stream": {"type": link["type"]}}
+    if target.lower().startswith(("http://", "https://")):
+        mime = mime_for(target.split("?", 1)[0])
+        # a stream url names no container more often than not: mp4 is the safe guess
+        return Source("relay", "video/mp4" if mime == "application/octet-stream" else mime, url=target,
+                      duration=duration, extra=extra, private={})
+    if not os.path.isfile(target):
+        raise Refused(404, "stream_broken", "Its stream points at a file that isn't there.")
+    return Source("file", mime_for(target), path=target, duration=duration, extra=extra, private={})

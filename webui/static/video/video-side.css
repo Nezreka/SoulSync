@@ -1442,6 +1442,9 @@ a.vd-rt:focus-visible { outline: 2px solid var(--line-a50); outline-offset: 2px;
     letter-spacing: 0.04em; background: rgba(var(--accent-rgb), 0.92); color: #fff;
     box-shadow: 0 2px 8px var(--shadow-a40); pointer-events: none; }
 .vd-sim-wishchip--owned { background: rgba(var(--success-strong-rgb), 0.95); }
+/* #2565: a stream folder plays it, nothing on disk */
+.vsr-ribbon--stream,
+.vd-sim-wishchip--stream { background: rgba(var(--info-rgb), 0.92); border: none; }
 .vsr-rating {
     position: absolute; top: 10px; right: 10px; z-index: 2;
     display: inline-flex; align-items: center; gap: 3px;
