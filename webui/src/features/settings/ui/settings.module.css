@@ -1924,6 +1924,9 @@ button.chip:hover:not(:disabled) {
 /* a card's content that is not rows */
 .cardPad {
   display: grid;
+  /* the column is the card's width, never its longest one-line item's: a long
+     stop message pushed the list and its Add button off the card (#2569) */
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 16px 20px;
 }
@@ -2908,6 +2911,17 @@ button.chip:hover:not(:disabled) {
   .rowWide,
   .rowField {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* so does anything else that isn't a lone switch: a picker or a pair of
+     buttons beside the label left it one word a line (#2569) */
+  .row:not(:has(> .rowCtl > .switch:only-child)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .row:not(:has(> .rowCtl > .switch:only-child)) > .rowCtl {
+    flex-wrap: wrap;
+    justify-content: flex-start;
   }
 
   .rowField .rowCtl {

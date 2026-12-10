@@ -1722,9 +1722,16 @@
         width: 100%;
     }
 
+    /* the chips scroll sideways on a phone; its scrollbar drew a green bar
+       under them (#2569) */
     .dlh-chips {
         flex-wrap: nowrap;
         overflow-x: auto;
+        scrollbar-width: none;
+    }
+
+    .dlh-chips::-webkit-scrollbar {
+        display: none;
     }
 
     .dlh-now-line {

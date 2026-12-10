@@ -898,6 +898,12 @@
   white-space: nowrap;
 }
 .wlp .wl-bulkbar .wl-chip:disabled { opacity: 0.35; transform: none; cursor: default; }
+/* a phone: the bar waits for a selection, and sits above the floating
+   buttons. idle, it floated over the sort chips and under the bell (#2569) */
+@media (max-width: 700px) {
+  .wlp .wl-bulkbar:not(.has-selection) { display: none; }
+  .wlp .wl-bulkbar { bottom: calc(80px + env(safe-area-inset-bottom, 0px)); }
+}
 
 /* ── Empty state ────────────────────────────────────────────────────── */
 .wlp-empty {

@@ -2759,7 +2759,7 @@
         if (yt) { host.innerHTML = ''; return; }
         host.innerHTML = VIEWS.map(function (v) {
             return '<button class="vd-vt-btn' + (v.id === seasonView ? ' vd-vt-btn--active' : '') +
-                '" type="button" data-vd-view="' + v.id + '" title="' + v.label + '">' +
+                '" type="button" data-own-size data-vd-view="' + v.id + '" title="' + v.label + '">' +
                 '<span class="vd-vt-ic">' + v.ic + '</span></button>';
         }).join('');
     }

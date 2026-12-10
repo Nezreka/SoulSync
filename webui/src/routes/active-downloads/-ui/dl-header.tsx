@@ -374,6 +374,7 @@ export function DlHeader({
               <button
                 key={chip.value}
                 type="button"
+                data-own-size=""
                 className={`dlh-chip${filter === chip.value ? ' dlh-chip-on' : ''}${chip.count ? '' : ' dlh-chip-zero'}${chip.bad && chip.count ? ' dlh-chip-bad' : ''}`}
                 data-filter={chip.value}
                 aria-pressed={filter === chip.value}

@@ -178,6 +178,12 @@
     flex-wrap: wrap;
   }
 
+  /* the words stay beside the tick (22px + the 14px gap); only the button
+     wraps under them. sized by their one line, they dropped below it (#2569) */
+  .text {
+    flex-basis: calc(100% - 36px);
+  }
+
   .action {
     margin-left: 36px;
   }

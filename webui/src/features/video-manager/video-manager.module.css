@@ -1304,6 +1304,26 @@
   left: auto;
 }
 
+/* a phone: the bar wraps, so a menu anchored to its button ran off the
+   screen's edge. it opens across the bar instead, and the bar sits above
+   the floating buttons (#2569) */
+@media (max-width: 700px) {
+  .bar {
+    bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .menuWrap {
+    position: static;
+  }
+
+  .menu,
+  .menu[data-align='right'] {
+    right: 8px;
+    left: 8px;
+    min-width: 0;
+  }
+}
+
 .menuItem {
   padding: 8px 10px;
   border: 0;
