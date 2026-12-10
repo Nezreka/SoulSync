@@ -268,3 +268,43 @@ def test_collections_route_shows_only_members_the_profile_can_see(monkeypatch):
     app.register_blueprint(player_api.create_blueprint())
     body = app.test_client().get("/api/player/collections").get_json()
     assert [(c["name"], c["members"]) for c in body["collections"]] == [("Heists", [10, 11])]
+
+
+def _many_new_episodes(conn):
+    """a whole season of one show landed last, after one episode each of two others"""
+    conn.executescript("""
+        INSERT INTO shows (id, title, content_rating) VALUES (20, 'Binge', 'TV-14'), (21, 'Other', 'TV-14');
+        INSERT INTO seasons (id, show_id, season_number) VALUES (200, 20, 1), (210, 21, 1);
+        INSERT INTO episodes (id, show_id, season_id, season_number, episode_number, title, has_file)
+            VALUES (2100, 21, 210, 1, 1, 'Pilot', 1);
+        INSERT INTO media_files (episode_id, relative_path, added_at) VALUES (2100, 'o1.mkv', '2026-04-01');
+    """)
+    for n in range(1, 16):
+        conn.execute("INSERT INTO episodes (id, show_id, season_id, season_number, episode_number, title, has_file)"
+                     " VALUES (?, 20, 200, 1, ?, ?, 1)", (2000 + n, n, f"Ep {n}"))
+        conn.execute("INSERT INTO media_files (episode_id, relative_path, added_at) VALUES (?, ?, ?)",
+                     (2000 + n, f"b{n}.mkv", f"2026-05-{n:02d}"))
+    # a second copy of one episode is still one episode
+    conn.execute("INSERT INTO media_files (episode_id, relative_path, added_at) VALUES (2015, 'b15-4k.mkv', '2026-05-20')")
+
+
+def test_recent_episodes_reach_back_for_more_shows(conn):
+    _many_new_episodes(conn)
+    rows = catalog.recent_episodes(conn)
+    shows = list(dict.fromkeys(e["show_id"] for e in rows))
+    # the binge didn't crowd out the shows before it: every show is there
+    assert shows == [20, 21, 10]
+    binge = [e for e in rows if e["show_id"] == 20]
+    # its newest ten, newest first, and the first one counts all fifteen
+    assert [e["id"] for e in binge] == list(range(2015, 2005, -1))
+    assert binge[0]["new_in_show"] == 15
+    assert all(e["new_in_show"] is None for e in binge[1:])
+    assert [e["new_in_show"] for e in rows if e["show_id"] == 10] == [2, None]
+
+
+def test_recent_episodes_stop_at_the_show_limit(conn):
+    _many_new_episodes(conn)
+    rows = catalog.recent_episodes(conn, limit=2, per_show=3)
+    assert list(dict.fromkeys(e["show_id"] for e in rows)) == [20, 21]
+    assert [e["id"] for e in rows] == [2015, 2014, 2013, 2100]
+    assert rows[0]["new_in_show"] == 15 and rows[3]["new_in_show"] == 1
