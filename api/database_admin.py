@@ -1329,17 +1329,37 @@ def stop_database_update():
 
 _BACKUP_FILENAME_RE = re.compile(r'^music_library\.db\.backup_\d{8}_\d{6}$')
 
+@bp.route('/api/database/backups/keep', methods=['GET', 'POST'])
+@admin_only
+def backups_keep_endpoint():
+    """how many backups of each database are kept (#2587): read, or set
+    {"keep": n}. applies at the next backup, manual or scheduled"""
+    from core.db_integrity import BACKUPS_KEEP_KEY, BACKUPS_KEEP_RANGE, backups_to_keep
+    from core.settings import config_manager
+    low, high = BACKUPS_KEEP_RANGE
+    if request.method == 'POST':
+        try:
+            keep = int((request.get_json(silent=True) or {}).get('keep'))
+        except (TypeError, ValueError):
+            return jsonify({"success": False, "error": "Say how many backups to keep."}), 400
+        if not low <= keep <= high:
+            return jsonify({"success": False, "error": f"Keep between {low} and {high}."}), 400
+        config_manager.set(BACKUPS_KEEP_KEY, keep)
+    return jsonify({"success": True, "keep": backups_to_keep(), "min": low, "max": high})
+
+
 @bp.route('/api/database/backup', methods=['POST'])
 @admin_only
 def backup_database_endpoint():
-    """Create a rolling backup of the database (max 5)."""
+    """Create a rolling backup of the database (keeps backups_to_keep())."""
     try:
         from core.db_integrity import (DBIntegrityError, backup_lock, room_for, rotate_backups,
                                        safe_backup)
         db_path = os.environ.get('DATABASE_PATH', 'database/music_library.db')
         if not os.path.exists(db_path):
             return jsonify({"success": False, "error": "Database file not found"}), 404
-        max_backups = 5
+        from core.db_integrity import backups_to_keep
+        max_backups = backups_to_keep()
         # a backup is a second copy of the database: say so before filling the drive
         short = room_for(db_path, os.path.getsize(db_path))
         if short:

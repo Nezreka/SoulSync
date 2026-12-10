@@ -143,6 +143,26 @@ def sweep_backup_leftovers(db_path: str) -> list:
     return gone
 
 
+# how many backups of each database are kept (#2587): one number for every
+# backup, manual or scheduled, music, video and the companions. the manual
+# video backup kept 8 and the scheduled one 5, of the same files
+BACKUPS_KEEP_KEY = "database.backups_keep"
+BACKUPS_KEEP_DEFAULT = 5
+BACKUPS_KEEP_RANGE = (1, 50)
+
+
+def backups_to_keep(config=None) -> int:
+    """the admin's number (Settings > System > Backups), 5 when unset"""
+    try:
+        if config is None:
+            from core.settings import config_manager as config
+        value = int(config.get(BACKUPS_KEEP_KEY, BACKUPS_KEEP_DEFAULT))
+    except Exception:  # noqa: BLE001 - unreadable: the default
+        return BACKUPS_KEEP_DEFAULT
+    low, high = BACKUPS_KEEP_RANGE
+    return max(low, min(high, value))
+
+
 def rotate_backups(db_path: str, max_keep: int) -> list:
     """keep the newest ``max_keep`` backups of ``db_path`` (never dropping the
     newest healthy one), delete the rest with their sidecars, and sweep up

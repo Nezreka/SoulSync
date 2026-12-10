@@ -95,12 +95,9 @@ def auto_update_discovery_pool(config: Dict[str, Any], deps: AutomationDeps) -> 
 # ─── backup_database ─────────────────────────────────────────────────
 
 
-_MAX_BACKUPS = 5
-
-
 def _backup_db_at(db_path: str, deps: AutomationDeps, automation_id) -> Dict[str, Any]:
     """Create a hot SQLite backup of ``db_path``, then prune old backups so only
-    the newest ``_MAX_BACKUPS`` remain. Shared by the music and video backup
+    the newest ``backups_to_keep()`` remain. Shared by the music and video backup
     actions — only the DB file differs (they can't share one backup)."""
     if not os.path.exists(db_path):
         return {'status': 'error', 'reason': 'Database file not found'}
@@ -140,7 +137,8 @@ def _backup_db_at(db_path: str, deps: AutomationDeps, automation_id) -> Dict[str
     # Rolling cleanup — never evict the most-recent verified-healthy backup.
     # counted in backups: the glob this used also matched each backup's -wal,
     # -shm and .meta.json, so "keep 5" kept one
-    rotate_backups(db_path, _MAX_BACKUPS)
+    from core.db_integrity import backups_to_keep
+    rotate_backups(db_path, backups_to_keep())
     deps.update_progress(
         automation_id,
         log_line=f'Backup created: {size_mb}MB ({os.path.basename(backup_path)})',
@@ -157,7 +155,8 @@ def auto_backup_database(config: Dict[str, Any], deps: AutomationDeps) -> Dict[s
         # the player's and the audiobooks' databases ride along with it
         from core.backup_companions import backup_companions
         stamp = os.path.basename(result['backup_path']).rsplit('.backup_', 1)[-1]
-        for also in backup_companions(stamp, _MAX_BACKUPS):
+        from core.db_integrity import backups_to_keep
+        for also in backup_companions(stamp, backups_to_keep()):
             deps.update_progress(
                 config.get('_automation_id'),
                 log_line=(f"Also backed up the {also['name']} database ({also['file']})" if also['ok']

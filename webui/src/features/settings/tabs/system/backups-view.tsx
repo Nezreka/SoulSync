@@ -32,7 +32,7 @@ import {
   type VideoBackupList,
 } from '@/routes/tools/-video-tools.api';
 
-import { Btn, Card, Note, Row } from '../../ui';
+import { Btn, Card, Note, NumberField, Row } from '../../ui';
 import s from '../../ui/settings.module.css';
 import { sizeOf } from './sizes';
 import { WholeBackup } from './whole-backup';
@@ -232,11 +232,106 @@ function DatabaseHealth({
   );
 }
 
+/**
+ * how many backups of each database are kept (#2587). one number for every
+ * backup, manual or scheduled: the manual video backup kept 8 and the
+ * scheduled one 5, of the same files
+ */
+export function KeepBackups({
+  shown,
+  onSaved,
+}: {
+  shown: boolean;
+  onSaved?: (keep: number) => void;
+}) {
+  const [keep, setKeep] = useState<number | null>(null);
+  const [range, setRange] = useState({ min: 1, max: 50 });
+  const [draft, setDraft] = useState('');
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    if (!shown) return;
+    void (async () => {
+      try {
+        const data = (await (await fetch('/api/database/backups/keep')).json()) as {
+          success?: boolean;
+          keep?: number;
+          min?: number;
+          max?: number;
+        };
+        if (data.success && typeof data.keep === 'number') {
+          setKeep(data.keep);
+          setDraft(String(data.keep));
+          setRange({ min: data.min ?? 1, max: data.max ?? 50 });
+          onSaved?.(data.keep);
+        }
+      } catch {
+        setKeep(null);
+      }
+    })();
+  }, [shown]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const save = async () => {
+    const want = Number(draft);
+    if (!Number.isInteger(want) || want === keep) {
+      if (keep !== null) setDraft(String(keep));
+      return;
+    }
+    try {
+      const response = await fetch('/api/database/backups/keep', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keep: want }),
+      });
+      const data = (await response.json()) as { success?: boolean; keep?: number; error?: string };
+      if (!data.success || typeof data.keep !== 'number') {
+        toast(data.error || 'Not saved', 'error');
+        if (keep !== null) setDraft(String(keep));
+        return;
+      }
+      setKeep(data.keep);
+      setDraft(String(data.keep));
+      setSaved(true);
+      onSaved?.(data.keep);
+    } catch {
+      toast('That did not go through. Try again in a moment.', 'error');
+    }
+  };
+
+  if (keep === null) return null;
+  return (
+    <Card title="Keeping backups">
+      <Row
+        label="Backups kept of each database"
+        htmlFor="backups-keep"
+        help="Manual and scheduled backups both keep this many. The oldest go first, never the newest healthy one."
+        saved={saved}
+      >
+        <NumberField
+          id="backups-keep"
+          min={range.min}
+          max={range.max}
+          value={draft}
+          onChange={(event) => {
+            setSaved(false);
+            setDraft(event.target.value);
+          }}
+          onBlur={() => void save()}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') (event.target as HTMLInputElement).blur();
+          }}
+        />
+      </Row>
+    </Card>
+  );
+}
+
 export function BackupsView({ shown, opened }: { shown: boolean; opened: number }) {
   const [music, setMusic] = useState<BackupListResponse | null>(null);
   const [others, setOthers] = useState<CompanionList | null>(null);
   const [video, setVideo] = useState<VideoBackupList | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [kept, setKept] = useState(5);
 
   const load = useCallback(async () => {
     const [m, v] = await Promise.all([fetchBackups(), fetchVideoBackups()]);
@@ -359,9 +454,10 @@ export function BackupsView({ shown, opened }: { shown: boolean; opened: number 
     <div className={s.cards}>
       <DatabaseHealth shown={shown} onRestore={(name) => void restoreMusic(name)} />
       <WholeBackup shown={shown} />
+      <KeepBackups shown={shown} onSaved={setKept} />
       <Card
         title="Music"
-        hint="The library, playlists, wishlist, listening history and every setting. The newest five are kept."
+        hint={`The library, playlists, wishlist, listening history and every setting. The newest ${kept} are kept.`}
         actions={
           <Btn kind="primary" small busy={busy === 'music'} onClick={() => void backupMusic()}>
             Back up now

@@ -27,9 +27,6 @@ from utils.logging_config import get_logger
 
 logger = get_logger("video.backup_restore")
 
-MAX_BACKUPS = 8
-
-
 def _db_path() -> str:
     return os.environ.get("VIDEO_DATABASE_PATH", "database/video_library.db")
 
@@ -86,7 +83,9 @@ def create_now() -> Dict[str, Any]:
     finally:
         backup_lock.release()
     # counted in backups, not in the -wal / -shm files beside them
-    rotate_backups(db_path, MAX_BACKUPS)
+    # the same number the scheduled backup keeps (#2587)
+    from core.db_integrity import backups_to_keep
+    rotate_backups(db_path, backups_to_keep())
     return {"ok": True, "name": os.path.basename(dest),
             "size_bytes": os.path.getsize(dest)}
 
