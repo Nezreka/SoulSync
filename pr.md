@@ -1,6 +1,6 @@
 # soulsync 3.7.3: `dev` → `main`
 
-**tagging v2, karaoke lyrics, automix, paste a music link, a 10-band eq, a new year in listening, leaving soon and a big pile of fixes.** your files now carry the full picard field set, lyrics and the best cover, with per-field locks, previews and one-click undo, plus a tag health score and make it perfect. the music player learns word-by-word lyrics with translation, gapless and dj-style automix, song radio, a quality chip, an eq with autoeq presets and album rails. paste a spotify, tidal or youtube link anywhere and it plays, wishes or downloads. year in listening is a whole new story. on the video side, a movie can live in two libraries, leaving soon clears what nobody watches, orphaned downloads get cleaned up, and owned titles get play buttons. kids profiles can't reach explicit music by any url, the household can share one sky, and #2454 to #2527 are in.
+**tagging v2, karaoke lyrics, automix, paste a music link, a 10-band eq, a new year in listening, leaving soon and a big pile of fixes.** your files now carry the full picard field set, lyrics and the best cover, with per-field locks, previews and one-click undo, plus a tag health score and make it perfect. the music player learns word-by-word lyrics with translation, gapless and dj-style automix, song radio, a quality chip, an eq with autoeq presets and album rails. paste a spotify, tidal or youtube link anywhere and it plays, wishes or downloads. year in listening is a whole new story. on the video side, a movie can live in two libraries, leaving soon clears what nobody watches, orphaned downloads get cleaned up, and owned titles get play buttons. kids profiles can't reach explicit music by any url, the household can share one sky, and #2454 to #2567 are in.
 
 ## tagging v2
 
@@ -98,6 +98,30 @@
 - **naming per library and resolution labels (#2466)**, a sort menu in every library view (#2469), movie and show page layouts per profile (#2498), and a deep scan that can reconcile a library that really shrank (#2488).
 - **overlays (#2490 to #2495).** one status word with airing, the new poster shows on soulsync's own pages, the quality badge can stay off an overlaid poster, and overlay studio gets a rendered preview on real titles. thanks @SeadogsBooty.
 - **a colon in the title finds releases again (#2504)**, season and episode wording and bare e01 packs parse, and the day's new episodes read in order.
+
+## music apps go further
+
+- **artists and albums you don't own (#2564).** a new switch under music apps (needs on the fly): search lists deezer's artists and albums after yours, an artist you don't have opens with their releases, top songs and picture, an album you don't have plays on the fly (a song you own plays from your copy), and your own artists' pages list what you're missing. browsing never downloads or touches the library or watchlist, and a star is just a favourite. thanks @PfannkuchenWolf.
+- **an album's missing tracks (#2563).** show missing album tracks puts the gaps in their place, playable on the fly, by the same rule as the missing list. starring one wants that exact track for that album. built from @PfannkuchenWolf's prototype.
+- **more discover lists as playlists (#2566).** on repeat, repeat rewind, your blends, the mood mixes and one per because you listen to artist are soulsync discovery kinds now, so apps get them and they renew daily. 1 or 2 stars on an on-the-fly recommendation in an app counts as less like this. thanks @PfannkuchenWolf.
+- **keep changes made in your music apps (#2561).** a switch on your own playlist: songs added or removed in a navidrome, plex or jellyfin app come back on the next sync instead of being undone. thanks @cremonies.
+
+## playlists and discover
+
+- **suggested songs (#2550).** add songs on your playlist suggests songs by its artists and the ones like them, owned and not, before you search. thanks @cremonies.
+- **the playlist popup gets you songs (#2554).** tick songs or take them all and download or wishlist them from the same window. thanks @cremonies.
+- **discover's deezer playlists open first (#2555)** instead of mirroring on click. thanks @cremonies.
+- **a song from search lands on the wishlist once (#2557)**, and one song never wishlists its whole album. thanks @cremonies.
+- **a song you have reads as kept (#2551)**, not "on your wishlist, keeps upgrading". thanks @cremonies.
+
+## tags, replaygain and video
+
+- **genre enrichment that applies (#2552).** "rap/hip hop" matches by its halves, and a finding that's still ambiguous asks which genre instead of failing. thanks @cremonies.
+- **replaygain without the download wait (#2553).** write replaygain tags now has measure right after each download under it. off, the background check tags new songs, nights only if background work says so. thanks @cremonies.
+- **stream folders (#2565).** .strm files and stream symlinks beside your library, read only: matched titles show stream next to in library, play from it when the file can't be reached, and the movie page has play from stream. thanks @QT3496.
+- **an audio language fallback (#2556).** untagged and multi can read as unknown, the original audio with subtitles in your language is an accepted fallback, language before quality, and a check after download leaves a miss unfiled for a look. all opt in. thanks @SeadogsBooty.
+- **video wishlist.** search now and pick a release from everyone's view and on every poster, for whoever wants it (#2560), and long titles and who asked wrap instead of cutting off (#2559). thanks @SeadogsBooty.
+- **full screen fits a 4:3 show (#2567)**, and fit, fill and stretch work there. thanks @QT3496.
 
 ## and more
 

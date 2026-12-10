@@ -88,7 +88,10 @@ export const RELEASES: Release[] = [
       'The Library scrolls instead of paging (#2548), the top chart previews songs you do not own with add to playlist, wishlist and download on every song (#2545), and the whole number column plays in Search (#2547).',
       'A movie in two libraries (#2501), Leaving Soon (#2503), download cleanup with malware refusal and an ignore list (#2502), Play buttons on owned titles (#2525) and a hidden recycle bin (#2526).',
       'Video requests search on approval and say what they are doing (#2467, #2468, #2516, #2517), naming per library and resolution labels (#2466), a sort menu everywhere (#2469), page layouts per profile (#2498), overlay fixes and a rendered preview (#2490 to #2495), and music-only installs leave video alone (#2523).',
-      "Fixes across #2454 to #2549: re-tag keeps a version word like (Instrumental) the library title leaves out (#2549), a preferred genre source (#2487), Deezer credits (#2486), a highest sample rate per quality target (#2481), 96 and 192 kHz fake lossless (#2482), the lossy copy for lossy downloads (#2496), quarantine deletes that settle the song (#2519), a slow slskd that isn't empty (#2500), Navidrome libraries and covers (#2480, #2520), unowned songs and guest artists in music apps (#2512, #2514, #2515), Lidarr-style names (#2454), no automatic disc folders (#2509), Plex's scan check (#2507), Cache health's Clean up now (#2478) and a faster bell.",
+      "Music apps can show artists and albums you do not own (#2564) and an album's missing tracks (#2563), both on the fly, get On Repeat, blends, moods and Because You Listen To as playlists (#2566), and your own playlists can keep songs added or removed in Navidrome, Plex or Jellyfin apps (#2561).",
+      'Suggested songs in Add songs on your playlists (#2550), a playlist popup that downloads or wishlists its songs (#2554), Discover playlists that open before they mirror (#2555), and ReplayGain that can wait for the night (#2553).',
+      'Stream folders for .strm files and stream links (#2565), an opt-in audio language fallback with subtitles and a check after download (#2556), search from the video wishlist (#2560), and full screen that fits a 4:3 show (#2567).',
+      "Fixes across #2454 to #2567: re-tag keeps a version word like (Instrumental) the library title leaves out (#2549), a preferred genre source (#2487), Deezer credits (#2486), a highest sample rate per quality target (#2481), 96 and 192 kHz fake lossless (#2482), the lossy copy for lossy downloads (#2496), quarantine deletes that settle the song (#2519), a slow slskd that isn't empty (#2500), Navidrome libraries and covers (#2480, #2520), unowned songs and guest artists in music apps (#2512, #2514, #2515), Lidarr-style names (#2454), no automatic disc folders (#2509), Plex's scan check (#2507), Cache health's Clean up now (#2478) and a faster bell.",
     ],
     items: [
       {
@@ -205,9 +208,33 @@ export const RELEASES: Release[] = [
         page: 'video-requests',
       },
       {
+        title: 'Music apps go further',
+        icon: 'music',
+        desc: "Artists and albums you don't own (#2564), an album's missing tracks (#2563), more Discover lists as playlists (#2566), and app edits kept on your playlists (#2561).",
+        page: 'settings',
+      },
+      {
+        title: 'Suggested songs',
+        icon: 'compass',
+        desc: 'Add songs on your playlist suggests songs by its artists and the ones like them, in your library and out of it (#2550).',
+        page: 'sync',
+      },
+      {
+        title: 'Stream folders',
+        icon: 'film',
+        desc: 'Point SoulSync at your .strm files and stream links: titles show Stream, and play from it when the file is out of reach (#2565).',
+        page: 'settings',
+      },
+      {
+        title: 'Audio language fallback',
+        icon: 'flag',
+        desc: 'Take the original audio with your subtitles when your language is not out, and check the file after download. All opt in (#2556).',
+        page: 'settings',
+      },
+      {
         title: 'Fixes',
         icon: 'wrench',
-        desc: 'A preferred genre source (#2487), Deezer credits (#2486), sample rate caps (#2481), fake lossless at 96 and 192 kHz (#2482), the lossy copy (#2496), quarantine (#2519), a slow slskd (#2500), Navidrome folders and covers (#2480, #2520), music apps (#2512, #2514, #2515), a hidden recycle bin (#2526) and more across #2454 to #2527.',
+        desc: 'A preferred genre source (#2487), Deezer credits (#2486), sample rate caps (#2481), fake lossless at 96 and 192 kHz (#2482), the lossy copy (#2496), quarantine (#2519), a slow slskd (#2500), Navidrome folders and covers (#2480, #2520), music apps (#2512, #2514, #2515), a hidden recycle bin (#2526), the wishlist heart (#2551), genre findings (#2552), wishlist duplicates (#2557), video wishlist cards (#2559) and more across #2454 to #2567.',
         page: 'library',
       },
     ],
