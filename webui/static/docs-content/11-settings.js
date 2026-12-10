@@ -300,6 +300,8 @@ The guard covers everything SoulSync runs, not a list of places that remember to
 
 Backups live under **Settings > System > Backups**: every database (music, video, player, audiobooks) with its backups, back up now, download, restore and delete. Each backup is checked, and a restore checks first and keeps what was there. Scheduled backups run through the Backup Database system automation.
 
+**Keeping backups** sets how many backups of each database are kept (five unless changed; manual and scheduled backups keep the same number) and the **Backup folder**: leave it empty to keep backups beside each database, or give a folder on another drive or a NAS (in Docker, mount it into the container first). Backups made before a folder was picked stay listed and can still be restored. A folder SoulSync can't write to is refused, and a backup never falls back to the database's own drive.
+
 ### Everything in one file
 
 **Download** makes one zip of everything a rescan can't bring back: every database, profile pictures and playlist covers, a \`README.txt\` and a \`manifest.json\` with the version, each database's schema, and a size and checksum for every file. The databases are copied and checked on the server first (a big library takes a few minutes, and needs free space for the copies), then the zip streams to your browser.

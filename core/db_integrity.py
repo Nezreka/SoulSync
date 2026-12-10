@@ -95,23 +95,96 @@ _SIDECARS = ("-wal", "-shm", ".meta.json")
 backup_lock = threading.Lock()
 
 
-def list_backups(db_path: str) -> list:
+# where backups go (#2588): a folder the admin picked (another drive, a NAS,
+# a mounted folder in docker), or beside each database as always when unset
+BACKUP_FOLDER_KEY = "database.backup_folder"
+
+
+def backup_folder(config=None) -> Optional[str]:
+    """the folder the admin picked for backups, or None: beside the database"""
+    try:
+        if config is None:
+            from core.settings import config_manager as config
+        value = str(config.get(BACKUP_FOLDER_KEY, "") or "").strip()
+    except Exception:  # noqa: BLE001 - unreadable: beside the database
+        return None
+    return value or None
+
+
+def check_backup_folder(folder: str) -> Optional[str]:
+    """None when SoulSync can write backups into ``folder``, else why not"""
+    folder = str(folder or "").strip()
+    if not folder:
+        return None
+    if not os.path.isabs(folder):
+        return "Give the folder's full path."
+    if not os.path.isdir(folder):
+        return "That folder doesn't exist (in Docker, mount it into the container first)."
+    if not os.access(folder, os.W_OK | os.X_OK):
+        return "SoulSync can't write to that folder."
+    return None
+
+
+def backup_dirs(db_path: str, config=None) -> list:
+    """every folder a backup of ``db_path`` can be in: the picked folder
+    first, then beside the database (backups made before a folder was
+    picked stay listed, restorable and deletable)"""
+    here = os.path.dirname(db_path) or "."
+    picked = backup_folder(config)
+    dirs = [picked] if picked else []
+    if not any(os.path.normcase(os.path.abspath(d)) == os.path.normcase(os.path.abspath(here)) for d in dirs):
+        dirs.append(here)
+    return dirs
+
+
+def new_backup_path(db_path: str, stamp: str, config=None) -> str:
+    """where a new backup of ``db_path`` goes. a picked folder that is gone
+    raises: never a silent fallback to the database's own drive"""
+    picked = backup_folder(config)
+    if picked:
+        problem = check_backup_folder(picked)
+        if problem:
+            raise OSError(f"The backup folder {picked} can't be used: {problem}")
+        folder = picked
+    else:
+        folder = os.path.dirname(db_path) or "."
+    return os.path.join(folder, f"{os.path.basename(db_path)}.backup_{stamp}")
+
+
+def find_backup(db_path: str, filename: str, config=None) -> Optional[str]:
+    """a backup of ``db_path`` by its file name, in whichever folder it is"""
+    name = os.path.basename(str(filename or ""))
+    if name != filename or not name.startswith(os.path.basename(db_path) + ".backup_") \
+            or not _BACKUP_NAME.search(name):
+        return None
+    for folder in backup_dirs(db_path, config):
+        path = os.path.join(folder, name)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def list_backups(db_path: str, config=None) -> list:
     """the rolling backups of ``db_path``: the backup files themselves, and
-    nothing else that shares their prefix.
+    nothing else that shares their prefix. in the picked backup folder and
+    beside the database (#2588), sorted by name, oldest first.
 
     every caller used to glob ``<db>.backup_*``, which also matches a
     backup's ``-wal`` / ``-shm`` sidecars and its ``.meta.json``. the rotation
     counted those as backups: with "keep 5" one backup and its sidecars were
     already three or four of the five, so each new backup evicted the real
     ones and only the newest ever survived."""
-    folder = os.path.dirname(db_path) or "."
     prefix = os.path.basename(db_path) + ".backup_"
-    try:
-        names = os.listdir(folder)
-    except OSError:
-        return []
-    return sorted(os.path.join(folder, n) for n in names
-                  if n.startswith(prefix) and _BACKUP_NAME.search(n))
+    found = {}
+    for folder in backup_dirs(db_path, config):
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for n in names:
+            if n.startswith(prefix) and _BACKUP_NAME.search(n):
+                found.setdefault(n, os.path.join(folder, n))
+    return [found[n] for n in sorted(found)]
 
 
 def remove_backup(path: str) -> None:
@@ -124,22 +197,22 @@ def remove_backup(path: str) -> None:
 def sweep_backup_leftovers(db_path: str) -> list:
     """delete the sidecars of backups that are gone (a ``-wal``, ``-shm`` or
     ``.meta.json`` whose backup file no longer exists). returns what went."""
-    folder = os.path.dirname(db_path) or "."
     prefix = os.path.basename(db_path) + ".backup_"
     gone = []
-    try:
-        names = os.listdir(folder)
-    except OSError:
-        return gone
-    have = set(names)
-    for n in names:
-        if not n.startswith(prefix):
+    for folder in backup_dirs(db_path):
+        try:
+            names = os.listdir(folder)
+        except OSError:
             continue
-        for side in _SIDECARS:
-            if n.endswith(side) and _BACKUP_NAME.search(n[:-len(side)]) and n[:-len(side)] not in have:
-                with contextlib.suppress(OSError):
-                    os.remove(os.path.join(folder, n))
-                    gone.append(n)
+        have = set(names)
+        for n in names:
+            if not n.startswith(prefix):
+                continue
+            for side in _SIDECARS:
+                if n.endswith(side) and _BACKUP_NAME.search(n[:-len(side)]) and n[:-len(side)] not in have:
+                    with contextlib.suppress(OSError):
+                        os.remove(os.path.join(folder, n))
+                        gone.append(n)
     return gone
 
 

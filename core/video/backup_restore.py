@@ -59,19 +59,25 @@ def _resolve(name: str) -> Optional[str]:
     # a backup, not one of the files beside it (-wal, -shm, .meta.json)
     if not re.search(r"\.backup_\d{8}_\d{6}$", base):
         return None
-    p = os.path.join(os.path.dirname(_db_path()) or ".", base)
-    return p if os.path.exists(p) else None
+    # in the picked backup folder or beside the database (#2588)
+    from core.db_integrity import find_backup
+    return find_backup(_db_path(), base)
 
 
 def create_now() -> Dict[str, Any]:
     """One on-demand backup — same verified snapshot + pruning the scheduled
     automation makes."""
-    from core.db_integrity import DBIntegrityError, backup_lock, room_for, rotate_backups, safe_backup
+    from core.db_integrity import (DBIntegrityError, backup_lock, new_backup_path, room_for,
+                                   rotate_backups, safe_backup)
     db_path = _db_path()
     if not os.path.exists(db_path):
         return {"ok": False, "error": "Database file not found."}
-    dest = "%s.backup_%s" % (db_path, datetime.now().strftime("%Y%m%d_%H%M%S"))
-    short = room_for(db_path, os.path.getsize(db_path))
+    try:
+        # the backup folder the admin picked, else beside the database (#2588)
+        dest = new_backup_path(db_path, datetime.now().strftime("%Y%m%d_%H%M%S"))
+    except OSError as e:
+        return {"ok": False, "error": str(e)}
+    short = room_for(dest, os.path.getsize(db_path))
     if short:
         return {"ok": False, "error": short}
     if not backup_lock.acquire(blocking=False):

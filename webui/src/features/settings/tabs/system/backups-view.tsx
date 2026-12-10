@@ -32,7 +32,7 @@ import {
   type VideoBackupList,
 } from '@/routes/tools/-video-tools.api';
 
-import { Btn, Card, Note, NumberField, Row } from '../../ui';
+import { Btn, Card, Note, NumberField, Row, TextField } from '../../ui';
 import s from '../../ui/settings.module.css';
 import { sizeOf } from './sizes';
 import { WholeBackup } from './whole-backup';
@@ -301,6 +301,7 @@ export function KeepBackups({
   if (keep === null) return null;
   return (
     <Card title="Keeping backups">
+      <BackupFolder shown={shown} />
       <Row
         label="Backups kept of each database"
         htmlFor="backups-keep"
@@ -323,6 +324,100 @@ export function KeepBackups({
         />
       </Row>
     </Card>
+  );
+}
+
+/**
+ * where backups go (#2588): another drive, a NAS or a folder mounted into the
+ * container. empty is beside each database, as it always was. the server
+ * refuses a folder it can't write into
+ */
+export function BackupFolder({ shown }: { shown: boolean }) {
+  const [folder, setFolder] = useState<string | null>(null);
+  const [beside, setBeside] = useState('');
+  const [draft, setDraft] = useState('');
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    if (!shown) return;
+    void (async () => {
+      try {
+        const data = (await (await fetch('/api/database/backups/folder')).json()) as {
+          success?: boolean;
+          folder?: string;
+          beside?: string;
+        };
+        if (data.success) {
+          setFolder(data.folder ?? '');
+          setDraft(data.folder ?? '');
+          setBeside(data.beside ?? '');
+        }
+      } catch {
+        setFolder(null);
+      }
+    })();
+  }, [shown]);
+
+  const save = async () => {
+    const want = draft.trim();
+    if (folder === null || want === folder) return;
+    try {
+      const response = await fetch('/api/database/backups/folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ folder: want }),
+      });
+      const data = (await response.json()) as {
+        success?: boolean;
+        folder?: string;
+        error?: string;
+      };
+      if (!data.success) {
+        setError(data.error || 'Not saved');
+        return;
+      }
+      setError('');
+      setFolder(data.folder ?? '');
+      setDraft(data.folder ?? '');
+      setSaved(true);
+    } catch {
+      toast('That did not go through. Try again in a moment.', 'error');
+    }
+  };
+
+  if (folder === null) return null;
+  return (
+    <Row
+      label="Backup folder"
+      htmlFor="backups-folder"
+      help={
+        'New backups go here, for example another drive. Empty keeps them beside each database' +
+        (beside ? ` (${beside})` : '') +
+        '. Backups already made stay where they are and can still be restored.'
+      }
+      error={error || undefined}
+      saved={saved}
+      wide
+    >
+      <TextField
+        id="backups-folder"
+        full
+        mono
+        placeholder="Beside each database"
+        value={draft}
+        invalid={Boolean(error)}
+        onChange={(event) => {
+          setSaved(false);
+          setError('');
+          setDraft(event.target.value);
+        }}
+        onBlur={() => void save()}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') (event.target as HTMLInputElement).blur();
+        }}
+      />
+    </Row>
   );
 }
 

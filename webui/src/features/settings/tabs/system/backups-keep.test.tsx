@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { HttpResponse, http, server } from '@/test/msw';
 
-import { KeepBackups } from './backups-view';
+import { BackupFolder, KeepBackups } from './backups-view';
 
 /** #2587: one number of backups kept, for manual and scheduled backups alike */
 describe('KeepBackups', () => {
@@ -44,5 +44,38 @@ describe('KeepBackups', () => {
     fireEvent.change(field, { target: { value: '99' } });
     fireEvent.blur(field);
     await waitFor(() => expect(field).toHaveValue(5));
+  });
+});
+
+/** #2588: where new backups go; empty is beside each database, as before */
+describe('BackupFolder', () => {
+  it('saves a folder, and shows why the server refused one', async () => {
+    const posted: unknown[] = [];
+    server.use(
+      http.get('/api/database/backups/folder', () =>
+        HttpResponse.json({ success: true, folder: '', beside: '/app/database' }),
+      ),
+      http.post('/api/database/backups/folder', async ({ request }) => {
+        const body = (await request.json()) as { folder: string };
+        posted.push(body);
+        if (body.folder === '/nope')
+          return HttpResponse.json(
+            { success: false, error: "That folder doesn't exist." },
+            { status: 400 },
+          );
+        return HttpResponse.json({ success: true, folder: body.folder });
+      }),
+    );
+    render(<BackupFolder shown />);
+    const field = await screen.findByLabelText('Backup folder');
+    expect(field).toHaveAttribute('placeholder', 'Beside each database');
+    expect(screen.getByText(/\/app\/database/)).toBeInTheDocument();
+    fireEvent.change(field, { target: { value: '/nope' } });
+    fireEvent.blur(field);
+    expect(await screen.findByText("That folder doesn't exist.")).toBeInTheDocument();
+    fireEvent.change(field, { target: { value: '/backups' } });
+    fireEvent.blur(field);
+    await waitFor(() => expect(posted).toEqual([{ folder: '/nope' }, { folder: '/backups' }]));
+    expect(await screen.findByText('Saved')).toBeInTheDocument();
   });
 });

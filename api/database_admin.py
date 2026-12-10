@@ -1348,6 +1348,26 @@ def backups_keep_endpoint():
     return jsonify({"success": True, "keep": backups_to_keep(), "min": low, "max": high})
 
 
+@bp.route('/api/database/backups/folder', methods=['GET', 'POST'])
+@admin_only
+def backups_folder_endpoint():
+    """where backups go (#2588): read, or set {"folder": path}. empty puts
+    them beside each database again, as before. a folder SoulSync can't
+    write into is refused here, not at 3 am. backups already made stay
+    listed and restorable wherever they are"""
+    from core.db_integrity import BACKUP_FOLDER_KEY, backup_folder, check_backup_folder
+    from core.settings import config_manager
+    if request.method == 'POST':
+        folder = str((request.get_json(silent=True) or {}).get('folder') or '').strip()
+        problem = check_backup_folder(folder)
+        if problem:
+            return jsonify({"success": False, "error": problem}), 400
+        config_manager.set(BACKUP_FOLDER_KEY, folder)
+    db_path = os.environ.get('DATABASE_PATH', 'database/music_library.db')
+    return jsonify({"success": True, "folder": backup_folder() or "",
+                    "beside": os.path.abspath(os.path.dirname(db_path) or ".")})
+
+
 @bp.route('/api/database/backup', methods=['POST'])
 @admin_only
 def backup_database_endpoint():
@@ -1360,8 +1380,15 @@ def backup_database_endpoint():
             return jsonify({"success": False, "error": "Database file not found"}), 404
         from core.db_integrity import backups_to_keep
         max_backups = backups_to_keep()
+        # the backup folder the admin picked, else beside the database (#2588);
+        # a picked folder that is gone is said, never a silent fallback
+        from core.db_integrity import new_backup_path
+        try:
+            where = new_backup_path(db_path, "00000000_000000")
+        except OSError as e:
+            return jsonify({"success": False, "error": str(e)}), 400
         # a backup is a second copy of the database: say so before filling the drive
-        short = room_for(db_path, os.path.getsize(db_path))
+        short = room_for(where, os.path.getsize(db_path))
         if short:
             return jsonify({"success": False, "error": short, "no_space": True}), 507
         if not backup_lock.acquire(blocking=False):
@@ -1378,7 +1405,8 @@ def backup_database_endpoint():
 def _backup_music_now(db_path, max_backups, DBIntegrityError, safe_backup, rotate_backups):
     """the backup itself, with the lock held"""
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-    backup_path = f"{db_path}.backup_{timestamp}"
+    from core.db_integrity import new_backup_path
+    backup_path = new_backup_path(db_path, timestamp)
     # safe_backup verifies the SOURCE is healthy before copying and the
     # RESULT after — so a corrupt DB can never silently produce a backup
     # (the incident where every rolling backup copied the corruption).
@@ -1456,8 +1484,10 @@ def delete_backup_endpoint(filename):
         if not _BACKUP_FILENAME_RE.match(filename) or '/' in filename or '\\' in filename or '..' in filename:
             return jsonify({"success": False, "error": "Invalid backup filename"}), 400
         db_path = os.environ.get('DATABASE_PATH', 'database/music_library.db')
-        backup_path = os.path.join(os.path.dirname(db_path), filename)
-        if not os.path.exists(backup_path):
+        # in the picked backup folder or beside the database (#2588)
+        from core.db_integrity import find_backup
+        backup_path = find_backup(db_path, filename)
+        if not backup_path:
             return jsonify({"success": False, "error": "Backup not found"}), 404
         from core.db_integrity import remove_backup
         remove_backup(backup_path)      # the backup and everything beside it
@@ -1534,8 +1564,10 @@ def restore_backup_endpoint(filename):
             return jsonify({"success": False, "error": "Invalid backup filename"}), 400
         db_path = os.environ.get('DATABASE_PATH', 'database/music_library.db')
         db_dir = os.path.dirname(db_path)
-        backup_path = os.path.join(db_dir, filename)
-        if not os.path.exists(backup_path):
+        # in the picked backup folder or beside the database (#2588)
+        from core.db_integrity import find_backup
+        backup_path = find_backup(db_path, filename)
+        if not backup_path:
             return jsonify({"success": False, "error": "Backup not found"}), 404
 
         # Check version compatibility
@@ -1833,8 +1865,10 @@ def download_backup_endpoint(filename):
         if not _BACKUP_FILENAME_RE.match(filename) or '/' in filename or '\\' in filename or '..' in filename:
             return jsonify({"success": False, "error": "Invalid backup filename"}), 400
         db_path = os.environ.get('DATABASE_PATH', 'database/music_library.db')
-        backup_path = os.path.join(os.path.dirname(db_path), filename)
-        if not os.path.exists(backup_path):
+        # in the picked backup folder or beside the database (#2588)
+        from core.db_integrity import find_backup
+        backup_path = find_backup(db_path, filename)
+        if not backup_path:
             return jsonify({"success": False, "error": "Backup not found"}), 404
         # Override the default static-cache max-age — this is a sensitive
         # DB backup, browsers should never cache it.

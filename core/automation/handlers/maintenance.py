@@ -103,12 +103,18 @@ def _backup_db_at(db_path: str, deps: AutomationDeps, automation_id) -> Dict[str
         return {'status': 'error', 'reason': 'Database file not found'}
 
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-    backup_path = f"{db_path}.backup_{timestamp}"
     # safe_backup verifies source + result integrity, so an automated backup
     # can never silently snapshot a corrupt DB (the incident where every
     # rolling backup faithfully copied the corruption).
-    from core.db_integrity import DBIntegrityError, backup_lock, room_for, rotate_backups, safe_backup
-    short = room_for(db_path, os.path.getsize(db_path))
+    from core.db_integrity import (DBIntegrityError, backup_lock, new_backup_path, room_for,
+                                   rotate_backups, safe_backup)
+    try:
+        # the backup folder the admin picked, else beside the database (#2588)
+        backup_path = new_backup_path(db_path, timestamp)
+    except OSError as e:
+        deps.update_progress(automation_id, log_line=f'Backup SKIPPED: {e}', log_type='error')
+        return {'status': 'error', 'reason': str(e)}
+    short = room_for(backup_path, os.path.getsize(db_path))
     if short:
         deps.update_progress(automation_id, log_line=f'Backup SKIPPED: {short}', log_type='error')
         return {'status': 'error', 'reason': short}
