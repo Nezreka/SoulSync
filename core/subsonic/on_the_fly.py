@@ -174,6 +174,11 @@ def ensure_table(cursor) -> None:
         cursor.execute("ALTER TABLE subsonic_otf_tracks ADD COLUMN provider_id TEXT")
     if "last_play_source" not in cols:
         cursor.execute("ALTER TABLE subsonic_otf_tracks ADD COLUMN last_play_source TEXT")
+    if "lib2_track_id" not in cols:
+        # #2563: an album's missing slot shown in a music app is THAT track
+        # row: its own on-the-fly row (two editions with one title don't
+        # share one), and a promotion wants the row instead of a new wish
+        cursor.execute("ALTER TABLE subsonic_otf_tracks ADD COLUMN lib2_track_id INTEGER")
     if "artists" not in cols:
         # #2497: every artist of the song, a JSON list. `artist` is the joined
         # display string, so a collab promoted to the wishlist became one
@@ -239,7 +244,10 @@ def _make_key(
     spotify_id: Optional[str] = None,
     provider: Optional[str] = None,
     provider_id: Optional[str] = None,
+    lib2_track_id: Optional[int] = None,
 ) -> str:
+    if lib2_track_id:
+        return f"lib2:{int(lib2_track_id)}"
     pid = str(provider_id).strip() if provider_id else ""
     prov = str(provider or "").strip().lower()
     if prov and pid:
@@ -265,6 +273,7 @@ def register_track(
     release_year: Optional[int] = None,
     cover_url: Optional[str] = None,
     artists: Optional[List[Any]] = None,
+    lib2_track_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """return the existing or newly created virtual track row.
 
@@ -291,6 +300,7 @@ def register_track(
         spotify_id=clean_sp,
         provider=clean_prov,
         provider_id=clean_pid,
+        lib2_track_id=lib2_track_id,
     )
     now = time.time()
     with _conn(db) as conn:
@@ -300,8 +310,8 @@ def register_track(
             INSERT INTO subsonic_otf_tracks
                 (track_key, title, artist, album, duration_ms, spotify_id,
                  provider, provider_id, track_number, disc_number, release_year,
-                 cover_url, created_at, artists)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 cover_url, created_at, artists, lib2_track_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(track_key) DO UPDATE SET
                 -- listed again (a playlist, a mix, search, radio): it's still in
                 -- use, so the stale-row prune counts from now (#2432)
@@ -327,6 +337,7 @@ def register_track(
                 clean_cover,
                 now,
                 json.dumps(clean_artists) if len(clean_artists) > 1 else None,
+                int(lib2_track_id) if lib2_track_id else None,
             ),
         )
         conn.commit()

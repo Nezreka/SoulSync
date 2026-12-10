@@ -404,13 +404,70 @@ def get_artist(ctx):
     return {"artist": artist}
 
 
+def _missing_album_songs(ctx, album_id: int, album: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """#2563: the album's tracks SoulSync knows but has no file for (the
+    rows a tracklist resolve stores), as on-the-fly songs of this album. the
+    Missing list's rule picks them (core/library2/wanted_views)"""
+    from core.library2.wanted_views import missing_album_tracks
+    from core.subsonic import on_the_fly as OTF
+    cover = ctx.conn.execute("SELECT image_url FROM lib2_albums WHERE id = ?", (int(album_id),)).fetchone()
+    out = []
+    for r in missing_album_tracks(ctx.conn, album_id):
+        credits = [n for (n,) in ctx.conn.execute(
+            "SELECT ar.name FROM lib2_track_artists ta JOIN lib2_artists ar ON ar.id = ta.artist_id "
+            " WHERE ta.track_id = ? AND ta.role = 'primary' ORDER BY ta.position", (r["id"],)) if n]
+        artist = ", ".join(credits) or (r.get("track_artist") or "").strip() or album.get("artist") or ""
+        otf = OTF.register_track(
+            ctx.db, title=r["title"], artist=artist, album=album.get("name") or "",
+            duration_ms=int(r.get("duration") or 0), spotify_id=r.get("spotify_id") or None,
+            track_number=r.get("track_number"), disc_number=r.get("disc_number") or 1,
+            release_year=album.get("year"), cover_url=(cover["image_url"] if cover else None) or None,
+            artists=credits or None, lib2_track_id=int(r["id"]))
+        out.append(_in_album(OTF.to_subsonic_song(otf), album))
+    return out
+
+
+def _in_album(song: Dict[str, Any], album: Dict[str, Any]) -> Dict[str, Any]:
+    """an on-the-fly song linked to its library album and artist"""
+    song.update({"albumId": album["id"], "parent": album["id"]})
+    if album.get("coverArt"):
+        song["coverArt"] = album["coverArt"]
+    if album.get("artistId"):
+        song["artistId"] = album["artistId"]
+    return song
+
+
 @method("getAlbum")
 def get_album(ctx):
     _, aid = L.parse_id(_required("id"), L.ALBUM)
     row, songs = ctx.lib.album(aid)
     album = ctx.lib.album_id3(row)
+    # #2563: the album's missing tracks, playable on the fly, when the profile
+    # streams on the fly at all. album lists keep counting owned tracks
+    if _cfg("music_apps.show_missing_album_tracks", False) and _otf_on(ctx):
+        missing = _missing_album_songs(ctx, aid, album)
+        if missing:
+            songs = sorted(songs + missing,
+                           key=lambda s: (s.get("discNumber") or 1, s.get("track") or 0))
+            album["songCount"] = len(songs)
+            album["duration"] = sum(int(s.get("duration") or 0) for s in songs)
     album["song"] = songs
     return {"album": album}
+
+
+def _otf_album(ctx, row: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """the library album an on-the-fly row is a missing slot of, or None"""
+    tid = row.get("lib2_track_id")
+    if not tid:
+        return None
+    try:
+        found = ctx.conn.execute("SELECT album_id FROM lib2_tracks WHERE id = ?", (int(tid),)).fetchone()
+        if not found:
+            return None
+        album_row, _songs = ctx.lib.album(int(found["album_id"]))
+        return ctx.lib.album_id3(album_row)
+    except Exception:  # noqa: BLE001 - the song plays without its album link
+        return None
 
 
 @method("getSong")
@@ -421,7 +478,9 @@ def get_song(ctx):
         row = OTF.get_track(ctx.db, tid)
         if not row:
             raise R.not_found("Song")
-        return {"song": OTF.to_subsonic_song(row)}
+        song = OTF.to_subsonic_song(row)
+        album = _otf_album(ctx, row)
+        return {"song": _in_album(song, album) if album else song}
     return {"song": ctx.lib.song(tid)}
 
 
@@ -752,6 +811,12 @@ def _promote_otf(ctx, row: Dict[str, Any], reason: str) -> str:
     mode = (music_rights(ctx.db, profile) or {}).get("mode") or "none"
     if mode == "none":
         return "none"
+    # #2563: a missing slot of a library album is that track row: an admin
+    # who may download wants it, the way the album page's heart does, so it
+    # lands in the right album and edition. anyone else wishes, as before
+    if row.get("lib2_track_id") and mode == "download" and profile.get("is_admin"):
+        if _want_track_row(ctx, int(row["lib2_track_id"])):
+            return "wishlist"
     # every artist of the song, not the joined display string (#2497): a
     # collab was wished for as one artist 'BABYMETAL, Electric Callboy'
     names = OTF.row_artists(row) or ["Unknown Artist"]
@@ -788,6 +853,32 @@ def _promote_otf(ctx, row: Dict[str, Any], reason: str) -> str:
     if status in ("created", "updated", "satisfied"):
         return "wishlist" if mode == "download" else "request"
     return "none"
+
+
+def _want_track_row(ctx, track_id: int) -> bool:
+    """want one shared-library track row, as the album page's heart does
+    (api/library_v2.py _apply_monitor): the global flag, the admin's rule,
+    the wanted projection and the wishlist mirror. False when the row is gone"""
+    from core.library2 import ADMIN_PROFILE_ID
+    from core.library2.mirror_outbox import drain, enqueue_projected_tracks
+    from core.library2.monitor_rules import PROVENANCE_USER, record_rule
+    from core.library2.wanted import recompute_wanted_for_entity
+    try:
+        with ctx.db._get_connection() as conn:
+            if not conn.execute("SELECT 1 FROM lib2_tracks WHERE id = ?", (track_id,)).fetchone():
+                return False
+            conn.execute("UPDATE lib2_tracks SET monitored = 1 WHERE id = ?", (track_id,))
+            record_rule(conn, "track", track_id, True, PROVENANCE_USER, profile_id=ADMIN_PROFILE_ID)
+            recompute_wanted_for_entity(conn, "tracks", track_id, profile_id=ADMIN_PROFILE_ID)
+            ids = enqueue_projected_tracks(conn, [track_id], profile_id=ADMIN_PROFILE_ID,
+                                           user_initiated=True)
+            conn.commit()
+        if ids:
+            drain(ctx.db, ids=ids)
+        return True
+    except Exception as e:  # noqa: BLE001 - fall back to a plain wish
+        logger.warning("wanting track row %s from a music app failed: %s", track_id, e)
+        return False
 
 
 def _star(ctx, on: bool):

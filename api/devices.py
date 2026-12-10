@@ -676,7 +676,9 @@ def music_apps_view():
                     "on_the_fly_enabled": OTF.enabled(config_manager.get),
                     "on_the_fly_ttl_days": OTF.ttl_days(config_manager.get),
                     "on_the_fly_promote_wishlist": OTF.promote_wishlist(config_manager.get),
-                    "show_daily_mixes": bool(config_manager.get("music_apps.show_daily_mixes", True))})
+                    "show_daily_mixes": bool(config_manager.get("music_apps.show_daily_mixes", True)),
+                    "show_missing_album_tracks": bool(
+                        config_manager.get("music_apps.show_missing_album_tracks", False))})
 
 
 @bp.route("/api/devices/music-apps", methods=["POST"])
@@ -756,6 +758,8 @@ def save_music_app_settings():
         config_manager.set("music_apps.on_the_fly_ttl_days", ttl)
     if "show_daily_mixes" in body:
         config_manager.set("music_apps.show_daily_mixes", bool(body["show_daily_mixes"]))
+    if "show_missing_album_tracks" in body:
+        config_manager.set("music_apps.show_missing_album_tracks", bool(body["show_missing_album_tracks"]))
     if "on_the_fly_promote_wishlist" in body:
         config_manager.set("music_apps.on_the_fly_promote_wishlist", bool(body["on_the_fly_promote_wishlist"]))
     _audit("music_apps_settings", detail=json.dumps({"bridge": bridge, "format": fmt, "slots": slots,

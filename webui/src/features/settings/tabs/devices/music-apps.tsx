@@ -307,6 +307,17 @@ function Serving({ info, onSaved }: { info: MusicApps; onSaved: () => void }) {
             />
           </Row>
           <Row
+            label="Show missing album tracks"
+            htmlFor="music-app-otf-missing-tracks"
+            help="An album's tracks you don't have show in it too, and stream on the fly like any unowned song. Off, an album shows only what you have."
+          >
+            <Switch
+              id="music-app-otf-missing-tracks"
+              checked={info.show_missing_album_tracks === true}
+              onChange={(e) => void save({ show_missing_album_tracks: e.target.checked })}
+            />
+          </Row>
+          <Row
             label="Promote appreciated songs to wishlist"
             htmlFor="music-app-otf-promote"
             help="When you replay, star, or add an on-the-fly song to a playlist, add it to the wishlist so your main download source grabs a permanent high-quality copy."
