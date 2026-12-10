@@ -69,11 +69,11 @@ def _lib(tmp_path):
 
 
 def _get(mdb, cfg, method, data):
-    if id(mdb) not in _auths:
-        _auths[id(mdb)] = _make_auth(mdb)[1]
+    if str(mdb.database_path) not in _auths:
+        _auths[str(mdb.database_path)] = _make_auth(mdb)[1]
     app = _make_app(mdb, cfg)
     with app.test_client() as c:
-        return c.post(f"/rest/{method}", data={**_auths[id(mdb)], **data}).get_json()["subsonic-response"]
+        return c.post(f"/rest/{method}", data={**_auths[str(mdb.database_path)], **data}).get_json()["subsonic-response"]
 
 
 def _lib2_counts(mdb):

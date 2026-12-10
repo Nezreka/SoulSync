@@ -27,9 +27,9 @@ _auths = {}
 
 
 def _get(mdb, cfg, method, data):
-    if id(mdb) not in _auths:
-        _auths[id(mdb)] = _make_auth(mdb)[1]
-    auth = _auths[id(mdb)]
+    if str(mdb.database_path) not in _auths:
+        _auths[str(mdb.database_path)] = _make_auth(mdb)[1]
+    auth = _auths[str(mdb.database_path)]
     app = _make_app(mdb, cfg)
     with app.test_client() as c:
         return c.post(f"/rest/{method}", data={**auth, **data}).get_json()["subsonic-response"]
