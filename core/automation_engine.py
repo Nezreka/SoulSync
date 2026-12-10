@@ -680,6 +680,18 @@ class AutomationEngine:
             return 'video'
         return 'music'
 
+    # the database backups keep running when a side is paused (#2586): the
+    # pause is for downloads and media work, and a paused video side left the
+    # video database without a backup for days while its schedule said on.
+    # their own switch still turns them off
+    PAUSE_EXEMPT_ACTIONS = frozenset({'backup_database', 'video_backup_database'})
+
+    def side_paused(self, auto, side: str | None = None) -> bool:
+        """this automation's side is paused and it isn't one the pause leaves running"""
+        if (auto or {}).get('action_type') in self.PAUSE_EXEMPT_ACTIONS:
+            return False
+        return not self.master_enabled(side or self.automation_side(auto))
+
     def master_enabled(self, side: str) -> bool:
         """Live DB read — flipping the toggle applies to the very next run.
         An absent/unreadable key means the side's shipped default."""
@@ -1264,7 +1276,7 @@ class AutomationEngine:
                     # Direct-effect callers honor the per-side master pause too —
                     # otherwise a paused side's effects would still fire through
                     # the code paths that never route via _run_event_automation.
-                    return (self.master_enabled(self.automation_side(auto))
+                    return (not self.side_paused(auto)
                             and self.feature_paused(auto) is None)
             return False
         except Exception as e:
@@ -1467,7 +1479,7 @@ class AutomationEngine:
         # side is paused (nothing to reschedule; the next event fires normally
         # once the master is back on).
         side = self.automation_side(auto)
-        if not self.master_enabled(side):
+        if self.side_paused(auto, side):
             logger.info(f"Event automation '{auto.get('name')}' skipped — {side} automations are paused")
             return
         paused = self.feature_paused(auto)
@@ -1520,7 +1532,7 @@ class AutomationEngine:
                 # this method ran before the sleep, so a delayed event
                 # automation would otherwise clear the check and still fire
                 # minutes later, after the user paused the side.
-                if not self.master_enabled(side):
+                if self.side_paused(auto, side):
                     logger.info(
                         f"Event automation '{auto.get('name')}' abandoned mid-delay — "
                         f"{side} automations were paused")
@@ -1635,7 +1647,7 @@ class AutomationEngine:
         # burst of catch-up runs. Manual run_now (skip_delay=True) bypasses.
         side = self.automation_side(auto)
         if not skip_delay:
-            if not self.master_enabled(side):
+            if self.side_paused(auto, side):
                 logger.info(f"Automation '{auto.get('name')}' skipped — {side} automations are paused")
                 self._finish_run(auto, automation_id,
                                  {'status': 'skipped', 'reason': f'{side} automations are paused'},
@@ -1737,7 +1749,7 @@ class AutomationEngine:
                 # configured delay would otherwise clear the check at 00:30,
                 # sleep, and still fire at 01:00 despite being paused at 00:35
                 # — the user watches it start while the page says "Paused".
-                if not self.master_enabled(side):
+                if self.side_paused(auto, side):
                     result = {'status': 'skipped',
                               'reason': f'{side} automations are paused'}
                     logger.info(
