@@ -250,6 +250,8 @@ export interface MusicApps {
   show_daily_mixes?: boolean;
   /** #2563: an album's missing tracks show, streamed on the fly */
   show_missing_album_tracks?: boolean;
+  /** #2564: artists and albums you don't own, in search and on artist pages */
+  show_unowned_catalogue?: boolean;
 }
 
 export interface NewMusicApp {
@@ -279,4 +281,6 @@ export const saveMusicAppSettings = (body: {
   show_daily_mixes?: boolean;
   /** #2563: an album's missing tracks show, streamed on the fly */
   show_missing_album_tracks?: boolean;
+  /** #2564: artists and albums you don't own, in search and on artist pages */
+  show_unowned_catalogue?: boolean;
 }) => call<MusicApps>('/api/devices/music-apps/settings', json('PUT', body));

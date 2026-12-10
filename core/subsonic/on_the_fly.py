@@ -174,6 +174,10 @@ def ensure_table(cursor) -> None:
         cursor.execute("ALTER TABLE subsonic_otf_tracks ADD COLUMN provider_id TEXT")
     if "last_play_source" not in cols:
         cursor.execute("ALTER TABLE subsonic_otf_tracks ADD COLUMN last_play_source TEXT")
+    if "ext_album_id" not in cols:
+        # #2564: a song of an album you don't own, shown from the catalogue
+        # (core/subsonic/catalogue): its album and artist there
+        cursor.execute("ALTER TABLE subsonic_otf_tracks ADD COLUMN ext_album_id INTEGER")
     if "lib2_track_id" not in cols:
         # #2563: an album's missing slot shown in a music app is THAT track
         # row: its own on-the-fly row (two editions with one title don't
@@ -274,6 +278,7 @@ def register_track(
     cover_url: Optional[str] = None,
     artists: Optional[List[Any]] = None,
     lib2_track_id: Optional[int] = None,
+    ext_album_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     """return the existing or newly created virtual track row.
 
@@ -310,8 +315,8 @@ def register_track(
             INSERT INTO subsonic_otf_tracks
                 (track_key, title, artist, album, duration_ms, spotify_id,
                  provider, provider_id, track_number, disc_number, release_year,
-                 cover_url, created_at, artists, lib2_track_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 cover_url, created_at, artists, lib2_track_id, ext_album_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(track_key) DO UPDATE SET
                 -- listed again (a playlist, a mix, search, radio): it's still in
                 -- use, so the stale-row prune counts from now (#2432)
@@ -320,7 +325,8 @@ def register_track(
                 release_year = COALESCE(subsonic_otf_tracks.release_year, excluded.release_year),
                 provider = COALESCE(subsonic_otf_tracks.provider, excluded.provider),
                 provider_id = COALESCE(subsonic_otf_tracks.provider_id, excluded.provider_id),
-                artists = COALESCE(NULLIF(subsonic_otf_tracks.artists, ''), excluded.artists)
+                artists = COALESCE(NULLIF(subsonic_otf_tracks.artists, ''), excluded.artists),
+                ext_album_id = COALESCE(subsonic_otf_tracks.ext_album_id, excluded.ext_album_id)
             """,
             (
                 key,
@@ -338,6 +344,7 @@ def register_track(
                 now,
                 json.dumps(clean_artists) if len(clean_artists) > 1 else None,
                 int(lib2_track_id) if lib2_track_id else None,
+                int(ext_album_id) if ext_album_id else None,
             ),
         )
         conn.commit()

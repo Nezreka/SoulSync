@@ -318,6 +318,17 @@ function Serving({ info, onSaved }: { info: MusicApps; onSaved: () => void }) {
             />
           </Row>
           <Row
+            label="Show artists and albums you don't have"
+            htmlFor="music-app-otf-catalogue"
+            help="Search lists artists and albums from Deezer too, an artist's page lists every release with their top songs, and an album you don't have plays on the fly. Opening one never downloads anything or changes your Watchlist."
+          >
+            <Switch
+              id="music-app-otf-catalogue"
+              checked={info.show_unowned_catalogue === true}
+              onChange={(e) => void save({ show_unowned_catalogue: e.target.checked })}
+            />
+          </Row>
+          <Row
             label="Promote appreciated songs to wishlist"
             htmlFor="music-app-otf-promote"
             help="When you replay, star, or add an on-the-fly song to a playlist, add it to the wishlist so your main download source grabs a permanent high-quality copy."

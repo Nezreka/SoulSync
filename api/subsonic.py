@@ -22,7 +22,7 @@ import threading
 import time
 from contextlib import closing
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from flask import Blueprint, Response, g, request, send_file
 
@@ -391,17 +391,146 @@ def get_indexes(ctx):
                         "index": index}}
 
 
+def _catalogue_on(ctx) -> bool:
+    """#2564: artists and albums you don't own, for a profile that may get
+    unowned songs at all"""
+    from core.subsonic import catalogue as C
+    return C.enabled(_cfg) and _otf_on(ctx)
+
+
+def _library_artist_catalogue(ctx, aid: int, name: str) -> Optional[Dict[str, Any]]:
+    """the catalogue's row for a library artist: by the deezer id it has,
+    else by its name"""
+    from core.subsonic import catalogue as C
+    row = ctx.conn.execute("SELECT name, external_ids FROM lib2_artists WHERE id = ?", (int(aid),)).fetchone()
+    deezer = _json(row["external_ids"]).get("deezer") if row else None
+    if deezer:
+        return C.artist_for_provider_id(ctx.db, deezer, name or (row["name"] if row else ""))
+    return C.find_artist(ctx.db, name or (row["name"] if row else ""))
+
+
+def _catalogue_artist_page(ctx, row: Dict[str, Any], *, artist_id: Optional[str] = None,
+                           skip: Optional[set] = None) -> List[Dict[str, Any]]:
+    from core.subsonic import catalogue as C
+    albums = C.releases(ctx.db, row, skip=skip or set(), artist_id=artist_id)
+    for a in albums:
+        n = int(a["id"].split("-", 1)[1])
+        if ctx.lib.starred.get((C.XALBUM, n)):
+            a["starred"] = ctx.lib.starred[(C.XALBUM, n)]
+    return albums
+
+
 @method("getArtist")
 def get_artist(ctx):
-    _, aid = L.parse_id(_required("id"), L.ARTIST)
-    info = ctx.lib.artist_row(aid)
+    from core.library2.song_search import fold
+    from core.subsonic import catalogue as C
+    kind, aid = L.parse_id(_required("id"), L.ARTIST, C.XARTIST)
+    if kind == C.XARTIST:
+        # #2564: an artist you don't own: their releases from the catalogue
+        row = C.get(ctx.db, "artist", aid) if _catalogue_on(ctx) else None
+        if not row:
+            raise R.not_found("Artist")
+        albums = _catalogue_artist_page(ctx, row)
+        artist = C.artist_id3(row, len(albums))
+        artist["album"] = albums
+        if ctx.lib.starred.get((C.XARTIST, aid)):
+            artist["starred"] = ctx.lib.starred[(C.XARTIST, aid)]
+        return {"artist": artist}
+    try:
+        info = ctx.lib.artist_row(aid)
+    except R.SubsonicError:
+        # a watchlist artist, a discography release's artist: nothing you can
+        # play yet, so the catalogue's page under the library's id (#2564)
+        if not _catalogue_on(ctx):
+            raise
+        named = ctx.conn.execute("SELECT name FROM lib2_artists WHERE id = ?", (int(aid),)).fetchone()
+        row = _library_artist_catalogue(ctx, aid, named["name"] if named else "") if named else None
+        if not row:
+            raise
+        albums = _catalogue_artist_page(ctx, row, artist_id=L.sid(L.ARTIST, aid))
+        artist = {**C.artist_id3(row, len(albums)), "id": L.sid(L.ARTIST, aid), "album": albums}
+        return {"artist": artist}
     # their own albums, then the ones they're credited on (apps show those
     # under "appears on"), so a collab stays on their page (#2512)
     album_ids = ctx.lib.artist_page_album_ids(aid)
     artist = ctx.lib.artist_id3(aid, info)
     artist["album"] = ctx.lib.albums(album_ids)
+    if _catalogue_on(ctx):
+        # #2564: then the releases you don't own, never one you have
+        row = _library_artist_catalogue(ctx, aid, artist.get("name") or "")
+        if row:
+            have = {fold(a.get("name") or "") for a in artist["album"]}
+            artist["album"] += _catalogue_artist_page(ctx, row, artist_id=artist["id"], skip=have)
     artist["albumCount"] = len(artist["album"])
     return {"artist": artist}
+
+
+def _owned_song_by_name(ctx, title: str, artist: str) -> Optional[int]:
+    """a song you have with this title by this artist (any release), else None.
+    on the title's index, then the artist checked here"""
+    from core.library2.song_search import fold
+    want = fold(artist)
+    if not title or not want:
+        return None
+    rows = ctx.conn.execute(
+        "SELECT t.id, COALESCE(NULLIF(t.track_artist, ''), ar.name) FROM lib2_tracks t "
+        "JOIN lib2_albums al ON al.id = t.album_id LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id "
+        f"WHERE LOWER(t.title) = LOWER(?) AND {L.owned_track_sql('t')}{ctx.lib._hidden('t', 'al')} LIMIT 25",
+        (title,)).fetchall()
+    for tid, name in rows:
+        if want and want in fold(name or ""):
+            return int(tid)
+    return None
+
+
+def _catalogue_album_songs(ctx, row: Dict[str, Any], album: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """an unowned album's tracklist: a song you have plays from your copy,
+    the rest on the fly, all linked to this album (#2564)"""
+    from core.subsonic import catalogue as C
+    from core.subsonic import on_the_fly as OTF
+    year = album.get("year")
+    songs = []
+    for t in C.tracklist(ctx.db, row):
+        owned = _owned_song_by_name(ctx, t["title"], t["artist"])
+        if owned is not None:
+            mine = ctx.lib.songs([owned])
+            if mine:
+                songs.append(mine[0])
+                continue
+        otf = OTF.register_track(
+            ctx.db, title=t["title"], artist=t["artist"], album=row["name"],
+            duration_ms=int(t.get("duration_ms") or 0), provider=C.PROVIDER,
+            provider_id=t.get("provider_id") or None, track_number=t.get("track"),
+            disc_number=t.get("disc") or 1, release_year=year, cover_url=row.get("image_url"),
+            ext_album_id=int(row["id"]))
+        songs.append(_in_album(OTF.to_subsonic_song(otf), album))
+    return songs
+
+
+def _catalogue_album(ctx, n: int) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """(row, album dict without songs) for xal-<n>, or not found"""
+    from core.subsonic import catalogue as C
+    row = C.get(ctx.db, "album", n) if _catalogue_on(ctx) else None
+    if not row:
+        raise R.not_found("Album")
+    artist_id = None
+    if row.get("artist_provider_id"):
+        arow = C.artist_for_provider_id(ctx.db, row["artist_provider_id"], row.get("artist_name") or "")
+        lib_ids = _library_ids_for(ctx, row.get("artist_name") or "")
+        artist_id = (L.sid(L.ARTIST, lib_ids["artist_id"]) if lib_ids.get("artist_id")
+                     else "%s-%s" % (C.XARTIST, arow["id"]))
+    album = C.album_id3(row, artist_id)
+    if ctx.lib.starred.get((C.XALBUM, n)):
+        album["starred"] = ctx.lib.starred[(C.XALBUM, n)]
+    return row, album
+
+
+def _library_ids_for(ctx, artist_name: str) -> Dict[str, int]:
+    from core.subsonic import on_the_fly as OTF
+    try:
+        return OTF.lookup_library_ids(ctx.conn, artist_name)
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 def _missing_album_songs(ctx, album_id: int, album: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -439,7 +568,15 @@ def _in_album(song: Dict[str, Any], album: Dict[str, Any]) -> Dict[str, Any]:
 
 @method("getAlbum")
 def get_album(ctx):
-    _, aid = L.parse_id(_required("id"), L.ALBUM)
+    from core.subsonic import catalogue as C
+    kind, aid = L.parse_id(_required("id"), L.ALBUM, C.XALBUM)
+    if kind == C.XALBUM:
+        # #2564: an album you don't own, its full tracklist on the fly
+        row, album = _catalogue_album(ctx, aid)
+        songs = _catalogue_album_songs(ctx, row, album)
+        album.update(C.album_id3(row, album.get("artistId"), songs=songs))
+        album["song"] = songs
+        return {"album": album}
     row, songs = ctx.lib.album(aid)
     album = ctx.lib.album_id3(row)
     # #2563: the album's missing tracks, playable on the fly, when the profile
@@ -480,13 +617,28 @@ def get_song(ctx):
             raise R.not_found("Song")
         song = OTF.to_subsonic_song(row)
         album = _otf_album(ctx, row)
+        if album is None and row.get("ext_album_id"):
+            # a song of an album you don't own keeps its link (#2564)
+            try:
+                album = _catalogue_album(ctx, int(row["ext_album_id"]))[1]
+            except R.SubsonicError:
+                album = None
         return {"song": _in_album(song, album) if album else song}
     return {"song": ctx.lib.song(tid)}
 
 
 @method("getMusicDirectory")
 def get_music_directory(ctx):
-    kind, n = L.parse_id(_required("id"), L.ARTIST, L.ALBUM)
+    from core.subsonic import catalogue as C
+    kind, n = L.parse_id(_required("id"), L.ARTIST, L.ALBUM, C.XARTIST, C.XALBUM)
+    if kind == C.XARTIST:
+        page = get_artist(ctx)["artist"]
+        return {"directory": {"id": page["id"], "parent": str(MUSIC_FOLDER_ID), "name": page["name"],
+                              "starred": page.get("starred"), "child": page.get("album") or []}}
+    if kind == C.XALBUM:
+        album = get_album(ctx)["album"]
+        return {"directory": {"id": album["id"], "parent": album.get("artistId"), "name": album["name"],
+                              "starred": album.get("starred"), "child": album.get("song") or []}}
     if kind == L.ARTIST:
         info = ctx.lib.artist_row(n)
         children = ctx.lib.albums(ctx.lib.artist_album_ids(n), as_dir=True)
@@ -656,22 +808,49 @@ def _search_songs(ctx, songs: List[int]) -> List[Dict[str, Any]]:
     return owned + extra
 
 
+def _search_catalogue(ctx, artist_list: List[Dict[str, Any]], album_list: List[Dict[str, Any]]):
+    """#2564: the catalogue's artists and albums after the library's, on the
+    first page, never one the library has"""
+    from core.library2.song_search import fold
+    from core.subsonic import catalogue as C
+    if not _catalogue_on(ctx):
+        return [], []
+    if _int("artistOffset", 0) > 0 and _int("albumOffset", 0) > 0:
+        return [], []
+    want_artists = 0 if _int("artistOffset", 0) > 0 else _int("artistCount", 20, 0, MAX_LIST) - len(artist_list)
+    want_albums = 0 if _int("albumOffset", 0) > 0 else _int("albumCount", 20, 0, MAX_LIST) - len(album_list)
+    if want_artists <= 0 and want_albums <= 0:
+        return [], []
+    snap = ctx.lib.snap()
+    owned_artists = {fold(m.get("name") or "") for m in snap.artists.values()}
+    owned_albums = {(fold(a.artist or ""), fold(a.title or "")) for a in snap.albums}
+    return C.search(ctx.db, _one("query", "") or "", artist_count=max(0, want_artists),
+                    album_count=max(0, want_albums), owned_artists=owned_artists,
+                    owned_albums=owned_albums)
+
+
 @method("search3")
 def search3(ctx):
     artists, albums, songs = _search(ctx)
     snap = ctx.lib.snap()           # one snapshot for the whole answer (#2512)
-    return {"searchResult3": {"artist": [ctx.lib.artist_id3(a, snap=snap) for a in artists],
-                              "album": ctx.lib.albums(albums), "song": _search_songs(ctx, songs)}}
+    artist_list = [ctx.lib.artist_id3(a, snap=snap) for a in artists]
+    album_list = ctx.lib.albums(albums)
+    more_artists, more_albums = _search_catalogue(ctx, artist_list, album_list)
+    return {"searchResult3": {"artist": artist_list + more_artists,
+                              "album": album_list + more_albums, "song": _search_songs(ctx, songs)}}
 
 
 @method("search2")
 def search2(ctx):
     artists, albums, songs = _search(ctx)
     snap = ctx.lib.snap()
+    artist_list = [{"id": L.sid(L.ARTIST, a), "name": ctx.lib.artist_id3(a, snap=snap)["name"],
+                    "starred": ctx.lib.starred.get((L.ARTIST, a))} for a in artists]
+    album_list = ctx.lib.albums(albums, as_dir=True)
+    more_artists, more_albums = _search_catalogue(ctx, artist_list, album_list)
     return {"searchResult2": {
-        "artist": [{"id": L.sid(L.ARTIST, a), "name": ctx.lib.artist_id3(a, snap=snap)["name"],
-                    "starred": ctx.lib.starred.get((L.ARTIST, a))} for a in artists],
-        "album": ctx.lib.albums(albums, as_dir=True), "song": _search_songs(ctx, songs)}}
+        "artist": artist_list + [{"id": a["id"], "name": a["name"]} for a in more_artists],
+        "album": album_list + more_albums, "song": _search_songs(ctx, songs)}}
 
 
 # ── stars and ratings ────────────────────────────────────────────────────
@@ -887,8 +1066,14 @@ def _star(ctx, on: bool):
     from core.subsonic import on_the_fly as OTF
     from core.subsonic import store as S
     did = False
+    from core.subsonic import catalogue as C
     for raw in _ids("id"):
-        kind, n = L.parse_id(raw, L.TRACK, L.ALBUM, L.ARTIST, L.OTF)
+        kind, n = L.parse_id(raw, L.TRACK, L.ALBUM, L.ARTIST, L.OTF, C.XALBUM, C.XARTIST)
+        if kind in (C.XALBUM, C.XARTIST):
+            # #2564: starred as a favourite; it never wishes or follows
+            (S.star if on else S.unstar)(ctx.db, ctx.profile_id, kind, n)
+            did = True
+            continue
         if kind == L.OTF:
             otf_row = OTF.get_track(ctx.db, n)
             if not otf_row:
@@ -914,10 +1099,12 @@ def _star(ctx, on: bool):
         else:
             (S.star if on else S.unstar)(ctx.db, ctx.profile_id, kind, n)
         did = True
-    for name, kind in (("albumId", L.ALBUM), ("artistId", L.ARTIST)):
+    from core.subsonic import catalogue as C
+    for name, kind, ext in (("albumId", L.ALBUM, C.XALBUM), ("artistId", L.ARTIST, C.XARTIST)):
         for raw in _ids(name):
-            _, n = L.parse_id(raw if "-" in raw else "%s-%s" % (kind, raw), kind)
-            (S.star if on else S.unstar)(ctx.db, ctx.profile_id, kind, n)
+            # #2564: an album or artist you don't own is a favourite, nothing more
+            got, n = L.parse_id(raw if "-" in raw else "%s-%s" % (kind, raw), kind, ext)
+            (S.star if on else S.unstar)(ctx.db, ctx.profile_id, got, n)
             did = True
     if not did:
         raise R.missing("id")
@@ -976,21 +1163,42 @@ def _starred(ctx):
     return artists, albums, lib.songs([s for s, _ in songs])
 
 
+def _starred_catalogue(ctx) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """#2564: starred artists and albums you don't own"""
+    from core.subsonic import catalogue as C
+    if not _catalogue_on(ctx):
+        return [], []
+    artists, albums = [], []
+    for (kind, n), when in sorted(ctx.lib.starred.items(), key=lambda kv: kv[1], reverse=True):
+        if kind == C.XARTIST:
+            row = C.get(ctx.db, "artist", n)
+            if row:
+                artists.append({**C.artist_id3(row), "starred": when})
+        elif kind == C.XALBUM:
+            row = C.get(ctx.db, "album", n)
+            if row:
+                albums.append({**C.album_id3(row), "starred": when})
+    return artists, albums
+
+
 @method("getStarred")
 def get_starred(ctx):
     artists, albums, songs = _starred(ctx)
     snap = ctx.lib.snap()
+    more_artists, more_albums = _starred_catalogue(ctx)
     return {"starred": {"artist": [{"id": L.sid(L.ARTIST, a), "name": ctx.lib.artist_id3(a, snap=snap)["name"],
-                                    "starred": ctx.lib.starred.get((L.ARTIST, a))} for a in artists],
-                        "album": ctx.lib.albums(albums, as_dir=True), "song": songs}}
+                                    "starred": ctx.lib.starred.get((L.ARTIST, a))} for a in artists]
+                        + [{"id": a["id"], "name": a["name"], "starred": a["starred"]} for a in more_artists],
+                        "album": ctx.lib.albums(albums, as_dir=True) + more_albums, "song": songs}}
 
 
 @method("getStarred2")
 def get_starred2(ctx):
     artists, albums, songs = _starred(ctx)
     snap = ctx.lib.snap()
-    return {"starred2": {"artist": [ctx.lib.artist_id3(a, snap=snap) for a in artists], "album": ctx.lib.albums(albums),
-                         "song": songs}}
+    more_artists, more_albums = _starred_catalogue(ctx)
+    return {"starred2": {"artist": [ctx.lib.artist_id3(a, snap=snap) for a in artists] + more_artists,
+                         "album": ctx.lib.albums(albums) + more_albums, "song": songs}}
 
 
 # ── plays ────────────────────────────────────────────────────────────────
@@ -1540,7 +1748,13 @@ def _serve_otf_cover(ctx, otf_id: int) -> Response:
     from core.subsonic import on_the_fly as OTF
 
     row = OTF.get_track(ctx.db, otf_id)
-    url = str((row or {}).get("cover_url") or "").strip()
+    return _serve_remote_cover(ctx, str((row or {}).get("cover_url") or "").strip())
+
+
+def _serve_remote_cover(ctx, url: str) -> Response:
+    """fetch a remote picture safely (every hop checked) and serve it"""
+    from urllib.parse import urljoin
+    import requests
     _validate_public_http_url(url)
 
     # Manually follow up to 3 redirects, re-validating every hop against SSRF.
@@ -1594,9 +1808,17 @@ def _serve_otf_cover(ctx, otf_id: int) -> Response:
 @method("getCoverArt")
 def get_cover_art(ctx):
     from core.subsonic import media as M
-    kind, n = L.parse_id(_required("id"), L.ALBUM, L.ARTIST, L.TRACK, L.PLAYLIST, L.MIX, L.OTF)
+    from core.subsonic import catalogue as C
+    kind, n = L.parse_id(_required("id"), L.ALBUM, L.ARTIST, L.TRACK, L.PLAYLIST, L.MIX, L.OTF,
+                         C.XARTIST, C.XALBUM)
     if kind == L.OTF:
         return _serve_otf_cover(ctx, n)
+    if kind in (C.XARTIST, C.XALBUM):
+        # #2564: an artist or album you don't own, its picture from the catalogue
+        row = C.get(ctx.db, "artist" if kind == C.XARTIST else "album", n)
+        if not row or not row.get("image_url"):
+            raise R.not_found("Cover art")
+        return _serve_remote_cover(ctx, str(row["image_url"]))
     if kind == L.TRACK:
         rows = ctx.lib.song_rows([n])
         if not rows:
@@ -1732,7 +1954,17 @@ def _similar_artist_ids(ctx, info, count: int) -> List[int]:
 
 def _artist_info(ctx, id3: bool):
     from core.library2.artist_about import resolve_artist_about
-    _, aid = L.parse_id(_required("id"), L.ARTIST)
+    from core.subsonic import catalogue as C
+    kind, aid = L.parse_id(_required("id"), L.ARTIST, C.XARTIST)
+    if kind == C.XARTIST:
+        # #2564: an artist you don't own: their picture (no bio to give)
+        row = C.get(ctx.db, "artist", aid) if _catalogue_on(ctx) else None
+        if not row:
+            raise R.not_found("Artist")
+        image = row.get("image_url")
+        return {"smallImageUrl": R.Text(image) if image else None,
+                "mediumImageUrl": R.Text(image) if image else None,
+                "largeImageUrl": R.Text(image) if image else None, "similarArtist": []}
     if not ctx.lib.is_artist(aid):          # a guest opens like getArtist does (#2512)
         raise R.not_found("Artist")
     info = ctx.lib.artist_row(aid)
@@ -1753,6 +1985,40 @@ def _artist_info(ctx, id3: bool):
     else:
         out["similarArtist"] = [{"id": L.sid(L.ARTIST, a), "name": ctx.lib.artist_id3(a, snap=snap)["name"]}
                                 for a in similar]
+    want = _int("count", 20, 0, 100) - len(similar)
+    if _catalogue_on(ctx) and want > 0:
+        # #2564: someone new, after the ones you have
+        for row in _new_similar(ctx, info, min(want, 6)):
+            entry = C.artist_id3(row)
+            out["similarArtist"].append(entry if id3 else {"id": entry["id"], "name": entry["name"]})
+    return out
+
+
+def _new_similar(ctx, info, count: int) -> List[Dict[str, Any]]:
+    """similar artists you have nothing of, as catalogue artists (#2564)"""
+    from core.library2.song_search import fold
+    from core.subsonic import catalogue as C
+    ids = [info.get("spotify_id"), info.get("musicbrainz_id")]
+    ext = _json(info.get("external_ids"))
+    ids += [ext.get("itunes"), ext.get("deezer")]
+    ids = [str(i) for i in ids if i]
+    if not ids or count <= 0:
+        return []
+    rows = ctx.conn.execute(
+        f"SELECT similar_artist_name FROM similar_artists WHERE source_artist_id IN ({','.join('?' * len(ids))}) "
+        "ORDER BY similarity_rank LIMIT 60", ids).fetchall()
+    mine = {fold(m.get("name") or "") for m in ctx.lib.snap().artists.values()}
+    out, seen = [], set()
+    for (name,) in rows:
+        key = fold(name or "")
+        if not key or key in mine or key in seen:
+            continue
+        seen.add(key)
+        row = C.find_artist(ctx.db, name)
+        if row:
+            out.append(row)
+        if len(out) >= count:
+            break
     return out
 
 
@@ -1930,13 +2196,19 @@ def get_top_songs(ctx):
     snap = ctx.lib.snap()
     by_id = _one("id", "")
     if by_id:
-        _, aid = L.parse_id(by_id, L.ARTIST)
+        from core.subsonic import catalogue as C
+        kind, aid = L.parse_id(by_id, L.ARTIST, C.XARTIST)
+        if kind == C.XARTIST:
+            return {"topSongs": {"song": _catalogue_top_songs(ctx, by_id, "", count, set())}}
         if aid in snap.artists:
             name = snap.artists[aid].get("name") or ""
         else:
             # only a guest needs the guest list built (#2512)
             guest = ctx.lib.guest_artists().get(aid)
             if not guest:
+                if _catalogue_on(ctx):
+                    # nothing of theirs you can play: their hits on the fly (#2564)
+                    return {"topSongs": {"song": _catalogue_top_songs(ctx, by_id, "", count, set())}}
                 raise R.not_found("Artist")
             name = guest.get("name") or ""
     else:
@@ -1947,7 +2219,8 @@ def get_top_songs(ctx):
             aid = next((a for a, meta in ctx.lib.guest_artists().items()
                         if fold(meta.get("name") or "") == fold(name)), None)
     if aid is None:
-        return {"topSongs": {}}
+        # #2564: an artist you don't own, or one only the catalogue knows
+        return {"topSongs": {"song": _catalogue_top_songs(ctx, by_id, name, count, set())}}
     # the artist's own albums, plus the songs credited to them on anyone
     # else's (a guest has only those): never a whole collab album (#2512)
     own_albums = ctx.lib.artist_album_ids(aid) if aid in snap.artists else []
@@ -1988,7 +2261,60 @@ def get_top_songs(ctx):
         logger.debug("top tracks for %s unavailable", name, exc_info=True)
     seen = set(ordered)
     ordered += [t for t in local if t not in seen]
-    return {"topSongs": {"song": ctx.lib.songs(ordered)[:count]}}
+    songs = ctx.lib.songs(ordered)[:count]
+    if _catalogue_on(ctx) and len(songs) < count:
+        # #2564: the hits you don't have, after yours
+        songs += _catalogue_top_songs(ctx, L.sid(L.ARTIST, aid), name, count - len(songs),
+                                      {fold(t) for t in by_title})
+    return {"topSongs": {"song": songs}}
+
+
+def _catalogue_top_songs(ctx, artist_id: str, name: str, count: int, skip: set) -> List[Dict[str, Any]]:
+    """an artist's popular songs from the catalogue, on the fly, linked to
+    their album (#2564). ``skip``: folded titles already listed"""
+    from core.library2.song_search import fold
+    from core.subsonic import catalogue as C
+    from core.subsonic import on_the_fly as OTF
+    if not _catalogue_on(ctx) or count <= 0:
+        return []
+    kind, n = L.parse_id(artist_id, L.ARTIST, C.XARTIST) if artist_id else (None, None)
+    if kind == C.XARTIST:
+        row = C.get(ctx.db, "artist", n)
+    elif kind == L.ARTIST:
+        row = _library_artist_catalogue(ctx, n, name)
+    else:
+        row = C.find_artist(ctx.db, name)
+    if not row:
+        return []
+    out = []
+    for t in C.top_tracks(row, count + len(skip)):
+        if fold(t["title"]) in skip:
+            continue
+        owned = _owned_song_by_name(ctx, t["title"], t["artist"])
+        if owned is not None:
+            mine = ctx.lib.songs([owned])
+            if mine:
+                out.append(mine[0])
+        else:
+            ext = None
+            if t.get("album_provider_id"):
+                ext = C.album_row_for(ctx.db, t["album_provider_id"], name=t.get("album") or "",
+                                      artist_name=row["name"], artist_provider_id=row["provider_id"],
+                                      image_url=t.get("image_url"))
+            otf = OTF.register_track(
+                ctx.db, title=t["title"], artist=t["artist"], album=t.get("album") or "",
+                duration_ms=t.get("duration_ms") or 0, provider=C.PROVIDER,
+                provider_id=t.get("provider_id") or None, cover_url=t.get("image_url"),
+                ext_album_id=int(ext["id"]) if ext else None)
+            song = OTF.to_subsonic_song(otf)
+            if ext:
+                song.update({"albumId": "%s-%s" % (C.XALBUM, ext["id"]), "parent": "%s-%s" % (C.XALBUM, ext["id"])})
+            song["artistId"] = artist_id if kind else "%s-%s" % (C.XARTIST, row["id"])
+            out.append(song)
+        skip.add(fold(t["title"]))
+        if len(out) >= count:
+            break
+    return out
 
 
 # ── stream and download ──────────────────────────────────────────────────
