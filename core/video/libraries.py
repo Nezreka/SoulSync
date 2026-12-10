@@ -893,12 +893,6 @@ def _local_path(server_path: str, entries) -> str:
     return mapped or server_path
 
 
-def _folder_of(path: str) -> str:
-    """a path's folder whichever slash it uses ('' only for a bare name)"""
-    p = str(path or "").replace("\\", "/").rstrip("/")
-    return p.rsplit("/", 1)[0] if "/" in p else ""
-
-
 def attribute_files(db) -> int:
     """Stamp every file and title with the video library it sits in, by
     folder: the server's path through the drive map, else as the server
@@ -929,18 +923,26 @@ def attribute_files(db) -> int:
         by_kind = {k: [x for x in libs if x["kind"] == k] for k in KINDS}
         conn = db.connect()
         try:
-            # a file's library is its folder's: worked out once per folder
-            # (a show's hundred episodes share a handful)
+            # Cache by the folder seen by library_for_path, not the server's
+            # folder: the drive map can translate even two sibling files apart.
             folder_lib: Dict[tuple, Optional[int]] = {}
+            roots = {os.path.normcase(os.path.abspath(lib["path"])) for lib in libs
+                     if lib.get("path") and lib.get("enabled")}
 
             def lib_of(kind: str, path: Any) -> Optional[int]:
                 if not path:
                     return None
-                # the folder of the path as seen from here, with either slash:
-                # a windows server's M:\Movies\x.mkv has no '/' on linux, so
-                # dirname gave '' and every file shared the first one's library (#2571)
-                local = _local_path(str(path), entries)
-                key = (kind, _folder_of(local))
+                local = _local_path(str(path), entries).strip()
+                if not local:
+                    return None
+                effective = os.path.normcase(os.path.abspath(local))
+                # An exact library root can match itself without its siblings
+                # matching it. On POSIX commonpath also collapses a leading
+                # double slash that abspath preserves, so look those up directly.
+                if effective in roots or (os.name == "posix" and effective.startswith("//")):
+                    lib = library_for_path(db, local, libs=by_kind[kind])
+                    return lib["id"] if lib else None
+                key = (kind, os.path.dirname(effective))
                 if key not in folder_lib:
                     lib = library_for_path(db, local, libs=by_kind[kind])
                     folder_lib[key] = lib["id"] if lib else None
