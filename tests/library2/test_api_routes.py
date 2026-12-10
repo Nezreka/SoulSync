@@ -5306,3 +5306,40 @@ def test_bulk_delete_files_reports_a_partial_failure(api, tmp_path, monkeypatch)
     with _conn(db) as conn:
         left = [r[0] for r in conn.execute("SELECT id FROM lib2_artists")]
     assert left == [kendrick]
+
+
+def _monitored_song_with_file(client, db, ids, tmp_path):
+    path = tmp_path / "song.flac"
+    path.write_bytes(b"audio")
+    with _conn(db) as conn:
+        conn.execute("UPDATE lib2_track_files SET path=? WHERE track_id=?", (str(path), ids["album_track"]))
+        conn.commit()
+    client.post(f"/api/library/v2/tracks/{ids['album_track']}/monitor", json={"monitored": True})
+    return path
+
+
+def _not_wanted_and_unmonitored(db, track_id):
+    with _conn(db) as conn:
+        wanted = conn.execute("SELECT wanted FROM lib2_wanted_tracks WHERE track_id=? AND profile_id=1",
+                              (track_id,)).fetchone()
+        rule = conn.execute("SELECT monitored FROM lib2_monitor_rules "
+                            "WHERE entity_type='track' AND entity_id=? AND profile_id=1", (track_id,)).fetchone()
+    return (wanted is None or wanted[0] == 0) and rule is not None and rule[0] == 0
+
+
+def test_a_song_deleted_from_the_library_is_not_wanted_again(api, tmp_path):
+    """#2591: deleting a song from the library put it on Wanted and it was
+    downloaded straight back, in a playlist or not"""
+    client, db, ids = api
+    _monitored_song_with_file(client, db, ids, tmp_path)
+    r = client.delete(f"/api/library/track/{ids['album_track']}")
+    assert r.status_code == 200, r.get_json()
+    assert _not_wanted_and_unmonitored(db, ids["album_track"])
+
+
+def test_songs_deleted_together_are_not_wanted_again(api, tmp_path):
+    client, db, ids = api
+    _monitored_song_with_file(client, db, ids, tmp_path)
+    r = client.post("/api/library/v2/songs/bulk-delete", json={"ids": [ids["album_track"]], "delete_files": False})
+    assert r.status_code == 200, r.get_json()
+    assert _not_wanted_and_unmonitored(db, ids["album_track"])

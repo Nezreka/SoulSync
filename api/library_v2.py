@@ -1994,6 +1994,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     op = remove_entity_file_records(
                         db, entity="albums", entity_id=aid, file_ids=fids,
                         actor="user", actor_profile_id=_profile())
+                    _songs_not_wanted_again(op.get("track_ids") or [])
                     _reproject_after_file_removal(op.get("track_ids") or [])
                     deleted_count += len(op.get("track_ids") or [])
                 else:
@@ -2003,6 +2004,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                         preview_token=preview.get("preview_token"),
                         file_ids=fids, actor="user", actor_profile_id=_profile(),
                         unlink=quarantine_mover(transfer, "library_delete"), mode="quarantine")
+                    _songs_not_wanted_again(op.get("track_ids") or [])
                     _reproject_after_file_removal(op.get("track_ids") or [])
                     deleted_count += len(op.get("track_ids") or [])
                     items = op.get("items") or []
@@ -5820,6 +5822,14 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         for kind, target in targets:
             _apply_monitor(kind, int(target), False)
 
+    def _songs_not_wanted_again(track_ids) -> None:
+        """a song you deleted by hand is not wanted again (#2591). it stayed
+        monitored, so the re-projection made it Wanted and it was downloaded
+        right back. the same as the delete dialog's "Don't download again";
+        monitoring the song again brings it back"""
+        for track_id in sorted({int(t) for t in track_ids or ()}):
+            _apply_monitor("tracks", track_id, False)
+
     def _reproject_after_file_removal(track_ids: List[int]) -> None:
         """A removed file can turn a monitored track into Wanted again."""
         ids = sorted({int(track_id) for track_id in track_ids})
@@ -5940,6 +5950,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 operation = remove_entity_file_records(
                     db, entity=entity, entity_id=eid, file_ids=file_ids,
                     actor="user", actor_profile_id=_profile())
+                if track_id is not None:
+                    _songs_not_wanted_again(operation.get("track_ids") or [])
                 _reproject_after_file_removal(operation.get("track_ids") or [])
                 count = len(operation.get("track_ids") or [])
                 return jsonify({"success": True, "deleted_count": count, "tracks_deleted": count,
@@ -5953,6 +5965,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 db, entity=entity, entity_id=eid, preview_token=preview.get("preview_token"),
                 file_ids=file_ids, actor="user", actor_profile_id=_profile(),
                 unlink=quarantine_mover(transfer, "library_delete"), mode="quarantine")
+            if track_id is not None:
+                _songs_not_wanted_again(operation.get("track_ids") or [])
             _reproject_after_file_removal(operation.get("track_ids") or [])
             count = len(operation.get("track_ids") or [])
             items = operation.get("items") or []
