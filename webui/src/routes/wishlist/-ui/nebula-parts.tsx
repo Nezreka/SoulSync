@@ -216,6 +216,7 @@ export function NebulaPoster({
   image,
   meta,
   who = '',
+  quick = null,
   stuck,
   expanded,
   data = {},
@@ -226,6 +227,8 @@ export function NebulaPoster({
   meta: string;
   /** #2559: who it's for, on its own line */
   who?: string;
+  /** #2560: buttons over the art (search now, pick a release), on hover or focus */
+  quick?: ReactNode;
   stuck: boolean;
   expanded: boolean;
   data?: Record<string, string>;
@@ -233,7 +236,7 @@ export function NebulaPoster({
 }) {
   const [broken, setBroken] = useState(false);
   const dataAttrs = Object.fromEntries(Object.entries(data).map(([k, v]) => [`data-${k}`, v]));
-  return (
+  const card = (
     <button
       type="button"
       className={`wlp-poster${expanded ? ' expanded' : ''}${stuck ? ' is-stuck' : ''}`}
@@ -263,6 +266,14 @@ export function NebulaPoster({
         </span>
       ) : null}
     </button>
+  );
+  if (!quick) return card;
+  // a button can't hold buttons: the quick ones sit beside it, over the art
+  return (
+    <div className="wlp-poster-wrap">
+      {card}
+      <div className="wlp-poster-quick">{quick}</div>
+    </div>
   );
 }
 

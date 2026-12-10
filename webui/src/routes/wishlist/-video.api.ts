@@ -124,6 +124,8 @@ export interface VideoActionTarget {
   tmdb_id: number;
   season_number?: number;
   episode_number?: number;
+  /** #2560: everyone's view searches this profile's wish (admins only) */
+  for_profile?: number;
 }
 
 export interface VideoSearchResult {

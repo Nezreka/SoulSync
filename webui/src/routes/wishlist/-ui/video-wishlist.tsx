@@ -21,6 +21,7 @@ import {
   initials,
   isFailingItem,
   movieCardLines,
+  movieTarget,
   movieZone,
   moviesNeedArt,
   rowZone,
@@ -33,7 +34,14 @@ import {
   ytImg,
 } from '../-video.helpers';
 import { VIDEO_SORTS } from '../-video.types';
-import { VIDEO_WISHLIST_CHANGED, useVideoWishlistActions } from '../-video.use-actions';
+import {
+  type VideoWishlistActions,
+  VIDEO_WISHLIST_CHANGED,
+  canSearch,
+  forOwner,
+  targetKey,
+  useVideoWishlistActions,
+} from '../-video.use-actions';
 import { artistHue, orbSizeClass } from '../-wishlist.helpers';
 import { NebulaOrb, NebulaPoster, NebulaStage, NebulaZone } from './nebula-parts';
 import { VideoMovieSheet, VideoShowSheet, openVideoDetail } from './video-sheets';
@@ -119,9 +127,10 @@ export function VideoWishlist({
   const [serverSaysEveryone, setServerSaysEveryone] = useState(false);
   const mayToggle = canSeeEveryone || serverSaysEveryone;
   const everyone = mayToggle && everyonePick && media !== 'youtube';
-  // #2517: everyone's view is a look, so its panels change nothing
+  // #2517: everyone's view is a look, so its panels remove nothing. #2560:
+  // but a search runs there, for the profile whose wish it is
   const actions = useMemo(
-    () => (everyone ? { ...ownActions, readOnly: true } : ownActions),
+    () => (everyone ? { ...ownActions, readOnly: true, searchOthers: true } : ownActions),
     [everyone, ownActions],
   );
   const pickEveryone = (on: boolean) => {
@@ -472,6 +481,11 @@ export function VideoWishlist({
                           image={sized(m.poster_url || '', 342)}
                           meta={movieCardLines(m).status}
                           who={movieCardLines(m).who}
+                          quick={
+                            canSearch(actions) && !m.downloading ? (
+                              <MovieQuick movie={m} actions={actions} />
+                            ) : null
+                          }
                           stuck={VIDEO_STUCK_ZONES.has(zone.kind)}
                           expanded={openKey === keyOfMovie(m)}
                           data={{ tmdb: String(m.tmdb_id) }}
@@ -604,5 +618,34 @@ function ShowOrb({
       }
       openTitle={youtube ? 'Open channel page' : 'Open show page'}
     />
+  );
+}
+
+/** #2560: search now and pick a release, right on the poster. in everyone's
+ *  view the search is for the first person who wants it (the panel picks) */
+function MovieQuick({ movie, actions }: { movie: VideoMovieItem; actions: VideoWishlistActions }) {
+  const target = movieTarget(movie);
+  const act = forOwner(actions, movie.wanted_by?.[0] ?? null);
+  const whose = actions.searchOthers && movie.wanted_by_names?.[0];
+  return (
+    <>
+      <button
+        type="button"
+        disabled={actions.isBusy(targetKey('hunt', target))}
+        aria-label={`Search ${movie.title} now${whose ? ` for ${whose}` : ''}`}
+        title={`Search now, past the release window${whose ? `, for ${whose}` : ''}`}
+        onClick={() => void act.searchNow(target)}
+      >
+        Search now
+      </button>
+      <button
+        type="button"
+        aria-label={`Pick a release for ${movie.title}`}
+        title="Manual search — pick a release"
+        onClick={() => actions.pickMovie(movie)}
+      >
+        Pick
+      </button>
+    </>
   );
 }

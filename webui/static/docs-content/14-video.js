@@ -1166,7 +1166,7 @@ An approved request goes onto the wishlist of whoever asked, where the wishlist 
 
 Taking an approved request's title off your own wishlist stops it: it isn't put back, it reads **Taken off the wishlist** with no next search, and its history says so. One that dropped off again after its one put-back reads **No longer on the wishlist**. Withdrawing an approved request that hasn't arrived takes its wish off the asker's wishlist too, unless another of their requests still wants the title.
 
-Admins and moderators see every profile's wishlist: on **Wishlist**, set **Whose** to **Everyone's**. Each title shows once, with whose wishlists it's on and who asked for it (and **via Seerr** when it came from there), and a request held for a release pick has its own **Waiting for a pick** group. That view is a look across the server: search, pick and remove from your own view, or from the request on **Requests**. A member sees only their own asks named.
+Admins and moderators see every profile's wishlist: on **Wishlist**, set **Whose** to **Everyone's**. Each title shows once, with whose wishlists it's on and who asked for it (and **via Seerr** when it came from there), and a request held for a release pick has its own **Waiting for a pick** group. From that view you can **Search now** or **Pick a release** for a title (on its panel, or on the poster when you hover it): the search runs for the person who wants it, into their library with their quality profile, and when several people want it the panel asks **For** whom. Removing stays with each person's own view, or the request on **Requests**. A member sees only their own asks named.
 `
         },
     ]

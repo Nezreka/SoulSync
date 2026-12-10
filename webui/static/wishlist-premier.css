@@ -658,6 +658,40 @@
 }
 .wlp-poster-meta.is-stuck { color: rgba(var(--wlp-warn), 0.9); }
 
+/* #2560: search now and pick a release, over the poster's art. on hover or
+   keyboard focus; always there on a touch screen, which has no hover */
+.wlp-poster-wrap { position: relative; min-width: 0; }
+.wlp-poster-quick {
+  position: absolute; top: 8px; left: 8px; right: 8px;
+  display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end;
+  opacity: 0; pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-emphasized);
+}
+.wlp-poster-wrap:hover .wlp-poster-quick,
+.wlp-poster-wrap:focus-within .wlp-poster-quick { opacity: 1; pointer-events: auto; }
+@media (hover: none) {
+  .wlp-poster-quick { opacity: 1; pointer-events: auto; }
+}
+.wlp-poster-quick button {
+  padding: 5px 10px; border-radius: var(--radius-pill);
+  border: 1px solid var(--line-a16); background: var(--shadow-a60);
+  color: var(--text-1); font: inherit; font-size: 11.5px; font-weight: 700;
+  cursor: pointer;
+}
+.wlp-poster-quick button:hover,
+.wlp-poster-quick button:focus-visible { background: rgba(var(--accent-rgb), 0.85); border-color: transparent; }
+.wlp-poster-quick button:disabled { opacity: 0.55; cursor: default; }
+
+/* #2560: whose wish a search in everyone's view is for */
+.wlp-sheet-owner {
+  flex: 1 1 100%; display: flex; align-items: center; gap: 8px;
+  font-size: 12.5px; color: var(--fg-a60);
+}
+.wlp-sheet-owner select {
+  flex: 1; min-height: 36px; padding: 0 10px; border-radius: var(--radius-md);
+  border: 1px solid var(--line-a16); background: var(--elev-a05); color: var(--text-1); font: inherit;
+}
+
 /* panel bits video needs */
 .wlp-sheet-avatar--poster { width: 76px; height: 114px; border-radius: var(--radius-md); }
 .wlp-sheet-pill.is-live { background: rgba(var(--accent-rgb), 0.16); color: var(--accent-ink); }

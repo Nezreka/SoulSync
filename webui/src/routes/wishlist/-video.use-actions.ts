@@ -268,6 +268,8 @@ export function useVideoWishlistActions(media: VideoMedia) {
   return {
     /** #2517: everyone's wishlist is a look; changes are made on your own. */
     readOnly: false as boolean,
+    /** #2560: but an admin there may still search for whoever wants it */
+    searchOthers: false as boolean,
     isBusy,
     searchNow,
     retry,
@@ -284,3 +286,24 @@ export function useVideoWishlistActions(media: VideoMedia) {
 }
 
 export type VideoWishlistActions = ReturnType<typeof useVideoWishlistActions>;
+
+/** #2560: a search button shows on your own wishlist, and on everyone's for
+ *  whoever may search there */
+export function canSearch(actions: VideoWishlistActions): boolean {
+  return !actions.readOnly || actions.searchOthers;
+}
+
+/** #2560: the same actions, searching that profile's wish (its library and
+ *  quality profile), as everyone's view does */
+export function forOwner(
+  actions: VideoWishlistActions,
+  profileId: number | null,
+): VideoWishlistActions {
+  if (profileId == null || !actions.searchOthers) return actions;
+  return {
+    ...actions,
+    searchNow: (target: VideoActionTarget) =>
+      actions.searchNow({ ...target, for_profile: profileId }),
+    retry: (target: VideoActionTarget) => actions.retry({ ...target, for_profile: profileId }),
+  };
+}

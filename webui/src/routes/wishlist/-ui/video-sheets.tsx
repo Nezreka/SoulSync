@@ -33,7 +33,7 @@ import {
   videoZoneCopy,
   ytImg,
 } from '../-video.helpers';
-import { type VideoWishlistActions, targetKey } from '../-video.use-actions';
+import { type VideoWishlistActions, canSearch, forOwner, targetKey } from '../-video.use-actions';
 import { NebulaSheet } from './nebula-parts';
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -158,6 +158,46 @@ function stuckCallout(
   };
 }
 
+/** #2560: whose wish a search in everyone's view is for. the first one
+ *  until you pick, and the pick shows when there's more than one */
+function useWishOwner(item: { wanted_by?: number[]; wanted_by_names?: string[] }) {
+  const owners = (item.wanted_by ?? []).map((id, i) => ({
+    id,
+    name: item.wanted_by_names?.[i] || `Profile ${id}`,
+  }));
+  const [picked, setPicked] = useState<number | null>(null);
+  const owner = owners.some((o) => o.id === picked) ? picked : (owners[0]?.id ?? null);
+  return { owners, owner, setOwner: setPicked };
+}
+
+function OwnerPick({
+  owners,
+  owner,
+  onPick,
+}: {
+  owners: { id: number; name: string }[];
+  owner: number | null;
+  onPick: (id: number) => void;
+}) {
+  if (owners.length < 2) return null;
+  return (
+    <label className="wlp-sheet-owner">
+      <span>For</span>
+      <select
+        aria-label="Whose wish to search"
+        value={owner ?? ''}
+        onChange={(e) => onPick(Number(e.target.value))}
+      >
+        {owners.map((o) => (
+          <option key={o.id} value={o.id}>
+            {o.name}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
 /* ── movie ─────────────────────────────────────────────────────────────── */
 
 export function VideoMovieSheet({
@@ -170,6 +210,9 @@ export function VideoMovieSheet({
   onClose: () => void;
 }) {
   const [showDiag, setShowDiag] = useState(false);
+  const { owners, owner, setOwner } = useWishOwner(movie);
+  const act = forOwner(actions, owner);
+  const searches = canSearch(actions);
   const target = movieTarget(movie);
   const st = liveStatus(movie);
   const desc = describeVideoRow(movie);
@@ -197,18 +240,21 @@ export function VideoMovieSheet({
       closeLabel="Close movie panel"
       actions={
         <>
-          {!actions.readOnly && st !== 'downloading' ? (
+          {searches && st !== 'downloading' ? (
+            <OwnerPick owners={owners} owner={owner} onPick={setOwner} />
+          ) : null}
+          {searches && st !== 'downloading' ? (
             <button
               type="button"
               className="wlp-btn wlp-btn--primary wlp-sheet-primary"
               disabled={actions.isBusy(targetKey('hunt', target))}
               title="Search now, past the release window"
-              onClick={() => void actions.searchNow(target)}
+              onClick={() => void act.searchNow(target)}
             >
               Search now
             </button>
           ) : null}
-          {!actions.readOnly && st !== 'downloading' ? (
+          {searches && st !== 'downloading' ? (
             <button
               type="button"
               className="wlp-btn wlp-sheet-ghost"
@@ -218,13 +264,13 @@ export function VideoMovieSheet({
               Pick a release
             </button>
           ) : null}
-          {!actions.readOnly && isFailingItem(movie) ? (
+          {searches && isFailingItem(movie) ? (
             <button
               type="button"
               className="wlp-btn wlp-sheet-ghost"
               disabled={actions.isBusy(targetKey('retry', target))}
               title="Clear the backoff and search every source now"
-              onClick={() => void actions.retry(target)}
+              onClick={() => void act.retry(target)}
             >
               Retry with all sources
             </button>
@@ -305,6 +351,9 @@ export function VideoShowSheet({
     VIDEO_STUCK_ZONES.has(rowZone(e, { muted: show.muted, youtube })),
   ).length;
   const showTarget: VideoActionTarget = { scope: 'show', tmdb_id: show.tmdb_id };
+  const { owners, owner, setOwner } = useWishOwner(show);
+  const act = forOwner(actions, owner);
+  const searches = canSearch(actions);
   const openPage = () =>
     youtube
       ? openVideoDetail('channel', show.youtube_id || '', 'youtube')
@@ -342,24 +391,25 @@ export function VideoShowSheet({
           </button>
         ) : (
           <>
-            {actions.readOnly ? null : (
+            {searches ? <OwnerPick owners={owners} owner={owner} onPick={setOwner} /> : null}
+            {searches ? (
               <button
                 type="button"
                 className="wlp-btn wlp-btn--primary wlp-sheet-primary"
                 disabled={actions.isBusy(targetKey('hunt', showTarget))}
                 title="Search every wanted episode now, past the release window"
-                onClick={() => void actions.searchNow(showTarget)}
+                onClick={() => void act.searchNow(showTarget)}
               >
                 {show.wanted === 1 ? 'Search now' : `Search all ${show.wanted} now`}
               </button>
-            )}
-            {!actions.readOnly && stuckCount > 0 ? (
+            ) : null}
+            {searches && stuckCount > 0 ? (
               <button
                 type="button"
                 className="wlp-btn wlp-sheet-ghost"
                 disabled={actions.isBusy(targetKey('retry', showTarget))}
                 title="Clear the backoff on every episode and search every source now"
-                onClick={() => void actions.retry(showTarget)}
+                onClick={() => void act.retry(showTarget)}
               >
                 Retry with all sources
               </button>
@@ -378,7 +428,7 @@ export function VideoShowSheet({
           show={show}
           season={season}
           youtube={youtube}
-          actions={actions}
+          actions={act}
         />
       ))}
       {actions.readOnly ? null : (
@@ -490,7 +540,7 @@ function SeasonBlock({
           <div className="wlp-sheet-album-name">{name}</div>
           <div className="wlp-sheet-album-count">{plural(n, youtube ? 'video' : 'episode')}</div>
         </div>
-        {!youtube && !actions.readOnly ? (
+        {!youtube && canSearch(actions) ? (
           <button
             type="button"
             className="wlp-sheet-chip"
@@ -502,7 +552,7 @@ function SeasonBlock({
             Search
           </button>
         ) : null}
-        {!youtube && !actions.readOnly ? (
+        {!youtube && canSearch(actions) ? (
           <MoreMenu
             label={`More for ${name}`}
             items={[
@@ -590,7 +640,7 @@ function EpisodeRow({
   const why = stuck || desc.zone === 'awaiting' ? desc.headline : desc.detail;
 
   const more: ActionMenuItem[] =
-    youtube || actions.readOnly
+    youtube || !canSearch(actions)
       ? []
       : [
           ...(st !== 'downloading'
@@ -651,7 +701,7 @@ function EpisodeRow({
             </span>
           </span>
         </button>
-        {!actions.readOnly && st !== 'downloading' ? (
+        {canSearch(actions) && st !== 'downloading' ? (
           youtube ? (
             <button
               type="button"

@@ -115,6 +115,29 @@ def _everyone() -> bool:
         return False
 
 
+def _acting_profile(data) -> int:
+    """whose wish a search acts on. ``for_profile`` (#2560) is someone
+    else's, from everyone's view: only for whoever may see every profile's
+    requests. anyone else gets their own, whatever they sent"""
+    raw = (data or {}).get("for_profile")
+    if raw in (None, ""):
+        return _profile()
+    try:
+        wanted = int(raw)
+    except (TypeError, ValueError):
+        raise ValueError("for_profile must be a number") from None
+    if wanted == _profile():
+        return wanted
+    try:
+        from . import access
+        allowed = bool(access.may_see_all_requests())
+    except Exception:  # noqa: BLE001 - unsure: their own
+        allowed = False
+    if not allowed:
+        raise PermissionError("only an admin searches someone else's wish")
+    return wanted
+
+
 def _annotate_requests(db, kind, items, everyone: bool) -> None:
     """#2517: each card says who asked for it and through what, from the
     approved requests that haven't arrived yet, and in everyone's view whose
@@ -316,10 +339,16 @@ def register_routes(bp):
                     extra["video_library_id"] = int(data.get("video_library_id") or 0)
                 except (TypeError, ValueError):
                     return jsonify({"success": False, "error": "video_library_id must be a number"}), 400
+            try:
+                acting = _acting_profile(data)
+            except ValueError as err:
+                return jsonify({"success": False, "error": str(err)}), 400
+            except PermissionError as err:
+                return jsonify({"success": False, "error": str(err)}), 403
             res = manual_search(scope, tmdb_id,
                                 season_number=data.get("season_number"),
                                 episode_number=data.get("episode_number"),
-                                profile_id=_profile(), **extra)
+                                profile_id=acting, **extra)
             return jsonify({"success": True, **res})
         except Exception:
             logger.exception("wishlist manual search failed")
@@ -379,16 +408,22 @@ def register_routes(bp):
                 except (TypeError, ValueError):
                     return jsonify({"success": False, "error": "video_library_id must be a number"}), 400
                 row, search = {"video_library_id": vlib or None}, {"video_library_id": vlib}
+            try:
+                acting = _acting_profile(data)
+            except ValueError as err:
+                return jsonify({"success": False, "error": str(err)}), 400
+            except PermissionError as err:
+                return jsonify({"success": False, "error": str(err)}), 403
             reset = get_video_db().reset_wishlist_search_state(
                 kind, tmdb_id,
                 season_number=data.get("season_number"),
                 episode_number=data.get("episode_number"),
-                profile_id=_profile(), **row)
+                profile_id=acting, **row)
             reset_source_cooldowns()
             res = manual_search(scope, tmdb_id,
                                 season_number=data.get("season_number"),
                                 episode_number=data.get("episode_number"),
-                                all_sources=True, profile_id=_profile(), **search)
+                                all_sources=True, profile_id=acting, **search)
             return jsonify({"success": True, "reset": reset, **res})
         except Exception:
             logger.exception("wishlist retry-all-sources failed")
