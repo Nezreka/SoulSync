@@ -322,6 +322,76 @@ describe('Custom Formats', () => {
     await waitFor(() => expect(sent('POST', Q).at(-1)).toMatchObject({ format_scores: {} }));
   });
 
+  const pick = (id: string) => fireEvent.change(el('vq-profile-select'), { target: { value: id } });
+  const override = () => q<HTMLInputElement>('[data-vq-fmt-f="override"]');
+  async function editOverride(value: string) {
+    fireEvent.input(override(), { target: { value } });
+    await act(async () => {
+      override().dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+  const named = { ...PROFILE, prefer_codec: 'av1', format_scores: { '7': 50, '8': 9 } };
+  function startWithDifferentProfiles() {
+    answers[`GET ${Q}/profiles`] = {
+      profiles: [
+        { id: 0, name: 'Default', profile: { ...PROFILE, format_scores: {} } },
+        { id: 3, name: '4K Movies', profile: named },
+      ],
+    };
+    render(<VideoQualitySections />);
+    return shown();
+  }
+
+  it('keeps each saved override when switching profiles', async () => {
+    await startWithDifferentProfiles();
+    pick('3');
+    await editOverride('35');
+    expect(sent('POST', `${Q}/profiles`).at(-1)).toMatchObject({
+      id: 3,
+      profile: { format_scores: { '7': 35 } },
+    });
+    pick('0');
+    expect(override().value).toBe('');
+    await editOverride('10');
+    expect(sent('POST', Q).at(-1)).toMatchObject({ format_scores: { '7': 10 } });
+    pick('3');
+    expect(override().value).toBe('35');
+    pick('0');
+    expect(override().value).toBe('10');
+    expect(q<HTMLInputElement>('[data-vq-fmt-f="score"]').value).toBe('20');
+    expect(sent('POST', `${Q}/formats`)).toHaveLength(0);
+  });
+
+  it('does not load a delayed named-profile save into Default', async () => {
+    const originalFetch = fetch;
+    let finishSave!: (response: Response) => void;
+    const delayedSave = new Promise<Response>((resolve) => {
+      finishSave = resolve;
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) =>
+        url === `${Q}/profiles` && init?.method === 'POST' ? delayedSave : originalFetch(url, init),
+      ),
+    );
+    await startWithDifferentProfiles();
+    pick('3');
+    await editOverride('35');
+    pick('0');
+    expect(override().value).toBe('');
+    await act(async () => {
+      finishSave({
+        ok: true,
+        json: async () => ({ id: 3, profile: { ...named, format_scores: { '7': 35, '8': 9 } } }),
+      } as Response);
+    });
+    await editOverride('10');
+    expect(sent('POST', Q).at(-1)).toMatchObject({ prefer_codec: 'hevc' });
+    expect(sent('POST', Q).at(-1)).toHaveProperty('format_scores', { '7': 10 });
+    pick('3');
+    expect(override().value).toBe('35');
+  });
+
   it('adds and deletes formats', async () => {
     answers[`POST ${Q}/formats`] = {
       success: true,

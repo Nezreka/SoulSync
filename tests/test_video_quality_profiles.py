@@ -73,6 +73,25 @@ def test_named_profiles_create_update_delete(db):
     assert entry["id"] not in {p["id"] for p in qp.list_profiles(db)}
 
 
+def test_custom_format_scores_are_stored_per_profile(db):
+    from core.video import custom_formats as cf
+
+    entry = _named_4k(db, "4K Movies")
+    fmt = cf.save_format(db, {"name": "Dolby Atmos", "include": ["/atmos/"], "score": 10})
+    fid = str(fmt["id"])
+    qp.save_named(db, entry["id"], entry["name"], {**entry["profile"], "format_scores": {fid: 20}})
+    assert qp.load(db)["format_scores"] == {}
+    assert cf.format_score("Film.Atmos", [fmt], qp.load(db))[0] == 10
+
+    qp.save_named(db, 0, "Default", {**qp.load(db), "format_scores": {fid: 10}})
+    profiles = {p["id"]: p["profile"] for p in qp.list_profiles(db)}
+    assert profiles[0]["format_scores"] == {fid: 10}
+    assert profiles[entry["id"]]["format_scores"] == {fid: 20}
+    assert cf.load_formats(db) == [fmt]
+    assert cf.format_score("Film.Atmos", [fmt], profiles[entry["id"]])[0] == 20
+    assert cf.format_score("Film.Atmos", [fmt], profiles[0])[0] == 10
+
+
 def test_dangling_assignment_degrades_to_default(db):
     entry = _named_4k(db)
     qp.delete_named(db, entry["id"])
