@@ -34,6 +34,11 @@ def test_the_kinds_are_listed_for_soulsync_discovery():
     kinds = get_registry().kinds()
     for kind in ('for_you', 'mood_mix', 'because_you_listen'):
         assert kind in kinds
+    # the picker's group headings: the first two are all variant
+    from core.personalized.api import list_kinds
+    fams = {k['kind']: k['family'] for k in list_kinds()['kinds']}
+    assert fams['for_you'] == 'For You' and fams['mood_mix'] == 'Moods'
+    assert fams['because_you_listen'] is None
 
 
 def test_on_repeat_and_blends_read_discovers_own_cards(for_you):

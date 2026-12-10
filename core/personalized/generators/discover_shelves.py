@@ -207,6 +207,7 @@ SPECS = (
         requires_variant=True,
         tags=['personalized', 'listening'],
         variant_label=for_you_label,
+        family='For You',
     ),
     PlaylistKindSpec(
         kind=MOOD,
@@ -218,6 +219,7 @@ SPECS = (
         requires_variant=True,
         tags=['personalized', 'mood'],
         variant_label=mood_label,
+        family='Moods',
     ),
     PlaylistKindSpec(
         kind=BYLT,

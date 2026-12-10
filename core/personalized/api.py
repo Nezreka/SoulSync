@@ -90,6 +90,7 @@ def list_kinds(
             'variants': [],
             # variant key -> what a person reads ('electronic_dance' -> 'Electronic/Dance')
             'variant_labels': {},
+            'family': spec.family,
         }
         if manager is not None and spec.variant_resolver is not None:
             try:

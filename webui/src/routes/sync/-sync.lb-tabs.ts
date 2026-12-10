@@ -176,6 +176,8 @@ interface SsdKind {
   description?: string;
   variants?: (string | number)[];
   variant_labels?: Record<string, string>;
+  /** the group heading, when the name template can't give one (#2566) */
+  family?: string | null;
 }
 
 /** How the tab orders the kinds: the daily ones first, the big variant families last. */
@@ -194,6 +196,8 @@ export const SSD_KIND_ORDER = [
 
 /** 'Time Machine — {variant}' -> 'Time Machine'. */
 function ssdFamilyLabel(k: SsdKind): string {
+  // #2566: a kind whose name is all variant names its group itself
+  if (k.family) return k.family;
   return (
     String(k.name_template || k.kind)
       .split('{variant}')[0]

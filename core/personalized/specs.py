@@ -68,6 +68,9 @@ class PlaylistKindSpec:
     # Tags for UI grouping ('curated' / 'discovery' / 'time' / 'genre').
     tags: List[str] = field(default_factory=list)
     variant_label: Optional[VariantLabel] = None
+    # the picker's group heading when the name is all variant ('On Repeat'
+    # under 'For You', #2566). None: it reads the name before {variant}
+    family: Optional[str] = None
 
     def label(self, variant: str) -> str:
         """The variant as a person reads it. falls back to the key."""
