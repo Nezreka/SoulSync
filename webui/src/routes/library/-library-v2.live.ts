@@ -16,18 +16,32 @@ import { LIBRARY_V2_QUERY_KEY } from './-library-v2.api';
  */
 export const LIBRARY_CHANGED_EVENT = 'ss:library-changed';
 
+/**
+ * the server's change feed (socket `library:changed`, a payload of file ids)
+ * fires for every imported file and every tag write. during imports that
+ * refetched the whole artist list every second or two, each refetch seconds
+ * long on a big library, and they piled up (#2583). it refreshes the page at
+ * most this often while changes keep coming; Watch All (no payload) stays quick.
+ */
+export const SERVER_CHANGES_EVERY_MS = 20_000;
+
 export function useLibraryChanged(): void {
   const queryClient = useQueryClient();
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const onChanged = () => {
+    let last = 0;
+    const onChanged = (event: Event) => {
+      if (timer !== undefined) return;
+      const fromServer = Boolean((event as CustomEvent<unknown>).detail);
+      const wait = fromServer ? Math.max(500, last + SERVER_CHANGES_EVERY_MS - Date.now()) : 500;
       // Invalidate rather than patch: Watch All touches an unknown number of
       // artists, so there is nothing local to apply.
-      timer ??= setTimeout(() => {
+      timer = setTimeout(() => {
         timer = undefined;
+        last = Date.now();
         void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
-      }, 500);
+      }, wait);
     };
 
     window.addEventListener(LIBRARY_CHANGED_EVENT, onChanged);
