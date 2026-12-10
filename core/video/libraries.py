@@ -893,6 +893,12 @@ def _local_path(server_path: str, entries) -> str:
     return mapped or server_path
 
 
+def _folder_of(path: str) -> str:
+    """a path's folder whichever slash it uses ('' only for a bare name)"""
+    p = str(path or "").replace("\\", "/").rstrip("/")
+    return p.rsplit("/", 1)[0] if "/" in p else ""
+
+
 def attribute_files(db) -> int:
     """Stamp every file and title with the video library it sits in, by
     folder: the server's path through the drive map, else as the server
@@ -930,10 +936,13 @@ def attribute_files(db) -> int:
             def lib_of(kind: str, path: Any) -> Optional[int]:
                 if not path:
                     return None
-                folder = os.path.dirname(str(path))
-                key = (kind, folder)
+                # the folder of the path as seen from here, with either slash:
+                # a windows server's M:\Movies\x.mkv has no '/' on linux, so
+                # dirname gave '' and every file shared the first one's library (#2571)
+                local = _local_path(str(path), entries)
+                key = (kind, _folder_of(local))
                 if key not in folder_lib:
-                    lib = library_for_path(db, _local_path(str(path), entries), libs=by_kind[kind])
+                    lib = library_for_path(db, local, libs=by_kind[kind])
                     folder_lib[key] = lib["id"] if lib else None
                 return folder_lib[key]
 

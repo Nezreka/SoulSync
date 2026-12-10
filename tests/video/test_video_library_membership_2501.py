@@ -246,3 +246,52 @@ def test_no_copy_is_offered_in_a_library_it_is_already_in(db, monkeypatch):
     ids = _reporter_library(db)
     monkeypatch.setattr(videoapi, "get_video_db", lambda: db)
     assert ps._copy_offer("movie", {"item_id": ids["both1"]}) is None
+
+
+# ── #2571: a windows server's paths on linux ─────────────────────────────────
+
+def test_windows_server_paths_go_to_each_files_own_library(db):
+    """plex on windows, soulsync in linux docker: M:\\Libraries\\... mapped to
+    /media/Libraries/... os.path.dirname of a backslash path is '' on linux,
+    so every file used to share the first file's library (all of the
+    reporter's movies landed in Stand-Up Comedy)"""
+    from core.video import drive_map
+    db.set_setting("movies_path", "/media/Libraries/Movies/1080p")
+    db.set_setting("movies_4k_path", "/media/Libraries/Movies/4K")
+    comedy = libs.create_library(db, {"kind": "movie", "name": "Stand-Up Comedy",
+                                      "path": "/media/Libraries/Stand-Up Comedy"})["id"]
+    drive_map.save(db, [{"server": "M:\\Libraries", "local": "/media/Libraries", "kind": "movie"}])
+    main, four_k = _lib(db, "main")["id"], _lib(db, "4k")["id"]
+    # the comedy file first: it used to set the cached '' folder for the rest
+    stand = _movie(db, "s", 501, [("M:\\Libraries\\Stand-Up Comedy\\Bit\\Bit.mkv", "1080p", 5)])
+    hd = _movie(db, "h", 502, [("M:\\Libraries\\Movies\\1080p\\Film\\Film.mkv", "1080p", 5)])
+    both = _movie(db, "b", 503, [("M:\\Libraries\\Movies\\1080p\\Two\\Two.mkv", "1080p", 5),
+                                 ("M:/Libraries/Movies/4K/Two/Two.mkv", "2160p", 50)])
+    lost = _movie(db, "l", 504, [("Q:\\Elsewhere\\Lost\\Lost.mkv", "1080p", 5)])
+    libs.attribute_files(db)
+    conn = db.connect()
+    try:
+        got = {r[0]: r[1] for r in conn.execute("SELECT id, video_library_id FROM movies")}
+        members = sorted(tuple(r) for r in conn.execute("SELECT title_id, library_id FROM video_title_memberships "
+                                      "WHERE kind='movie'").fetchall())
+    finally:
+        conn.close()
+    assert got[stand] == comedy and got[hd] == main and got[both] == four_k
+    # an unmapped path inherits nobody's library
+    assert got[lost] is None
+    assert members == sorted([(stand, comedy), (hd, main), (both, main), (both, four_k)])
+    # one title at a time agrees with the bulk pass
+    libs.attribute_title(db, "movie", both)
+    conn = db.connect()
+    try:
+        again = sorted(tuple(r) for r in conn.execute("SELECT title_id, library_id FROM video_title_memberships "
+                                    "WHERE kind='movie'").fetchall())
+    finally:
+        conn.close()
+    assert again == members
+
+
+def test_folder_of_reads_either_slash():
+    assert libs._folder_of("M:\\Movies\\A\\a.mkv") == "M:/Movies/A"
+    assert libs._folder_of("/media/movies/A/a.mkv") == "/media/movies/A"
+    assert libs._folder_of("a.mkv") == ""
