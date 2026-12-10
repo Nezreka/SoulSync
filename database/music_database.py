@@ -937,6 +937,37 @@ def _album_rows_of(track_id) -> tuple:
     return (key + "::", key + ":;")
 
 
+# mirrored playlists the user deleted (#2590): anything that makes mirrors on
+# its own (the listenbrainz series placeholders) skips these
+_DISMISSED_DDL = ("CREATE TABLE IF NOT EXISTS mirrored_playlist_dismissed ("
+                  "source TEXT NOT NULL, source_playlist_id TEXT NOT NULL, profile_id INTEGER NOT NULL, "
+                  "dismissed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
+                  "PRIMARY KEY (source, source_playlist_id, profile_id))")
+
+
+def remember_dismissed_mirror(cursor, source, source_playlist_id, profile_id) -> None:
+    cursor.execute(_DISMISSED_DDL)
+    cursor.execute("INSERT OR REPLACE INTO mirrored_playlist_dismissed (source, source_playlist_id, profile_id) "
+                   "VALUES (?, ?, ?)", (str(source), str(source_playlist_id), int(profile_id or 1)))
+
+
+def forget_dismissed_mirror(cursor, source, source_playlist_id, profile_id) -> None:
+    try:
+        cursor.execute("DELETE FROM mirrored_playlist_dismissed WHERE source = ? AND source_playlist_id = ? "
+                       "AND profile_id = ?", (str(source), str(source_playlist_id), int(profile_id or 1)))
+    except Exception as e:  # noqa: BLE001 - no table yet: nothing was ever dismissed
+        logger.debug("no dismissed mirror to forget: %s", e)
+
+
+def mirror_was_dismissed(cursor, source, source_playlist_id, profile_id) -> bool:
+    try:
+        return cursor.execute(
+            "SELECT 1 FROM mirrored_playlist_dismissed WHERE source = ? AND source_playlist_id = ? "
+            "AND profile_id = ?", (str(source), str(source_playlist_id), int(profile_id or 1))).fetchone() is not None
+    except Exception:  # noqa: BLE001 - no table yet: nothing was ever dismissed
+        return False
+
+
 class MusicDatabase:
     """SQLite database manager for SoulSync music library data"""
     
@@ -27707,6 +27738,8 @@ class MusicDatabase:
                 resolved_quality_profile_id = self._resolve_quality_profile_id(
                     cursor, quality_profile_id
                 )
+                # mirrored on purpose: a delete remembered earlier is forgotten (#2590)
+                forget_dismissed_mirror(cursor, source, str(source_playlist_id), profile_id)
                 # Upsert the playlist row
                 cursor.execute("""
                     INSERT INTO mirrored_playlists
@@ -29291,11 +29324,19 @@ class MusicDatabase:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
                 owner_sql, owner_params = self._mirror_owner_clause(profile_id)
+                gone = cursor.execute(
+                    "SELECT source, source_playlist_id, profile_id FROM mirrored_playlists WHERE id = ?"
+                    + owner_sql, [playlist_id, *owner_params]).fetchone()
                 cursor.execute(
                     "DELETE FROM mirrored_playlists WHERE id = ?" + owner_sql,
                     [playlist_id, *owner_params],
                 )
                 deleted = cursor.rowcount > 0
+                if deleted and gone:
+                    # remembered, so nothing makes it again on its own: the
+                    # listenbrainz series placeholders came back after every
+                    # refresh (#2590). mirroring it by hand forgets this
+                    remember_dismissed_mirror(cursor, gone[0], str(gone[1]), gone[2])
                 if deleted:
                     self._delete_auto_sync_automations_for_playlist(
                         cursor, int(playlist_id), profile_id=profile_id
