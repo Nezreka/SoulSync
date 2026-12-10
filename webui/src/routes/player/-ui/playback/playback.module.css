@@ -777,15 +777,19 @@ a.nowTitle:hover {
   }
 }
 
+/* a plain box, like the mini frame (#2567). as a grid its one row was auto
+   sized, so the video's height: 100% meant nothing: a 4:3 picture took its
+   height from the screen's width, ran off the bottom, and Fit / Fill / Stretch
+   (object-fit) had no box to work in. object-fit centres the picture itself */
 .fullFrame {
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
+  overflow: hidden;
   background: var(--black-a90);
 }
 
 .videoEl {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
