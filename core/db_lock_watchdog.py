@@ -221,6 +221,13 @@ def summarize_holder() -> str:
         return ("Write lock holder: not on a pooled connection (a dedicated "
                 "connection or another process has the file)")
     oldest = holders[0]
+    if oldest.get("waiting"):
+        # no pooled transaction has got past its first statement: that one is
+        # waiting for the lock, or is the write holding it (#2579)
+        return (f"Write lock holder: no open transaction; {oldest['thread']} has been on "
+                f"its first write {oldest['age_s']}s (waiting for the lock, or the write "
+                f"holding it): {oldest.get('running') or 'a statement'} "
+                f"at {_innermost_app_frame(oldest['thread'])}")
     what = (f"transaction open {oldest['age_s']}s" if oldest.get("in_transaction", True)
             else f"running {oldest.get('running') or 'a statement'} for {oldest['age_s']}s")
     return (f"Write lock holder, most likely: {oldest['thread']} ({what}) "
@@ -229,7 +236,9 @@ def summarize_holder() -> str:
 
 def _holder_line(h: Dict[str, Any]) -> str:
     """one open transaction (or a lone writing statement) and what it is doing"""
-    if h.get("in_transaction", True):
+    if h.get("waiting"):
+        line = f"  {h['thread']}: on its first write {h['age_s']}s (waiting, or holding) on {h['path']}"
+    elif h.get("in_transaction", True):
         line = f"  {h['thread']}: open {h['age_s']}s on {h['path']}"
         if h.get("began_with"):
             # a transaction begun by a TEMP table write holds no database lock

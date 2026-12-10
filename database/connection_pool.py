@@ -528,7 +528,16 @@ def open_transactions(min_age: float = 0.0) -> List[dict]:
             continue
         if not in_tx and (running is None or _reads_only(running[1])):
             continue
-        if in_tx:
+        # a transaction whose first statement is still running has no start
+        # yet: that statement is waiting for the lock, or writing. it used to
+        # be aged from when the connection was taken, and an import worker
+        # that keeps one connection for a batch showed as the oldest "holder"
+        # while it waited at its first UPDATE (#2579). aged by the statement
+        # now, and listed after the transactions that already hold one
+        waiting = bool(in_tx and proxy._tx_since is None and running is not None)
+        if waiting:
+            age = now - running[0]
+        elif in_tx:
             age = now - (proxy._tx_since if proxy._tx_since is not None else proxy._since)
         else:
             age = now - running[0]
@@ -536,13 +545,16 @@ def open_transactions(min_age: float = 0.0) -> List[dict]:
             continue
         entry = {"thread": proxy._owner, "age_s": round(age, 1),
                  "path": os.path.basename(proxy._path), "in_transaction": bool(in_tx)}
+        if waiting:
+            entry["waiting"] = True
         if in_tx and proxy._tx_sql:
             entry["began_with"] = proxy._tx_sql
         if running is not None:
             entry["running_s"] = round(now - running[0], 1)
             entry["running"] = " ".join(str(running[1] or "").split())[:120]
         found.append(entry)
-    return sorted(found, key=lambda h: -h["age_s"])
+    # the ones that hold something first, oldest first; the waiters after
+    return sorted(found, key=lambda h: (bool(h.get("waiting")), -h["age_s"]))
 
 
 def discard(path: Any) -> None:

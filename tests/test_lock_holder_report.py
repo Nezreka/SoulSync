@@ -308,3 +308,65 @@ def test_a_running_read_is_not_a_holder(tmp_path):
     finally:
         release.set()
         th.join(5)
+
+
+def test_a_writer_waiting_on_its_first_write_is_not_named_the_holder(tmp_path):
+    """#2579: an import worker keeps one connection for its batch, then waits
+    at its first UPDATE. its transaction has no start yet, so it was aged
+    from when it took the connection and named the holder (122 s) while the
+    real holder, a younger transaction, was listed below it"""
+    import time
+    path = str(tmp_path / "lib.db")
+    setup = sqlite3.connect(path)
+    setup.execute("PRAGMA journal_mode=WAL")
+    setup.execute("CREATE TABLE t (x)")
+    setup.commit()
+    setup.close()
+
+    waiter_has_conn = threading.Event()
+    holding = threading.Event()
+    done = threading.Event()
+
+    def waiter():
+        conn = connection_pool.acquire(path, _opener(path))
+        waiter_has_conn.set()
+        assert holding.wait(5)
+        time.sleep(0.6)                                   # its connection is older than the holder's write
+        try:
+            conn.execute("INSERT INTO t VALUES (2)")       # waits for the holder
+            conn.rollback()
+        except sqlite3.OperationalError:
+            pass
+        conn.close()
+
+    def holder():
+        assert waiter_has_conn.wait(5)
+        time.sleep(0.3)
+        conn = connection_pool.acquire(path, _opener(path))
+        conn.execute("INSERT INTO t VALUES (1)")
+        holding.set()
+        done.wait(5)
+        conn.rollback()
+        conn.close()
+
+    tw = threading.Thread(target=waiter, name="AutoImport_0")
+    th = threading.Thread(target=holder, name="real-holder")
+    tw.start()
+    th.start()
+    try:
+        assert holding.wait(5)
+        deadline = time.monotonic() + 5
+        holders = []
+        while time.monotonic() < deadline:
+            holders = connection_pool.open_transactions()
+            if any(h.get("waiting") for h in holders):
+                break
+            time.sleep(0.05)
+        assert [h["thread"] for h in holders] == ["real-holder", "AutoImport_0"]
+        assert holders[1]["waiting"] and holders[1]["age_s"] < 1.0
+        assert "real-holder" in db_lock_watchdog.summarize_holder()
+        assert "AutoImport_0: on its first write" in db_lock_watchdog.format_open_transactions()
+    finally:
+        done.set()
+        th.join(10)
+        tw.join(10)
