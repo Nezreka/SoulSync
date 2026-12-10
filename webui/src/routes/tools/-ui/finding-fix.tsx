@@ -73,6 +73,10 @@ export async function openSuspectAlbum(finding: RepairFinding): Promise<void> {
   });
 }
 
+function plainText(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
 function list(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
@@ -84,9 +88,9 @@ export function genrePickChoices(value: unknown): Array<{ raw: string; candidate
   for (const item of list(value)) {
     if (!item || typeof item !== 'object') continue;
     const rec = item as { raw_genre?: unknown; raw?: unknown; candidates?: unknown };
-    const raw = String(rec.raw_genre ?? rec.raw ?? '').trim();
+    const raw = (plainText(rec.raw_genre) || plainText(rec.raw)).trim();
     const candidates = list(rec.candidates)
-      .map((c) => String(c ?? '').trim())
+      .map((c) => plainText(c).trim())
       .filter(Boolean);
     if (!raw || !candidates.length || seen.has(raw.toLowerCase())) continue;
     seen.add(raw.toLowerCase());
@@ -203,7 +207,7 @@ export function useFindingFix({
             await dismiss(finding.id);
             return;
           }
-          fixAction = await prompts.promptGenrePick(String(finding.details?.name || ''), choices);
+          fixAction = await prompts.promptGenrePick(plainText(finding.details?.name), choices);
           if (!fixAction) return;
         }
         if (type === TYPE_QUALITY) {
