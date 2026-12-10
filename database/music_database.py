@@ -17862,13 +17862,22 @@ class MusicDatabase:
                     ).fetchone()
                     if base_row is not None:
                         try:
-                            base_album_id = (
-                                (json.loads(base_row['spotify_data']).get('album') or {})
-                                .get('id', '')
-                            )
+                            base_album = json.loads(base_row['spotify_data']).get('album') or {}
                         except Exception:
-                            base_album_id = ''
-                        if base_album_id == album_id:
+                            base_album = {}
+                        base_album_id = str(base_album.get('id') or '') if isinstance(base_album, dict) else ''
+                        base_album_name = (str(base_album.get('name') or '').strip().lower()
+                                           if isinstance(base_album, dict) else '')
+                        new_album_name = (str(album_obj.get('name') or '').strip().lower()
+                                          if isinstance(album_obj, dict) else '')
+                        # #2557: a search hit with no album id went in under the
+                        # bare id. the library then names that same release
+                        # lib2-album:<stable id> (or the album by name), and
+                        # without this it queued the song a second time
+                        if (base_album_id == str(album_id or '')
+                                or (not base_album_id and (
+                                    str(album_id or '').startswith('lib2-album:')
+                                    or (base_album_name and base_album_name == new_album_name)))):
                             existing = base_row
                             insert_track_id = track_id
 

@@ -1612,7 +1612,9 @@ async function addModalTracksToWishlist(playlistId) {
             // the add downloads the added tracks now (shell/download-modal-library.ts)
             let message = wishlistAddLabel() === WISHLIST_ADD_LABEL && window.monitorAddedTracks
                 ? await window.monitorAddedTracks(successCount, addedRows,
-                    Boolean(process.album) && tracks.length === process.tracks.length)
+                    // #2557: a song picked from search comes with a made-up album
+                    // (no id). that's one song, never its whole release
+                    Boolean(process.album?.id) && tracks.length === process.tracks.length)
                 : `Added ${successCount} track${successCount !== 1 ? 's' : ''} to wishlist`;
             if (skippedCount > 0) message += ` (${skippedCount} already owned)`;
             if (errorCount > 0) message += ` — ${errorCount} failed`;
