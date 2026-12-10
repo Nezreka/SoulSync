@@ -256,6 +256,10 @@ One of **My Playlists** can be shared with other profiles on this server. Open i
 
 A switch in any playlist's **Settings** (yours or mirrored). Songs you play from that playlist in SoulSync's player stay out of your listening history, so they never reach your stats, Daily Mixes, recommendations, blends or Last.fm and ListenBrainz scrobbles. Good for a sleep playlist or the kids' songs. It works like a **Private session**, only for the one playlist, and it counts for everyone the playlist is shared with. Plays from a music app or the phone and TV app still count, because those don't say which playlist they came from
 
+## Keep changes made in your music apps
+
+A switch in one of your own playlists' **Settings**, under Syncing. Normally SoulSync writes the server playlist and nothing comes back, so a song you add in a Navidrome, Plex or Jellyfin app is taken off again by the next sync. With this on, each sync reads the server playlist first: songs added there join the playlist in SoulSync, and songs removed there come off. Songs you added in SoulSync that haven't synced yet are left alone, and a song the server only renamed or re-scanned isn't treated as removed. Mirrored playlists follow their source, so they don't have it
+
 ## Cover art
 
 A playlist uses its source's own artwork when the source has one (Spotify, Tidal, Deezer, Qobuz, YouTube, YouTube Music, iTunes and Beatport do), and keeps it current when the playlist refreshes. Without one, the card shows a collage of the playlist's album covers.

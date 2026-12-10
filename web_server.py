@@ -2477,6 +2477,7 @@ def _register_automation_handlers():
                 finding_ids=finding_ids, fix_action=fix_action))
             if repair_worker else None),
         server_playlist_exists=_server_playlist_exists,
+        read_server_playlist_ids=_read_server_playlist_ids,
         download_orchestrator=download_orchestrator,
         run_async=run_async,
         tasks_lock=tasks_lock,
@@ -21112,6 +21113,25 @@ def _server_playlist_exists(playlist_name, profile_id=None):
     except Exception as e:
         logger.debug("server playlist check for %r failed: %s", playlist_name, e)
         return None
+
+
+def _read_server_playlist_ids(playlist_name, profile_id=None):
+    """(ids on the server playlist, server type). ids None when it can't be
+    read: no answer is never "empty" (#2561)"""
+    service = globals().get('sync_service')
+    if not playlist_name or service is None:
+        return None, None
+    try:
+        client, server_type = service._get_active_media_client(profile_id)
+        if client is None or server_type == 'soulsync':
+            return None, server_type
+        reader = getattr(client, 'read_playlist_track_ids', None)
+        if reader is None:
+            return None, server_type
+        return reader(playlist_name), server_type
+    except Exception as e:
+        logger.debug("server playlist read for %r failed: %s", playlist_name, e)
+        return None, None
 
 
 def _invalidate_sync_fingerprint(playlist_id):

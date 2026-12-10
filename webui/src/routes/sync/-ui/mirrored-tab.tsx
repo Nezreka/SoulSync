@@ -110,6 +110,7 @@ import {
   removeFromUserPlaylist,
   removePlaylistMember,
   reorderUserPlaylist,
+  setKeepServerEdits,
   setPrivatePlays,
   uploadPlaylistCover,
 } from '../../../features/playlists/user-playlists';
@@ -769,6 +770,25 @@ export function MirroredTab({
         await setPrivatePlays(row.id, enabled);
         window.showToast?.(
           enabled ? `Plays from "${name}" won't count` : `Plays from "${name}" count again`,
+          'success',
+        );
+        await load();
+      } catch (err) {
+        window.showToast?.(`Error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    },
+    [load],
+  );
+
+  const setServerEdits = useCallback(
+    async (row: MirroredPlaylistRow, enabled: boolean) => {
+      const name = row.display_name || row.name || 'Playlist';
+      try {
+        await setKeepServerEdits(row.id, enabled);
+        window.showToast?.(
+          enabled
+            ? `"${name}" keeps what your music apps change on the server`
+            : `"${name}" syncs one way again`,
           'success',
         );
         await load();
@@ -1893,6 +1913,11 @@ export function MirroredTab({
               : (enabled) => void setCuration(settingsRow, 'keep_removed', enabled)
           }
           onTogglePrivatePlays={(enabled) => void setPlaysPrivate(settingsRow, enabled)}
+          onToggleKeepServerEdits={
+            isUserPlaylist(settingsRow) && (!settingsRow.my_role || settingsRow.my_role === 'owner')
+              ? (enabled) => void setServerEdits(settingsRow, enabled)
+              : undefined
+          }
           onToggleUncatalogued={(enabled) => void setUncatalogued(settingsRow, enabled)}
           onSetSyncMode={(mode) => void setSyncMode(settingsRow, mode)}
           onToggleAutoRemove={() => void toggleAutoRemove(settingsRow)}

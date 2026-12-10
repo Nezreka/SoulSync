@@ -804,7 +804,8 @@ def update_mirrored_playlist_preferences_endpoint(playlist_id):
     try:
         data = request.get_json() or {}
         if not ({'organize_by_playlist', 'quality_profile_id', 'sync_mode', 'rotating',
-                 'allow_uncatalogued', 'private_plays', 'curated', 'keep_removed'} & set(data)):
+                 'allow_uncatalogued', 'private_plays', 'curated', 'keep_removed',
+                 'keep_server_edits'} & set(data)):
             return jsonify({"error": "No supported preference supplied"}), 400
 
         database = get_database()
@@ -880,6 +881,17 @@ def update_mirrored_playlist_preferences_endpoint(playlist_id):
             if _up.is_user_playlist(playlist):
                 return jsonify({"error": "Your own playlists are always yours to arrange"}), 400
 
+        # #2561: a My Playlist takes back the edits a music app made on its
+        # server copy. only your own playlists: a mirror follows its source
+        keep_server_edits = None
+        if 'keep_server_edits' in data:
+            keep_server_edits = parse_strict_bool(data.get('keep_server_edits'))
+            if keep_server_edits is None:
+                return jsonify({"error": "Invalid keep_server_edits"}), 400
+            from core.playlists import user_playlists as _up
+            if not _up.is_user_playlist(playlist):
+                return jsonify({"error": "Only your own playlists take edits back from the server"}), 400
+
         # Both fields are validated and written in ONE transaction: a rejected
         # Quality Profile used to leave the already-committed organize toggle
         # behind while the response said 400 (P2-02).
@@ -894,6 +906,7 @@ def update_mirrored_playlist_preferences_endpoint(playlist_id):
             private_plays=private_plays,
             curated=curated,
             keep_removed=keep_removed,
+            keep_server_edits=keep_server_edits,
         )
         if allow_uncatalogued is not None and outcome == 'ok':
             from core.playlists import uncatalogued

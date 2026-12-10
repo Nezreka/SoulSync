@@ -42,6 +42,8 @@ export interface PlaylistSettingsSheetProps {
   onToggleKeepRemoved?: (enabled: boolean) => void;
   /** "don't count plays from this playlist"; absent hides the row */
   onTogglePrivatePlays?: (enabled: boolean) => void;
+  /** a My Playlist takes back edits made on the server (#2561); absent hides the row */
+  onToggleKeepServerEdits?: (enabled: boolean) => void;
   /** find uncatalogued tracks (#2097); absent hides the row */
   onToggleUncatalogued?: (enabled: boolean) => void;
   /** '' = back to the global mode */
@@ -70,6 +72,7 @@ export function PlaylistSettingsSheet({
   onToggleCurated,
   onToggleKeepRemoved,
   onTogglePrivatePlays,
+  onToggleKeepServerEdits,
   onToggleUncatalogued,
   onSetSyncMode,
   onToggleAutoRemove,
@@ -317,6 +320,26 @@ export function PlaylistSettingsSheet({
               <option value="replace">Replace (delete and recreate)</option>
             </select>
           </div>
+          {onToggleKeepServerEdits && own && !row.is_request_list ? (
+            <div className={styles.row}>
+              <div className={styles.rowText}>
+                <div className={styles.rowTitle}>Keep changes made in your music apps</div>
+                <div className={styles.rowDesc}>
+                  Songs added to or removed from this playlist on your server come back here on the
+                  next sync, instead of being undone
+                </div>
+              </div>
+              <label className={styles.switch}>
+                <input
+                  type="checkbox"
+                  aria-label="Keep changes made in your music apps"
+                  checked={Boolean(row.keep_server_edits)}
+                  onChange={(e) => onToggleKeepServerEdits(e.target.checked)}
+                />
+                <span />
+              </label>
+            </div>
+          ) : null}
         </div>
 
         <div className={styles.groupLabel}>Downloads</div>

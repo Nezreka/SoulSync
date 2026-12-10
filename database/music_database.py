@@ -3477,9 +3477,12 @@ class MusicDatabase:
             cursor.execute("PRAGMA table_info(mirrored_playlists)")
             cols = {c[1] for c in cursor.fetchall()}
             if cols:
+                # keep_server_edits (#2561): a My Playlist takes back what a
+                # music app on the media server added to or took off its copy
                 for name, decl in (("curated", "INTEGER NOT NULL DEFAULT 0"),
                                    ("keep_removed", "INTEGER NOT NULL DEFAULT 0"),
-                                   ("curated_hidden", "TEXT DEFAULT NULL")):
+                                   ("curated_hidden", "TEXT DEFAULT NULL"),
+                                   ("keep_server_edits", "INTEGER NOT NULL DEFAULT 0")):
                     if name not in cols:
                         cursor.execute(f"ALTER TABLE mirrored_playlists ADD COLUMN {name} {decl}")
             cursor.execute("PRAGMA table_info(mirrored_playlist_tracks)")
@@ -28231,6 +28234,7 @@ class MusicDatabase:
         pl = dict(row)
         pl['organize_by_playlist'] = bool(pl.get('organize_by_playlist', 0))
         pl['rotating'] = bool(pl.get('rotating', 0))
+        pl['keep_server_edits'] = bool(pl.get('keep_server_edits', 0))
         pl['allow_uncatalogued'] = bool(pl.get('allow_uncatalogued', 0))
         pl['is_request_list'] = bool(pl.get('is_request_list', 0))
         pl['auto_remove_fulfilled'] = bool(pl.get('auto_remove_fulfilled', 0))
@@ -28567,6 +28571,7 @@ class MusicDatabase:
         private_plays: Optional[bool] = None,
         curated: Optional[bool] = None,
         keep_removed: Optional[bool] = None,
+        keep_server_edits: Optional[bool] = None,
     ) -> str:
         """Atomically update the per-playlist download preferences.
 
@@ -28629,6 +28634,10 @@ class MusicDatabase:
                 if keep_removed is not None:
                     assignments.append("keep_removed=?")
                     params.append(1 if keep_removed else 0)
+
+                if keep_server_edits is not None:
+                    assignments.append("keep_server_edits=?")
+                    params.append(1 if keep_server_edits else 0)
 
                 if not assignments:
                     return 'ok'

@@ -334,6 +334,14 @@ export async function removePlaylistMember(
 
 /** "don't count plays from this playlist": plays started from it stay out of
  *  history, stats, taste and scrobbles. works on mirrors too. */
+/** #2561: take back what a music app changed on the server copy */
+export async function setKeepServerEdits(playlistId: number, on: boolean): Promise<void> {
+  await send(
+    `/api/mirrored-playlists/${playlistId}/preferences`,
+    json('PATCH', { keep_server_edits: on }),
+  );
+}
+
 export async function setPrivatePlays(playlistId: number, on: boolean): Promise<void> {
   await send(
     `/api/mirrored-playlists/${playlistId}/preferences`,
