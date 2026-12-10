@@ -2914,12 +2914,14 @@ button.chip:hover:not(:disabled) {
   }
 
   /* so does anything else that isn't a lone switch: a picker or a pair of
-     buttons beside the label left it one word a line (#2569) */
-  .row:not(:has(> .rowCtl > .switch:only-child)) {
+     buttons beside the label left it one word a line (#2569). Row marks a
+     lone switch itself (rowSwitch): a :has() here cost every test that
+     renders settings two seconds in jsdom */
+  .row:not(.rowSwitch) {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .row:not(:has(> .rowCtl > .switch:only-child)) > .rowCtl {
+  .row:not(.rowSwitch) > .rowCtl {
     flex-wrap: wrap;
     justify-content: flex-start;
   }
