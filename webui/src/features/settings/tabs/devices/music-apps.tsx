@@ -267,6 +267,7 @@ function Serving({ info, onSaved }: { info: MusicApps; onSaved: () => void }) {
         label="Show Daily Mixes as playlists"
         htmlFor="music-app-daily-mixes"
         help="Each profile's Daily Mixes from Discover show in its music apps as read-only playlists. Turn this off if you sync them to your media server instead, so they don't show twice."
+        more="More Discover lists, like On Repeat, your blends, the mood mixes and Because You Listen To, come to your apps from Playlists, Add playlist, SoulSync Discovery. They renew every day."
       >
         <Switch
           id="music-app-daily-mixes"

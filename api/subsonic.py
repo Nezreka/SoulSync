@@ -847,11 +847,31 @@ def unstar(ctx):
 @method("setRating")
 def set_rating(ctx):
     from core.subsonic import store as S
-    kind, n = L.parse_id(_required("id"), L.TRACK, L.ALBUM, L.ARTIST)
+    kind, n = L.parse_id(_required("id"), L.TRACK, L.ALBUM, L.ARTIST, L.OTF)
     rating = _int("rating", -1, -1, 5)
     if rating < 0:
         raise R.missing("rating")
+    if kind == L.OTF:
+        _rate_otf(ctx, n, rating)
+        return
     S.set_rating(ctx.db, ctx.profile_id, kind, n, rating)
+
+
+def _rate_otf(ctx, otf_id: int, rating: int) -> None:
+    """#2566: an app's stars are its only way to say "not this". a song
+    recommendations added on the fly has no library row to rate, so its
+    stars go to discovery as feedback on its artist: 1 or 2 is less like
+    this, 4 or 5 is more. 0 and 3 say nothing"""
+    from core.subsonic import on_the_fly as OTF
+    row = OTF.get_track(ctx.db, otf_id)
+    if not row:
+        raise R.not_found("Song")
+    kind = "less" if 1 <= rating <= 2 else "more" if rating >= 4 else None
+    artist = (OTF.row_artists(row) or [row.get("artist") or ""])[0].strip()
+    if not kind or not artist:
+        return
+    from core.discovery.feedback import record
+    record(ctx.db, ctx.profile_id, kind, {"type": "artist", "name": artist})
 
 
 def _starred(ctx):
