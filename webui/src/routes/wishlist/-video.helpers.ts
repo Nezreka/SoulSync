@@ -635,10 +635,17 @@ export function whoLine(item: VideoWishWho): string {
 
 /** #2029: the card line, with a copy's library first; #2517: then who it's for. */
 export function movieCardMeta(movie: VideoMovieItem): string {
+  const { status, who } = movieCardLines(movie);
+  return who ? `${status} · ${who}` : status;
+}
+
+/** #2559: the same, as the card's two lines, so neither gets cut off */
+export function movieCardLines(movie: VideoMovieItem): { status: string; who: string } {
   const meta = movieMeta(movie);
-  const who = whoLine(movie);
-  const line = movie.video_library_name ? `${movie.video_library_name} · ${meta}` : meta;
-  return who ? `${line} · ${who}` : line;
+  return {
+    status: movie.video_library_name ? `${movie.video_library_name} · ${meta}` : meta,
+    who: whoLine(movie),
+  };
 }
 
 export function movieMeta(movie: VideoMovieItem): string {

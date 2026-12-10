@@ -215,6 +215,7 @@ export function NebulaPoster({
   title,
   image,
   meta,
+  who = '',
   stuck,
   expanded,
   data = {},
@@ -223,6 +224,8 @@ export function NebulaPoster({
   title: string;
   image: string;
   meta: string;
+  /** #2559: who it's for, on its own line */
+  who?: string;
   stuck: boolean;
   expanded: boolean;
   data?: Record<string, string>;
@@ -235,7 +238,7 @@ export function NebulaPoster({
       type="button"
       className={`wlp-poster${expanded ? ' expanded' : ''}${stuck ? ' is-stuck' : ''}`}
       {...dataAttrs}
-      aria-label={`${title}, ${meta}`}
+      aria-label={`${title}, ${meta}${who ? `, ${who}` : ''}`}
       aria-expanded={expanded}
       onClick={onToggle}
     >
@@ -251,7 +254,14 @@ export function NebulaPoster({
       <span className="wlp-poster-title" title={title}>
         {title}
       </span>
-      <span className={`wlp-poster-meta${stuck ? ' is-stuck' : ''}`}>{meta}</span>
+      <span className={`wlp-poster-meta${stuck ? ' is-stuck' : ''}`} title={meta}>
+        {meta}
+      </span>
+      {who ? (
+        <span className="wlp-poster-who" title={who}>
+          {who}
+        </span>
+      ) : null}
     </button>
   );
 }

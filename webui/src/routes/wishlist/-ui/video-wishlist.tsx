@@ -20,7 +20,7 @@ import {
   failingOnlyShows,
   initials,
   isFailingItem,
-  movieCardMeta,
+  movieCardLines,
   movieZone,
   moviesNeedArt,
   rowZone,
@@ -470,7 +470,8 @@ export function VideoWishlist({
                           key={keyOfMovie(m)}
                           title={m.title}
                           image={sized(m.poster_url || '', 342)}
-                          meta={movieCardMeta(m)}
+                          meta={movieCardLines(m).status}
+                          who={movieCardLines(m).who}
                           stuck={VIDEO_STUCK_ZONES.has(zone.kind)}
                           expanded={openKey === keyOfMovie(m)}
                           data={{ tmdb: String(m.tmdb_id) }}
