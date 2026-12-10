@@ -22,6 +22,22 @@ export interface UserPlaylistTrack {
    *  identify fetches the exact track by it instead of searching. */
   source?: string;
   source_id?: string;
+  /** a song picked from the library names its track, never searched again */
+  lib2_track_id?: number;
+}
+
+/** #2550: a song to add, from the playlist's artists and the ones like them */
+export interface SuggestedTrack extends UserPlaylistTrack {
+  in_library: boolean;
+}
+
+export async function fetchPlaylistSuggestions(
+  playlistId: number,
+): Promise<{ tracks: SuggestedTrack[]; based_on: string[] }> {
+  const data = await send<{ tracks?: SuggestedTrack[]; based_on?: string[] }>(
+    `/api/user-playlists/${playlistId}/suggestions`,
+  );
+  return { tracks: data.tracks ?? [], based_on: data.based_on ?? [] };
 }
 
 export interface UserPlaylistSummary {

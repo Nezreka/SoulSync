@@ -69620,6 +69620,8 @@ body.src-modal-open { overflow: hidden; }
 .as-sub { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .as-title { font-size: 13.5px; font-weight: 600; color: var(--text-1); }
 .as-sub { margin-top: 2px; font-size: 12px; color: var(--fg-a50); }
+/* #2550: a suggestion you already own */
+.as-note-tag { color: var(--accent-ink); }
 .as-dur { font-size: 12px; color: var(--fg-a40); font-variant-numeric: tabular-nums; }
 .as-add {
     min-width: 76px;

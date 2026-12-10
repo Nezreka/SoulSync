@@ -18,7 +18,7 @@ import { fetchEnhancedSearch } from '@/routes/search/-search.api';
 import type { SongCandidate } from './add-songs';
 
 import { candidatesFromRecent, candidatesFromSearch, songDuration, songKey } from './add-songs';
-import { addToUserPlaylist } from './user-playlists';
+import { type SuggestedTrack, addToUserPlaylist, fetchPlaylistSuggestions } from './user-playlists';
 
 export interface AddSongsPanelProps {
   playlistId: number;
@@ -38,10 +38,13 @@ function SongRow({
   song,
   state,
   onAdd,
+  note,
 }: {
   song: SongCandidate;
   state: RowState;
   onAdd: () => void;
+  /** #2550: "In your library" on a suggestion you already own */
+  note?: string;
 }) {
   const done = state === 'added' || state === 'in';
   return (
@@ -78,6 +81,7 @@ function SongRow({
         <span className="as-sub">
           {song.artist_name}
           {song.album_name ? ` · ${song.album_name}` : ''}
+          {note ? <span className="as-note-tag"> · {note}</span> : null}
         </span>
       </span>
       <span className="as-dur">{songDuration(song.duration_ms)}</span>
@@ -118,6 +122,22 @@ function SongRow({
   );
 }
 
+/** suggestions as rows: one per song, keyed like the rest of the panel */
+export function suggestionCandidates(
+  tracks: readonly SuggestedTrack[],
+): (SongCandidate & { in_library: boolean })[] {
+  const seen = new Set<string>();
+  const out: (SongCandidate & { in_library: boolean })[] = [];
+  for (const t of tracks) {
+    if (!t.track_name || !t.artist_name) continue;
+    const key = songKey(t.track_name, t.artist_name);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ ...t, key });
+  }
+  return out;
+}
+
 export function AddSongsPanel({
   playlistId,
   playlistName,
@@ -128,6 +148,11 @@ export function AddSongsPanel({
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SongCandidate[] | null>(null);
   const [recent, setRecent] = useState<SongCandidate[] | null>(null);
+  // #2550: from the playlist's own artists and the ones like them
+  const [suggested, setSuggested] = useState<(SongCandidate & { in_library: boolean })[] | null>(
+    null,
+  );
+  const [basedOn, setBasedOn] = useState<string[]>([]);
   const [searching, setSearching] = useState(false);
   const [failed, setFailed] = useState(false);
   // added in this panel, by key: the refetch confirms them, this paints them now
@@ -148,10 +173,17 @@ export function AddSongsPanel({
         if (live) setRecent(data?.success ? candidatesFromRecent(data.tracks as never) : []);
       })
       .catch(() => live && setRecent([]));
+    fetchPlaylistSuggestions(playlistId)
+      .then((data) => {
+        if (!live) return;
+        setBasedOn(data.based_on);
+        setSuggested(suggestionCandidates(data.tracks));
+      })
+      .catch(() => live && setSuggested([]));
     return () => {
       live = false;
     };
-  }, []);
+  }, [playlistId]);
 
   useEffect(() => {
     const q = query.trim();
@@ -187,10 +219,10 @@ export function AddSongsPanel({
   const stateOf = (song: SongCandidate): RowState =>
     added[song.key] ?? (have.has(song.key) ? 'in' : 'idle');
 
-  const add = async (song: SongCandidate) => {
+  const add = async (song: SongCandidate & { in_library?: boolean }) => {
     setAdded((m) => ({ ...m, [song.key]: 'adding' }));
     try {
-      const { key: _key, ...track } = song;
+      const { key: _key, in_library: _owned, ...track } = song;
       const result = await addToUserPlaylist(playlistId, [track]);
       // the server's looser match found it already there
       setAdded((m) => ({ ...m, [song.key]: result.added > 0 ? 'added' : 'in' }));
@@ -234,13 +266,16 @@ export function AddSongsPanel({
 
   const showing = query.trim() ? results : recent;
   const heading = query.trim() ? 'Results' : 'From your recent plays';
+  const suggestions = query.trim() ? [] : (suggested ?? []).filter((s) => !have.has(s.key));
 
   return (
     <section className="as-panel" aria-label={`Add songs to ${playlistName}`}>
       <div className="as-head">
         <div>
           <h3 className="as-heading">Let’s find something for {playlistName}</h3>
-          <p className="as-lede">Search every source, or pick from what you’ve been playing.</p>
+          <p className="as-lede">
+            Search every source, or pick from songs like these and what you’ve been playing.
+          </p>
         </div>
         <button type="button" className="as-close" aria-label="Close add songs" onClick={onClose}>
           <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
@@ -277,6 +312,27 @@ export function AddSongsPanel({
         {searching ? <span className="as-spin as-spin--search" aria-hidden="true" /> : null}
       </label>
 
+      {suggestions.length ? (
+        <>
+          <div
+            className="as-section"
+            title={basedOn.length ? `Based on ${basedOn.join(', ')}` : undefined}
+          >
+            Suggested for this playlist
+          </div>
+          <div className="as-list" aria-label="Suggested songs">
+            {suggestions.map((song) => (
+              <SongRow
+                key={`s-${song.key}`}
+                song={song}
+                state={stateOf(song)}
+                note={song.in_library ? 'In your library' : undefined}
+                onAdd={() => void add(song)}
+              />
+            ))}
+          </div>
+        </>
+      ) : null}
       <div className="as-section">{heading}</div>
       <div className="as-list" aria-busy={searching || showing === null || undefined}>
         {showing === null || (searching && !results?.length) ? (
