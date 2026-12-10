@@ -337,7 +337,9 @@ def plan_import(dl: dict, src_path: str, *, list_dir: Callable, probe: dict | No
                 locked: bool = False,
                 absolute_of: Callable[[Any, Any], Any] | None = None,
                 series_type: str | None = None,
-                want_titles: Any = None) -> dict:
+                want_titles: Any = None,
+                language_profile: dict | None = None,
+                subtitle_fetch_languages: Any = ()) -> dict:
     """Decide what to do with a finished download. Returns one of:
 
       {"action": "import",  "dest": {...}, "quality_label": str}
@@ -459,6 +461,22 @@ def plan_import(dl: dict, src_path: str, *, list_dir: Callable, probe: dict | No
             if floor and 0 < dur < floor:
                 return _reject("Runtime is only %d min — looks like a sample/clip, not the %s"
                                % (int(dur // 60), scope), bad_release=True)
+            # #2556: the profile's language check, off the file's own tracks.
+            # a miss isn't filed: blocklisted, the wish stays, the file waits
+            # on the Import page
+            if language_profile:
+                from core.video.language_check import check as language_check
+                from core.video.language_check import sidecar_languages
+                try:
+                    beside = list_dir(os.path.dirname(src_path)) or []
+                except Exception:   # noqa: BLE001 - no listing: no sidecars
+                    beside = []
+                ok, why, _outcome = language_check(
+                    language_profile, probe,
+                    sidecars=sidecar_languages(src_path, [str(n) for n in beside]),
+                    fetch_languages=subtitle_fetch_languages or ())
+                if not ok:
+                    return _reject(why, bad_release=True)
         # Trust the FILE over the (often lying) scene name: real resolution always,
         # real codec only when the name didn't carry one.
         parsed = dict(parsed)

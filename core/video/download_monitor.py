@@ -458,7 +458,9 @@ def _make_organizer(db):
                            series_name=_series_name(db, dl, named, ids, owned_dir),
                            locked=title_locked(db, dl),
                            absolute_of=absolute_lookup(db, ids, named, dl),
-                           want_titles=_import_titles(db, dl))
+                           want_titles=_import_titles(db, dl),
+                           language_profile=_language_profile(db, dl),
+                           subtitle_fetch_languages=_subtitle_fetch_languages(db, settings))
         if _pre_persist_dest and plan["action"] in ("import", "upgrade") and plan.get("dest"):
             try:
                 db.update_video_download(dl["id"], dest_path=plan["dest"]["path"])
@@ -479,6 +481,29 @@ def _make_organizer(db):
         return patch
 
     return organize
+
+
+def _language_profile(db, dl):
+    """the grab's quality profile when it checks languages after download
+    (#2556), else None. never blocks an import"""
+    try:
+        from core.video.quality_profile import profile_by_id
+        profile = profile_by_id(db, dl.get("quality_profile_id"), kind=dl.get("kind"))
+        return profile if (profile or {}).get("verify_languages") else None
+    except Exception:   # noqa: BLE001
+        logger.debug("language profile unavailable for %s", dl.get("id"), exc_info=True)
+        return None
+
+
+def _subtitle_fetch_languages(db, settings) -> list:
+    """the languages SoulSync fetches subtitles in, when it does"""
+    if not (settings or {}).get("download_subtitles"):
+        return []
+    try:
+        from core.video import subtitles
+        return list(subtitles.effective_subtitle_languages(db, None, None, settings) or [])
+    except Exception:   # noqa: BLE001
+        return []
 
 
 def _import_titles(db, dl) -> list:

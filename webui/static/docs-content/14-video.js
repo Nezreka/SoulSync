@@ -977,6 +977,14 @@ For dubbed or MULTI copies, pick one or more **audio languages** on the profile 
 
 The scene only tags audio that isn't English, so a release with no language tag reads as English. With English on your list it counts as a match and is never ranked below one that spells out ENGLISH. With only other languages on your list it's the English original, so Prefer ranks it below a dub and Require skips it. Subtitle-only tags like VOSTFR or SUBFRENCH never count as audio.
 
+For shows and films first made in another language, a few more settings under the languages (all off until you change them):
+
+- **No language tag**: **Unknown** stops an untagged release from counting as English, so it gets no head start and the file decides
+- **MULTI / dual audio**: **Unknown** does the same for MULTI, which never says which tracks it has
+- **Original audio with subtitles**: when your language isn't out, the original audio with full subtitles in the language you pick is acceptable. It ranks below a release in your language, and Require doesn't skip it
+- **Language before quality**: a release in your language beats a better quality tier. Size caps, rejects and enabled tiers still apply
+- **Check the file after download**: the file's own audio and subtitle tracks are read before it's filed. One with neither your language nor the fallback isn't filed: the wish stays wanted, that release is skipped next time, and the file waits on the **Import** page for a look. A forced subtitle track (signs and foreign lines only) doesn't count, subtitles that came with the release do, and so do ones SoulSync fetches when subtitle downloads are on for that language
+
 ## How releases are ranked
 
 Every search ranks releases the same way: the title's search modal, Auto, the wishlist's Search now, the hourly wishlist run, RSS sync, upgrades and the retry after a failed download. Among releases that meet the profile it compares, in order:

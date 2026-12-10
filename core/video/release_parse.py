@@ -243,6 +243,8 @@ def parse_release(title: Any) -> dict:
         "is_series_pack": False,
     }
     out["languages"], out["multi"] = parse_languages(t)
+    # subtitle tags (VOSTFR, ENG.SUBS, MULTiSUBS): the fallback policy reads them (#2556)
+    out["subs"], out["subbed"] = parse_subtitle_tags(t)
     # a DVD remux ('Duckman S01 NTSC DVD REMUX') is a disc at SD, not a
     # resolution-less blu-ray remux: read as remux it had no tier at all
     if (out["source"] == "remux" and not out["resolution"]

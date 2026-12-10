@@ -126,6 +126,12 @@ describe('the pages', () => {
       'vq-audio',
       'vq-prefer-repack',
       'vq-lang-mode',
+      'vq-untagged',
+      'vq-multi',
+      'vq-fallback',
+      'vq-fallback-subs',
+      'vq-lang-first',
+      'vq-verify-langs',
       'vq-library',
       'vq-movie-size',
       'vq-episode-size',
@@ -196,6 +202,25 @@ describe('Video Quality', () => {
     fireEvent.click(q('[data-vq-library="4k"]'));
     expect(sent('POST', Q).at(-1)).toMatchObject({ audio_language_mode: 'off', library: '4k' });
     expect(shell.showToast).not.toHaveBeenCalled();
+  });
+
+  // #2556: the language fallback policy, saved like the rest
+  it('the language policy saves, and its subtitle language shows with the fallback', async () => {
+    render(<VideoQualitySections />);
+    await shown();
+    expect(el('vq-fallback-subs').closest('[hidden]')).not.toBeNull();
+    fireEvent.click(q('[data-vq-untagged="unknown"]'));
+    expect(sent('POST', Q).at(-1)).toMatchObject({ untagged_audio: 'unknown' });
+    fireEvent.click(q('[data-vq-multi="unknown"]'));
+    expect(sent('POST', Q).at(-1)).toMatchObject({ multi_audio: 'unknown' });
+    fireEvent.click(el('vq-fallback'));
+    expect(sent('POST', Q).at(-1)).toMatchObject({ audio_fallback: true });
+    expect(el('vq-fallback-subs').closest('[hidden]')).toBeNull();
+    fireEvent.change(el('vq-fallback-subs'), { target: { value: 'de' } });
+    expect(sent('POST', Q).at(-1)).toMatchObject({ fallback_subtitle_language: 'de' });
+    fireEvent.click(el('vq-lang-first'));
+    fireEvent.click(el('vq-verify-langs'));
+    expect(sent('POST', Q).at(-1)).toMatchObject({ language_first: true, verify_languages: true });
   });
 
   it('a slider shows the drag, and saves on letting go', async () => {

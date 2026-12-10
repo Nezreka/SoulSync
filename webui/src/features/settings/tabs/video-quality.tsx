@@ -105,6 +105,13 @@ export interface VideoProfile {
   prefer_repack?: boolean;
   audio_language_mode?: string;
   audio_languages?: string[];
+  /** #2556: the language fallback policy, all opt in */
+  untagged_audio?: string;
+  multi_audio?: string;
+  audio_fallback?: boolean;
+  fallback_subtitle_language?: string;
+  language_first?: boolean;
+  verify_languages?: boolean;
   library?: string;
   max_movie_gb?: number;
   max_episode_gb?: number;
@@ -778,6 +785,111 @@ export function VideoQualitySections() {
             onToggle={(k) =>
               change((cur) => ({ ...cur, audio_languages: flip(cur.audio_languages, k) }))
             }
+          />
+        </Row>
+        {/* #2556: what a release name can't say, and the subtitle fallback */}
+        <Row
+          sub
+          label="No language tag"
+          htmlFor="vq-untagged"
+          hidden={!p || langMode === 'off'}
+          help="Most releases tag only audio that isn't English. For shows first made in another language, Unknown lets the file decide instead."
+        >
+          <Segmented
+            id="vq-untagged"
+            label="No language tag"
+            itemAttr="data-vq-untagged"
+            value={p?.untagged_audio === 'unknown' ? 'unknown' : 'english'}
+            options={[
+              { value: 'english', label: 'English' },
+              { value: 'unknown', label: 'Unknown' },
+            ]}
+            onChange={(v) => change((cur) => ({ ...cur, untagged_audio: v }))}
+          />
+        </Row>
+        <Row
+          sub
+          label="MULTI / dual audio"
+          htmlFor="vq-multi"
+          hidden={!p || langMode === 'off'}
+          help="MULTI doesn't say which tracks are in it. Unknown gives it no head start and lets the file decide."
+        >
+          <Segmented
+            id="vq-multi"
+            label="MULTI / dual audio"
+            itemAttr="data-vq-multi"
+            value={p?.multi_audio === 'unknown' ? 'unknown' : 'match'}
+            options={[
+              { value: 'match', label: 'Counts as a match' },
+              { value: 'unknown', label: 'Unknown' },
+            ]}
+            onChange={(v) => change((cur) => ({ ...cur, multi_audio: v }))}
+          />
+        </Row>
+        <Row
+          sub
+          label="Original audio with subtitles"
+          htmlFor="vq-fallback"
+          hidden={!p || langMode === 'off'}
+          help="When your language isn't out, take the original audio with full subtitles in the language below. It ranks below a release in your language."
+        >
+          <Switch
+            id="vq-fallback"
+            checked={!!p?.audio_fallback}
+            onChange={(event) => {
+              const yes = event.target.checked;
+              change((cur) => ({ ...cur, audio_fallback: yes }));
+            }}
+          />
+        </Row>
+        <Row
+          sub
+          field
+          label="Subtitle language"
+          htmlFor="vq-fallback-subs"
+          hidden={!p || langMode === 'off' || !p.audio_fallback}
+        >
+          <Select
+            id="vq-fallback-subs"
+            value={p?.fallback_subtitle_language || 'en'}
+            onChange={(event) => {
+              const v = event.target.value;
+              change((cur) => ({ ...cur, fallback_subtitle_language: v }));
+            }}
+            options={LANG_ORDER.map((k) => ({ value: k, label: LANG_LABEL[k] || k }))}
+          />
+        </Row>
+        <Row
+          sub
+          label="Language before quality"
+          htmlFor="vq-lang-first"
+          hidden={!p || langMode === 'off'}
+          help="A release in your language beats a better quality tier. Your size caps, rejects and enabled tiers still apply."
+        >
+          <Switch
+            id="vq-lang-first"
+            checked={!!p?.language_first}
+            onChange={(event) => {
+              const yes = event.target.checked;
+              change((cur) => ({ ...cur, language_first: yes }));
+            }}
+          />
+        </Row>
+        <Row
+          sub
+          label="Check the file after download"
+          htmlFor="vq-verify-langs"
+          hidden={!p || langMode === 'off'}
+          help="Reads the file's audio and subtitle tracks before filing it. One with neither your language nor the fallback isn't filed: the wish stays wanted, that release is skipped next time, and the file waits on the Import page."
+          more="A forced subtitle track (signs and foreign lines only) doesn't count as subtitles. Subtitles that come with the release count, and so do ones SoulSync fetches when subtitle downloads are on for that language. A file whose tracks name no language is filed as before."
+        >
+          <Switch
+            id="vq-verify-langs"
+            checked={!!p?.verify_languages}
+            onChange={(event) => {
+              const yes = event.target.checked;
+              change((cur) => ({ ...cur, verify_languages: yes }));
+            }}
           />
         </Row>
         <Row

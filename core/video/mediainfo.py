@@ -134,6 +134,15 @@ def stream_languages(streams: Any, codec_type: str) -> list:
     return out
 
 
+def _forced(stream: Any) -> bool:
+    """a forced subtitle track: only the foreign lines and the signs"""
+    if not isinstance(stream, dict):
+        return False
+    disp = stream.get("disposition") if isinstance(stream.get("disposition"), dict) else {}
+    tags = stream.get("tags") if isinstance(stream.get("tags"), dict) else {}
+    return bool(disp.get("forced")) or "forced" in str(tags.get("title") or "").lower()
+
+
 def _dynamic_range(video: Any) -> str | None:
     """'DV', 'HDR10', 'HDR10+', 'HLG' (joined, DV first) from a video stream's
     transfer function and side data; None for SDR"""
@@ -187,6 +196,10 @@ def parse_ffprobe(data: Any) -> dict:
         # the language tags Thibs asked for: audio, beside subs and resolution
         "audio_languages": stream_languages(streams, "audio"),
         "subtitle_languages": stream_languages(streams, "subtitle"),
+        # #2556: subtitles that carry the whole dialogue, a forced-only track
+        # (the signs and the foreign lines) left out
+        "dialogue_subtitle_languages": stream_languages(
+            [st for st in streams if not _forced(st)], "subtitle"),
         # the title tag a release group leaves inside the file
         # ('The.100.S01E01.1080p.BluRay.x265-RARBG'): the import checks it
         # names the show it is being filed as
