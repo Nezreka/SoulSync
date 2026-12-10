@@ -239,8 +239,17 @@ def safe_backup(src_path: str, dst_path: str, *, verify_source: bool = True,
         else:
             page = src.execute("PRAGMA page_size").fetchone()[0]
             report("copy", 0, 0)
+            # one snapshot for the whole copy: copied in steps, a write by any
+            # other connection between two steps starts the backup over, and on
+            # a big library that is written to all day it never finished (#2585,
+            # an 8 GB export stuck at 6.1 GB). a read transaction held across
+            # the steps pins the snapshot; in WAL the writers carry on meanwhile
+            src.isolation_level = None
+            src.execute("BEGIN")
+            src.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
             src.backup(dst, pages=_BACKUP_STEP_PAGES, progress=lambda _status, remaining, total:
                        report("copy", (total - remaining) * page, total * page))
+            src.execute("COMMIT")
     except BaseException:
         # connect() already created dst_path; don't leave it behind empty
         _close_quietly(dst)
