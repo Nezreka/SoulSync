@@ -6589,6 +6589,23 @@
       "asked": false,
       "shows": ["post_processing.replaygain_enabled"]
     },
+    "#replaygain-at-download": {
+      "sel": "#replaygain-at-download",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": true,
+      "to": false,
+      "saves": {
+        "settings": {
+          "post_processing": {
+            "replaygain_at_download": false
+          }
+        }
+      },
+      "asked": false,
+      "shows": ["post_processing.replaygain_at_download"]
+    },
     "#duration-tolerance-seconds": {
       "sel": "#duration-tolerance-seconds",
       "kind": "number",
@@ -8163,9 +8180,9 @@
       "asked": true,
       "shows": ["genre_whitelist.unify_names"]
     },
-    "[data-stg-new=\"library\"] #stg-view-library-tags #stg-library-tags-music input[type=\"checkbox\"] |107": {
+    "[data-stg-new=\"library\"] #stg-view-library-tags #stg-library-tags-music input[type=\"checkbox\"] |108": {
       "sel": "[data-stg-new=\"library\"] #stg-view-library-tags #stg-library-tags-music input[type=\"checkbox\"]",
-      "nth": 107,
+      "nth": 108,
       "weak": "position",
       "kind": "checkbox",
       "sides": ["music", "video"],
@@ -16049,7 +16066,7 @@
     "#extra-libraries \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "extra-libraries",
-      "count": 3,
+      "count": 4,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -16493,7 +16510,7 @@
     "#post-processing-options \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "post-processing-options",
-      "count": 13,
+      "count": 14,
       "sides": ["music", "video"],
       "scenario": "music"
     },

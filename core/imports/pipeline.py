@@ -2989,7 +2989,11 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
         download_cover_art(album_info, os.path.dirname(final_path), context)
         generate_lrc_file(final_path, context, artist_context, album_info)
 
-        if config_manager.get('post_processing.replaygain_enabled', False):
+        # #2553: "at download" off leaves the measuring to the background
+        # loudness check, which writes the tags when it gets there (and runs
+        # when Background work says, nights only if that's what's picked)
+        if (config_manager.get('post_processing.replaygain_enabled', False)
+                and config_manager.get('post_processing.replaygain_at_download', True)):
             try:
                 from core.replaygain import analyze_track as _rg_analyze, write_replaygain_tags as _rg_write, is_ffmpeg_available as _rg_ffmpeg_ok, get_target_lufs as _rg_target
                 if _rg_ffmpeg_ok():

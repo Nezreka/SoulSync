@@ -199,3 +199,19 @@ def test_the_lossy_copy_gets_the_replaygain_tags_too(tmp_path, monkeypatch):
     _run(tmp_path, monkeypatch, source, delete_original=False,
          config={"post_processing.replaygain_enabled": True})
     assert written == [("01 - Track.flac", -6.0), ("01 - Track.mp3", -6.0)]
+
+
+def test_replaygain_can_wait_for_the_background_check(tmp_path, monkeypatch):
+    """#2553: tags on, but not measured at download time. the background
+    loudness check measures and writes them later"""
+    import core.replaygain as rg
+    analyzed = []
+    monkeypatch.setattr(rg, "is_ffmpeg_available", lambda: True)
+    monkeypatch.setattr(rg, "analyze_track", lambda path: analyzed.append(path) or (-12.0, -1.0))
+    monkeypatch.setattr(rg, "get_target_lufs", lambda cm=None: -18.0)
+    monkeypatch.setattr(rg, "write_replaygain_tags", lambda path, gain, peak: None)
+    source = _download(tmp_path)
+    _run(tmp_path, monkeypatch, source, delete_original=False,
+         config={"post_processing.replaygain_enabled": True,
+                 "post_processing.replaygain_at_download": False})
+    assert analyzed == []

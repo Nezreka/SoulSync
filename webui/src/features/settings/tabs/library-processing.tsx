@@ -967,9 +967,9 @@ export function MusicTags({ store }: { store: SettingsStore }) {
             </>
           )}
           <Row
-            label="Apply ReplayGain tags after download"
+            label="Write ReplayGain tags"
             htmlFor="replaygain-enabled"
-            help="Measures loudness and writes ReplayGain track gain and peak tags. Needs ffmpeg; adds a few seconds per track. Songs the background loudness check measures get their tags written too, and so does Write Tags."
+            help="Writes ReplayGain track gain and peak tags into your files. Needs ffmpeg. Songs the background loudness check measures get their tags written too, and so does Write Tags."
             more="Turning it on later writes what the loudness check already measured, without measuring again. A file that already has ReplayGain keeps its own."
           >
             <Switch
@@ -977,6 +977,24 @@ export function MusicTags({ store }: { store: SettingsStore }) {
               checked={post.replaygain_enabled === true}
               onChange={(event) =>
                 store.set('post_processing', 'replaygain_enabled', event.target.checked)
+              }
+            />
+          </Row>
+          {/* #2553: tags without the few seconds per download. the background
+              check measures new songs later, when Background work lets it */}
+          <Row
+            sub
+            hidden={post.replaygain_enabled !== true}
+            label="Measure right after each download"
+            htmlFor="replaygain-at-download"
+            help="Adds a few seconds per track. Off: new songs are measured later by the background loudness check, and get their tags then."
+            more="When the background check runs is set in Settings, System, Background work. Nights only keeps it to 1 to 7 am. The background check has to be on (Library, Loudness)."
+          >
+            <Switch
+              id="replaygain-at-download"
+              checked={post.replaygain_at_download !== false}
+              onChange={(event) =>
+                store.set('post_processing', 'replaygain_at_download', event.target.checked)
               }
             />
           </Row>
@@ -1073,7 +1091,7 @@ export function MusicTags({ store }: { store: SettingsStore }) {
           label="Measure loudness in the background"
           htmlFor="loudness-measure-missing"
           help="Songs with no ReplayGain are measured with ffmpeg, one at a time, so the player can level them. Songs that have ReplayGain are never measured."
-          more="Off stops the measuring. What was already measured is kept, and still goes into the files when Apply ReplayGain tags is on."
+          more="Off stops the measuring. What was already measured is kept, and still goes into the files when Write ReplayGain tags is on."
         >
           <Switch
             id="loudness-measure-missing"
