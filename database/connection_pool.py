@@ -183,7 +183,9 @@ def _statement_starts(cur: sqlite3.Cursor, sql: Any, started: float) -> Any:
     if proxy is None:
         return None
     try:
-        if not cur.connection.in_transaction:
+        in_tx = cur.connection.in_transaction
+        object.__setattr__(proxy, "_in_tx", in_tx)
+        if not in_tx:
             object.__setattr__(proxy, "_tx_since", None)
         object.__setattr__(proxy, "_running", (started, sql))
     except Exception:  # noqa: BLE001 - bookkeeping never breaks a query
@@ -200,7 +202,9 @@ def _statement_ends(cur: sqlite3.Cursor, proxy: Any, sql: Any, started: float) -
         return
     try:
         object.__setattr__(proxy, "_running", None)
-        if cur.connection.in_transaction:
+        in_tx = cur.connection.in_transaction
+        object.__setattr__(proxy, "_in_tx", in_tx)
+        if in_tx:
             if proxy._tx_since is None:
                 object.__setattr__(proxy, "_tx_since", started)
                 object.__setattr__(proxy, "_tx_sql", " ".join(str(sql or "").split())[:120])
@@ -253,7 +257,7 @@ class PooledConnection:
     """What ``_get_connection`` returns. Looks like a sqlite3.Connection to callers."""
 
     __slots__ = ("_slot", "_path", "_cursors", "_released", "_owner", "_since",
-                 "_tx_since", "_tx_sql", "_running", "__weakref__")
+                 "_tx_since", "_tx_sql", "_running", "_in_tx", "__weakref__")
 
     def __init__(self, slot: _Slot, path: str):
         object.__setattr__(self, "_slot", slot)
@@ -267,6 +271,12 @@ class PooledConnection:
         object.__setattr__(self, "_tx_since", None)
         object.__setattr__(self, "_tx_sql", None)
         object.__setattr__(self, "_running", None)
+        # the transaction state as the owner thread last saw it. the watchdog
+        # reads this, never the connection: from sqlite 3.51 asking a
+        # connection whether it is in a transaction waits for the statement
+        # running on it, so the watchdog froze for as long as the very write
+        # it was reporting (#2584, found testing the new sqlite)
+        object.__setattr__(self, "_in_tx", False)
         try:
             _checked_out.add(self)
         except TypeError:  # pragma: no cover - a WeakSet always takes a slotted proxy
@@ -323,7 +333,32 @@ class PooledConnection:
         return self
 
     def __exit__(self, *exc: Any) -> Optional[bool]:
-        return self._raw().__exit__(*exc)
+        try:
+            return self._raw().__exit__(*exc)
+        finally:
+            self._tx_ended()
+
+    def commit(self) -> None:
+        try:
+            self._raw().commit()
+        finally:
+            self._tx_ended()
+
+    def rollback(self) -> None:
+        try:
+            self._raw().rollback()
+        finally:
+            self._tx_ended()
+
+    def _tx_ended(self) -> None:
+        """on the owner thread, after commit/rollback: what the watchdog reads"""
+        try:
+            in_tx = self._slot.raw.in_transaction
+        except Exception:  # noqa: BLE001 - a closed connection holds nothing
+            in_tx = False
+        object.__setattr__(self, "_in_tx", in_tx)
+        if not in_tx:
+            object.__setattr__(self, "_tx_since", None)
 
     # -- release ---------------------------------------------------------------
     def close(self) -> None:
@@ -498,6 +533,13 @@ def acquire(path: Any, opener: Callable[[bool], sqlite3.Connection]):
     return PooledConnection(_Slot(raw, ident), p)
 
 
+def _first_write(sql: Any) -> bool:
+    """a statement python begins a transaction for (legacy isolation): seen
+    running with no transaction yet, it is that transaction's first write"""
+    head = str(sql or "").lstrip().split(None, 1)
+    return bool(head) and head[0].upper() in ("INSERT", "UPDATE", "DELETE", "REPLACE")
+
+
 def _reads_only(sql: Any) -> bool:
     """a statement that can't take the write lock outside a transaction"""
     head = str(sql or "").lstrip().split(None, 1)
@@ -522,7 +564,9 @@ def open_transactions(min_age: float = 0.0) -> List[dict]:
         try:
             if proxy._released:
                 continue
-            in_tx = proxy._slot.raw.in_transaction
+            # what the owner thread last saw, never the connection itself (it
+            # waits for the statement running on it from sqlite 3.51, #2584)
+            in_tx = bool(proxy._in_tx)
             running = proxy._running
         except Exception:  # noqa: BLE001, S112 - a closed or moving connection is not a holder
             continue
@@ -534,7 +578,9 @@ def open_transactions(min_age: float = 0.0) -> List[dict]:
         # that keeps one connection for a batch showed as the oldest "holder"
         # while it waited at its first UPDATE (#2579). aged by the statement
         # now, and listed after the transactions that already hold one
-        waiting = bool(in_tx and proxy._tx_since is None and running is not None)
+        waiting = bool(running is not None and proxy._tx_since is None
+                       and (in_tx or _first_write(running[1])))
+        in_tx = in_tx or waiting
         if waiting:
             age = now - running[0]
         elif in_tx:

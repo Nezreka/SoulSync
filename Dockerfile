@@ -21,6 +21,38 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 
+# SQLite with the WAL-reset corruption fix (#2584). Debian trixie's 3.46.1 doesn't
+# have it (fixed upstream in 3.51.3, sqlite.org/wal.html#walresetbug), and
+# soulsync writes from many threads in WAL mode with a checkpoint worker, the
+# case it hits. built with Debian's compile options so nothing else changes;
+# the runtime stage puts it in front of Debian's copy. the sha256 is of the
+# tarball whose sqlite3.c matches the SHA3-256 sqlite.org lists for 3.54.1
+# the sqlite3 tool is built from the same source: the database repair (.recover)
+# runs it, and Debian's refuses to start against a newer library
+ARG SQLITE_YEAR=2026
+ARG SQLITE_VERSION=3540100
+ARG SQLITE_SHA256=926ef8d3eab93fbf6e06011901273eec076b25594a4e1cdadd50c987f4f6d64e
+RUN set -e; cd /tmp; \
+    python -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], 'sqlite.tgz')" \
+        "https://www.sqlite.org/${SQLITE_YEAR}/sqlite-autoconf-${SQLITE_VERSION}.tar.gz"; \
+    echo "${SQLITE_SHA256}  sqlite.tgz" | sha256sum -c -; \
+    tar xzf sqlite.tgz; cd sqlite-autoconf-${SQLITE_VERSION}; \
+    OPTS="-DSQLITE_THREADSAFE=1 -DSQLITE_USE_URI=1 -DSQLITE_SECURE_DELETE -DHAVE_ISNAN \
+        -DSQLITE_ALLOW_ROWID_IN_VIEW -DSQLITE_ENABLE_DBPAGE_VTAB -DSQLITE_ENABLE_LOAD_EXTENSION \
+        -DSQLITE_ENABLE_COLUMN_METADATA -DSQLITE_ENABLE_DBSTAT_VTAB \
+        -DSQLITE_ENABLE_FTS3 -DSQLITE_ENABLE_FTS3_PARENTHESIS -DSQLITE_ENABLE_FTS3_TOKENIZER \
+        -DSQLITE_ENABLE_FTS4 -DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_MATH_FUNCTIONS \
+        -DSQLITE_ENABLE_PREUPDATE_HOOK -DSQLITE_ENABLE_RTREE -DSQLITE_ENABLE_SESSION \
+        -DSQLITE_ENABLE_STMTVTAB -DSQLITE_ENABLE_UNLOCK_NOTIFY -DSQLITE_ENABLE_UPDATE_DELETE_LIMIT \
+        -DSQLITE_LIKE_DOESNT_MATCH_BLOBS -DSQLITE_SOUNDEX -DSQLITE_DIRECT_OVERFLOW_READ \
+        -DSQLITE_DEFAULT_RECURSIVE_TRIGGERS=1 -DSQLITE_MAX_SCHEMA_RETRY=25 \
+        -DSQLITE_MAX_VARIABLE_NUMBER=250000 -DSQLITE_MAX_DEFAULT_PAGE_SIZE=32768"; \
+    mkdir -p /opt/sqlite/lib /opt/sqlite/bin; \
+    gcc -O2 -fPIC -shared $OPTS sqlite3.c -o /opt/sqlite/lib/libsqlite3.so.0 \
+        -Wl,-soname,libsqlite3.so.0 -lpthread -ldl -lm; \
+    gcc -O2 $OPTS shell.c sqlite3.c -o /opt/sqlite/bin/sqlite3 -lpthread -ldl -lm; \
+    cd /tmp; rm -rf /tmp/sqlite*
+
 # Create virtualenv and install dependencies
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
@@ -68,7 +100,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libarchive-tools \
     libchromaprint-tools \
     rubberband-cli \
-    sqlite3 \
     unzip \
     && rm -rf /var/lib/apt/lists/*
 
@@ -108,6 +139,14 @@ RUN set -e; \
 # if the install ever breaks.
 RUN curl -fsSL https://deno.land/install.sh | DENO_INSTALL=/usr/local sh && \
     deno --version
+
+# the fixed SQLite (#2584), ahead of Debian's: python's sqlite3 and the sqlite3
+# tool both load it. the build stops here if python doesn't get it
+COPY --from=builder /opt/sqlite/lib/libsqlite3.so.0 /usr/local/lib/libsqlite3.so.0
+COPY --from=builder /opt/sqlite/bin/sqlite3 /usr/local/bin/sqlite3
+RUN ldconfig && python -c "import sqlite3; v = tuple(map(int, sqlite3.sqlite_version.split('.'))); \
+print('sqlite', sqlite3.sqlite_version); assert v >= (3, 51, 3), 'sqlite without the WAL-reset fix'" && \
+    sqlite3 :memory: "select 'sqlite3 tool ' || sqlite_version()"
 
 # Copy pre-built virtualenv from builder
 COPY --from=builder /opt/venv /opt/venv

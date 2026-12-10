@@ -370,3 +370,43 @@ def test_a_writer_waiting_on_its_first_write_is_not_named_the_holder(tmp_path):
         done.set()
         th.join(10)
         tw.join(10)
+
+
+def test_the_report_never_asks_a_connection_another_thread_is_using(tmp_path):
+    """#2584: from sqlite 3.51 asking a connection whether it is in a
+    transaction waits for the statement running on it, so the watchdog froze
+    for as long as the write it was reporting. it reads what the owner thread
+    recorded; with the connection out of reach the report still names it"""
+    path = str(tmp_path / "lib.db")
+    setup = sqlite3.connect(path)
+    setup.execute("CREATE TABLE t (x)")
+    setup.commit()
+    setup.close()
+    held, done = threading.Event(), threading.Event()
+    box = {}
+
+    def writer():
+        conn = connection_pool.acquire(path, _opener(path))
+        conn.execute("INSERT INTO t VALUES (1)")
+        box["proxy"] = conn
+        held.set()
+        done.wait(5)
+        conn.rollback()
+        conn.close()
+
+    th = threading.Thread(target=writer, name="tag-writer")
+    th.start()
+    try:
+        assert held.wait(5)
+        proxy = box["proxy"]
+        slot = proxy._slot
+        object.__setattr__(proxy, "_slot", None)          # the connection out of reach
+        try:
+            holders = connection_pool.open_transactions()
+        finally:
+            object.__setattr__(proxy, "_slot", slot)
+        assert [h["thread"] for h in holders] == ["tag-writer"] and holders[0]["in_transaction"]
+    finally:
+        done.set()
+        th.join(5)
+    assert connection_pool.open_transactions() == []      # the rollback was seen
