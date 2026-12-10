@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import subprocess
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, List, Optional
 
@@ -72,6 +73,15 @@ _slots: Any = _Slots()
 # each screen's running conversion, so its next one can stop it
 _owners: Dict[str, Any] = {}
 _owners_lock = threading.Lock()
+# every running conversion, owned or not: a full house frees the stalled ones
+_live: set = set()
+# a conversion nobody has read from this long is a paused or gone viewer:
+# its slot goes to the next one that needs it (#2575). a paused browser keeps
+# the connection open, so the request thread sits on a full socket and werkzeug
+# never calls close; the slot stayed taken until a restart
+STALL_SECONDS = 60
+# and one nobody has read from this long ends anyway, slots full or not
+ABANDONED_SECONDS = 30 * 60
 
 
 class Busy(Exception):
@@ -382,6 +392,7 @@ class _Run:
         self.primed = False
         self.used = {"encoder": job.label if job else None,
                      "hw_decode": bool(job and job.hw_decode), "fell_back": None}
+        self.last_read = time.monotonic()
 
     def __iter__(self):
         return self
@@ -455,10 +466,12 @@ class _Run:
                     self._blame_gpu()
             self.primed = True
             if data:
+                self.last_read = time.monotonic()
                 return data
         else:
             data = self.proc.stdout.read(CHUNK)
             if data:
+                self.last_read = time.monotonic()
                 return data
         self._report()
         self.close()
@@ -478,6 +491,7 @@ class _Run:
             if self.closed:
                 return
             self.closed = True
+            _live.discard(self)
             if self.owner and _owners.get(self.owner) is self:
                 del _owners[self.owner]
         try:
@@ -511,7 +525,9 @@ def stream(cmd: Any, owner: Optional[str] = None) -> Iterator[bytes]:
         if before is not None:
             before.close()
     if not _slots.acquire(blocking=False):
-        raise Busy()
+        # every slot taken: one a paused or gone viewer holds is freed for this one
+        if not (_reclaim(full=True) and _slots.acquire(blocking=False)):
+            raise Busy()
     err_file = None
     try:
         import tempfile
@@ -524,11 +540,32 @@ def stream(cmd: Any, owner: Optional[str] = None) -> Iterator[bytes]:
             err_file.close()
         raise
     run = _Run(proc, err_file, job)
-    if owner:
-        run.owner = owner
-        with _owners_lock:
+    with _owners_lock:
+        _live.add(run)
+        if owner:
+            run.owner = owner
             _owners[owner] = run
     return run
+
+
+def _reclaim(full: bool = False) -> int:
+    """end the conversions nobody is reading: any past ABANDONED_SECONDS, and
+    when ``full`` (every slot taken) the longest-stalled one past
+    STALL_SECONDS too. killing ffmpeg frees the slot now; the stuck request
+    thread finds the run closed when its socket moves again. returns how many
+    ended"""
+    now = time.monotonic()
+    with _owners_lock:
+        runs = sorted(_live, key=lambda r: r.last_read)
+    gone = [r for r in runs if now - r.last_read >= ABANDONED_SECONDS]
+    if full and not gone:
+        stalled = [r for r in runs if now - r.last_read >= STALL_SECONDS]
+        gone = stalled[:1]
+    for r in gone:
+        logger.info("stopping a conversion nobody has read for %ds, to free its slot",
+                    int(now - r.last_read))
+        r.close()
+    return len(gone)
 
 
 def running(owner: str) -> Optional[Dict[str, Any]]:
