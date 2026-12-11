@@ -69,6 +69,7 @@ _ALLOWED_POST = frozenset({
     '/api/auth/recovery-reset',
     '/api/auth/plex/start',          # sign in with plex: the pin, bound to this session
     '/api/auth/plex/check',          # sign in with plex: poll it, sign in on approval
+    '/api/auth/plex/home',           # sign in with plex: the plex home user picked (#2612)
 })
 
 

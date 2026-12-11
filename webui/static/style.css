@@ -69271,6 +69271,72 @@ body.src-modal-open { overflow: hidden; }
     opacity: 0.6;
     cursor: wait;
 }
+/* plex home users after sign in with plex (#2612, plex-signin.ts) */
+.login-plex-home {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 4px;
+}
+.login-plex-home-title {
+    margin: 0;
+    text-align: center;
+    font-weight: 600;
+    color: var(--fg-a80);
+}
+.login-plex-home-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+    gap: 8px;
+}
+.login-plex-home-user {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 6px;
+    border-radius: var(--radius-control);
+    border: 1px solid var(--fg-a12);
+    background: var(--fg-a04);
+    color: inherit;
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    transition: background var(--dur-fast) ease, border-color var(--dur-fast) ease;
+}
+.login-plex-home-user img {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    object-fit: cover;
+}
+.login-plex-home-user:hover,
+.login-plex-home-user.is-picked {
+    background: var(--fg-a08);
+    border-color: var(--fg-a30);
+}
+.login-plex-home-user:focus-visible {
+    outline: 2px solid var(--fg-a40);
+    outline-offset: 2px;
+}
+.login-plex-home-pin {
+    display: flex;
+    gap: 8px;
+}
+.login-plex-home-pin[hidden] {
+    display: none;
+}
+.login-plex-home-pin input {
+    flex: 1;
+    min-width: 0;
+    padding: 10px 12px;
+    border-radius: var(--radius-control);
+    border: 1px solid var(--fg-a20);
+    background: var(--fg-a04);
+    color: inherit;
+    font: inherit;
+    letter-spacing: 0.3em;
+}
 
 /* sign in with oidc on the login screen (webui/src/shell/oidc-signin.ts).
    same shape as plex's, in the theme accent since the provider is anyone's */
