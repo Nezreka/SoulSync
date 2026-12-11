@@ -144,7 +144,10 @@ RUN curl -fsSL https://deno.land/install.sh | DENO_INSTALL=/usr/local sh && \
 # tool both load it. the build stops here if python doesn't get it
 COPY --from=builder /opt/sqlite/lib/libsqlite3.so.0 /usr/local/lib/libsqlite3.so.0
 COPY --from=builder /opt/sqlite/bin/sqlite3 /usr/local/bin/sqlite3
-RUN ldconfig && python -c "import sqlite3; v = tuple(map(int, sqlite3.sqlite_version.split('.'))); \
+# /usr/local/lib first on every platform: debian reads /etc/ld.so.conf.d in
+# name order, and on arm64 aarch64-linux-gnu.conf sorts before libc.conf (which
+# lists /usr/local/lib), so its own 3.46.1 won there (dev nightly, dec 11)
+RUN echo /usr/local/lib > /etc/ld.so.conf.d/00-soulsync-sqlite.conf && ldconfig && python -c "import sqlite3; v = tuple(map(int, sqlite3.sqlite_version.split('.'))); \
 print('sqlite', sqlite3.sqlite_version); assert v >= (3, 51, 3), 'sqlite without the WAL-reset fix'" && \
     sqlite3 :memory: "select 'sqlite3 tool ' || sqlite_version()"
 
