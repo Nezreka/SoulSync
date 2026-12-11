@@ -96,7 +96,10 @@ export const RELEASES: Release[] = [
       "Keep only the songs you like: Stop wanting the missing songs in an album's menu takes the songs you don't have off your Wishlist for good, and they read not wanted in the tracklist (#2594).",
       "Audiobook requests made in ReadMeABook can be picked up and filled by SoulSync for the asker's profile, and ReadMeABook marks them available once its scan finds the book (#2592).",
       "Torrents you add to the download client yourself, in SoulSync's video category or a library's own, can be picked up, tracked on Downloads and imported like a grab (#2570).",
-      "Fixes across #2454 to #2594: the Requests button stays while anything is on the way (#2593), re-tag keeps a version word like (Instrumental) the library title leaves out (#2549), a preferred genre source (#2487), Deezer credits (#2486), a highest sample rate per quality target (#2481), 96 and 192 kHz fake lossless (#2482), the lossy copy for lossy downloads (#2496), quarantine deletes that settle the song (#2519), a slow slskd that isn't empty (#2500), Navidrome libraries and covers (#2480, #2520), unowned songs and guest artists in music apps (#2512, #2514, #2515), Lidarr-style names (#2454), no automatic disc folders (#2509), Plex's scan check (#2507), Cache health's Clean up now (#2478), Windows Plex paths on a Linux server (#2571), custom format scores per profile (#2455), conversion slots a paused player held (#2575), unowned music in apps (#2574), Re-tag switched off (#2576), a deleted song not downloaded again (#2591), deleted ListenBrainz playlists staying deleted (#2590), setup on a fresh install (#2578), lock contention on big libraries (#2579 to #2583), phone layouts (#2569) and a faster bell.",
+      "Sign in with Plex shows everyone in your Plex Home, asks for their PIN when they have one, and signs each person in to their own profile, never with the home admin's rights (#2612).",
+      'Big installs stay quick: the Wishlist reads once and shares it, Discover warms the people using SoulSync and waits out the library upgrade, and startup backfills stop rescanning on every boot (#2613, #2614, #2615).',
+      'ReadMeABook users map to profiles by their id, unmatched requests are held, stuck searching requests can be taken over, and the connection test counts what would import (#2602, #2604, #2605, #2606).',
+      "Fixes across #2454 to #2615: the wrong-song check waits for your pick instead of retagging (#2609, #2610, #2611), a blocked Beatport points at FlareSolverr (#2608), a reopened setup keeps your saved secrets (#2607), the Requests button stays while anything is on the way (#2593), re-tag keeps a version word like (Instrumental) the library title leaves out (#2549), a preferred genre source (#2487), Deezer credits (#2486), a highest sample rate per quality target (#2481), 96 and 192 kHz fake lossless (#2482), the lossy copy for lossy downloads (#2496), quarantine deletes that settle the song (#2519), a slow slskd that isn't empty (#2500), Navidrome libraries and covers (#2480, #2520), unowned songs and guest artists in music apps (#2512, #2514, #2515), Lidarr-style names (#2454), no automatic disc folders (#2509), Plex's scan check (#2507), Cache health's Clean up now (#2478), Windows Plex paths on a Linux server (#2571), custom format scores per profile (#2455), conversion slots a paused player held (#2575), unowned music in apps (#2574), Re-tag switched off (#2576), a deleted song not downloaded again (#2591), deleted ListenBrainz playlists staying deleted (#2590), setup on a fresh install (#2578), lock contention on big libraries (#2579 to #2583), phone layouts (#2569) and a faster bell.",
     ],
     items: [
       {
@@ -243,9 +246,15 @@ export const RELEASES: Release[] = [
         page: 'settings',
       },
       {
+        title: 'Plex Home sign in',
+        icon: 'user',
+        desc: 'Sign in with Plex shows everyone in your Plex Home and signs each person in to their own profile, with their PIN when they have one (#2612).',
+        page: 'settings',
+      },
+      {
         title: 'Fixes',
         icon: 'wrench',
-        desc: 'A preferred genre source (#2487), Deezer credits (#2486), sample rate caps (#2481), fake lossless at 96 and 192 kHz (#2482), the lossy copy (#2496), quarantine (#2519), a slow slskd (#2500), Navidrome folders and covers (#2480, #2520), music apps (#2512, #2514, #2515), a hidden recycle bin (#2526), the wishlist heart (#2551), genre findings (#2552), wishlist duplicates (#2557), video wishlist cards (#2559), Windows Plex paths (#2571), a deleted song not coming back (#2591), the Requests button (#2593) and more across #2454 to #2594.',
+        desc: 'A preferred genre source (#2487), Deezer credits (#2486), sample rate caps (#2481), fake lossless at 96 and 192 kHz (#2482), the lossy copy (#2496), quarantine (#2519), a slow slskd (#2500), Navidrome folders and covers (#2480, #2520), music apps (#2512, #2514, #2515), a hidden recycle bin (#2526), the wishlist heart (#2551), genre findings (#2552), wishlist duplicates (#2557), video wishlist cards (#2559), Windows Plex paths (#2571), a deleted song not coming back (#2591), the Requests button (#2593), the wrong-song check waiting for your pick (#2609), Beatport and FlareSolverr (#2608), faster big installs (#2613 to #2615) and more across #2454 to #2615.',
         page: 'library',
       },
     ],
