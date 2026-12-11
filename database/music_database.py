@@ -11121,6 +11121,22 @@ class MusicDatabase:
             logger.error(f"Error verifying password for profile {profile_id}: {e}")
             return False
 
+    def profile_password_state(self, profile_id: int) -> Optional[bool]:
+        """True/False when the profile does or doesn't have a login password;
+        None when it couldn't be read (a busy or failing database). the
+        anti-lockout check needs to tell those apart: "set a password first"
+        for a read that failed sent a wizard that had just set one round in
+        circles (#2607)."""
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("SELECT password_hash FROM profiles WHERE id = ?", (profile_id,))
+                row = cursor.fetchone()
+                return bool(row and row['password_hash'])
+        except Exception as e:
+            logger.error(f"Error checking password for profile {profile_id}: {e}")
+            return None
+
     def profile_has_password(self, profile_id: int) -> bool:
         try:
             with self._get_connection() as conn:
