@@ -170,3 +170,27 @@ def test_a_slow_pass_is_recounted_less_often(monkeypatch):
     assert wq._snapshot_ttl({}) == wq.PROGRESS_SNAPSHOT_TTL
     assert wq._snapshot_ttl({"cost": 30.0}) == 300.0
     assert wq._snapshot_ttl({"cost": 500.0}) == wq._SNAPSHOT_TTL_MAX
+
+
+def test_the_fast_pass_reads_no_table_inside_a_long_transaction(conn):
+    """each owned-id step ends its transaction: a pass kept as one read held
+    its snapshot for twenty minutes and no checkpoint could get past it"""
+    seen = []
+
+    class Spy:
+        def __init__(self, raw):
+            self._raw = raw
+
+        def __getattr__(self, name):
+            return getattr(self._raw, name)
+
+        def execute(self, sql, *args):
+            text = " ".join(str(sql).split())
+            if text.startswith("SELECT COUNT(*) FROM temp.") or text.startswith("SELECT a.service"):
+                seen.append(self._raw.in_transaction)
+            return self._raw.execute(sql, *args)
+
+    data = wq._compute_progress_fast(Spy(conn))
+    assert "attempts" in data["track"]
+    assert seen and not any(seen)
+    assert not conn.in_transaction

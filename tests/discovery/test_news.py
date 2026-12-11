@@ -830,3 +830,33 @@ def test_watched_artists_in_the_news_notify_only_when_asked_and_only_new(tmp_pat
     sent.clear()
     N.match_profile(d, 1, full=True)
     assert sent == []
+
+
+def test_a_full_rematch_matches_before_it_writes(tmp_path, monkeypatch):
+    """the old matches are deleted next to the new ones: deleted first, the
+    write lock was held through the whole matching pass"""
+    d = _profile_db(tmp_path)
+    d.add_artist_to_watchlist("sp-ts", "Taylor Swift", profile_id=1, source="spotify")
+    _stories(d, _item("Taylor Swift breaks a record", link="https://s.test/1"),
+             _item("Nothing about anyone", link="https://s.test/4"))
+    N.match_profile(d, 1)
+    open_while_matching = []
+    real = N.Matcher.match
+    seen_conns = []
+    real_connect = N._connect
+
+    def connect(database):
+        conn = real_connect(database)
+        seen_conns.append(conn)
+        return conn
+
+    monkeypatch.setattr(N, "_connect", connect)
+
+    def spy2(self, *args, **kwargs):
+        open_while_matching.append(any(c.in_transaction for c in seen_conns))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(N.Matcher, "match", spy2)
+    N.match_profile(d, 1, full=True)
+    assert open_while_matching and not any(open_while_matching)
+    assert [s["title"] for s in N.read_stories(d, 1)["stories"]] == ["Taylor Swift breaks a record"]

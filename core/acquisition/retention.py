@@ -79,31 +79,44 @@ HISTORY_BATCH = 5000
 def _prune_history(conn, cutoff: str, has_grabs: bool) -> int:
     """old history rows of nothing kept, a batch per transaction. review 4
     R4-C-7: the first sweep after years of journal deleted it all in one
-    transaction, holding the write lock while other writers waited"""
+    transaction, holding the write lock while other writers waited.
+
+    each batch is found by a plain read first and only then deleted by rowid
+    (the same conditions checked again), so the write lock covers the delete
+    and not the search through the whole journal: the search inside BEGIN
+    IMMEDIATE held every other writer 7-17 s per batch (dec 11)"""
     kept_request = "request_id IN (SELECT id FROM acquisition_requests)"
     kept_grab = "download_id IN (SELECT download_id FROM acquisition_grabs)" if has_grabs else "0"
+    conditions = (f"created_at < ? AND event_type NOT IN ({_marks(_KEEP_EVENTS)})"
+                  f" AND NOT (request_id IS NOT NULL AND {kept_request})"
+                  f" AND NOT (download_id IS NOT NULL AND {kept_grab})")
+    params = (cutoff, *_KEEP_EVENTS)
     removed = 0
     while True:
+        if getattr(conn, 'in_transaction', False):
+            conn.commit()
+        rowids = [row[0] for row in conn.execute(
+            f"SELECT rowid FROM acquisition_history WHERE {conditions} LIMIT ?",
+            (*params, HISTORY_BATCH)).fetchall()]
+        if not rowids:
+            return removed
+        batch = 0
         conn.execute("BEGIN IMMEDIATE")
         try:
             conn.execute("INSERT INTO acquisition_history_prune_gate(open) VALUES (1)")
-            cur = conn.execute(
-                f"""DELETE FROM acquisition_history WHERE rowid IN (
-                        SELECT rowid FROM acquisition_history
-                         WHERE created_at < ?
-                           AND event_type NOT IN ({_marks(_KEEP_EVENTS)})
-                           AND NOT (request_id IS NOT NULL AND {kept_request})
-                           AND NOT (download_id IS NOT NULL AND {kept_grab})
-                         LIMIT ?)""",
-                (cutoff, *_KEEP_EVENTS, HISTORY_BATCH))
-            batch = max(cur.rowcount, 0)
+            for start in range(0, len(rowids), 500):
+                part = rowids[start:start + 500]
+                cur = conn.execute(
+                    f"DELETE FROM acquisition_history WHERE rowid IN ({_marks(part)})"
+                    f" AND {conditions}", (*part, *params))
+                batch += max(cur.rowcount, 0)
             conn.execute("DELETE FROM acquisition_history_prune_gate")
             conn.commit()
         except Exception:
             conn.rollback()
             raise
         removed += batch
-        if batch < HISTORY_BATCH:
+        if len(rowids) < HISTORY_BATCH:
             return removed
 
 
