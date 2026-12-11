@@ -140,6 +140,8 @@ class ConfigManager:
         'security.oidc_client_secret',
         # the seerr in front of soulsync (#2324)
         'seerr_compat.seerr_api_key',
+        # readmeabook's api token (#2592)
+        'readmeabook.api_token',
         # give back (#2335): the person's musicbrainz tokens, the pkce
         # verifier of a link in progress, a self-registered app's secret
         'giveback.musicbrainz_auth',
@@ -785,6 +787,16 @@ class ConfigManager:
                 # availability go back. empty = the webhook alone
                 "seerr_url": "",
                 "seerr_api_key": "",
+            },
+            # audiobook requests made in readmeabook, picked up and filled by
+            # soulsync (#2592). off by default. profile_id 0: no profile picked
+            # yet, nothing is imported until the admin picks one
+            "readmeabook": {
+                "enabled": False,
+                "url": "",
+                "api_token": "",
+                "interval_seconds": 60,
+                "profile_id": 0,
             },
             # ai clients over /mcp, with an api key. off by default
             "mcp": {
