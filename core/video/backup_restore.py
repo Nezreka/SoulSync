@@ -106,38 +106,41 @@ def stage_restore(name: str) -> Dict[str, Any]:
     src = _resolve(name)
     if not src or src.endswith(("-wal", "-shm")):
         return {"ok": False, "error": "Unknown backup."}
-    if not is_healthy(src):
-        return {"ok": False, "error": "That backup failed its integrity check — not staging it."}
-    newer = _newer_schema(src)
-    if newer:
-        return {"ok": False, "error": newer}
-    from core.db_integrity import room_for
-    short = room_for(_db_path(), os.path.getsize(src))
-    if short:
-        return {"ok": False, "error": short}
-    pending = _pending_path()
-    # staged under another name and only renamed into place once it is whole
-    # and checked: startup swaps in whatever is called .restore-pending, and
-    # a restart during the copy (the page says "restart to apply") swapped in
-    # half a database
-    partial = pending + ".tmp"
-    try:
-        s, d = sqlite3.connect(src), sqlite3.connect(partial)
+    from core.db_integrity import readable_copy
+    # a backup on a NAS is read over once and checked from that copy (#2599)
+    with readable_copy(src, _db_path()) as readable:
+        if not is_healthy(readable):
+            return {"ok": False, "error": "That backup failed its integrity check — not staging it."}
+        newer = _newer_schema(readable)
+        if newer:
+            return {"ok": False, "error": newer}
+        from core.db_integrity import room_for
+        short = room_for(_db_path(), os.path.getsize(src))
+        if short:
+            return {"ok": False, "error": short}
+        pending = _pending_path()
+        # staged under another name and only renamed into place once it is whole
+        # and checked: startup swaps in whatever is called .restore-pending, and
+        # a restart during the copy (the page says "restart to apply") swapped in
+        # half a database
+        partial = pending + ".tmp"
         try:
-            s.backup(d)
-        finally:
-            d.close()
-            s.close()
-        if not is_healthy(partial):
-            raise sqlite3.DatabaseError("the staged copy failed its integrity check")
-        os.replace(partial, pending)
-    except (sqlite3.Error, OSError) as e:
-        for leftover in (partial, partial + "-wal", partial + "-shm"):
+            s, d = sqlite3.connect(readable), sqlite3.connect(partial)
             try:
-                os.remove(leftover)
-            except OSError:
-                pass
-        return {"ok": False, "error": "Could not stage the backup: %s" % e}
+                s.backup(d)
+            finally:
+                d.close()
+                s.close()
+            if not is_healthy(partial):
+                raise sqlite3.DatabaseError("the staged copy failed its integrity check")
+            os.replace(partial, pending)
+        except (sqlite3.Error, OSError) as e:
+            for leftover in (partial, partial + "-wal", partial + "-shm"):
+                try:
+                    os.remove(leftover)
+                except OSError:
+                    pass
+            return {"ok": False, "error": "Could not stage the backup: %s" % e}
     logger.warning("video restore STAGED from %s — applies on next restart", os.path.basename(src))
     return {"ok": True, "pending": os.path.basename(src)}
 

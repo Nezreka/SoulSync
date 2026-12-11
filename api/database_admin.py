@@ -1600,60 +1600,64 @@ def restore_backup_endpoint(filename):
 
         from core import db_integrity as dbi
 
-        # 1. the backup itself, before anything is touched. nothing checked it:
-        #    a backup that had gone bad on disk was written straight over the
-        #    live database.
-        if not dbi.is_healthy(backup_path):
-            return jsonify({"success": False, "backup_corrupt": True,
-                            "error": "That backup failed its integrity check, so it was not restored. "
-                                     "Your database is untouched."}), 409
-        # 2. a database from a NEWER SoulSync: this version doesn't know its
-        #    tables, and nothing would migrate it back
-        problem = _restore_schema_problem(db_path, backup_path, dbi)
-        if problem:
-            return jsonify({"success": False, "newer_schema": True, "error": problem}), 409
-        # 3. room for the copy of the current database that is kept first
-        short = dbi.room_for(db_path, os.path.getsize(db_path) if os.path.exists(db_path) else 0)
-        if short:
-            return jsonify({"success": False, "no_space": True,
-                            "error": short + " Nothing was changed."}), 507
-        if not dbi.backup_lock.acquire(blocking=False):
-            return jsonify({"success": False, "busy": True,
-                            "error": "Another backup or restore is running. Try again when it finishes."}), 409
-        try:
-            # 4. keep what is there now, as a verified copy OUTSIDE the rolling
-            #    backups: it used to be one of them, so the next backup could
-            #    rotate away the only way back. if it can't be made, stop here.
-            safety_ts = datetime.now().strftime('%Y%m%d_%H%M%S')
-            safety_filename = f"music_library.db.pre-restore_{safety_ts}"
-            safety_path = os.path.join(db_dir, safety_filename)
+        # a backup on another drive (a NAS) is read over in one pass and
+        # checked and restored from that copy: checked in place over NFS it
+        # took an hour (#2599)
+        with dbi.readable_copy(backup_path, db_path) as readable:
+            # 1. the backup itself, before anything is touched. nothing checked it:
+            #    a backup that had gone bad on disk was written straight over the
+            #    live database.
+            if not dbi.is_healthy(readable):
+                return jsonify({"success": False, "backup_corrupt": True,
+                                "error": "That backup failed its integrity check, so it was not restored. "
+                                         "Your database is untouched."}), 409
+            # 2. a database from a NEWER SoulSync: this version doesn't know its
+            #    tables, and nothing would migrate it back
+            problem = _restore_schema_problem(db_path, readable, dbi)
+            if problem:
+                return jsonify({"success": False, "newer_schema": True, "error": problem}), 409
+            # 3. room for the copy of the current database that is kept first
+            short = dbi.room_for(db_path, os.path.getsize(db_path) if os.path.exists(db_path) else 0)
+            if short:
+                return jsonify({"success": False, "no_space": True,
+                                "error": short + " Nothing was changed."}), 507
+            if not dbi.backup_lock.acquire(blocking=False):
+                return jsonify({"success": False, "busy": True,
+                                "error": "Another backup or restore is running. Try again when it finishes."}), 409
             try:
-                dbi.safe_backup(db_path, safety_path, verify_source=False)
-            except Exception as e:  # noqa: BLE001 - no way back, no restore
-                logger.error("restore stopped: the safety copy could not be made: %s", e)
-                return jsonify({"success": False,
-                                "error": "Could not keep a copy of the current database first, so "
-                                         f"nothing was restored. ({e})"}), 500
-            _prune_pre_restore_copies(db_dir)
+                # 4. keep what is there now, as a verified copy OUTSIDE the rolling
+                #    backups: it used to be one of them, so the next backup could
+                #    rotate away the only way back. if it can't be made, stop here.
+                safety_ts = datetime.now().strftime('%Y%m%d_%H%M%S')
+                safety_filename = f"music_library.db.pre-restore_{safety_ts}"
+                safety_path = os.path.join(db_dir, safety_filename)
+                try:
+                    dbi.safe_backup(db_path, safety_path, verify_source=False)
+                except Exception as e:  # noqa: BLE001 - no way back, no restore
+                    logger.error("restore stopped: the safety copy could not be made: %s", e)
+                    return jsonify({"success": False,
+                                    "error": "Could not keep a copy of the current database first, so "
+                                             f"nothing was restored. ({e})"}), 500
+                _prune_pre_restore_copies(db_dir)
 
-            # Restore using SQLite backup API (handles concurrent access safely)
-            from database.music_database import close_database, get_database
-            close_database()
+                # Restore using SQLite backup API (handles concurrent access safely)
+                from database.music_database import close_database, get_database
+                close_database()
 
-            src_restore = sqlite3.connect(backup_path)
-            dst_restore = sqlite3.connect(db_path)
-            try:
-                src_restore.backup(dst_restore)
+                src_restore = sqlite3.connect(readable)
+                dst_restore = sqlite3.connect(db_path)
+                try:
+                    src_restore.backup(dst_restore)
+                finally:
+                    dst_restore.close()
+                    src_restore.close()
+                # 5. the restored file is whatever schema the backup had. opening it
+                #    must run the migrations again; they are remembered as done for
+                #    this path, so an older backup ran on unmigrated tables until the
+                #    next restart ("no such table").
+                _forget_database_initialized(db_path)
             finally:
-                dst_restore.close()
-                src_restore.close()
-            # 5. the restored file is whatever schema the backup had. opening it
-            #    must run the migrations again; they are remembered as done for
-            #    this path, so an older backup ran on unmigrated tables until the
-            #    next restart ("no such table").
-            _forget_database_initialized(db_path)
-        finally:
-            dbi.backup_lock.release()
+                dbi.backup_lock.release()
         # 6. the settings live in this database. the ones in memory are the old
         #    database's, and the next settings save would write them over the
         #    restored ones.

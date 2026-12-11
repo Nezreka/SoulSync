@@ -360,7 +360,9 @@ def _prepare(job_id: str, folder: str, dbs: List[Tuple[str, str]], include_key: 
                         raise _Cancelled()
                     _export["stage"] = {"check": f"Checking the {label.lower()} database",
                                         "copy": f"Copying the {label.lower()} database",
-                                        "verify": f"Checking the {label.lower()} copy"}.get(stage, stage)
+                                        "verify": f"Checking the {label.lower()} copy",
+                                        "transfer": f"Moving the {label.lower()} copy to the backup folder",
+                                        "confirm": f"Reading the {label.lower()} copy back"}.get(stage, stage)
                     if stage == "copy" and done:
                         _export["done"] = base + done
 
