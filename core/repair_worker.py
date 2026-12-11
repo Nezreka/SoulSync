@@ -468,6 +468,32 @@ def _split_acoustid_credit(credit: str) -> List[str]:
         return [credit] if credit else []
 
 
+def _acoustid_lead_artist(conn, credit: str, credited: List[str]) -> str:
+    """The artist an accepted fingerprint files under (#2609).
+
+    The whole credit when the library knows it ("Iron & Wine", a band whose
+    name has an ampersand) or when nothing better is known. Otherwise the
+    first credited name the library already has ("€URO TRA$H & Almanac" goes
+    to €URO TRA$H), so a collaboration never becomes an artist of its own.
+    """
+    def known(name: str) -> bool:
+        if not name:
+            return False
+        try:
+            return conn.execute(
+                "SELECT 1 FROM lib2_artists WHERE LOWER(name)=LOWER(?) LIMIT 1",
+                (name,)).fetchone() is not None
+        except Exception:  # noqa: BLE001 - unknown is the safe answer
+            return False
+
+    if len(credited) < 2 or known(credit):
+        return credit
+    for name in credited:
+        if known(name):
+            return name
+    return credit
+
+
 def _resolve_file_path(file_path, transfer_folder, download_folder=None,
                        config_manager=None, plex_client=None):
     """Resolve a stored DB path to an actual file on disk.
@@ -7006,11 +7032,26 @@ class RepairWorker:
 
     def _fix_acoustid_mismatch(self, entity_type, entity_id, file_path, details):
         """Fix an AcoustID mismatch. Actions:
-           'retag' (default): Update DB title/artist to match the actual audio content
+           'retag': Update DB title/artist to match the actual audio content
            'redownload': Add the expected (correct) track to wishlist and delete the wrong file
            'delete': Just delete the wrong file and DB record
+
+        There is no default (#2609 #2610 #2611). A fingerprint also matches a
+        sample, a shared beat or an instrumental (a G-Unit freestyle over The
+        Game's "Hot Shit", ARTBAT's "Walking" over "Walking on Thin Ice"), and
+        a Fix All that retagged on its own wrote those guesses into the files
+        and filed them under other artists. Every finding needs a person's
+        pick; a bulk run leaves them for one.
         """
-        fix_action = details.get('_fix_action', 'retag')
+        fix_action = details.get('_fix_action')
+        if not fix_action:
+            return {
+                'success': False,
+                'skipped_by_design': True,
+                'needs_you': 'acoustid_pick',
+                'error': ('A fingerprint can match a sample or a shared beat, so this one needs '
+                          'you: open it and pick Retag, Re-download or Delete.'),
+            }
         track_id = entity_id
         stale = _stale_legacy_subject(track_id)
         if stale:
@@ -7145,7 +7186,12 @@ class RepairWorker:
                 find_or_create_artist,
                 find_or_create_track,
             )
-            artist_id = find_or_create_artist(conn, actual_artist, source='acoustid')
+            # the lead of the credit, never the whole credit: "€URO TRA$H &
+            # Almanac" became an artist of its own with one single (#2609). the
+            # full credit still goes into the file's artist tag below
+            credited = _split_acoustid_credit(actual_artist)
+            lead_artist = _acoustid_lead_artist(conn, actual_artist, credited)
+            artist_id = find_or_create_artist(conn, lead_artist, source='acoustid')
             album_id = find_or_create_album(
                 conn,
                 artist_id,
@@ -7160,6 +7206,11 @@ class RepairWorker:
                 actual_title,
                 track_number=details.get('track_number') or 1,
             )
+            if len(credited) > 1:
+                # the track keeps the whole credit the fingerprint named
+                conn.execute(
+                    "UPDATE lib2_tracks SET track_artist=COALESCE(NULLIF(track_artist,''), ?) "
+                    "WHERE id=?", (actual_artist, actual_track_id))
             file_ids = [int(value) for value in
                         (details.get('library_v2') or {}).get('file_ids') or []]
             if file_ids:
