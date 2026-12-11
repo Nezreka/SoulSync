@@ -107,6 +107,22 @@ def run_service_test(service, test_config):
                          return True, f"{fallback_name} connection successful! (Spotify not configured)"
             else:
                  return False, "Music service authentication failed. Check credentials and complete OAuth flow in browser if prompted."
+        elif service == "tidal_download":
+            # the download source (#2616): its own oauth session in the
+            # orchestrator, not the metadata client's api keys. tested on its
+            # own, so another source in hybrid mode can't answer for it
+            if download_orchestrator is None:
+                return False, "Download orchestrator failed to initialize. Check server logs for startup errors."
+            tidal_dl = download_orchestrator.client("tidal") if hasattr(download_orchestrator, 'client') else None
+            if tidal_dl is None:
+                return False, "The Tidal download source isn't loaded. Check server logs for startup errors."
+            try:
+                import tidalapi as _tidalapi  # noqa: F401
+            except ImportError:
+                return False, "Tidal downloads need the tidalapi package, which isn't installed."
+            if not tidal_dl.is_authenticated():
+                return False, "Tidal isn't signed in for downloads. Press Authenticate and finish the sign in on Tidal's page."
+            return True, "Tidal download source signed in. Downloads will use this session."
         elif service == "tidal":
             temp_client = TidalClient()
             if temp_client.is_authenticated():
