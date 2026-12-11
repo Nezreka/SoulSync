@@ -60,6 +60,9 @@ OPTED_IN = {
     "player.video_catalog": A.PLAYBACK,
     "player.youtube_poster": A.PLAYBACK,
     "video_api.video_discover_morelike": A.PLAYBACK,
+    # the apps' search asks tmdb for what the library doesn't have; refused,
+    # the app's Request tab never showed
+    "video_api.video_search": A.PLAYBACK,
     "player.collections": A.PLAYBACK,
     "player.youtube_home": A.PLAYBACK,
     "player.youtube_channel": A.PLAYBACK,
@@ -435,3 +438,21 @@ def test_an_unknown_path_is_refused_too(tokens):
     client = web_server.app.test_client()
     assert _refused(client, tokens["live"], "GET", "/api/no/such/route") == (403, "device_not_allowed")
     assert _refused(client, tokens["live"], "GET", "/static/style.css") == (403, "device_not_allowed")
+
+
+def test_a_device_can_search_tmdb_for_what_the_library_lacks(tokens, monkeypatch):
+    """the app's 'Not in your library' row and Request tab read /api/video/search
+    with the device token; the route didn't opt in, so it was refused and the
+    row never showed on a phone or a tv"""
+    from core.video.enrichment import engine as E
+
+    class _Engine:
+        def search(self, q):
+            return [{"kind": "movie", "tmdb_id": 1401586, "title": "Sonic the Hedgehog 4",
+                     "library_id": None}]
+
+    monkeypatch.setattr(E, "get_video_enrichment_engine", lambda: _Engine())
+    client = web_server.app.test_client()
+    r = client.get("/api/video/search?q=sonic", headers={"X-Device-Token": tokens["admin"]})
+    assert r.status_code == 200, r.get_data(as_text=True)[:200]
+    assert r.get_json()["results"][0]["title"] == "Sonic the Hedgehog 4"
