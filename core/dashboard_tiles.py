@@ -8,7 +8,7 @@ rows, and never a reason for the count to fail: every error is an empty list.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from utils.logging_config import get_logger
 
@@ -53,10 +53,13 @@ def _sleeve(track: Any) -> str:
     return _loadable(album.get("image_url"))
 
 
-def wished_sleeves(database, profile_id: int, limit: int = LIMIT) -> List[Dict[str, str]]:
-    """The covers of the songs most recently wished for, one per album."""
+def wished_sleeves(database, profile_id: int, limit: int = LIMIT,
+                   tracks: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, str]]:
+    """The covers of the songs most recently wished for, one per album.
+    ``tracks``: the wishlist already read (the tiles read it once, #2613)."""
     try:
-        tracks = database.get_wishlist_tracks(profile_id=profile_id) or []
+        if tracks is None:
+            tracks = database.get_wishlist_tracks(profile_id=profile_id) or []
         sleeves: List[Dict[str, str]] = []
         seen = set()
         # the wishlist reads oldest first (retry order): the tile shows the newest
@@ -121,14 +124,16 @@ def _first_artist(data: Dict[str, Any]) -> str:
     return str(first or "")
 
 
-def wishlist_facts(database, profile_id: int) -> Dict[str, Any]:
+def wishlist_facts(database, profile_id: int,
+                   tracks: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """What the wished count is made of: how many releases and artists the
     tracks come from, how many are album tracks, singles or from an EP, and
     the newest wish."""
     facts: Dict[str, Any] = {"albums": 0, "artists": 0,
                              "kinds": {"album": 0, "single": 0, "ep": 0}, "newest": None}
     try:
-        tracks = database.get_wishlist_tracks(profile_id=profile_id) or []
+        if tracks is None:
+            tracks = database.get_wishlist_tracks(profile_id=profile_id) or []
         albums, artists = set(), set()
         for track in tracks:
             data = track.get("spotify_data") if isinstance(track, dict) else None
