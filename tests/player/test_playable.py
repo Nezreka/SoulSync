@@ -217,10 +217,16 @@ def test_playable_says_how_and_never_where(client):
     body = client.get("/api/player/playable/track/file").get_json()
     took = body.pop("took_ms")
     assert isinstance(took, int) and took >= 0
+    # the token-stream address for a header-less player (roku): a signed
+    # token, never a place on disk
+    stream_url = body.pop("stream_url")
+    assert stream_url.startswith("/api/player/token-stream/track/file?ct=")
+    assert "song.flac" not in stream_url and "/tmp" not in stream_url
     assert body == {"success": True, "mode": "stream", "mime": "audio/flac", "duration": 200.0,
                     "url": "/api/player/stream/track/file", "via": "disk", "loudness": None}
     relayed = client.get("/api/player/playable/movie/relay?part=11").get_json()
     assert relayed["url"] == "/api/player/stream/movie/relay?part=11"
+    assert relayed["stream_url"].startswith("/api/player/token-stream/movie/relay?part=11&ct=")
     # codecs unknown ('maybe'): it plays as it is, the converted stream kept as the fallback
     assert relayed.get("fallback_url", "").startswith("/api/player/transcode/movie/relay")
     assert relayed["via"] == "media server"

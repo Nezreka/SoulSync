@@ -116,9 +116,14 @@ def no_profile_request_is_blocked(path: str, method: str) -> bool:
     # key-authed public api: the key is the credential there
     if path.startswith('/api/v1/') and not path.startswith('/api/v1/api-keys-internal'):
         return False
-    # signed short-lived Chromecast stream endpoints: HMAC ?ct= token is the credential there
-    if method in ('GET', 'OPTIONS') and (
+    # signed short-lived stream endpoints (Chromecast's, and the header-less
+    # player's token-stream): the HMAC ?ct= token is the credential there.
+    # HEAD rides on the whole block: a player probing the bytes before it
+    # plays sends one, and the cast answers already advertise it as a
+    # method they take
+    if method in ('GET', 'HEAD', 'OPTIONS') and (
         path.startswith('/api/player/cast-stream/') or path.startswith('/api/player/cast-hls/')
+        or path.startswith('/api/player/token-stream/')
     ):
         return False
     if method == 'GET' and path in _ALLOWED_GET:

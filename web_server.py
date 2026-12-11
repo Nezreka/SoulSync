@@ -1608,6 +1608,14 @@ def _guest_plays_only():
     return None
 
 
+def _path_for_log(full_path):
+    """a request path as it may be logged: the signed stream token in
+    ?ct= is a credential (docs/roku-stream-urls.md), so its value is
+    blanked. the parameter name and the rest of the query stay, so the
+    line still says what was asked for"""
+    return re.sub(r"([?&;]ct=)[^&\s\"'<>#)\]]+", r"\1***", full_path or "")
+
+
 @app.after_request
 def _log_slow_request(response):
     """Log slow HTTP requests so we can identify UI stall sources."""
@@ -1632,7 +1640,7 @@ def _log_slow_request(response):
             logger.warning(
                 "Slow request: %s %s -> %s in %.1fms (cpu %.0fms)",
                 request.method,
-                request.full_path.rstrip('?'),
+                _path_for_log(request.full_path.rstrip('?')),
                 response.status_code,
                 elapsed_ms,
                 cpu_ms,

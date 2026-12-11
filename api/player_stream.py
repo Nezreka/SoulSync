@@ -8,6 +8,12 @@ the player's own session and a paired device's token alike.
     GET /api/player/stream/<item_type>/<item_id>     its bytes, Range/206
                                                       (a song with ?convert=1:
                                                       what a browser plays)
+    GET /api/player/token-stream/<item_type>/<id>    the same bytes for a
+                                                      player that loads a url
+                                                      and can't send headers
+                                                      (roku): the cast token
+                                                      in ?ct= is the credential
+                                                      (docs/roku-stream-urls.md)
     GET /api/player/transcode/<item_type>/<item_id>  a video converted for a
                                                       browser as it streams
                                                       (?t= start, ?q= quality)
@@ -226,7 +232,29 @@ def playable(item_type, item_id):
                 _thumbs_bump(str(source.path))
             except Exception:  # noqa: BLE001 - it plays regardless
                 logger.debug("thumbnail bump failed", exc_info=True)
+    if out["mode"] == "stream":
+        # a player that loads a url and can't send its device token as a
+        # header (roku's video node) gets the token-stream address too:
+        # the same bytes, the cast token in ?ct= as the credential
+        out["stream_url"] = _token_stream_url(
+            item_type, item_id, part if part is not None else source.extra.get("part"), out)
     return jsonify({"success": True, **out})
+
+
+def _token_stream_url(item_type: str, item_id: str, part, out) -> str:
+    """the token-stream address for this playable answer: the cast token
+    (this profile, this item, this part, six hours) minted into ?ct=.
+    a converted song keeps its convert=1, like the plain url above"""
+    pid = int(getattr(g, "profile_id", 1) or 1)
+    part_str = str(part) if part not in (None, "") else None
+    ct = _sign_cast_token(pid, item_type, item_id, part_str)
+    args = []
+    if part_str is not None:
+        args.append(f"part={quote(part_str, safe='')}")
+    if item_type == "track" and "convert=1" in (out.get("url") or ""):
+        args.append("convert=1")
+    args.append(f"ct={quote(ct, safe='')}")
+    return f"/api/player/token-stream/{item_type}/{quote(item_id, safe='')}?" + "&".join(args)
 
 
 def _song_for_browser(source):
@@ -468,7 +496,6 @@ def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, bu
 @device_playback
 def stream(item_type, item_id):
     from core.player.playable import Refused, resolve
-    from core.player.relay import relay
     stopped = _admin_stopped(item_type, item_id)
     if stopped:
         return stopped
@@ -479,6 +506,17 @@ def stream(item_type, item_id):
     except Exception:  # noqa: BLE001
         logger.exception("stream failed for %s %s", item_type, item_id)
         return jsonify({"success": False, "error": "failed"}), 500
+    return _send_source(item_type, source)
+
+
+def _send_source(item_type, source):
+    """an admitted source's bytes: the file with ranges (a song a browser
+    can't play comes from its converted copy when ?convert=1 is asked),
+    the media server's answer relayed, or a refusal for a source that
+    plays from its own address. the stream route and the token-stream
+    route serve the same way; they differ only in how the caller was
+    let in"""
+    from core.player.relay import relay
     if source.mode == "file":
         path, mime = source.path, source.mime
         if item_type == "track" and request.args.get("convert"):
@@ -549,11 +587,15 @@ def _verify_cast_token(token: str, item_type: str, item_id: str) -> tuple[int, s
     import time
     if not token or "." not in token:
         return None
-    b64, sig = token.rsplit(".", 1)
-    expected = hmac.new(_cast_secret(), b64.encode("ascii"), hashlib.sha256).hexdigest()[:32]
-    if not hmac.compare_digest(sig, expected):
-        return None
+    # everything below sits in the one guard: a token is text a stranger
+    # typed, and junk on either side of the dot raises before it can be
+    # refused (non-ascii in .encode("ascii") and in compare_digest) —
+    # every malformed shape must read as "no token", never a 500
     try:
+        b64, sig = token.rsplit(".", 1)
+        expected = hmac.new(_cast_secret(), b64.encode("ascii"), hashlib.sha256).hexdigest()[:32]
+        if not hmac.compare_digest(sig, expected):
+            return None
         pad = "=" * (-len(b64) % 4)
         data = json.loads(base64.urlsafe_b64decode(b64 + pad).decode("utf-8"))
         if int(data.get("e", 0)) < int(time.time()):
@@ -903,6 +945,25 @@ def cast_stream(item_type, item_id):
         resp = relay(source.url, request.headers.get("Range"), source.mime)
         return _add_cast_cors(resp)
     return _add_cast_cors(jsonify({"success": False, "error": "external"})), 400
+
+
+@bp.route("/api/player/token-stream/<item_type>/<path:item_id>", methods=["GET"])
+@public
+def token_stream(item_type, item_id):
+    """the plain stream for a player that loads a url and can't send
+    headers (roku's video node): the cast token in ?ct= is the
+    credential, checked the cast routes' way (signature, expiry, the
+    item it was minted for), the profile is the token's, and the item
+    is resolved again under it. served exactly as /api/player/stream
+    serves it — no cast plan, no conversion of the picture. playable
+    mints the token into its stream_url (docs/roku-stream-urls.md)"""
+    pid, source, err = _resolve_cast_source(item_type, item_id)
+    if err is not None:
+        return err
+    stopped = _admin_stopped(item_type, item_id)
+    if stopped:
+        return stopped
+    return _send_source(item_type, source)
 
 
 @bp.route("/api/player/transcode/<item_type>/<path:item_id>", methods=["GET"])

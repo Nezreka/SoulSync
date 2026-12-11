@@ -1,0 +1,229 @@
+"""the token stream: playable mints a cast token into its stream_url so a
+player that loads a url and can't send headers (roku's video node) can
+play, and /api/player/token-stream checks that token the cast routes'
+way and serves the item as it is. the plain stream keeps its own checks."""
+
+from __future__ import annotations
+
+import time
+
+import pytest
+
+pytest.importorskip("flask")
+
+from flask import Flask  # noqa: E402
+
+import api.player_stream as PS  # noqa: E402
+import core.player.playable as P  # noqa: E402
+from core.player.playable import Refused, Source  # noqa: E402
+
+BYTES = b"0123456789abcdef" * 64
+
+
+@pytest.fixture()
+def route(monkeypatch, tmp_path):
+    import core.permission_store as PSTORE
+    import database.music_database as MDB
+    from core.player import transcode as T
+    f = tmp_path / "movie.mp4"
+    f.write_bytes(BYTES)
+    state = {"refuse": False, "parts": []}
+    src = Source("file", "video/mp4", path=str(f), duration=120.0,
+                 verdict={"verdict": "yes"}, extra={},
+                 private={"video_codec": "h264", "audio_codec": "aac", "height": 1080})
+
+    def resolve(item_type, item_id, part=None):
+        state["parts"].append(part)
+        if state["refuse"]:
+            raise Refused(403, "not_allowed", "That isn't part of your profile.")
+        return src
+    monkeypatch.setattr(P, "resolve", resolve)
+    monkeypatch.setattr(T, "ffmpeg_path", lambda: None)
+    monkeypatch.setattr(PSTORE, "context_for",
+                        lambda db, pid: {"is_admin": pid == 1, "perms": None, "source": "test"})
+    monkeypatch.setattr(MDB, "get_database", lambda: object())
+    app = Flask(__name__)
+    app.secret_key = "token-stream-test"
+    app.register_blueprint(PS.create_blueprint())
+    return app.test_client(), state, app
+
+
+def _stream_url(client):
+    body = client.get("/api/player/playable/movie/5").get_json()
+    assert body["success"], body
+    return body
+
+
+def test_playable_answers_the_plain_url_and_a_token_stream_url(route):
+    client, _, _app = route
+    body = _stream_url(client)
+    assert body["url"] == "/api/player/stream/movie/5"
+    url = body["stream_url"]
+    assert url.startswith("/api/player/token-stream/movie/5?ct="), url
+    token = url.split("ct=", 1)[1]
+    with _app.app_context():
+        assert PS._verify_cast_token(token, "movie", "5") == (1, None)
+
+
+def test_the_token_stream_url_plays_and_seeks(route):
+    client, _, _app = route
+    url = _stream_url(client)["stream_url"]
+    res = client.get(url)
+    assert res.status_code == 200 and res.data == BYTES
+    res = client.get(url, headers={"Range": "bytes=2-5"})
+    assert res.status_code == 206 and res.data == BYTES[2:6]
+    assert res.headers.get("Content-Range", "").startswith("bytes 2-5/")
+
+
+def test_the_plain_stream_still_plays_without_a_token(route):
+    client, _, _app = route
+    res = client.get("/api/player/stream/movie/5")
+    assert res.status_code == 200 and res.data == BYTES
+
+
+def test_the_token_binds_the_part_it_was_minted_for(route):
+    client, state, _app = route
+    body = client.get("/api/player/playable/movie/5?part=7").get_json()
+    url = body["stream_url"]
+    assert "part=7" in url
+    state["parts"].clear()
+    assert client.get(url).status_code == 200
+    assert state["parts"] == ["7"]   # the token's part, resolved under it
+
+
+def test_no_token_and_a_tampered_token_are_refused(route):
+    client, _, _app = route
+    res = client.get("/api/player/token-stream/movie/5")
+    assert res.status_code == 401 and res.get_json()["error"] == "invalid_cast_token"
+    token = _stream_url(client)["stream_url"].split("ct=", 1)[1]
+    bad = token[:-1] + ("0" if token[-1] != "0" else "1")
+    res = client.get(f"/api/player/token-stream/movie/5?ct={bad}")
+    assert res.status_code == 401 and res.get_json()["error"] == "invalid_cast_token"
+
+
+def test_a_token_for_another_item_is_refused(route):
+    client, _, _app = route
+    token = _stream_url(client)["stream_url"].split("ct=", 1)[1]
+    res = client.get(f"/api/player/token-stream/movie/6?ct={token}")
+    assert res.status_code == 401 and res.get_json()["error"] == "invalid_cast_token"
+    res = client.get(f"/api/player/token-stream/track/5?ct={token}")
+    assert res.status_code == 401
+
+
+def test_an_expired_token_is_refused(route, monkeypatch):
+    client, _, app = route
+    with monkeypatch.context() as m:
+        m.setattr(time, "time", lambda: 1_000_000)
+        with app.app_context():
+            old = PS._sign_cast_token(1, "movie", "5", None)
+    res = client.get(f"/api/player/token-stream/movie/5?ct={old}")
+    assert res.status_code == 401 and res.get_json()["error"] == "invalid_cast_token"
+
+
+def test_a_refused_item_mints_no_stream_url(route):
+    client, state, _app = route
+    state["refuse"] = True
+    res = client.get("/api/player/playable/movie/5")
+    assert res.status_code == 403 and "stream_url" not in (res.get_json() or {})
+
+
+def test_the_cast_token_endpoint_still_mints(route):
+    client, _, _app = route
+    res = client.post("/api/player/cast-token", json={"item_type": "movie", "item_id": "5"})
+    assert res.status_code == 200, res.get_json()
+    body = res.get_json()
+    assert body["token"] and "ct=" in body["stream_path"]
+
+
+def test_the_profile_gate_exempts_only_the_token_stream():
+    from core.security.session_profile import no_profile_request_is_blocked as blocked
+    assert blocked("/api/player/token-stream/movie/5", "GET") is False
+    assert blocked("/api/player/token-stream/movie/5", "POST") is True
+    # a player probing the bytes before it plays sends HEAD: the gate
+    # lets it through on the whole signed media-token block, the cast
+    # prefixes included (their answers advertise HEAD already)
+    assert blocked("/api/player/token-stream/movie/5", "HEAD") is False
+    assert blocked("/api/player/cast-stream/movie/5", "HEAD") is False
+    assert blocked("/api/player/cast-hls/movie/5/index.m3u8", "HEAD") is False
+    # the plain stream is as gated as it ever was
+    assert blocked("/api/player/stream/movie/5", "GET") is True
+    assert blocked("/api/player/stream/movie/5", "HEAD") is True
+    assert blocked("/api/player/cast-stream/movie/5", "GET") is False
+
+
+def test_a_non_ascii_token_is_a_refusal_not_a_crash(route):
+    client, _, _app = route
+    # junk on the payload side of the dot: it used to raise inside
+    # .encode("ascii"), before the signature could even be refused
+    res = client.get("/api/player/token-stream/movie/5",
+                     query_string={"ct": "café.0123456789abcdef0123456789abcdef"})
+    assert res.status_code == 401 and res.get_json()["error"] == "invalid_cast_token"
+    # junk on the signature side: it used to raise inside compare_digest
+    b64 = _stream_url(client)["stream_url"].split("ct=", 1)[1].split(".", 1)[0]
+    res = client.get("/api/player/token-stream/movie/5",
+                     query_string={"ct": f"{b64}.café"})
+    assert res.status_code == 401 and res.get_json()["error"] == "invalid_cast_token"
+    # the cast routes share the check, and gain the same manners
+    res = client.get("/api/player/cast-stream/movie/5",
+                     query_string={"ct": "café.0123456789abcdef0123456789abcdef"})
+    assert res.status_code == 401 and res.get_json()["error"] == "invalid_cast_token"
+
+
+def test_an_admin_stop_ends_the_token_stream(route):
+    """an admin stopped this profile's screen on this item (server
+    activity): the token stream is refused like the plain stream is,
+    with the admin's words"""
+    client, _, _app = route
+    from core.player import presence
+    url = _stream_url(client)["stream_url"]
+    presence._sessions.clear()
+    presence._stops.clear()
+    presence.beat(1, {"session": "tv", "item_type": "movie", "item_id": "5",
+                      "position": 1, "duration": 120, "playing": True})
+    presence.order_stop(1, "tv", "Bedtime")
+    try:
+        res = client.get(url)
+        assert res.status_code == 403
+        assert res.get_json() == {"success": False, "error": "stopped", "message": "Bedtime"}
+    finally:
+        presence._sessions.clear()
+        presence._stops.clear()
+
+
+def test_a_converted_tracks_stream_url_carries_convert_before_the_token(route, monkeypatch):
+    """a song whose plain url was given convert=1 (a browser can't play
+    it as it is) keeps convert=1 on its stream_url, ahead of the token"""
+    client, _, _app = route
+    from core.player import song_convert as SC
+
+    class Plan:
+        needed = True
+        mime = "audio/flac"
+        source = "ALAC"
+
+        def public(self, ready):
+            return {"from": "ALAC", "to": "FLAC", "ready": bool(ready)}
+
+    class Song:
+        plan = Plan()
+
+    src = Source("file", "audio/alac", path="/music/song.m4a", duration=200.0,
+                 verdict={"verdict": "yes"}, extra={}, private={})
+    monkeypatch.setattr(P, "resolve", lambda t, i, part=None: src)
+    monkeypatch.setattr(SC, "look", lambda path: Song())
+    monkeypatch.setattr(SC, "available", lambda: True)
+    monkeypatch.setattr(SC, "kick", lambda song: True)
+    body = client.get("/api/player/playable/track/9").get_json()
+    assert body["success"], body
+    assert body["url"] == "/api/player/stream/track/9?convert=1"
+    assert body["stream_url"].startswith("/api/player/token-stream/track/9?convert=1&ct="), body["stream_url"]
+
+
+def test_the_slow_request_log_blanks_the_token():
+    web_server = pytest.importorskip("web_server")
+    logged = web_server._path_for_log("/api/player/token-stream/movie/5?part=2&ct=abc.def0123")
+    assert logged == "/api/player/token-stream/movie/5?part=2&ct=***"
+    # nothing else about the path or the query is touched
+    assert web_server._path_for_log("/api/player/stream/movie/5?part=2") == "/api/player/stream/movie/5?part=2"
+    assert web_server._path_for_log("/api/discover/list?kind=movie&genre=10749") == \
+        "/api/discover/list?kind=movie&genre=10749"
