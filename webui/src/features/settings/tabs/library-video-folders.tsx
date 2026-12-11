@@ -1086,6 +1086,25 @@ export function drivePrefix(server: string, local: string) {
   };
 }
 
+/** drive checks two at a time. each one reads 40 files off the drive and can
+ *  take seconds on a nas; fired all at once they held every connection the
+ *  browser keeps to the server, and anything else clicked meanwhile (add a
+ *  device) waited behind them */
+const CHECKS_AT_ONCE = 2;
+let checksRunning = 0;
+const checkQueue: Array<() => void> = [];
+export async function queuedCheck<T>(run: () => Promise<T>): Promise<T> {
+  if (checksRunning >= CHECKS_AT_ONCE)
+    await new Promise<void>((resolve) => checkQueue.push(resolve));
+  checksRunning++;
+  try {
+    return await run();
+  } finally {
+    checksRunning--;
+    checkQueue.shift()?.();
+  }
+}
+
 function DriveMap({ loads }: { loads: number }) {
   const [drives, setDrives] = useState<Drive[] | null>(null);
   const [local, setLocal] = useState<Record<string, string>>({});
@@ -1119,12 +1138,16 @@ function DriveMap({ loads }: { loads: number }) {
     }
     setStatus((st) => ({ ...st, [server]: { text: 'Checking…', tone: 'busy' } }));
     try {
-      const r = await fetch(`${DRIVES_URL}/check`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ server, local: value }),
+      const res = await queuedCheck(async () => {
+        if ((localNow.current[server] || '').trim() !== value) return null; // typed on while queued
+        const r = await fetch(`${DRIVES_URL}/check`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ server, local: value }),
+        });
+        return (await r.json()) as { ok?: boolean; message?: string };
       });
-      const res = (await r.json()) as { ok?: boolean; message?: string };
+      if (!res) return;
       if ((localNow.current[server] || '').trim() !== value) return; // typed on meanwhile
       setStatus((st) => ({
         ...st,

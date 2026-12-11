@@ -13,6 +13,7 @@ import {
   VideoFoldersPanel,
   composeLines,
   drivePrefix,
+  queuedCheck,
   streamSummary,
   videoFoldersSummary,
 } from './library-video-folders';
@@ -338,6 +339,41 @@ describe('the rules', () => {
       sep: '\\',
     });
     expect(drivePrefix('/a/b', '/x/y')).toBeNull();
+  });
+});
+
+describe('drive checks', () => {
+  it('run two at a time, so they never hold every connection the browser has', async () => {
+    let running = 0;
+    let most = 0;
+    const releases: Array<() => void> = [];
+    const settle = async () => {
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    };
+    const all = Array.from({ length: 9 }, () =>
+      queuedCheck(async () => {
+        running++;
+        most = Math.max(most, running);
+        await new Promise<void>((resolve) => releases.push(resolve));
+        running--;
+      }),
+    );
+    try {
+      await settle();
+      expect(running).toBe(2);
+      // each one finishing lets exactly one more start
+      for (let done = 0; done < 7; done++) {
+        releases[done]();
+        await settle();
+        expect(running).toBe(2);
+      }
+      releases[7]();
+      releases[8]();
+      await Promise.all(all);
+      expect(most).toBe(2);
+    } finally {
+      releases.forEach((release) => release());
+    }
   });
 });
 
