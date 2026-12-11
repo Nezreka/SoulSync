@@ -2,15 +2,23 @@
 
 ## the problem
 
-the roku video node loads a url and nothing else: it cannot send the
-paired device's token as a header (`X-Device-Token`), and it has no
-session cookie. every playback route in `api/player_stream.py` is
-reached through one of those two, so a roku could pair, browse and ask
-`GET /api/player/playable/<type>/<id>` how to play something — and then
-could not fetch the bytes: the `url` playable answers is the plain
-`/api/player/stream/...` address, which a header-less, session-less
-request never reaches (the profile gate turns a request with no
-profile away by path before any view runs).
+a roku plays from a bare url: the video node loads the address it is
+given, and that is the whole interaction. its documented way of
+sending headers with the fetch (the `HttpHeaders` content attribute)
+is unreliable in practice — developer reports have it ignored as
+often as honoured — and it has no session cookie. so the credential a
+stream fetch carries has to ride in the url itself, and the port
+deliberately makes that credential a scoped, expiring token rather
+than the paired device's long-lived token: a url is the thing most
+likely to be logged, cached and handed around, and a device token
+should travel as little as possible.
+
+without that, a roku could pair, browse and ask
+`GET /api/player/playable/<type>/<id>` how to play something — and
+then could not fetch the bytes: the `url` playable answers is the
+plain `/api/player/stream/...` address, which a request with no
+header credential and no profile never reaches (the profile gate
+turns a request with no profile away by path before any view runs).
 
 ## the precedent
 
@@ -25,6 +33,8 @@ resolve the item again (so a profile that may not play it is still
 refused), and serve. the profile gate exempts those two path prefixes
 by name in `core/security/session_profile.py`
 (`no_profile_request_is_blocked`): the token is the credential there.
+the other gates took longer to learn the same lesson — see gate
+coverage under "the change".
 
 the cast routes are not reusable as they stand: they serve the
 chromecast plan (h264/aac, 1080p at most, the picture converted when it
@@ -49,6 +59,19 @@ isn't that). a roku plays the file as it is, like the plain stream.
   media-server relay. no cast plan, no picture conversion.
 * `no_profile_request_is_blocked` exempts the new prefix beside the
   cast ones, with the same reasoning in the comment.
+* gate coverage, completed after review: a stream fetch carries no
+  session, so every gate that can meet one has to leave the signed
+  routes open, not just the profile gate. `is_open_profile_path`
+  (the open list the launch-PIN gate and the Require-login gate both
+  consult) now names all three signed prefixes — cast-stream,
+  cast-hls, token-stream — for GET/HEAD/OPTIONS. that also un-breaks
+  casting under those two gates, where a cast fetch was refused
+  before this change for the same reason. and the remote-access gate
+  (the Connect port, and the Cloudflare tunnel that shares its list)
+  names token-stream in `_CONNECT_OPEN_PREFIXES` beside the cast
+  prefixes, so a roku away from home reaches it too. every one of
+  these exemptions is for the routes that check the `?ct=` token
+  themselves; nothing else about the gates changes.
 
 ## what is preserved
 
@@ -63,6 +86,11 @@ isn't that). a roku plays the file as it is, like the plain stream.
   session or a paired device token with playback scope, for an item
   `resolve` admits for that profile. a token never widens that: the
   stream is resolved again under the token's profile.
+* minting names a profile or doesn't happen. both mint sites
+  (playable's `stream_url` and `cast-token`) used to fall back to
+  profile 1 when the request carried none, and profile 1 is the
+  admin's. now a profile-less request gets no `stream_url` in its
+  playable answer, and `cast-token` refuses it with `no_profile`.
 * the header path is untouched: `/api/player/stream` keeps its
   declarations and checks, and requests without `?ct=` behave as
   before everywhere.

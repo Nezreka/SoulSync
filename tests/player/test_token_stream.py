@@ -1,7 +1,8 @@
 """the token stream: playable mints a cast token into its stream_url so a
-player that loads a url and can't send headers (roku's video node) can
-play, and /api/player/token-stream checks that token the cast routes'
-way and serves the item as it is. the plain stream keeps its own checks."""
+player that plays from a bare url (roku's video node) carries the scoped,
+expiring token as its credential instead of the long-lived device token,
+and /api/player/token-stream checks that token the cast routes' way and
+serves the item as it is. the plain stream keeps its own checks."""
 
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ import pytest
 
 pytest.importorskip("flask")
 
-from flask import Flask  # noqa: E402
+from flask import Flask, g  # noqa: E402
 
 import api.player_stream as PS  # noqa: E402
 import core.player.playable as P  # noqa: E402
@@ -27,7 +28,7 @@ def route(monkeypatch, tmp_path):
     from core.player import transcode as T
     f = tmp_path / "movie.mp4"
     f.write_bytes(BYTES)
-    state = {"refuse": False, "parts": []}
+    state = {"refuse": False, "parts": [], "profile": 1}
     src = Source("file", "video/mp4", path=str(f), duration=120.0,
                  verdict={"verdict": "yes"}, extra={},
                  private={"video_codec": "h264", "audio_codec": "aac", "height": 1080})
@@ -44,6 +45,15 @@ def route(monkeypatch, tmp_path):
     monkeypatch.setattr(MDB, "get_database", lambda: object())
     app = Flask(__name__)
     app.secret_key = "token-stream-test"
+
+    @app.before_request
+    def _admitted_profile():
+        # the admitted caller these tests play: the real gates have put
+        # its profile on g before any view runs. a test that wants to be
+        # nobody clears state["profile"] (minting then refuses/omits)
+        if state["profile"]:
+            g.profile_id = state["profile"]
+
     app.register_blueprint(PS.create_blueprint())
     return app.test_client(), state, app
 
@@ -133,6 +143,33 @@ def test_the_cast_token_endpoint_still_mints(route):
     assert res.status_code == 200, res.get_json()
     body = res.get_json()
     assert body["token"] and "ct=" in body["stream_path"]
+
+
+def test_no_profile_mints_nothing(route):
+    """a token names the profile it plays as. with no profile on the
+    request there is nobody to mint for — and the old fallback minted
+    profile 1's (the admin's) token for whoever asked. playable just
+    omits stream_url; cast-token refuses"""
+    client, state, _app = route
+    state["profile"] = None
+    body = client.get("/api/player/playable/movie/5").get_json()
+    assert body["success"], body
+    assert body["url"] == "/api/player/stream/movie/5"
+    assert "stream_url" not in body
+    res = client.post("/api/player/cast-token", json={"item_type": "movie", "item_id": "5"})
+    assert res.status_code == 401 and res.get_json()["error"] == "no_profile"
+
+
+def test_the_remote_access_lists_name_the_token_stream():
+    """the connect port and the cloudflare tunnel turn a tokenless
+    request away unless its path is on the open list: token-stream
+    belongs there beside the cast prefixes, or a roku away from home
+    gets a 403 for its stream"""
+    web_server = pytest.importorskip("web_server")
+    for prefixes in (web_server._CONNECT_OPEN_PREFIXES, web_server._TUNNEL_OPEN_PREFIXES):
+        assert "/api/player/token-stream/" in prefixes
+        assert "/api/player/cast-stream/" in prefixes
+        assert "/api/player/cast-hls/" in prefixes
 
 
 def test_the_profile_gate_exempts_only_the_token_stream():

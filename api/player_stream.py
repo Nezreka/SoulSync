@@ -8,11 +8,11 @@ the player's own session and a paired device's token alike.
     GET /api/player/stream/<item_type>/<item_id>     its bytes, Range/206
                                                       (a song with ?convert=1:
                                                       what a browser plays)
-    GET /api/player/token-stream/<item_type>/<id>    the same bytes for a
-                                                      player that loads a url
-                                                      and can't send headers
-                                                      (roku): the cast token
-                                                      in ?ct= is the credential
+    GET /api/player/token-stream/<item_type>/<id>    the same bytes, for a
+                                                      player that plays from
+                                                      a bare url (roku): the
+                                                      scoped cast token in
+                                                      ?ct= is the credential
                                                       (docs/roku-stream-urls.md)
     GET /api/player/transcode/<item_type>/<item_id>  a video converted for a
                                                       browser as it streams
@@ -233,19 +233,29 @@ def playable(item_type, item_id):
             except Exception:  # noqa: BLE001 - it plays regardless
                 logger.debug("thumbnail bump failed", exc_info=True)
     if out["mode"] == "stream":
-        # a player that loads a url and can't send its device token as a
-        # header (roku's video node) gets the token-stream address too:
-        # the same bytes, the cast token in ?ct= as the credential
-        out["stream_url"] = _token_stream_url(
+        # the token-stream address too: the same bytes, with the scoped,
+        # expiring cast token in ?ct= as the credential instead of the
+        # caller's long-lived device token. a header-less player (roku's
+        # video node: its documented header support is unreliable in
+        # practice) plays from this; everyone else keeps using url
+        stream_url = _token_stream_url(
             item_type, item_id, part if part is not None else source.extra.get("part"), out)
+        if stream_url is not None:
+            out["stream_url"] = stream_url
     return jsonify({"success": True, **out})
 
 
-def _token_stream_url(item_type: str, item_id: str, part, out) -> str:
+def _token_stream_url(item_type: str, item_id: str, part, out):
     """the token-stream address for this playable answer: the cast token
     (this profile, this item, this part, six hours) minted into ?ct=.
-    a converted song keeps its convert=1, like the plain url above"""
-    pid = int(getattr(g, "profile_id", 1) or 1)
+    a converted song keeps its convert=1, like the plain url above.
+    None when the request carries no profile: a token names the profile
+    it plays as, and minting one for a default profile would hand out
+    that profile's (profile 1 is the admin's) token for whoever asked"""
+    pid = getattr(g, "profile_id", None)
+    if not pid:
+        return None
+    pid = int(pid)
     part_str = str(part) if part not in (None, "") else None
     ct = _sign_cast_token(pid, item_type, item_id, part_str)
     args = []
@@ -752,7 +762,14 @@ def create_cast_token():
     except Exception:  # noqa: BLE001
         logger.exception("cast-token resolve failed for %s %s", item_type, item_id)
         return jsonify({"success": False, "error": "failed"}), 500
-    pid = int(getattr(g, "profile_id", 1) or 1)
+    pid = getattr(g, "profile_id", None)
+    if not pid:
+        # a cast token names the profile it plays as: with none on the
+        # request there is nobody to mint for, and defaulting to profile 1
+        # would hand out the admin's token. refuse, the way resolve does
+        return jsonify({"success": False, "error": "no_profile",
+                        "message": "Pick a profile first."}), 401
+    pid = int(pid)
     ct = _sign_cast_token(pid, item_type, item_id, part_str)
     lan_origin = _cast_lan_http_origin()
     _, _, dur_sec = _probe_cast_media(source)

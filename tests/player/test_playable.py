@@ -209,6 +209,14 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(T, "ffmpeg_path", lambda: "ffmpeg")
     monkeypatch.setattr(T, "encoder", lambda ff: ("libx264", "CPU", [], ""))
     app = Flask(__name__)
+
+    @app.before_request
+    def _admitted_profile():
+        # the admitted caller these route tests play: the real gates have
+        # put its profile on g before the view runs (minting a stream_url
+        # names a profile, and there is no default to fall back to)
+        g.profile_id = 1
+
     app.register_blueprint(S.create_blueprint())
     return app.test_client()
 

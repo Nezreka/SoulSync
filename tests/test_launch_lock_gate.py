@@ -90,6 +90,27 @@ def test_locked_allows_keyauthed_public_api():
     assert L('/api/v1/playlists', 'GET') is False
 
 
+@pytest.mark.parametrize('path', [
+    '/api/player/cast-stream/movie/5',
+    '/api/player/cast-hls/movie/5/index.m3u8',
+    '/api/player/token-stream/movie/5',
+])
+def test_locked_allows_signed_stream_routes(path):
+    # A player fetching a signed stream URL has no session to unlock with:
+    # the ?ct= token is its credential, and the route checks it. Before the
+    # open-path list named these, casting died behind a launch PIN.
+    assert L(path, 'GET') is False
+    assert L(path, 'HEAD') is False
+    assert L(path, 'OPTIONS') is False
+
+
+def test_locked_still_blocks_writes_to_signed_stream_routes():
+    # The exemption is for stream fetches (reads) only.
+    assert L('/api/player/token-stream/movie/5', 'POST') is True
+    assert L('/api/player/cast-stream/movie/5', 'POST') is True
+    assert L('/api/player/cast-hls/movie/5/index.m3u8', 'POST') is True
+
+
 def test_method_matters_for_shared_paths():
     # GET /api/profiles is the picker (allowed); POST /api/profiles is create
     # (blocked). Same path, opposite verdicts.

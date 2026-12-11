@@ -1113,7 +1113,8 @@ def _profile_key_gate():
 # what pairing and the music apps need. home addresses are unchanged.
 _CONNECT_OPEN_PREFIXES = (
     "/api/devices/local/", "/api/devices/redeem", "/api/devices/reachability/",
-    "/rest/", "/api/player/cast-stream/", "/api/player/cast-hls/", "/api/devices/whoami",
+    "/rest/", "/api/player/cast-stream/", "/api/player/cast-hls/",
+    "/api/player/token-stream/", "/api/devices/whoami",
 )
 # a cloudflare tunnel lands on the web port from cloudflared on this machine,
 # so it looks like a home visit. it gets the same rules as the connect port,
