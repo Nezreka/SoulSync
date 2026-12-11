@@ -2335,8 +2335,10 @@ class MusicBrainzService:
             if conn:
                 conn.close()
 
-    def update_wishlist_release_group(self, wishlist_id: int, release_group_mbid: Optional[str], status: str):
-        """Store a wishlist row's matched release group and match status."""
+    def update_wishlist_release_group(self, wishlist_id: int, release_group_mbid: Optional[str], status: str) -> bool:
+        """Store a wishlist row's matched release group and match status.
+        True once it is committed; False when the write failed (rolled back),
+        so the caller doesn't call a match it couldn't save done (#2601)."""
         conn = None
         try:
             conn = self.db._get_connection()
@@ -2348,10 +2350,15 @@ class MusicBrainzService:
                 WHERE id = ?
             """, (release_group_mbid, status, datetime.now(), wishlist_id))
             conn.commit()
+            return True
         except Exception as e:
             logger.error(f"Error updating release group for wishlist row {wishlist_id}: {e}")
             if conn:
-                conn.rollback()
+                try:
+                    conn.rollback()
+                except Exception:  # noqa: BLE001 - the write already failed; say so below
+                    logger.debug("wishlist release group rollback failed", exc_info=True)
+            return False
         finally:
             if conn:
                 conn.close()
