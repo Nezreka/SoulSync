@@ -11,6 +11,7 @@ import {
   formatBytes,
   visibleSteps,
 } from './plan';
+import { stripSecrets } from './store';
 
 const BARE = {
   download: './downloads',
@@ -174,6 +175,36 @@ describe('the settings the ready step saves', () => {
     const patch = buildSettingsPatch(d);
     expect(patch.active_media_server).toBe('jellyfin');
     expect(patch.jellyfin).toEqual({ base_url: 'http://jf:8096', api_key: 'abc' });
+  });
+
+  it('a restored draft never blanks the saved secrets (#2607)', () => {
+    // "Finish later" or a second run brings the draft back with every secret
+    // blanked; saving it used to write '' over the server's password and key
+    const navidrome = buildSettingsPatch(
+      stripSecrets(
+        draft((x) => {
+          x.server = {
+            ...x.server,
+            kind: 'navidrome',
+            url: 'http://nd:4533',
+            username: 'me',
+            password: 'secret',
+          };
+          x.chain = ['soulseek'];
+          x.slskd = { ...x.slskd, url: 'http://slskd:5030', apiKey: 'k' };
+        }),
+      ),
+    );
+    expect(navidrome.navidrome).toEqual({ base_url: 'http://nd:4533', username: 'me' });
+    expect(navidrome.soulseek).toEqual(expect.not.objectContaining({ api_key: '' }));
+    const jellyfin = buildSettingsPatch(
+      stripSecrets(
+        draft((x) => {
+          x.server = { ...x.server, kind: 'jellyfin', url: 'http://jf:8096', apiKey: 'abc' };
+        }),
+      ),
+    );
+    expect(jellyfin.jellyfin).toEqual({ base_url: 'http://jf:8096' });
   });
 
   it('no server saves the standalone library and no server section', () => {
