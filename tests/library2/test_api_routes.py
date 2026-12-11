@@ -5363,6 +5363,25 @@ def test_the_artist_card_counts_only_songs_you_still_want(api):
     assert card["tracks_wanted_missing"] == 0
 
 
+def test_watching_an_artist_never_turns_its_card_complete(api):
+    """GoshDarnedHero (discord): the eye put the artist on his watchlist and
+    the card went from '3 / 5 tracks, 2 missing' to '3 / 3, Complete': the
+    old card counted an unwatched artist's whole albums and a watched one's
+    wanted songs. the card's one line is the songs still wanted, either way,
+    and watching can't take any away"""
+    from core.library2.monitor_sync import sync_watchlist_addition
+    client, db, ids = api
+
+    def card():
+        return next(a for a in client.get("/api/library/v2/artists").get_json()["artists"]
+                    if a["id"] == ids["artist"])
+
+    before = card()["tracks_wanted_missing"]
+    name = card()["name"]
+    assert sync_watchlist_addition(db, name=name, profile_id=1) == ids["artist"]
+    assert card()["tracks_wanted_missing"] >= before
+
+
 def test_the_wanted_count_starts_from_the_page_not_every_wanted_row():
     """it ran first over every wanted row of the profile: 360k rows and 4s
     for each page of artists. the page's artists lead the plan"""
