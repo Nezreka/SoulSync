@@ -292,13 +292,16 @@ def wanted_missing_counts(conn, artist_ids: List[int], *, profile_id: int = 1) -
     if not ids:
         return {}
     try:
+        # CROSS JOIN pins the order: left to itself sqlite started from every
+        # wanted row of the profile (360k on a big library, 4s a page)
         rows = conn.execute(
             """SELECT al.primary_artist_id, COUNT(DISTINCT t.id)
-                 FROM lib2_albums al
-                 JOIN lib2_tracks t ON t.album_id = al.id
-                 JOIN lib2_wanted_tracks w ON w.profile_id = ? AND w.track_id = t.id AND w.wanted = 1
-                WHERE al.primary_artist_id IN (SELECT value FROM json_each(?))
-                  AND NOT EXISTS (
+                 FROM json_each(?2) page
+                 CROSS JOIN lib2_albums al ON al.primary_artist_id = page.value
+                 CROSS JOIN lib2_tracks t ON t.album_id = al.id
+                 CROSS JOIN lib2_wanted_tracks w
+                         ON w.profile_id = ?1 AND w.track_id = t.id AND w.wanted = 1
+                WHERE NOT EXISTS (
                       SELECT 1 FROM lib2_track_files f
                        WHERE f.track_id = t.id
                          AND COALESCE(f.file_state, 'active') NOT IN ('missing_confirmed', 'deleted'))

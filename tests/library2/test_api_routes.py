@@ -5363,6 +5363,42 @@ def test_the_artist_card_counts_only_songs_you_still_want(api):
     assert card["tracks_wanted_missing"] == 0
 
 
+def test_the_wanted_count_starts_from_the_page_not_every_wanted_row():
+    """it ran first over every wanted row of the profile: 360k rows and 4s
+    for each page of artists. the page's artists lead the plan"""
+    import sqlite3
+    from unittest import mock
+
+    from core.library2 import queries as Q
+    seen = []
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(
+        "CREATE TABLE lib2_albums(id INTEGER PRIMARY KEY, primary_artist_id INTEGER);"
+        "CREATE INDEX a_artist ON lib2_albums(primary_artist_id);"
+        "CREATE TABLE lib2_tracks(id INTEGER PRIMARY KEY, album_id INTEGER);"
+        "CREATE INDEX t_album ON lib2_tracks(album_id);"
+        "CREATE TABLE lib2_wanted_tracks(profile_id INTEGER, track_id INTEGER, wanted INTEGER,"
+        " UNIQUE(profile_id, track_id));"
+        "CREATE INDEX w_wanted ON lib2_wanted_tracks(profile_id, wanted);"
+        "CREATE TABLE lib2_track_files(id INTEGER PRIMARY KEY, track_id INTEGER, file_state TEXT);"
+        "CREATE INDEX f_track ON lib2_track_files(track_id);"
+        "INSERT INTO lib2_albums VALUES (1, 7);"
+        "INSERT INTO lib2_tracks VALUES (10, 1), (11, 1);"
+        "INSERT INTO lib2_wanted_tracks VALUES (1, 10, 1), (1, 11, 1);"
+        "INSERT INTO lib2_track_files VALUES (1, 11, 'active');")
+    real = conn.execute
+
+    class _Conn:
+        def execute(self, sql, params=()):
+            seen.append(real("EXPLAIN QUERY PLAN " + sql, params).fetchall())
+            return real(sql, params)
+
+    with mock.patch.object(Q, "logger"):
+        assert Q.wanted_missing_counts(_Conn(), [7]) == {7: 1}
+    first = [row[3] for row in seen[0] if not str(row[3]).startswith(("CORRELATED", "USE TEMP"))][0]
+    assert "json_each" in first or "page" in first, first
+
+
 # ── leftover songs beside an album's release (Storm, discord) ────────────────
 
 def _poisoned(db, ids):
