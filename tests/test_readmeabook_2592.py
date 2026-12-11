@@ -61,8 +61,11 @@ class _Cfg(dict):
 
 
 def _cfg(**over):
+    # these tests file unmatched askers as the picked profile (the opt-in);
+    # the default holds them (#2602, tests/test_readmeabook_identity_2602.py)
     base = {"readmeabook.enabled": True, "readmeabook.url": "http://rmab:3030/api/",
-            "readmeabook.api_token": "rmab_x", "readmeabook.profile_id": 2}
+            "readmeabook.api_token": "rmab_x", "readmeabook.profile_id": 2,
+            "readmeabook.unmatched": "profile"}
     base.update({"readmeabook." + k: v for k, v in over.items()})
     return _Cfg(base)
 

@@ -789,14 +789,20 @@ class ConfigManager:
                 "seerr_api_key": "",
             },
             # audiobook requests made in readmeabook, picked up and filled by
-            # soulsync (#2592). off by default. profile_id 0: no profile picked
-            # yet, nothing is imported until the admin picks one
+            # soulsync (#2592). off by default. someone who isn't matched to a
+            # profile is held until the admin maps them (#2602); "profile"
+            # files them as profile_id instead. searching ones are left to
+            # readmeabook unless take_searching, and then only once they've
+            # sat searching_stale_days (#2605)
             "readmeabook": {
                 "enabled": False,
                 "url": "",
                 "api_token": "",
                 "interval_seconds": 60,
                 "profile_id": 0,
+                "unmatched": "hold",
+                "take_searching": False,
+                "searching_stale_days": 7,
             },
             # ai clients over /mcp, with an api key. off by default
             "mcp": {

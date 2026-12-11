@@ -3813,6 +3813,10 @@
     "handled": [],
     "success": true
   },
+  "/api/readmeabook/users": {
+    "success": true,
+    "users": []
+  },
   "/api/quality-profile": {
     "profile": {
       "acoustid_required": false,

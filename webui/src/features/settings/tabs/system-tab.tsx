@@ -627,7 +627,31 @@ interface RmabHandled {
   outcome: string;
 }
 
+interface RmabUser {
+  rmab_user_id: string;
+  name: string;
+  mapped_profile_id: number | null;
+  profile_id: number | null;
+  matched_by: string;
+  held: number;
+  filed: number;
+}
+
+interface RmabMove {
+  request_id: string;
+  title: string | null;
+  outcome: string | null;
+  note: string;
+}
+
+const RMAB_MATCHED: Record<string, string> = {
+  mapped: 'mapped by you',
+  plex: 'matched by Plex account',
+  name: 'matched by name',
+};
+
 const RMAB_OUTCOME: Record<string, string> = {
+  held: 'held until you map who asked',
   wishlisted: 'on the wishlist',
   requested: 'asked for, waiting for an admin',
   owned: 'already in the library',
@@ -651,6 +675,99 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
   const [said, setSaid] = useState<{ tone: Tone; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [handled, setHandled] = useState<RmabHandled[]>([]);
+  const [people, setPeople] = useState<RmabUser[]>([]);
+  const unmatched = text(rmab.unmatched || 'hold') === 'profile' ? 'profile' : 'hold';
+  const takeSearching = rmab.take_searching === true;
+
+  async function loadPeople() {
+    try {
+      const data = (await (await fetch('/api/readmeabook/users')).json()) as {
+        users?: RmabUser[];
+      };
+      setPeople(data.users || []);
+    } catch (error) {
+      console.debug('readmeabook users failed', error);
+    }
+  }
+
+  async function mapPerson(person: RmabUser, value: string) {
+    const pid = parseInt(value, 10) || null;
+    try {
+      const response = await fetch(
+        `/api/readmeabook/users/${encodeURIComponent(person.rmab_user_id)}`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ profile_id: pid }),
+        },
+      );
+      const data = (await response.json()) as { success?: boolean; error?: string };
+      if (!data.success) {
+        toast(data.error || "Couldn't map them", 'error');
+        return;
+      }
+      toast(
+        pid
+          ? `${person.name || 'They'} now ask as that profile. Held requests are filed on the next check.`
+          : `${person.name || 'Their'} mapping is off`,
+        'success',
+      );
+    } catch (error) {
+      toast(`Couldn't map them: ${why(error)}`, 'error');
+    }
+    await loadPeople();
+  }
+
+  async function moveEarlier(person: RmabUser) {
+    const url = `/api/readmeabook/users/${encodeURIComponent(person.rmab_user_id)}/reconcile`;
+    const ask = async (apply: boolean) =>
+      (await (
+        await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ apply }),
+        })
+      ).json()) as { success?: boolean; error?: string; moves?: RmabMove[] };
+    try {
+      const plan = await ask(false);
+      if (!plan.success) {
+        toast(plan.error || "Couldn't check their requests", 'error');
+        return;
+      }
+      const moves = plan.moves || [];
+      const moving = moves.filter((m) => m.outcome);
+      if (!moving.length) {
+        toast(
+          moves.length
+            ? `Nothing to move: ${moves.map((m) => `${m.title || m.request_id} (${m.note})`).join(', ')}`
+            : 'Their requests are already under their profile',
+          'info',
+        );
+        return;
+      }
+      const lines = moves.map(
+        (m) =>
+          `${m.title || m.request_id}: ${
+            m.outcome ? RMAB_OUTCOME[m.outcome] || m.outcome : 'left as it is'
+          }${m.note ? ` (${m.note})` : ''}`,
+      );
+      const ok = await window.showConfirmDialog?.({
+        title: `Move ${person.name || 'their'} requests?`,
+        message: `Filed again under their profile, by its own rules. ${lines.join('. ')}.`,
+        confirmText: 'Move them',
+        cancelText: 'Cancel',
+      });
+      if (!ok) return;
+      const done = await ask(true);
+      toast(
+        done.success ? 'Moved to their profile' : done.error || "Couldn't move them",
+        done.success ? 'success' : 'error',
+      );
+    } catch (error) {
+      toast(`Couldn't move them: ${why(error)}`, 'error');
+    }
+    await loadPeople();
+  }
 
   useEffect(() => {
     if (!loads) return;
@@ -669,6 +786,7 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
       } catch (error) {
         console.debug('readmeabook status failed', error);
       }
+      await loadPeople();
     })();
   }, [loads]);
 
@@ -691,6 +809,7 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
           ? { tone: 'ok', text: data.message || 'Connected to ReadMeABook' }
           : { tone: 'bad', text: data.error || data.message || 'Could not reach ReadMeABook' },
       );
+      if (data.success) await loadPeople();
     } catch (error) {
       setSaid({ tone: 'bad', text: `Could not test it: ${why(error)}` });
     } finally {
@@ -752,26 +871,67 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
         sub
         field
         off={!on}
-        label="File requests as"
-        htmlFor="rmab-profile"
-        help="Someone ReadMeABook names is matched to their profile by Plex account, then by name. Everyone else asks as this profile, with its permissions. Nothing is filed until you pick one."
+        label="Someone SoulSync can't match"
+        htmlFor="rmab-unmatched"
+        help="Someone ReadMeABook names is matched by your mapping below, their Plex account, then their name when only one profile has it. Anyone else is held until you map them, or filed as a profile you pick, with that profile's permissions."
       >
         <Select
-          id="rmab-profile"
-          value={String(picked)}
-          onChange={(event) =>
-            store.set('readmeabook', 'profile_id', parseInt(event.target.value, 10) || 0)
-          }
+          id="rmab-unmatched"
+          value={unmatched}
+          onChange={(event) => store.set('readmeabook', 'unmatched', event.target.value)}
         >
-          <option value="0">Pick a profile</option>
-          {(profiles || []).map((p) => (
-            <option key={String(p.id)} value={String(p.id)}>
-              {(p.name || 'Profile ' + p.id) +
-                (p.can_download === false ? ' (needs approval)' : '')}
-            </option>
-          ))}
+          <option value="hold">Hold it until I map them</option>
+          <option value="profile">File it as a profile I pick</option>
         </Select>
       </Row>
+      {unmatched === 'profile' ? (
+        <Row sub field off={!on} label="File them as" htmlFor="rmab-profile">
+          <Select
+            id="rmab-profile"
+            value={String(picked)}
+            onChange={(event) =>
+              store.set('readmeabook', 'profile_id', parseInt(event.target.value, 10) || 0)
+            }
+          >
+            <option value="0">Pick a profile</option>
+            {(profiles || []).map((p) => (
+              <option key={String(p.id)} value={String(p.id)}>
+                {(p.name || 'Profile ' + p.id) +
+                  (p.can_download === false ? ' (needs approval)' : '')}
+              </option>
+            ))}
+          </Select>
+        </Row>
+      ) : null}
+      <Row
+        sub
+        off={!on}
+        label="Take requests stuck searching"
+        htmlFor="rmab-take-searching"
+        help="Off: a request ReadMeABook is searching for is left to it. On: one that has sat searching a while is taken too, for when ReadMeABook has no indexers left."
+      >
+        <Switch
+          id="rmab-take-searching"
+          checked={takeSearching}
+          onChange={(event) => store.set('readmeabook', 'take_searching', event.target.checked)}
+        />
+      </Row>
+      {takeSearching ? (
+        <Row sub field off={!on} label="Searching for at least (days)" htmlFor="rmab-stale-days">
+          <NumberField
+            id="rmab-stale-days"
+            min={1}
+            value={text(rmab.searching_stale_days ?? 7)}
+            onChange={(event) =>
+              store.set(
+                'readmeabook',
+                'searching_stale_days',
+                parseInt(event.target.value, 10) || 7,
+              )
+            }
+          />
+        </Row>
+      ) : null}
       <Row sub field off={!on} label="Check every (seconds)" htmlFor="rmab-interval">
         <NumberField
           id="rmab-interval"
@@ -798,6 +958,50 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
           Test
         </Btn>
       </Row>
+      {on && people.length
+        ? people.map((person) => (
+            <Row
+              key={person.rmab_user_id}
+              sub
+              field
+              label={person.name || person.rmab_user_id}
+              htmlFor={`rmab-user-${person.rmab_user_id}`}
+              help={[
+                person.profile_id
+                  ? RMAB_MATCHED[person.matched_by] || person.matched_by
+                  : 'not matched to a profile',
+                person.held ? `${person.held} held` : '',
+              ]
+                .filter(Boolean)
+                .join(', ')}
+            >
+              <Select
+                id={`rmab-user-${person.rmab_user_id}`}
+                value={String(person.mapped_profile_id || 0)}
+                onChange={(event) => void mapPerson(person, event.target.value)}
+              >
+                <option value="0">
+                  {person.profile_id && person.matched_by !== 'mapped'
+                    ? `Automatic (${
+                        (profiles || []).find((p) => Number(p.id) === person.profile_id)?.name ||
+                        'Profile ' + person.profile_id
+                      })`
+                    : 'Not mapped'}
+                </option>
+                {(profiles || []).map((p) => (
+                  <option key={String(p.id)} value={String(p.id)}>
+                    {p.name || 'Profile ' + p.id}
+                  </option>
+                ))}
+              </Select>
+              {person.mapped_profile_id && person.filed ? (
+                <Btn small onClick={() => void moveEarlier(person)}>
+                  Move earlier requests
+                </Btn>
+              ) : null}
+            </Row>
+          ))
+        : null}
       {on && handled.length ? (
         <Note info>
           Lately:{' '}

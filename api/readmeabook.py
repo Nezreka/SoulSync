@@ -7,7 +7,7 @@ the requests handled, and a check-now button. admin only.
 
 from __future__ import annotations
 
-from flask import Blueprint, jsonify
+from flask import Blueprint, jsonify, request
 
 from core.profile_context import admin_only
 
@@ -19,17 +19,16 @@ def configure(*, get_database, config_manager) -> None:
 
 
 def test_readmeabook():
-    """(ok, message) for Settings' Test button"""
-    from core.readmeabook.client import ReadMeABook
-    from core.readmeabook.sync import settings
+    """(ok, message) for Settings' Test button: the connection, and what
+    soulsync would take by the poller's own rule (#2606). read only"""
+    from core.readmeabook.sync import describe_preview, preview, settings
     cfg = settings(_deps["config_manager"])
     if not cfg["url"] or not cfg["token"]:
         return False, "Add the ReadMeABook URL and an admin API token first."
-    answer = ReadMeABook(cfg["url"], cfg["token"]).test()
-    if not answer["ok"]:
-        return False, answer["error"]
-    waiting = (answer.get("counts") or {}).get("active")
-    return True, "Connected to ReadMeABook" + (f": {waiting} active requests" if waiting is not None else "")
+    p = preview(_deps["get_database"](), _deps["config_manager"])
+    if not p["ok"]:
+        return False, p["error"] or "Could not reach ReadMeABook"
+    return True, describe_preview(p, cfg)
 
 
 def start_poller() -> None:
@@ -54,6 +53,43 @@ def create_blueprint() -> Blueprint:
         from core.readmeabook import sync
         out = sync.poll_once(_deps["get_database"](), _deps["config_manager"])
         return jsonify({"success": out["error"] is None, "error": out["error"],
-                        "taken": out["taken"], "skipped": out["skipped"]})
+                        "taken": out["taken"], "held": out.get("held", 0), "skipped": out["skipped"]})
+
+    @bp.route("/api/readmeabook/users", methods=["GET"])
+    @admin_only
+    def readmeabook_users():
+        """the ReadMeABook users seen, who each files as and how (#2604)"""
+        from core.readmeabook import sync
+        return jsonify({"success": True,
+                        "users": sync.users(_deps["get_database"](), _deps["config_manager"])})
+
+    @bp.route("/api/readmeabook/users/<rmab_user_id>", methods=["PUT"])
+    @admin_only
+    def readmeabook_map_user(rmab_user_id):
+        """map a ReadMeABook user to a profile ({profile_id}), or null to take
+        the mapping off. their held requests are filed on the next poll"""
+        from core.readmeabook import sync
+        body = request.get_json(silent=True) or {}
+        raw = body.get("profile_id")
+        try:
+            pid = int(raw) if raw not in (None, "", 0, "0") else None
+        except (TypeError, ValueError):
+            return jsonify({"success": False, "error": "profile_id must be a profile's id or null"}), 400
+        try:
+            sync.set_mapping(_deps["get_database"](), _deps["config_manager"], rmab_user_id, pid)
+        except sync.MappingError as e:
+            return jsonify({"success": False, "error": str(e)}), 400
+        return jsonify({"success": True})
+
+    @bp.route("/api/readmeabook/users/<rmab_user_id>/reconcile", methods=["POST"])
+    @admin_only
+    def readmeabook_reconcile(rmab_user_id):
+        """move a mapped user's earlier requests to their profile ({apply: true});
+        without apply it only says what would happen"""
+        from core.readmeabook import sync
+        body = request.get_json(silent=True) or {}
+        out = sync.reconcile(_deps["get_database"](), _deps["config_manager"], rmab_user_id,
+                             apply=body.get("apply") is True)
+        return jsonify({"success": out["error"] is None, **out}), (200 if out["error"] is None else 400)
 
     return bp

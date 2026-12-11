@@ -10728,22 +10728,39 @@
       "asked": "guard-secret",
       "shows": ["readmeabook.api_token"]
     },
-    "#rmab-profile": {
-      "sel": "#rmab-profile",
+    "#rmab-unmatched": {
+      "sel": "#rmab-unmatched",
       "kind": "select",
       "sides": ["music", "video"],
       "scenario": "music",
-      "from": "0",
-      "to": "1",
+      "from": "hold",
+      "to": "profile",
       "saves": {
         "settings": {
           "readmeabook": {
-            "profile_id": 1
+            "unmatched": "profile"
           }
         }
       },
-      "asked": "1",
-      "shows": ["readmeabook.profile_id"]
+      "asked": "profile",
+      "shows": ["readmeabook.unmatched"]
+    },
+    "#rmab-take-searching": {
+      "sel": "#rmab-take-searching",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "readmeabook": {
+            "take_searching": true
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["readmeabook.take_searching"]
     },
     "#rmab-interval": {
       "sel": "#rmab-interval",
@@ -17712,7 +17729,7 @@
     "#stg-view-advanced-api \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-view-advanced-api",
-      "count": 9,
+      "count": 10,
       "sides": ["music", "video"],
       "scenario": "music"
     },

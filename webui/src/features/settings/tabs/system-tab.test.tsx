@@ -576,7 +576,7 @@ describe('Seerr in front (#2324)', () => {
     );
   });
 
-  it('ReadMeABook (#2592): picks a profile, saves the settings and tests the connection', async () => {
+  it('ReadMeABook (#2592): holds the unmatched, saves the settings and tests the connection', async () => {
     routes['GET /api/profiles'] = () => ({
       profiles: [
         { id: 1, name: 'Admin' },
@@ -587,6 +587,7 @@ describe('Seerr in front (#2324)', () => {
       success: true,
       handled: [{ request_id: '9', title: 'Dune', outcome: 'wishlisted' }],
     });
+    routes['GET /api/readmeabook/users'] = () => ({ success: true, users: [] });
     routes['POST /api/test-connection'] = () => ({
       success: true,
       message: 'Connected to ReadMeABook',
@@ -603,13 +604,20 @@ describe('Seerr in front (#2324)', () => {
       }),
     );
     page('api');
+    // someone unmatched is held: no fallback profile until the admin asks for one (#2602)
+    const policy = input('rmab-unmatched') as unknown as HTMLSelectElement;
+    expect(policy.value).toBe('hold');
+    expect(document.getElementById('rmab-profile')).toBeNull();
+    fireEvent.change(policy, { target: { value: 'profile' } });
     const profile = input('rmab-profile') as unknown as HTMLSelectElement;
-    expect(profile.value).toBe('0'); // nothing is filed until one is picked
+    expect(profile.value).toBe('0');
     await waitFor(() => expect(profile.options.length).toBe(3));
     fireEvent.change(profile, { target: { value: '3' } });
     fireEvent.change(input('rmab-token'), { target: { value: 'rmab_abc' } });
     await waitFor(() => expect(store.hasPending()).toBe(false));
-    expect(saved()).toEqual({ readmeabook: { profile_id: 3, api_token: 'rmab_abc' } });
+    expect(saved()).toEqual({
+      readmeabook: { unmatched: 'profile', profile_id: 3, api_token: 'rmab_abc' },
+    });
     fireEvent.click(input('rmab-test-btn'));
     await waitFor(() =>
       expect(input('rmab-test-status').textContent).toBe('Connected to ReadMeABook'),
@@ -618,6 +626,48 @@ describe('Seerr in front (#2324)', () => {
       service: 'readmeabook',
     });
     expect(panel('api').textContent).toContain('Dune (on the wishlist)');
+  });
+
+  it('ReadMeABook (#2604): maps someone to a profile by their ReadMeABook id', async () => {
+    routes['GET /api/profiles'] = () => ({
+      profiles: [
+        { id: 1, name: 'Admin' },
+        { id: 3, name: 'Family' },
+      ],
+    });
+    routes['GET /api/readmeabook/status'] = () => ({ success: true, handled: [] });
+    let mapped: number | null = null;
+    routes['GET /api/readmeabook/users'] = () => ({
+      success: true,
+      users: [
+        {
+          rmab_user_id: 'u-7',
+          name: 'Plex Name',
+          mapped_profile_id: mapped,
+          profile_id: mapped,
+          matched_by: mapped ? 'mapped' : 'unmatched',
+          held: mapped ? 0 : 2,
+          filed: 0,
+        },
+      ],
+    });
+    routes['PUT /api/readmeabook/users/u-7'] = () => {
+      mapped = 3;
+      return { success: true };
+    };
+    act(() => store.hydrate({ readmeabook: { enabled: true, url: 'http://rmab', api_token: '' } }));
+    page('api');
+    await waitFor(() => expect(input('rmab-user-u-7')).not.toBeNull());
+    const who = input('rmab-user-u-7') as unknown as HTMLSelectElement;
+    expect(panel('api').textContent).toContain('not matched to a profile, 2 held');
+    await waitFor(() => expect(who.options.length).toBe(3));
+    fireEvent.change(who, { target: { value: '3' } });
+    await waitFor(() =>
+      expect(calls.find((c) => c.url === '/api/readmeabook/users/u-7')?.body).toEqual({
+        profile_id: 3,
+      }),
+    );
+    await waitFor(() => expect(panel('api').textContent).toContain('mapped by you'));
   });
 });
 

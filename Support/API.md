@@ -751,12 +751,21 @@ All under `/seerr/api/v1`: `status`, `auth/me`, `user`, `discover/trending`, `di
 
 SoulSync can fill audiobook requests made in [ReadMeABook](https://github.com/kikootwo/ReadMeABook) (#2592). It only reads ReadMeABook, through ReadMeABook's own API: `GET /api/requests?type=audiobook` with `Authorization: Bearer rmab_...` (an admin's API token). Approving a request there would start ReadMeABook's own download, so SoulSync never calls it.
 
-Turn it on in **Settings → System → API**: the URL, the token, the profile requests are filed as, and how often to check (60 seconds unless changed, 30 at least). A request still waiting (`pending`, `awaiting_approval`, `awaiting_search`, `awaiting_release`, `failed`, `warn`) is matched by its Audible ASIN and filed for the asker's profile (Plex account, then name, then the profile picked) the way that profile asks in SoulSync. Each request is handled once, across restarts. ReadMeABook marks it available when its library scan finds the book.
+Turn it on in **Settings → System → API**: the URL, the token, and how often to check (60 seconds unless changed, 30 at least). A request still waiting (`pending`, `awaiting_approval`, `awaiting_search`, `awaiting_release`, `failed`, `warn`) is matched by its Audible ASIN and filed for the asker's profile the way that profile asks in SoulSync. Each request is handled once, across restarts. ReadMeABook marks it available when its library scan finds the book.
+
+Who asked (#2602, #2604): your mapping of that ReadMeABook user (kept by ReadMeABook's own user id, so a renamed Plex account still matches), then their Plex account, then a profile of exactly their name when only one profile has it. A disabled or Guest profile never matches. Someone unmatched is held until you map them (`readmeabook.unmatched: "hold"`, the default), then filed on the next check. Set it to `"profile"` to file them as `readmeabook.profile_id` with that profile's permissions instead.
+
+Requests ReadMeABook is still `searching` are left to it. Turn on `readmeabook.take_searching` to take ones that have sat searching (by `updatedAt`) for `readmeabook.searching_stale_days` (7 unless changed), for when ReadMeABook has no indexers left (#2605).
+
+The connection test reads every request with the same rule and says how many SoulSync would take, how many are held, handled, owned or still searching, beside ReadMeABook's own open count. It files nothing (#2606).
 
 | Method | Path | What it does |
 |---|---|---|
 | `GET` | `/api/readmeabook/status` | The last check, any error, and the 20 requests handled most recently with what came of each (`wishlisted`, `requested`, `owned`, `refused`, `no_asin`, `failed`). Admin. |
 | `POST` | `/api/readmeabook/check` | Check ReadMeABook now instead of waiting for the next round. Admin. |
+| `GET` | `/api/readmeabook/users` | The ReadMeABook users seen: `rmab_user_id`, `name`, `mapped_profile_id`, the profile they file as now and how (`mapped`, `plex`, `name`, `unmatched`), and how many requests are `held` or `filed`. Admin. |
+| `PUT` | `/api/readmeabook/users/<rmab_user_id>` | Map someone to a profile, `{"profile_id": 3}`, or `{"profile_id": null}` to take it off. Disabled and Guest profiles are refused. Admin. |
+| `POST` | `/api/readmeabook/users/<rmab_user_id>/reconcile` | Their requests filed under another profile before they were mapped, moved to their profile by its own rules. `{"apply": true}` moves them; without it, it only says what would happen. A wishlist row comes off the old profile only when the request made it. Books owned, downloading, or waiting as a request are left. Admin. |
 
 ## Player home layout
 
