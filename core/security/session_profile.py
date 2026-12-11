@@ -75,11 +75,23 @@ _ALLOWED_POST = frozenset({
 def is_open_profile_path(path: str, method: str) -> bool:
     """paths every gate leaves open: accepting an invite link (the token is
     the credential, an admin minted it), a profile's video calendar feed (same,
-    its token), and a profile's avatar image, which the picker draws before
-    anyone is signed in."""
+    its token), the signed stream routes (same, the token in the url, minted
+    for one profile and one item), and a profile's avatar image, which the
+    picker draws before anyone is signed in."""
     import re
     method = (method or 'GET').upper()
     if path.startswith('/api/invite/') and method in ('GET', 'POST'):
+        return True
+    # the signed stream routes (chromecast's cast-stream/cast-hls and the
+    # header-less player's token-stream): the HMAC ?ct= token in the url is
+    # the credential, scoped to one profile, one item and one part. a player
+    # fetching one has no session to unlock the launch PIN or sign in with,
+    # so every gate leaves these open and the route checks the token itself.
+    # reads only: anything but a stream fetch stays closed
+    if method in ('GET', 'HEAD', 'OPTIONS') and (
+        path.startswith('/api/player/cast-stream/') or path.startswith('/api/player/cast-hls/')
+        or path.startswith('/api/player/token-stream/')
+    ):
         return True
     # a device redeeming its pairing code (the code is the credential, an
     # admin minted it; api/devices.py redeem_code)
@@ -116,9 +128,14 @@ def no_profile_request_is_blocked(path: str, method: str) -> bool:
     # key-authed public api: the key is the credential there
     if path.startswith('/api/v1/') and not path.startswith('/api/v1/api-keys-internal'):
         return False
-    # signed short-lived Chromecast stream endpoints: HMAC ?ct= token is the credential there
-    if method in ('GET', 'OPTIONS') and (
+    # signed short-lived stream endpoints (Chromecast's, and the header-less
+    # player's token-stream): the HMAC ?ct= token is the credential there.
+    # HEAD rides on the whole block: a player probing the bytes before it
+    # plays sends one, and the cast answers already advertise it as a
+    # method they take
+    if method in ('GET', 'HEAD', 'OPTIONS') and (
         path.startswith('/api/player/cast-stream/') or path.startswith('/api/player/cast-hls/')
+        or path.startswith('/api/player/token-stream/')
     ):
         return False
     if method == 'GET' and path in _ALLOWED_GET:
