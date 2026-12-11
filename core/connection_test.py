@@ -465,6 +465,10 @@ def run_service_test(service, test_config):
             # the seerr in front of soulsync (#2324)
             from api.seerr_compat import test_seerr
             return test_seerr()
+        elif service == "readmeabook":
+            # readmeabook's audiobook requests (#2592)
+            from api.readmeabook import test_readmeabook
+            return test_readmeabook()
         elif service == "itunes":
             # Public API — just confirm we can reach it with a cheap search
             try:

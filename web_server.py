@@ -5160,7 +5160,7 @@ def handle_settings():
                     for key, value in _experimental_in.items():
                         config_manager.set(f'experimental.{key}', value)
 
-                for service in ['spotify', 'plex', 'jellyfin', 'navidrome', 'music_assistant', 'soulseek', 'download_source', 'settings', 'database', 'metadata_enhancement', 'file_organization', 'playlist_sync', 'tidal', 'tidal_download', 'qobuz', 'hifi', 'hifi_download', 'soundcloud_download', 'deezer_download', 'amazon_download', 'lidarr_download', 'prowlarr', 'flaresolverr', 'lrclib', 'torrent_client', 'usenet_client', 'listenbrainz', 'acoustid', 'lastfm', 'genius', 'pollinations', 'fanart', 'import', 'lossy_copy', 'album_downloads', 'listening_stats', 'holiday_music', 'ui_appearance', 'youtube', 'content_filter', 'itunes', 'm3u_export', 'musicbrainz', 'deezer', 'audiodb', 'metadata', 'hydrabase', 'security', 'discogs', 'concerts', 'library', 'discover', 'wishlist', 'genre_whitelist', 'post_processing', 'loudness', 'playlists', 'podcasts', 'audiobooks', 'experimental', 'image_cache', 'beatport', 'lidarr_compat', 'seerr_compat', 'mcp', 'server_activity']:
+                for service in ['spotify', 'plex', 'jellyfin', 'navidrome', 'music_assistant', 'soulseek', 'download_source', 'settings', 'database', 'metadata_enhancement', 'file_organization', 'playlist_sync', 'tidal', 'tidal_download', 'qobuz', 'hifi', 'hifi_download', 'soundcloud_download', 'deezer_download', 'amazon_download', 'lidarr_download', 'prowlarr', 'flaresolverr', 'lrclib', 'torrent_client', 'usenet_client', 'listenbrainz', 'acoustid', 'lastfm', 'genius', 'pollinations', 'fanart', 'import', 'lossy_copy', 'album_downloads', 'listening_stats', 'holiday_music', 'ui_appearance', 'youtube', 'content_filter', 'itunes', 'm3u_export', 'musicbrainz', 'deezer', 'audiodb', 'metadata', 'hydrabase', 'security', 'discogs', 'concerts', 'library', 'discover', 'wishlist', 'genre_whitelist', 'post_processing', 'loudness', 'playlists', 'podcasts', 'audiobooks', 'experimental', 'image_cache', 'beatport', 'lidarr_compat', 'seerr_compat', 'readmeabook', 'mcp', 'server_activity']:
                     if service in new_settings:
                         if service == 'experimental' and isinstance(_experimental_in, dict):
                             continue
@@ -26208,6 +26208,11 @@ from api.seerr_compat import configure as _cfg_sc, create_blueprint as _bp_sc
 _cfg_sc(get_database=get_database, config_manager=config_manager)
 app.register_blueprint(_bp_sc())
 
+# readmeabook's audiobook requests, filled by soulsync (#2592)
+from api.readmeabook import configure as _cfg_rmab, create_blueprint as _bp_rmab
+_cfg_rmab(get_database=get_database, config_manager=config_manager)
+app.register_blueprint(_bp_rmab())
+
 # mcp: an ai client drives soulsync through /mcp with an api key
 from api.mcp import configure as _cfg_mcp, create_blueprint as _bp_mcp
 _cfg_mcp(get_database=get_database, config_manager=config_manager,
@@ -27915,6 +27920,13 @@ def start_runtime_services():
             _seerr_status_loop()
         except Exception as _seerr_loop_err:
             logger.warning("seerr status loop failed to start: %s", _seerr_loop_err)
+        # readmeabook's audiobook requests (#2592): the poller reads its
+        # settings every round, so it is started off and switched on later
+        try:
+            from api.readmeabook import start_poller as _rmab_poller
+            _rmab_poller()
+        except Exception as _rmab_err:
+            logger.warning("readmeabook poller failed to start: %s", _rmab_err)
 
         # Establish the barrier before any runtime service that can mutate the
         # music catalogue. It treats an unclaimed-but-required upgrade as

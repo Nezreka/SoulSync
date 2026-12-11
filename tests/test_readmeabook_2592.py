@@ -157,3 +157,37 @@ def test_the_book_shape_from_a_request():
     assert b["asin"] == "B1" and b["author_names"] == ["Frank Herbert"]
     assert b["narrator_names"] == ["Scott Brick", "Euan Morton"]
     assert rc.base_url("http://rmab:3030/api/") == "http://rmab:3030"
+
+
+# ── the routes: status, check now, the connection test ───────────────────────
+
+@pytest.fixture()
+def client(db, monkeypatch):
+    import flask
+
+    import core.profile_context as profile_context
+    from api import readmeabook as api
+    monkeypatch.setattr(profile_context, "is_admin_request", lambda: True)
+    api.configure(get_database=lambda: db, config_manager=_cfg(url="", api_token=""))
+    app = flask.Flask(__name__)
+    app.register_blueprint(api.create_blueprint())
+    return app.test_client()
+
+
+def test_status_lists_what_was_handled(client, db):
+    _poll(db, _Http([[_req("1", "B1")]]))
+    body = client.get("/api/readmeabook/status").get_json()
+    assert body["success"] and body["handled"][0]["request_id"] == "1"
+
+
+def test_only_an_admin_sees_or_checks_it(client, monkeypatch):
+    import core.profile_context as profile_context
+    monkeypatch.setattr(profile_context, "is_admin_request", lambda: False)
+    assert client.get("/api/readmeabook/status").status_code == 403
+    assert client.post("/api/readmeabook/check").status_code == 403
+
+
+def test_the_connection_test_asks_for_a_url_and_token_first(client):
+    from api import readmeabook as api
+    ok, message = api.test_readmeabook()
+    assert not ok and "URL" in message
