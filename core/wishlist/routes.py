@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import re
 import threading
 import time
+import functools
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Optional
 
@@ -267,23 +269,30 @@ def _rows_fingerprint(service, profile_id: int) -> Optional[tuple]:
         return None
 
 
-def _counted_tracks(profile_id: int) -> list:
+def _shared_read(kind: str, profile_id: int, read: Any) -> list:
+    """one read of a profile's wishlist rows, shared (#2603, #2615).
+
+    ``kind`` names what is read (the stats' rows, the page's rows). everyone
+    asking at once waits for one reader, and the answer is reused for a few
+    seconds while the rows are unchanged (their count and newest id), so
+    switching Albums / Singles or the live poll don't read it all again. a
+    change made through these routes forgets it straight away
+    (:func:`forget_wishlist_reads`). callers get their own copy.
+    """
     service = get_wishlist_service()
-    read = getattr(service, "get_wishlist_tracks_for_count", None)
     # the db file, not the object: an object's id is reused once it's freed
     database = getattr(service, "database", None)
     where = getattr(database, "database_path", None) or getattr(database, "path", None)
     if where is None:
-        return (read(profile_id=profile_id) if callable(read)
-                else service.get_wishlist_tracks_for_download(profile_id=profile_id))
-    key = (str(where), profile_id)
+        return read(service)
+    key = (str(where), profile_id, kind)
     while True:
         print_ = _rows_fingerprint(service, profile_id)
         with _stats_lock:
             hit = _stats_cache.get(key)
             if (hit and print_ is not None and hit[1] == print_
                     and time.monotonic() - hit[0] < _STATS_TTL_S):
-                return hit[2]
+                return copy.deepcopy(hit[2])
             waiting = _stats_inflight.get(key)
             if waiting is None:
                 mine = _stats_inflight[key] = threading.Event()
@@ -292,11 +301,10 @@ def _counted_tracks(profile_id: int) -> list:
         # leaves no cache, so the loop reads it itself
         waiting.wait(timeout=120)
     try:
-        tracks = (read(profile_id=profile_id) if callable(read)
-                  else service.get_wishlist_tracks_for_download(profile_id=profile_id))
+        tracks = read(service)
         with _stats_lock:
             if print_ is not None:
-                _stats_cache[key] = (time.monotonic(), print_, tracks)
+                _stats_cache[key] = (time.monotonic(), print_, copy.deepcopy(tracks))
             else:
                 _stats_cache.pop(key, None)
         return tracks
@@ -304,6 +312,39 @@ def _counted_tracks(profile_id: int) -> list:
         with _stats_lock:
             _stats_inflight.pop(key, None)
         mine.set()
+
+
+def forget_wishlist_reads(profile_id: Optional[int] = None) -> None:
+    """drop the shared reads (one profile's, or all): the rows just changed"""
+    with _stats_lock:
+        for key in list(_stats_cache):
+            if profile_id is None or key[1] == profile_id:
+                _stats_cache.pop(key, None)
+
+
+def _forgets_reads(fn):
+    """a route that changes the wishlist forgets the shared reads after it"""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            forget_wishlist_reads()
+    return wrapper
+
+
+def _counted_tracks(profile_id: int) -> list:
+    def read(service):
+        counted = getattr(service, "get_wishlist_tracks_for_count", None)
+        return (counted(profile_id=profile_id) if callable(counted)
+                else service.get_wishlist_tracks_for_download(profile_id=profile_id))
+    return _shared_read("count", profile_id, read)
+
+
+def _display_tracks(profile_id: int) -> list:
+    return _shared_read(
+        "display", profile_id,
+        lambda service: service.get_wishlist_tracks_for_download(profile_id=profile_id))
 
 
 def get_wishlist_stats(runtime: WishlistRouteRuntime) -> tuple[Dict[str, Any], int]:
@@ -720,7 +761,7 @@ def get_wishlist_tracks(
     try:
         db = runtime.get_music_database()
 
-        raw_tracks = get_wishlist_service().get_wishlist_tracks_for_download(profile_id=runtime.profile_id)
+        raw_tracks = _display_tracks(int(runtime.profile_id or 1))
         prepared = prepare_wishlist_tracks_for_display(raw_tracks, category=category, limit=limit)
 
         # Rows the API drops are reported, not just logged. The production
@@ -765,6 +806,7 @@ def get_wishlist_tracks(
         return {"error": str(exc)}, 500
 
 
+@_forgets_reads
 def clear_wishlist(runtime: WishlistRouteRuntime) -> tuple[Dict[str, Any], int]:
     """Clear the wishlist and cancel active wishlist batches."""
     try:
@@ -811,6 +853,7 @@ def clear_wishlist(runtime: WishlistRouteRuntime) -> tuple[Dict[str, Any], int]:
         return {"success": False, "error": str(exc)}, 500
 
 
+@_forgets_reads
 def remove_track_from_wishlist(
     runtime: WishlistRouteRuntime,
     spotify_track_id: str | None,
@@ -862,6 +905,7 @@ def remove_track_from_wishlist(
         return {"success": False, "error": str(exc)}, 500
 
 
+@_forgets_reads
 def remove_album_from_wishlist(
     runtime: WishlistRouteRuntime,
     *,
@@ -953,6 +997,7 @@ def _primary_artist_name(spotify_data: Dict[str, Any]) -> str:
     return ""
 
 
+@_forgets_reads
 def remove_artist_from_wishlist(
     runtime: WishlistRouteRuntime,
     artist_name: str,
@@ -1011,6 +1056,7 @@ def remove_artist_from_wishlist(
         return {"success": False, "error": str(exc)}, 500
 
 
+@_forgets_reads
 def remove_batch_from_wishlist(
     runtime: WishlistRouteRuntime,
     spotify_track_ids,
@@ -1101,6 +1147,7 @@ def _bulk_results(ids, outcomes):
     return {"success": False, "results": results}, 207
 
 
+@_forgets_reads
 def bulk_wishlist_action(runtime: WishlistRouteRuntime, action, track_ids, *,
                          start_batch=None) -> tuple[Dict[str, Any], int]:
     """Apply one bulk action to the selected wishlist tracks.
@@ -1242,6 +1289,7 @@ def _client_source_context(source_context: Any) -> Dict[str, Any]:
     return context
 
 
+@_forgets_reads
 def add_album_track_to_wishlist(
     runtime: WishlistRouteRuntime,
     *,

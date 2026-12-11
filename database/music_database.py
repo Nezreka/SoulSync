@@ -968,6 +968,11 @@ def mirror_was_dismissed(cursor, source, source_playlist_id, profile_id) -> bool
         return False
 
 
+
+# #2615: wishlist schema reads, once per database file per process
+_MUSIC_REQUEST_SCHEMA_READY: set = set()
+_WISHLIST_COLUMNS: dict = {}
+
 class MusicDatabase:
     """SQLite database manager for SoulSync music library data"""
     
@@ -1141,6 +1146,10 @@ class MusicDatabase:
     
     def _initialize_database(self):
         """Create database tables if they don't exist"""
+        # migrations below may rebuild wishlist_tracks: its cached schema goes
+        _key = str(getattr(self, 'database_path', '') or '')
+        _MUSIC_REQUEST_SCHEMA_READY.discard(_key)
+        _WISHLIST_COLUMNS.pop(_key, None)
         from core.library2.upgrade_backup import (
             prepare_startup_upgrade, record_startup_upgrade, report_startup_phase,
         )
@@ -1802,6 +1811,11 @@ class MusicDatabase:
             self._add_profile_support_v2(cursor)
             self._add_profile_support_v3(cursor)
             self._add_profile_support_v4(cursor)
+            # #2615: every wishlist read is one profile's rows by date. on the
+            # date index alone it walked every profile's rows (60 profiles,
+            # each row's whole payload read) to keep one profile's
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_wishlist_profile_date "
+                           "ON wishlist_tracks (profile_id, date_added)")
             self._ensure_discovery_pool_decade_index(cursor)
             self._ensure_discovery_pool_shelf_index(cursor)
             self._fix_profile_one_owner_rows(cursor)
@@ -18998,6 +19012,17 @@ class MusicDatabase:
             logger.debug("get_wishlist_track failed: %s", e)
             return None
 
+    def _wishlist_columns(self, cursor) -> set:
+        """wishlist_tracks' columns, read once per database per process
+        (#2615); initialization forgets them, the only time they change"""
+        key = str(getattr(self, 'database_path', '') or '')
+        cols = _WISHLIST_COLUMNS.get(key) if key else None
+        if cols is None:
+            cols = {c[1] for c in cursor.execute("PRAGMA table_info(wishlist_tracks)").fetchall()}
+            if key and cols:
+                _WISHLIST_COLUMNS[key] = cols
+        return cols
+
     def get_wishlist_tracks(self, limit: Optional[int] = None, profile_id: int = 1,
                             offset: int = 0, category: Optional[str] = None,
                             approved_only: bool = False,
@@ -19016,7 +19041,7 @@ class MusicDatabase:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
 
-                wl_cols = {c[1] for c in cursor.execute("PRAGMA table_info(wishlist_tracks)").fetchall()}
+                wl_cols = self._wishlist_columns(cursor)
                 explicit_col = ('quality_profile_explicit' if 'quality_profile_explicit' in wl_cols
                                 else '0 AS quality_profile_explicit')
                 # a request held for a release pick (#2199) says so: the
@@ -30340,7 +30365,17 @@ class MusicDatabase:
     def _ensure_music_request_schema(self, cursor) -> None:
         """idempotent, cheap: two columns and a table. run defensively before
         use because the old wishlist rebuild migration recreates the table
-        from a fixed column list."""
+        from a fixed column list. once per database per process: the schema
+        reads took seconds while a startup migration held the db (#2615), on
+        every wishlist read; initialization forgets it."""
+        key = str(getattr(self, 'database_path', '') or '')
+        if key and key in _MUSIC_REQUEST_SCHEMA_READY:
+            return
+        self._ensure_music_request_schema_now(cursor)
+        if key:
+            _MUSIC_REQUEST_SCHEMA_READY.add(key)
+
+    def _ensure_music_request_schema_now(self, cursor) -> None:
         cursor.execute("PRAGMA table_info(wishlist_tracks)")
         cols = {c[1] for c in cursor.fetchall()}
         if cols and 'request_status' not in cols:
