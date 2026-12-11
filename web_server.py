@@ -365,6 +365,24 @@ from utils import log_context as _log_context
 
 
 @app.before_request
+def _note_request_for_warmer():
+    # #2614: the discover warmer warms the people seen lately and gives way
+    # while someone waits on a page. its own requests don't count
+    if session.get('internal_warmup'):
+        return
+    from core.discovery import warm_scope
+    g._warm_token = warm_scope.note_request_start(session.get('profile_id'))
+
+
+@app.teardown_request
+def _end_request_for_warmer(_exc=None):
+    token = g.pop('_warm_token', None)
+    if token is not None:
+        from core.discovery import warm_scope
+        warm_scope.note_request_end(token)
+
+
+@app.before_request
 def _start_request_log_id():
     rid = _log_context.clean_request_id(request.headers.get('X-Request-ID')) or _log_context.new_id()
     g.request_id = rid
@@ -24039,9 +24057,12 @@ def _discover_warm_sweep(paths=None, recompute=True):
     returns {'ok': n, 'skipped': n, 'failed': [(profile_id, path, status)]}.
     a 403 is a profile that may not open discover, so it is skipped, not failed."""
     stats = {'ok': 0, 'skipped': 0, 'failed': []}
+    from core.discovery import warm_scope
     try:
         db = get_database()
-        profiles = [p for p in (db.get_all_profiles() or []) if not p.get('disabled')]
+        # #2614: everyone on a small install; on a big one the admin and the
+        # people seen lately. the rest compute on their first visit
+        profiles = warm_scope.profiles_to_warm(db.get_all_profiles() or [], db)
     except Exception as e:
         logger.debug(f"discover warmup: could not list profiles: {e}")
         return stats
@@ -24062,6 +24083,8 @@ def _discover_warm_sweep(paths=None, recompute=True):
                 # in-process, no device row: oidc-only (#1839) leaves it be
                 sess['internal_warmup'] = True
             for p in (paths or _DISCOVER_WARM_PATHS):
+                # #2614: someone is waiting on a page. let it go first
+                warm_scope.wait_for_quiet()
                 try:
                     # recompute, don't read. a sweep inside the 30 min ttl
                     # otherwise finds every answer still valid and refreshes
@@ -24093,9 +24116,20 @@ def _start_discover_warmer():
     import threading
     import time as _t
 
+    def upgrade_running():
+        try:
+            from core.library2.migration_gate import migration_required
+            return migration_required(get_database())
+        except Exception:  # noqa: BLE001 - unknown is not a reason to stop warming
+            return False
+
     def loop():
         _t.sleep(15)  # let boot finish before the first sweep
         while True:
+            # #2614: the library upgrade has the database. warming every
+            # shelf on top of it slowed every page while it ran
+            while upgrade_running():
+                _t.sleep(60)
             started = _t.time()
             # library first: it's the page people open first. a cache hit when
             # nothing changed, so it costs nothing on a quiet library
