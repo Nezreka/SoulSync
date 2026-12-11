@@ -225,6 +225,12 @@ def auto_full_cleanup(config: Dict[str, Any], deps: AutomationDeps) -> Dict[str,
             log_type='success' if reaped else 'info',
         )
 
+    # --- 3c. Stale leftovers in the Soulseek folders (off unless set) ---
+    # Not behind the active-batch guard: with a big Wishlist some batch is
+    # always active, so a guarded sweep never ran. Its own guards are the age
+    # window (days), the live transfer list and the folders it never enters.
+    _leftover_step(deps, automation_id, steps)
+
     # --- 4. Sweep empty staging directories ---
     deps.update_progress(automation_id, phase='Sweeping import folder...', progress=60)
     staging_path = deps.get_staging_path()
@@ -293,3 +299,43 @@ def auto_full_cleanup(config: Dict[str, Any], deps: AutomationDeps) -> Dict[str,
         'steps': steps,
         '_manages_own_progress': True,
     }
+
+
+def _leftover_step(deps, automation_id, steps) -> None:
+    """Run sweep_stale_download_leftovers when ``soulseek.leftover_cleanup_days``
+    is above 0. Best-effort: never fails the cleanup."""
+    try:
+        days = float(deps.config_manager.get('soulseek.leftover_cleanup_days', 0) or 0)
+    except (TypeError, ValueError):
+        days = 0.0
+    if days <= 0:
+        return
+    try:
+        from core.downloads.cleanup import sweep_stale_download_leftovers
+        download_root = deps.docker_resolve_path(
+            deps.config_manager.get('soulseek.download_path', './downloads'))
+        referenced = set()
+        if deps.download_orchestrator:
+            for d in deps.run_async(deps.download_orchestrator.get_all_downloads()) or []:
+                for attr in ('filename', 'file_path'):
+                    val = getattr(d, attr, None)
+                    if val:
+                        referenced.add(os.path.basename(str(val).replace('\\', '/')))
+        with deps.tasks_lock:
+            for task in (deps.get_download_tasks() or {}).values():
+                val = (task or {}).get('filename')
+                if val:
+                    referenced.add(os.path.basename(str(val).replace('\\', '/')))
+        skip = []
+        for key in ('download_source.album_bundle_staging_path', 'import.staging_path'):
+            value = deps.config_manager.get(key, None)
+            if value:
+                skip.append(deps.docker_resolve_path(value))
+        result = sweep_stale_download_leftovers(
+            download_root, max_age_days=days, referenced_basenames=referenced, skip_paths=skip)
+        line = (f"Stale leftovers: removed {len(result['removed'])} file(s), "
+                f"{result['bytes'] / 1e9:.1f} GB")
+    except Exception as e:  # noqa: BLE001 - per-step best-effort
+        line = f'Stale leftovers: error ({e})'
+    steps.append(line)
+    deps.update_progress(automation_id, log_line=line, log_type='info')
