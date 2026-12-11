@@ -14,6 +14,10 @@ the player's own session and a paired device's token alike.
                                                       scoped cast token in
                                                       ?ct= is the credential
                                                       (docs/roku-stream-urls.md)
+    GET /api/player/token-transcode/<item_type>/<id> the converted stream the
+                                                      same way (and /start):
+                                                      playable's stream_url
+                                                      when it converts
     GET /api/player/transcode/<item_type>/<item_id>  a video converted for a
                                                       browser as it streams
                                                       (?t= start, ?q= quality)
@@ -233,38 +237,68 @@ def playable(item_type, item_id):
             except Exception:  # noqa: BLE001 - it plays regardless
                 logger.debug("thumbnail bump failed", exc_info=True)
     if out["mode"] == "stream":
-        # the token-stream address too: the same bytes, with the scoped,
-        # expiring cast token in ?ct= as the credential instead of the
-        # caller's long-lived device token. a header-less player (roku's
-        # video node: its documented header support is unreliable in
-        # practice) plays from this; everyone else keeps using url
-        stream_url = _token_stream_url(
-            item_type, item_id, part if part is not None else source.extra.get("part"), out)
-        if stream_url is not None:
-            out["stream_url"] = stream_url
+        # each address the answer hands out, signed: the same bytes (or the
+        # same conversion), with the scoped, expiring cast token in ?ct= as
+        # the credential instead of the caller's long-lived device token. a
+        # header-less player (roku's video node: its documented header
+        # support is unreliable in practice) plays from these; everyone else
+        # keeps using url. url may be the converter's (a file the screen
+        # can't play), so stream_url follows it: a signed raw file there
+        # would hand roku the very file it can't decode
+        for key, signed_key in _SIGNED_KEYS:
+            signed = _signed_url(out.get(key), item_type, item_id)
+            if signed is not None:
+                out[signed_key] = signed
     return jsonify({"success": True, **out})
 
 
-def _token_stream_url(item_type: str, item_id: str, part, out):
-    """the token-stream address for this playable answer: the cast token
-    (this profile, this item, this part, six hours) minted into ?ct=.
-    a converted song keeps its convert=1, like the plain url above.
-    None when the request carries no profile: a token names the profile
-    it plays as, and minting one for a default profile would hand out
-    that profile's (profile 1 is the admin's) token for whoever asked"""
+# playable's plain addresses and the signed twin each gets
+_SIGNED_KEYS = (
+    ("url", "stream_url"),
+    ("fallback_url", "stream_fallback_url"),
+    ("transcode_url", "stream_transcode_url"),
+)
+# a plain route and its signed twin (same bytes, the token as the credential)
+_SIGNED_ROUTES = (
+    ("/api/player/stream/", "/api/player/token-stream/"),
+    ("/api/player/transcode/", "/api/player/token-transcode/"),
+)
+
+
+def _signed_url(url, item_type: str, item_id: str):
+    """a plain stream or converter address from this playable answer as its
+    signed twin: the same path and query on the token route, a cast token
+    minted for this profile, this item and the url's own part in ?ct=, and
+    the paired device it was minted for (revoking the device ends it).
+    None for an address with no signed twin (a media server's own url) and
+    for a request with no profile: a token names the profile it plays as,
+    and minting one for a default profile would hand out that profile's
+    (profile 1 is the admin's) token for whoever asked"""
+    from urllib.parse import parse_qsl, urlencode
     pid = getattr(g, "profile_id", None)
-    if not pid:
+    if not pid or not url:
         return None
-    pid = int(pid)
-    part_str = str(part) if part not in (None, "") else None
-    ct = _sign_cast_token(pid, item_type, item_id, part_str)
-    args = []
-    if part_str is not None:
-        args.append(f"part={quote(part_str, safe='')}")
-    if item_type == "track" and "convert=1" in (out.get("url") or ""):
-        args.append("convert=1")
-    args.append(f"ct={quote(ct, safe='')}")
-    return f"/api/player/token-stream/{item_type}/{quote(item_id, safe='')}?" + "&".join(args)
+    path, _, query = str(url).partition("?")
+    for plain, signed in _SIGNED_ROUTES:
+        if path.startswith(plain):
+            path = signed + path[len(plain):]
+            break
+    else:
+        return None
+    args = [(k, v) for k, v in parse_qsl(query, keep_blank_values=True) if k != "ct"]
+    part = next((v for k, v in args if k == "part"), None) or None
+    ct = _sign_cast_token(int(pid), item_type, item_id, part, device_id=_request_device_id())
+    return path + "?" + urlencode(args + [("ct", ct)], quote_via=quote, safe="")
+
+
+def _request_device_id():
+    """the paired device this request came from (its token row id), None
+    for a browser session"""
+    device = getattr(g, "device", None) if getattr(g, "device_auth", False) else None
+    try:
+        return int(device["id"]) if device and device.get("id") is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _song_for_browser(source):
@@ -568,22 +602,24 @@ def _cast_secret() -> bytes:
     return hashlib.sha256(b"soulsync:cast-token:v1:" + key).digest()
 
 
-def _sign_cast_token(profile_id: int, item_type: str, item_id: str, part: str | None) -> str:
+def _sign_cast_token(profile_id: int, item_type: str, item_id: str, part: str | None,
+                     device_id: int | None = None) -> str:
     import base64
     import hashlib
     import hmac
     import json
     import time
-    payload = json.dumps(
-        {
-            "p": int(profile_id),
-            "t": item_type,
-            "i": str(item_id),
-            "r": part or "",
-            "e": int(time.time()) + _CAST_TOKEN_TTL,
-        },
-        separators=(",", ":"),
-    ).encode("utf-8")
+    claims = {
+        "p": int(profile_id),
+        "t": item_type,
+        "i": str(item_id),
+        "r": part or "",
+        "e": int(time.time()) + _CAST_TOKEN_TTL,
+    }
+    if device_id is not None:
+        # minted for a paired device: it plays only while that device does
+        claims["d"] = int(device_id)
+    payload = json.dumps(claims, separators=(",", ":")).encode("utf-8")
     b64 = base64.urlsafe_b64encode(payload).rstrip(b"=").decode("ascii")
     sig = hmac.new(_cast_secret(), b64.encode("ascii"), hashlib.sha256).hexdigest()[:32]
     return f"{b64}.{sig}"
@@ -614,9 +650,26 @@ def _verify_cast_token(token: str, item_type: str, item_id: str) -> tuple[int, s
             return None
         pid = int(data["p"])
         part = data.get("r") or None
+        if data.get("d") is not None and not _device_still_plays(int(data["d"]), pid):
+            return None
         return pid, part
     except Exception:  # noqa: BLE001
         return None
+
+
+def _device_still_plays(device_id: int, profile_id: int) -> bool:
+    """a token minted for a paired device works while that device does:
+    not revoked or removed, and still on the profile it was minted for.
+    a revoked roku's links stop at once, not six hours later. a lookup
+    that fails refuses"""
+    import time
+
+    from core.connect import device_tokens as DT
+    from database.music_database import get_database
+    row = DT.get(get_database(), device_id)
+    if DT.state_of(row, time.time()) != DT.LIVE:
+        return False
+    return int(row.get("profile_id") or 0) == int(profile_id)
 
 
 def _add_cast_cors(resp):
@@ -990,9 +1043,6 @@ def transcode(item_type, item_id):
     """a video converted for a browser as it plays: fragmented mp4 from ffmpeg,
     from ``?t=`` seconds (a seek starts a new one). same check as everything
     else; the plan copies what a browser plays and converts the rest."""
-    from flask import Response
-
-    from core.player import transcode as T
     from core.player.playable import Refused, resolve
     if item_type not in VIDEO_TYPES:
         return jsonify({"success": False, "error": "not_video", "message": "Only video is converted."}), 400
@@ -1000,13 +1050,23 @@ def transcode(item_type, item_id):
     if stopped:
         return stopped
     try:
-        start = max(0.0, float(request.args.get("t") or 0))
-    except ValueError:
-        start = 0.0
-    try:
         source = resolve(item_type, item_id, request.args.get("part"))
     except Refused as e:
         return _refused(e)
+    return _send_transcode(item_type, item_id, source)
+
+
+def _send_transcode(item_type, item_id, source):
+    """an admitted video's conversion, as it plays (?t= ?q= ?audio= ?burn=
+    ?delay= ?ps=). the transcode route and the token-transcode route
+    convert the same way; they differ only in how the caller was let in"""
+    from flask import Response
+
+    from core.player import transcode as T
+    try:
+        start = max(0.0, float(request.args.get("t") or 0))
+    except ValueError:
+        start = 0.0
     ffmpeg = T.ffmpeg_path()
     if not ffmpeg:
         return jsonify({"success": False, "error": "no_ffmpeg",
@@ -1050,16 +1110,22 @@ def transcode_start(item_type, item_id):
     copying video can only begin at a keyframe, so the player asks first:
     {start} is where the stream begins (its clock), {seek} the ``t`` to
     request so ffmpeg lands exactly there."""
-    from core.player import transcode as T
     from core.player.playable import Refused, resolve
-    try:
-        t = max(0.0, float(request.args.get("t") or 0))
-    except ValueError:
-        t = 0.0
     try:
         source = resolve(item_type, item_id, request.args.get("part"))
     except Refused as e:
         return _refused(e)
+    return _transcode_start_answer(source)
+
+
+def _transcode_start_answer(source):
+    """{start, seek} for a converted stream asked to start at ?t= (see
+    transcode_start)"""
+    from core.player import transcode as T
+    try:
+        t = max(0.0, float(request.args.get("t") or 0))
+    except ValueError:
+        t = 0.0
     ffmpeg = T.ffmpeg_path()
     p = _plan_for(source, request.args.get("q") or "original", _int_arg("audio") or 0, _int_arg("burn"),
                   _int_arg("delay") or 0)
@@ -1069,6 +1135,37 @@ def transcode_start(item_type, item_id):
     origin = source.path if source.mode == "file" else source.url
     start, seek = T.seek_point(T.ffprobe_for(ffmpeg), origin, t)
     return jsonify({"success": True, "start": start, "seek": seek})
+
+
+@bp.route("/api/player/token-transcode/<item_type>/<path:item_id>", methods=["GET"])
+@public
+def token_transcode(item_type, item_id):
+    """the converted stream for a player that plays from a bare url (roku):
+    the cast token in ?ct= is the credential, checked as token-stream checks
+    it (signature, expiry, the item, the device it was minted for), the
+    profile is the token's and the item is resolved again under it. then
+    converted exactly as /api/player/transcode converts. playable signs its
+    converter address into stream_url when it converts"""
+    if item_type not in VIDEO_TYPES:
+        return jsonify({"success": False, "error": "not_video", "message": "Only video is converted."}), 400
+    _pid, source, err = _resolve_cast_source(item_type, item_id)
+    if err is not None:
+        return err
+    stopped = _admin_stopped(item_type, item_id)
+    if stopped:
+        return stopped
+    return _send_transcode(item_type, item_id, source)
+
+
+@bp.route("/api/player/token-transcode/<item_type>/<path:item_id>/start", methods=["GET"])
+@public
+def token_transcode_start(item_type, item_id):
+    """transcode_start for the token-transcode route: where a converted
+    stream asked to start at ?t= really starts. the same ?ct= as the stream"""
+    _pid, source, err = _resolve_cast_source(item_type, item_id)
+    if err is not None:
+        return err
+    return _transcode_start_answer(source)
 
 
 # ── converting: the admin's settings and the GPU test ──────────────────

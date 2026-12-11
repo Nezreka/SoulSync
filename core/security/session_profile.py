@@ -91,6 +91,7 @@ def is_open_profile_path(path: str, method: str) -> bool:
     if method in ('GET', 'HEAD', 'OPTIONS') and (
         path.startswith('/api/player/cast-stream/') or path.startswith('/api/player/cast-hls/')
         or path.startswith('/api/player/token-stream/')
+        or path.startswith('/api/player/token-transcode/')
     ):
         return True
     # a device redeeming its pairing code (the code is the credential, an
@@ -136,6 +137,7 @@ def no_profile_request_is_blocked(path: str, method: str) -> bool:
     if method in ('GET', 'HEAD', 'OPTIONS') and (
         path.startswith('/api/player/cast-stream/') or path.startswith('/api/player/cast-hls/')
         or path.startswith('/api/player/token-stream/')
+        or path.startswith('/api/player/token-transcode/')
     ):
         return False
     if method == 'GET' and path in _ALLOWED_GET:

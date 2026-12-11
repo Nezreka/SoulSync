@@ -58,13 +58,15 @@ def test_signed_stream_routes_are_open_before_sign_in():
     # credential (one profile, one item), and a player fetching one has no
     # session. every gate consults this list, so all of them leave the
     # signed streams open — reads only, a write stays closed
-    for prefix in ('/api/player/cast-stream/', '/api/player/cast-hls/', '/api/player/token-stream/'):
+    for prefix in ('/api/player/cast-stream/', '/api/player/cast-hls/', '/api/player/token-stream/',
+                   '/api/player/token-transcode/'):
         assert is_open_profile_path(prefix + 'movie/5', 'GET')
         assert is_open_profile_path(prefix + 'movie/5', 'HEAD')
         assert is_open_profile_path(prefix + 'movie/5', 'OPTIONS')
         assert not is_open_profile_path(prefix + 'movie/5', 'POST')
     # the plain stream is not signed: as gated as it ever was
     assert not is_open_profile_path('/api/player/stream/movie/5', 'GET')
+    assert not is_open_profile_path('/api/player/transcode/movie/5', 'GET')
 
 
 # ── routes, for real ─────────────────────────────────────────────────────────

@@ -41,7 +41,7 @@ def test_signed_stream_routes_allowed_unauthenticated():
     # with: the ?ct= token is its credential, and the route checks it.
     for p in ('/api/player/cast-stream/movie/5',
               '/api/player/cast-hls/movie/5/index.m3u8',
-              '/api/player/token-stream/movie/5'):
+              '/api/player/token-stream/movie/5', '/api/player/token-transcode/movie/5'):
         assert blocked(p, 'GET', require_login=True, authenticated=False) is False
     # reads only: a write to one stays blocked
     assert blocked('/api/player/token-stream/movie/5', 'POST',

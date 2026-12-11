@@ -264,3 +264,96 @@ def test_the_slow_request_log_blanks_the_token():
     assert web_server._path_for_log("/api/player/stream/movie/5?part=2") == "/api/player/stream/movie/5?part=2"
     assert web_server._path_for_log("/api/discover/list?kind=movie&genre=10749") == \
         "/api/discover/list?kind=movie&genre=10749"
+
+
+# ── a converted video, and the device a token was minted for ──────────────
+
+def _converting(monkeypatch, state):
+    """the file is one the screen can't play (hevc + ac3), and ffmpeg is here"""
+    from core.player import transcode as T
+    monkeypatch.setattr(T, "ffmpeg_path", lambda: "ffmpeg")
+    monkeypatch.setattr(T, "encoder", lambda ff: ("libx264", "CPU", [], ""))
+    calls = []
+
+    def fake_send(item_type, item_id, source):
+        calls.append((item_type, item_id, dict(PS.request.args)))
+        return "converted", 200
+    monkeypatch.setattr(PS, "_send_transcode", fake_send)
+    return calls
+
+
+def test_a_converted_video_gets_a_signed_converter_url_not_the_raw_file(route, monkeypatch):
+    """roku can't decode the raw file of a video the server converts: its
+    stream_url must be the signed converter, like url is the plain one"""
+    client, state, _ = route
+    calls = _converting(monkeypatch, state)
+    import core.player.playable as P_
+    src = P_.resolve("movie", "5")
+    src.verdict = {"verdict": "no"}
+    src.private.update({"video_codec": "hevc", "audio_codec": "ac3"})
+    body = _stream_url(client)
+    assert body["url"].startswith("/api/player/transcode/movie/5?")
+    assert body["stream_url"].startswith("/api/player/token-transcode/movie/5?q="), body["stream_url"]
+    assert "ct=" in body["stream_url"]
+    assert body["stream_transcode_url"].startswith("/api/player/token-transcode/movie/5?q=original")
+    r = client.get(body["stream_url"] + "&t=30")
+    assert r.status_code == 200 and r.get_data() == b"converted"
+    assert calls and calls[-1][2].get("t") == "30"
+    start = client.get(body["stream_url"].replace("/movie/5?", "/movie/5/start?") + "&t=30")
+    assert start.status_code == 200 and start.get_json()["success"]
+
+
+def test_the_token_transcode_route_refuses_a_missing_or_foreign_token(route, monkeypatch):
+    client, state, _ = route
+    calls = _converting(monkeypatch, state)
+    assert client.get("/api/player/token-transcode/movie/5?q=original").status_code == 401
+    token = _stream_url(client)["stream_url"].split("ct=", 1)[1]
+    assert client.get(f"/api/player/token-transcode/movie/6?ct={token}").status_code == 401
+    assert client.get(f"/api/player/token-transcode/movie/5/start?ct=junk").status_code == 401
+    assert calls == []
+
+
+def test_a_browser_token_names_no_device(route):
+    import base64
+    import json
+    client, _, _ = route
+    b64 = _stream_url(client)["stream_url"].split("ct=", 1)[1].split(".", 1)[0]
+    claims = json.loads(base64.urlsafe_b64decode(b64 + "=" * (-len(b64) % 4)))
+    assert "d" not in claims
+
+
+@pytest.fixture()
+def device_route(route, monkeypatch):
+    """the same routes, the caller a paired device (row 7) on profile 1"""
+    from core.connect import device_tokens as DT
+    client, state, app = route
+    rows = {7: {"id": 7, "profile_id": 1, "revoked_at": None}}
+    monkeypatch.setattr(DT, "get", lambda db, device_id: rows.get(int(device_id)))
+
+    @app.before_request
+    def _as_device():
+        if state.get("device", True):
+            g.device_auth = True
+            g.device = {"id": 7, "profile_id": 1}
+    return client, state, rows
+
+
+def test_a_device_token_stops_when_the_device_is_revoked(device_route):
+    client, state, rows = device_route
+    url = _stream_url(client)["stream_url"]
+    assert client.get(url).status_code == 200
+    rows[7]["revoked_at"] = "2026-12-10 22:00:00"
+    state["device"] = False  # the roku fetching the link brings no header
+    assert client.get(url).status_code == 401
+
+
+def test_a_device_token_stops_when_the_device_is_removed_or_moves_profile(device_route):
+    client, state, rows = device_route
+    url = _stream_url(client)["stream_url"]
+    state["device"] = False
+    rows[7]["profile_id"] = 2
+    assert client.get(url).status_code == 401
+    rows[7]["profile_id"] = 1
+    assert client.get(url).status_code == 200
+    rows.pop(7)
+    assert client.get(url).status_code == 401

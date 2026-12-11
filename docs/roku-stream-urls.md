@@ -94,15 +94,22 @@ isn't that). a roku plays the file as it is, like the plain stream.
 * the header path is untouched: `/api/player/stream` keeps its
   declarations and checks, and requests without `?ct=` behave as
   before everywhere.
-* known limit, on purpose: the transcode addresses in a playable
-  answer (`transcode_url`, `fallback_url`, a converted `url`) are
-  still header/session only. a roku direct-plays through
-  `stream_url`; a token transcode route can follow this same shape
-  later if a roku model needs one. and when a playable answer offers
-  a transcode, `stream_url` still points at the item's original
-  bytes — that is intentional, it exists for direct-play clients —
-  so a client must not pair `stream_url` with the answer's
-  transcode mime: the bytes behind it are the item as it is.
+* converted video, added after review: when the playable answer
+  converts (its `url` is the converter's, for a file the screen can't
+  play), `stream_url` follows it to the signed converter,
+  `GET /api/player/token-transcode/<item_type>/<item_id>` with the
+  same `q`/`part`/`audio`/`burn`/`delay` and the token, and
+  `/start` beside it for the keyframe seek. `fallback_url` and
+  `transcode_url` get signed twins too (`stream_fallback_url`,
+  `stream_transcode_url`), so a roku can switch audio track or seek
+  (`&t=`) without a header. one rule makes all of them: every plain
+  stream or converter address in the answer is rewritten onto its
+  token route, its token minted for the address's own part.
+* a token minted for a paired device names the device (`d`), and
+  works only while that device does: not revoked or removed, still
+  on the profile it was minted for. revoking a roku ends its links at
+  once, not six hours later. a browser's token names no device and
+  keeps the cast rules.
 
 ## the token in logs
 

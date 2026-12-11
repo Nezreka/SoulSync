@@ -94,6 +94,7 @@ def test_locked_allows_keyauthed_public_api():
     '/api/player/cast-stream/movie/5',
     '/api/player/cast-hls/movie/5/index.m3u8',
     '/api/player/token-stream/movie/5',
+    '/api/player/token-transcode/movie/5',
 ])
 def test_locked_allows_signed_stream_routes(path):
     # A player fetching a signed stream URL has no session to unlock with:

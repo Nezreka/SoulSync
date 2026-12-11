@@ -84,3 +84,16 @@ def test_the_apps_reachability_probe_still_reads_as_reachable():
     pairing say no address worked"""
     r = _anon().get("/api/devices/me", environ_overrides=REMOTE)
     assert r.status_code in (200, 401)
+
+
+@pytest.mark.parametrize("path", [
+    "/api/player/cast-stream/movie/5?ct=x.y",
+    "/api/player/token-stream/movie/5?ct=x.y",
+    "/api/player/token-transcode/movie/5?ct=x.y",
+])
+def test_a_signed_stream_link_reaches_its_route_from_away(path):
+    """a roku away from home plays from a bare signed url: the remote port
+    lets it reach the route, which refuses the junk token itself (401), not
+    the port's browser refusal (403)"""
+    r = _anon().get(path, environ_overrides=REMOTE)
+    assert r.status_code == 401, (r.status_code, r.get_data(as_text=True)[:200])
