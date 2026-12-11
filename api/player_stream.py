@@ -301,6 +301,10 @@ def playable(item_type, item_id):
             signed = _signed_url(out.get(key), item_type, item_id)
             if signed is not None:
                 out[signed_key] = signed
+        # the token converter also answers as VOD HLS (/index.m3u8 on the
+        # same address): roku's video node can't play the fragmented mp4
+        # the converter streams, and plays HLS natively
+        out["token_transcode_hls"] = True
     return jsonify({"success": True, **out})
 
 
@@ -1222,6 +1226,94 @@ def token_transcode_start(item_type, item_id):
     if err is not None:
         return err
     return _transcode_start_answer(source)
+
+
+# the token converter as VOD HLS, for roku: its video node rejects the
+# fragmented mp4 the converter streams over plain http ("malformed data")
+# and plays HLS natively. the same token, the same plan and picks as the
+# converter (?q= ?audio= ?burn= ?delay= and what the device declared),
+# cut into the cast route's mpeg-ts segments; the playlist hands every
+# segment the request's own query, so the picks reach each one
+
+_HLS_DROP_ARGS = ("t",)
+
+
+def _hls_query() -> str:
+    from urllib.parse import urlencode
+    args = [(k, v) for k, v in request.args.items(multi=True) if k not in _HLS_DROP_ARGS]
+    return urlencode(args, quote_via=quote, safe="")
+
+
+def _hls_picks():
+    return (request.args.get("q") or "original", _int_arg("audio") or 0, _int_arg("burn"),
+            _int_arg("delay") or 0)
+
+
+@bp.route("/api/player/token-transcode/<item_type>/<path:item_id>/index.m3u8", methods=["GET"])
+@public
+def token_transcode_hls(item_type, item_id):
+    """the converter's VOD HLS playlist: the item's whole length in 6 s
+    segments, each carrying this request's query (token and picks)"""
+    if item_type not in VIDEO_TYPES:
+        return jsonify({"success": False, "error": "not_video", "message": "Only video is converted."}), 400
+    _pid, source, err = _resolve_cast_source(item_type, item_id)
+    if err is not None:
+        return err
+    stopped = _admin_stopped(item_type, item_id)
+    if stopped:
+        return stopped
+    refused = _four_k_refused(source, *_hls_picks())
+    if refused is not None:
+        return refused
+    _, _, dur_sec = _probe_cast_media(source)
+    if not dur_sec or dur_sec <= 0:
+        return jsonify({"success": False, "error": "unknown_duration"}), 404
+    from core.player.hls_cast import render_vod_playlist
+    resp = make_response(render_vod_playlist(dur_sec, query_string=_hls_query()), 200)
+    resp.headers["Content-Type"] = "application/x-mpegURL"
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@bp.route("/api/player/token-transcode/<item_type>/<path:item_id>/seg/<int:seg_idx>.ts", methods=["GET"])
+@public
+def token_transcode_hls_segment(item_type, item_id, seg_idx):
+    """one segment of the converter's HLS, converted with the playlist's
+    picks. a session is per profile, item, file and picks: a new pick is a
+    new session, and the item's other sessions stop"""
+    if item_type not in VIDEO_TYPES:
+        return jsonify({"success": False, "error": "not_video", "message": "Only video is converted."}), 400
+    if seg_idx < 0:
+        return jsonify({"success": False, "error": "bad_segment"}), 400
+    pid, source, err = _resolve_cast_source(item_type, item_id)
+    if err is not None:
+        return err
+    stopped = _admin_stopped(item_type, item_id)
+    if stopped:
+        return stopped
+    from core.player import hls_cast as H
+    from core.player import transcode as T
+    ffmpeg = T.ffmpeg_path()
+    if not ffmpeg:
+        return jsonify({"success": False, "error": "no_ffmpeg",
+                        "message": "SoulSync can't find ffmpeg, so it can't convert this file."}), 503
+    quality, audio, burn, delay = _hls_picks()
+    refused = _four_k_refused(source, quality, audio, burn, delay)
+    if refused is not None:
+        return refused
+    p = _plan_for(source, quality, audio, burn, delay)
+    origin = source.path if source.mode == "file" else source.url
+    prefix = f"token-hls:{pid}:{item_type}:{item_id}:"
+    key = f"{prefix}{request.args.get('part') or ''}:{quality}:{audio}:{burn}:{delay}"
+    H.close_others(prefix, key)
+    data = H.get_segment_bytes(session_key=key, seg_idx=seg_idx, ffmpeg=ffmpeg, source_origin=origin,
+                               plan=p, enc=T.encoder(ffmpeg), can_tonemap=T.has_filter(ffmpeg, "zscale"))
+    if not data:
+        return jsonify({"success": False, "error": "segment_unavailable"}), 504
+    resp = make_response(data, 200)
+    resp.headers["Content-Type"] = "video/mp2t"
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
 
 
 # ── converting: the admin's settings and the GPU test ──────────────────

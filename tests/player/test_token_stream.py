@@ -425,3 +425,114 @@ def test_the_device_verdict_rules():
     assert device_verdict(direct_play_verdict("a.mkv", "vc1", "ac3"), **roku)["verdict"] == "no"
     # an unknown part is a maybe, never a no
     assert device_verdict(direct_play_verdict("a.mkv", "hevc", None), **roku)["verdict"] == "maybe"
+
+
+# ── the token converter as VOD HLS (roku) ────────────────────────────────
+
+def _hls(monkeypatch, state, dur=120.0):
+    """a converted file, ffmpeg here, the segment session faked: what each
+    segment was asked for (key, index, plan) is recorded"""
+    from core.player import hls_cast as H
+    from core.player import transcode as T
+    calls = _converting(monkeypatch, state)
+    monkeypatch.setattr(T, "has_filter", lambda ff, name: False)
+    monkeypatch.setattr(PS, "_probe_cast_media", lambda source: ("hevc", "ac3", dur))
+    segs, closed = [], []
+
+    def fake_segment(session_key, seg_idx, ffmpeg, source_origin, plan, enc=None, can_tonemap=False, t0=0.0):
+        segs.append((session_key, seg_idx, plan))
+        return b"TS%d" % seg_idx
+    monkeypatch.setattr(H, "get_segment_bytes", fake_segment)
+    monkeypatch.setattr(H, "close_others", lambda prefix, keep: closed.append((prefix, keep)))
+    import core.player.playable as P_
+    src = P_.resolve("movie", "5")
+    src.verdict = {"verdict": "no"}
+    src.private.update({"video_codec": "hevc", "audio_codec": "ac3"})
+    return calls, segs, closed
+
+
+def _hls_url(client):
+    body = _stream_url(client)
+    assert body.get("token_transcode_hls") is True
+    url = body["stream_url"]
+    path, _, query = url.partition("?")
+    return f"{path}/index.m3u8?{query}"
+
+
+def test_the_token_converter_answers_as_a_vod_hls_playlist(route, monkeypatch):
+    """roku's node can't play the converter's fragmented mp4: the same
+    signed address with /index.m3u8 is a VOD playlist of the whole item"""
+    client, state, _ = route
+    _hls(monkeypatch, state, dur=20.0)
+    r = client.get(_hls_url(client))
+    assert r.status_code == 200, r.get_data()
+    assert r.headers["Content-Type"].startswith("application/x-mpegURL")
+    text = r.get_data(as_text=True)
+    assert "#EXT-X-PLAYLIST-TYPE:VOD" in text and "#EXT-X-ENDLIST" in text
+    segs = [ln for ln in text.splitlines() if ln.startswith("seg/")]
+    assert len(segs) == 4  # 20 s in 6 s segments
+    assert all("ct=" in s and "q=" in s for s in segs)
+
+
+def test_each_segment_carries_the_picks_and_converts_with_them(route, monkeypatch):
+    client, state, _ = route
+    calls, segs, closed = _hls(monkeypatch, state)
+    url = _hls_url(client) + "&audio=1&burn=2"
+    text = client.get(url).get_data(as_text=True)
+    seg = next(ln for ln in text.splitlines() if ln.startswith("seg/1.ts"))
+    assert "audio=1" in seg and "burn=2" in seg
+    base = url.split("/index.m3u8", 1)[0]
+    r = client.get(f"{base}/{seg}")
+    assert r.status_code == 200 and r.get_data() == b"TS1"
+    assert r.headers["Content-Type"] == "video/mp2t"
+    key, idx, plan = segs[-1]
+    assert idx == 1 and key.endswith(":1:2:0") and key.startswith("token-hls:1:movie:5:")
+    assert closed[-1] == ("token-hls:1:movie:5:", key)
+    assert calls == []  # never the fragmented mp4 converter
+
+
+def test_a_new_pick_is_a_new_session_key(route, monkeypatch):
+    client, state, _ = route
+    _, segs, _ = _hls(monkeypatch, state)
+    base = _hls_url(client).split("/index.m3u8", 1)
+    client.get(f"{base[0]}/seg/0.ts?{base[1]}&audio=0")
+    client.get(f"{base[0]}/seg/0.ts?{base[1]}&audio=1")
+    assert segs[0][0] != segs[1][0]
+
+
+def test_the_hls_routes_refuse_a_missing_foreign_or_tampered_token(route, monkeypatch):
+    client, state, _ = route
+    _, segs, _ = _hls(monkeypatch, state)
+    token = _stream_url(client)["stream_url"].split("ct=", 1)[1]
+    assert client.get("/api/player/token-transcode/movie/5/index.m3u8?q=original").status_code == 401
+    assert client.get(f"/api/player/token-transcode/movie/6/index.m3u8?ct={token}").status_code == 401
+    assert client.get("/api/player/token-transcode/movie/5/seg/0.ts?ct=junk").status_code == 401
+    assert client.get(f"/api/player/token-transcode/movie/6/seg/0.ts?ct={token}").status_code == 401
+    assert segs == []
+
+
+def test_the_hls_routes_refuse_a_refused_item_and_an_admin_stop(route, monkeypatch):
+    client, state, _ = route
+    _, segs, _ = _hls(monkeypatch, state)
+    url = _hls_url(client)
+    state["refuse"] = True
+    assert client.get(url).status_code == 403
+    state["refuse"] = False
+    monkeypatch.setattr(PS, "_admin_stopped", lambda t, i: (PS.jsonify({"success": False}), 403))
+    assert client.get(url).status_code == 403
+    assert client.get(url.replace("/index.m3u8", "/seg/0.ts")).status_code == 403
+    assert segs == []
+
+
+def test_no_known_length_means_no_playlist(route, monkeypatch):
+    client, state, _ = route
+    _hls(monkeypatch, state, dur=0.0)
+    assert client.get(_hls_url(client)).status_code == 404
+
+
+def test_the_hls_routes_only_convert_video(route, monkeypatch):
+    client, state, _ = route
+    _hls(monkeypatch, state)
+    assert client.get("/api/player/token-transcode/track/5/index.m3u8?ct=x").status_code == 400
+    assert client.get("/api/player/token-transcode/track/5/seg/0.ts?ct=x").status_code == 400
+
