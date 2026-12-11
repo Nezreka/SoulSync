@@ -4372,7 +4372,7 @@
           {
             "method": "POST",
             "url": "/api/video/import/folder/settings",
-            "body": "{\"path\":\"/media/import-guard\",\"auto\":true}"
+            "body": "{\"path\":\"/media/import-guard\",\"auto\":true,\"adopt\":false}"
           }
         ]
       },
@@ -4392,11 +4392,30 @@
           {
             "method": "POST",
             "url": "/api/video/import/folder/settings",
-            "body": "{\"path\":\"/media/import\",\"auto\":false}"
+            "body": "{\"path\":\"/media/import\",\"auto\":false,\"adopt\":false}"
           }
         ]
       },
       "asked": false,
+      "showsEndpoint": "/api/video/import/folder/settings"
+    },
+    "#video-adopt-client": {
+      "sel": "#video-adopt-client",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/video/import/folder/settings",
+            "body": "{\"path\":\"/media/import\",\"auto\":true,\"adopt\":true}"
+          }
+        ]
+      },
+      "asked": true,
       "showsEndpoint": "/api/video/import/folder/settings"
     },
     "#video-movies-path": {
@@ -10658,6 +10677,91 @@
       "asked": "guard-secret",
       "shows": ["seerr_compat.seerr_api_key"]
     },
+    "#rmab-enabled": {
+      "sel": "#rmab-enabled",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "readmeabook": {
+            "enabled": true
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["readmeabook.enabled"]
+    },
+    "#rmab-url": {
+      "sel": "#rmab-url",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "http://guard.example:4321",
+      "saves": {
+        "settings": {
+          "readmeabook": {
+            "url": "http://guard.example:4321"
+          }
+        }
+      },
+      "asked": "http://guard.example:4321",
+      "shows": ["readmeabook.url"]
+    },
+    "#rmab-token": {
+      "sel": "#rmab-token",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "guard-secret",
+      "saves": {
+        "settings": {
+          "readmeabook": {
+            "api_token": "guard-secret"
+          }
+        }
+      },
+      "asked": "guard-secret",
+      "shows": ["readmeabook.api_token"]
+    },
+    "#rmab-profile": {
+      "sel": "#rmab-profile",
+      "kind": "select",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "0",
+      "to": "1",
+      "saves": {
+        "settings": {
+          "readmeabook": {
+            "profile_id": 1
+          }
+        }
+      },
+      "asked": "1",
+      "shows": ["readmeabook.profile_id"]
+    },
+    "#rmab-interval": {
+      "sel": "#rmab-interval",
+      "kind": "number",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "60",
+      "to": "61",
+      "saves": {
+        "settings": {
+          "readmeabook": {
+            "interval_seconds": 61
+          }
+        }
+      },
+      "asked": "61",
+      "shows": ["readmeabook.interval_seconds"]
+    },
     "#imgcache-max-mb": {
       "sel": "#imgcache-max-mb",
       "kind": "number",
@@ -16360,7 +16464,7 @@
     "#folders-video-panel \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "folders-video-panel",
-      "count": 5,
+      "count": 6,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -17608,7 +17712,7 @@
     "#stg-view-advanced-api \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-view-advanced-api",
-      "count": 6,
+      "count": 9,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -17635,6 +17739,12 @@
     },
     "#seerr-compat-test-btn": {
       "id": "seerr-compat-test-btn",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#rmab-test-btn": {
+      "id": "rmab-test-btn",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"

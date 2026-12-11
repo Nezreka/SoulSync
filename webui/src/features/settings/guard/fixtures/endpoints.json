@@ -3808,6 +3808,11 @@
   "/api/qobuz/auth/status": {
     "authenticated": false
   },
+  "/api/readmeabook/status": {
+    "enabled": false,
+    "handled": [],
+    "success": true
+  },
   "/api/quality-profile": {
     "profile": {
       "acoustid_required": false,
