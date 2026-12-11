@@ -121,13 +121,57 @@ def _video_facts(source) -> dict:
 CAST_COPYABLE = ({"h264"}, {"aac", "mp3"})
 
 
+def _declared_plays():
+    """what a device said it plays, on this request: (containers, video
+    codecs, audio codecs), normalized, or None. a device declares by
+    sending ``containers`` and ``acodecs`` (beside the ``codecs`` auto
+    quality already reads): a roku plays mkv, hevc and ac3 that a browser
+    can't, so its files are judged and converted for it, not for a
+    browser. a request without them (the web player, the android app)
+    keeps the browser rules"""
+    from core.video.direct_play import _norm
+    raw_c = request.args.get("containers")
+    raw_a = request.args.get("acodecs")
+    if not raw_c or not raw_a:
+        return None
+
+    def split(raw):
+        return {x.strip().lower() for x in str(raw or "").split(",") if x.strip()}
+    containers = {c if c.startswith(".") else "." + c for c in split(raw_c)}
+    video = {_norm(c) for c in split(request.args.get("codecs"))} | {"h264"}
+    audio = {_norm(c) for c in split(raw_a)} | {"aac"}
+    return containers, video, audio
+
+
+def _declared_query(plays) -> str:
+    """the declaration again, for a converter address: the converter plans
+    from its own request, so it has to hear what the device plays too"""
+    if plays is None:
+        return ""
+    containers, video, audio = plays
+    return "&" + "&".join([
+        "containers=" + quote(",".join(sorted(c.lstrip(".") for c in containers)), safe=","),
+        "codecs=" + quote(",".join(sorted(video)), safe=","),
+        "acodecs=" + quote(",".join(sorted(audio)), safe=","),
+    ])
+
+
 def _plan_for(source, quality: str, audio: int = 0, burn=None, delay_ms: int = 0, copyable=None):
     """the plan for this source. a picked audio track other than the first,
     or a subtitle to burn in, reads the file's tracks for the right codec.
     a picture that would be copied is checked first: 10-bit h264 and a
     bitrate over the quality's ceiling are converted."""
+    from flask import has_request_context
+
     from core.player import transcode as T
     from core.video.direct_play import _norm, stream_verdicts
+    if copyable is None and has_request_context():
+        # a device that declared what it plays (a roku) copies what it
+        # decodes: the 4k check, the converter and its seek point all
+        # plan the way playable offered
+        plays = _declared_plays()
+        if plays is not None:
+            copyable = (plays[1], plays[2])
     info = source.private
     audio_codec = info.get("audio_codec")
     if audio or burn is not None:
@@ -203,6 +247,14 @@ def playable(item_type, item_id):
                                   _int_arg("delay") or 0)
         if refused is not None:
             return refused
+    plays = _declared_plays() if item_type in VIDEO_TYPES else None
+    if plays is not None and isinstance(source.verdict, dict):
+        # judged for the device that asked, not a browser (see _declared_plays)
+        from dataclasses import replace
+
+        from core.video.direct_play import device_verdict
+        source = replace(source, verdict=device_verdict(
+            source.verdict, containers=plays[0], video=plays[1], audio=plays[2]))
     out = source.public()
     if choice is not None:
         out["auto"] = choice.public()
@@ -214,7 +266,7 @@ def playable(item_type, item_id):
         out["url"] = _stream_url(item_type, item_id, part if part is not None else source.extra.get("part"))
     if item_type in VIDEO_TYPES:
         _offer_transcode(out, source, item_type, item_id, part, quality,
-                         _int_arg("audio") or 0, _int_arg("burn"), _int_arg("delay") or 0)
+                         _int_arg("audio") or 0, _int_arg("burn"), _int_arg("delay") or 0, plays=plays)
     elif item_type == "track" and out["mode"] == "stream":
         _offer_song_conversion(out, source)
     # how loud it is, so the player can level it (null: not known yet)
@@ -498,12 +550,16 @@ def _video_loudness(source):
         return None
 
 
-def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, burn=None, delay_ms=0):
+def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, burn=None, delay_ms=0,
+                     plays=None):
     """a video a browser can't play as it is, or asked for smaller: the
     converted stream's url, and what's converted (copy what plays, convert
     the rest). no ffmpeg: the player says so, as it did before."""
     from core.player import transcode as T
-    p = _plan_for(source, quality, audio, burn, delay_ms)
+    # a device that declared what it plays: the converter copies what it
+    # decodes (hevc, ac3 on a roku) and converts only the rest
+    copyable = (plays[1], plays[2]) if plays is not None else None
+    p = _plan_for(source, quality, audio, burn, delay_ms, copyable=copyable)
     verdict = (source.verdict or {}).get("verdict")
     ffmpeg = T.ffmpeg_path()
     if not ffmpeg:
@@ -511,7 +567,7 @@ def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, bu
             out["transcode_unavailable"] = "SoulSync can't find ffmpeg, so it can't convert this file."
         return
     file_part = source.extra.get("file_id") if part in (None, "") else part
-    url = _transcode_url(item_type, item_id, file_part, p.quality)
+    url = _transcode_url(item_type, item_id, file_part, p.quality) + _declared_query(plays)
     if audio:
         url += f"&audio={int(audio)}"
     if burn is not None:
@@ -520,7 +576,7 @@ def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, bu
         url += f"&delay={p.delay_ms}"
     # the converter's address for this file, to switch audio track or burn in
     # a subtitle later (the player adds &audio= / &burn= / &t=)
-    out["transcode_url"] = _transcode_url(item_type, item_id, file_part, "original")
+    out["transcode_url"] = _transcode_url(item_type, item_id, file_part, "original") + _declared_query(plays)
     # only a file a browser can't play, or a smaller quality asked for, is
     # converted. a 'maybe' plays as it is, with the converted stream named as
     # the fallback the player switches to if the browser can't after all

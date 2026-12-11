@@ -357,3 +357,71 @@ def test_a_device_token_stops_when_the_device_is_removed_or_moves_profile(device
     assert client.get(url).status_code == 200
     rows.pop(7)
     assert client.get(url).status_code == 401
+
+
+# ── a device that says what it plays (roku) ───────────────────────────────
+
+ROKU = "&containers=mkv,mp4&codecs=h264,hevc&acodecs=aac,ac3,eac3"
+
+
+def _file_is(state_src, video, audio, container=".mkv"):
+    from core.video.direct_play import direct_play_verdict
+    state_src.verdict = direct_play_verdict("x" + container, video, audio)
+    state_src.private.update({"video_codec": video, "audio_codec": audio})
+
+
+def test_a_device_that_plays_hevc_and_ac3_gets_the_file_not_a_conversion(route, monkeypatch):
+    """the browser can't play hevc + ac3 in mkv, a roku can: judged for the
+    roku, it plays the file as it is and the server converts nothing"""
+    client, state, _ = route
+    _converting(monkeypatch, state)
+    import core.player.playable as P_
+    _file_is(P_.resolve("movie", "5"), "hevc", "ac3")
+    browser = _stream_url(client)
+    assert browser["url"].startswith("/api/player/transcode/")  # a browser still converts
+    body = client.get("/api/player/playable/movie/5?q=original" + ROKU).get_json()
+    assert body["verdict"]["verdict"] == "yes" and body["verdict"]["for"] == "device"
+    assert body["url"].startswith("/api/player/stream/movie/5")
+    assert "transcode" not in body
+    assert body["stream_url"].startswith("/api/player/token-stream/movie/5")
+
+
+def test_a_device_gets_only_what_it_cant_decode_converted(route, monkeypatch):
+    """dts it can't decode: converted, but its hevc picture is copied, and
+    the converter hears the declaration so it plans the same way"""
+    client, state, _ = route
+    calls = _converting(monkeypatch, state)
+    import core.player.playable as P_
+    _file_is(P_.resolve("movie", "5"), "hevc", "dts")
+    body = client.get("/api/player/playable/movie/5?q=original" + ROKU).get_json()
+    assert body["verdict"]["verdict"] == "no"
+    assert body["transcode"]["video"] == "copy" and body["transcode"]["audio"] == "aac"
+    assert "acodecs=aac,ac3,eac3" in body["url"] and "containers=mkv,mp4" in body["url"]
+    assert body["stream_url"].startswith("/api/player/token-transcode/movie/5?")
+    assert "acodecs=aac" in body["stream_url"]
+    client.get(body["stream_url"])
+    assert calls and calls[-1][2].get("acodecs") == "aac,ac3,eac3"
+    plan = PS._plan_for(P_.resolve("movie", "5"), "original")  # outside the request: browser rules
+    assert plan.copy_video is False
+
+
+def test_without_a_declaration_the_browser_rules_stand(route, monkeypatch):
+    client, state, _ = route
+    _converting(monkeypatch, state)
+    import core.player.playable as P_
+    _file_is(P_.resolve("movie", "5"), "hevc", "ac3")
+    # codecs alone (what auto quality sends from a browser) declares nothing
+    body = client.get("/api/player/playable/movie/5?q=original&codecs=h264,hevc").get_json()
+    assert body["verdict"].get("for") != "device"
+    assert body["url"].startswith("/api/player/transcode/")
+
+
+def test_the_device_verdict_rules():
+    from core.video.direct_play import device_verdict, direct_play_verdict
+    roku = dict(containers={".mkv", ".mp4"}, video={"h264", "hevc"}, audio={"aac", "ac3"})
+    assert device_verdict(direct_play_verdict("a.mkv", "hevc", "ac3"), **roku)["verdict"] == "yes"
+    no = device_verdict(direct_play_verdict("a.avi", "hevc", "ac3"), **roku)
+    assert no["verdict"] == "no" and "avi" in no["reasons"][0]
+    assert device_verdict(direct_play_verdict("a.mkv", "vc1", "ac3"), **roku)["verdict"] == "no"
+    # an unknown part is a maybe, never a no
+    assert device_verdict(direct_play_verdict("a.mkv", "hevc", None), **roku)["verdict"] == "maybe"
