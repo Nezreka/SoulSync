@@ -615,8 +615,199 @@ export function ApiView({ store }: { store: SettingsStore }) {
           )}
           <SeerrServerRows store={store} off={!enabled('seerr_compat')} />
         </Card>
+        <ReadMeABookCard store={store} />
       </div>
     </>
+  );
+}
+
+interface RmabHandled {
+  request_id: string;
+  title: string | null;
+  outcome: string;
+}
+
+const RMAB_OUTCOME: Record<string, string> = {
+  wishlisted: 'on the wishlist',
+  requested: 'asked for, waiting for an admin',
+  owned: 'already in the library',
+  refused: "that profile can't get audiobooks",
+  no_asin: 'no Audible ASIN',
+  failed: "couldn't be saved",
+};
+
+/** ReadMeABook (#2592): audiobook requests made there, picked up and filled
+ *  by SoulSync under the asker's profile and its rules. SoulSync only reads
+ *  ReadMeABook; its own scan marks a request available once the book lands */
+function ReadMeABookCard({ store }: { store: SettingsStore }) {
+  const settings = useSettings(store);
+  const loads = useLoads(store);
+  const rmab = (settings['readmeabook'] || {}) as Section_;
+  const on = Boolean(loads) && rmab.enabled === true;
+  const url = text(rmab.url);
+  const token = text(rmab.api_token);
+  const picked = parseInt(text(rmab.profile_id ?? 0), 10) || 0;
+  const [profiles, setProfiles] = useState<Profile[] | null>(null);
+  const [said, setSaid] = useState<{ tone: Tone; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [handled, setHandled] = useState<RmabHandled[]>([]);
+
+  useEffect(() => {
+    if (!loads) return;
+    void (async () => {
+      try {
+        const data = (await (await fetch('/api/profiles')).json()) as { profiles?: Profile[] };
+        if (data.profiles?.length) setProfiles(data.profiles);
+      } catch (error) {
+        console.debug('readmeabook profile list failed', error);
+      }
+      try {
+        const st = (await (await fetch('/api/readmeabook/status')).json()) as {
+          handled?: RmabHandled[];
+        };
+        setHandled(st.handled || []);
+      } catch (error) {
+        console.debug('readmeabook status failed', error);
+      }
+    })();
+  }, [loads]);
+
+  async function test() {
+    setBusy(true);
+    try {
+      if (shell()._settingsAutosaveOff !== true && store.hasPending()) await store.flush();
+      const response = await fetch('/api/test-connection', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ service: 'readmeabook' }),
+      });
+      const data = (await response.json()) as {
+        success?: boolean;
+        message?: string;
+        error?: string;
+      };
+      setSaid(
+        data.success
+          ? { tone: 'ok', text: data.message || 'Connected to ReadMeABook' }
+          : { tone: 'bad', text: data.error || data.message || 'Could not reach ReadMeABook' },
+      );
+    } catch (error) {
+      setSaid({ tone: 'bad', text: `Could not test it: ${why(error)}` });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card title="ReadMeABook">
+      <Row
+        label="Fill audiobook requests made in ReadMeABook"
+        htmlFor="rmab-enabled"
+        help="People keep requesting audiobooks in ReadMeABook and SoulSync finds, downloads and imports them."
+        more={
+          <>
+            SoulSync reads ReadMeABook&apos;s requests every minute and files each one as the
+            person&apos;s profile would ask here: on the wishlist when the profile gets books right
+            away, as a request for you when it asks first. ReadMeABook marks the request available
+            itself when its library scan finds the book. In ReadMeABook, remove its indexers and
+            download client and turn off auto approve, or both apps download the book. SoulSync
+            never approves anything in ReadMeABook.
+          </>
+        }
+      >
+        <Switch
+          id="rmab-enabled"
+          checked={on}
+          onChange={(event) => store.set('readmeabook', 'enabled', event.target.checked)}
+        />
+      </Row>
+      <Row sub field off={!on} label="ReadMeABook URL" htmlFor="rmab-url">
+        <TextField
+          full
+          id="rmab-url"
+          placeholder="http://localhost:3030"
+          value={url}
+          onChange={(event) => store.set('readmeabook', 'url', event.target.value)}
+        />
+      </Row>
+      <Row
+        sub
+        field
+        off={!on}
+        label="API token"
+        htmlFor="rmab-token"
+        help={secretNote(
+          token,
+          "In ReadMeABook: Settings, API tokens. An admin's token, it starts with rmab_.",
+        )}
+      >
+        <SecretField
+          id="rmab-token"
+          placeholder="rmab_..."
+          value={token}
+          onChange={(value) => store.set('readmeabook', 'api_token', value)}
+        />
+      </Row>
+      <Row
+        sub
+        field
+        off={!on}
+        label="File requests as"
+        htmlFor="rmab-profile"
+        help="Someone ReadMeABook names is matched to their profile by Plex account, then by name. Everyone else asks as this profile, with its permissions. Nothing is filed until you pick one."
+      >
+        <Select
+          id="rmab-profile"
+          value={String(picked)}
+          onChange={(event) =>
+            store.set('readmeabook', 'profile_id', parseInt(event.target.value, 10) || 0)
+          }
+        >
+          <option value="0">Pick a profile</option>
+          {(profiles || []).map((p) => (
+            <option key={String(p.id)} value={String(p.id)}>
+              {(p.name || 'Profile ' + p.id) +
+                (p.can_download === false ? ' (needs approval)' : '')}
+            </option>
+          ))}
+        </Select>
+      </Row>
+      <Row sub field off={!on} label="Check every (seconds)" htmlFor="rmab-interval">
+        <NumberField
+          id="rmab-interval"
+          min={30}
+          value={text(rmab.interval_seconds ?? 60)}
+          onChange={(event) =>
+            store.set('readmeabook', 'interval_seconds', parseInt(event.target.value, 10) || 60)
+          }
+        />
+      </Row>
+      <Row sub off={!on} label="Check the connection" htmlFor="rmab-test-btn">
+        {said ? (
+          <StatusWords id="rmab-test-status" tone={said.tone} live>
+            {said.text}
+          </StatusWords>
+        ) : null}
+        <Btn
+          id="rmab-test-btn"
+          small
+          busy={busy}
+          disabled={!url || !token}
+          onClick={() => void test()}
+        >
+          Test
+        </Btn>
+      </Row>
+      {on && handled.length ? (
+        <Note info>
+          Lately:{' '}
+          {handled
+            .slice(0, 5)
+            .map((h) => `${h.title || h.request_id} (${RMAB_OUTCOME[h.outcome] || h.outcome})`)
+            .join(', ')}
+        </Note>
+      ) : null}
+    </Card>
   );
 }
 

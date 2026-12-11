@@ -746,6 +746,17 @@ All under `/seerr/api/v1`: `status`, `auth/me`, `user`, `discover/trending`, `di
 
 ---
 
+## ReadMeABook
+
+SoulSync can fill audiobook requests made in [ReadMeABook](https://github.com/kikootwo/ReadMeABook) (#2592). It only reads ReadMeABook, through ReadMeABook's own API: `GET /api/requests?type=audiobook` with `Authorization: Bearer rmab_...` (an admin's API token). Approving a request there would start ReadMeABook's own download, so SoulSync never calls it.
+
+Turn it on in **Settings → System → API**: the URL, the token, the profile requests are filed as, and how often to check (60 seconds unless changed, 30 at least). A request still waiting (`pending`, `awaiting_approval`, `awaiting_search`, `awaiting_release`, `failed`, `warn`) is matched by its Audible ASIN and filed for the asker's profile (Plex account, then name, then the profile picked) the way that profile asks in SoulSync. Each request is handled once, across restarts. ReadMeABook marks it available when its library scan finds the book.
+
+| Method | Path | What it does |
+|---|---|---|
+| `GET` | `/api/readmeabook/status` | The last check, any error, and the 20 requests handled most recently with what came of each (`wishlisted`, `requested`, `owned`, `refused`, `no_asin`, `failed`). Admin. |
+| `POST` | `/api/readmeabook/check` | Check ReadMeABook now instead of waiting for the next round. Admin. |
+
 ## Player home layout
 
 The player's home page is laid out per profile and per screen, so a TV and a phone on one profile can each look different. Every player app (web, phone, TV) reads the same layout and draws it the same way. The contract lives in `core/player/home_layout.py`.

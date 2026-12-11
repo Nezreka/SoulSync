@@ -575,6 +575,50 @@ describe('Seerr in front (#2324)', () => {
       expect(input('seerr-compat-test-status').textContent).toBe('seerr answered HTTP 403'),
     );
   });
+
+  it('ReadMeABook (#2592): picks a profile, saves the settings and tests the connection', async () => {
+    routes['GET /api/profiles'] = () => ({
+      profiles: [
+        { id: 1, name: 'Admin' },
+        { id: 3, name: 'Family' },
+      ],
+    });
+    routes['GET /api/readmeabook/status'] = () => ({
+      success: true,
+      handled: [{ request_id: '9', title: 'Dune', outcome: 'wishlisted' }],
+    });
+    routes['POST /api/test-connection'] = () => ({
+      success: true,
+      message: 'Connected to ReadMeABook',
+    });
+    act(() =>
+      store.hydrate({
+        readmeabook: {
+          enabled: true,
+          url: 'http://rmab:3030',
+          api_token: '',
+          interval_seconds: 60,
+          profile_id: 0,
+        },
+      }),
+    );
+    page('api');
+    const profile = input('rmab-profile') as unknown as HTMLSelectElement;
+    expect(profile.value).toBe('0'); // nothing is filed until one is picked
+    await waitFor(() => expect(profile.options.length).toBe(3));
+    fireEvent.change(profile, { target: { value: '3' } });
+    fireEvent.change(input('rmab-token'), { target: { value: 'rmab_abc' } });
+    await waitFor(() => expect(store.hasPending()).toBe(false));
+    expect(saved()).toEqual({ readmeabook: { profile_id: 3, api_token: 'rmab_abc' } });
+    fireEvent.click(input('rmab-test-btn'));
+    await waitFor(() =>
+      expect(input('rmab-test-status').textContent).toBe('Connected to ReadMeABook'),
+    );
+    expect(calls.find((c) => c.url === '/api/test-connection')?.body).toEqual({
+      service: 'readmeabook',
+    });
+    expect(panel('api').textContent).toContain('Dune (on the wishlist)');
+  });
 });
 
 describe('Developer', () => {
