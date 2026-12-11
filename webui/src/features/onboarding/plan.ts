@@ -234,6 +234,10 @@ export function buildSettingsPatch(d: Draft): Record<string, Record<string, unkn
     const prev = (patch[section] as Record<string, unknown> | undefined) ?? {};
     patch[section] = { ...prev, ...values };
   };
+  // setup is under way until the ready step completes it: the download
+  // source written below would otherwise read as a finished setup, and the
+  // saves after this one were refused with profile_required (#2598)
+  set('setup', { in_progress: true });
 
   if (d.server.kind) {
     patch.active_media_server = d.server.kind;

@@ -75,3 +75,59 @@ def test_setup_finished_reads_the_flag_or_an_old_install(monkeypatch):
     assert web_server._setup_finished() is False
     vals["setup.completed"] = True
     assert web_server._setup_finished() is True
+
+
+# ── #2598: the wizard's later saves ──────────────────────────────────────────
+
+class _Config:
+    """config_manager on a dict: what the settings save writes, readable"""
+
+    def __init__(self, vals):
+        self.vals = vals
+
+    def get(self, key, default=None):
+        return self.vals.get(key, default)
+
+    def set(self, key, value):
+        self.vals[key] = value
+
+    def batch(self):
+        import contextlib
+        return contextlib.nullcontext()
+
+    def __getattr__(self, name):  # anything else the save touches: a no-op
+        return lambda *a, **k: None
+
+
+def test_the_wizards_first_save_keeps_setup_open_for_the_rest(monkeypatch):
+    """#2598: the ready step's first save wrote the download source, which
+    read as a finished setup, so the guest counted again and the saves after
+    it (quality preset, profile, libraries, complete) got 401
+    profile_required. the save says setup is under way, and the next tokenless
+    save still goes through"""
+    vals = {}
+    monkeypatch.setattr(web_server, "config_manager", _Config(vals))
+    db = web_server.get_database()
+    monkeypatch.setattr(db, "get_all_profiles", lambda: [dict(p) for p in (ADMIN, GUEST_ON)])
+    monkeypatch.setattr(web_server, "_require_login_enabled", lambda: False)
+    c = web_server.app.test_client()
+    with c.session_transaction() as s:
+        s.clear()
+    r = c.post("/api/settings", json={"download_source": {"mode": "hybrid"},
+                                      "setup": {"in_progress": True}})
+    assert r.status_code != 401, r.get_data(as_text=True)[:200]
+    assert vals.get("download_source.mode") == "hybrid"
+    assert vals.get("setup.in_progress") is True
+    assert web_server._setup_finished() is False
+    assert c.get("/api/automations").status_code != 401
+
+
+def test_a_finished_setup_isnt_reopened_by_a_settings_save(monkeypatch):
+    vals = {"setup.completed": True}
+    monkeypatch.setattr(web_server, "config_manager", _Config(vals))
+    c = web_server.app.test_client()
+    monkeypatch.setattr(web_server, "_require_login_enabled", lambda: False)
+    db = web_server.get_database()
+    monkeypatch.setattr(db, "get_all_profiles", lambda: [dict(ADMIN)])
+    c.post("/api/settings", json={"setup": {"in_progress": True}})
+    assert "setup.in_progress" not in vals

@@ -125,6 +125,10 @@ describe('gates only block what would leave the install broken', () => {
 });
 
 describe('the settings the ready step saves', () => {
+  it('says setup is under way, so the saves after it are not refused (#2598)', () => {
+    expect(buildSettingsPatch(draft()).setup).toEqual({ in_progress: true });
+  });
+
   it('bare metal saves the folders it was given, never a container path', () => {
     // the old wizard forced /app/downloads on every install
     const patch = buildSettingsPatch(draft());

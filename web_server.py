@@ -5168,6 +5168,16 @@ def handle_settings():
                 if isinstance(_experimental_in, dict):
                     for key, value in _experimental_in.items():
                         config_manager.set(f'experimental.{key}', value)
+                # the setup wizard's first save says setup is under way (#2598).
+                # that save writes the download source, which alone used to
+                # read as "setup finished" (installs from before the wizard),
+                # so the guest counted again mid-setup and the wizard's later
+                # saves got 401 profile_required. only this one key, only
+                # before setup is completed; /api/setup/complete clears it
+                _setup_in = new_settings.get('setup')
+                if isinstance(_setup_in, dict) and _setup_in.get('in_progress') is True \
+                        and not config_manager.get('setup.completed', False):
+                    config_manager.set('setup.in_progress', True)
 
                 for service in ['spotify', 'plex', 'jellyfin', 'navidrome', 'music_assistant', 'soulseek', 'download_source', 'settings', 'database', 'metadata_enhancement', 'file_organization', 'playlist_sync', 'tidal', 'tidal_download', 'qobuz', 'hifi', 'hifi_download', 'soundcloud_download', 'deezer_download', 'amazon_download', 'lidarr_download', 'prowlarr', 'flaresolverr', 'lrclib', 'torrent_client', 'usenet_client', 'listenbrainz', 'acoustid', 'lastfm', 'genius', 'pollinations', 'fanart', 'import', 'lossy_copy', 'album_downloads', 'listening_stats', 'holiday_music', 'ui_appearance', 'youtube', 'content_filter', 'itunes', 'm3u_export', 'musicbrainz', 'deezer', 'audiodb', 'metadata', 'hydrabase', 'security', 'discogs', 'concerts', 'library', 'discover', 'wishlist', 'genre_whitelist', 'post_processing', 'loudness', 'playlists', 'podcasts', 'audiobooks', 'experimental', 'image_cache', 'beatport', 'lidarr_compat', 'seerr_compat', 'readmeabook', 'mcp', 'server_activity']:
                     if service in new_settings:
