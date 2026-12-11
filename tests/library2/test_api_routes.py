@@ -5343,3 +5343,79 @@ def test_songs_deleted_together_are_not_wanted_again(api, tmp_path):
     r = client.post("/api/library/v2/songs/bulk-delete", json={"ids": [ids["album_track"]], "delete_files": False})
     assert r.status_code == 200, r.get_json()
     assert _not_wanted_and_unmonitored(db, ids["album_track"])
+
+
+# ── the artist card shows only songs you still want ──────────────────────────
+
+def test_the_artist_card_counts_only_songs_you_still_want(api):
+    """GoshDarnedHero (discord): coming from Lidarr, he deletes songs he
+    doesn't like and wanted the album to stop reading '2 missing'. a song you
+    un-hearted isn't a gap; one you still want is"""
+    client, db, ids = api
+    # EP Song has no file: hearted it is wanted, un-hearted it isn't
+    client.post(f"/api/library/v2/tracks/{ids['ep_track']}/monitor", json={"monitored": True})
+    card = next(a for a in client.get("/api/library/v2/artists").get_json()["artists"]
+                if a["id"] == ids["artist"])
+    assert card["tracks_wanted_missing"] == 1
+    client.post(f"/api/library/v2/tracks/{ids['ep_track']}/monitor", json={"monitored": False})
+    card = next(a for a in client.get("/api/library/v2/artists").get_json()["artists"]
+                if a["id"] == ids["artist"])
+    assert card["tracks_wanted_missing"] == 0
+
+
+# ── leftover songs beside an album's release (Storm, discord) ────────────────
+
+def _poisoned(db, ids):
+    """Views matched to a MusicBrainz release, with its own track and two
+    leftovers from older matches: one with no file, one that has a file"""
+    with _conn(db) as conn:
+        conn.execute("UPDATE lib2_albums SET musicbrainz_id='mb-release' WHERE id=?", (ids["views"],))
+        conn.execute("UPDATE lib2_tracks SET musicbrainz_id='mb-rec-1' WHERE id=?", (ids["album_track"],))
+        cur = conn.execute("INSERT INTO lib2_tracks(album_id, title, track_number) VALUES(?, 'The Magic Flute', 1)",
+                           (ids["views"],))
+        stray = cur.lastrowid
+        cur = conn.execute("INSERT INTO lib2_tracks(album_id, title, track_number) VALUES(?, 'Has A File', 2)",
+                           (ids["views"],))
+        kept = cur.lastrowid
+        conn.execute("INSERT INTO lib2_track_files(track_id, path) VALUES(?, '/m/kept.flac')", (kept,))
+        # the release's own song with no file yet: a gap, never a leftover
+        conn.execute("INSERT INTO lib2_tracks(album_id, title, track_number, musicbrainz_id) "
+                     "VALUES(?, 'Release Song', 3, 'mb-rec-2')", (ids["views"],))
+        conn.commit()
+    return stray, kept
+
+
+def test_an_albums_leftover_songs_are_listed_then_removed(api):
+    client, db, ids = api
+    stray, kept = _poisoned(db, ids)
+    listed = client.get(f"/api/library/v2/albums/{ids['views']}/stray-tracks").get_json()["tracks"]
+    assert [t["id"] for t in listed] == [stray]                    # never one with a file, never the release's own
+    r = client.post(f"/api/library/v2/albums/{ids['views']}/stray-tracks",
+                    json={"track_ids": [stray, kept, ids["album_track"]]}).get_json()
+    assert r["removed"] == 1 and r["tracks"] == []
+    with _conn(db) as conn:
+        left = {r[0] for r in conn.execute("SELECT id FROM lib2_tracks WHERE album_id=?", (ids["views"],))}
+    assert stray not in left and {kept, ids["album_track"]} <= left
+
+
+def test_a_song_you_hearted_is_not_a_leftover(api):
+    client, db, ids = api
+    stray, _ = _poisoned(db, ids)
+    client.post(f"/api/library/v2/tracks/{stray}/monitor", json={"monitored": True})
+    assert client.get(f"/api/library/v2/albums/{ids['views']}/stray-tracks").get_json()["tracks"] == []
+
+
+def test_an_album_with_no_release_has_no_leftovers(api):
+    client, db, ids = api
+    with _conn(db) as conn:
+        conn.execute("INSERT INTO lib2_tracks(album_id, title, track_number) VALUES(?, 'X', 3)", (ids["views"],))
+        conn.commit()
+    assert client.get(f"/api/library/v2/albums/{ids['views']}/stray-tracks").get_json()["tracks"] == []
+
+
+def test_only_an_admin_cleans_up(api):
+    client, db, ids = api
+    stray, _ = _poisoned(db, ids)
+    db.active_profile = 2
+    r = client.post(f"/api/library/v2/albums/{ids['views']}/stray-tracks", json={"track_ids": [stray]})
+    assert r.status_code in (403, 404)

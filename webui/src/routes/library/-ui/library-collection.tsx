@@ -123,6 +123,12 @@ export function CollectionMeter({
   variant: 'card' | 'row';
 }) {
   const showMissing = useContext(ShowMissingContext);
+  // a card says only whether there is anything you still want: songs you
+  // un-hearted (deleted on purpose, bonus tracks you never wanted) aren't gaps.
+  // the counts and the bar stay on the list rows and the album pages
+  if (variant === 'card' && artist.tracks_wanted_missing !== undefined) {
+    return <WantedChip artist={artist} showMissing={showMissing} />;
+  }
   const state = artistCompletion(artist);
   const present = artist.tracks_present ?? 0;
   const total = artist.track_count ?? 0;
@@ -182,6 +188,50 @@ export function CollectionMeter({
       ) : state === 'unchecked' ? (
         <span className={css.state}>Not checked</span>
       ) : null}
+    </div>
+  );
+}
+
+/** a card's one line: the songs you still want, or that there are none */
+function WantedChip({
+  artist,
+  showMissing,
+}: {
+  artist: LibraryV2ArtistSummary;
+  showMissing: ShowMissing | null;
+}) {
+  const wanted = artist.tracks_wanted_missing ?? 0;
+  const state = artistCompletion(artist);
+  if (wanted > 0) {
+    const words = `${wanted.toLocaleString()} wanted`;
+    return (
+      <div className={`${css.meter} ${css.card}`} data-completion="incomplete">
+        {showMissing ? (
+          <button
+            type="button"
+            className={css.missing}
+            title={`Show the songs by ${artist.name} you still want`}
+            onClick={(event) => {
+              event.stopPropagation();
+              showMissing(artist);
+            }}
+          >
+            {words}
+          </button>
+        ) : (
+          <span className={css.missing}>{words}</span>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div
+      className={`${css.meter} ${css.card}`}
+      data-completion={state === 'unchecked' ? state : 'complete'}
+    >
+      <span className={css.state}>
+        {state === 'unchecked' ? STATE_COPY.unchecked : '✓ Nothing wanted'}
+      </span>
     </div>
   );
 }

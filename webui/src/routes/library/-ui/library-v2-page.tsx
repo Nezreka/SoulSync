@@ -340,6 +340,7 @@ import { AlbumReorganizeModal, ArtistRenamePreviewModal } from './reorganize-mod
 import { RetagModal } from './retag-modal';
 import { ReviewLockButton, lockedPresence, useLockedIds } from './review-lock';
 import { StatusNotice } from './status-notice';
+import { StrayTracksModal } from './stray-tracks-modal';
 import { LibraryToolDialog } from './tool-dialog';
 import { UnmatchedReviewModal } from './unmatched-review-modal';
 import { releaseLibraryFileTagValues, UseFileTagsModal } from './use-file-tags-modal';
@@ -3523,6 +3524,7 @@ export function AlbumOverflowMenu({
   const [showReorganize, setShowReorganize] = useState(false);
   const [showReassign, setShowReassign] = useState(false);
   const [showVersions, setShowVersions] = useState(false);
+  const [showStrays, setShowStrays] = useState(false);
   const [showArtPicker, setShowArtPicker] = useState(false);
   const [showDetails, setShowDetails] = useState(false);
   const [showDelete, setShowDelete] = useState(false);
@@ -3710,6 +3712,21 @@ export function AlbumOverflowMenu({
                   Other versions…
                 </button>
               ) : null}
+              {/* leftovers from earlier matches beside the release's own tracks */}
+              {canWrite ? (
+                <button
+                  type="button"
+                  className={styles.overflowMenuItem}
+                  title="Remove songs this album holds that its release doesn't, left from earlier matches"
+                  onClick={() => {
+                    if (!canWrite) return;
+                    setShowStrays(true);
+                    setOpen(false);
+                  }}
+                >
+                  Clean up the tracklist…
+                </button>
+              ) : null}
               {canWrite ? (
                 <button
                   type="button"
@@ -3871,6 +3888,16 @@ export function AlbumOverflowMenu({
           artistName={String(album.artist_name || '')}
           onClose={() => setShowVersions(false)}
           onMerged={onMerged}
+        />
+      ) : null}
+      {showStrays ? (
+        <StrayTracksModal
+          albumId={album.id}
+          albumTitle={album.title}
+          onClose={() => setShowStrays(false)}
+          onRemoved={() => {
+            void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
+          }}
         />
       ) : null}
       {showArtPicker ? (

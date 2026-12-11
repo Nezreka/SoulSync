@@ -284,6 +284,32 @@ def _provider_ids(row: Mapping[str, Any]) -> Dict[str, str]:
     return ids
 
 
+def wanted_missing_counts(conn, artist_ids: List[int], *, profile_id: int = 1) -> Dict[int, int]:
+    """{artist_id: songs still wanted with no file here}, for one page of
+    artists. from the artists down (albums, tracks, then the wanted row by its
+    key), so a big library only pays for the page"""
+    ids = sorted({int(a) for a in artist_ids or ()})
+    if not ids:
+        return {}
+    try:
+        rows = conn.execute(
+            """SELECT al.primary_artist_id, COUNT(DISTINCT t.id)
+                 FROM lib2_albums al
+                 JOIN lib2_tracks t ON t.album_id = al.id
+                 JOIN lib2_wanted_tracks w ON w.profile_id = ? AND w.track_id = t.id AND w.wanted = 1
+                WHERE al.primary_artist_id IN (SELECT value FROM json_each(?))
+                  AND NOT EXISTS (
+                      SELECT 1 FROM lib2_track_files f
+                       WHERE f.track_id = t.id
+                         AND COALESCE(f.file_state, 'active') NOT IN ('missing_confirmed', 'deleted'))
+                GROUP BY al.primary_artist_id""",
+            (int(profile_id), json.dumps(ids))).fetchall()
+    except Exception as exc:  # noqa: BLE001 - no projection yet: nothing is counted as wanted
+        logger.debug("wanted missing counts unavailable: %s", exc)
+        return {}
+    return {int(a): int(n) for a, n in rows}
+
+
 def list_artists(conn, *, search: str = "", sort: str = "name", monitored: str = "all",
                  page: int = 1, limit: int = 75, include_size: bool = True,
                  letter: str = "all", watchlist_filter: str = "all",
@@ -321,6 +347,7 @@ def list_artists(conn, *, search: str = "", sort: str = "name", monitored: str =
         upgradable = upgradable_track_counts(
             conn, "a.id IN (SELECT value FROM json_each(:page_artist_ids))",
             {"page_artist_ids": json.dumps(page_ids)})
+    wanted_missing = wanted_missing_counts(conn, [int(row["id"]) for row in rows], profile_id=profile_id)
     artists = []
     for r in rows:
         effective, overrides = projected[int(r["id"])]
@@ -347,6 +374,10 @@ def list_artists(conn, *, search: str = "", sort: str = "name", monitored: str =
             "track_count": track_count,
             "tracks_present": present,
             "tracks_missing": max(0, track_count - present),
+            # the songs you still want and don't have: what the card shows. a
+            # song you un-hearted (deleted on purpose, a bonus track you never
+            # wanted) isn't a gap to fill
+            "tracks_wanted_missing": wanted_missing.get(int(r["id"]), 0),
             # #2106: releases of unknown size, and what that makes the artist
             "unverified_albums": r["unverified_albums"] or 0,
             "completion": completion_state(track_count, present, r["unverified_albums"] or 0),

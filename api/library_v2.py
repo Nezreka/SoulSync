@@ -3457,6 +3457,31 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                                payload["release_id"])
         return jsonify(payload)
 
+    @_route("/api/library/v2/albums/<int:album_id>/stray-tracks", methods=["GET", "POST"])
+    def lib2_album_stray_tracks(album_id):
+        """songs the album holds that its matched release doesn't: leftovers
+        from earlier matches and downloads (a second track 1, a second track
+        2). GET lists them; POST {"track_ids": [...]} removes those still
+        strays. a song with a file or one you hearted is never one"""
+        from core.library2.completeness import remove_stray_tracks, stray_tracks
+        db = get_database()
+        with closing(db._get_connection()) as conn:
+            if not conn.execute("SELECT 1 FROM lib2_albums WHERE id=?", (album_id,)).fetchone():
+                return _fail("Album not found", 404)
+            if request.method == "POST":
+                body = request.get_json(silent=True) or {}
+                ids = body.get("track_ids")
+                if not isinstance(ids, list) or not all(isinstance(v, int) for v in ids):
+                    return _fail("track_ids must be a list of integers")
+                removed = remove_stray_tracks(conn, album_id, ids)
+                conn.commit()
+                if removed:
+                    from core.library2.validation import notify_changes
+                    notify_changes([])
+                return jsonify({"success": True, "removed": removed,
+                                "tracks": stray_tracks(conn, album_id)})
+            return jsonify({"success": True, "tracks": stray_tracks(conn, album_id)})
+
     @_route("/api/library/v2/albums/<int:album_id>/edition-retag/preview", methods=["POST"])
     def lib2_album_edition_retag_preview(album_id):
         """What writing a release into the album's files changes, file by
