@@ -109,7 +109,8 @@ def test_a_request_lands_on_the_wishlist_once(db):
 
 
 def test_an_ask_first_profile_files_a_request_and_one_without_rights_gets_nothing(db):
-    http = _Http([[_req("1", "B1", user={"username": "kid"}), _req("2", "B2")]])
+    # readmeabook's own shape: user {id, plexUsername}
+    http = _Http([[_req("1", "B1", user={"id": "u1", "plexUsername": "kid"}), _req("2", "B2")]])
     shared = db.create_profile("Shared", avatar_color="#fff", is_admin=False)
     kid = db.create_profile("Kid", avatar_color="#fff", is_admin=False)
     out, books, filed = _poll(db, http, cfg=_cfg(profile_id=shared), modes={kid: "ask", shared: "none"})

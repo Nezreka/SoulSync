@@ -126,8 +126,10 @@ def request_book(req: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def request_user(req: Dict[str, Any]) -> Dict[str, str]:
-    """who asked, when ReadMeABook says ({plex_id, username}); empty when it
-    doesn't (its list isn't documented to carry the user)"""
+    """who asked: ReadMeABook's list carries ``user: {id, plexUsername}``
+    (src/app/api/requests/route.ts), so the plex username, matched to a
+    profile's name (a profile imported from plex has the plex name). a plex
+    account id is read too in case a later version sends one"""
     user = req.get("user") if isinstance(req.get("user"), dict) else {}
     return {"plex_id": str(user.get("plexId") or user.get("plex_id") or "").strip(),
             "username": str(user.get("username") or user.get("plexUsername") or "").strip()}
