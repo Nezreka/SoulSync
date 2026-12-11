@@ -263,7 +263,9 @@ def validate_tags(conn, file_id, tags, config):
 
 
 _JSON_LINKS = {'key': None, 'at': 0.0, 'links': {}}
-_JSON_LINKS_TTL = 60.0
+# a finding whose details were edited to name a file is seen within this
+# long; new findings are added as they come (_json_file_links)
+_JSON_LINKS_TTL = 300.0
 
 
 def _json_file_links(conn):
@@ -290,21 +292,48 @@ def _json_file_links(conn):
     key = (db_file, count, newest)
     now = time.monotonic()
     cached = _JSON_LINKS['key']
-    if (cached is not None and cached[0] == db_file and cached[2] == newest
-            and (count or 0) <= (cached[1] or 0) and now - _JSON_LINKS['at'] < _JSON_LINKS_TTL):
+    same_db = cached is not None and cached[0] == db_file
+    # a map only out of date by age is not rebuilt inside someone's write
+    # transaction: the whole pass (70k findings, 5-7 s) held the write lock
+    # for every writer of the process. the next warm_finding_links, outside
+    # a transaction, rebuilds it (and past three times the age, a caller that
+    # only ever asks inside transactions gets it rebuilt anyway)
+    age = now - _JSON_LINKS['at']
+    fresh = same_db and (age < _JSON_LINKS_TTL or (
+        getattr(conn, "in_transaction", False) and age < 3 * _JSON_LINKS_TTL))
+    if fresh and cached[2] == newest and (count or 0) <= (cached[1] or 0):
         _JSON_LINKS['key'] = key
         return _JSON_LINKS['links']
+    # only newer findings since the map was built: read just those. a job
+    # filing findings one by one rebuilt the whole map (49k findings, 93mb of
+    # json, 2.5s) for every finding it filed. the map's age is kept, so the
+    # whole pass still runs once a minute
+    grown = (count or 0) - (cached[1] or 0) if fresh else None
+    if (fresh and cached[2] is not None and newest is not None and newest > cached[2]
+            and grown is not None and grown <= newest - cached[2]):
+        links = _JSON_LINKS['links']
+        _add_json_links(links, conn.execute(
+            _JSON_LINKS_SQL + " AND id > ?", (cached[2],)))
+        _JSON_LINKS['key'] = key
+        return links
     links = {}
-    for finding_id, lv2, val in conn.execute(
-            "SELECT id, json_extract(details_json,'$.library_v2.file_id'), "
-            "json_extract(details_json,'$.validation.file_id') FROM repair_findings "
-            "WHERE status='pending' AND details_json LIKE '%file_id%' "
-            "AND json_valid(details_json)"):
+    _add_json_links(links, conn.execute(_JSON_LINKS_SQL))
+    _JSON_LINKS.update(key=key, at=now, links=links)
+    return links
+
+
+_JSON_LINKS_SQL = (
+    "SELECT id, json_extract(details_json,'$.library_v2.file_id'), "
+    "json_extract(details_json,'$.validation.file_id') FROM repair_findings "
+    "WHERE status='pending' AND details_json LIKE '%file_id%' "
+    "AND json_valid(details_json)")
+
+
+def _add_json_links(links, rows):
+    for finding_id, lv2, val in rows:
         for value in (lv2, val):
             if value is not None:
                 links.setdefault(str(value).strip(), set()).add(finding_id)
-    _JSON_LINKS.update(key=key, at=now, links=links)
-    return links
 
 
 def warm_finding_links(conn):

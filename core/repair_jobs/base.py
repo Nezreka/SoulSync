@@ -503,6 +503,10 @@ class JobContext:
     playlist_membership: Optional[Callable[[], Dict[str, List[str]]]] = None
     # the job's outside services (RepairJob.outage_services)
     outage_services: tuple = ()
+    # an unscoped run of a job in core.library2.album_changes.CHANGED_ONLY_JOBS:
+    # the albums changed since the job last judged them (an AlbumChanges), so
+    # its chunks skip the rest. None: every album, as before
+    album_changes: Any = None
 
     def check_stop(self) -> bool:
         """Return True if the worker should stop."""

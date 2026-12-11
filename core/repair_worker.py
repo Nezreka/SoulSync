@@ -986,6 +986,12 @@ _COVER_PICK_WORDS = {
 }
 
 
+
+def _is_lock_error(error) -> bool:
+    """sqlite says "database is locked" or "database table is locked"."""
+    import sqlite3
+    return isinstance(error, sqlite3.OperationalError) and "locked" in str(error).lower()
+
 class RepairWorker:
     """Multi-job background maintenance worker.
 
@@ -1035,6 +1041,8 @@ class RepairWorker:
 
         # Forced job queue (for "Run Now" button — processed by main loop)
         self._force_run_queue: List[str] = []
+        # job id -> runs in a row that failed on a locked database
+        self._lock_retries: Dict[str, int] = {}
         self._force_run_lock = threading.Lock()
         # Optional per-run scope for user-triggered runs (job_id -> scope dict,
         # e.g. {'artist_name': ...}); consumed by _run_job, never persisted.
@@ -2027,6 +2035,20 @@ class RepairWorker:
             report_change=_report_change,
             outage_services=tuple(getattr(job, 'outage_services', ()) or ()),
         )
+        # a whole-library run of a job that judges albums from their rows
+        # reads only the albums changed since its last run, with a whole pass
+        # every full_pass_days (30): hours less per run on a big library
+        try:
+            from core.library2.album_changes import changes_for_run
+            context.album_changes = changes_for_run(self.db, self._config_manager, job_id, run_scope)
+        except Exception as exc:  # noqa: BLE001 - a whole pass, as before
+            logger.warning("change check for %s skipped: %s", job_id, exc)
+            context.album_changes = None
+        if context.album_changes is not None:
+            _report_progress(phase=('Whole library' if context.album_changes.full else
+                                    f'Changed albums only: {context.album_changes.album_count}'
+                                    f' of {context.album_changes.total_albums}'),
+                             log_line=context.album_changes.reason, log_type='info')
 
         start_time = time.time()
         result = JobResult()
@@ -2066,6 +2088,9 @@ class RepairWorker:
             result.errors += 1
             run_status = 'failed'
             run_error = f"{type(e).__name__}: {e}"[:500]
+            self._requeue_after_lock(job_id, e, context, run_scope)
+        else:
+            self._lock_retries.pop(job_id, None)
 
         # A user-requested stop is not a failure — record it as its own state
         # so history can say "you stopped this" instead of implying a crash.
@@ -2093,8 +2118,18 @@ class RepairWorker:
         # A completed sweep is the moment we know the library's real state, so
         # it is also the moment to close findings whose file has since gone.
         # Skipped after a failure or a user stop: a partial view is not evidence.
+        if run_status == 'completed' and context.album_changes is not None:
+            context.album_changes.record_run()
         if run_status == 'completed':
-            self.retire_vanished_findings(job_id)
+            # a scoped run (a few files after an import, one artist) is not a
+            # sweep: it checks only its own files' findings. it used to walk
+            # every pending finding of the job on disk, 45k for Re-tag, and a
+            # three-file run held the queue for over half an hour
+            scoped = {k: v for k, v in (run_scope or {}).items() if k != 'library'}
+            if not scoped:
+                self.retire_vanished_findings(job_id)
+            elif scoped.get('file_paths'):
+                self.retire_vanished_findings(job_id, only_paths=scoped['file_paths'])
             if job_id == 'orphan_file_detector':
                 self.retire_tracked_orphan_findings()
             elif job_id == 'dead_file_cleaner':
@@ -2214,6 +2249,32 @@ class RepairWorker:
             self._stop_event.wait(chunk)
             remaining -= chunk
         return self._stop_event.is_set()
+
+    # a job that resumes where it was (album_changes) and failed only because
+    # another writer held the database past the busy timeout is queued again,
+    # this many times in a row at most. On a big library a scan's ANALYZE or a
+    # progress pass held the write lock for minutes, and an hours-long whole
+    # pass failed at "database is locked" and waited for its next interval.
+    LOCK_RETRIES = 3
+
+    def _requeue_after_lock(self, job_id, error, context, run_scope) -> bool:
+        if not _is_lock_error(error) or getattr(context, 'album_changes', None) is None:
+            self._lock_retries.pop(job_id, None)
+            return False
+        tries = self._lock_retries.get(job_id, 0) + 1
+        if tries > self.LOCK_RETRIES:
+            logger.warning("Job %s failed on a locked database %d times in a row; "
+                           "not queued again", job_id, tries - 1)
+            self._lock_retries.pop(job_id, None)
+            return False
+        self._lock_retries[job_id] = tries
+        logger.warning("Job %s failed on a locked database; queued again (%d of %d), "
+                       "it goes on from its last finished chunk", job_id, tries, self.LOCK_RETRIES)
+        try:
+            return bool(self.run_job_now(job_id, scope=run_scope, background=True))
+        except Exception as exc:  # noqa: BLE001 - the next interval runs it
+            logger.debug("requeue of %s failed: %s", job_id, exc)
+            return False
 
     def run_job_now(self, job_id: str, scope: Optional[dict] = None,
                     respect_enabled: bool = False, background: bool = False) -> bool:
@@ -3612,7 +3673,7 @@ class RepairWorker:
         except Exception:
             return False
 
-    def retire_vanished_findings(self, job_id: str) -> int:
+    def retire_vanished_findings(self, job_id: str, only_paths=None) -> int:
         """Close this job's pending findings whose file is no longer on disk.
 
         A finding carries its own snapshot of a path, and nothing ever closed one
@@ -3629,6 +3690,8 @@ class RepairWorker:
         file is not: the folder is the proof that we are looking at the real
         library and the file really did go away.
 
+        ``only_paths`` limits it to the findings of those files (a scoped run).
+
         Returns the number retired. Best-effort — a maintenance sweep must never
         be the reason a scan reports failure.
         """
@@ -3637,13 +3700,21 @@ class RepairWorker:
         try:
             conn = self.db._get_connection()
             marks = ','.join('?' for _ in _ABSENCE_IS_THE_FINDING)
-            rows = conn.execute(
-                "SELECT id, file_path FROM repair_findings "
-                "WHERE job_id = ? AND status = 'pending' "
-                "AND file_path IS NOT NULL AND file_path <> '' "
-                f"AND finding_type NOT IN ({marks})",
-                (job_id, *sorted(_ABSENCE_IS_THE_FINDING)),
-            ).fetchall()
+            sql = ("SELECT id, file_path FROM repair_findings "
+                   "WHERE job_id = ? AND status = 'pending' "
+                   "AND file_path IS NOT NULL AND file_path <> '' "
+                   f"AND finding_type NOT IN ({marks})")
+            params = [job_id, *sorted(_ABSENCE_IS_THE_FINDING)]
+            if only_paths is not None:
+                paths = sorted({str(p) for p in only_paths if p})
+                rows = []
+                for i in range(0, len(paths), 500):
+                    part = paths[i:i + 500]
+                    rows.extend(conn.execute(
+                        sql + f" AND file_path IN ({','.join('?' for _ in part)})",
+                        (*params, *part)).fetchall())
+            else:
+                rows = conn.execute(sql, params).fetchall()
             download_folder = None
             if self._config_manager:
                 download_folder = self._config_manager.get('soulseek.download_path', '')
