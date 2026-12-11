@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import re
 import threading
+import time
 from dataclasses import dataclass
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, Optional
 
 from core.metadata import normalize_image_url
 from core.metadata.artwork import is_internal_image_host, is_soulsync_image_url
@@ -241,10 +242,74 @@ def get_wishlist_count(runtime: WishlistRouteRuntime) -> tuple[Dict[str, Any], i
         return {"error": str(exc)}, 500
 
 
+# the counts behind /api/wishlist/stats, per profile (#2603). on a big wishlist
+# they take a while, and the page, its live poll and the downloads page all
+# ask: one read answers everyone asking at once, and it's reused briefly
+# while the rows are unchanged (their count and newest id, one indexed read)
+_STATS_TTL_S = 10.0
+_stats_lock = threading.Lock()
+_stats_cache: Dict[tuple, tuple] = {}     # (db, profile) -> (at, fingerprint, tracks)
+_stats_inflight: Dict[tuple, threading.Event] = {}
+
+
+def _rows_fingerprint(service, profile_id: int) -> Optional[tuple]:
+    """(count, newest id) of the profile's wishlist rows, or None"""
+    database = getattr(service, "database", None)
+    connect = getattr(database, "_get_connection", None)
+    if not callable(connect):
+        return None
+    try:
+        with connect() as conn:
+            row = conn.execute("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM wishlist_tracks "
+                               "WHERE profile_id = ?", (profile_id,)).fetchone()
+        return (int(row[0]), int(row[1])) if row else None
+    except Exception:  # noqa: BLE001 - no fingerprint: read it fresh
+        return None
+
+
+def _counted_tracks(profile_id: int) -> list:
+    service = get_wishlist_service()
+    read = getattr(service, "get_wishlist_tracks_for_count", None)
+    # the db file, not the object: an object's id is reused once it's freed
+    database = getattr(service, "database", None)
+    where = getattr(database, "database_path", None) or getattr(database, "path", None)
+    if where is None:
+        return (read(profile_id=profile_id) if callable(read)
+                else service.get_wishlist_tracks_for_download(profile_id=profile_id))
+    key = (str(where), profile_id)
+    while True:
+        print_ = _rows_fingerprint(service, profile_id)
+        with _stats_lock:
+            hit = _stats_cache.get(key)
+            if (hit and print_ is not None and hit[1] == print_
+                    and time.monotonic() - hit[0] < _STATS_TTL_S):
+                return hit[2]
+            waiting = _stats_inflight.get(key)
+            if waiting is None:
+                mine = _stats_inflight[key] = threading.Event()
+                break
+        # someone is reading it now: wait for theirs. a reader that failed
+        # leaves no cache, so the loop reads it itself
+        waiting.wait(timeout=120)
+    try:
+        tracks = (read(profile_id=profile_id) if callable(read)
+                  else service.get_wishlist_tracks_for_download(profile_id=profile_id))
+        with _stats_lock:
+            if print_ is not None:
+                _stats_cache[key] = (time.monotonic(), print_, tracks)
+            else:
+                _stats_cache.pop(key, None)
+        return tracks
+    finally:
+        with _stats_lock:
+            _stats_inflight.pop(key, None)
+        mine.set()
+
+
 def get_wishlist_stats(runtime: WishlistRouteRuntime) -> tuple[Dict[str, Any], int]:
     """Return wishlist statistics for the UI."""
     try:
-        raw_tracks = get_wishlist_service().get_wishlist_tracks_for_download(profile_id=runtime.profile_id)
+        raw_tracks = _counted_tracks(int(runtime.profile_id or 1))
         next_run_in_seconds = runtime.get_next_run_seconds("process_wishlist") if runtime.get_next_run_seconds else 0
         is_processing = runtime.is_wishlist_actually_processing()
         current_cycle = _get_wishlist_cycle(runtime.get_music_database)
