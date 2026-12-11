@@ -16,6 +16,8 @@
 
 **Library and more.** Genre-sorted libraries, a Library that scrolls, suggested songs in your playlists, ReplayGain on a night schedule, kids profiles kept off explicit music and shared household weather.
 
-**Fixes.** #2454 to #2567. Thanks @DCFrost, @hedigrrr1, @nick2000713, @savemosca, @TaunGadd, @zhyph, @Gambit-Checkmate and @SHANNWD for PRs, and @PfannkuchenWolf, @SeadogsBooty, @cremonies, @QT3496 and everyone who reported.
+**Backups.** A backup folder of your own, how many to keep, a full export that finishes on a busy library and can be cancelled, and SQLite 3.54.1 in the Docker image.
+
+**Fixes.** #2454 to #2591. Thanks @DCFrost, @hedigrrr1, @nick2000713, @savemosca, @TaunGadd, @zhyph, @Gambit-Checkmate, @SHANNWD and @Gamttae for PRs, and @PfannkuchenWolf, @SeadogsBooty, @cremonies, @QT3496 and everyone who reported.
 
 Full notes on GitHub.

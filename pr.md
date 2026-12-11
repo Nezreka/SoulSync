@@ -1,6 +1,6 @@
 # soulsync 3.7.3: `dev` → `main`
 
-**tagging v2, karaoke lyrics, automix, paste a music link, a 10-band eq, a new year in listening, leaving soon and a big pile of fixes.** your files now carry the full picard field set, lyrics and the best cover, with per-field locks, previews and one-click undo, plus a tag health score and make it perfect. the music player learns word-by-word lyrics with translation, gapless and dj-style automix, song radio, a quality chip, an eq with autoeq presets and album rails. paste a spotify, tidal or youtube link anywhere and it plays, wishes or downloads. year in listening is a whole new story. on the video side, a movie can live in two libraries, leaving soon clears what nobody watches, orphaned downloads get cleaned up, and owned titles get play buttons. kids profiles can't reach explicit music by any url, the household can share one sky, and #2454 to #2567 are in.
+**tagging v2, karaoke lyrics, automix, paste a music link, a 10-band eq, a new year in listening, leaving soon and a big pile of fixes.** your files now carry the full picard field set, lyrics and the best cover, with per-field locks, previews and one-click undo, plus a tag health score and make it perfect. the music player learns word-by-word lyrics with translation, gapless and dj-style automix, song radio, a quality chip, an eq with autoeq presets and album rails. paste a spotify, tidal or youtube link anywhere and it plays, wishes or downloads. year in listening is a whole new story. on the video side, a movie can live in two libraries, leaving soon clears what nobody watches, orphaned downloads get cleaned up, and owned titles get play buttons. kids profiles can't reach explicit music by any url, the household can share one sky, backups get a folder of their own, the docker image gets a sqlite with the wal reset fix, and #2454 to #2591 are in.
 
 ## tagging v2
 
@@ -123,7 +123,24 @@
 - **video wishlist.** search now and pick a release from everyone's view and on every poster, for whoever wants it (#2560), and long titles and who asked wrap instead of cutting off (#2559). thanks @SeadogsBooty.
 - **full screen fits a 4:3 show (#2567)**, and fit, fill and stretch work there. thanks @QT3496.
 
+## backups and the database
+
+- **sqlite 3.54.1 in the docker image (#2584).** debian's 3.46.1 doesn't carry the upstream fix for the rare wal reset corruption, so the image builds 3.54.1 itself with debian's own options, plus the sqlite3 tool the database repair uses. testing it turned up a lock watchdog that would freeze on the new sqlite, fixed too. thanks @SeadogsBooty.
+- **a backup folder and how many to keep (#2587, #2588).** settings > system > backups can send backups to another drive or a nas (empty keeps them beside each database, as before) and sets one number kept for manual and scheduled backups alike. a folder soulsync can't write to is refused, never a silent fallback. thanks @SeadogsBooty.
+- **download everything finishes on a busy library (#2585)** and can be cancelled while it's being prepared (#2589). the copy restarted every time anything else wrote, so an 8 gb library never got there. thanks @SeadogsBooty.
+- **database backups run when a side is paused (#2586).** the pause is for downloads and media work. thanks @SeadogsBooty.
+- **lock contention on big libraries (#2579 to #2583).** the lock watchdog names the real holder instead of a writer waiting behind it, a wishlist add from a watchlist scan waits out a lock instead of being dropped, the acquisition reconciler says a busy database once per streak, the automation switch sets the state you asked for so a slow answer and a retry can't flip it back, and imports stop refetching the whole artist list every second. thanks @SeadogsBooty.
+- **setup saves on a fresh install (#2578).** the guest profile, on from the first boot, made setup's first save come back profile_required.
+
 ## and more
+
+- **pick up torrents added to the client by hand (#2570).** a torrent you add yourself to soulsync's video category, or a library's own, shows on downloads and imports into that library like a grab. sure matches only, it keeps seeding, and it's off until you switch it on. thanks @SeadogsBooty.
+- **windows plex paths on linux (#2571).** every movie landed in the first library because a windows path has no folder on linux. thanks @Gamttae for the fix (#2577) and @SeadogsBooty for tracking it down.
+- **custom format scores stay with their profile (#2455).** thanks @Gamttae (#2572).
+- **conversions stop holding their slots (#2575).** a paused or closed player kept its conversion slot until a restart; a full house now frees the one nobody is watching, and the player picks a cut stream back up where it was.
+- **unowned music in apps (#2574).** owned non-ascii names aren't listed again, a song only plays your copy when it's the same length, searched songs link their album, and album info answers for unowned albums. thanks @PfannkuchenWolf.
+- **re-tag switched off stays off (#2576)**, a song you delete isn't wanted and downloaded again (#2591), and a deleted listenbrainz series playlist stays deleted (#2590). thanks @cremonies.
+- **phone layouts (#2569).** settings rows, stop messages, the setup checklist, the episode toggle, the downloads chips, import cards, the wishlist bar and the library's more menu all fit a phone again.
 
 - **settings.** typing the secondary folder adds one library, not one per letter (#2473, thanks @cremonies), cut-off settings pills fade and the open one scrolls into view, and dead files say re-download or remove and that nothing on disk goes (#2505).
 - **plex's scan check reads live state (#2507)**, so the scan automation stops waiting 30 minutes after plex is done. thanks @Gitarist2018, and @SHANNWD for the same fix (#2510).

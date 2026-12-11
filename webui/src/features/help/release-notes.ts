@@ -91,7 +91,9 @@ export const RELEASES: Release[] = [
       "Music apps can show artists and albums you do not own (#2564) and an album's missing tracks (#2563), both on the fly, get On Repeat, blends, moods and Because You Listen To as playlists (#2566), and your own playlists can keep songs added or removed in Navidrome, Plex or Jellyfin apps (#2561).",
       'Suggested songs in Add songs on your playlists (#2550), a playlist popup that downloads or wishlists its songs (#2554), Discover playlists that open before they mirror (#2555), and ReplayGain that can wait for the night (#2553).',
       'Stream folders for .strm files and stream links (#2565), an opt-in audio language fallback with subtitles and a check after download (#2556), search from the video wishlist (#2560), and full screen that fits a 4:3 show (#2567).',
-      "Fixes across #2454 to #2567: re-tag keeps a version word like (Instrumental) the library title leaves out (#2549), a preferred genre source (#2487), Deezer credits (#2486), a highest sample rate per quality target (#2481), 96 and 192 kHz fake lossless (#2482), the lossy copy for lossy downloads (#2496), quarantine deletes that settle the song (#2519), a slow slskd that isn't empty (#2500), Navidrome libraries and covers (#2480, #2520), unowned songs and guest artists in music apps (#2512, #2514, #2515), Lidarr-style names (#2454), no automatic disc folders (#2509), Plex's scan check (#2507), Cache health's Clean up now (#2478) and a faster bell.",
+      'Backups get a folder of their own on another drive or a NAS and one number of copies kept for manual and scheduled backups (#2587, #2588), Download everything finishes on a busy library and can be cancelled (#2585, #2589), database backups run while a side is paused (#2586), and the Docker image carries SQLite 3.54.1 with the WAL reset fix (#2584).',
+      "Torrents you add to the download client yourself, in SoulSync's video category or a library's own, can be picked up, tracked on Downloads and imported like a grab (#2570).",
+      "Fixes across #2454 to #2591: re-tag keeps a version word like (Instrumental) the library title leaves out (#2549), a preferred genre source (#2487), Deezer credits (#2486), a highest sample rate per quality target (#2481), 96 and 192 kHz fake lossless (#2482), the lossy copy for lossy downloads (#2496), quarantine deletes that settle the song (#2519), a slow slskd that isn't empty (#2500), Navidrome libraries and covers (#2480, #2520), unowned songs and guest artists in music apps (#2512, #2514, #2515), Lidarr-style names (#2454), no automatic disc folders (#2509), Plex's scan check (#2507), Cache health's Clean up now (#2478), Windows Plex paths on a Linux server (#2571), custom format scores per profile (#2455), conversion slots a paused player held (#2575), unowned music in apps (#2574), Re-tag switched off (#2576), a deleted song not downloaded again (#2591), deleted ListenBrainz playlists staying deleted (#2590), setup on a fresh install (#2578), lock contention on big libraries (#2579 to #2583), phone layouts (#2569) and a faster bell.",
     ],
     items: [
       {
@@ -232,9 +234,15 @@ export const RELEASES: Release[] = [
         page: 'settings',
       },
       {
+        title: 'Backups of your own',
+        icon: 'archive',
+        desc: 'A backup folder on another drive, how many to keep, an export you can cancel, and SQLite 3.54.1 in Docker (#2584 to #2589).',
+        page: 'settings',
+      },
+      {
         title: 'Fixes',
         icon: 'wrench',
-        desc: 'A preferred genre source (#2487), Deezer credits (#2486), sample rate caps (#2481), fake lossless at 96 and 192 kHz (#2482), the lossy copy (#2496), quarantine (#2519), a slow slskd (#2500), Navidrome folders and covers (#2480, #2520), music apps (#2512, #2514, #2515), a hidden recycle bin (#2526), the wishlist heart (#2551), genre findings (#2552), wishlist duplicates (#2557), video wishlist cards (#2559) and more across #2454 to #2567.',
+        desc: 'A preferred genre source (#2487), Deezer credits (#2486), sample rate caps (#2481), fake lossless at 96 and 192 kHz (#2482), the lossy copy (#2496), quarantine (#2519), a slow slskd (#2500), Navidrome folders and covers (#2480, #2520), music apps (#2512, #2514, #2515), a hidden recycle bin (#2526), the wishlist heart (#2551), genre findings (#2552), wishlist duplicates (#2557), video wishlist cards (#2559), Windows Plex paths (#2571), a deleted song not coming back (#2591) and more across #2454 to #2591.',
         page: 'library',
       },
     ],
