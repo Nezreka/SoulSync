@@ -641,9 +641,11 @@ export function Search() {
       );
     }
     // titles you don't have: tmdb's, owned ones left to the groups above
-    const ownedTmdb = new Set(
-      [...(cat?.movies ?? []), ...(cat?.shows ?? [])].map((x) => x.tmdb_id).filter(Boolean),
-    );
+    // by kind: tmdb numbers movies and shows apart (#2596)
+    const ownedTmdb = new Set([
+      ...(cat?.movies ?? []).filter((x) => x.tmdb_id).map((x) => `movie:${x.tmdb_id}`),
+      ...(cat?.shows ?? []).filter((x) => x.tmdb_id).map((x) => `show:${x.tmdb_id}`),
+    ]);
     push(
       'elsewhere',
       'Not in your library',
@@ -652,7 +654,7 @@ export function Search() {
           (r) =>
             r.kind !== 'person' &&
             !r.library_id &&
-            !ownedTmdb.has(r.tmdb_id) &&
+            !ownedTmdb.has(`${r.kind === 'movie' ? 'movie' : 'show'}:${r.tmdb_id}`) &&
             (r.kind === 'movie' ? sections.movies : sections.tv),
         ),
         q,
