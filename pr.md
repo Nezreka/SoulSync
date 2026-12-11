@@ -140,6 +140,8 @@
 - **conversions stop holding their slots (#2575).** a paused or closed player kept its conversion slot until a restart; a full house now frees the one nobody is watching, and the player picks a cut stream back up where it was.
 - **unowned music in apps (#2574).** owned non-ascii names aren't listed again, a song only plays your copy when it's the same length, searched songs link their album, and album info answers for unowned albums. thanks @PfannkuchenWolf.
 - **re-tag switched off stays off (#2576)**, a song you delete isn't wanted and downloaded again (#2591), and a deleted listenbrainz series playlist stays deleted (#2590). thanks @cremonies.
+- **artist cards say what you still want.** a song you un-hearted, deleted on purpose or never wanted, isn't a gap anymore: the card reads n wanted or nothing wanted, the list rows keep the full counts. like unmonitoring in lidarr.
+- **clean up the tracklist.** an album that held songs from earlier matches beside its musicbrainz release (a second track 1, a second track 2) can drop them from its menu. a song with a file or one you hearted stays.
 - **phone layouts (#2569).** settings rows, stop messages, the setup checklist, the episode toggle, the downloads chips, import cards, the wishlist bar and the library's more menu all fit a phone again.
 
 - **settings.** typing the secondary folder adds one library, not one per letter (#2473, thanks @cremonies), cut-off settings pills fade and the open one scrolls into view, and dead files say re-download or remove and that nothing on disk goes (#2505).
