@@ -2077,6 +2077,16 @@ export async function startLibraryV2AlbumReplayGain(albumId: number): Promise<st
   return payload.job_id;
 }
 
+/** #2594: stop wanting the album's songs you don't have. each is un-hearted
+ *  as your own choice; the album's heart takes them back. returns how many */
+export async function unwantLibraryV2AlbumMissing(albumId: number): Promise<number> {
+  const payload = await lib2Json<Ok & { unwanted?: number }>(
+    apiClient.post(`library/v2/albums/${albumId}/unwant-missing`, { json: {} }),
+    "Couldn't change what's wanted",
+  );
+  return payload.unwanted ?? 0;
+}
+
 /** Analyze one track and write its track-level ReplayGain tags (synchronous).
  *  Returns the track gain in dB. */
 export async function analyzeLibraryV2TrackReplayGain(trackId: number): Promise<number | null> {

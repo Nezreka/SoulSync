@@ -4460,6 +4460,45 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         return jsonify({"success": True, "monitored": monitored,
                         "mirrored": mirrored, "mirror_pending": mirror_pending})
 
+    @_route("/api/library/v2/albums/<int:album_id>/unwant-missing", methods=["POST"])
+    def lib2_unwant_missing(album_id):
+        """#2594: stop wanting the songs of an album you don't have, in one go.
+        each becomes a user choice like un-hearting it by hand: scans, the
+        watchlist and new-release rules leave it alone, files you have and the
+        artist's watchlist stay as they are. the album's own heart (add all to
+        wishlist) or a song's heart takes it back"""
+        from core.library2.mirror_outbox import drain as drain_mirror_outbox
+        from core.library2.mirror_outbox import enqueue_projected_tracks
+        from core.library2.monitor_rules import PROVENANCE_USER, record_rules
+        from core.library2.wanted import recompute_wanted_for_entity
+        db = get_database()
+        pid = _intent_profile()
+        with closing(db._get_connection()) as conn:
+            if not conn.execute("SELECT 1 FROM lib2_albums WHERE id=?", (album_id,)).fetchone():
+                return _fail("Not found", 404)
+            track_ids = [int(r[0]) for r in conn.execute(
+                """SELECT t.id FROM lib2_tracks t
+                     JOIN lib2_wanted_tracks w
+                       ON w.track_id = t.id AND w.profile_id = ? AND w.wanted = 1
+                    WHERE t.album_id = ?
+                      AND NOT EXISTS (
+                          SELECT 1 FROM lib2_track_files f
+                           WHERE f.track_id = t.id
+                             AND COALESCE(f.file_state, 'active') NOT IN ('missing_confirmed', 'deleted'))""",
+                (pid, album_id))]
+            if not track_ids:
+                return jsonify({"success": True, "unwanted": 0})
+            marks = ",".join("?" for _ in track_ids)
+            if _shared_intent():
+                conn.execute(f"UPDATE lib2_tracks SET monitored=0 WHERE id IN ({marks})", track_ids)
+            record_rules(conn, "track", track_ids, False, PROVENANCE_USER, profile_id=pid)
+            recompute_wanted_for_entity(conn, "albums", album_id, profile_id=pid)
+            outbox_ids = enqueue_projected_tracks(conn, track_ids, profile_id=pid, user_initiated=True)
+            conn.commit()
+        if outbox_ids:
+            drain_mirror_outbox(db, ids=outbox_ids)
+        return jsonify({"success": True, "unwanted": len(track_ids)})
+
     @_route("/api/library/v2/<entity>/<int:eid>/quality-profile", methods=["POST"])
     def lib2_set_quality_profile(entity, eid):
         """Assign a profile without changing its upgrade-policy semantics.

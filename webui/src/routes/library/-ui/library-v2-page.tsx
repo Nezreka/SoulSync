@@ -141,6 +141,7 @@ import {
   setLibraryV2PrimaryTrackFile,
   setLibraryV2QualityProfile,
   startLibraryV2AlbumReplayGain,
+  unwantLibraryV2AlbumMissing,
   startLibraryV2Enhance,
   startLibraryV2Import,
   startLibraryV2ScopedSearch,
@@ -3546,6 +3547,29 @@ export function AlbumOverflowMenu({
     },
   });
 
+  async function stopWantingMissing() {
+    const ok = window.showConfirmDialog
+      ? await window.showConfirmDialog({
+          title: 'Stop wanting the missing songs',
+          message: `The songs of ${album.title || 'this album'} you don't have come off your Wishlist and stay off: scans, new releases and the Watchlist leave them alone. Your files and the artist's Watchlist don't change. The album's heart wants them again.`,
+          confirmText: 'Stop wanting them',
+        })
+      : false;
+    if (!ok) return;
+    try {
+      const n = await unwantLibraryV2AlbumMissing(album.id);
+      await queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
+      window.showToast?.(
+        n
+          ? `${n} song${n === 1 ? '' : 's'} no longer wanted.`
+          : 'Nothing on this album was wanted.',
+        'success',
+      );
+    } catch (error) {
+      window.showToast?.(mutationErrorMessage(error, "Couldn't change what's wanted"), 'error');
+    }
+  }
+
   const menuRef = useRef<HTMLDivElement>(null);
   const menuPlace = useFloatingMenuPosition(wrapRef, menuRef, open, () => setOpen(false));
   // the provider list opening in place inside a scrolling menu starts below
@@ -3725,6 +3749,21 @@ export function AlbumOverflowMenu({
                   }}
                 >
                   Clean up the tracklist…
+                </button>
+              ) : null}
+              {/* #2594: keep only the songs you like */}
+              {canWrite ? (
+                <button
+                  type="button"
+                  className={styles.overflowMenuItem}
+                  title="Take the songs you don't have off your Wishlist, and keep them off. The album's heart wants them again"
+                  onClick={() => {
+                    if (!canWrite) return;
+                    setOpen(false);
+                    void stopWantingMissing();
+                  }}
+                >
+                  Stop wanting the missing songs…
                 </button>
               ) : null}
               {canWrite ? (
@@ -13619,6 +13658,16 @@ function TrackRow(props: TrackRowProps) {
               )}
               {track.popular ? <PopularMark source={track.popular_source} /> : null}
               <InlineFileStatus status={track.file_status} linkedFrom={track.linked_from} />
+              {/* #2594: a song you don't have and chose not to want says so */}
+              {missing && !track.monitored ? (
+                <span
+                  className={styles.inlineDuplicate}
+                  data-not-wanted=""
+                  title="Not on your Wishlist, so SoulSync won't get it. Its heart wants it again"
+                >
+                  not wanted
+                </span>
+              ) : null}
               {(track.file_count ?? 0) > 1 ? (
                 <button
                   type="button"

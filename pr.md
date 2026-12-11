@@ -134,6 +134,7 @@
 
 ## and more
 
+- **keep only the songs you like (#2594).** "stop wanting the missing songs" in an album's menu takes the songs you don't have off the wishlist, and they stay off through scans, new releases and the watchlist. they read "not wanted" in the tracklist; a heart takes them back. thanks @SeadogsBooty.
 - **readmeabook requests filled by soulsync (#2592).** keep requesting audiobooks in readmeabook: soulsync reads its requests with an admin api token and files each one for the asker's profile, the wishlist or a request for you, and readmeabook marks it available once its scan finds the book. soulsync never approves anything there. thanks @SeadogsBooty.
 - **pick up torrents added to the client by hand (#2570).** a torrent you add yourself to soulsync's video category, or a library's own, shows on downloads and imports into that library like a grab. sure matches only, it keeps seeding, and it's off until you switch it on. thanks @SeadogsBooty.
 - **windows plex paths on linux (#2571).** every movie landed in the first library because a windows path has no folder on linux. thanks @Gamttae for the fix (#2577) and @SeadogsBooty for tracking it down.

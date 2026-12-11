@@ -5382,6 +5382,41 @@ def test_watching_an_artist_never_turns_its_card_complete(api):
     assert card()["tracks_wanted_missing"] >= before
 
 
+def test_stop_wanting_an_albums_missing_songs_sticks_until_taken_back(api):
+    """#2594: keep only the songs you like. 'stop wanting the missing songs'
+    on an album is a user choice per song: watching the artist doesn't bring
+    them back, the album's own heart does"""
+    from core.library2.monitor_sync import sync_watchlist_addition
+    client, db, ids = api
+
+    def card():
+        return next(a for a in client.get("/api/library/v2/artists").get_json()["artists"]
+                    if a["id"] == ids["artist"])
+
+    client.post(f"/api/library/v2/albums/{ids['ep']}/monitor", json={"monitored": True})
+    assert card()["tracks_wanted_missing"] >= 1
+    out = client.post(f"/api/library/v2/albums/{ids['ep']}/unwant-missing").get_json()
+    assert out["success"] and out["unwanted"] >= 1
+    assert card()["tracks_wanted_missing"] == 0
+    with db._get_connection() as conn:
+        rule = conn.execute(
+            "SELECT monitored, provenance FROM lib2_monitor_rules"
+            " WHERE entity_type='track' AND entity_id=?", (ids["ep_track"],)).fetchone()
+    assert tuple(rule) == (0, "user_explicit")
+    def ep_song_wanted():
+        with db._get_connection() as conn:
+            row = conn.execute("SELECT wanted FROM lib2_wanted_tracks"
+                               " WHERE profile_id=1 AND track_id=?", (ids["ep_track"],)).fetchone()
+        return bool(row and row[0])
+
+    sync_watchlist_addition(db, name=card()["name"], profile_id=1)
+    assert not ep_song_wanted()                               # watching keeps the choice
+    assert client.post(f"/api/library/v2/albums/{ids['ep']}/unwant-missing").get_json()["unwanted"] == 0
+    client.post(f"/api/library/v2/albums/{ids['ep']}/monitor", json={"monitored": True})
+    assert ep_song_wanted()                                   # the album's heart takes it back
+    assert client.post("/api/library/v2/albums/999999/unwant-missing").status_code == 404
+
+
 def test_the_wanted_count_starts_from_the_page_not_every_wanted_row():
     """it ran first over every wanted row of the profile: 360k rows and 4s
     for each page of artists. the page's artists lead the plan"""

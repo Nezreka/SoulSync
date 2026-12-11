@@ -281,6 +281,7 @@ Your artists' releases around today: every artist with something in your library
 - `GET /api/library/v2/release-calendar?start=YYYY-MM-DD&days=7&scope=all|watchlist`: `{today, start, end, days, scope, total, counts: {owned, wanted, upcoming, missing}, releases: [{id, title, type, date, image_url, artist_id, artist_name, on_watchlist, state, musicbrainz_release_group_id?}], sweep: {swept_at, running, last_error}}`. `days` is 1 to 400. `type` is `album`, `ep` or `single`. `state`: `owned`, `wanted` (monitored: the wishlist gets it, on release day when it isn't out), `upcoming` or `missing` (out, not owned). A release only MusicBrainz knows so far has an id like `mb-<release group id>`. Opening the calendar starts the day's MusicBrainz check when the last one is a day old.
 - `POST /api/library/v2/release-calendar/refresh`: ask MusicBrainz about your artists now (releases 90 days either side of today, only artist MusicBrainz ids are sent). `{started}`, false when a check is already running.
 - To want a release: `POST /api/library/v2/albums/<id>/monitor` `{monitored: true}`.
+- To stop wanting the songs of a release you don't have (#2594): `POST /api/library/v2/albums/<id>/unwant-missing`. `{unwanted}`, how many. Each is saved as your own choice, so scans, new releases and the Watchlist leave it alone; `{monitored: true}` on the album wants them again. `404` for an unknown album.
 
 ### Charts (web UI routes)
 
