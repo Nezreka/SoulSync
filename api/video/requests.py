@@ -866,11 +866,15 @@ def register_routes(bp):
 
     @bp.route("/requests/counts", methods=["GET"])
     def video_request_counts():
-        """The nav badge: pending requests (all for admins, own for members)."""
+        """The nav badge: pending requests (all for admins, own for members).
+        active is the ones on the way: the button stays while there are any
+        (#2593), the badge counts only what waits for an answer."""
         from . import access, get_video_db
         sweep_arrivals()
-        return jsonify({"success": True, "pending": get_video_db().video_requests_pending_count(
-            None if access.may_see_all_requests() else _me())})
+        scope = None if access.may_see_all_requests() else _me()
+        db = get_video_db()
+        return jsonify({"success": True, "pending": db.video_requests_pending_count(scope),
+                        "active": db.video_requests_active_count(scope)})
 
     @bp.route("/requests/awaiting", methods=["GET"])
     def video_request_awaiting():

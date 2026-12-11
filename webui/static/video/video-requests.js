@@ -1347,14 +1347,22 @@
         return null;
     }
 
-    function setBadge(n) {
+    /** the badge counts what waits for an answer. the button hides only
+     *  when nothing waits and nothing is on the way (#2593: an admin with
+     *  13 on the way lost the button). active undefined: the page's own
+     *  list, which can only bring the button back */
+    function setBadge(n, active) {
         var b = $('[data-video-requests-badge]');
         if (!b) return;
         b.textContent = n;
         b.classList.toggle('hidden', !n);
-        // nothing pending = no button
         var nav = b.closest('.nav-button');
-        if (nav) nav.classList.toggle('nav-idle', !n);
+        if (!nav) return;
+        if (active === undefined) {
+            if (n) nav.classList.remove('nav-idle');
+        } else {
+            nav.classList.toggle('nav-idle', !(n || active));
+        }
     }
 
     function load() {
@@ -1996,7 +2004,7 @@
     function pollBadge() {
         fetch('/api/video/requests/counts', { headers: { 'Accept': 'application/json' } })
             .then(function (r) { return r.ok ? r.json() : null; })
-            .then(function (d) { if (d && d.success) setBadge(d.pending || 0); })
+            .then(function (d) { if (d && d.success) setBadge(d.pending || 0, d.active || 0); })
             .catch(function () { /* non-critical */ });
     }
 

@@ -202,6 +202,35 @@ def test_counts_scope_admin_vs_member(app_db):
     assert client.get("/api/video/requests/counts").get_json()["pending"] == 2   # all
 
 
+def test_requests_on_the_way_keep_the_nav_button(app_db):
+    """#2593: an admin with 13 on the way and none waiting lost the Requests
+    button. the badge counts what waits; active keeps the button"""
+    client, db, persona = app_db
+    _as_member(persona)
+    rid = client.post("/api/video/requests",
+                      json={"kind": "movie", "tmdb_id": 9, "title": "C"}).get_json()["id"]
+    persona.update({"profile_id": 1, "is_admin": True})
+    assert client.post("/api/video/requests/%d/approve" % rid).get_json()["success"]
+    counts = client.get("/api/video/requests/counts").get_json()
+    assert (counts["pending"], counts["active"]) == (0, 1)
+    _as_member(persona)
+    assert client.get("/api/video/requests/counts").get_json()["active"] == 1    # own too
+    with db._get_connection() as conn:
+        conn.execute("UPDATE video_requests SET available_at = CURRENT_TIMESTAMP WHERE id = ?", (rid,))
+        conn.commit()
+    persona.update({"profile_id": 1, "is_admin": True})
+    assert db.video_requests_active_count() == 0
+
+
+def test_the_nav_hides_only_with_nothing_waiting_or_on_the_way():
+    import pathlib
+    js = pathlib.Path("webui/static/video/video-requests.js").read_text(encoding="utf-8")
+    assert "setBadge(d.pending || 0, d.active || 0)" in js
+    assert "nav.classList.toggle('nav-idle', !(n || active))" in js
+    core = pathlib.Path("webui/static/core.js").read_text(encoding="utf-8")
+    assert "!(d.pending || d.updates || d.active)" in core
+
+
 # ---------------------------------------------------------------------------
 # Frontend contracts
 # ---------------------------------------------------------------------------

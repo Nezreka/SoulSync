@@ -15521,6 +15521,21 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    def video_requests_active_count(self, profile_id=None) -> int:
+        """approved and not here yet: the "on the way" rows (#2593)"""
+        sql = "SELECT COUNT(*) FROM video_requests WHERE status='approved' AND available_at IS NULL"
+        args = ()
+        if profile_id is not None:
+            sql += " AND profile_id=?"
+            args = (int(profile_id),)
+        conn = self._get_connection()
+        try:
+            return conn.execute(sql, args).fetchone()[0]
+        except sqlite3.Error:
+            return 0
+        finally:
+            conn.close()
+
     def wishlist_owned_media_resolutions(self) -> dict:
         """Owned-file resolutions for wishlist rows whose media is in the library —
         {'movie:<tmdb>': 'res,res', 'ep:<tmdb>:<s>:<e>': 'res'}. Feeds the wishlist
