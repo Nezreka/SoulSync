@@ -5085,14 +5085,16 @@ def handle_settings():
                     return jsonify({"success": False, "error": _auth_err}), 400
             _login_before = bool(config_manager.get('security.require_login', False))
             if _sec_in.get('require_login') and not config_manager.get('security.require_login', False):
-                _pw_state = get_database().profile_password_state(1)
-                if _pw_state is None:
-                    # a read that failed isn't a missing password (#2607)
-                    return jsonify({"success": False,
-                                    "error": "Couldn't check the admin password just now. Try again in a moment."}), 503
-                if not _pw_state:
-                    return jsonify({"success": False,
-                                    "error": "Set an admin password before enabling login mode."}), 400
+                if not get_database().profile_has_password(1):
+                    # a read that failed isn't a missing password (#2607):
+                    # has_password says no for both, so ask which it was
+                    _pw_state = get_database().profile_password_state(1)
+                    if _pw_state is None:
+                        return jsonify({"success": False,
+                                        "error": "Couldn't check the admin password just now. Try again in a moment."}), 503
+                    if not _pw_state:
+                        return jsonify({"success": False,
+                                        "error": "Set an admin password before enabling login mode."}), 400
             # No-gaps: every member keeps a way in (a password, or a plex or
             # oidc link whose sign-in is on), and oidc-only (#1839) only turns
             # on from a session that signed in with oidc, with everyone linked.
