@@ -56,6 +56,33 @@ def _beatport_log(message: str):
 # requests until it goes stale. without flaresolverr every fetch behaves
 # exactly as it always has - the 403 surfaces to the caller unchanged.
 CF_BLOCK_STATUSES = (403, 503)
+
+# the last time beatport turned us away (#2608): what it answered and whether a
+# solver was tried, so the page can say "beatport is blocking you, set up
+# flaresolverr" instead of "section not found". a page that loads clears it.
+BLOCK_MEMORY_SECONDS = 600
+last_block: Dict[str, object] = {}
+
+
+def _note_block(status, solver, solver_error=None):
+    last_block.clear()
+    last_block.update({'at': time.time(), 'status': int(status or 0),
+                       'solver': solver or '', 'solver_error': solver_error or ''})
+
+
+def blocked_message() -> Optional[str]:
+    """what to tell the user when beatport blocked the last request, else None"""
+    at = last_block.get('at')
+    if not at or time.time() - float(at) > BLOCK_MEMORY_SECONDS:
+        return None
+    status = last_block.get('status') or 403
+    solver = last_block.get('solver')
+    if solver:
+        return (f"Beatport is blocking SoulSync (HTTP {status}) and the FlareSolverr at {solver} "
+                "didn't get past it. Check that FlareSolverr is running and that SoulSync can "
+                "reach it (Settings > Downloads > Indexers).")
+    return (f"Beatport is blocking SoulSync (HTTP {status}). Set a FlareSolverr URL in "
+            "Settings > Downloads > Indexers and SoulSync will go through it.")
 CF_CLEARANCE_TTL = 900          # seconds; cf_clearance lives far longer, this just re-solves lazily
 _cf_clearance = {'at': 0.0, 'cookies': {}, 'ua': ''}
 _cf_solve_lock = Lock()
@@ -196,24 +223,30 @@ class BeatportUnifiedScraper:
         """
         response = self.session.get(url, timeout=timeout)
         if response.status_code not in CF_BLOCK_STATUSES:
+            last_block.clear()
             return response
         solver = flaresolverr_url()
         if not solver:
+            _note_block(response.status_code, '')
             return response
         with _cf_solve_lock:
             if _cf_clearance['cookies'] and (time.time() - _cf_clearance['at']) < CF_CLEARANCE_TTL:
                 self._apply_clearance(_cf_clearance['cookies'], _cf_clearance['ua'])
                 retry = self.session.get(url, timeout=timeout)
                 if retry.status_code not in CF_BLOCK_STATUSES:
+                    last_block.clear()
                     return retry
             try:
                 client = FlareSolverrClient(solver, timeout=45, session_id='soulsync-beatport')
                 status, html, _final = client.request('GET', url)
             except Exception as e:
                 _beatport_log(f"FlareSolverr fallback failed for {url}: {e}")
+                _note_block(response.status_code, solver, str(e))
                 return response
             if not html or status >= 400 or not status:
+                _note_block(status or response.status_code, solver)
                 return response
+            last_block.clear()
             if client.last_cookies:
                 _cf_clearance.update({'at': time.time(), 'cookies': client.last_cookies,
                                       'ua': client.last_user_agent})

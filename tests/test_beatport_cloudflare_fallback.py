@@ -68,6 +68,7 @@ class _SolvingClient:
 @pytest.fixture(autouse=True)
 def _fresh_clearance(monkeypatch):
     monkeypatch.setattr(bus, "_cf_clearance", {"at": 0.0, "cookies": {}, "ua": ""})
+    monkeypatch.setattr(bus, "last_block", {})
     _SolvingClient.instances = 0
 
 
@@ -148,3 +149,74 @@ def test_the_solver_session_is_beatports_own(monkeypatch):
     s = _scraper(monkeypatch, [_FakeResponse(403)])
     s._get("https://beatport.com/x")
     assert _SolvingClient.last_session_id == "soulsync-beatport"
+
+
+# #2608: a 403 used to reach the page as "section not found". the scraper now
+# remembers the block so the page can name it and point at flaresolverr.
+
+def test_a_block_without_a_solver_says_set_up_flaresolverr(monkeypatch):
+    s = _scraper(monkeypatch, [_FakeResponse(403)], solver="", client=_NeverClient)
+    s._get("https://beatport.com/x")
+    message = bus.blocked_message()
+    assert "HTTP 403" in message and "FlareSolverr URL" in message
+
+
+def test_a_solver_that_fails_is_named(monkeypatch):
+    class _Exploding:
+        def __init__(self, *a, **k):
+            pass
+
+        def request(self, *a, **k):
+            raise RuntimeError("connection refused")
+
+    s = _scraper(monkeypatch, [_FakeResponse(403)], client=_Exploding)
+    s._get("https://beatport.com/x")
+    assert "http://flare:8191" in bus.blocked_message()
+
+
+def test_a_page_that_loads_clears_the_block(monkeypatch):
+    s = _scraper(monkeypatch, [_FakeResponse(403), _FakeResponse(200)], solver="", client=_NeverClient)
+    s._get("https://beatport.com/x")
+    assert bus.blocked_message()
+    s._get("https://beatport.com/y")
+    assert bus.blocked_message() is None
+
+
+def test_a_solved_page_clears_the_block(monkeypatch):
+    bus._note_block(403, "")
+    s = _scraper(monkeypatch, [_FakeResponse(403)])
+    s._get("https://beatport.com/x")
+    assert bus.blocked_message() is None
+
+
+def test_an_old_block_is_forgotten(monkeypatch):
+    bus._note_block(403, "")
+    bus.last_block["at"] -= bus.BLOCK_MEMORY_SECONDS + 1
+    assert bus.blocked_message() is None
+
+
+def test_a_failed_beatport_answer_carries_the_block_reason(monkeypatch):
+    from flask import Flask, jsonify
+    import api.beatport as route
+
+    app = Flask(__name__)
+    app.register_blueprint(route.bp)
+
+    @app.route("/api/beatport/_probe_fail")
+    def _fail():
+        return jsonify({"success": False, "error": "Featured Charts section not found"})
+
+    @app.route("/api/beatport/_probe_ok")
+    def _ok():
+        return jsonify({"success": True, "charts": []})
+
+    app.after_request(route._say_when_blocked)
+    client = app.test_client()
+
+    body = client.get("/api/beatport/_probe_fail").get_json()
+    assert body["error"] == "Featured Charts section not found"
+
+    bus._note_block(403, "")
+    body = client.get("/api/beatport/_probe_fail").get_json()
+    assert body["blocked"] is True and "FlareSolverr" in body["error"]
+    assert client.get("/api/beatport/_probe_ok").get_json() == {"success": True, "charts": []}
