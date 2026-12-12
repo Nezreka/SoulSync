@@ -11378,39 +11378,71 @@ def _reconcile_after_scan(worker):
     `lib2_media_server_mappings`. Passing them bare would look up catalogue
     rows by number and quietly reconcile the wrong tracks.
 
+    The list is kept in the database (core/library/pending_tag_reads) and a
+    chunk leaves it once read: a restart during this phase, hours long on a
+    big library, lost the rest of the list, and no later scan read those
+    tracks. Each scan reads what an earlier one left first.
+
     Best-effort throughout: it never raises into the scan flow.
     """
+    from core.library import pending_tag_reads
+
+    chunk_size = 500
     try:
         new_ids = list(getattr(worker, '_new_track_ids', None) or [])
-        if not new_ids:
-            return
-        n = len(new_ids)
-        try:
-            _db_update_phase_callback(
-                f"Reading file tags for {n} new track{'s' if n != 1 else ''}…")
-        except Exception:  # noqa: S110 — best-effort UI phase, never block the reconcile
-            pass
-
-        def _on_progress(totals, title):
-            try:
-                pct = (totals.processed / totals.total * 100) if totals.total else 100
-                _db_update_progress_callback(title, totals.processed, totals.total, pct,
-                                             unit="tracks")
-            except Exception:  # noqa: S110 — best-effort UI progress tick
-                pass
-
+        source = getattr(worker, 'server_type', None)
         database = get_database()
         conn = database._get_connection()
         try:
-            totals = _reconcile_library_tracks(
-                conn, track_ids=new_ids, on_progress=_on_progress,
-                should_stop=lambda: bool(getattr(worker, 'should_stop', False)),
-                server_source=getattr(worker, 'server_type', None))
+            pending_tag_reads.add(conn, source, new_ids)
+            todo = pending_tag_reads.pending(conn)
+            n = sum(len(ids) for ids in todo.values())
+            if not n:
+                return
+            try:
+                _db_update_phase_callback(
+                    f"Reading file tags for {n} new track{'s' if n != 1 else ''}…")
+            except Exception:  # noqa: S110 — best-effort UI phase, never block the reconcile
+                pass
+
+            should_stop = lambda: bool(getattr(worker, 'should_stop', False))  # noqa: E731
+            sums = {'processed': 0, 'ids_filled': 0, 'entities_updated': 0,
+                    'unreadable': 0, 'conflicts': 0, 'errors': 0}
+
+            def _on_progress(totals, title):
+                try:
+                    processed = sums['processed'] + totals.processed
+                    pct = processed / n * 100 if n else 100
+                    _db_update_progress_callback(title, processed, n, pct, unit="tracks")
+                except Exception:  # noqa: S110 — best-effort UI progress tick
+                    pass
+
+            stopped = False
+            for stored_source, ids in todo.items():
+                for start in range(0, len(ids), chunk_size):
+                    if should_stop():
+                        stopped = True
+                        break
+                    chunk = ids[start:start + chunk_size]
+                    totals = _reconcile_library_tracks(
+                        conn, track_ids=chunk, on_progress=_on_progress,
+                        should_stop=should_stop,
+                        server_source=stored_source or None)
+                    for key in sums:
+                        sums[key] += getattr(totals, key, 0) or 0
+                    if should_stop():
+                        # a chunk cut short is read again next time
+                        stopped = True
+                        break
+                    pending_tag_reads.done(conn, stored_source, chunk)
+                if stopped:
+                    break
             logger.info(
                 "[Reconcile] Post-scan: filled %d id(s) across %d row(s) from %d newly "
-                "mapped track(s) (%d unreadable, %d conflicts, %d errors)",
-                totals.ids_filled, totals.entities_updated, totals.processed,
-                totals.unreadable, totals.conflicts, totals.errors,
+                "mapped track(s) (%d unreadable, %d conflicts, %d errors)%s",
+                sums['ids_filled'], sums['entities_updated'], sums['processed'],
+                sums['unreadable'], sums['conflicts'], sums['errors'],
+                " — stopped, the rest is read by the next scan" if stopped else "",
             )
         finally:
             conn.close()
@@ -11858,10 +11890,28 @@ def _resolve_library_file_path(file_path):
             logger.debug("[PathResolve] direct join: %r → %r", file_path, candidate)
             return candidate
 
+    # --- Exact suffix join, every root, before any folding ---
+    # A path stored under another mount ("/mnt/music/Artist/Album/x.flac"
+    # read in a container that has the library at /app/Transfer) is found by
+    # dropping its leading segments. The folding scan below did the same, but
+    # it lists and folds the whole library root for every leading segment that
+    # is not there: about 37 tracks a minute on a 40k-artist root, so a scan's
+    # tag read of 22k new tracks ran for hours. Same suffix order as
+    # core/library/path_resolver: a suffix is tried in every root first.
+    path_parts = clean_rel.split('/')
+    for i in range(1, len(path_parts)):
+        suffix = [part for part in path_parts[i:] if part]
+        if not suffix:
+            break
+        for abs_base in abs_bases:
+            candidate = os.path.join(abs_base, *suffix)
+            if os.path.isfile(candidate):
+                logger.debug("[PathResolve] suffix join: %r → %r", file_path, candidate)
+                return candidate
+
     # --- Slow path: confusable-tolerant suffix scan ---
     # Handles paths with typographic apostrophes/dashes that differ between the
     # DB metadata and the actual on-disk filename (#833).
-    path_parts = clean_rel.split('/')
     from core.library.path_resolve import find_on_disk
     for abs_base in abs_bases:
         for i in range(0, len(path_parts)):

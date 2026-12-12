@@ -101,9 +101,12 @@ def _rows(conn, spec, after_id: Optional[int] = None):
     sql = f"SELECT {id_col}, {text_col} FROM {table}"
     if clauses:
         sql += " WHERE " + " AND ".join(clauses)
-    rows = conn.execute(sql, (after_id,) if after_id is not None else ()).fetchall()
-    # id order whatever index the planner read, so an append keeps it sorted
-    return sorted(((int(i), v) for i, v in rows), key=lambda r: r[0])
+    # id order whatever index the planner read, so an append keeps it sorted.
+    # sorted by sqlite and read row by row: fetchall() plus sorted() held two
+    # copies of the whole column at once next to the folded one
+    sql += f" ORDER BY {id_col}"
+    for i, v in conn.execute(sql, (after_id,) if after_id is not None else ()):
+        yield int(i), v
 
 
 def _ids(conn, spec) -> List[int]:
@@ -141,8 +144,11 @@ def _entry(ids, folded, count, top, built, checked) -> dict:
 def _full(conn, spec, now: float, signature=None) -> dict:
     count, top = signature if signature is not None else _signature(conn, spec)
     folder = _FOLDS[spec[4]]
-    rows = _rows(conn, spec)
-    return _entry([i for i, _ in rows], [folder(v) for _, v in rows], count, top, now, now)
+    ids, folded = [], []
+    for i, v in _rows(conn, spec):
+        ids.append(i)
+        folded.append(folder(v))
+    return _entry(ids, folded, count, top, now, now)
 
 
 def _flight(key) -> threading.Lock:

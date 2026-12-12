@@ -2143,6 +2143,15 @@ def split_combined_credits_locally(conn, *, progress: Optional[Callable[[int, in
         stats["left"] += len([c for c in candidates if c in decided])
         candidates = [c for c in candidates if c not in decided]
     if candidates:
+        # what Split Artists just looked at and left whole is not asked about
+        # again on every reconcile (a few minutes apart, all night long); a
+        # rename, or a week, asks again
+        from core.library2.split_checks import recently_left_whole
+        names = {int(g[0]): g[1] for g in ghosts}
+        checked = recently_left_whole(conn, [(c, names.get(c, "")) for c in candidates])
+        stats["left"] += len(checked)
+        candidates = [c for c in candidates if c not in checked]
+    if candidates:
         from core.repair_worker import request_artist_split
         if request_artist_split(candidates, reason="Credit ghosts"):
             stats["handed_to_split_artists"] = len(candidates)
@@ -2160,6 +2169,7 @@ def reconcile_unmapped_native_artists(
     progress: Optional[Callable[[int, int], None]] = None,
     cooldown_hours: Optional[float] = None,
     combined_only: bool = False,
+    sweep: bool = True,
 ) -> Dict[str, Any]:
     """Resolve every still-unmapped artist by name (the backlog healer).
 
@@ -2179,13 +2189,33 @@ def reconcile_unmapped_native_artists(
     # Take back borrowed identities FIRST: a row cleared here has no provider
     # id any more, so it joins this same run's pending set and gets resolved by
     # name instead of keeping the guest-anchor answer forever.
-    released = release_borrowed_artist_identities(conn)
-    pruned = prune_browse_only_artists(conn)
-    placeholders = clear_placeholder_artist_images(conn)
-    conn.commit()
-    # what the library already knows settles most guest credits in seconds;
-    # only what it can't goes to the providers below
-    local = split_combined_credits_locally(conn)
+    #
+    # ``sweep=False`` skips the four library-wide passes (borrowed identities,
+    # browse-only prune, placeholder images, the local credit split) and only
+    # resolves the pending artists. The post-import trigger fires every couple
+    # of minutes while downloads run, and those passes read the whole library
+    # each time (a 24 s cold prune query alone on a 155k-artist library); it
+    # runs them on its own, less often (unmapped_trigger.SWEEP_INTERVAL_SECONDS).
+    if sweep:
+        # each pass saved before the next one reads: the prune's whole-library
+        # query (10 s on a big library) and the placeholder scan (8 s) ran
+        # with the previous pass's writes still open, every other writer
+        # queued behind them (dec 11)
+        released = release_borrowed_artist_identities(conn)
+        conn.commit()
+        pruned = prune_browse_only_artists(conn)
+        conn.commit()
+        placeholders = clear_placeholder_artist_images(conn)
+        conn.commit()
+        # what the library already knows settles most guest credits in seconds;
+        # only what it can't goes to the providers below
+        local = split_combined_credits_locally(conn)
+        conn.commit()
+    else:
+        released = {"released": 0, "ambiguous": 0, "artist_ids": []}
+        pruned = {"pruned": 0, "artist_ids": []}
+        placeholders = {"cleared": 0, "artist_ids": []}
+        local = {"merged": 0}
 
     artists = _pending_unmapped_artists(conn, limit, cooldown_hours=cooldown_hours,
                                         combined_only=combined_only)
@@ -2213,6 +2243,13 @@ def reconcile_unmapped_native_artists(
         artist_id = art["id"]
         try:
             stats["scanned"] += 1
+            # the lookup below goes to the network: nothing may be left open
+            # on this connection while it does. what the sweep wrote (the
+            # local split records what it checked) stayed open through the
+            # pending-artist query and the first provider call, 141 s on
+            # dec 11 with every other writer queued behind it
+            if getattr(conn, "in_transaction", False):
+                conn.commit()
             result = resolve_and_enrich_native_artist(conn, artist_id, resolver=resolver)
             if result.get("success"):
                 stats["matched"] += 1

@@ -790,9 +790,20 @@ class AutomationEngine:
                 # initial_delay must NOT take this path — _calc_delay_seconds
                 # on {'time': '03:30'} yields a meaningless 3600, causing a
                 # duplicate run ~1h after the scheduled one on restart.
-                if spec.get('initial_delay') is not None and spec.get('trigger_type') == 'schedule':
+                # the row's own trigger, not the spec's: a user who moved the
+                # weekly deep scan to monthly had it put back to "7 days after
+                # the last run" on every restart
+                row_type = existing.get('trigger_type') or spec['trigger_type']
+                try:
+                    row_cfg = json.loads(existing.get('trigger_config') or 'null')
+                except (TypeError, ValueError):
+                    row_cfg = None
+                if not isinstance(row_cfg, dict):
+                    row_type, row_cfg = spec['trigger_type'], spec['trigger_config']
+                if (spec.get('initial_delay') is not None and spec.get('trigger_type') == 'schedule'
+                        and row_type == 'schedule'):
                     # Compute full interval from trigger config
-                    full_interval = self._calc_delay_seconds(spec['trigger_config'])
+                    full_interval = self._calc_delay_seconds(row_cfg)
                     initial_delay = spec['initial_delay']
 
                     # Only respect last_run for longer intervals (>= 1 hour).
@@ -803,7 +814,11 @@ class AutomationEngine:
                     # Check if last_run exists and is recent enough to skip the startup scan
                     last_run_str = existing.get('last_run')
                     last_error = existing.get('last_error')
-                    if full_interval >= min_interval_for_skip and last_run_str and not last_error:
+                    # a failed run of a long job (a weekly deep scan) waits
+                    # for its interval like a good one: retrying it 15 minutes
+                    # after every restart started a multi-day scan each time
+                    retry_soon = bool(last_error) and full_interval <= 86400
+                    if full_interval >= min_interval_for_skip and last_run_str and not retry_soon:
                         try:
                             last_run = datetime.strptime(last_run_str, '%Y-%m-%d %H:%M:%S').replace(tzinfo=timezone.utc)
                             elapsed = (_utcnow() - last_run).total_seconds()
@@ -820,7 +835,7 @@ class AutomationEngine:
                                 logger.info(f"System automation '{spec['name']}' last ran {elapsed/3600:.1f}h ago (overdue), running in {initial_delay}s")
                         except (ValueError, TypeError):
                             pass  # Malformed timestamp — fall through to initial delay
-                    elif last_run_str and last_error:
+                    elif last_run_str and retry_soon:
                         logger.info(f"System automation '{spec['name']}' last run had error, retrying in {initial_delay}s")
 
                     # No last_run or overdue — use initial delay
@@ -834,7 +849,7 @@ class AutomationEngine:
                     # triggers (batch_complete, scan_done) have no next_run, so
                     # next_run_at returns None and we leave them alone. Don't clobber
                     # an existing future next_run (manual edit / restart-resume).
-                    nr_dt = next_run_at(spec['trigger_type'], spec['trigger_config'],
+                    nr_dt = next_run_at(row_type, row_cfg,
                                         now_utc=_utcnow(), default_tz=self._default_tz)
                     if nr_dt is not None and not existing.get('next_run'):
                         self.db.update_automation(existing['id'], next_run=_dt_to_db_str(nr_dt))

@@ -64,6 +64,48 @@ def _as_datetime(value):
 
 
 _database_initialized_paths = set()
+
+# get_provenance_by_file_path's basename fallback is a leading-wildcard LIKE,
+# a full read of track_downloads per call. A media-server deep scan asks for
+# every file of the library and almost none of them was downloaded here, so
+# each one paid that read to find nothing (13% of a 55-hour deep scan on a
+# 1.2M-file library). These are the basenames the table holds, lowercased,
+# rebuilt when its row count or newest id changes.
+# also rebuilt after this long: a reorganize renames file_path in place, which
+# moves neither the count nor the newest id, and a stale set would answer "no
+# match" for the renamed file
+_DOWNLOAD_BASENAMES_TTL = 600.0
+_download_basenames_lock = threading.Lock()
+_download_basenames: Dict[str, Any] = {}
+
+
+def _download_basename_may_match(cursor, fname: str, db_key: str = '') -> bool:
+    """False only when no track_downloads path can end in ``fname`` the way
+    the LIKE fallback matches it (ASCII case ignored). Never raises: an
+    unreadable table answers True and the LIKE decides."""
+    if '%' in fname or '_' in fname:
+        return True   # LIKE reads them as wildcards: leave those to it
+    try:
+        # keyed by database too: two databases can share a count and newest id
+        fp = (db_key, *tuple(cursor.execute(
+            "SELECT COUNT(*), MAX(id) FROM track_downloads").fetchone() or ()))
+        now = time.monotonic()
+        with _download_basenames_lock:
+            fresh = (_download_basenames.get('fp') == fp
+                     and now - _download_basenames.get('at', 0.0) < _DOWNLOAD_BASENAMES_TTL)
+            hit = _download_basenames.get('names') if fresh else None
+        if hit is None:
+            names = set()
+            for (path,) in cursor.execute("SELECT file_path FROM track_downloads"):
+                if path:
+                    names.add(str(path).replace('\\', '/').rsplit('/', 1)[-1].lower())
+            hit = frozenset(names)
+            with _download_basenames_lock:
+                _download_basenames.update(fp=fp, names=hit, at=now)
+        return fname.lower() in hit
+    except Exception:  # noqa: BLE001
+        return True
+
 _database_sidecar_warnings = set()
 _database_initialization_lock = threading.Lock()
 
@@ -24480,6 +24522,10 @@ class MusicDatabase:
             if row is None:
                 import os as _os
                 fname = _os.path.basename(file_path.replace('\\', '/'))
+                if fname and not _download_basename_may_match(cursor, fname, str(getattr(self, 'database_path', '') or '')):
+                    # no download has a file of that name: the LIKE below
+                    # can only miss, and it reads the whole table to do so
+                    fname = ''
                 if fname:
                     cursor.execute(
                         "SELECT * FROM track_downloads WHERE file_path LIKE ? OR file_path LIKE ? "

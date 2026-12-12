@@ -482,6 +482,9 @@ def mirror_projected_tracks_wishlist(
     return _done_count(conn, outbox_ids)
 
 
+_UPGRADE_CANDIDATE_CHUNK = 5000
+
+
 def upgrade_candidate_track_ids(conn, *, profile_id: int = 1,
                                 track_ids: Optional[List[int]] = None,
                                 quality_profile: Optional[Dict[str, Any]] = None,
@@ -505,19 +508,21 @@ def upgrade_candidate_track_ids(conn, *, profile_id: int = 1,
     from core.library_scope import library_scope_for_profile
     # the files of the library this profile's wishes fill (#1199)
     library = separated(library_scope_for_profile(profile_id))
-    scope, scope_params = (
-        ("JOIN lib2_wanted_tracks wt ON wt.track_id=t.id AND wt.profile_id=? AND wt.wanted=1"
-         " WHERE wt.projection_version=?", (int(profile_id), PROJECTION_VERSION))
-        if track_ids is None else
-        ("WHERE t.id IN (SELECT value FROM json_each(?))",
-         (json.dumps([int(t) for t in track_ids]),)))
+    # read a chunk of tracks at a time. the unattended pass covers every
+    # wanted track with a file: on a library of 1.2M wanted tracks the one
+    # fetchall() and the primary-file rows of all of them held several GB at
+    # once, and the hourly Watchlist & Wishlist Reconcile was killed for
+    # memory (9 Dec 2026). the verdict is per track, so chunks change nothing
+    # but the peak.
+    chunk_size = _UPGRADE_CANDIDATE_CHUNK
     # the live Track > Album > Artist > Global cascade, joined in once: the
     # per-track effective_track_profile ran a 3-table join, a default lookup
     # and a profile read for every wanted track on the hourly reconcile
     # (review 5 R5-G-5). live, not the projection's effective_profile_id,
     # which can trail a default change
-    rows = conn.execute(
-        f"""SELECT t.id, t.album_id, al.primary_artist_id AS artist_id,
+    def _read(scope, scope_params, tail):
+        return conn.execute(
+            f"""SELECT t.id, t.album_id, al.primary_artist_id AS artist_id,
                   t.quality_profile_id AS trk_prof,
                   COALESCE(t.quality_profile_explicit, 0) AS trk_prof_expl,
                   al.quality_profile_id AS alb_prof,
@@ -538,9 +543,9 @@ def upgrade_candidate_track_ids(conn, *, profile_id: int = 1,
                          WHERE f.track_id=t.id AND f.path IS NOT NULL AND f.path<>''
                            AND COALESCE(f.file_state,'active')
                                NOT IN ('missing_confirmed','deleted')
-                           {owner_clause(library, column="f.owner_profile_id")})""",
-        scope_params,
-    ).fetchall()
+                           {owner_clause(library, column="f.owner_profile_id")}){tail}""",
+            scope_params,
+        ).fetchall()
     from core.library2.album_upgrade import upgrades_whole_albums
     from core.library2.manual_skips import active_skip_paths
     from core.library2.quality_eval import is_upgrade_policy
@@ -553,7 +558,6 @@ def upgrade_candidate_track_ids(conn, *, profile_id: int = 1,
         hand_tagged = set()
     from core.library2.quality_eval import evaluate_file, profile_targets
     from core.library2.track_files import primary_file_rows
-    primaries = primary_file_rows(conn, [int(row["id"]) for row in rows])
     targets_by_profile: Dict[Any, tuple] = {}
     from core.library2.profile_lookup import (
         default_quality_profile_id,
@@ -583,35 +587,60 @@ def upgrade_candidate_track_ids(conn, *, profile_id: int = 1,
     from core.library2 import locks
     held = locks.lock_map(conn) if track_ids is None else {}
 
+    def _row_chunks():
+        if track_ids is None:
+            after = 0
+            while True:
+                rows = _read(
+                    "JOIN lib2_wanted_tracks wt ON wt.track_id=t.id AND wt.profile_id=? AND wt.wanted=1"
+                    " WHERE wt.projection_version=? AND t.id > ?",
+                    (int(profile_id), PROJECTION_VERSION, after),
+                    f" ORDER BY t.id LIMIT {int(chunk_size)}")
+                if rows:
+                    yield rows
+                if len(rows) < chunk_size:
+                    return
+                after = int(rows[-1]["id"])
+        else:
+            ids = sorted({int(t) for t in track_ids})
+            for begin in range(0, len(ids), chunk_size):
+                rows = _read("WHERE t.id IN (SELECT value FROM json_each(?))",
+                             (json.dumps(ids[begin:begin + chunk_size]),), "")
+                if rows:
+                    yield rows
+
     candidates = set()
-    for row in rows:
-        if row["path"] in protected or _hand_tagged(conn, row["path"], hand_tagged):
-            continue
-        if held and row["album_id"] is not None and "upgrades" in held.get(
-                ("album", int(row["album_id"])), ()):
-            continue
-        try:
-            profile = _profile_for(row)
-        except (LookupError, ValueError):
-            continue
-        if not is_upgrade_policy(profile.get("upgrade_policy")):
-            continue
-        if whole_albums is not None and upgrades_whole_albums(profile) != whole_albums:
-            continue
-        # Same verdict the payload reaches, from the stored quality columns:
-        # a file that already meets its cutoff is no candidate (unknown is).
-        try:
-            key = (profile.get("id"), profile.get("ranked_targets"), profile.get("upgrade_policy"),
-                   profile.get("upgrade_cutoff_index"))
-            if key not in targets_by_profile:
-                targets_by_profile[key] = profile_targets(profile)
-            targets, policy, cutoff = targets_by_profile[key]
-            verdict = evaluate_file(primaries.get(int(row["id"])), targets, policy, cutoff)
-        except Exception:  # noqa: BLE001 - let the payload's own check decide
-            verdict = {"upgrade_candidate": None}
-        candidate = verdict.get("upgrade_candidate")
-        if candidate is True or (candidate is None and not definite_only):
-            candidates.add(int(row["id"]))
+    for rows in _row_chunks():
+        primaries = primary_file_rows(conn, [int(row["id"]) for row in rows])
+        for row in rows:
+            if row["path"] in protected or _hand_tagged(conn, row["path"], hand_tagged):
+                continue
+            if held and row["album_id"] is not None and "upgrades" in held.get(
+                    ("album", int(row["album_id"])), ()):
+                continue
+            try:
+                profile = _profile_for(row)
+            except (LookupError, ValueError):
+                continue
+            if not is_upgrade_policy(profile.get("upgrade_policy")):
+                continue
+            if whole_albums is not None and upgrades_whole_albums(profile) != whole_albums:
+                continue
+            # Same verdict the payload reaches, from the stored quality columns:
+            # a file that already meets its cutoff is no candidate (unknown is).
+            try:
+                key = (profile.get("id"), profile.get("ranked_targets"), profile.get("upgrade_policy"),
+                       profile.get("upgrade_cutoff_index"))
+                if key not in targets_by_profile:
+                    targets_by_profile[key] = profile_targets(profile)
+                targets, policy, cutoff = targets_by_profile[key]
+                verdict = evaluate_file(primaries.get(int(row["id"])), targets, policy, cutoff)
+            except Exception:  # noqa: BLE001 - let the payload's own check decide
+                verdict = {"upgrade_candidate": None}
+            candidate = verdict.get("upgrade_candidate")
+            if candidate is True or (candidate is None and not definite_only):
+                candidates.add(int(row["id"]))
+        del primaries
     return sorted(candidates)
 
 

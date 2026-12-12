@@ -3,7 +3,7 @@
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Optional, List, Callable
+from typing import Optional, List, Callable, Dict
 from datetime import datetime
 import time
 
@@ -17,6 +17,33 @@ logger = get_logger("database_update_worker")
 # into it (shared scan, own-library scans, the automation's run) without each
 # place that builds one having to wire it (#2036)
 heartbeat_sink = None
+
+# the Navidrome album census (_navidrome_census_artists) at most this often
+CENSUS_INTERVAL_SECONDS = 24 * 3600
+
+
+# the hold api/database_admin takes for an update (core/background_pause)
+_SCAN_HOLD = "database scan"
+
+
+def _release_scan_hold() -> bool:
+    """drop the update's hold on the background workers, if it holds one"""
+    try:
+        from core import background_pause
+        if background_pause.holders().get(_SCAN_HOLD, 0) > 0:
+            background_pause.release(_SCAN_HOLD)
+            return True
+    except Exception as exc:  # noqa: BLE001 - only an optimisation
+        logger.debug("scan hold not released for the census: %s", exc)
+    return False
+
+
+def _retake_scan_hold() -> None:
+    try:
+        from core import background_pause
+        background_pause.hold(_SCAN_HOLD)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("scan hold not taken back after the census: %s", exc)
 
 
 # Fail-closed threshold for the mid-rescan fence below: when the
@@ -51,6 +78,86 @@ def verified_listing(obj, name: str) -> list:
     except Exception as exc:
         raise ListingUnavailable(f"{name} listing failed: {exc}") from exc
 
+
+
+# how long an album a scan could not map is left alone, unless it changes:
+# a day, so a catalogue row that lands later (an import still in flight when
+# the server saw the files) is mapped by the next day's scan at the latest
+STUCK_ALBUM_HOURS = 24
+
+
+class _StuckAlbums:
+    """Navidrome albums an incremental scan queued and that came back the next
+    time with songs still unmapped. A scan only maps server songs onto what
+    the catalogue holds, so a folder the catalogue never imported, or a copy of
+    another album's files, is "new" on every run: its artists (and every album
+    of theirs) were processed again each hour, for minutes each time, with the
+    repair jobs paused. Such an album counts as complete until its songs
+    change, or for STUCK_ALBUM_HOURS. Kept in metadata; never raises."""
+
+    def __init__(self, database, server_type, owner_profile_id=None):
+        self.database = database
+        self.key = f"{server_type}_stuck_albums" + (f":{owner_profile_id}" if owner_profile_id else "")
+        self.now = time.time()
+        self.queued_before: Dict[str, str] = {}
+        self.stuck: Dict[str, list] = {}
+        self.queued_now: Dict[str, list] = {}
+        self.marked = 0
+        try:
+            state = json.loads(database.get_metadata(self.key) or "{}")
+            # album id -> [fingerprint, when queued]; a bare fingerprint is
+            # how the first version kept it
+            self.queued_before = {
+                aid: (entry if isinstance(entry, list) else [entry, self.now])
+                for aid, entry in (state.get("queued") or {}).items()
+                if not isinstance(entry, list)
+                or self.now - float(entry[1]) < 2 * STUCK_ALBUM_HOURS * 3600}
+            self.stuck = {aid: entry for aid, entry in (state.get("stuck") or {}).items()
+                          if self.now - float(entry[1]) < STUCK_ALBUM_HOURS * 3600}
+        except Exception as exc:  # noqa: BLE001 - a fresh start
+            logger.debug("stuck albums not read: %s", exc)
+
+    @staticmethod
+    def _fingerprint(tracks) -> str:
+        import hashlib
+        ids = sorted(str(getattr(t, "ratingKey", "")) for t in tracks)
+        return hashlib.blake2b("|".join(ids).encode(), digest_size=8).hexdigest()
+
+    def still_stuck(self, album, tracks) -> bool:
+        """True for an album to leave alone this run; otherwise it is noted as
+        queued, to be judged by the next run"""
+        try:
+            album_id = str(getattr(album, "ratingKey", "") or "")
+            if not album_id:
+                return False
+            fp = self._fingerprint(tracks)
+            entry = self.stuck.get(album_id)
+            if entry and entry[0] == fp:
+                return True
+            if (self.queued_before.get(album_id) or [None])[0] == fp:
+                self.stuck[album_id] = [fp, self.now]
+                self.marked += 1
+                logger.info("Album '%s' still has unmapped songs after a scan took them; "
+                            "not queued again until it changes or %d hours pass",
+                            getattr(album, "title", album_id), STUCK_ALBUM_HOURS)
+                return True
+            self.queued_now[album_id] = [fp, self.now]
+        except Exception as exc:  # noqa: BLE001 - queue it, as before
+            logger.debug("stuck album check failed: %s", exc)
+        return False
+
+    def save(self) -> None:
+        try:
+            # an album this run did not reach (it stops after 25 complete
+            # albums in a row) keeps its mark: dropped, the next run that
+            # reached it took it for new and queued its artist again
+            queued = {aid: entry for aid, entry in self.queued_before.items()
+                      if aid not in self.stuck}
+            queued.update(self.queued_now)
+            self.database.set_metadata(self.key, json.dumps(
+                {"queued": queued, "stuck": self.stuck}))
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("stuck albums not saved: %s", exc)
 
 class DatabaseUpdateWorker:
     """Map media-server identities onto imported Library-v2 rows."""
@@ -1116,6 +1223,7 @@ class DatabaseUpdateWorker:
             processed_artist_ids = set()
             consecutive_complete_albums = 0
             total_tracks_checked = 0
+            stuck = _StuckAlbums(self.database, self.server_type, getattr(self, 'owner_profile_id', None))
 
             logger.info("Checking artists from recent albums (with early stopping)...")
 
@@ -1141,8 +1249,15 @@ class DatabaseUpdateWorker:
                             self._beat()
                             if not self.database.track_exists_by_server(track.ratingKey, self.server_type):
                                 album_has_new_tracks = True
-                                consecutive_complete_albums = 0  # Reset counter
                                 break
+                        # an album whose songs a scan already took and still
+                        # left unmapped (files the catalogue never imported,
+                        # a copy of another album's files) counts as complete
+                        # until it changes: it queued its artist on every run
+                        if album_has_new_tracks and stuck.still_stuck(album, album_tracks):
+                            album_has_new_tracks = False
+                        if album_has_new_tracks:
+                            consecutive_complete_albums = 0  # Reset counter
 
                         # If no new tracks found, increment consecutive complete counter
                         if not album_has_new_tracks:
@@ -1180,6 +1295,7 @@ class DatabaseUpdateWorker:
                     consecutive_complete_albums = 0  # Reset on error
                     continue
 
+            stuck.save()
             artists_to_process.extend(self._navidrome_census_artists(processed_artist_ids))
             logger.info(f"Navidrome incremental complete: {len(artists_to_process)} artists need processing (checked {total_tracks_checked} tracks from {len(recent_albums)} recent albums)")
             return artists_to_process
@@ -1197,10 +1313,42 @@ class DatabaseUpdateWorker:
         if not callable(census_fn):
             return []
         try:
-            census = census_fn()
-            if census is None:
-                logger.info("Navidrome census: album list unreadable this run, skipping")
+            # the whole album list is one request per 500 albums: on a
+            # 250k-album library, up to two hours of Navidrome at full CPU,
+            # and it ran on every hourly and post-import update. Once per
+            # CENSUS_INTERVAL_SECONDS is enough to catch what the
+            # newest-first pass can't see
+            owner = f':{self.owner_profile_id}' if self.owner_profile_id else ''
+            at_key = 'navidrome_census_at' + owner
+            try:
+                last = float(self.database.get_metadata(at_key) or 0)
+            except (TypeError, ValueError):
+                last = 0.0
+            if time.time() - last < CENSUS_INTERVAL_SECONDS:
+                logger.info("Navidrome census: read %.1f h ago, next one after %.0f h",
+                            (time.time() - last) / 3600, CENSUS_INTERVAL_SECONDS / 3600)
                 return []
+
+            def _page(count):
+                self._beat()
+                if count % 10000 == 0:
+                    self._emit_signal('phase_changed', f"Navidrome census: {count} albums read")
+            # the census only reads Navidrome (one to three hours on a
+            # 250k-album library): the repair and loudness workers the
+            # update paused for its database writes run meanwhile
+            released = _release_scan_hold()
+            try:
+                try:
+                    census = census_fn(should_stop=lambda: self.should_stop, on_page=_page)
+                except TypeError:  # a client without the hooks
+                    census = census_fn()
+            finally:
+                if released:
+                    _retake_scan_hold()
+            if census is None:
+                logger.info("Navidrome census: album list unreadable or stopped this run, skipping")
+                return []
+            self.database.set_metadata(at_key, str(time.time()))
             from core.library.navidrome_census import albums_to_sync
             key = 'navidrome_census_tried' + (f':{self.owner_profile_id}' if self.owner_profile_id else '')
             try:

@@ -11,6 +11,7 @@ Navidrome already had never move it. The census reads every album's song count
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
 
@@ -76,7 +77,15 @@ def test_the_census_pages_through_every_album():
     c, calls = _nd([[_a(f"a{i}", 1) for i in range(500)], [_a("last", 1)]])
     assert len(c.get_album_census()) == 501
     assert [p["offset"] for p in calls] == [0, 500]
-    assert calls[0]["type"] == "alphabeticalByName"
+    assert calls[0]["type"] == "newest"
+
+
+def test_an_album_pushed_back_by_a_new_one_is_counted_once():
+    first = [_a(f"a{i}", 1) for i in range(500)]
+    second = [_a("a499", 1), _a("last", 1)]  # a new album shifted a499 onto page two
+    c, calls = _nd([first, second])
+    got = c.get_album_census()
+    assert len(got) == 501 and [a["id"] for a in got].count("a499") == 1
 
 
 def test_a_failed_page_is_no_census_not_a_smaller_library():
@@ -159,3 +168,57 @@ def test_the_incremental_update_runs_the_census_even_with_nothing_newest(db, tmp
     w = _worker(client, str(tmp_path / "music.db"))
     w._get_recent_albums_for_server = lambda: []
     assert [a.ratingKey for a in w._get_artists_for_navidrome_incremental_update()] == ["r3"]
+
+
+# ── large libraries: stop between pages, a sign of life, once a day ────────
+
+
+def test_a_stop_ends_the_census_between_pages():
+    c, calls = _nd([[_a(f"a{i}", 1) for i in range(500)], [_a("last", 1)]])
+    asked = []
+    assert c.get_album_census(should_stop=lambda: len(asked) > 0,
+                              on_page=asked.append) is None
+    assert len(calls) == 1 and asked == [500]
+
+
+def test_every_page_reports_its_count():
+    c, _calls = _nd([[_a(f"a{i}", 1) for i in range(500)], [_a("last", 1)]])
+    seen = []
+    assert len(c.get_album_census(on_page=seen.append)) == 501
+    assert seen == [500, 501]
+
+
+class _HookedClient(_Client):
+    def __init__(self, census):
+        super().__init__(census)
+        self.reads = 0
+
+    def get_album_census(self, should_stop=None, on_page=None):
+        self.reads += 1
+        if should_stop is not None and should_stop():
+            return None
+        if on_page:
+            on_page(len(self.census))
+        return self.census
+
+
+def test_the_census_runs_at_most_once_a_day(db, tmp_path, monkeypatch):
+    import core.database_update_worker as duw
+    client = _HookedClient([_a("added_to", 5, "r2")])
+    w = _worker(client, str(tmp_path / "music.db"))
+    assert [a.ratingKey for a in w._navidrome_census_artists(set())] == ["r2"]
+    assert w._navidrome_census_artists(set()) == [] and client.reads == 1
+    # a day later it reads again
+    db.set_metadata("navidrome_census_at", str(time.time() - duw.CENSUS_INTERVAL_SECONDS - 1))
+    w._navidrome_census_artists(set())
+    assert client.reads == 2
+
+
+def test_a_stopped_update_reads_no_census_and_keeps_the_record(db, tmp_path):
+    db.set_metadata("navidrome_census_tried", json.dumps({"x": 4}))
+    client = _HookedClient([_a("added_to", 5, "r2")])
+    w = _worker(client, str(tmp_path / "music.db"))
+    w.should_stop = True
+    assert w._navidrome_census_artists(set()) == []
+    assert json.loads(db.get_metadata("navidrome_census_tried")) == {"x": 4}
+    assert not db.get_metadata("navidrome_census_at")

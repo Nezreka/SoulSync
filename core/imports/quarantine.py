@@ -103,7 +103,54 @@ def entry_id_from_quarantined_filename(quarantined_filename: str) -> str:
     return _entry_id_from_filename(os.path.basename(quarantined_filename))
 
 
+# what get_quarantined_source_keys last read, and what it read it from. It
+# runs on every search's result filter (several per album while the wishlist
+# downloads), and each time it read every blocked row and parsed every sidecar
+# in the quarantine folder: 6,684 rows and ~270 JSON files on one install, a
+# good part of the album worker's time. A new block changes the table's count
+# or newest row and a new sidecar the folder's mtime, so either reads again
+# at once; the window only covers a sidecar edited in place.
+_SOURCE_KEYS_WINDOW = 300.0
+_source_keys_cache: Dict[str, Tuple[Any, float, frozenset]] = {}
+
+
+def _source_keys_fingerprint(quarantine_dir: str) -> Tuple[Any, ...]:
+    blocks: Any = None
+    try:
+        from database.music_database import MusicDatabase
+        with MusicDatabase()._get_connection() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*), MAX(rowid) FROM quarantine_source_blocks").fetchone()
+            blocks = (row[0], row[1]) if row is not None else None
+    except Exception:  # noqa: BLE001 - unknown: the read below decides
+        blocks = ("unknown", time.monotonic())
+    try:
+        st = os.stat(quarantine_dir) if quarantine_dir else None
+        folder = (st.st_mtime_ns, st.st_ino) if st is not None else None
+    except OSError:
+        folder = None
+    return (blocks, folder)
+
+
 def get_quarantined_source_keys(quarantine_dir: str) -> set:
+    """:func:`_read_quarantined_source_keys`, read again only when the blocks
+    table or the quarantine folder changed (or after ``_SOURCE_KEYS_WINDOW``).
+    Returns a fresh set the caller may change. Never raises."""
+    key = str(quarantine_dir or "")
+    try:
+        fingerprint = _source_keys_fingerprint(quarantine_dir)
+    except Exception:  # noqa: BLE001
+        return _read_quarantined_source_keys(quarantine_dir)
+    hit = _source_keys_cache.get(key)
+    now = time.monotonic()
+    if hit is not None and hit[0] == fingerprint and now - hit[1] < _SOURCE_KEYS_WINDOW:
+        return set(hit[2])
+    keys = _read_quarantined_source_keys(quarantine_dir)
+    _source_keys_cache[key] = (fingerprint, now, frozenset(keys))
+    return keys
+
+
+def _read_quarantined_source_keys(quarantine_dir: str) -> set:
     """Return a set of ``(username, filename)`` tuples for every Soulseek
     source that has been quarantined.
 

@@ -410,3 +410,24 @@ def test_the_report_never_asks_a_connection_another_thread_is_using(tmp_path):
         done.set()
         th.join(5)
     assert connection_pool.open_transactions() == []      # the rollback was seen
+
+
+def test_a_transaction_begun_on_a_temp_table_is_not_named_the_holder(monkeypatch):
+    from database import connection_pool
+    holders = [
+        {"thread": "progress", "age_s": 270.0, "path": "db", "in_transaction": True,
+         "began_with": "CREATE TEMP TABLE lib2_q_unresolved(id INTEGER PRIMARY KEY)"},
+        {"thread": "writer", "age_s": 9.0, "path": "db", "in_transaction": True,
+         "began_with": "UPDATE lib2_tracks SET title=? WHERE id=?"},
+    ]
+    monkeypatch.setattr(connection_pool, "open_transactions", lambda: holders)
+    line = db_lock_watchdog.summarize_holder()
+    assert "most likely: writer (transaction open 9.0s)" in line
+
+
+def test_only_temp_transactions_still_name_the_oldest(monkeypatch):
+    from database import connection_pool
+    holders = [{"thread": "progress", "age_s": 5.0, "path": "db", "in_transaction": True,
+                "began_with": "INSERT INTO temp.lib2_q_album SELECT 1"}]
+    monkeypatch.setattr(connection_pool, "open_transactions", lambda: holders)
+    assert "most likely: progress" in db_lock_watchdog.summarize_holder()

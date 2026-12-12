@@ -479,3 +479,52 @@ def test_a_run_in_one_library_keeps_what_the_others_remember(tmp_path, source, m
     mca.MissingCoverArtJob().scan(_ctx(db, remember_empty_lookups=True))
 
     assert "999" in _remembered(db)
+
+
+def _send_through_watcher(monkeypatch, replies):
+    """the wrapped adapter, with the real network swapped for ``replies``"""
+    import requests
+    import core.lookup_failures as elm
+    elm._install()
+    queue = list(replies)
+
+    def send(self, request, *args, **kwargs):
+        reply = queue.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+    monkeypatch.setattr(elm, '_send', send)
+    adapter = requests.adapters.HTTPAdapter()
+
+    def get(url):
+        req = requests.Request('GET', url).prepare()
+        return requests.adapters.HTTPAdapter.send(adapter, req)
+    return get
+
+
+def test_a_throttle_answered_on_retry_is_not_a_failure(monkeypatch):
+    from core.lookup_failures import watch_lookup_failures
+    get = _send_through_watcher(monkeypatch, [_reply(503), _reply(503), _reply(200)])
+    with watch_lookup_failures() as health:
+        get('https://mb.example/artist/1')
+        get('https://mb.example/artist/1')
+        get('https://mb.example/artist/1')
+    assert health.count == 0
+
+
+def test_a_throttle_never_answered_still_counts(monkeypatch):
+    from core.lookup_failures import watch_lookup_failures
+    get = _send_through_watcher(monkeypatch, [_reply(503), _reply(200), _reply(503)])
+    with watch_lookup_failures() as health:
+        get('https://mb.example/artist/1')
+        get('https://mb.example/artist/2')   # another request answered: no forgiveness
+        get('https://mb.example/artist/3')
+    assert health.count == 2
+
+
+def test_recent_returns_a_kept_value_inside_the_window_only():
+    from core.repair_jobs.empty_lookup_memory import EmptyLookupMemory
+    import time as _t
+    m = EmptyLookupMemory(None, 'j', 7)
+    m._rows = {'a': ('v', _t.time()), 'b': ('old', _t.time() - 8 * 86400)}
+    assert m.recent('a') == 'v' and m.recent('b') is None and m.recent('c') is None

@@ -32,7 +32,7 @@ from core.repair_jobs import register_job
 from core.library2.retag import RETAG_SOURCES
 from core.repair_jobs.base import (
     JobContext, JobResult, RepairJob, drop_hand_tagged_albums, scope_findings_only,
-    scoped_file_subjects,
+    scoped_file_subjects, stop_or_pause,
 )
 from utils.logging_config import get_logger
 
@@ -144,23 +144,30 @@ class LibraryRetagJob(RepairJob):
         except Exception:  # noqa: BLE001 - an estimate is never worth failing on
             return 0
 
+    def _subject_chunks(self, context: JobContext, on_plan=None):
+        """``_subjects`` one chunk of whole albums at a time
+        (``active_file_subject_chunks``): the hand-tagged album rule is per
+        album, so every file gets the verdict the single read gave it."""
+        from core.library2 import maintenance_subjects
+        from core.repair_jobs.base import get_scope_file_paths
+
+        allowed = get_scope_file_paths(context)
+        if allowed is not None and not allowed:
+            yield []
+            return
+        for everything in maintenance_subjects.active_file_subject_chunks(
+                context.db, context.config_manager, allowed_paths=allowed, on_plan=on_plan,
+                changes=getattr(context, 'album_changes', None)):
+            # the chunk's albums, for the run to remember as judged once the
+            # chunk is done (scan)
+            self._chunk_albums = {s.get('album_id') for s in everything}
+            yield drop_hand_tagged_albums(
+                context, scoped_file_subjects(context, everything), everything)
+
     def scan(self, context: JobContext) -> JobResult:
         from core.library2 import retag
 
         result = JobResult()
-        try:
-            subjects = self._subjects(context)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("[Library Re-tag] subject enumeration failed: %s", exc)
-            result.errors += 1
-            return result
-
-        by_track = {}
-        for subject in subjects:
-            if subject.get('track_id'):
-                by_track.setdefault(int(subject['track_id']), []).append(subject)
-        track_ids = list(by_track)
-        total = len(track_ids)
         settings = context.config_manager.get('repair.jobs.library_retag.settings', {}) or {}
         try:
             options = retag.retag_options(settings)
@@ -169,24 +176,6 @@ class LibraryRetagJob(RepairJob):
             result.errors += 1
             return result
         depth = options['depth']
-        if depth == 'full':
-            if context.report_progress:
-                context.report_progress(phase='Refreshing provider metadata before preview...', total=total)
-            refreshed = retag.refresh_metadata(context.db, track_ids,
-                                               config_manager=context.config_manager,
-                                               check_stop=context.check_stop, source=options['source'])
-            result.errors += len(refreshed['errors'])
-            if refreshed.get('refreshed') and context.report_change:
-                # One follow-up per release, not one per track of the scope.
-                for album_id in sorted({int(files[0]['album_id']) for files in by_track.values()}):
-                    context.report_change(finding_type='library_retag', action='refreshed_catalogue',
-                        entity_type='album', entity_id=f'lib2:{album_id}',
-                        details={'enrichment_depth': 'full'})
-        if context.update_progress:
-            context.update_progress(0, total)
-        if context.report_progress:
-            context.report_progress(
-                phase=f"Comparing tags for {total} files...", total=total)
 
         # what SoulSync may write on its own (Settings > Library): blanks, or
         # blanks and differences. one batch id for the run, so the run can be
@@ -199,12 +188,79 @@ class LibraryRetagJob(RepairJob):
             options['auto_apply'] = False
         batch_id = tag_fill.now_batch('job')
 
-        done = 0
+        # the plan counts files; a track's sibling files make that a little
+        # more than the tracks compared. a single read counts as it goes
+        progress = {"done": 0, "total": 0, "planned": False}
+
+        def planned(files):
+            if files is not None:
+                progress.update(total=files, planned=True)
+
+        parts = self._subject_chunks(context, on_plan=planned)
+        # a whole pass of a 1.2M-file library takes days: each chunk's albums
+        # are remembered as judged when the chunk is done, so a restart or a
+        # stop goes on from the next chunk instead of from the first
+        changes = getattr(context, 'album_changes', None)
+        first = True
+        while True:
+            try:
+                subjects = next(parts)
+            except StopIteration:
+                break
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("[Library Re-tag] subject enumeration failed: %s", exc)
+                result.errors += 1
+                return result
+            if not first and stop_or_pause(context):
+                return result
+            if self._scan_chunk(context, subjects, result, options, depth, fill,
+                                batch_id, progress, first=first):
+                return result
+            if changes is not None:
+                changes.checked(getattr(self, '_chunk_albums', None) or ())
+            first = False
+        return result
+
+    def _scan_chunk(self, context: JobContext, subjects: list, result: JobResult, options: dict,
+                    depth: str, fill: str, batch_id: str, progress: dict, *,
+                    first: bool) -> bool:
+        """Compare one chunk's files; True when the run was stopped."""
+        from core.library2 import retag, tag_fill
+
+        by_track = {}
+        for subject in subjects:
+            if subject.get('track_id'):
+                by_track.setdefault(int(subject['track_id']), []).append(subject)
+        track_ids = list(by_track)
+        total = len(track_ids)
+        if not progress["planned"]:
+            progress["total"] += total
+        if depth == 'full':
+            if context.report_progress:
+                context.report_progress(phase='Refreshing provider metadata before preview...',
+                                        total=progress["total"])
+            refreshed = retag.refresh_metadata(context.db, track_ids,
+                                               config_manager=context.config_manager,
+                                               check_stop=context.check_stop, source=options['source'])
+            result.errors += len(refreshed['errors'])
+            if refreshed.get('refreshed') and context.report_change:
+                # One follow-up per release, not one per track of the scope.
+                for album_id in sorted({int(files[0]['album_id']) for files in by_track.values()}):
+                    context.report_change(finding_type='library_retag', action='refreshed_catalogue',
+                        entity_type='album', entity_id=f'lib2:{album_id}',
+                        details={'enrichment_depth': 'full'})
+        if first or depth == 'full':
+            if first and context.update_progress:
+                context.update_progress(0, progress["total"])
+            if context.report_progress:
+                context.report_progress(
+                    phase=f"Comparing tags for {progress['total']} files...", total=progress["total"])
+
         for start in range(0, total, _BATCH):
             if context.check_stop():
-                return result
+                return True
             if context.wait_if_paused():
-                return result
+                return True
             batch = track_ids[start:start + _BATCH]
             conn = context.db._get_connection()
             try:
@@ -217,7 +273,7 @@ class LibraryRetagJob(RepairJob):
                 row.update(file_id=files[0].get('file_id'), file_path=files[0]['path'],
                            sibling_files=[{'id': f.get('file_id'), 'path': f['path']} for f in files[1:]])
             for entry in retag.tag_preview(contexts, options=options, on_observation=lambda fid, tags: retag._persist_file_tags(context.db, fid, tags, context.config_manager, self.job_id)):
-                done += 1
+                progress["done"] += 1
                 result.scanned += 1
                 files = by_track.get(int(entry.get('track_id') or 0)) or [{}]
                 subject = files[0]
@@ -300,8 +356,8 @@ class LibraryRetagJob(RepairJob):
                     result.findings_skipped_dedup += 1
             _resolve_clean(context.db, self.job_id, clean)
             if context.update_progress:
-                context.update_progress(done, total)
-        return result
+                context.update_progress(progress["done"], max(progress["total"], progress["done"]))
+        return False
 
     def _fill(self, context: JobContext, entry: dict, files: list, fill: str, batch_id: str,
               options: dict, result: JobResult) -> dict:
