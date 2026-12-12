@@ -1,0 +1,81 @@
+{
+  "TXXX:DEEZER_ALBUM_ID": {
+    "desc": "DEEZER_ALBUM_ID",
+    "frame": "TXXX",
+    "text": [
+      "302127"
+    ]
+  },
+  "TXXX:DEEZER_ARTIST_ID": {
+    "desc": "DEEZER_ARTIST_ID",
+    "frame": "TXXX",
+    "text": [
+      "27"
+    ]
+  },
+  "TXXX:DEEZER_TRACK_ID": {
+    "desc": "DEEZER_TRACK_ID",
+    "frame": "TXXX",
+    "text": [
+      "3135556"
+    ]
+  },
+  "TXXX:ITUNES_ALBUM_ID": {
+    "desc": "ITUNES_ALBUM_ID",
+    "frame": "TXXX",
+    "text": [
+      "1440857780"
+    ]
+  },
+  "TXXX:ITUNES_ARTIST_ID": {
+    "desc": "ITUNES_ARTIST_ID",
+    "frame": "TXXX",
+    "text": [
+      "909253"
+    ]
+  },
+  "TXXX:ITUNES_TRACK_ID": {
+    "desc": "ITUNES_TRACK_ID",
+    "frame": "TXXX",
+    "text": [
+      "1440857781"
+    ]
+  },
+  "TXXX:MusicBrainz Album Id": {
+    "desc": "MusicBrainz Album Id",
+    "frame": "TXXX",
+    "text": [
+      "11111111-2222-3333-4444-555555555552"
+    ]
+  },
+  "TXXX:SPOTIFY_ALBUM_ID": {
+    "desc": "SPOTIFY_ALBUM_ID",
+    "frame": "TXXX",
+    "text": [
+      "5Z9iiGl2FcIfa3BMiv6OIw"
+    ]
+  },
+  "TXXX:SPOTIFY_ARTIST_ID": {
+    "desc": "SPOTIFY_ARTIST_ID",
+    "frame": "TXXX",
+    "text": [
+      "0gxyHStUsqpMadRV0Di1Qt"
+    ]
+  },
+  "TXXX:SPOTIFY_TRACK_ID": {
+    "desc": "SPOTIFY_TRACK_ID",
+    "frame": "TXXX",
+    "text": [
+      "4cOdK2wGLETKBW3PvgPWqT"
+    ]
+  },
+  "UFID:http://musicbrainz.org": {
+    "data": "bytes:sha1:ea91e4d3615b39e25c62cca26225bc9fb7ec3582",
+    "frame": "UFID",
+    "owner": "http://musicbrainz.org"
+  },
+  "__id3_version__": [
+    2,
+    4
+  ]
+}

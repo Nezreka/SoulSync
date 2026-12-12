@@ -596,9 +596,18 @@ def default_artwork_fetcher(name: str, source_ids: Dict[str, str]) -> Optional[s
 _IDENTITY_COLUMNS = {"title": "COALESCE(title,'')=''", "duration": "COALESCE(duration,0)=0"}
 
 
+def _drops_row_version(conn: Any, track_id: int, title: Any) -> bool:
+    """the provider's title is the row's minus its version qualifier: "Song"
+    for "Song (Instrumental)". the row keeps its own, a Full Retag wrote the
+    plain one and a playlist wanting the instrumental lost it (#2549)."""
+    from core.library2.version_words import drops_version_qualifier
+    row = conn.execute("SELECT title FROM lib2_tracks WHERE id=?", (int(track_id),)).fetchone()
+    return bool(row) and drops_version_qualifier(row[0], title)
+
+
 def _apply_descriptive_metadata(
     conn: Any, entity_type: str, entity_id: int, metadata: Any,
-    *, fill_identity_only: bool = False,
+    *, fill_identity_only: bool = False, provider: Optional[str] = None,
 ) -> Optional[str]:
     """Persist only normalized, non-null provider fields onto one native row.
 
@@ -632,12 +641,23 @@ def _apply_descriptive_metadata(
     }[entity_type]
     assignments = []
     values: List[Any] = []
+    wrote_genres = False
     for attribute, column in columns.items():
         value = getattr(metadata, attribute, None)
         if value is None:
             continue
+        if entity_type == "track" and column == "title" and _drops_row_version(conn, entity_id, value):
+            continue
         if attribute == "genres":
-            value = json.dumps(list(value))
+            if entity_type in ("artist", "album"):
+                # #2487: the genre source order, and one spelling per genre
+                from core.library2.genre_source import genres_for_write
+                value = genres_for_write(conn, f"lib2_{entity_type}s", entity_id, provider, value)
+                if value is None:
+                    continue
+                wrote_genres = bool(provider)
+            else:
+                value = json.dumps(list(value))
         if column == "image_url" and entity_type in {"artist", "album"}:
             assignments.append(
                 "image_url=CASE WHEN COALESCE(art_locked,0)=1 THEN image_url ELSE ? END"
@@ -661,6 +681,9 @@ def _apply_descriptive_metadata(
             "updated_at=CURRENT_TIMESTAMP WHERE id=?",
             values,
         )
+        if wrote_genres:
+            from core.library2.genre_source import record_source
+            record_source(conn, f"lib2_{entity_type}s", entity_id, provider)
     return getattr(metadata, "image_url", None)
 
 
@@ -2120,6 +2143,15 @@ def split_combined_credits_locally(conn, *, progress: Optional[Callable[[int, in
         stats["left"] += len([c for c in candidates if c in decided])
         candidates = [c for c in candidates if c not in decided]
     if candidates:
+        # what Split Artists just looked at and left whole is not asked about
+        # again on every reconcile (a few minutes apart, all night long); a
+        # rename, or a week, asks again
+        from core.library2.split_checks import recently_left_whole
+        names = {int(g[0]): g[1] for g in ghosts}
+        checked = recently_left_whole(conn, [(c, names.get(c, "")) for c in candidates])
+        stats["left"] += len(checked)
+        candidates = [c for c in candidates if c not in checked]
+    if candidates:
         from core.repair_worker import request_artist_split
         if request_artist_split(candidates, reason="Credit ghosts"):
             stats["handed_to_split_artists"] = len(candidates)
@@ -2137,6 +2169,7 @@ def reconcile_unmapped_native_artists(
     progress: Optional[Callable[[int, int], None]] = None,
     cooldown_hours: Optional[float] = None,
     combined_only: bool = False,
+    sweep: bool = True,
 ) -> Dict[str, Any]:
     """Resolve every still-unmapped artist by name (the backlog healer).
 
@@ -2156,13 +2189,33 @@ def reconcile_unmapped_native_artists(
     # Take back borrowed identities FIRST: a row cleared here has no provider
     # id any more, so it joins this same run's pending set and gets resolved by
     # name instead of keeping the guest-anchor answer forever.
-    released = release_borrowed_artist_identities(conn)
-    pruned = prune_browse_only_artists(conn)
-    placeholders = clear_placeholder_artist_images(conn)
-    conn.commit()
-    # what the library already knows settles most guest credits in seconds;
-    # only what it can't goes to the providers below
-    local = split_combined_credits_locally(conn)
+    #
+    # ``sweep=False`` skips the four library-wide passes (borrowed identities,
+    # browse-only prune, placeholder images, the local credit split) and only
+    # resolves the pending artists. The post-import trigger fires every couple
+    # of minutes while downloads run, and those passes read the whole library
+    # each time (a 24 s cold prune query alone on a 155k-artist library); it
+    # runs them on its own, less often (unmapped_trigger.SWEEP_INTERVAL_SECONDS).
+    if sweep:
+        # each pass saved before the next one reads: the prune's whole-library
+        # query (10 s on a big library) and the placeholder scan (8 s) ran
+        # with the previous pass's writes still open, every other writer
+        # queued behind them (dec 11)
+        released = release_borrowed_artist_identities(conn)
+        conn.commit()
+        pruned = prune_browse_only_artists(conn)
+        conn.commit()
+        placeholders = clear_placeholder_artist_images(conn)
+        conn.commit()
+        # what the library already knows settles most guest credits in seconds;
+        # only what it can't goes to the providers below
+        local = split_combined_credits_locally(conn)
+        conn.commit()
+    else:
+        released = {"released": 0, "ambiguous": 0, "artist_ids": []}
+        pruned = {"pruned": 0, "artist_ids": []}
+        placeholders = {"cleared": 0, "artist_ids": []}
+        local = {"merged": 0}
 
     artists = _pending_unmapped_artists(conn, limit, cooldown_hours=cooldown_hours,
                                         combined_only=combined_only)
@@ -2190,6 +2243,13 @@ def reconcile_unmapped_native_artists(
         artist_id = art["id"]
         try:
             stats["scanned"] += 1
+            # the lookup below goes to the network: nothing may be left open
+            # on this connection while it does. what the sweep wrote (the
+            # local split records what it checked) stayed open through the
+            # pending-artist query and the first provider call, 141 s on
+            # dec 11 with every other writer queued behind it
+            if getattr(conn, "in_transaction", False):
+                conn.commit()
             result = resolve_and_enrich_native_artist(conn, artist_id, resolver=resolver)
             if result.get("success"):
                 stats["matched"] += 1
@@ -2418,7 +2478,8 @@ def refresh_native_entity_metadata(conn, entity_type, entity_id, source_ids,
         from core.metadata.source import _more_precise_date
         metadata = replace(metadata, release_date=_more_precise_date(old, metadata.release_date))
     _apply_descriptive_metadata(conn, entity_type, entity_id, metadata,
-                                fill_identity_only=fill_identity_only)
+                                fill_identity_only=fill_identity_only,
+                                provider=metadata.provider)
     if entity_type == 'track' and metadata.isrc:
         conn.execute("UPDATE lib2_tracks SET isrc=COALESCE(NULLIF(isrc,''), ?) WHERE id=?", (metadata.isrc, entity_id))
     if entity_type == 'album':

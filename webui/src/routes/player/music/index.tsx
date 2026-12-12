@@ -8,6 +8,7 @@ import type { RailCard } from '../-lib/rails';
 import type { LibAlbum, LibArtist, LibSong, Pagination } from '../-player.types';
 
 import { albumArtwork, libraryThumb, remoteImage } from '../-lib/images';
+import { albumName } from '../-lib/music';
 import { songItems } from '../-lib/play-items';
 import { dayKey, hashSeed, seededShuffle } from '../-lib/schedule';
 import {
@@ -172,7 +173,7 @@ function MusicBrowse() {
   }));
   const albumCardOf = (a: LibAlbum): RailCard => ({
     key: `al${a.id}`,
-    title: a.title,
+    title: albumName(a.title),
     subtitle: [a.artist_name, a.year].filter(Boolean).join(' · '),
     art: libraryThumb(a.image_url) ?? remoteImage(a.remote_image_url),
     href: `/player/music/album/${a.id}`,
@@ -227,7 +228,7 @@ function MusicBrowse() {
     sub?: string,
   ): RailCard => ({
     key: `al${a.album_id}`,
-    title: a.title,
+    title: albumName(a.title),
     subtitle: sub ?? a.artist ?? undefined,
     art: libraryThumb(a.image_url),
     href: `/player/music/album/${a.album_id}`,

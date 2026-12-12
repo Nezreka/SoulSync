@@ -321,7 +321,10 @@ def toggle_automation_endpoint(automation_id):
         refused = _refused([automation_id], _auto_access.may_change) or _rows_refused([automation_id])
         if refused:
             return refused
-        body, status = _auto_api.toggle_automation(get_database(), automation_engine, automation_id)
+        # the state the page wants, so a retry after a slow answer can't flip it back (#2582)
+        want = (request.get_json(silent=True) or {}).get('enabled')
+        body, status = _auto_api.toggle_automation(get_database(), automation_engine, automation_id,
+                                                   want if isinstance(want, bool) else None)
         return jsonify(body), status
     except Exception as e:
         logger.error(f"Error toggling automation: {e}")

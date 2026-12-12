@@ -174,239 +174,193 @@ export function LiveTvSection() {
   }, [channels, chanFilter]);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div className={p.liveStack}>
       <div className={p.card}>
-        <p style={{ margin: '0 0 12px', fontSize: 13, opacity: 0.78 }}>
-          Bring an antenna tuner (HDHomeRun) or an M3U playlist and XMLTV guide you have rights to.
-          Viewers on the same channel share one tuner automatically, and encrypted DRM channels are
-          hidden.
-        </p>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
-          <button
-            type="button"
-            className="dlc-btn"
-            disabled={busy}
-            onClick={() => void onDiscover()}
-          >
-            Discover HDHomeRun on network
-          </button>
-        </div>
-
-        {discovered.length > 0 ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14 }}>
-            {discovered.map((d) => (
-              <div
-                key={d.device_id || d.base_url}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 10,
-                  padding: '10px 12px',
-                  borderRadius: 'var(--radius-md)',
-                  background: 'var(--white-a04)',
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 600 }}>{d.friendly_name}</div>
-                  <div style={{ fontSize: 12, opacity: 0.68 }}>
-                    {d.model_number} · {d.tuner_count} tuners · {d.base_url}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  className="dlc-btn"
-                  disabled={busy}
-                  onClick={() => void onAddDiscovered(d)}
-                >
-                  Add tuner
-                </button>
-              </div>
-            ))}
+        <div className={p.liveBody}>
+          <p className={p.liveLead}>
+            Bring an antenna tuner (HDHomeRun) or an M3U playlist and XMLTV guide you have rights
+            to. Viewers on the same channel share one tuner automatically, and encrypted DRM
+            channels are hidden.
+          </p>
+          <div className={p.buttons}>
+            <button
+              type="button"
+              className={p.pill}
+              disabled={busy}
+              onClick={() => void onDiscover()}
+              data-nav
+            >
+              Discover HDHomeRun on network
+            </button>
           </div>
-        ) : null}
 
-        <form
-          onSubmit={(e) => void onAddManual(e)}
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-            gap: 8,
-          }}
-        >
-          <select
-            aria-label="Live source type"
-            value={kind}
-            onChange={(e) => setKind(e.target.value as LiveSourceKind)}
-            style={{ height: 36, padding: '0 10px', borderRadius: 'var(--radius-sm)' }}
-          >
-            <option value="hdhomerun">HDHomeRun (IP / URL)</option>
-            <option value="m3u">M3U playlist (URL or file)</option>
-            <option value="xmltv">XMLTV guide (URL or file)</option>
-          </select>
-          <input
-            type="text"
-            placeholder="Label (e.g. Attic Antenna)"
-            aria-label="Source name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            style={{ height: 36, padding: '0 10px', borderRadius: 'var(--radius-sm)' }}
-          />
-          <input
-            type="text"
-            placeholder={
-              kind === 'hdhomerun'
-                ? 'http://192.168.1.50'
-                : kind === 'm3u'
-                  ? 'https://…/channels.m3u or /path/to/list.m3u'
-                  : 'https://…/guide.xml.gz or /path/to/epg.xml'
-            }
-            aria-label="Source URL or path"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            style={{ height: 36, padding: '0 10px', borderRadius: 'var(--radius-sm)' }}
-          />
-          <button type="submit" className="dlc-btn" disabled={busy || !name.trim() || !url.trim()}>
-            Add source
-          </button>
-        </form>
-        {note ? <p style={{ margin: '10px 0 0', fontSize: 13, opacity: 0.85 }}>{note}</p> : null}
+          {discovered.length > 0 ? (
+            <div className={p.liveList}>
+              {discovered.map((d) => (
+                <div key={d.device_id || d.base_url} className={p.liveItem}>
+                  <div className={p.liveItemText}>
+                    <span className={p.liveItemName}>{d.friendly_name}</span>
+                    <span className={p.liveItemMeta}>
+                      {d.model_number} · {d.tuner_count} tuners · {d.base_url}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className={p.pill}
+                    data-tone="go"
+                    disabled={busy}
+                    onClick={() => void onAddDiscovered(d)}
+                    data-nav
+                  >
+                    Add tuner
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          <form onSubmit={(e) => void onAddManual(e)} className={p.liveForm}>
+            <select
+              aria-label="Live source type"
+              className={p.field}
+              value={kind}
+              onChange={(e) => setKind(e.target.value as LiveSourceKind)}
+              data-nav
+            >
+              <option value="hdhomerun">HDHomeRun (IP / URL)</option>
+              <option value="m3u">M3U playlist (URL or file)</option>
+              <option value="xmltv">XMLTV guide (URL or file)</option>
+            </select>
+            <input
+              type="text"
+              className={p.field}
+              placeholder="Label (e.g. Attic Antenna)"
+              aria-label="Source name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              data-nav
+            />
+            <input
+              type="text"
+              className={p.field}
+              placeholder={
+                kind === 'hdhomerun'
+                  ? 'http://192.168.1.50'
+                  : kind === 'm3u'
+                    ? 'https://…/channels.m3u or /path/to/list.m3u'
+                    : 'https://…/guide.xml.gz or /path/to/epg.xml'
+              }
+              aria-label="Source URL or path"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              data-nav
+            />
+            <button
+              type="submit"
+              className={p.pill}
+              data-tone="go"
+              disabled={busy || !name.trim() || !url.trim()}
+              data-nav
+            >
+              Add source
+            </button>
+          </form>
+          {note ? <p className={p.liveLead}>{note}</p> : null}
+        </div>
       </div>
 
       <div className={p.card}>
-        <h3 style={{ margin: '0 0 10px', fontSize: 15 }}>Sources ({sources.length})</h3>
-        {loading ? (
-          <p style={{ margin: 0, fontSize: 13, opacity: 0.65 }}>Loading…</p>
-        ) : sources.length === 0 ? (
-          <p style={{ margin: 0, fontSize: 13, opacity: 0.65 }}>No live TV sources added yet.</p>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {sources.map((src) => (
-              <div
-                key={src.id}
-                style={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 10,
-                  padding: '10px 12px',
-                  borderRadius: 'var(--radius-md)',
-                  background: 'var(--white-a04)',
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 600 }}>
-                    {src.name}{' '}
-                    <span style={{ fontSize: 12, fontWeight: 400, opacity: 0.65 }}>
-                      ({KIND_LABEL[src.kind]})
+        <div className={p.liveBody}>
+          <h3 className={p.liveTitle}>Sources ({sources.length})</h3>
+          {loading ? (
+            <p className={p.quiet}>Loading…</p>
+          ) : sources.length === 0 ? (
+            <p className={p.quiet}>No live TV sources added yet.</p>
+          ) : (
+            <div className={p.liveList}>
+              {sources.map((src) => (
+                <div key={src.id} className={p.liveItem}>
+                  <div className={p.liveItemText}>
+                    <span className={p.liveItemName}>
+                      {src.name} <span className={p.liveItemMeta}>({KIND_LABEL[src.kind]})</span>
                     </span>
+                    <span className={p.liveItemMeta}>
+                      {src.url}
+                      {src.kind !== 'xmltv' ? ` · ${src.channel_count ?? 0} channels` : ''}
+                      {src.tuner_count > 0 ? ` · ${src.tuner_count} tuners` : ''}
+                    </span>
+                    {src.last_error ? <span className={p.liveError}>{src.last_error}</span> : null}
                   </div>
-                  <div style={{ fontSize: 12, opacity: 0.68 }}>
-                    {src.url}
-                    {src.kind !== 'xmltv' ? ` · ${src.channel_count ?? 0} channels` : ''}
-                    {src.tuner_count > 0 ? ` · ${src.tuner_count} tuners` : ''}
+                  <div className={p.buttons}>
+                    <button
+                      type="button"
+                      className={p.pill}
+                      disabled={busy}
+                      onClick={() => void onRefresh(src.id)}
+                      data-nav
+                    >
+                      Refresh
+                    </button>
+                    <button
+                      type="button"
+                      className={p.pill}
+                      data-tone="bad"
+                      disabled={busy}
+                      onClick={() => void onDelete(src.id)}
+                      data-nav
+                    >
+                      Remove
+                    </button>
                   </div>
-                  {src.last_error ? (
-                    <div style={{ fontSize: 12, color: 'var(--warning)' }}>{src.last_error}</div>
-                  ) : null}
                 </div>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <button
-                    type="button"
-                    className="dlc-btn"
-                    disabled={busy}
-                    onClick={() => void onRefresh(src.id)}
-                  >
-                    Refresh
-                  </button>
-                  <button
-                    type="button"
-                    className="dlc-btn dlc-btn-danger"
-                    disabled={busy}
-                    onClick={() => void onDelete(src.id)}
-                  >
-                    Remove
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {channels.length > 0 ? (
         <div className={p.card}>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              marginBottom: 10,
-            }}
-          >
-            <h3 style={{ margin: 0, fontSize: 15 }}>Channels ({channels.length})</h3>
-            <input
-              type="search"
-              placeholder="Filter channels…"
-              aria-label="Filter live channels"
-              value={chanFilter}
-              onChange={(e) => setChanFilter(e.target.value)}
-              style={{ height: 32, padding: '0 10px', borderRadius: 'var(--radius-sm)' }}
-            />
-          </div>
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 6,
-              maxHeight: 360,
-              overflowY: 'auto',
-            }}
-          >
-            {shownChannels.map((ch) => (
-              <div
-                key={ch.id}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 10,
-                  padding: '6px 10px',
-                  borderRadius: 'var(--radius-sm)',
-                  background: 'var(--white-a04)',
-                  fontSize: 13,
-                }}
-              >
-                <input
-                  type="checkbox"
-                  checked={ch.enabled}
-                  aria-label={`Enable ${ch.display_name}`}
-                  onChange={() => void onToggleChannel(ch)}
-                />
-                <span style={{ minWidth: 42, fontVariantNumeric: 'tabular-nums', opacity: 0.72 }}>
-                  {ch.guide_number || '—'}
-                </span>
-                <span style={{ flex: 1, fontWeight: 500 }}>{ch.display_name}</span>
-                <input
-                  type="text"
-                  defaultValue={ch.epg_id || ''}
-                  placeholder={ch.tvg_id || 'Guide ID'}
-                  aria-label={`Guide ID for ${ch.display_name}`}
-                  onBlur={(e) => {
-                    const next = e.target.value.trim();
-                    if (next !== (ch.epg_id || '')) void onMapEpg(ch, next);
-                  }}
-                  style={{
-                    width: 140,
-                    height: 28,
-                    padding: '0 8px',
-                    fontSize: 12,
-                    borderRadius: 'var(--radius-sm)',
-                  }}
-                />
-              </div>
-            ))}
+          <div className={p.liveBody}>
+            <div className={p.liveHead}>
+              <h3 className={p.liveTitle}>Channels ({channels.length})</h3>
+              <input
+                type="search"
+                className={p.field}
+                placeholder="Filter channels…"
+                aria-label="Filter live channels"
+                value={chanFilter}
+                onChange={(e) => setChanFilter(e.target.value)}
+                data-nav
+              />
+            </div>
+            <div className={`${p.liveList} ${p.liveChannels}`}>
+              {shownChannels.map((ch) => (
+                <div key={ch.id} className={p.liveChannel}>
+                  <input
+                    type="checkbox"
+                    checked={ch.enabled}
+                    aria-label={`Enable ${ch.display_name}`}
+                    onChange={() => void onToggleChannel(ch)}
+                    data-nav
+                  />
+                  <span className={p.liveNum}>{ch.guide_number || '·'}</span>
+                  <span className={p.liveItemName}>{ch.display_name}</span>
+                  <input
+                    type="text"
+                    className={`${p.field} ${p.liveEpg}`}
+                    defaultValue={ch.epg_id || ''}
+                    placeholder={ch.tvg_id || 'Guide ID'}
+                    aria-label={`Guide ID for ${ch.display_name}`}
+                    onBlur={(e) => {
+                      const next = e.target.value.trim();
+                      if (next !== (ch.epg_id || '')) void onMapEpg(ch, next);
+                    }}
+                    data-nav
+                  />
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       ) : null}

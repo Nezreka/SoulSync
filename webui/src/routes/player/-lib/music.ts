@@ -3,6 +3,10 @@
 import type { LibRelease, LibTrackFile } from '../-player.types';
 
 /** the player shows what you own: library releases with at least one track present */
+/** a release the library has no title for still needs words on its tile (the app's name for it) */
+export const UNTITLED_ALBUM = 'Untitled album';
+export const albumName = (title: string | null | undefined) => title?.trim() || UNTITLED_ALBUM;
+
 export function ownedReleases(releases: LibRelease[] | undefined): LibRelease[] {
   return (releases ?? []).filter((r) => r.origin !== 'discography' || (r.tracks_present ?? 0) > 0);
 }

@@ -57,7 +57,7 @@ def _series_dir(root: str, name: str, year: Any, settings: Any) -> Optional[str]
     """The series folder ``name`` renders to under ``root``, or None when the
     episode template has no series folder at all."""
     fields = {"series": name, "title": name, "year": year, "season": 1, "episode": 1}
-    below = organization.episode_folders_below_series(settings, fields)
+    below = organization.episode_folders_below_series(settings, fields, root)
     if below is None:
         return None
     folder = organization.render_path("episode", root or "", fields, settings, ".mkv")["dir"]

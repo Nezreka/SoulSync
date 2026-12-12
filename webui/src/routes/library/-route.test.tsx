@@ -162,7 +162,8 @@ describe('library route (live)', () => {
     await waitFor(() => expect(artistsRequests()).not.toEqual([]));
     const url = new URL(artistsRequests()[0]!, 'http://x');
     expect(url.searchParams.get('search')).toBe('123');
-    expect(url.searchParams.get('page')).toBe('3');
+    // #2548: the list scrolls from its top; an old bookmark's page is ignored
+    expect(url.searchParams.get('page')).toBe('1');
     expect(url.searchParams.get('monitored')).toBe('monitored');
   });
 

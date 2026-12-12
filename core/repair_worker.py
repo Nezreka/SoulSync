@@ -153,7 +153,7 @@ DESTRUCTIVE_FINDING_TYPES = frozenset({
 #   verb: the button label — say what will HAPPEN, not "Fix"
 #   dry_run_capable: the owning job supports a dry-run/preview mode
 FINDING_TYPE_META = {
-    'dead_file':                {'label': 'Dead Files', 'verb': 'Re-download'},
+    'dead_file':                {'label': 'Dead Files', 'verb': 'Re-download or remove'},   # it asks which (#2505)
     'library_unreachable':      {'label': 'Unreachable Library', 'verb': 'They are gone',
                                  'confirm': ('Every file that still cannot be reached is marked missing '
                                              'and listed under Dead Files. Cancel if a drive is '
@@ -161,6 +161,7 @@ FINDING_TYPE_META = {
     'orphan_file':              {'label': 'Orphan Files', 'verb': 'Review & Move'},
     'track_number_mismatch':    {'label': 'Track Number Mismatch', 'verb': 'Apply'},
     'missing_cover_art':        {'label': 'Missing Cover Art', 'verb': 'Apply Art'},
+    'missing_artist_art':       {'label': 'Missing Artist Photo', 'verb': 'Apply Photo'},
     'missing_lyrics':           {'label': 'Missing Lyrics', 'verb': 'Apply Lyrics'},
     'missing_replaygain':       {'label': 'Missing ReplayGain', 'verb': 'Apply RG'},
     'replaygain_retag':         {'label': 'ReplayGain Retag', 'verb': 'Apply RG'},
@@ -467,6 +468,32 @@ def _split_acoustid_credit(credit: str) -> List[str]:
         return [credit] if credit else []
 
 
+def _acoustid_lead_artist(conn, credit: str, credited: List[str]) -> str:
+    """The artist an accepted fingerprint files under (#2609).
+
+    The whole credit when the library knows it ("Iron & Wine", a band whose
+    name has an ampersand) or when nothing better is known. Otherwise the
+    first credited name the library already has ("€URO TRA$H & Almanac" goes
+    to €URO TRA$H), so a collaboration never becomes an artist of its own.
+    """
+    def known(name: str) -> bool:
+        if not name:
+            return False
+        try:
+            return conn.execute(
+                "SELECT 1 FROM lib2_artists WHERE LOWER(name)=LOWER(?) LIMIT 1",
+                (name,)).fetchone() is not None
+        except Exception:  # noqa: BLE001 - unknown is the safe answer
+            return False
+
+    if len(credited) < 2 or known(credit):
+        return credit
+    for name in credited:
+        if known(name):
+            return name
+    return credit
+
+
 def _resolve_file_path(file_path, transfer_folder, download_folder=None,
                        config_manager=None, plex_client=None):
     """Resolve a stored DB path to an actual file on disk.
@@ -702,8 +729,11 @@ def _retag_preview_rows(details: dict, tags: Optional[dict]) -> Optional[list]:
     rows = []
     stored = details.get('diff')
     if stored:
-        # the job compared the file itself and kept both sides
-        diff = [d for d in stored if d.get('changed')]
+        # the job compared the file itself and kept both sides. a difference
+        # the settings leave alone is shown only if it will be written (#2476)
+        quiet = retag.quiet_fields(details)
+        diff = [d for d in stored if d.get('changed')
+                and ('artist' if d.get('file_key') == 'artists' else d.get('file_key')) not in quiet]
     else:
         validation = details.get('validation') or {}
         reference = validation.get('reference')
@@ -741,6 +771,10 @@ RETAG_NEEDS_EDITION = (
 #: a bulk run over the tag scan's findings only fills blank tags
 RETAG_REPLACE_ACTION = 'replace_differences'
 
+RETAG_ONLY_QUIET = (
+    "The only differences here are ones your Library Re-tag settings leave alone "
+    "(Flag Year or Genre Differences is off), so there's nothing to write."
+)
 RETAG_DIFFERS_REVIEW = (
     "This file's tags differ from the library's. Fix All only fills blank tags, so this "
     "one waits for you: open it to see both values, then apply or dismiss it."
@@ -952,6 +986,11 @@ _COVER_PICK_WORDS = {
 }
 
 
+
+def _is_lock_error(error) -> bool:
+    """sqlite says "database is locked" or "database table is locked"."""
+    return isinstance(error, sqlite3.OperationalError) and "locked" in str(error).lower()
+
 class RepairWorker:
     """Multi-job background maintenance worker.
 
@@ -1001,6 +1040,8 @@ class RepairWorker:
 
         # Forced job queue (for "Run Now" button — processed by main loop)
         self._force_run_queue: List[str] = []
+        # job id -> runs in a row that failed on a locked database
+        self._lock_retries: Dict[str, int] = {}
         self._force_run_lock = threading.Lock()
         # Optional per-run scope for user-triggered runs (job_id -> scope dict,
         # e.g. {'artist_name': ...}); consumed by _run_job, never persisted.
@@ -1993,6 +2034,20 @@ class RepairWorker:
             report_change=_report_change,
             outage_services=tuple(getattr(job, 'outage_services', ()) or ()),
         )
+        # a whole-library run of a job that judges albums from their rows
+        # reads only the albums changed since its last run, with a whole pass
+        # every full_pass_days (30): hours less per run on a big library
+        try:
+            from core.library2.album_changes import changes_for_run
+            context.album_changes = changes_for_run(self.db, self._config_manager, job_id, run_scope)
+        except Exception as exc:  # noqa: BLE001 - a whole pass, as before
+            logger.warning("change check for %s skipped: %s", job_id, exc)
+            context.album_changes = None
+        if context.album_changes is not None:
+            _report_progress(phase=('Whole library' if context.album_changes.full else
+                                    f'Changed albums only: {context.album_changes.album_count}'
+                                    f' of {context.album_changes.total_albums}'),
+                             log_line=context.album_changes.reason, log_type='info')
 
         start_time = time.time()
         result = JobResult()
@@ -2032,6 +2087,9 @@ class RepairWorker:
             result.errors += 1
             run_status = 'failed'
             run_error = f"{type(e).__name__}: {e}"[:500]
+            self._requeue_after_lock(job_id, e, context, run_scope)
+        else:
+            self._lock_retries.pop(job_id, None)
 
         # A user-requested stop is not a failure — record it as its own state
         # so history can say "you stopped this" instead of implying a crash.
@@ -2059,8 +2117,18 @@ class RepairWorker:
         # A completed sweep is the moment we know the library's real state, so
         # it is also the moment to close findings whose file has since gone.
         # Skipped after a failure or a user stop: a partial view is not evidence.
+        if run_status == 'completed' and context.album_changes is not None:
+            context.album_changes.record_run()
         if run_status == 'completed':
-            self.retire_vanished_findings(job_id)
+            # a scoped run (a few files after an import, one artist) is not a
+            # sweep: it checks only its own files' findings. it used to walk
+            # every pending finding of the job on disk, 45k for Re-tag, and a
+            # three-file run held the queue for over half an hour
+            scoped = {k: v for k, v in (run_scope or {}).items() if k != 'library'}
+            if not scoped:
+                self.retire_vanished_findings(job_id)
+            elif scoped.get('file_paths'):
+                self.retire_vanished_findings(job_id, only_paths=scoped['file_paths'])
             if job_id == 'orphan_file_detector':
                 self.retire_tracked_orphan_findings()
             elif job_id == 'dead_file_cleaner':
@@ -2180,6 +2248,32 @@ class RepairWorker:
             self._stop_event.wait(chunk)
             remaining -= chunk
         return self._stop_event.is_set()
+
+    # a job that resumes where it was (album_changes) and failed only because
+    # another writer held the database past the busy timeout is queued again,
+    # this many times in a row at most. On a big library a scan's ANALYZE or a
+    # progress pass held the write lock for minutes, and an hours-long whole
+    # pass failed at "database is locked" and waited for its next interval.
+    LOCK_RETRIES = 3
+
+    def _requeue_after_lock(self, job_id, error, context, run_scope) -> bool:
+        if not _is_lock_error(error) or getattr(context, 'album_changes', None) is None:
+            self._lock_retries.pop(job_id, None)
+            return False
+        tries = self._lock_retries.get(job_id, 0) + 1
+        if tries > self.LOCK_RETRIES:
+            logger.warning("Job %s failed on a locked database %d times in a row; "
+                           "not queued again", job_id, tries - 1)
+            self._lock_retries.pop(job_id, None)
+            return False
+        self._lock_retries[job_id] = tries
+        logger.warning("Job %s failed on a locked database; queued again (%d of %d), "
+                       "it goes on from its last finished chunk", job_id, tries, self.LOCK_RETRIES)
+        try:
+            return bool(self.run_job_now(job_id, scope=run_scope, background=True))
+        except Exception as exc:  # noqa: BLE001 - the next interval runs it
+            logger.debug("requeue of %s failed: %s", job_id, exc)
+            return False
 
     def run_job_now(self, job_id: str, scope: Optional[dict] = None,
                     respect_enabled: bool = False, background: bool = False) -> bool:
@@ -3578,7 +3672,7 @@ class RepairWorker:
         except Exception:
             return False
 
-    def retire_vanished_findings(self, job_id: str) -> int:
+    def retire_vanished_findings(self, job_id: str, only_paths=None) -> int:
         """Close this job's pending findings whose file is no longer on disk.
 
         A finding carries its own snapshot of a path, and nothing ever closed one
@@ -3595,6 +3689,8 @@ class RepairWorker:
         file is not: the folder is the proof that we are looking at the real
         library and the file really did go away.
 
+        ``only_paths`` limits it to the findings of those files (a scoped run).
+
         Returns the number retired. Best-effort — a maintenance sweep must never
         be the reason a scan reports failure.
         """
@@ -3603,13 +3699,21 @@ class RepairWorker:
         try:
             conn = self.db._get_connection()
             marks = ','.join('?' for _ in _ABSENCE_IS_THE_FINDING)
-            rows = conn.execute(
-                "SELECT id, file_path FROM repair_findings "
-                "WHERE job_id = ? AND status = 'pending' "
-                "AND file_path IS NOT NULL AND file_path <> '' "
-                f"AND finding_type NOT IN ({marks})",
-                (job_id, *sorted(_ABSENCE_IS_THE_FINDING)),
-            ).fetchall()
+            sql = ("SELECT id, file_path FROM repair_findings "
+                   "WHERE job_id = ? AND status = 'pending' "
+                   "AND file_path IS NOT NULL AND file_path <> '' "
+                   f"AND finding_type NOT IN ({marks})")
+            params = [job_id, *sorted(_ABSENCE_IS_THE_FINDING)]
+            if only_paths is not None:
+                paths = sorted({str(p) for p in only_paths if p})
+                rows = []
+                for i in range(0, len(paths), 500):
+                    part = paths[i:i + 500]
+                    rows.extend(conn.execute(
+                        sql + f" AND file_path IN ({','.join('?' for _ in part)})",
+                        (*params, *part)).fetchall())
+            else:
+                rows = conn.execute(sql, params).fetchall()
             download_folder = None
             if self._config_manager:
                 download_folder = self._config_manager.get('soulseek.download_path', '')
@@ -4012,6 +4116,12 @@ class RepairWorker:
 
         except Exception as e:
             logger.error("Error fixing finding %s: %s", finding_id, e, exc_info=True)
+            # keep the reason on the row, or the UI shows a finding that
+            # won't fix and no reason why (#2624)
+            try:
+                self._set_finding_error(finding_id, str(e))
+            except Exception as set_err:  # noqa: BLE001
+                logger.debug("finding %s error not saved: %s", finding_id, set_err)
             return {'success': False, 'error': str(e)}
         finally:
             if conn:
@@ -4122,6 +4232,7 @@ class RepairWorker:
             'orphan_file': self._fix_orphan_file,
             'track_number_mismatch': self._fix_track_number,
             'missing_cover_art': self._fix_missing_cover_art,
+            'missing_artist_art': self._fix_missing_artist_art,
             'missing_lyrics': self._fix_missing_lyrics,
             # iss32-S01: restored with the job. Without these two the findings
             # would be visible and unfixable.
@@ -4319,8 +4430,11 @@ class RepairWorker:
         called the re-identify helpers directly — with signatures they do not
         have, so it could only fail. Nothing sends that action; it is not
         carried over."""
+        # skipped by design: a Fix All can never do these, so it doesn't count
+        # them as failed on every run (#2624)
         return {
             'success': False,
+            'skipped_by_design': True,
             'error': 'Please use the Re-identify button to select the target album release.',
         }
 
@@ -4402,8 +4516,27 @@ class RepairWorker:
         table = {'artist': 'lib2_artists', 'album': 'lib2_albums'}.get(entity_type)
         if not isinstance(additions, list) or table is None:
             return {'success': False, 'error': 'Invalid genre enrichment finding'}
-        if not additions:
-            return {'success': False, 'error': 'No unambiguous genres are available to apply'}
+        # #2552: an ambiguous genre needs the user to say which one they meant.
+        # 'genre:<name>' adds that one, only if the finding offered it.
+        # 'keep' closes the finding with nothing changed
+        action = str(details.get('_fix_action') or '')
+        if action == 'keep':
+            return {'success': True, 'action': 'genres_kept'}
+        if action.startswith('genre:'):
+            from core.genre_filter import _normalize_for_match as _gnorm
+            want = _gnorm(action[len('genre:'):])
+            offered = {}
+            for item in details.get('ambiguous_genres') or []:
+                for cand in (item.get('candidates') or []) if isinstance(item, dict) else []:
+                    offered.setdefault(_gnorm(cand), cand)
+            for cand in additions:
+                offered.setdefault(_gnorm(cand), cand)
+            if not want or want not in offered:
+                return {'success': False, 'error': "That genre isn't one this finding offered"}
+            additions = [offered[want]]
+        elif not additions:
+            return {'success': False, 'error': 'Pick which genre this one is, or keep it as it is',
+                    'needs_pick': True}
         native_id = _lib2_id(entity_id)
         if native_id is None:
             return _stale_legacy_subject(entity_id) or {
@@ -5346,7 +5479,14 @@ class RepairWorker:
         from core.library2 import retag
         options = retag.retag_options(details['retag_options']) if details.get('retag_options') is not None else None
         left_for_review = []
-        if options is None and not details.get('diff'):
+        if options is None and details.get('diff'):
+            # filed by the Re-tag job with the rows it showed: a difference the
+            # settings leave alone (Flag Year Differences off) is not written,
+            # the same rule as below (#2476)
+            options = retag.stored_diff_options(details)
+            if options is not None and not options['fields']:
+                return {'success': False, 'skipped_by_design': True, 'error': RETAG_ONLY_QUIET}
+        elif options is None:
             # filed by the tag scan: it writes the fields it flagged, never
             # the whole tag set (scan_finding_options)
             #
@@ -5436,6 +5576,12 @@ class RepairWorker:
                                          {'album_name': reference.get('album_title'), 'album_image_url': reference.get('thumb_url')})
                 from core.library2.scan import rescan_files
                 rescan_files(self.db, file_ids=[validation['file_id']])
+        except retag.FileOwnershipChanged as exc:
+            # the file belongs to another track now: this finding can never
+            # apply. retire it, the next scan files one for the file's
+            # current track if it still needs one (#2624)
+            logger.info("Library re-tag finding for %s is stale: %s", entity_id, exc)
+            return {'success': False, 'stale': True, 'error': str(exc)}
         except Exception as exc:  # noqa: BLE001 - surface as a fix failure
             logger.error("Library re-tag apply failed for %s: %s",
                          entity_id, exc, exc_info=True)
@@ -6012,6 +6158,8 @@ class RepairWorker:
                 )
             if cursor.rowcount != 1:
                 raise RuntimeError("lossy replacement did not resolve exactly one file row")
+            from core.library2.track_files import notify_file_moved
+            notify_file_moved(conn, resolved or file_path, new_db_path, track_id=native_track_id)
             conn.commit()
         finally:
             conn.close()
@@ -6063,6 +6211,51 @@ class RepairWorker:
                 conn.close()
         return {'success': True, 'action': 'applied_artist_art',
                 'message': 'Applied artist image'}
+
+    def _fix_missing_artist_art(self, entity_type, entity_id, file_path, details):
+        """Apply a found photo directly to a lib2_artists row (Phase 12)."""
+        artist_url = (details or {}).get('found_artist_url')
+        if not artist_url:
+            return {'success': False, 'error': 'No artist image found in finding details'}
+        raw_id = (details or {}).get('artist_id') or entity_id
+        native_artist_id = _lib2_id(raw_id) if not isinstance(raw_id, int) else int(raw_id)
+        if native_artist_id is None:
+            try:
+                native_artist_id = int(str(raw_id).replace('lib2:', ''))
+            except (TypeError, ValueError):
+                return {'success': False, 'error': 'No artist ID associated with this finding'}
+        conn = None
+        try:
+            conn = self.db._get_connection()
+            cursor = conn.cursor()
+            has_lock = self._art_lock_column(cursor, 'lib2_artists')
+            cursor.execute(
+                "UPDATE lib2_artists SET image_url = ?, updated_at = CURRENT_TIMESTAMP "
+                "WHERE id = ?" + (" AND COALESCE(art_locked, 0) = 0" if has_lock else ""),
+                (artist_url, native_artist_id),
+            )
+            conn.commit()
+            if cursor.rowcount == 0:
+                if has_lock:
+                    row = cursor.execute(
+                        "SELECT COALESCE(art_locked, 0) FROM lib2_artists WHERE id = ?",
+                        (native_artist_id,),
+                    ).fetchone()
+                    if row is not None and row[0]:
+                        return {
+                            'success': True,
+                            'action': 'kept_chosen_artist_art',
+                            'message': 'Kept your chosen artist photo',
+                        }
+                return {'success': False, 'error': 'Artist not found in database'}
+        finally:
+            if conn:
+                conn.close()
+        return {
+            'success': True,
+            'action': 'applied_artist_art',
+            'message': 'Applied artist image',
+        }
 
     def _finding_details(self, finding_id: int, finding_type: str) -> Optional[dict]:
         conn = None
@@ -6150,10 +6343,20 @@ class RepairWorker:
         # that only had to reach the folder said "No artwork URL found"
         picked, cover_bytes = (self._cover_for_apply(native_album_id, wanted, artwork_url)
                                if native_album_id is not None else (None, None))
-        if cover_bytes is None and not artwork_url:
+        # a found link that answered 404/410 (the #2383 heal marks it, and
+        # so does the read just above) is no cover: storing it put the dead
+        # link back right after the heal cleared it, and the two undid each
+        # other on every Fix All (#2624)
+        from core.library2.artwork import _gone_urls
+        found_gone = bool(artwork_url) and artwork_url in _gone_urls
+        if cover_bytes is None and (not artwork_url or found_gone):
             # 'both' but no album art — report the artist outcome if that ran.
             if artist_result is not None:
                 return artist_result
+            if found_gone and not wanted:
+                return {'success': False, 'error': (
+                    'The cover a source had when this was found no longer loads, and there is '
+                    'no other cover to copy. Use Change cover to pick one')}
             if wanted:
                 return {'success': False, 'error': (
                     f"{_COVER_PICK_WORDS[wanted].capitalize()} could not be read any more. "
@@ -6924,11 +7127,26 @@ class RepairWorker:
 
     def _fix_acoustid_mismatch(self, entity_type, entity_id, file_path, details):
         """Fix an AcoustID mismatch. Actions:
-           'retag' (default): Update DB title/artist to match the actual audio content
+           'retag': Update DB title/artist to match the actual audio content
            'redownload': Add the expected (correct) track to wishlist and delete the wrong file
            'delete': Just delete the wrong file and DB record
+
+        There is no default (#2609 #2610 #2611). A fingerprint also matches a
+        sample, a shared beat or an instrumental (a G-Unit freestyle over The
+        Game's "Hot Shit", ARTBAT's "Walking" over "Walking on Thin Ice"), and
+        a Fix All that retagged on its own wrote those guesses into the files
+        and filed them under other artists. Every finding needs a person's
+        pick; a bulk run leaves them for one.
         """
-        fix_action = details.get('_fix_action', 'retag')
+        fix_action = details.get('_fix_action')
+        if not fix_action:
+            return {
+                'success': False,
+                'skipped_by_design': True,
+                'needs_you': 'acoustid_pick',
+                'error': ('A fingerprint can match a sample or a shared beat, so this one needs '
+                          'you: open it and pick Retag, Re-download or Delete.'),
+            }
         track_id = entity_id
         stale = _stale_legacy_subject(track_id)
         if stale:
@@ -7063,7 +7281,12 @@ class RepairWorker:
                 find_or_create_artist,
                 find_or_create_track,
             )
-            artist_id = find_or_create_artist(conn, actual_artist, source='acoustid')
+            # the lead of the credit, never the whole credit: "€URO TRA$H &
+            # Almanac" became an artist of its own with one single (#2609). the
+            # full credit still goes into the file's artist tag below
+            credited = _split_acoustid_credit(actual_artist)
+            lead_artist = _acoustid_lead_artist(conn, actual_artist, credited)
+            artist_id = find_or_create_artist(conn, lead_artist, source='acoustid')
             album_id = find_or_create_album(
                 conn,
                 artist_id,
@@ -7078,6 +7301,11 @@ class RepairWorker:
                 actual_title,
                 track_number=details.get('track_number') or 1,
             )
+            if len(credited) > 1:
+                # the track keeps the whole credit the fingerprint named
+                conn.execute(
+                    "UPDATE lib2_tracks SET track_artist=COALESCE(NULLIF(track_artist,''), ?) "
+                    "WHERE id=?", (actual_artist, actual_track_id))
             file_ids = [int(value) for value in
                         (details.get('library_v2') or {}).get('file_ids') or []]
             if file_ids:
@@ -7190,7 +7418,12 @@ class RepairWorker:
             from core.repair_jobs.album_tag_consistency import split_catalogue_state
             conn = self.db._get_connection()
             try:
-                if split_catalogue_state(conn, details.get('album_ids') or []) != details.get('split_catalogue_state'):
+                try:
+                    state = split_catalogue_state(conn, details.get('album_ids') or [])
+                except ValueError as exc:
+                    # an album of the split is gone: nothing left to repair (#2624)
+                    return {'success': False, 'stale': True, 'error': str(exc)}
+                if state != details.get('split_catalogue_state'):
                     return {'success': False, 'retryable': True, 'error': 'Reviewed releases changed; rerun Album Tag Consistency'}
             finally:
                 conn.close()
@@ -7251,7 +7484,7 @@ class RepairWorker:
                         selected[field] = canonical
                         file_changes.append(f'{field}: "{current or "(missing)"}" → "{canonical}" in {os.path.basename(resolved)}')
                 if selected:
-                    saved = write_tag_fields(resolved, selected)
+                    saved = write_tag_fields(resolved, selected, track_id=track_id)
                     if not saved.get('success'):
                         raise ValueError(saved.get('error') or 'Tag save failed')
                     fixed_files += 1
@@ -7858,6 +8091,9 @@ class RepairWorker:
                             "WHERE path LIKE ? ESCAPE '^'", (dst, '%/' + escaped))
                     except Exception as e:
                         logger.debug("Suffix-match DB path update failed: %s", e)
+                if cursor.rowcount > 0:
+                    from core.library2.track_files import notify_file_moved
+                    notify_file_moved(conn, src, dst, track_id=lib2_track_id)
                 conn.commit()
             except Exception as e:
                 # dd28-19/dd28-28: the file is already at `dst`. Swallowing this

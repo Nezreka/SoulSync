@@ -268,7 +268,7 @@ def _write_tags_setup(monkeypatch, tmp_path, *, on=True):
     path.write_bytes(b"fake")
     monkeypatch.setattr("core.library2.paths.resolve_lib2_path", lambda _p: str(path))
     monkeypatch.setattr("core.tag_writer.read_file_tags", lambda _p: {"error": None})
-    monkeypatch.setattr("core.tag_writer.build_tag_diff", lambda *_a: [])
+    monkeypatch.setattr("core.tag_writer.build_tag_diff", lambda *_a, **_kw: [])
     monkeypatch.setattr("core.metadata.common.get_config_manager",
                         lambda: _Cfg(**{W.WRITE_KEY: on}))
     monkeypatch.setattr(L, "reference_lufs", lambda config_manager=None: -18.0)

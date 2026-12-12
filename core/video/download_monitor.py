@@ -458,7 +458,9 @@ def _make_organizer(db):
                            series_name=_series_name(db, dl, named, ids, owned_dir),
                            locked=title_locked(db, dl),
                            absolute_of=absolute_lookup(db, ids, named, dl),
-                           want_titles=_import_titles(db, dl))
+                           want_titles=_import_titles(db, dl),
+                           language_profile=_language_profile(db, dl),
+                           subtitle_fetch_languages=_subtitle_fetch_languages(db, settings))
         if _pre_persist_dest and plan["action"] in ("import", "upgrade") and plan.get("dest"):
             try:
                 db.update_video_download(dl["id"], dest_path=plan["dest"]["path"])
@@ -479,6 +481,29 @@ def _make_organizer(db):
         return patch
 
     return organize
+
+
+def _language_profile(db, dl):
+    """the grab's quality profile when it checks languages after download
+    (#2556), else None. never blocks an import"""
+    try:
+        from core.video.quality_profile import profile_by_id
+        profile = profile_by_id(db, dl.get("quality_profile_id"), kind=dl.get("kind"))
+        return profile if (profile or {}).get("verify_languages") else None
+    except Exception:   # noqa: BLE001
+        logger.debug("language profile unavailable for %s", dl.get("id"), exc_info=True)
+        return None
+
+
+def _subtitle_fetch_languages(db, settings) -> list:
+    """the languages SoulSync fetches subtitles in, when it does"""
+    if not (settings or {}).get("download_subtitles"):
+        return []
+    try:
+        from core.video import subtitles
+        return list(subtitles.effective_subtitle_languages(db, None, None, settings) or [])
+    except Exception:   # noqa: BLE001
+        return []
 
 
 def _import_titles(db, dl) -> list:
@@ -754,8 +779,9 @@ def template_ids(db, dl, settings, *, tmdb_lookup=None):
             return out
         if kind == "movie":
             out["tvdb_id"] = None
-        tmpl = str((settings or {}).get("movie_template" if kind == "movie" else "episode_template")
-                   or "")
+        # every template it may be named by, a library's own included (#2466)
+        from core.video.organization import templates_in_use
+        tmpl = " ".join(templates_in_use(settings, kind))
         wanted = [k for k, toks in _ID_TOKENS.items()
                   if any(t in tmpl for t in toks) and not (kind == "movie" and k == "tvdb_id")]
         if any(t in tmpl for t in ("$year", "${year}")):
@@ -778,7 +804,10 @@ def naming_series_type(db, dl, settings):
     """the routing series type of the show a download belongs to, when it
     decides the name: only while an anime episode template is set, so a
     library without one asks nothing. None for a movie or an unknown show."""
-    if not str((settings or {}).get("anime_episode_template") or "").strip():
+    from core.video.organization import LIBRARY_NAMING_KEY
+    own_anime = any((lib.get("templates") or {}).get("anime_episode_template")
+                    for lib in (settings or {}).get(LIBRARY_NAMING_KEY) or [])
+    if not str((settings or {}).get("anime_episode_template") or "").strip() and not own_anime:
         return None
     dl = dl or {}
     if str(dl.get("kind") or "").lower() in ("movie", "youtube"):
@@ -803,7 +832,8 @@ def absolute_lookup(db, ids, settings, dl=None):
     it counts on the show row the file is named by (a library re-grab's own
     row, else episode_naming_show_id), the row mass rename and the naming
     check count on, so a show on two servers gets one number either way."""
-    tmpl = str((settings or {}).get("episode_template") or "")
+    from core.video.organization import templates_in_use
+    tmpl = " ".join(templates_in_use(settings, "episode"))
     tmdb_id = (ids or {}).get("tmdb_id")
     if not tmdb_id or ("$absolute" not in tmpl and "${absolute}" not in tmpl):
         return None
@@ -1253,6 +1283,30 @@ def _hold_for_soulseek_login(db, dl, transfers) -> bool:
 
 
 _GIVE_UP_AFTER = 8       # consecutive 'transfer gone, no file' polls before failing it
+
+# #2500: when slskd can't be read (it answers slowly with lots of transfers),
+# soulseek rows sit the tick out with their stall clock held, rather than
+# reading as gone. past this long blind, the normal checks take over again.
+_BLIND_HOLD_SECONDS = 30 * 60
+_slskd_blind_since = None
+
+
+def _slskd_blind(db, rows, now=None) -> bool:
+    """True when soulseek rows sit this tick out because slskd couldn't be
+    read; holds their stall clock so a slow slskd never reads as a stall."""
+    global _slskd_blind_since
+    now = time.time() if now is None else now
+    if _slskd_blind_since is None:
+        _slskd_blind_since = now
+        logger.warning("slskd couldn't be read: video soulseek downloads keep their state this tick")
+    if now - _slskd_blind_since >= _BLIND_HOLD_SECONDS:
+        return False
+    for dl in rows:
+        try:
+            db.update_video_download(dl["id"], progress_at=_now())
+        except Exception:  # noqa: BLE001 - a missed clock bump is harmless
+            logger.debug("video download %s: stall clock hold failed", dl.get("id"))
+    return True
 _misses: dict = {}       # download id -> consecutive missing polls
 # A usenet job SAB has just been handed first sits as a 'Grabbing' placeholder
 # while SAB fetches its NZB (one at a time, so a few grabs queue up), then is in
@@ -1506,6 +1560,37 @@ def _copy_scope(db, dl, kind, tmdb_id) -> dict:
     return {"video_library_id": vlib or None}
 
 
+def _landing_scope(db, dl, kind, tmdb_id) -> dict:
+    """Which owned file a movie download may land beside or replace (#2501).
+
+    the copy's own scope when it is a copy (_copy_scope). otherwise, for a
+    movie whose files sit in more than one library (Plex keeps a 1080p and a
+    4K file as one movie), only a file in the library the download is filed
+    into (its target folder's): upgrading the Movies copy never lands in
+    Movies 4K's folder or replaces its file, and the reverse. {} (every file,
+    as before) when the movie is in one library or none."""
+    scope = _copy_scope(db, dl, kind, tmdb_id)
+    if scope or kind != "movie" or not tmdb_id:
+        return scope
+    try:
+        from core.video.libraries import library_of_folder
+        lib = library_of_folder(db, dl.get("target_dir"))
+        if not lib or lib.get("kind") != "movie":
+            return {}
+        conn = db._get_connection()
+        try:
+            n = conn.execute(
+                "SELECT COUNT(DISTINCT vm.library_id) FROM video_title_memberships vm "
+                "JOIN movies m ON m.id = vm.title_id WHERE vm.kind = 'movie' AND m.tmdb_id = ?",
+                (int(tmdb_id),)).fetchone()[0]
+        finally:
+            conn.close()
+        return {"video_library_id": int(lib["id"])} if int(n or 0) > 1 else {}
+    except Exception:   # noqa: BLE001 - no libraries: every file, as before
+        logger.debug("landing scope failed", exc_info=True)
+        return {}
+
+
 def _wishlist_scope(db, dl, kind, tmdb_id) -> dict:
     """The wishlist rows a movie download stands for (#2029): its copy's, or
     the title's own when the title has a copy wanted elsewhere. {} (every
@@ -1557,7 +1642,7 @@ def _owned_library_dir(db, dl, settings=None):
             return None
         stored = db.video_stored_file_path("movie" if kind == "movie" else "episode",
                                            tmdb_id=int(tmdb_id), season=sn, episode=en,
-                                           **_copy_scope(db, dl, kind, tmdb_id))
+                                           **_landing_scope(db, dl, kind, tmdb_id))
         base_dirs = video_base_dirs(db)
         if stored:
             resolved = resolve_video_file_path(stored["path"], base_dirs,
@@ -1604,8 +1689,6 @@ def _owned_show_dir(db, tmdb_id, season, ctx, settings, base_dirs, resolve):
         return None
     ctx = ctx if isinstance(ctx, dict) else {}
     base = {"series": ctx.get("title"), "year": ctx.get("year")}
-    sib_tail = organization.episode_folders_below_series(
-        settings, dict(base, season=sib.get("season_number")))
     resolved = resolve(sib["path"], base_dirs, size_bytes=sib.get("size_bytes"))
     if resolved:
         ep_dir = _os.path.dirname(resolved)
@@ -1623,7 +1706,11 @@ def _owned_show_dir(db, tmdb_id, season, ctx, settings, base_dirs, resolve):
         same_season = False
     if same_season:
         return ep_dir
-    new_tail = organization.episode_folders_below_series(settings, dict(base, season=season))
+    # the template of the library the show is in (#2466): its folder is
+    # inside that library's, so it finds it the way render_path does
+    sib_tail = organization.episode_folders_below_series(
+        settings, dict(base, season=sib.get("season_number")), ep_dir)
+    new_tail = organization.episode_folders_below_series(settings, dict(base, season=season), ep_dir)
     if sib_tail is None or new_tail is None:
         return None
     show_dir = ep_dir
@@ -1774,6 +1861,21 @@ def _wishlist_obtained(db, dl, upd=None) -> None:
         logger.exception("video download %s: wishlist-on-obtain failed", dl.get("id"))
 
 
+# downloads the slow rule has looked at since this process started (#2502)
+_slow_seen: set = set()
+
+
+def _slow_rule(db) -> dict:
+    """the slow-download rule's settings (#2502), {} when it's off"""
+    try:
+        from core.video.download_config import load
+        cfg = load(db)
+    except Exception:   # noqa: BLE001 - unreadable: off, as before
+        return {}
+    rule = {"min_kbps": cfg.get("slow_min_kbps") or 0, "max_eta_hours": cfg.get("slow_max_eta_hours") or 0}
+    return rule if (rule["min_kbps"] or rule["max_eta_hours"]) else {}
+
+
 def _blocklist_release(db, dl, reason) -> None:
     """Record one proven-bad release in the permanent blocklist (best-effort)."""
     try:
@@ -1910,6 +2012,7 @@ def _fail_or_retry(db, dl, error_msg, *, allow_retry: bool = True,
         # to its replacement
         try:
             from core.video.client_grab import remove as remove_client_job
+            # (a torrent the client already had keeps its files: remove sees to it)
             remove_client_job(dl.get("source"), dl.get("client_ref"), delete_files=True,
                               client_id=dl.get("client_id"))
         except Exception:  # noqa: BLE001 - leaving it behind is the old behaviour
@@ -2265,15 +2368,32 @@ def _tick(db) -> bool:
         return bool(all_active)
     from core.settings import config_manager
     download_dir = str(config_manager.get("soulseek.download_path", "") or "")
-    transfers = list_downloads() if any(d.get("source") not in ("torrent", "usenet")
-                                       for d in active) else []
+    global _slskd_blind_since
+    slsk_rows = [d for d in active if d.get("source") not in ("torrent", "usenet")]
+    transfers = list_downloads() if slsk_rows else []
+    blind = False
+    if transfers is None:
+        blind = _slskd_blind(db, slsk_rows)
+        transfers = []
+    elif slsk_rows:
+        _slskd_blind_since = None
     organizer = _make_organizer(db)
     pack_importer = _make_pack_importer(db, organizer)
+    slow_rule = _slow_rule(db)
+    try:
+        from core.video import download_ignore
+        ignore = download_ignore.load(db)
+    except Exception:   # noqa: BLE001 - unreadable: nothing ignored, as before
+        ignore = None
+    # forget the downloads that are gone
+    _slow_seen.intersection_update(d["id"] for d in active)
     live_ids = set()
     completed_now = 0
     from core.video.client_download import process_active_client_download
     for dl in active:
         live_ids.add(dl["id"])
+        if blind and dl.get("source") not in ("torrent", "usenet"):
+            continue          # slskd unreadable this tick: its state is unknown, not gone
         if dl.get("source") not in ("torrent", "usenet") and _hold_for_soulseek_login(db, dl, transfers):
             continue
         if dl.get("source") in ("torrent", "usenet"):
@@ -2324,11 +2444,40 @@ def _tick(db) -> bool:
         # server had restarted inside the window. The longer something was stuck, the
         # less likely the old design was to catch it.
         _st = upd.get("status")
+        # too slow for too long (#2502, off unless a floor or an ETA limit is
+        # set): a torrent / usenet job that keeps crawling goes to the next
+        # release, the way a stalled one does
+        # on the ignore list (#2502): never given up on as slow or stalled
+        ignored = bool(ignore) and dl.get("source") in ("torrent", "usenet") and bool(
+            download_ignore.matches_download(ignore, dl, upd))
+        evaluating = not ignored and bool(slow_rule) and _st == "downloading" \
+            and dl.get("source") in ("torrent", "usenet") \
+            and not upd.get("_client_queued") and not upd.get("_client_paused")
+        if evaluating:
+            from core.video.download_rules import slow_verdict
+            rule = dict(slow_rule)
+            if upd.get("_speed_unknown"):
+                rule["min_kbps"] = 0          # SABnzbd: no per-job speed to judge
+            # the clock only counts time this process watched: after a restart
+            # (or the first look) it starts again, so downtime never adds up
+            known = dl["id"] in _slow_seen
+            _slow_seen.add(dl["id"])
+            since, why = slow_verdict(upd.get("speed_bps"), upd.get("eta_seconds"),
+                                      dl.get("slow_since") if known else None, time.time(), **rule)
+            if why:
+                _slow_seen.discard(dl["id"])
+                _fail_or_retry(db, dl, why, client_failure=True)
+                continue
+            if since != dl.get("slow_since"):
+                upd["slow_since"] = since
+        elif dl.get("slow_since") is not None:
+            # paused, queued, or the rule is off: no clock runs
+            upd["slow_since"] = None
         if upd.get("_client_queued"):
             # waiting in the torrent client's own queue. hold the clock at now so
             # the half hour starts when it actually begins downloading
             upd["progress_at"] = _now()
-        elif stall.tracks_stall(_st):
+        elif stall.tracks_stall(_st) and not ignored:
             # A completed-but-unplaceable row carries progress and NO status; the old
             # branch only looked at queued/downloading, so it fell through every guard
             # and spun at 100% forever. That is what a path-mapping failure looks like.

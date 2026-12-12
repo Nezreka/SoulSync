@@ -39,8 +39,17 @@ function showOpenLink(url: string): void {
   el.style.display = 'block';
 }
 
-async function post(url: string): Promise<{ ok: boolean; body: Record<string, unknown> }> {
-  const resp = await fetch(url, { method: 'POST', headers: { Accept: 'application/json' } });
+async function post(
+  url: string,
+  json?: Record<string, unknown>,
+): Promise<{ ok: boolean; body: Record<string, unknown> }> {
+  const resp = await fetch(url, {
+    method: 'POST',
+    headers: json
+      ? { Accept: 'application/json', 'Content-Type': 'application/json' }
+      : { Accept: 'application/json' },
+    body: json ? JSON.stringify(json) : undefined,
+  });
   let body: Record<string, unknown> = {};
   try {
     body = (await resp.json()) as Record<string, unknown>;
@@ -55,6 +64,129 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** the server's error message, or the fallback when it sent none */
 function errorText(body: Record<string, unknown> | undefined, fallback: string): string {
   return typeof body?.error === 'string' && body.error ? body.error : fallback;
+}
+
+/** a user of the signed-in account's plex home, as the server lists them */
+export interface PlexHomeUser {
+  id: string;
+  title: string;
+  thumb: string;
+  protected: boolean;
+}
+
+const PICKER_ID = 'login-plex-home';
+
+function homeUsers(body: Record<string, unknown>): PlexHomeUser[] {
+  const raw = Array.isArray(body.users) ? body.users : [];
+  return raw
+    .filter((u): u is Record<string, unknown> => !!u && typeof u === 'object')
+    .map((u) => ({
+      id: String(u.id ?? ''),
+      title: String(u.title ?? 'Plex user'),
+      thumb: typeof u.thumb === 'string' ? u.thumb : '',
+      protected: u.protected === true,
+    }))
+    .filter((u) => u.id);
+}
+
+/**
+ * #2612: the account is a plex home. show its users the way plex web does,
+ * ask the picked one's pin when they have one, and sign in as them. resolves
+ * true once signed in; false when the pick timed out on the server.
+ */
+export function pickPlexHomeUser(
+  users: PlexHomeUser[],
+  reload: () => void = () => window.location.reload(),
+): Promise<boolean> {
+  const wrap = document.getElementById(WRAP_ID);
+  document.getElementById(PICKER_ID)?.remove();
+  const panel = document.createElement('div');
+  panel.id = PICKER_ID;
+  panel.className = 'login-plex-home';
+  const heading = document.createElement('p');
+  heading.className = 'login-plex-home-title';
+  heading.textContent = "Who's signing in?";
+  panel.appendChild(heading);
+  const list = document.createElement('div');
+  list.className = 'login-plex-home-list';
+  panel.appendChild(list);
+  const pinRow = document.createElement('form');
+  pinRow.className = 'login-plex-home-pin';
+  pinRow.hidden = true;
+  const pinInput = document.createElement('input');
+  pinInput.type = 'password';
+  pinInput.inputMode = 'numeric';
+  pinInput.autocomplete = 'off';
+  pinInput.maxLength = 8;
+  pinInput.placeholder = 'PIN';
+  pinInput.setAttribute('aria-label', 'Plex Home PIN');
+  const pinGo = document.createElement('button');
+  pinGo.type = 'submit';
+  pinGo.className = 'login-plex-button';
+  pinGo.textContent = 'Sign in';
+  pinRow.append(pinInput, pinGo);
+  panel.appendChild(pinRow);
+  (wrap ?? document.body).appendChild(panel);
+
+  return new Promise<boolean>((resolve) => {
+    let chosen: PlexHomeUser | null = null;
+    let busy = false;
+    const finish = async (user: PlexHomeUser, pin: string) => {
+      if (busy) return;
+      busy = true;
+      showError('');
+      const res = await post('/api/auth/plex/home', { user_id: user.id, pin }).catch(() => null);
+      busy = false;
+      if (res?.ok && res.body.success) {
+        panel.remove();
+        reload();
+        resolve(true);
+        return;
+      }
+      showError(errorText(res?.body, 'Plex sign-in failed. Try again.'));
+      if (res && (res.body.expired === true || res.body.retry === false)) {
+        panel.remove();
+        resolve(false);
+        return;
+      }
+      pinInput.value = '';
+      if (chosen?.protected) pinInput.focus();
+    };
+    for (const user of users) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'login-plex-home-user';
+      if (user.thumb) {
+        const img = document.createElement('img');
+        img.src = user.thumb;
+        img.alt = '';
+        img.referrerPolicy = 'no-referrer';
+        img.onerror = () => img.remove();
+        button.appendChild(img);
+      }
+      const name = document.createElement('span');
+      name.textContent = user.protected ? `${user.title} (PIN)` : user.title;
+      button.appendChild(name);
+      button.addEventListener('click', () => {
+        chosen = user;
+        for (const b of list.querySelectorAll('button')) b.classList.remove('is-picked');
+        button.classList.add('is-picked');
+        if (user.protected) {
+          pinRow.hidden = false;
+          pinInput.value = '';
+          pinInput.focus();
+        } else {
+          pinRow.hidden = true;
+          void finish(user, '');
+        }
+      });
+      list.appendChild(button);
+    }
+    pinRow.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (chosen && pinInput.value.trim()) void finish(chosen, pinInput.value.trim());
+    });
+  });
 }
 
 /** start, wait for plex, sign in. resolves true once signed in */
@@ -89,6 +221,7 @@ export async function runPlexSignIn(
         // they closed plex's page without approving: one last look, then stop
         const last = await post('/api/auth/plex/check').catch(() => null);
         if (last?.ok && last.body.pending === false) {
+          if (last.body.choose === true) return pickPlexHomeUser(homeUsers(last.body), reload);
           reload();
           return true;
         }
@@ -98,6 +231,7 @@ export async function runPlexSignIn(
       continue;
     }
     popup?.close();
+    if (check.body.choose === true) return pickPlexHomeUser(homeUsers(check.body), reload);
     reload();
     return true;
   }

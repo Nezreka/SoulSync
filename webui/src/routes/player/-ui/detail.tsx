@@ -316,8 +316,8 @@ export function Gallery({ gallery }: { gallery?: Extras['gallery'] }) {
 }
 
 /** a tmdb title as a card: yours opens its page, the rest say they aren't here */
-export function extraCard(t: ExtraTitle, owned: Map<number, number>): RailCard {
-  const libraryId = t.library_id ?? owned.get(t.tmdb_id);
+export function extraCard(t: ExtraTitle, owned: OwnedTitles): RailCard {
+  const libraryId = ownedId(owned, t);
   return {
     key: `${t.kind}:${t.tmdb_id}`,
     title: t.title,
@@ -334,11 +334,35 @@ export function extraCard(t: ExtraTitle, owned: Map<number, number>): RailCard {
   };
 }
 
-/** tmdb id -> library id, from the catalog the player already has */
-export function ownedByTmdb(items: readonly (CatalogMovie | CatalogShow)[]): Map<number, number> {
-  const map = new Map<number, number>();
-  for (const item of items) if (item.tmdb_id) map.set(item.tmdb_id, item.id);
+/** your titles by tmdb id, from the catalog the player already has. keyed by
+ *  kind too: tmdb numbers movies and shows apart, so movie 1399 and show 1399
+ *  are different titles (#2596: an unowned show read "In your library" and
+ *  opened "Show not found" because a movie you own had its number) */
+export type OwnedTitles = ReadonlyMap<string, number>;
+
+const ownedKey = (kind: string, tmdbId: number) =>
+  `${kind === 'movie' ? 'movie' : 'show'}:${tmdbId}`;
+
+export function ownedByTmdb(items: readonly (CatalogMovie | CatalogShow)[]): OwnedTitles {
+  const map = new Map<string, number>();
+  for (const item of items) {
+    if (item.tmdb_id)
+      map.set(ownedKey('episodes' in item ? 'show' : 'movie', item.tmdb_id), item.id);
+  }
   return map;
+}
+
+/** the library id of a tmdb title you own, or undefined */
+export function ownedId(
+  owned: OwnedTitles,
+  t: { kind: string; tmdb_id: number; library_id?: number | null },
+): number | undefined {
+  return t.library_id ?? owned.get(ownedKey(t.kind, t.tmdb_id));
+}
+
+/** whether you own this tmdb id as this kind */
+export function ownsTmdb(owned: OwnedTitles, kind: string, tmdbId: number): boolean {
+  return owned.has(ownedKey(kind, tmdbId));
 }
 
 /**
@@ -352,22 +376,22 @@ export function MoreLikeThis({
   selfTmdb,
 }: {
   extras?: Extras;
-  owned: Map<number, number>;
+  owned: OwnedTitles;
   fallback: (CatalogMovie | CatalogShow)[];
   selfTmdb?: number | null;
 }) {
   const picks = [...(extras?.recommendations ?? []), ...(extras?.similar ?? [])].filter(
     (t, i, all) => t.tmdb_id !== selfTmdb && all.findIndex((x) => x.tmdb_id === t.tmdb_id) === i,
   );
-  const mine = picks.filter((t) => t.library_id ?? owned.get(t.tmdb_id));
-  const seen = new Set(mine.map((t) => t.library_id ?? owned.get(t.tmdb_id)));
+  const mine = picks.filter((t) => ownedId(owned, t));
+  const seen = new Set(mine.map((t) => ownedId(owned, t)));
   const cards: RailCard[] = [
     ...mine.map((t) => extraCard(t, owned)),
     ...fallback
       .filter((x) => !seen.has(x.id))
       .map((x) => ('episode_count' in x ? showCard(x) : movieCard(x))),
   ].slice(0, 24);
-  const elsewhere = picks.filter((t) => !(t.library_id ?? owned.get(t.tmdb_id))).slice(0, 16);
+  const elsewhere = picks.filter((t) => !ownedId(owned, t)).slice(0, 16);
   return (
     <>
       {cards.length ? (
@@ -393,12 +417,12 @@ export function CollectionRail({
   selfTmdb,
 }: {
   collection?: Extras['collection'];
-  owned: Map<number, number>;
+  owned: OwnedTitles;
   selfTmdb?: number | null;
 }) {
   const items = (collection?.items ?? []).filter((t) => t.tmdb_id !== selfTmdb);
   if (!collection?.name || !items.length) return null;
-  const have = items.filter((t) => owned.get(t.tmdb_id)).length;
+  const have = items.filter((t) => ownedId(owned, t)).length;
   return (
     <div className={s.detailRail}>
       <CardRail
@@ -523,9 +547,7 @@ export function RelatedDiscoveryRails({
           if (credit.kind === kind && selfTmdb && credit.tmdb_id === selfTmdb) continue;
           const libId =
             credit.library_id ??
-            (credit.kind === 'movie'
-              ? ownedMoviesByTmdb.get(credit.tmdb_id)
-              : ownedShowsByTmdb.get(credit.tmdb_id));
+            ownedId(credit.kind === 'movie' ? ownedMoviesByTmdb : ownedShowsByTmdb, credit);
           if (!libId) continue;
           if (credit.kind === kind && libId === selfId) continue;
           const key = `${credit.kind}:${credit.tmdb_id || `lib${libId}`}`;

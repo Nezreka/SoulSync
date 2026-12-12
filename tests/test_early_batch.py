@@ -68,9 +68,21 @@ def _wait_for_free_slots():
     return eb._slots._value
 
 
+def _help_check_settled(client, timeout=20.0):
+    """/api/help/status starts its background check on first ask and says
+    refreshing until it ends: a batch and a direct call either side of the
+    end answer differently (dev ci, dec 10). ask, then wait it out"""
+    from core.help import health
+    client.get('/api/help/status')
+    deadline = time.monotonic() + timeout
+    while health._bg_running.is_set() and time.monotonic() < deadline:
+        time.sleep(0.05)
+
+
 def test_each_url_answers_what_a_direct_get_answers(client):
     urls = ['/api/watchlist/count', '/api/auth/plex/available', '/api/help/status',
             '/api/notifications/history?limit=50']
+    _help_check_settled(client)
     response = _batch(client, *urls)
     assert response.status_code == 200
     assert response.mimetype == 'application/x-ndjson'

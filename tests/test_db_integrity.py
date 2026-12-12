@@ -193,3 +193,54 @@ def test_a_watched_backup_reports_its_stages_and_bytes(tmp_path, monkeypatch):
     assert copies[-1][0] == copies[-1][1] == os.path.getsize(src)
     assert [d for d, _ in copies] == sorted(d for d, _ in copies)
     assert is_healthy(dst)
+
+
+def test_a_stepped_backup_finishes_while_another_connection_writes(tmp_path, monkeypatch):
+    """#2585: copied in steps, any write between two steps started the backup
+    over; an 8 GB export under normal background writes never finished. one
+    snapshot is held across the steps now: no restart, and the copy is whole"""
+    import os
+    import threading
+    import time
+
+    import core.db_integrity as dbi
+
+    src = str(tmp_path / "src.db")
+    c = sqlite3.connect(src)
+    c.execute("PRAGMA journal_mode=WAL")
+    c.execute("CREATE TABLE t (x BLOB)")
+    c.executemany("INSERT INTO t VALUES (?)", [(os.urandom(2000),) for _ in range(5000)])
+    c.commit()
+    c.close()
+    monkeypatch.setattr(dbi, "_BACKUP_STEP_PAGES", 16)
+
+    stop = threading.Event()
+
+    def writer():
+        w = sqlite3.connect(src, timeout=30)
+        while not stop.is_set():
+            w.execute("INSERT INTO t VALUES (?)", (os.urandom(2000),))
+            w.commit()
+            time.sleep(0.001)
+        w.close()
+
+    seen = []
+
+    def progress(stage, done, total):
+        if stage == "copy" and total:
+            seen.append(done)
+            if len(seen) > 5000:
+                raise RuntimeError("the backup kept starting over")
+
+    th = threading.Thread(target=writer)
+    th.start()
+    try:
+        dbi.safe_backup(src, str(tmp_path / "copy.db"), progress=progress)
+    finally:
+        stop.set()
+        th.join(10)
+    assert seen == sorted(seen), "the copy went backwards: it restarted"
+    out = sqlite3.connect(str(tmp_path / "copy.db"))
+    assert out.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    assert out.execute("SELECT count(*) FROM t").fetchone()[0] >= 5000
+    out.close()

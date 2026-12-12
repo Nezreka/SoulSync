@@ -160,6 +160,8 @@ def test_loop_waits_while_amazon_is_paused(monkeypatch):
         w.should_stop = True
 
     monkeypatch.setattr(amazon_worker, "interruptible_sleep", sleep)
+    # a self-hosted instance: the dead-host pause (#2631) is its own test
+    monkeypatch.setattr(amazon_worker.AmazonWorker, "_host_ok", staticmethod(lambda: True))
     w._run()
     assert fetched == []        # no item taken while paused
     assert sleeps == [2]        # short waits, so a resume by hand starts at once

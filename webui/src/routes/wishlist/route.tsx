@@ -25,6 +25,14 @@ export const Route = createFileRoute('/wishlist')({
     if (isVideoMedia(deps.media)) return;
     const { profile } = context.shell;
     const { queryClient } = context;
+    // the audiobook tab reads its own list (#2603): it must never wait on the
+    // music stats, which can take a minute on a big wishlist. the music
+    // tracks are only warmed, for the audio plays it lists, not awaited
+    if (deps.media === 'audiobooks') {
+      void queryClient.prefetchQuery(wishlistTracksQueryOptions(profile.profileId, 'albums'));
+      void queryClient.prefetchQuery(wishlistTracksQueryOptions(profile.profileId, 'singles'));
+      return;
+    }
 
     // All five feed the first paint: the nebula needs both track categories,
     // the header needs stats + cycle, and the orbs want the artist photos.

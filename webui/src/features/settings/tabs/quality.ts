@@ -33,6 +33,9 @@ export interface RankedTarget {
   label?: string;
   bit_depth?: number;
   min_sample_rate?: number;
+  /** #2481: an optional ceiling ('up to 48 kHz'), so a copy converted up to
+   *  192 kHz doesn't match the target and push out every true copy */
+  max_sample_rate?: number;
   min_bitrate?: number;
 }
 
@@ -62,6 +65,8 @@ export interface Extras {
   lossyCodec: string;
   lossyBitrate: string;
   lossyDeleteOriginal: boolean;
+  /** #2496: the lossy copy also converts a lossy download (off by default) */
+  lossyFromLossy: boolean;
 }
 
 /** a profile as the server sends it (GET /api/quality-profile, /custom/<id>,
@@ -87,6 +92,7 @@ export interface ProfileRow {
   lossy_copy_enabled?: boolean;
   lossy_copy_codec?: string;
   lossy_copy_delete_original?: boolean;
+  lossy_copy_from_lossy?: boolean;
   upgrade_policy?: string;
   upgrade_cutoff_index?: number | string;
 }
@@ -97,7 +103,8 @@ export function rtLabel(t: RankedTarget): string {
   if (RT_LOSSLESS_FORMATS.includes(t.format)) {
     const bd = t.bit_depth ? `${t.bit_depth}-bit` : '';
     const sr = t.min_sample_rate ? `≥${t.min_sample_rate / 1000}kHz` : '';
-    const detail = [bd, sr].filter(Boolean).join('/');
+    const max = t.max_sample_rate ? `≤${t.max_sample_rate / 1000}kHz` : '';
+    const detail = [bd, sr, max].filter(Boolean).join('/');
     return detail ? `${fmt} ${detail}` : fmt;
   }
   return t.min_bitrate ? `${fmt} ≥${t.min_bitrate}kbps` : fmt;
@@ -188,6 +195,7 @@ export function extrasFromConfig(settings: SettingsPayload): Extras {
     lossyCodec: codec,
     lossyBitrate: lossyBitrateFor(codec, scalar(settings.lossy_copy?.bitrate) || '320'),
     lossyDeleteOriginal: settings.lossy_copy?.delete_original === true,
+    lossyFromLossy: false,
   };
 }
 
@@ -209,6 +217,7 @@ export function extrasFrom(profile: ServerProfile, previous: Extras): Extras {
     lossyCodec: text('lossy_copy_codec', previous.lossyCodec),
     lossyBitrate: text('lossy_copy_bitrate', previous.lossyBitrate),
     lossyDeleteOriginal: flag('lossy_copy_delete_original', previous.lossyDeleteOriginal),
+    lossyFromLossy: flag('lossy_copy_from_lossy', previous.lossyFromLossy),
   };
 }
 
@@ -219,6 +228,7 @@ export function collectLadder(ladder: Ladder) {
     if (t.label) out.label = t.label;
     if (t.bit_depth) out.bit_depth = t.bit_depth;
     if (t.min_sample_rate) out.min_sample_rate = t.min_sample_rate;
+    if (t.max_sample_rate) out.max_sample_rate = t.max_sample_rate;
     if (t.min_bitrate) out.min_bitrate = t.min_bitrate;
     return out;
   });
@@ -249,6 +259,7 @@ export function collectBundle(ladder: Ladder, extras: Extras) {
     lossy_copy_codec: extras.lossyCodec || 'mp3',
     lossy_copy_bitrate: extras.lossyBitrate || '320',
     lossy_copy_delete_original: extras.lossyDeleteOriginal,
+    lossy_copy_from_lossy: extras.lossyFromLossy,
   };
 }
 
@@ -259,6 +270,7 @@ export interface AddFields {
   format: string;
   bitDepth: string;
   sampleRate: string;
+  maxSampleRate: string;
   bitrate: string;
   custom: string;
 }
@@ -267,6 +279,7 @@ export const EMPTY_ADD: AddFields = {
   format: 'group:lossless',
   bitDepth: '',
   sampleRate: '',
+  maxSampleRate: '',
   bitrate: '320',
   custom: '320',
 };
@@ -279,16 +292,19 @@ export function addTargets(list: RankedTarget[], fields: AddFields): RankedTarge
   if (rtSelectionIsLossless(value)) {
     if (fields.bitDepth) constraints.bit_depth = parseInt(fields.bitDepth, 10);
     if (fields.sampleRate) constraints.min_sample_rate = parseInt(fields.sampleRate, 10);
+    if (fields.maxSampleRate) constraints.max_sample_rate = parseInt(fields.maxSampleRate, 10);
   } else {
     const bitrate = fields.bitrate === 'custom' ? fields.custom : fields.bitrate;
     if (bitrate) constraints.min_bitrate = parseInt(bitrate, 10);
   }
   const sig = (t: RankedTarget) =>
-    `${t.format}|${t.bit_depth || ''}|${t.min_sample_rate || ''}|${t.min_bitrate || ''}`;
+    `${t.format}|${t.bit_depth || ''}|${t.min_sample_rate || ''}|${t.max_sample_rate || ''}|${t.min_bitrate || ''}`;
   const existing = new Set(list.map(sig));
   const out = [...list];
   for (const format of RT_GROUPS[value] || [value]) {
     const target: RankedTarget = { format, ...constraints };
+    // DSD runs at MHz rates: a kHz cap would make a DSF target match nothing
+    if (format === 'dsf') delete target.max_sample_rate;
     if (existing.has(sig(target))) continue;
     target.label = rtLabel(target);
     out.push(target);

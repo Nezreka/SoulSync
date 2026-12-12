@@ -147,7 +147,9 @@ describe('video header', () => {
   });
 
   it('dates the quiet line by completed_at', () => {
-    const now = Date.now();
+    // midday, so five minutes ago is today whenever the suite runs (it
+    // failed on a run just after midnight)
+    const now = new Date(2026, 5, 15, 12, 0, 0).getTime();
     expect(
       videoQuiet([v({ status: 'completed', completed_at: utc(5 * 60_000, now) })], now),
     ).toMatch(/1 finished today/);

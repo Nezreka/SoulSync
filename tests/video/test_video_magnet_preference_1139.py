@@ -91,7 +91,7 @@ def test_both_frontend_payloads_send_the_magnet():
 def test_grab_forwards_the_fallback_to_the_torrent_client(monkeypatch):
     seen = {}
 
-    def _fake(url, *, save_path=None, fallback_magnet=None):
+    def _fake(url, *, save_path=None, fallback_magnet=None, **_kw):
         seen.update(url=url, fallback=fallback_magnet)
         return {'ok': True, 'ref': 'h'}
 
@@ -124,7 +124,7 @@ def test_grab_torrent_hands_the_fallback_to_add_torrent_smart(monkeypatch):
         def is_configured(self):
             return True
 
-    async def _smart(adapter, url, category='soulsync', save_path=None, fallback_magnet=None):
+    async def _smart(adapter, url, category='soulsync', save_path=None, fallback_magnet=None, **_kw):
         seen.update(url=url, fallback=fallback_magnet)
         return 'hash'
 

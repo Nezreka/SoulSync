@@ -15,6 +15,7 @@ import {
   MusicTags,
   artList,
   fillEmptyTags,
+  normalizeLyricsSources,
   postProcessingSummary,
   whisperLyricsLanguageOptions,
   whisperLyricsModelOptions,
@@ -69,6 +70,25 @@ describe('the rules', () => {
     expect(artList(['itunes', 'bogus', 'itunes', 'caa'], ['caa', 'deezer'])).toEqual({
       order: ['itunes', 'caa', 'deezer'],
       enabled: { itunes: true, caa: true, deezer: false },
+    });
+    expect(
+      normalizeLyricsSources({
+        order: ['paxsenix', 'bogus'],
+        enabled: { musixmatch: true },
+        prefer_word_synced: false,
+      }),
+    ).toMatchObject({
+      order: [
+        'paxsenix',
+        'lrclib',
+        'lyricsplus',
+        'betterlyrics',
+        'lrcred',
+        'netease',
+        'musixmatch',
+      ],
+      enabled: { lrclib: true, paxsenix: false, musixmatch: true },
+      prefer_word_synced: false,
     });
   });
 });
@@ -321,5 +341,17 @@ describe('Whisper lyrics (#2448)', () => {
     ]);
     expect(whisperLyricsLanguageOptions('ca').at(-1)).toEqual({ value: 'ca', label: 'ca' });
     expect(whisperLyricsLanguageOptions('it').filter((o) => o.value === 'it')).toHaveLength(1);
+  });
+});
+
+describe('Preferred script (Phase 10)', () => {
+  it('defaults to original and saves metadata_enhancement.preferred_script', async () => {
+    act(() => store.hydrate({ metadata_enhancement: {} }));
+    cards();
+    const sel = document.getElementById('preferred-script') as HTMLSelectElement;
+    expect(sel.value).toBe('original');
+    fireEvent.change(sel, { target: { value: 'romanised' } });
+    await act(() => store.flush());
+    expect(saved().metadata_enhancement).toEqual({ preferred_script: 'romanised' });
   });
 });

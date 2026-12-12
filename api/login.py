@@ -223,7 +223,6 @@ def plex_signin_check():
     try:
         import requests as _requests
         from core.security import plex_signin
-        from core.security.signup_defaults import signup_access
         cid = plex_signin.client_identifier(config_manager)
         try:
             account_token = plex_signin.check_pin(cid, pin_id)
@@ -241,29 +240,95 @@ def plex_signin_check():
         if not account_token:
             return jsonify({'success': True, 'pending': True})
         session.pop('plex_signin_pin', None)
-        plex = get_plex_client() if get_plex_client else None
-        machine = plex_signin.server_machine_id(plex)
-        if not machine:
-            return jsonify({'success': False, 'error': "SoulSync isn't connected to a Plex server"}), 503
-        account = plex_signin.resolve_account(account_token, machine)
-        database = get_database()
-        # new people start as the sign-up template (#2166); the old sign-up
-        # settings move there the first time
-        from core.permission_store import move_signup_settings
-        move_signup_settings(database, config_manager.get)
-        result = plex_signin.sign_in(
-            database, account,
-            allow_create=bool(config_manager.get('security.plex_signin_auto_create', True)),
-            default_can_download=bool(config_manager.get('security.plex_signin_default_can_download', False)),
-            access=signup_access(config_manager.get),
-        )
-        if result.error:
-            return jsonify({'success': False, 'error': result.error}), 403
-        _complete_sign_in(database, result.profile_id)
-        profile = database.get_profile(result.profile_id) or {}
-        return jsonify({'success': True, 'pending': False, 'created': result.created, 'profile': {
-            'id': result.profile_id, 'name': profile.get('name'), 'is_admin': bool(profile.get('is_admin')),
-        }})
+        # #2612: a plex home holds several people. offer them, the way plex
+        # web does; the pick signs in as that person (/api/auth/plex/home)
+        from core.security import plex_home
+        users = plex_home.home_users(account_token)
+        if len(users) > 1:
+            session['plex_home_key'] = plex_home.hold(account_token, users)
+            return jsonify({'success': True, 'pending': False, 'choose': True,
+                            'users': plex_home.public_users(users)})
+        return _finish_plex_sign_in(account_token)
+    except Exception as e:
+        logger.error(f"Plex sign-in failed: {e}")
+        return jsonify({'success': False, 'error': "Plex sign-in failed. Try again."}), 502
+
+
+def _finish_plex_sign_in(account_token):
+    """sign in as the plex account this token is: this server's access and
+    ownership read from the token itself, then the profile it maps to"""
+    from core.security import plex_signin
+    from core.security.signup_defaults import signup_access
+    plex = get_plex_client() if get_plex_client else None
+    machine = plex_signin.server_machine_id(plex)
+    if not machine:
+        return jsonify({'success': False, 'error': "SoulSync isn't connected to a Plex server"}), 503
+    account = plex_signin.resolve_account(account_token, machine)
+    database = get_database()
+    # new people start as the sign-up template (#2166); the old sign-up
+    # settings move there the first time
+    from core.permission_store import move_signup_settings
+    move_signup_settings(database, config_manager.get)
+    result = plex_signin.sign_in(
+        database, account,
+        allow_create=bool(config_manager.get('security.plex_signin_auto_create', True)),
+        default_can_download=bool(config_manager.get('security.plex_signin_default_can_download', False)),
+        access=signup_access(config_manager.get),
+    )
+    if result.error:
+        return jsonify({'success': False, 'error': result.error}), 403
+    _complete_sign_in(database, result.profile_id)
+    profile = database.get_profile(result.profile_id) or {}
+    return jsonify({'success': True, 'pending': False, 'created': result.created, 'profile': {
+        'id': result.profile_id, 'name': profile.get('name'), 'is_admin': bool(profile.get('is_admin')),
+    }})
+
+
+@bp.route('/api/auth/plex/home', methods=['POST'])
+@public
+def plex_signin_home_user():
+    """sign in as the plex home user picked after plex approved (#2612).
+
+    plex.tv switches the approved account to that user, checking their pin
+    itself. who they are comes from the switched token: a managed user is
+    never the server's owner, so never the admin, whoever runs the home."""
+    closed = _closed_by_oidc_only()
+    if closed:
+        return closed
+    if not _plex_signin_enabled():
+        return jsonify({'success': False, 'error': 'Plex sign-in is turned off'}), 403
+    from core.security import plex_home
+    key = session.get('plex_home_key')
+    pending = plex_home.held(key)
+    if pending is None:
+        session.pop('plex_home_key', None)
+        return jsonify({'success': False, 'expired': True,
+                        'error': 'Plex sign-in expired. Try again.'}), 410
+    body = request.get_json(silent=True) or {}
+    user_id = str(body.get('user_id') or '')
+    user = next((u for u in pending.users if u['id'] == user_id), None)
+    if user is None:
+        return jsonify({'success': False, 'error': 'Pick someone from the list'}), 400
+    pin = str(body.get('pin') or '').strip()
+    if user['protected'] and not pin:
+        return jsonify({'success': False, 'error': f"Enter {user['title']}'s PIN"}), 400
+    try:
+        with pending.lock:
+            token = plex_home.switch_home_user(pending.account_token, user_id, pin)
+    except plex_home.WrongPin:
+        used_up = plex_home.wrong_pin(key)
+        if used_up:
+            session.pop('plex_home_key', None)
+            return jsonify({'success': False, 'expired': True,
+                            'error': 'Too many wrong PINs. Start Plex sign-in again.'}), 403
+        return jsonify({'success': False, 'error': "That PIN isn't right"}), 403
+    except Exception as e:
+        logger.error(f"Plex sign-in: switching home user failed: {e}")
+        return jsonify({'success': False, 'error': "Couldn't reach Plex. Try again."}), 502
+    plex_home.drop(key)
+    session.pop('plex_home_key', None)
+    try:
+        return _finish_plex_sign_in(token)
     except Exception as e:
         logger.error(f"Plex sign-in failed: {e}")
         return jsonify({'success': False, 'error': "Plex sign-in failed. Try again."}), 502

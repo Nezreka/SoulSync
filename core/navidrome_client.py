@@ -1088,18 +1088,32 @@ class NavidromeClient(MediaServerBase):
             logger.error(f"Error getting recently added albums from Navidrome: {e}")
             return []
 
-    def get_album_census(self) -> Optional[List[Dict[str, Any]]]:
+    def get_album_census(self, should_stop=None, on_page=None) -> Optional[List[Dict[str, Any]]]:
         """every album in the library (the selected music folder), as Navidrome
         lists them: raw getAlbumList2 entries with id, songCount and artistId.
         500 a page, so a 5,000-album library is 10 requests. None when a page
-        fails, so a short answer is never mistaken for a smaller library."""
+        fails, so a short answer is never mistaken for a smaller library.
+
+        ``should_stop`` is asked before every page (a stopped update gave up
+        only after the whole list: about 500 pages, up to two hours, on a
+        250k-album library); a stop answers None too. ``on_page(count)`` is
+        called after every page, the update's sign of life."""
         if not self.ensure_connection():
             return None
         albums: List[Dict[str, Any]] = []
+        seen: set = set()
         offset = 0
         page = 500
         while True:
-            params = {'type': 'alphabeticalByName', 'size': page, 'offset': offset}
+            if should_stop is not None and should_stop():
+                return None
+            # newest first, not alphabetical: Navidrome pays for the offset,
+            # and by name a page deep in a 250k-album list took 27s against
+            # 3s for the first one (8s by date): the census went from about
+            # three hours to under one. an album added meanwhile lands at the
+            # front and pushes the rest back, so it shows up twice (dropped
+            # below), never not at all
+            params = {'type': 'newest', 'size': page, 'offset': offset}
             if self.music_folder_id:
                 params['musicFolderId'] = self.music_folder_id
             response = self._make_request('getAlbumList2', params)
@@ -1108,7 +1122,15 @@ class NavidromeClient(MediaServerBase):
             batch = response.get('albumList2', {}).get('album', [])
             if not isinstance(batch, list):
                 batch = [batch] if batch else []
-            albums.extend(a for a in batch if isinstance(a, dict) and a.get('id'))
+            for a in batch:
+                if isinstance(a, dict) and a.get('id') and a['id'] not in seen:
+                    seen.add(a['id'])
+                    albums.append(a)
+            if on_page is not None:
+                try:
+                    on_page(len(albums))
+                except Exception as exc:  # noqa: BLE001 - a progress hook never stops the read
+                    logger.debug(f"census progress hook failed: {exc}")
             if len(batch) < page or offset > 1_000_000:
                 return albums
             offset += page

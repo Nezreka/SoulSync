@@ -4,6 +4,12 @@ import clsx from 'clsx';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { cardGridStyle } from '@/components/card-size';
+import {
+  movieHref,
+  openInPlayer,
+  showHref,
+  usePlayable,
+} from '@/features/video-library/play-in-player';
 import { cardFadeIn } from '@/routes/library/-ui/card-fade';
 
 import type { Facets, FileRow, ShelfLife, Side, Sort, TitleRow } from './types';
@@ -27,8 +33,18 @@ const STILL =
   typeof window !== 'undefined' &&
   Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 
-export function posterUrl(kind: 'movie' | 'show', id: number, width = POSTER_W) {
-  return `/api/video/poster/${kind}/${id}?w=${width}`;
+/** ``version`` (an overlay's applied time, #2491) changes the address when
+ *  the poster changes, so the browser asks for the new one at once */
+export function posterUrl(
+  kind: 'movie' | 'show',
+  id: number,
+  width = POSTER_W,
+  version?: string | null,
+) {
+  return (
+    `/api/video/poster/${kind}/${id}?w=${width}` +
+    (version ? `&v=${encodeURIComponent(version)}` : '')
+  );
 }
 
 function Poster({ row, small = false }: { row: TitleRow; small?: boolean }) {
@@ -45,7 +61,7 @@ function Poster({ row, small = false }: { row: TitleRow; small?: boolean }) {
   return (
     <img
       className={clsx(s.posterImg, small && s.posterSmall)}
-      src={posterUrl(row.kind, row.id, small ? 92 : POSTER_W)}
+      src={posterUrl(row.kind, row.id, small ? 92 : POSTER_W, row.overlay_at)}
       alt=""
       loading="lazy"
       decoding="async"
@@ -141,6 +157,61 @@ export function ShelfBadge({ value, threshold }: { value?: ShelfLife; threshold:
 
 /* ── posters ──────────────────────────────────────────────────────────────── */
 
+/**
+ * #2492: SoulSync's own quality badge on a poster. Off over a poster with an
+ * overlay, its own logos would sit under the badge; or off everywhere. It's
+ * the page's decoration only: the poster, its overlay and the title's quality
+ * are untouched. Kept per browser, like the poster size.
+ */
+export type PosterBadge = 'always' | 'overlay' | 'never';
+
+const BADGE_KEY = 'vmgr:posterBadge';
+
+export function rememberedPosterBadge(): PosterBadge {
+  try {
+    const got = window.localStorage.getItem(BADGE_KEY);
+    return got === 'overlay' || got === 'never' ? got : 'always';
+  } catch {
+    return 'always';
+  }
+}
+
+export function rememberPosterBadge(value: PosterBadge) {
+  try {
+    window.localStorage.setItem(BADGE_KEY, value);
+  } catch {
+    /* private mode: it just isn't kept */
+  }
+}
+
+/** the quality badge shows on this poster */
+export function showsQualityBadge(row: Pick<TitleRow, 'overlay'>, badge: PosterBadge): boolean {
+  return badge === 'always' || (badge === 'overlay' && !row.overlay);
+}
+
+export function PosterBadgeMenu({
+  value,
+  onChange,
+}: {
+  value: PosterBadge;
+  onChange: (next: PosterBadge) => void;
+}) {
+  return (
+    <label className={s.sortLabel} title="SoulSync's quality badge on each poster">
+      <span>Quality badge</span>
+      <select
+        className={s.sortSelect}
+        value={value}
+        onChange={(e) => onChange(e.target.value as PosterBadge)}
+      >
+        <option value="always">On every poster</option>
+        <option value="overlay">Not over overlays</option>
+        <option value="never">Off</option>
+      </select>
+    </label>
+  );
+}
+
 export function PosterGrid({
   rows,
   side,
@@ -151,6 +222,7 @@ export function PosterGrid({
   onToggle,
   onEdit,
   shelfThreshold = null,
+  badge = 'always',
 }: {
   rows: TitleRow[];
   side: Side;
@@ -163,7 +235,13 @@ export function PosterGrid({
   onEdit: (row: TitleRow) => void;
   /** the Shelf Life job's threshold, only while it is on and has scored */
   shelfThreshold?: number | null;
+  /** #2492: where SoulSync's own quality badge shows */
+  badge?: PosterBadge;
 }) {
+  // Play / Resume in soulsync's player for the owned ones this profile can play (#2525)
+  const playable = usePlayable(
+    rows.filter((r) => r.owned).map((r) => ({ kind: r.kind, id: r.id })),
+  );
   return (
     <div
       className={clsx(s.grid, loading && s.dim)}
@@ -172,6 +250,7 @@ export function PosterGrid({
     >
       {rows.map((row, index) => {
         const picked = selected.has(row.id);
+        const play = !selecting ? playable.get(`${row.kind}:${row.id}`) : undefined;
         const owned = row.episodes_owned ?? 0;
         const total = row.episodes_total ?? 0;
         return (
@@ -195,9 +274,11 @@ export function PosterGrid({
             >
               <Poster row={row} />
               {row.resolution ? (
-                <span className={s.cardRes}>
-                  <ResBadge label={row.resolution} />
-                </span>
+                showsQualityBadge(row, badge) ? (
+                  <span className={s.cardRes}>
+                    <ResBadge label={row.resolution} />
+                  </span>
+                ) : null
               ) : !row.owned ? (
                 <span className={s.cardRes}>
                   <span className={s.res}>Wanted</span>
@@ -209,6 +290,21 @@ export function PosterGrid({
                 </span>
               ) : null}
             </a>
+            {play?.play ? (
+              <button
+                type="button"
+                className={clsx(s.cardPlay, play.resume && s.cardPlayResume)}
+                aria-label={`${play.resume ? 'Resume' : 'Play'} ${row.title} in the player`}
+                title={`${play.resume ? 'Resume' : 'Play'} in the SoulSync player`}
+                onClick={() =>
+                  openInPlayer(row.kind === 'movie' ? movieHref(row.id) : showHref(row.id))
+                }
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M8 5.5v13l11-6.5z" fill="currentColor" />
+                </svg>
+              </button>
+            ) : null}
             <span className={s.cardCheck}>
               <Check
                 checked={picked}

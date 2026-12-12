@@ -161,6 +161,15 @@ def register_routes(bp):
         if data is None:
             return jsonify({"error": "not found"}), 404
         data["can_manage"] = _is_admin()
+        # #2565: a stream folder can play it ({state, type}, never where)
+        if kind == "movie":
+            try:
+                from core.video.stream_links import stream_for
+                link = stream_for(db, "movie", item_id)
+                data["stream"] = ({"state": link["state"], "type": link["type"], "error": link["error"]}
+                                  if link else None)
+            except Exception:  # noqa: BLE001 - the page shows without it
+                data["stream"] = None
         return jsonify(data if _is_admin() else _strip_paths(data))
 
     @bp.route("/files/<int:file_id>/rename-plan", methods=["GET"])

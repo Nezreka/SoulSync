@@ -85,7 +85,7 @@ def dump_tags(path: Path) -> Dict[str, Any]:
             if frame.FrameID in _VOLATILE or key.split(":", 1)[0] in _VOLATILE:
                 continue
             entry: Dict[str, Any] = {"frame": frame.FrameID}
-            for attr in ("text", "desc", "lang", "owner", "email", "rating", "count", "mime", "type", "format"):
+            for attr in ("text", "desc", "lang", "owner", "email", "rating", "count", "mime", "type", "format", "people"):
                 if hasattr(frame, attr):
                     entry[attr] = getattr(frame, attr)
             if isinstance(frame, APIC):

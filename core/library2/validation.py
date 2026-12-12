@@ -225,9 +225,14 @@ def validate_tags(conn, file_id, tags, config):
         return {'status': 'unknown', 'checks': {}, 'source': 'file', 'checked_at': datetime.now(timezone.utc).isoformat()}
     data = _db_data_for_row(conn, rows[0])
     checks = {}
-    for diff in build_tag_diff(tags, data):
+    for diff in build_tag_diff(tags, data, keep_version_titles=True):
         key = 'albumartist' if diff['file_key'] == 'album_artist' else diff['file_key']
         if key not in EXPECTED_TAGS or key == 'cover':
+            continue
+        if key == 'title' and diff.get('reason') == 'version_word':
+            # the file names a version the library's title lacks (#2549):
+            # kept on the record, never a fix that strips it
+            checks[key] = 'differs'
             continue
         # Empty in the file AND the catalogue: a retag has nothing to write, so
         # "missing" would raise a finding whose fix can only fail its re-check.
@@ -258,7 +263,9 @@ def validate_tags(conn, file_id, tags, config):
 
 
 _JSON_LINKS = {'key': None, 'at': 0.0, 'links': {}}
-_JSON_LINKS_TTL = 60.0
+# a finding whose details were edited to name a file is seen within this
+# long; new findings are added as they come (_json_file_links)
+_JSON_LINKS_TTL = 300.0
 
 
 def _json_file_links(conn):
@@ -285,21 +292,48 @@ def _json_file_links(conn):
     key = (db_file, count, newest)
     now = time.monotonic()
     cached = _JSON_LINKS['key']
-    if (cached is not None and cached[0] == db_file and cached[2] == newest
-            and (count or 0) <= (cached[1] or 0) and now - _JSON_LINKS['at'] < _JSON_LINKS_TTL):
+    same_db = cached is not None and cached[0] == db_file
+    # a map only out of date by age is not rebuilt inside someone's write
+    # transaction: the whole pass (70k findings, 5-7 s) held the write lock
+    # for every writer of the process. the next warm_finding_links, outside
+    # a transaction, rebuilds it (and past three times the age, a caller that
+    # only ever asks inside transactions gets it rebuilt anyway)
+    age = now - _JSON_LINKS['at']
+    fresh = same_db and (age < _JSON_LINKS_TTL or (
+        getattr(conn, "in_transaction", False) and age < 3 * _JSON_LINKS_TTL))
+    if fresh and cached[2] == newest and (count or 0) <= (cached[1] or 0):
         _JSON_LINKS['key'] = key
         return _JSON_LINKS['links']
+    # only newer findings since the map was built: read just those. a job
+    # filing findings one by one rebuilt the whole map (49k findings, 93mb of
+    # json, 2.5s) for every finding it filed. the map's age is kept, so the
+    # whole pass still runs once a minute
+    grown = (count or 0) - (cached[1] or 0) if fresh else None
+    if (fresh and cached[2] is not None and newest is not None and newest > cached[2]
+            and grown is not None and grown <= newest - cached[2]):
+        links = _JSON_LINKS['links']
+        _add_json_links(links, conn.execute(
+            _JSON_LINKS_SQL + " AND id > ?", (cached[2],)))
+        _JSON_LINKS['key'] = key
+        return links
     links = {}
-    for finding_id, lv2, val in conn.execute(
-            "SELECT id, json_extract(details_json,'$.library_v2.file_id'), "
-            "json_extract(details_json,'$.validation.file_id') FROM repair_findings "
-            "WHERE status='pending' AND details_json LIKE '%file_id%' "
-            "AND json_valid(details_json)"):
+    _add_json_links(links, conn.execute(_JSON_LINKS_SQL))
+    _JSON_LINKS.update(key=key, at=now, links=links)
+    return links
+
+
+_JSON_LINKS_SQL = (
+    "SELECT id, json_extract(details_json,'$.library_v2.file_id'), "
+    "json_extract(details_json,'$.validation.file_id') FROM repair_findings "
+    "WHERE status='pending' AND details_json LIKE '%file_id%' "
+    "AND json_valid(details_json)")
+
+
+def _add_json_links(links, rows):
+    for finding_id, lv2, val in rows:
         for value in (lv2, val):
             if value is not None:
                 links.setdefault(str(value).strip(), set()).add(finding_id)
-    _JSON_LINKS.update(key=key, at=now, links=links)
-    return links
 
 
 def warm_finding_links(conn):
@@ -490,7 +524,24 @@ def album_is_hand_tagged(conn, track_id) -> bool:
         return False
 
 
-def persist_validation(conn, file_id, validation):
+def retag_job_on(config) -> bool:
+    """is Library Re-tag switched on? the scan only files new Re-tag findings
+    when it is: switched off, nothing should keep showing up (#2576).
+    off by default, like the job; an unreadable setting counts as off"""
+    if config is None:
+        try:
+            from core.metadata.common import get_config_manager
+            config = get_config_manager()
+        except Exception:  # noqa: BLE001 - no config: the job's default
+            return False
+    try:
+        job = config.get('repair.jobs.library_retag', {}) or {}
+    except Exception:  # noqa: BLE001
+        return False
+    return isinstance(job, dict) and job.get('enabled') is True
+
+
+def persist_validation(conn, file_id, validation, config=None):
     """Called inside the same transaction as file observations; no file writes."""
     file = dict(conn.execute('SELECT * FROM lib2_track_files WHERE id=?', (file_id,)).fetchone())
     findings = linked_findings(conn, file)
@@ -530,6 +581,17 @@ def persist_validation(conn, file_id, validation):
     from core.library.read_only import skips_finding
     if issues and skips_finding('library_retag', file['path']):
         issues = {}   # a read-only folder: a re-tag can never be applied there
+    if issues and not current and not retag_job_on(config):
+        # Re-tag is switched off (#2576): only what tag fill writes on its own
+        # gets a finding (fill drains them and closes each one). a difference
+        # only Re-tag would replace is left alone, so nothing piles up under
+        # a job that is off
+        from core.library2.tag_fill import fill_mode
+        mode = fill_mode(config)
+        if mode == 'off':
+            issues = {}
+        elif mode != 'update':
+            issues = {k: v for k, v in issues.items() if v == 'missing'}
     if issues and not current and not any(f['finding_type'] == 'library_retag' for f in findings) and conn.execute("SELECT 1 FROM sqlite_master WHERE name='repair_findings'").fetchone():
         dismissed = conn.execute("SELECT 1 FROM repair_findings WHERE finding_type='library_retag' AND file_path=? AND status='dismissed'", (file['path'],)).fetchone()
         if not dismissed:
@@ -669,6 +731,23 @@ def _tag_now_matches(tags, key, wanted) -> bool:
         return False
 
 
+def _agrees_with_library_now(conn, file, tags, key) -> bool:
+    """the file's tag agrees with what the library holds NOW for this row
+    (or the library holds nothing for it any more). a finding keeps the
+    library value from the day it was scanned: once the library changed or
+    lost it, the file could never match that and the finding never closed
+    (#2624)"""
+    track_id = file.get('track_id') if hasattr(file, 'get') else None
+    if not track_id:
+        return False
+    try:
+        from core.library2.retag import stored_differences
+        return key not in stored_differences(conn, int(track_id), tags, [key])
+    except Exception as exc:  # noqa: BLE001 - unverified stays unverified
+        logging.getLogger(__name__).debug("current library value for %s not compared: %s", key, exc)
+        return False
+
+
 def _no_cover_to_give(conn, file) -> bool:
     """the file's album has no stored picture and no cover picked by hand,
     so a re-tag has no cover to embed or write next to it"""
@@ -714,7 +793,8 @@ def finding_verified(conn, finding, files):
                     # finding that only wrote them could never close: 1,536
                     # of one library's 1,749. they are confirmed the direct
                     # way, by what is in the file now.
-                    if not _tag_now_matches(tags, k, _diff_rows(details)[k].get('db_value')):
+                    if not _tag_now_matches(tags, k, _diff_rows(details)[k].get('db_value')) \
+                            and not _agrees_with_library_now(conn, file, tags, k):
                         return False
                     continue
                 if state == 'missing' and k in ('cover', 'artwork_sidecar') and _no_cover_to_give(conn, file):

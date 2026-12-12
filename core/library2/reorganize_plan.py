@@ -627,6 +627,11 @@ def plan_album_reorganize(
             record_type=filing["type"],
             type_source=filing["source"],
         )
+        # a file the library already has keeps the library folder it is in
+        # (#2332, core/library_rules.py): reorganize renames inside it and
+        # never moves an album to another library by a name lookup
+        context["_library_current_path"] = resolved or ""
+        context["_library_album_id"] = int(album_id)
         exact_id = _exact_upload_id(conn, track["id"], db_path)
         if exact_id:
             # an exact soundcloud upload's file: its import filed it with its

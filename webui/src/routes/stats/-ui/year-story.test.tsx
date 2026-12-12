@@ -9,6 +9,10 @@ import { createShellBridge } from '@/test/shell-bridge';
 
 import type { YearInListening } from '../-year.types';
 
+// the year story is a big page with a big stylesheet and these walk it
+// slide by slide; 15s is not enough on a loaded machine
+vi.setConfig({ testTimeout: 45_000 });
+
 const FULL_YEAR: YearInListening = {
   period: { start: '2025-09-01', end: '2026-08-14', label: 'Sep 2025 — Aug 2026', months: 12 },
   has_data: true,

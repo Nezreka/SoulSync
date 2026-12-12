@@ -127,11 +127,15 @@ def test_lyrics_by_track_id_finds_the_file_itself(client, monkeypatch, tmp_path)
         conn.commit()
     monkeypatch.setattr("database.music_database.get_database", lambda *a, **k: db)
     asked = []
-    monkeypatch.setattr(stats, "lyrics_answer", lambda *a: asked.append(a) or (
+    kw = []
+    monkeypatch.setattr(stats, "lyrics_answer", lambda *a, **k: asked.append(a) or kw.append(k) or (
         {"success": True, "synced": "[00:01.00] hi", "plain": "hi", "source": "sidecar"}, 200))
     body = client.get(f"/api/player/lyrics/track/{tid}").get_json()
     assert body["synced"] == "[00:01.00] hi"
     assert asked == [("Geyser", "Mitski", "Be the Cowboy", 143, str(tmp_path / "a.mkv"))]
+    # the lyrics wave asks every source, by isrc when the song has one
+    assert kw[0]["multi_source"] is True and kw[0]["isrc"] is None
+    assert kw[0]["source_override"] is None and kw[0]["skip_cache"] is False
 
 
 def test_lyrics_for_a_track_this_profile_cant_play(client, monkeypatch):
@@ -142,3 +146,12 @@ def test_lyrics_for_a_track_this_profile_cant_play(client, monkeypatch):
     monkeypatch.setattr(P, "resolve", refuse)
     res = client.get("/api/player/lyrics/track/5")
     assert res.status_code == 404 and res.get_json()["error"] == "not_found"
+
+
+def test_the_probe_says_when_the_picture_is_interlaced():
+    def video(order):
+        return K.parse_probe({"streams": [{"codec_type": "video", "codec_name": "h264", "field_order": order}]})["video"][0]
+    assert video("tt")["interlaced"] is True
+    assert video("bb")["interlaced"] is True
+    assert "interlaced" not in video("progressive")
+    assert "interlaced" not in video(None)

@@ -13,7 +13,7 @@ the duplicate detector that replaced it pairs exactly what it paired.
 from __future__ import annotations
 
 import re
-from typing import FrozenSet, Pattern
+from typing import Any, FrozenSet, Pattern
 
 RECORDING: Pattern[str] = re.compile(
     r"\b(live|acoustic|unplugged|remix|remixed|rmx|demo|instrumental|karaoke|"
@@ -39,3 +39,35 @@ def version_words(title: str, pattern: Pattern[str] = RECORDING) -> FrozenSet[st
 def versions_differ(one: str, two: str, pattern: Pattern[str] = RECORDING) -> bool:
     """the two titles name different versions of a song"""
     return version_words(one, pattern) != version_words(two, pattern)
+
+
+# a bracketed part, or a " - " tail, of a title
+_BRACKETED: Pattern[str] = re.compile(r"\s*[\(\[\{]([^\(\)\[\]\{\}]*)[\)\]\}]")
+_DASH_TAIL: Pattern[str] = re.compile(r"\s+[-–—]\s+(.+)$")
+
+
+def _fold(title: str) -> str:
+    import unicodedata
+    return " ".join(unicodedata.normalize("NFKC", title or "").casefold().split())
+
+
+def without_version_qualifier(title: str, pattern: Pattern[str] = RECORDING) -> str:
+    """``title`` with every bracketed part or " - " tail that names a version
+    taken out: "Song (Toy Shop) (Instrumental)" is "Song (Toy Shop)".
+    a version word in the song's own name ("Live Forever") stays."""
+    text = _BRACKETED.sub(lambda m: "" if pattern.search(m.group(1)) else m.group(0), title or "")
+    tail = _DASH_TAIL.search(text)
+    if tail and pattern.search(tail.group(1)):
+        text = text[:tail.start()]
+    return text.strip()
+
+
+def drops_version_qualifier(fuller: Any, plain: Any, pattern: Pattern[str] = RECORDING) -> bool:
+    """``plain`` is ``fuller`` with its version qualifier dropped and nothing
+    else changed: "Song (Instrumental)" and "Song". a different song that only
+    shares a version word ("Live Forever" and "Wonderwall") is not (#2549)."""
+    if not fuller or not plain:
+        return False
+    fuller, plain = str(fuller), str(plain)
+    stripped = _fold(without_version_qualifier(fuller, pattern))
+    return stripped != _fold(fuller) and stripped == _fold(plain)

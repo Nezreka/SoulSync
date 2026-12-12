@@ -14,6 +14,7 @@ import type { PlaylistDetail } from '../-player.api';
 import { runtime } from '../-lib/format';
 import { albumArtwork, remoteImage } from '../-lib/images';
 import { playlistItems, songCount, songFromRow, sourceName } from '../-lib/playlists';
+import { sharePageLink } from '../-lib/share';
 import { playlistEdits, playlistQuery } from '../-player.api';
 import { DownloadButton } from '../-ui/download-button';
 import { CopyIcon, PencilIcon, PlusIcon, SearchIcon, ShuffleIcon, TrashIcon } from '../-ui/icons';
@@ -275,6 +276,18 @@ function PlaylistPage() {
             >
               <ShuffleIcon />
               Shuffle
+            </button>
+            <button
+              type="button"
+              className={k.btn}
+              onClick={() => {
+                void sharePageLink({ title: p.name }).then((out) => {
+                  if (out === 'copied') notify('Playlist link copied');
+                });
+              }}
+              data-nav
+            >
+              Share
             </button>
             {queue.length && playing ? (
               <>

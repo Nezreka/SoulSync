@@ -105,4 +105,25 @@ describe('player setup: Extras', () => {
     expect(gb(2.2e11)).toBe('205 GB');
     expect(gb(5e6)).toBe('5 MB');
   });
+  it('turns song analysis off and on, saved to the server', async () => {
+    mount();
+    const group = await screen.findByRole('radiogroup', { name: 'Song analysis' });
+    // no music block from an older server reads as on, the default
+    expect(within(group).getByRole('radio', { name: /^On/ })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    act(() => {
+      fireEvent.click(within(group).getByRole('radio', { name: /^Off/ }));
+    });
+    await waitFor(() =>
+      expect(puts).toContainEqual({ url: 'settings', body: { music_enabled: false } }),
+    );
+    act(() => {
+      fireEvent.click(within(group).getByRole('radio', { name: /^On/ }));
+    });
+    await waitFor(() =>
+      expect(puts).toContainEqual({ url: 'settings', body: { music_enabled: true } }),
+    );
+  });
 });

@@ -280,6 +280,36 @@ class GeniusWorker:
             if conn:
                 conn.close()
 
+    @staticmethod
+    def _usable_id(value: Any) -> Optional[int]:
+        """a stored Genius id as the number the api takes, or None.
+
+        ids arrive as ints, digit strings, raw bytes, and (#2600) as the
+        text of a bytes value, "b'9793834'": something once wrote str() of
+        a bytes tag value. that text is the same id written down wrong, so
+        it is read back exactly; anything else that isn't digits is refused,
+        never guessed at."""
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, int):
+            return value if value > 0 else None
+        if isinstance(value, (bytes, bytearray)):
+            value = bytes(value).decode("ascii", "ignore")
+        text = str(value or "").strip()
+        m = re.fullmatch(r"b(['\"])(\d+)\1", text)
+        if m:
+            text = m.group(2)
+        return int(text) if text.isdigit() and int(text) > 0 else None
+
+    def _direct_lookup_failed(self, entity_type: str, entity_id: int, name: str, existing_id: Any):
+        """an existing id that couldn't be used: the attempt is recorded, so
+        the retry window holds it back. returning without a record put the
+        same item first in the queue again a second later, forever (#2600).
+        the stored id is kept: it may be a manual match"""
+        self.stats['errors'] += 1
+        self._mark_status(entity_type, entity_id, 'error')
+        logger.debug("Preserving the stored Genius id for %s '%s' (%s)", entity_type, name, existing_id)
+
     def _process_artist(self, artist_id: int, artist_name: str):
         """Process an artist: search Genius, get full artist details.
         If the artist already has a genius_id (e.g. from manual match),
@@ -288,17 +318,23 @@ class GeniusWorker:
         # Check for existing ID (manual match) — use direct lookup instead of name search
         existing_id = self._get_existing_id('artist', artist_id)
         if existing_id:
+            usable = self._usable_id(existing_id)
+            if usable is None:
+                logger.warning("Stored Genius id %r for artist '%s' isn't a number: skipped until the retry window",
+                               existing_id, artist_name)
+                self._direct_lookup_failed('artist', artist_id, artist_name, existing_id)
+                return
             try:
-                full_artist = self.client.get_artist(int(existing_id))
+                full_artist = self.client.get_artist(usable)
                 if full_artist:
                     self._update_artist(artist_id, full_artist, full_artist)
                     self.stats['matched'] += 1
-                    logger.info(f"Enriched artist '{artist_name}' from existing Genius ID: {existing_id}")
+                    logger.info(f"Enriched artist '{artist_name}' from existing Genius ID: {usable}")
                     return
             except Exception as e:
-                logger.warning(f"Direct lookup failed for existing Genius ID {existing_id}: {e}")
-            # Direct lookup failed — don't overwrite manual match, just return
-            logger.debug(f"Preserving manual match for artist '{artist_name}' (Genius ID: {existing_id})")
+                logger.warning(f"Direct lookup failed for existing Genius ID {usable}: {e}")
+            # Direct lookup failed: don't overwrite a manual match
+            self._direct_lookup_failed('artist', artist_id, artist_name, existing_id)
             return
 
         result = self.client.search_artist(artist_name)
@@ -340,8 +376,14 @@ class GeniusWorker:
         # Check for existing ID (manual match) — use direct lookup instead of name search
         existing_id = self._get_existing_id('track', track_id)
         if existing_id:
+            usable = self._usable_id(existing_id)
+            if usable is None:
+                logger.warning("Stored Genius id %r for track '%s' isn't a number: skipped until the retry window",
+                               existing_id, track_name)
+                self._direct_lookup_failed('track', track_id, track_name, existing_id)
+                return
             try:
-                full_song = self.client.get_song(int(existing_id))
+                full_song = self.client.get_song(usable)
                 if full_song:
                     lyrics = None
                     song_url = full_song.get('url')
@@ -352,11 +394,11 @@ class GeniusWorker:
                             logger.debug("genius lyrics scrape: %s", _e)
                     self._update_track(track_id, full_song, full_song, lyrics)
                     self.stats['matched'] += 1
-                    logger.info(f"Enriched track '{track_name}' from existing Genius ID: {existing_id}")
+                    logger.info(f"Enriched track '{track_name}' from existing Genius ID: {usable}")
                     return
             except Exception as e:
-                logger.warning(f"Direct lookup failed for existing Genius ID {existing_id}: {e}")
-            logger.debug(f"Preserving manual match for track '{track_name}' (Genius ID: {existing_id})")
+                logger.warning(f"Direct lookup failed for existing Genius ID {usable}: {e}")
+            self._direct_lookup_failed('track', track_id, track_name, existing_id)
             return
 
         result = self.client.search_song(artist_name, track_name)

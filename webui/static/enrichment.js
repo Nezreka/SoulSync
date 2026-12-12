@@ -496,7 +496,12 @@ async function openCacheHealthModal() {
                     // explicit click, and refusing it because the schedule is
                     // off would be the least helpful possible answer.
                     const r = await fetch('/api/repair/jobs/cache_evictor/run', { method: 'POST' });
-                    if (!r.ok) throw new Error('HTTP ' + r.status);
+                    if (!r.ok) {
+                        // the server's own words, not a bare status code (#2478)
+                        let why = '';
+                        try { const j = await r.json(); why = (j && (j.error || j.message)) || ''; } catch (_) { /* not json */ }
+                        throw new Error(why || ('the server answered ' + r.status));
+                    }
                     cleanupBtn.textContent = 'Cleanup started';
                     if (note) note.textContent = 'Running in the background. Reopen this panel in a moment to see the new numbers.';
                 } catch (e) {

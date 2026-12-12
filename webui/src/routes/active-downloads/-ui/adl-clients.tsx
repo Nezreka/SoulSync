@@ -1483,7 +1483,7 @@ export function AdlClientsTab() {
           </div>
           <div className="dlc-strip-line">
             {typeName ? <b>{typeName}</b> : null}
-            {typeName && summaryBits.length ? ' · ' : ''}
+            {typeName ? ' · ' : ''}
             {summaryBits.join(', ') || 'Nothing in the list'}
             {avgRatio != null ? ` · average ratio ${avgRatio.toFixed(2)}` : ''}
             {activeAll.length ? (

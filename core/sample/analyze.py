@@ -190,8 +190,14 @@ def warm_dsp() -> None:
 def compute_peaks(file_path: str, buckets: int = 1500) -> Dict[str, Any]:
     """Min/max waveform peaks for the editor canvas.
 
-    Returns {"buckets": n, "duration_s": float, "min": [...], "max": [...]}.
-    ~0.1s for a 4-minute track — cheap enough to compute on demand and cache.
+    Returns {"buckets": n, "duration_s": float, "bucket_s": float,
+    "min": [...], "max": [...]}. ~0.1s for a 4-minute track — cheap enough to
+    compute on demand and cache.
+
+    bucket_s is the real length of one bucket: the samples are padded up to a
+    multiple of n, so a bucket is ceil(len/n) samples, a little more than
+    duration/n, and the last ones run past the end. The editor places bucket
+    i at i * bucket_s, so every resolution lines up with the playhead and grid.
     """
     import numpy as np
 
@@ -201,12 +207,16 @@ def compute_peaks(file_path: str, buckets: int = 1500) -> Dict[str, Any]:
     duration_s = float(len(mono) / sr)
 
     # Pad so the samples divide evenly, then one vectorized min/max.
-    padded_len = int(np.ceil(len(mono) / buckets) * buckets)
+    per_bucket = int(np.ceil(len(mono) / buckets))
+    padded_len = per_bucket * buckets
     padded = np.pad(mono, (0, padded_len - len(mono)))
     reshaped = padded.reshape(buckets, -1)
-    lo = reshaped.min(axis=1).astype(float).tolist()
-    hi = reshaped.max(axis=1).astype(float).tolist()
-    return {"buckets": buckets, "duration_s": round(duration_s, 3), "min": lo, "max": hi}
+    # 4 decimals is far finer than a pixel, and a 20000-bucket answer is a
+    # fraction of the size
+    lo = np.round(reshaped.min(axis=1).astype(float), 4).tolist()
+    hi = np.round(reshaped.max(axis=1).astype(float), 4).tolist()
+    return {"buckets": buckets, "duration_s": round(duration_s, 3),
+            "bucket_s": per_bucket / sr, "min": lo, "max": hi}
 
 
 def onsets_list(result: Dict[str, Any]) -> List[float]:

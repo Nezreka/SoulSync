@@ -671,6 +671,77 @@ CREATE TABLE IF NOT EXISTS video_title_copies (
     PRIMARY KEY (kind, tmdb_id, library_id)
 );
 
+-- Which video library each file sits in (#2501), by folder: a movie Plex
+-- keeps as one title with its 1080p file in Movies and its 4K file in Movies 4K
+-- is in both libraries, and each file answers to its own library's rules.
+-- Rewritten whole by core.video.libraries.attribute_files after every scan
+-- and folder change. Keyed by the file row's id AND path: a scan rewrites
+-- media_files and keeps a file's id while its path stays, so a row whose
+-- path no longer matches is simply not read. No foreign key on purpose (a
+-- rewrite deletes and re-inserts the file rows). library_id NULL: the file
+-- is in no library's folder.
+CREATE TABLE IF NOT EXISTS video_file_libraries (
+    media_file_id  INTEGER PRIMARY KEY,
+    relative_path  TEXT    NOT NULL,
+    movie_id       INTEGER,
+    episode_id     INTEGER,
+    library_id     INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_video_file_libraries_movie ON video_file_libraries(movie_id, library_id);
+
+-- Every library a title has files in (#2501), from video_file_libraries: the
+-- library filters and their counts read this, so a title with a 1080p and a
+-- 4K version shows under both libraries and once in the whole collection.
+-- movies.video_library_id / shows.video_library_id stay the title's main
+-- library (its largest file's), for everything that needs one answer.
+CREATE TABLE IF NOT EXISTS video_title_memberships (
+    kind        TEXT    NOT NULL,              -- 'movie' | 'show'
+    title_id    INTEGER NOT NULL,              -- movies.id | shows.id
+    library_id  INTEGER NOT NULL,
+    files       INTEGER NOT NULL DEFAULT 0,    -- how many of its files sit there
+    PRIMARY KEY (kind, title_id, library_id)
+);
+CREATE INDEX IF NOT EXISTS idx_video_title_memberships_lib ON video_title_memberships(kind, library_id, title_id);
+
+-- Leaving Soon (#2503, Maintainerr parity): rules pick owned titles into a
+-- dated list, a grace period runs, then the rule's action happens (the
+-- recycle bin, unmonitor, or off the wishlist). Off until switched on; a
+-- rule starts switched off. core/video/leaving_soon.py.
+CREATE TABLE IF NOT EXISTS video_leaving_rules (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT    NOT NULL,
+    kind        TEXT    NOT NULL CHECK (kind IN ('movie', 'show')),
+    definition  TEXT    NOT NULL DEFAULT '{}',     -- {match, rules: [{field, op, value}]}
+    grace_days  INTEGER NOT NULL DEFAULT 14,
+    action      TEXT    NOT NULL DEFAULT 'recycle', -- recycle | unmonitor | unwish
+    enabled     INTEGER NOT NULL DEFAULT 0,
+    created_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at  TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- every title a rule put on the list, and what became of it. The clock is
+-- wall-clock epoch seconds (scheduled_at, leaves_at), so a restart never
+-- resets a grace period. One pending row per title at a time.
+CREATE TABLE IF NOT EXISTS video_leaving_soon (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    rule_id      INTEGER,
+    kind         TEXT    NOT NULL,              -- movie | show
+    item_id      INTEGER NOT NULL,              -- movies.id | shows.id
+    tmdb_id      INTEGER,
+    title        TEXT    NOT NULL DEFAULT '',
+    year         INTEGER,
+    scheduled_at REAL    NOT NULL,
+    leaves_at    REAL    NOT NULL,
+    action       TEXT    NOT NULL,
+    status       TEXT    NOT NULL DEFAULT 'pending', -- pending | rescued | done | failed | undone
+    reason       TEXT,                          -- why it was rescued, or what went wrong
+    result       TEXT,                          -- json: what the action did (recycle bin entries for undo)
+    done_at      REAL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_video_leaving_pending ON video_leaving_soon(kind, item_id)
+    WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_video_leaving_status ON video_leaving_soon(status, leaves_at);
+
 -- WISHLIST (curated 'get this') — atomic units are MOVIES and EPISODES. Adding a
 -- whole show or a season just expands into episode rows. Upcoming (un-aired)
 -- episodes do NOT live here; the watchlist/calendar promote them once they air,
@@ -1049,7 +1120,7 @@ CREATE INDEX IF NOT EXISTS idx_vreq_title   ON video_requests(kind, tmdb_id);
 CREATE TABLE IF NOT EXISTS video_request_events (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     request_id  INTEGER NOT NULL,
-    event_type  TEXT NOT NULL,                     -- submitted | approved | declined | modified | download_started | available
+    event_type  TEXT NOT NULL,                     -- submitted | approved | declined | modified | download_started | available | searched | found (#2467)
     actor_id    INTEGER,
     actor_name  TEXT,
     source      TEXT,                              -- soulsync | seerr | system
@@ -1078,6 +1149,8 @@ CREATE TABLE IF NOT EXISTS seerr_request_links (
     seerr_status        INTEGER,                   -- seerr's request status: 1 pending, 2 approved, 3 declined
     pushed_decision     TEXT,                      -- approved | declined, said to seerr
     pushed_media        TEXT,                      -- partial | available, said to seerr
+    told_available_at   TIMESTAMP,                 -- first time seerr was told available (#2516)
+    checked_at          TIMESTAMP,                 -- last time its availability was read back (#2516)
     created_at          TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at          TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -1568,3 +1641,29 @@ CREATE TABLE IF NOT EXISTS video_marker_sidecars (
     mtime          REAL,
     written_at     TEXT    NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- stream folders (v90, #2565): every .strm and every symlink to a video file
+-- under the folders set as stream folders, matched to a library movie or
+-- episode. read only: soulsync never writes those folders. state is ok,
+-- empty (a .strm with nothing in it), unsupported (a link scheme the player
+-- can't play), unreachable (a link to nothing) or unmatched (no library title)
+CREATE TABLE IF NOT EXISTS video_stream_links (
+    id             INTEGER PRIMARY KEY,
+    path           TEXT NOT NULL UNIQUE,
+    link_type      TEXT NOT NULL,             -- strm | link
+    kind           TEXT NOT NULL,             -- movie | episode
+    tmdb_id        INTEGER,                   -- the movie's, or the episode's show's
+    title          TEXT,
+    year           INTEGER,
+    season_number  INTEGER,
+    episode_number INTEGER,
+    movie_id       INTEGER,
+    episode_id     INTEGER,
+    target         TEXT,                      -- the url in the .strm, or where the link goes
+    state          TEXT NOT NULL,
+    error          TEXT,
+    checked_at     REAL
+);
+CREATE INDEX IF NOT EXISTS idx_video_stream_links_movie   ON video_stream_links(movie_id);
+CREATE INDEX IF NOT EXISTS idx_video_stream_links_episode ON video_stream_links(episode_id);
+CREATE INDEX IF NOT EXISTS idx_video_stream_links_tmdb    ON video_stream_links(kind, tmdb_id);

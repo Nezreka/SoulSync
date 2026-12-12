@@ -103,20 +103,24 @@ def _stage(root, artist, tracks, *, numbered, skip=None):
 def _claim(root, files, track, *, private):
     transfer = Path(root) / 'transfer'
     transfer.mkdir(parents=True, exist_ok=True)
+    handed = []
     deps = ds.StagingDeps(
         config_manager=_FakeConfig(str(transfer)),
         matching_engine=ENGINE,
         get_staging_file_cache=lambda batch_id: files,
         docker_resolve_path=lambda p: p,
-        post_process_matched_download_with_verification=lambda *a, **kw: None,
+        # the copy the import is handed (it waits in the library's hidden
+        # staging folder now, never the library root)
+        post_process_matched_download_with_verification=lambda *a, **kw: handed.append(a[2]),
         get_batch_field=(lambda batch, field: field == 'album_bundle_private_staging') if private
         else (lambda batch, field: None),
     )
     _seed_task('t1')
     if not ds.try_staging_match('t1', 'b1', track, deps):
         return None
-    (moved,) = os.listdir(transfer)
-    return moved.split(' - ', 2)[-1].rsplit('.', 1)[0]
+    (moved,) = handed
+    assert '.soulsync_atomic_staging' in moved
+    return os.path.basename(moved).split(' - ', 2)[-1].rsplit('.', 1)[0]
 
 
 CASES = [

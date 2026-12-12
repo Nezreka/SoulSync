@@ -22,6 +22,7 @@ import type { CategoryId, ProfileCard, ProfilePermissions, QualityOptions, Value
 
 import {
   EditorApiError,
+  deleteProfile,
   fetchCatalogue,
   fetchFeatures,
   fetchPermissions,
@@ -580,6 +581,7 @@ function PersonEditor({ request }: { request: EditorRequest }) {
               }
               setAdmin={setAdmin}
               canTurnOff={!isOwner && !isSelf}
+              canDelete={!isOwner && !isSelf && !card?.is_guest}
               handover={handover}
             />
           ) : current === 'look' ? (
@@ -778,6 +780,7 @@ function GeneralPane({
   adminLockReason,
   setAdmin,
   canTurnOff,
+  canDelete,
   handover,
 }: {
   ctx: EditorCtx;
@@ -787,6 +790,7 @@ function GeneralPane({
   adminLockReason: string;
   setAdmin: (on: boolean) => void;
   canTurnOff: boolean;
+  canDelete: boolean;
   handover: (run: () => void) => void;
 }) {
   const adminRow = ctx.model.rowsById.get('account.admin');
@@ -911,6 +915,15 @@ function GeneralPane({
                 }
               />
             ) : null}
+            {canDelete ? (
+              <ActionRow
+                danger
+                title="Delete this profile"
+                desc="For good: their wishlist, watchlist, history and connected accounts go with them."
+                action="Delete"
+                onClick={() => handover(() => void deletePerson(card))}
+              />
+            ) : null}
           </div>
         </>
       ) : null}
@@ -923,11 +936,13 @@ function ActionRow({
   desc,
   action,
   onClick,
+  danger = false,
 }: {
   title: string;
   desc: string;
   action: string;
   onClick?: () => void;
+  danger?: boolean;
 }) {
   return (
     <div className={styles.row}>
@@ -939,7 +954,7 @@ function ActionRow({
         {onClick ? (
           <button
             type="button"
-            className={styles.btnSecondary}
+            className={danger ? styles.btnDanger : styles.btnSecondary}
             onClick={onClick}
             aria-label={`${action}: ${title}`}
           >
@@ -949,6 +964,34 @@ function ActionRow({
       </div>
     </div>
   );
+}
+
+/** delete a person for good (#2543), after the editor has closed: ask, then
+ *  DELETE /api/profiles/<id>. the server asks "confirm it's you" through the
+ *  fetch wrapper and keeps its own guards (not yourself, not the Guest) */
+export async function deletePerson(card: ProfileCard): Promise<boolean> {
+  const ok = window.showConfirmDialog
+    ? await window.showConfirmDialog({
+        title: `Delete ${card.name}?`,
+        message:
+          "Their wishlist, watchlist, history and connected accounts go with them. Open issues they reported stay with you. This can't be undone.",
+        confirmText: 'Delete',
+        destructive: true,
+      })
+    : false;
+  if (!ok) return false;
+  try {
+    await deleteProfile(card.id);
+  } catch (e) {
+    window.showToast?.(e instanceof Error ? e.message : 'Connection error', 'error');
+    return false;
+  }
+  window.showToast?.(`${card.name} is deleted`, 'success');
+  window.dispatchEvent(
+    new CustomEvent('ss:person-permissions-saved', { detail: { profileId: card.id } }),
+  );
+  vanilla()._pfAfterSave?.();
+  return true;
 }
 
 /* ── mount ─────────────────────────────────────────────────────────────── */

@@ -295,3 +295,41 @@ def test_a_pid_that_unregistered_is_never_suspended():
     finally:
         p.kill()
         p.wait(5)
+
+
+# ── #2630: a pause never parks work forever ──
+
+def test_a_memory_pause_lifts_when_memory_does_not_wait_for_a_quiet_cpu():
+    gov, box, clock = make(Pressure(cpu=45, free_memory=0.03))
+    gov.refresh()
+    assert gov.gate("markers", HEAVY) == "the server is low on memory"
+    box["p"] = Pressure(cpu=45, free_memory=0.30)   # busy, but under the pause line
+    gov.refresh()
+    assert gov.gate("markers", HEAVY), "it came straight back: it would flap"
+    clock.t += RESUME_AFTER + 1
+    gov.refresh()
+    assert gov.gate("markers", HEAVY) is None
+
+
+def test_a_cpu_pause_still_waits_for_real_room():
+    gov, box, clock = make(Pressure(cpu=70))
+    gov.refresh()
+    box["p"] = Pressure(cpu=45)
+    gov.refresh()
+    clock.t += RESUME_AFTER + 1
+    gov.refresh()
+    assert gov.gate("markers", HEAVY) == "the server is busy"
+
+
+def test_a_job_paused_too_long_is_ended_and_left_for_later():
+    from core.background_work import proc
+
+    gov, box, _ = make(Pressure(cpu=5, free_memory=0.02))   # paused from the start
+    gov.refresh()
+    started = time.monotonic()
+    with pytest.raises(proc.Parked) as info:
+        proc.run([sys.executable, "-c", "import time; time.sleep(30)"], job="t", cost=HEAVY,
+                 timeout=900, governor=gov, max_suspended=1.0)
+    assert isinstance(info.value, InterruptedError)   # every job reads that as "later"
+    assert time.monotonic() - started < 15
+    assert not gov._registered

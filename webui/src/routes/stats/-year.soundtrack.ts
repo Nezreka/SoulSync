@@ -63,9 +63,13 @@ export class StorySoundtrack {
   state: SoundtrackState = 'idle';
   index = -1;
   muted = false;
+  private duckedForVideo = false;
   private tracks: SoundtrackTrack[] = [];
   private baseVolume = 1;
   private ourSrc = '';
+  /** the song the player loaded and the browser refused to start; only that
+   *  one may be resumed from a click */
+  private heldSrc = '';
   private timer: unknown = null;
   private fadeHandle: unknown = null;
   private listeners = new Set<() => void>();
@@ -94,6 +98,52 @@ export class StorySoundtrack {
     return this.tracks[this.index] ?? null;
   }
 
+  get count(): number {
+    return this.tracks.length;
+  }
+
+  /** Jump immediately to the next track in the year soundtrack (wraps around). */
+  async nextTrack(): Promise<boolean> {
+    if (this.tracks.length < 2) return false;
+    this.deps.clearTimer(this.timer);
+    const nextIdx = (this.index + 1) % this.tracks.length;
+    return this.playAt(nextIdx);
+  }
+
+  /** Cue the owned soundtrack song matching a slide's winning artist/title when available. */
+  async playMatching(artist?: string | null, title?: string | null): Promise<boolean> {
+    if (this.state !== 'playing' || this.tracks.length < 2) return false;
+    const wantArtist = (artist ?? '').trim().toLowerCase();
+    const wantTitle = (title ?? '').trim().toLowerCase();
+    if (!wantArtist && !wantTitle) return false;
+
+    let matchIdx = -1;
+    if (wantTitle) {
+      matchIdx = this.tracks.findIndex(
+        (t) =>
+          t.title.toLowerCase() === wantTitle &&
+          (!wantArtist || (t.artist ?? '').toLowerCase().includes(wantArtist)),
+      );
+    }
+    if (matchIdx < 0 && wantArtist) {
+      matchIdx = this.tracks.findIndex((t) => (t.artist ?? '').toLowerCase() === wantArtist);
+    }
+    if (matchIdx < 0 || matchIdx === this.index) return false;
+    this.deps.clearTimer(this.timer);
+    return this.playAt(matchIdx);
+  }
+
+  /** Mute/restore local audio cleanly while a synced official Music Video carries the audio. */
+  setDuckedForVideo(ducked: boolean) {
+    if (this.duckedForVideo === ducked) return;
+    this.duckedForVideo = ducked;
+    const audio = this.deps.audio();
+    if (audio && this.isOurs(audio)) {
+      audio.muted = this.muted || ducked;
+    }
+    this.emit();
+  }
+
   /** Begin with the first song. False when there is nothing to play or the
    *  browser refused to start audio (the reader can press play instead). */
   async start(tracks: SoundtrackTrack[]): Promise<boolean> {
@@ -120,7 +170,9 @@ export class StorySoundtrack {
     const audio = this.deps.audio();
     // the player answers 'played' once the song is going
     if ((status && status !== 'played') || !audio) {
-      // a refused autoplay, or the player could not load it
+      // a refused autoplay, or the player could not load it. only a refusal
+      // leaves our song loaded for a click to resume
+      this.heldSrc = status === 'blocked' && audio ? audio.currentSrc || audio.src || '' : '';
       if (!this.stopped()) this.state = 'blocked';
       this.emit();
       return false;
@@ -132,12 +184,52 @@ export class StorySoundtrack {
       return false;
     }
     this.ourSrc = audio.currentSrc || audio.src;
-    audio.muted = this.muted;
+    audio.muted = this.muted || this.duckedForVideo;
     this.seekWhenReady(audio, track);
     this.fade(audio, 0, this.baseVolume);
     this.state = 'playing';
     this.emit();
     this.schedule();
+    return true;
+  }
+
+  /**
+   * A click on a soundtrack the browser held for one (#2483): play the song
+   * that's already loaded, inside the click itself. iOS forgets the click
+   * across an await, so going back through the player (a fetch, then play)
+   * was refused again. False when there's nothing loaded to resume, and the
+   * caller starts over instead.
+   */
+  resumeFromClick(): boolean {
+    if (this.state !== 'blocked') return false;
+    const audio = this.deps.audio();
+    const track = this.tracks[this.index];
+    if (!audio || !track || !this.heldSrc) return false;
+    // something else was played since: start over instead of resuming it
+    if ((audio.currentSrc || audio.src) !== this.heldSrc) return false;
+    this.heldSrc = '';
+    let started: Promise<void> | undefined;
+    try {
+      started = audio.play();
+    } catch {
+      return false;
+    }
+    this.ourSrc = audio.currentSrc || audio.src;
+    audio.muted = this.muted || this.duckedForVideo;
+    this.seekWhenReady(audio, track);
+    this.fade(audio, 0, this.baseVolume);
+    this.state = 'playing';
+    this.emit();
+    this.schedule();
+    void started?.catch(() => {
+      // still refused: back to the pill
+      if (this.state === 'playing' && (audio.currentSrc || audio.src) === this.ourSrc) {
+        this.deps.clearTimer(this.timer);
+        this.heldSrc = this.ourSrc;
+        this.state = 'blocked';
+        this.emit();
+      }
+    });
     return true;
   }
 
@@ -200,7 +292,7 @@ export class StorySoundtrack {
   setMuted(muted: boolean) {
     this.muted = muted;
     const audio = this.deps.audio();
-    if (audio && this.isOurs(audio)) audio.muted = muted;
+    if (audio && this.isOurs(audio)) audio.muted = muted || this.duckedForVideo;
     this.emit();
   }
 

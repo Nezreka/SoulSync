@@ -248,6 +248,10 @@ export interface MusicApps {
   on_the_fly_promote_wishlist?: boolean;
   /** the Daily Mixes listed as playlists in music apps (on unless turned off) */
   show_daily_mixes?: boolean;
+  /** #2563: an album's missing tracks show, streamed on the fly */
+  show_missing_album_tracks?: boolean;
+  /** #2564: artists and albums you don't own, in search and on artist pages */
+  show_unowned_catalogue?: boolean;
 }
 
 export interface NewMusicApp {
@@ -275,4 +279,8 @@ export const saveMusicAppSettings = (body: {
   on_the_fly_ttl_days?: number;
   on_the_fly_promote_wishlist?: boolean;
   show_daily_mixes?: boolean;
+  /** #2563: an album's missing tracks show, streamed on the fly */
+  show_missing_album_tracks?: boolean;
+  /** #2564: artists and albums you don't own, in search and on artist pages */
+  show_unowned_catalogue?: boolean;
 }) => call<MusicApps>('/api/devices/music-apps/settings', json('PUT', body));

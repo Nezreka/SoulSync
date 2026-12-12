@@ -932,6 +932,9 @@ def create_podcasts_blueprint() -> Blueprint:
             return jsonify({"success": True, "downloads": items})
 
     @bp.route("/audio-proxy", methods=["GET"])
+    # the apps play episodes through here: their connection trusts only this
+    # server, so a podcast's own host was refused and nothing played
+    @device_playback
     @requires("podcasts.access")
     def audio_proxy():
         """Streaming proxy with range-request forwarding for enclosures."""

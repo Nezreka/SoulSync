@@ -1267,14 +1267,104 @@ function _syncDetailFilter(btn, filter) {
 // SUPPORT MODAL
 // ===============================
 
-function showSupportModal() {
+// pane: 'support' (the default), 'player', 'metasync' or 'companion', so
+// other pages can open the sheet on the app or metasync
+function showSupportModal(pane) {
     const overlay = document.getElementById('support-modal-overlay');
-    if (overlay) overlay.classList.remove('hidden');
+    if (!overlay) return;
+    switchSupportPane(typeof pane === 'string' ? pane : 'support', false);
+    overlay.classList.remove('hidden');
+    document.addEventListener('keydown', _supportModalKeys);
+    loadSupportProjects();
+    const tab = overlay.querySelector('.support-tab[aria-selected="true"]');
+    if (tab) tab.focus({ preventScroll: true });
 }
 
 function closeSupportModal() {
     const overlay = document.getElementById('support-modal-overlay');
     if (overlay) overlay.classList.add('hidden');
+    document.removeEventListener('keydown', _supportModalKeys);
+}
+
+function switchSupportPane(pane, focus = true) {
+    const overlay = document.getElementById('support-modal-overlay');
+    if (!overlay) return;
+    const tabs = [...overlay.querySelectorAll('.support-tab')];
+    if (!tabs.some((t) => t.dataset.pane === pane)) pane = 'support';
+    for (const tab of tabs) {
+        const on = tab.dataset.pane === pane;
+        tab.setAttribute('aria-selected', on ? 'true' : 'false');
+        tab.tabIndex = on ? 0 : -1;
+        if (on && focus) tab.focus({ preventScroll: true });
+    }
+    for (const section of overlay.querySelectorAll('.support-pane')) {
+        section.hidden = section.dataset.pane !== pane;
+    }
+}
+
+// escape closes; left and right walk the tabs while one has focus
+function _supportModalKeys(event) {
+    if (event.key === 'Escape') {
+        closeSupportModal();
+        return;
+    }
+    const tab = event.target && event.target.closest ? event.target.closest('.support-tab') : null;
+    if (!tab || (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft')) return;
+    const tabs = [...tab.parentElement.querySelectorAll('.support-tab')];
+    const step = event.key === 'ArrowRight' ? 1 : -1;
+    const next = tabs[(tabs.indexOf(tab) + step + tabs.length) % tabs.length];
+    event.preventDefault();
+    switchSupportPane(next.dataset.pane);
+}
+
+// a settings page from the sheet: close it, then go there in the app
+function openSupportSetting(href) {
+    closeSupportModal();
+    const router = window.SoulSyncWebRouter;
+    if (router && typeof router.navigateToHref === 'function') router.navigateToHref(href);
+    else window.location.href = href;
+}
+
+let _supportProjectsLoaded = false;
+
+// the app's and the companion's newest release: version line and direct
+// download links. once a page load (the server caches github for an hour);
+// on any failure the buttons keep their release-page links
+async function loadSupportProjects() {
+    const overlay = document.getElementById('support-modal-overlay');
+    if (!overlay) return;
+    const origin = overlay.querySelector('[data-support-origin]');
+    if (origin) origin.textContent = window.location.origin;
+    if (_supportProjectsLoaded) return;
+    _supportProjectsLoaded = true;
+    let data;
+    try {
+        const resp = await fetch('/api/support/projects');
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        data = await resp.json();
+    } catch (error) {
+        _supportProjectsLoaded = false;
+        console.debug('support projects unavailable:', error);
+        return;
+    }
+    for (const el of overlay.querySelectorAll('[data-support-version]')) {
+        const rel = data && data[el.dataset.supportVersion];
+        if (!rel || !rel.version) continue;
+        const when = rel.published_at ? new Date(rel.published_at) : null;
+        const date = when && !Number.isNaN(when.getTime())
+            ? when.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+            : '';
+        el.textContent = date ? `Version ${rel.version} \u00b7 ${date}` : `Version ${rel.version}`;
+    }
+    for (const el of overlay.querySelectorAll('[data-support-file]')) {
+        const [key, suffix] = el.dataset.supportFile.split(':');
+        const url = data && data[key] && data[key].files && data[key].files[suffix];
+        if (url) el.href = url;
+    }
+    for (const el of overlay.querySelectorAll('[data-support-release]')) {
+        const rel = data && data[el.dataset.supportRelease];
+        if (rel && rel.release_url) el.href = rel.release_url;
+    }
 }
 
 async function copyAddress(address, cryptoName) {

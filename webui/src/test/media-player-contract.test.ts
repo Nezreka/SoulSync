@@ -9,7 +9,9 @@ const functions = ['startAudioPlayback', 'playQueueItem', 'playTrackList']
   .map((name) => extractFunction(name, source))
   .join('\n');
 
-function playerHarness(options: { serverFails?: boolean; audioFails?: boolean } = {}) {
+function playerHarness(
+  options: { serverFails?: boolean; audioFails?: boolean; autoplayRefused?: boolean } = {},
+) {
   const audio = Object.assign(new EventTarget(), {
     paused: true,
     readyState: 3,
@@ -20,6 +22,9 @@ function playerHarness(options: { serverFails?: boolean; audioFails?: boolean } 
     load: vi.fn(),
     play: vi.fn(async () => {
       if (options.audioFails) throw new Error('decode failed');
+      if (options.autoplayRefused) {
+        throw Object.assign(new Error('play() needs a user gesture'), { name: 'NotAllowedError' });
+      }
     }),
   });
   const toast = vi.fn();
@@ -73,6 +78,12 @@ describe('actual media-player playback acknowledgment', () => {
     const h = playerHarness();
     expect((await h.bridge(tracks)).status).toBe('played');
     expect(h.audio.play).toHaveBeenCalledOnce();
+  });
+  it('#2483: a refused autoplay is blocked, once, with no "Playback failed"', async () => {
+    const h = playerHarness({ autoplayRefused: true });
+    expect((await h.bridge(tracks)).status).toBe('blocked');
+    expect(h.audio.play).toHaveBeenCalledOnce();
+    expect(h.toast).not.toHaveBeenCalled();
   });
   it('returns empty for unusable metadata', async () => {
     const h = playerHarness();

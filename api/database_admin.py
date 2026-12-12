@@ -601,6 +601,10 @@ def _run_soulsync_full_refresh(incremental=False):
         for root, _dirs, files in walk_library(transfer_path):
             _skip_hidden_dirs(_dirs)
             for fname in files:
+                # a dotfile is never a library track (soulsync's own work
+                # files, .name.ssync-tmp.flac, mid-write)
+                if fname.startswith('.'):
+                    continue
                 if os.path.splitext(fname)[1].lower() in audio_exts:
                     audio_files.append(os.path.join(root, fname))
 
@@ -1325,19 +1329,66 @@ def stop_database_update():
 
 _BACKUP_FILENAME_RE = re.compile(r'^music_library\.db\.backup_\d{8}_\d{6}$')
 
+@bp.route('/api/database/backups/keep', methods=['GET', 'POST'])
+@admin_only
+def backups_keep_endpoint():
+    """how many backups of each database are kept (#2587): read, or set
+    {"keep": n}. applies at the next backup, manual or scheduled"""
+    from core.db_integrity import BACKUPS_KEEP_KEY, BACKUPS_KEEP_RANGE, backups_to_keep
+    from core.settings import config_manager
+    low, high = BACKUPS_KEEP_RANGE
+    if request.method == 'POST':
+        try:
+            keep = int((request.get_json(silent=True) or {}).get('keep'))
+        except (TypeError, ValueError):
+            return jsonify({"success": False, "error": "Say how many backups to keep."}), 400
+        if not low <= keep <= high:
+            return jsonify({"success": False, "error": f"Keep between {low} and {high}."}), 400
+        config_manager.set(BACKUPS_KEEP_KEY, keep)
+    return jsonify({"success": True, "keep": backups_to_keep(), "min": low, "max": high})
+
+
+@bp.route('/api/database/backups/folder', methods=['GET', 'POST'])
+@admin_only
+def backups_folder_endpoint():
+    """where backups go (#2588): read, or set {"folder": path}. empty puts
+    them beside each database again, as before. a folder SoulSync can't
+    write into is refused here, not at 3 am. backups already made stay
+    listed and restorable wherever they are"""
+    from core.db_integrity import BACKUP_FOLDER_KEY, backup_folder, check_backup_folder
+    from core.settings import config_manager
+    if request.method == 'POST':
+        folder = str((request.get_json(silent=True) or {}).get('folder') or '').strip()
+        problem = check_backup_folder(folder)
+        if problem:
+            return jsonify({"success": False, "error": problem}), 400
+        config_manager.set(BACKUP_FOLDER_KEY, folder)
+    db_path = os.environ.get('DATABASE_PATH', 'database/music_library.db')
+    return jsonify({"success": True, "folder": backup_folder() or "",
+                    "beside": os.path.abspath(os.path.dirname(db_path) or ".")})
+
+
 @bp.route('/api/database/backup', methods=['POST'])
 @admin_only
 def backup_database_endpoint():
-    """Create a rolling backup of the database (max 5)."""
+    """Create a rolling backup of the database (keeps backups_to_keep())."""
     try:
         from core.db_integrity import (DBIntegrityError, backup_lock, room_for, rotate_backups,
                                        safe_backup)
         db_path = os.environ.get('DATABASE_PATH', 'database/music_library.db')
         if not os.path.exists(db_path):
             return jsonify({"success": False, "error": "Database file not found"}), 404
-        max_backups = 5
+        from core.db_integrity import backups_to_keep
+        max_backups = backups_to_keep()
+        # the backup folder the admin picked, else beside the database (#2588);
+        # a picked folder that is gone is said, never a silent fallback
+        from core.db_integrity import new_backup_path
+        try:
+            where = new_backup_path(db_path, "00000000_000000")
+        except OSError as e:
+            return jsonify({"success": False, "error": str(e)}), 400
         # a backup is a second copy of the database: say so before filling the drive
-        short = room_for(db_path, os.path.getsize(db_path))
+        short = room_for(where, os.path.getsize(db_path))
         if short:
             return jsonify({"success": False, "error": short, "no_space": True}), 507
         if not backup_lock.acquire(blocking=False):
@@ -1354,7 +1405,8 @@ def backup_database_endpoint():
 def _backup_music_now(db_path, max_backups, DBIntegrityError, safe_backup, rotate_backups):
     """the backup itself, with the lock held"""
     timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-    backup_path = f"{db_path}.backup_{timestamp}"
+    from core.db_integrity import new_backup_path
+    backup_path = new_backup_path(db_path, timestamp)
     # safe_backup verifies the SOURCE is healthy before copying and the
     # RESULT after — so a corrupt DB can never silently produce a backup
     # (the incident where every rolling backup copied the corruption).
@@ -1432,8 +1484,10 @@ def delete_backup_endpoint(filename):
         if not _BACKUP_FILENAME_RE.match(filename) or '/' in filename or '\\' in filename or '..' in filename:
             return jsonify({"success": False, "error": "Invalid backup filename"}), 400
         db_path = os.environ.get('DATABASE_PATH', 'database/music_library.db')
-        backup_path = os.path.join(os.path.dirname(db_path), filename)
-        if not os.path.exists(backup_path):
+        # in the picked backup folder or beside the database (#2588)
+        from core.db_integrity import find_backup
+        backup_path = find_backup(db_path, filename)
+        if not backup_path:
             return jsonify({"success": False, "error": "Backup not found"}), 404
         from core.db_integrity import remove_backup
         remove_backup(backup_path)      # the backup and everything beside it
@@ -1510,8 +1564,10 @@ def restore_backup_endpoint(filename):
             return jsonify({"success": False, "error": "Invalid backup filename"}), 400
         db_path = os.environ.get('DATABASE_PATH', 'database/music_library.db')
         db_dir = os.path.dirname(db_path)
-        backup_path = os.path.join(db_dir, filename)
-        if not os.path.exists(backup_path):
+        # in the picked backup folder or beside the database (#2588)
+        from core.db_integrity import find_backup
+        backup_path = find_backup(db_path, filename)
+        if not backup_path:
             return jsonify({"success": False, "error": "Backup not found"}), 404
 
         # Check version compatibility
@@ -1544,60 +1600,64 @@ def restore_backup_endpoint(filename):
 
         from core import db_integrity as dbi
 
-        # 1. the backup itself, before anything is touched. nothing checked it:
-        #    a backup that had gone bad on disk was written straight over the
-        #    live database.
-        if not dbi.is_healthy(backup_path):
-            return jsonify({"success": False, "backup_corrupt": True,
-                            "error": "That backup failed its integrity check, so it was not restored. "
-                                     "Your database is untouched."}), 409
-        # 2. a database from a NEWER SoulSync: this version doesn't know its
-        #    tables, and nothing would migrate it back
-        problem = _restore_schema_problem(db_path, backup_path, dbi)
-        if problem:
-            return jsonify({"success": False, "newer_schema": True, "error": problem}), 409
-        # 3. room for the copy of the current database that is kept first
-        short = dbi.room_for(db_path, os.path.getsize(db_path) if os.path.exists(db_path) else 0)
-        if short:
-            return jsonify({"success": False, "no_space": True,
-                            "error": short + " Nothing was changed."}), 507
-        if not dbi.backup_lock.acquire(blocking=False):
-            return jsonify({"success": False, "busy": True,
-                            "error": "Another backup or restore is running. Try again when it finishes."}), 409
-        try:
-            # 4. keep what is there now, as a verified copy OUTSIDE the rolling
-            #    backups: it used to be one of them, so the next backup could
-            #    rotate away the only way back. if it can't be made, stop here.
-            safety_ts = datetime.now().strftime('%Y%m%d_%H%M%S')
-            safety_filename = f"music_library.db.pre-restore_{safety_ts}"
-            safety_path = os.path.join(db_dir, safety_filename)
+        # a backup on another drive (a NAS) is read over in one pass and
+        # checked and restored from that copy: checked in place over NFS it
+        # took an hour (#2599)
+        with dbi.readable_copy(backup_path, db_path) as readable:
+            # 1. the backup itself, before anything is touched. nothing checked it:
+            #    a backup that had gone bad on disk was written straight over the
+            #    live database.
+            if not dbi.is_healthy(readable):
+                return jsonify({"success": False, "backup_corrupt": True,
+                                "error": "That backup failed its integrity check, so it was not restored. "
+                                         "Your database is untouched."}), 409
+            # 2. a database from a NEWER SoulSync: this version doesn't know its
+            #    tables, and nothing would migrate it back
+            problem = _restore_schema_problem(db_path, readable, dbi)
+            if problem:
+                return jsonify({"success": False, "newer_schema": True, "error": problem}), 409
+            # 3. room for the copy of the current database that is kept first
+            short = dbi.room_for(db_path, os.path.getsize(db_path) if os.path.exists(db_path) else 0)
+            if short:
+                return jsonify({"success": False, "no_space": True,
+                                "error": short + " Nothing was changed."}), 507
+            if not dbi.backup_lock.acquire(blocking=False):
+                return jsonify({"success": False, "busy": True,
+                                "error": "Another backup or restore is running. Try again when it finishes."}), 409
             try:
-                dbi.safe_backup(db_path, safety_path, verify_source=False)
-            except Exception as e:  # noqa: BLE001 - no way back, no restore
-                logger.error("restore stopped: the safety copy could not be made: %s", e)
-                return jsonify({"success": False,
-                                "error": "Could not keep a copy of the current database first, so "
-                                         f"nothing was restored. ({e})"}), 500
-            _prune_pre_restore_copies(db_dir)
+                # 4. keep what is there now, as a verified copy OUTSIDE the rolling
+                #    backups: it used to be one of them, so the next backup could
+                #    rotate away the only way back. if it can't be made, stop here.
+                safety_ts = datetime.now().strftime('%Y%m%d_%H%M%S')
+                safety_filename = f"music_library.db.pre-restore_{safety_ts}"
+                safety_path = os.path.join(db_dir, safety_filename)
+                try:
+                    dbi.safe_backup(db_path, safety_path, verify_source=False)
+                except Exception as e:  # noqa: BLE001 - no way back, no restore
+                    logger.error("restore stopped: the safety copy could not be made: %s", e)
+                    return jsonify({"success": False,
+                                    "error": "Could not keep a copy of the current database first, so "
+                                             f"nothing was restored. ({e})"}), 500
+                _prune_pre_restore_copies(db_dir)
 
-            # Restore using SQLite backup API (handles concurrent access safely)
-            from database.music_database import close_database, get_database
-            close_database()
+                # Restore using SQLite backup API (handles concurrent access safely)
+                from database.music_database import close_database, get_database
+                close_database()
 
-            src_restore = sqlite3.connect(backup_path)
-            dst_restore = sqlite3.connect(db_path)
-            try:
-                src_restore.backup(dst_restore)
+                src_restore = sqlite3.connect(readable)
+                dst_restore = sqlite3.connect(db_path)
+                try:
+                    src_restore.backup(dst_restore)
+                finally:
+                    dst_restore.close()
+                    src_restore.close()
+                # 5. the restored file is whatever schema the backup had. opening it
+                #    must run the migrations again; they are remembered as done for
+                #    this path, so an older backup ran on unmigrated tables until the
+                #    next restart ("no such table").
+                _forget_database_initialized(db_path)
             finally:
-                dst_restore.close()
-                src_restore.close()
-            # 5. the restored file is whatever schema the backup had. opening it
-            #    must run the migrations again; they are remembered as done for
-            #    this path, so an older backup ran on unmigrated tables until the
-            #    next restart ("no such table").
-            _forget_database_initialized(db_path)
-        finally:
-            dbi.backup_lock.release()
+                dbi.backup_lock.release()
         # 6. the settings live in this database. the ones in memory are the old
         #    database's, and the next settings save would write them over the
         #    restored ones.
@@ -1809,8 +1869,10 @@ def download_backup_endpoint(filename):
         if not _BACKUP_FILENAME_RE.match(filename) or '/' in filename or '\\' in filename or '..' in filename:
             return jsonify({"success": False, "error": "Invalid backup filename"}), 400
         db_path = os.environ.get('DATABASE_PATH', 'database/music_library.db')
-        backup_path = os.path.join(os.path.dirname(db_path), filename)
-        if not os.path.exists(backup_path):
+        # in the picked backup folder or beside the database (#2588)
+        from core.db_integrity import find_backup
+        backup_path = find_backup(db_path, filename)
+        if not backup_path:
             return jsonify({"success": False, "error": "Backup not found"}), 404
         # Override the default static-cache max-age — this is a sensitive
         # DB backup, browsers should never cache it.

@@ -74,7 +74,7 @@ def test_client_grab_passes_the_category(monkeypatch):
         def is_configured(self):
             return True
 
-    async def smart(adapter, url, category=None, save_path=None, fallback_magnet=None):
+    async def smart(adapter, url, category=None, save_path=None, fallback_magnet=None, **_kw):
         seen["category"] = category
         return "hash"
     # a grab goes to the instance its library is routed to (#2336)

@@ -497,6 +497,8 @@ export interface VideoFile {
 
 export interface MovieLibraryPayload {
   files?: VideoFile[];
+  /** #2565: a stream folder's .strm or link for it, never where it points */
+  stream?: { state: string; type: 'strm' | 'link'; error?: string | null } | null;
 }
 
 export interface ShowLibraryPayload {

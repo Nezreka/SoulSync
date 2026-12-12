@@ -36,6 +36,9 @@ from utils.logging_config import get_logger
 
 logger = get_logger("automation.video_process_wishlist")
 
+# when the drain last warned that putting approved requests back failed (#2517)
+_REFILE_WARNED_AT = -1e9
+
 
 # ── pure helpers ──────────────────────────────────────────────────────────────
 def acceptable_candidates(candidates: List[Dict[str, Any]],
@@ -108,7 +111,12 @@ def enqueue_outcome(result: Any) -> Dict[str, Any]:
     profile rejecting one, and conflating them is what made a stuck item report
     "none met your quality profile" about releases it had actually accepted."""
     if isinstance(result, dict):
-        return {"ok": bool(result.get("ok")), "error": result.get("error")}
+        # unsafe: the release itself was refused for a program or shortcut in
+        # it (#2502), not the client refusing a good one
+        out = {"ok": bool(result.get("ok")), "error": result.get("error")}
+        if result.get("unsafe"):
+            out["unsafe"] = True
+        return out
     return {"ok": bool(result), "error": None}
 
 
@@ -1258,6 +1266,37 @@ def _effective_pack_min_missing(config: Dict[str, Any], profile: Optional[Dict[s
         return MIN_SEASON_PACK_EPISODES
 
 
+def _ignored(best: Dict[str, Any], route: Dict[str, Any]) -> bool:
+    """a release on the download ignore list (#2502): the unsafe-file check
+    leaves it alone"""
+    try:
+        from api.video import get_video_db
+        from core.video import download_ignore
+        return bool(download_ignore.matches(
+            download_ignore.load(get_video_db()),
+            names=(best.get("title"), best.get("filename")),
+            trackers=(best.get("username"), best.get("indexer")),
+            category=route.get("category"), info_hash=best.get("info_hash")))
+    except Exception:   # noqa: BLE001 - unreadable: nothing ignored
+        return False
+
+
+def _blocklist_unsafe(item: Dict[str, Any], best: Dict[str, Any], media_type: str, reason) -> None:
+    """put a release refused for unsafe files (#2502) on the blocklist, keyed
+    the way its download row would have been (indexer, release title)"""
+    try:
+        from api.video import get_video_db
+        get_video_db().add_video_blocklist({
+            "kind": media_type, "title": item.get("title") or item.get("show_title"),
+            "media_id": item.get("tmdb_id") or item.get("show_tmdb_id"), "media_source": "tmdb",
+            "season_number": item.get("season_number"), "episode_number": item.get("episode_number"),
+            "username": best.get("username"), "filename": best.get("title") or best.get("filename"),
+            "release_title": best.get("title") or best.get("filename"),
+            "reason": reason or "Unsafe files"})
+    except Exception:   # noqa: BLE001 - the blocklist is an assist, never a blocker
+        logger.debug("unsafe release blocklist write failed", exc_info=True)
+
+
 def _default_enqueue(item: Dict[str, Any], best: Dict[str, Any], candidates: List[Dict[str, Any]],
                      media_type: str, target_dir: str) -> Dict[str, Any]:
     """Start the slskd transfer + write the download row (exactly like the manual flow),
@@ -1298,10 +1337,16 @@ def _default_enqueue(item: Dict[str, Any], best: Dict[str, Any], candidates: Lis
         # into (#2029, #2336)
         route = client_routing(get_video_db(), target_dir, media_type, transport_source)
         res = grab(transport_source, best.get("download_url"), fallback_magnet=best.get("magnet_uri"),
+                   # on the ignore list: the unsafe-file check leaves it alone
+                   **({"refuse_unsafe": False} if _ignored(best, route) else {}),
                    **{k: route[k] for k in ("category", "save_path", "client_id") if route.get(k)})
         if not res.get("ok"):
             logger.warning("video hybrid: %s grab refused for %s: %s", source, name, res.get("error"))
-            return {"ok": False, "error": res.get("error") or "the download client refused it"}
+            if res.get("unsafe"):
+                # a program or shortcut in the .torrent (#2502): never pick it again
+                _blocklist_unsafe(item, best, media_type, res.get("error"))
+            return {"ok": False, "error": res.get("error") or "the download client refused it",
+                    "unsafe": bool(res.get("unsafe"))}
         best = {**best, "_client_ref": res["ref"], "_client_id": route.get("client_id"),
                 "_routing_key": route.get("routing_key")}
     ctx = search_context(item, media_type)
@@ -1360,6 +1405,38 @@ def stop_generation() -> int:
 
 def stop_requested(gen: int) -> bool:
     return stop_generation() != gen
+
+
+def _drain_row(media_type: str) -> Dict[str, Any]:
+    """this kind's wishlist automation row while it's on, else {}. the row
+    lives in the music database, which core/video can't read"""
+    action = 'video_process_movie_wishlist' if media_type == 'movie' else 'video_process_episode_wishlist'
+    try:
+        from database.music_database import get_database
+        row = get_database().get_system_automation_by_action(action) or {}
+    except Exception:   # noqa: BLE001 - can't tell, so nothing runs on its own
+        logger.debug("drain settings lookup failed", exc_info=True)
+        return {}
+    return row if row and row.get('enabled') else {}
+
+
+def drain_next_run(media_type: str) -> Optional[str]:
+    """when this kind's wishlist automation runs next (naive utc, as stored),
+    or None while it's off: the Requests page's "next search" (#2467)"""
+    return _drain_row(media_type).get('next_run') or None
+
+
+def drain_settings(media_type: str) -> Optional[Dict[str, Any]]:
+    """this kind's wishlist automation settings, or None while it's off (or
+    missing). an approved request searches only while it's on (#2468)"""
+    row = _drain_row(media_type)
+    if not row:
+        return None
+    try:
+        cfg = json.loads(row.get('action_config') or '{}')
+    except (TypeError, ValueError):
+        cfg = {}
+    return cfg if isinstance(cfg, dict) else {}
 
 
 def _default_max_downloads(media_type: str) -> int:
@@ -1501,6 +1578,19 @@ def auto_video_process_wishlist(
         # the engine guard is check-then-act, the claim is the atomic backstop.
         return {'status': 'skipped', 'reason': 'already_running',
                 '_manages_own_progress': True}
+    if fetch_items is _default_fetch_items:
+        # #2517: approved requests whose wish dropped off are back before the
+        # run reads the wishlist, with nobody needing to open Requests
+        try:
+            from api.video import get_video_db
+            from core.requests.video import keep_monitored
+            keep_monitored(get_video_db())
+        except Exception:  # noqa: BLE001 - the drain runs without it
+            global _REFILE_WARNED_AT
+            now = time.monotonic()
+            if now - _REFILE_WARNED_AT > 3600:
+                _REFILE_WARNED_AT = now
+                logger.warning("wishlist drain: putting approved requests back failed", exc_info=True)
     try:
         gen = stop_generation()   # "cancel all" bumps it: stop searching + grabbing
         root = target_dir(media_type)
@@ -1644,7 +1734,10 @@ def auto_video_process_wishlist(
                     if slot:
                         slots_claimed[0] += 1
                 if slot:
-                    for cand in usable[:MAX_GRAB_ATTEMPTS]:
+                    tries = 0
+                    for cand in usable:
+                        if tries >= MAX_GRAB_ATTEMPTS:
+                            break
                         # the FOLDER: anime by route_type (set by hand, an
                         # anime-marked library, or a not-yet-owned show's
                         # hint -- never the genre tag), else 4K by the item's
@@ -1657,8 +1750,14 @@ def auto_video_process_wishlist(
                             clear_source_refusal(it, media_type, cand)
                             ok = True
                             break
-                        note_source_refusal(it, media_type, cand)
                         refusal = out["error"] or refusal
+                        if out.get("unsafe"):
+                            # a fake release (#2502) is blocklisted and skipped:
+                            # it is no strike against the source, nor one of
+                            # the attempts, so the next real release is tried
+                            continue
+                        tries += 1
+                        note_source_refusal(it, media_type, cand)
                     if not ok:
                         # A refused grab is not a download — hand the slot back
                         # so a later item can still use it this run.

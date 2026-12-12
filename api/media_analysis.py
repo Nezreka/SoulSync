@@ -10,7 +10,7 @@ from typing import Optional
 
 from flask import Blueprint, jsonify, request, send_file
 
-from core.analysis import music_analysis, sonic
+from core.analysis import automix, music_analysis, sonic
 from core.connect.device_access import device_playback
 from core.permissions import requires_any
 from core.profile_context import admin_only
@@ -50,13 +50,50 @@ def _video_file_path(kind: str, item_id: int) -> Optional[str]:
         return None
 
 
+def _allowed_sonic_ids(db):
+    """Profile-scoped track IDs from the live sonic index, or None when unrestricted."""
+    from core.profile_visibility import current_rules, visible_ids
+    rules = current_rules()
+    if not rules.is_music_restricted:
+        return None
+    if not rules.music_allowed:
+        return set()
+    idx = sonic.get_index(db)
+    with db._get_connection() as conn:
+        return visible_ids(
+            "track",
+            idx.ids.tolist(),
+            rules=rules,
+            music_conn=conn,
+            require_owned=(rules.music_scope is not None),
+        )
+
+
+def _track_visible(db, track_id: int) -> bool:
+    from core.profile_visibility import can_see_item, current_rules
+    rules = current_rules()
+    if not rules.is_music_restricted:
+        return True
+    with db._get_connection() as conn:
+        return can_see_item(
+            "track",
+            track_id,
+            rules=rules,
+            music_conn=conn,
+            require_owned=(rules.music_scope is not None),
+        )
+
+
 # ── music analysis (waveform, transitions, BPM, key) ─────────────────────
 
 @bp.route("/api/analysis/track/<int:track_id>", methods=["GET"])
 @device_playback
 @requires_any(*VIEWER_SECTIONS)
 def get_track_analysis(track_id: int):
-    data = music_analysis.get_track_analysis(_music_db(), track_id)
+    db = _music_db()
+    if not _track_visible(db, track_id):
+        return jsonify({"success": False, "error": "restricted", "restricted": True}), 403
+    data = music_analysis.get_track_analysis(db, track_id)
     if not data:
         return jsonify({"success": True, "analyzed": False, "analysis": None})
     return jsonify({"success": True, "analyzed": True, "analysis": data})
@@ -79,17 +116,95 @@ def run_track_analysis(track_id: int):
     return jsonify({"success": True, "analysis": res})
 
 
+@bp.route("/api/analysis/tracks", methods=["GET"])
+@device_playback
+@requires_any(*VIEWER_SECTIONS)
+def get_tracks_analysis_batch_route():
+    """Batch-fetch waveform, BPM, Camelot key, and Smart Fade cue points (?ids=1,2,3)."""
+    raw = (request.args.get("ids") or "").split(",")
+    ids = [int(p.strip()) for p in raw if p.strip().isdigit()]
+    if not ids:
+        return jsonify({"success": True, "tracks": {}})
+    data = automix.get_tracks_analysis_batch(_music_db(), ids[:200])
+    return jsonify({"success": True, "tracks": {str(k): v for k, v in data.items()}})
+
+
+@bp.route("/api/analysis/automix/plan", methods=["POST"])
+@device_playback
+@requires_any(*VIEWER_SECTIONS)
+def automix_plan_route():
+    """Compute a transition plan (Off / Smart Fades / DJ / album gapless) between two tracks."""
+    body = request.get_json(silent=True) or {}
+    try:
+        curr_id = int(body.get("current_track_id") or 0)
+        next_id = int(body.get("next_track_id") or 0)
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "Invalid track ids."}), 400
+    if not curr_id or not next_id:
+        return jsonify({"success": False, "error": "current_track_id and next_track_id are required."}), 400
+    mode = str(body.get("mode") or "smart_fades").strip().lower()
+    if mode not in automix.AUTOMIX_MODES:
+        return jsonify({"success": False, "error": f"Invalid AutoMix mode: {mode!r}"}), 400
+    try:
+        max_fade = float(body.get("max_fade_s") or automix.MAX_FADE_S)
+    except (TypeError, ValueError):
+        max_fade = automix.MAX_FADE_S
+
+    db = _music_db()
+    analyses = automix.get_tracks_analysis_batch(db, [curr_id, next_id])
+    metas = automix.get_track_album_meta(db, [curr_id, next_id])
+    plan = automix.compute_transition_plan(
+        analyses.get(curr_id),
+        analyses.get(next_id),
+        mode=mode,
+        curr_meta=metas.get(curr_id),
+        next_meta=metas.get(next_id),
+        max_fade_s=max_fade,
+    )
+    return jsonify({
+        "success": True,
+        "transition": plan,
+        "current_analysis": analyses.get(curr_id),
+        "next_analysis": analyses.get(next_id),
+    })
+
+
+@bp.route("/api/analysis/automix/flow", methods=["POST"])
+@device_playback
+@requires_any(*VIEWER_SECTIONS)
+def automix_flow_route():
+    """Reorder a queue of track IDs for smooth DJ flow (sonic embedding + Camelot + BPM)."""
+    body = request.get_json(silent=True) or {}
+    raw_ids = body.get("track_ids")
+    if not isinstance(raw_ids, list) or not raw_ids:
+        return jsonify({"success": False, "error": "track_ids list is required."}), 400
+    seed_raw = body.get("seed_track_id")
+    seed_id = None
+    if seed_raw is not None:
+        try:
+            seed_id = int(seed_raw)
+        except (TypeError, ValueError):
+            return jsonify({"success": False, "error": "Invalid seed_track_id."}), 400
+
+    res = automix.order_tracks_for_flow(_music_db(), raw_ids[:200], seed_track_id=seed_id)
+    return jsonify({"success": True, **res})
+
+
 # ── sonic similarity & sonic adventure ───────────────────────────────────
 
 @bp.route("/api/analysis/track/<int:track_id>/similar", methods=["GET"])
 @device_playback
 @requires_any(*VIEWER_SECTIONS)
 def get_similar_tracks(track_id: int):
+    db = _music_db()
+    if not _track_visible(db, track_id):
+        return jsonify({"success": False, "error": "restricted", "restricted": True}), 403
     try:
         limit = int(request.args.get("limit", 20))
     except (TypeError, ValueError):
         limit = 20
-    items = sonic.similar_tracks(_music_db(), track_id, limit=limit)
+    allowed = _allowed_sonic_ids(db)
+    items = sonic.similar_tracks(db, track_id, limit=limit, allowed_ids=allowed)
     return jsonify({"success": True, "track_id": track_id, "similar": items})
 
 
@@ -105,7 +220,11 @@ def get_sonic_adventure():
         return jsonify({"success": False, "error": "Invalid track ids."}), 400
     if not start_id or not end_id:
         return jsonify({"success": False, "error": "from and to track ids are required."}), 400
-    path = sonic.sonic_adventure(_music_db(), start_id, end_id, steps=steps)
+    db = _music_db()
+    if not _track_visible(db, start_id) or not _track_visible(db, end_id):
+        return jsonify({"success": False, "error": "restricted", "restricted": True}), 403
+    allowed = _allowed_sonic_ids(db)
+    path = sonic.sonic_adventure(db, start_id, end_id, steps=steps, allowed_ids=allowed)
     return jsonify({"success": True, "path": path})
 
 

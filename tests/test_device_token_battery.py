@@ -60,6 +60,9 @@ OPTED_IN = {
     "player.video_catalog": A.PLAYBACK,
     "player.youtube_poster": A.PLAYBACK,
     "video_api.video_discover_morelike": A.PLAYBACK,
+    # the apps' search asks tmdb for what the library doesn't have; refused,
+    # the app's Request tab never showed
+    "video_api.video_search": A.PLAYBACK,
     "player.collections": A.PLAYBACK,
     "player.youtube_home": A.PLAYBACK,
     "player.youtube_channel": A.PLAYBACK,
@@ -119,6 +122,7 @@ OPTED_IN = {
     "user_playlists.like_songs": A.PLAYBACK,
     "user_playlists.get_user_playlist_cover": A.PLAYBACK,
     "sidebar_weather.get_weather": A.PLAYBACK,
+    "sidebar_weather.get_weather_here": A.PLAYBACK,
     "user_playlists.unlike_songs": A.PLAYBACK,
     "player.player_discover_playlists": A.PLAYBACK,
     "player.player_discover_playlist": A.PLAYBACK,
@@ -244,15 +248,24 @@ OPTED_IN = {
     "discover_routes.image_proxy": A.PLAYBACK,
     "discover_routes.serve_cached_image": A.PLAYBACK,
     "podcasts_api.show_detail": A.PLAYBACK,
+    "podcasts_api.audio_proxy": A.PLAYBACK,
     "podcasts_api.podcasts_watchlist_list": A.PLAYBACK,
     "audiobooks_api.library": A.PLAYBACK,
     "audiobooks_api.library_cover": A.PLAYBACK,
+    "audiobooks_api.library_about": A.PLAYBACK,
     "video_api.subtitles_search": A.PLAYBACK,
     "video_api.subtitles_manual_download": A.PLAYBACK,
     "profile_admin.get_avatar": A.PLAYBACK,
     "video_api.video_request_create": A.PLAYBACK,
     "video_api.video_request_options": A.PLAYBACK,
     "player.request_music_track": A.PLAYBACK,
+    # the app's side of the gemini waves (scrap/APP_BIC_AUDIT.md "Gemini app edits"):
+    # what's under an album, lyrics sources + translate, automix, pasted links
+    "player.music_album_more": A.PLAYBACK,
+    "player_tracks.lyrics_sources_status": A.PLAYBACK,
+    "player_tracks.lyrics_translate_route": A.PLAYBACK,
+    "links.resolve_link_web": A.PLAYBACK,
+    "links.link_action_web": A.PLAYBACK,
     "devices.device_switch_profiles": A.PLAYBACK,
     "devices.device_switch_profile": A.PLAYBACK,
     "player_stream.create_cast_token": A.PLAYBACK,
@@ -303,6 +316,9 @@ OPTED_IN = {
     "media_analysis_api.get_sonic_adventure": A.PLAYBACK,
     "media_analysis_api.get_trickplay": A.PLAYBACK,
     "media_analysis_api.get_trickplay_sprite": A.PLAYBACK,
+    "media_analysis_api.get_tracks_analysis_batch_route": A.PLAYBACK,
+    "media_analysis_api.automix_plan_route": A.PLAYBACK,
+    "media_analysis_api.automix_flow_route": A.PLAYBACK,
     "subtitle_tools_api.subtitle_capabilities": A.PLAYBACK,
     "live_tv.live_channels_list": A.PLAYBACK,
     "live_tv.live_programs_window": A.PLAYBACK,
@@ -422,3 +438,21 @@ def test_an_unknown_path_is_refused_too(tokens):
     client = web_server.app.test_client()
     assert _refused(client, tokens["live"], "GET", "/api/no/such/route") == (403, "device_not_allowed")
     assert _refused(client, tokens["live"], "GET", "/static/style.css") == (403, "device_not_allowed")
+
+
+def test_a_device_can_search_tmdb_for_what_the_library_lacks(tokens, monkeypatch):
+    """the app's 'Not in your library' row and Request tab read /api/video/search
+    with the device token; the route didn't opt in, so it was refused and the
+    row never showed on a phone or a tv"""
+    from core.video.enrichment import engine as E
+
+    class _Engine:
+        def search(self, q):
+            return [{"kind": "movie", "tmdb_id": 1401586, "title": "Sonic the Hedgehog 4",
+                     "library_id": None}]
+
+    monkeypatch.setattr(E, "get_video_enrichment_engine", lambda: _Engine())
+    client = web_server.app.test_client()
+    r = client.get("/api/video/search?q=sonic", headers={"X-Device-Token": tokens["admin"]})
+    assert r.status_code == 200, r.get_data(as_text=True)[:200]
+    assert r.get_json()["results"][0]["title"] == "Sonic the Hedgehog 4"

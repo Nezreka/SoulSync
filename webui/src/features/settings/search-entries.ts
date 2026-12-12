@@ -1029,8 +1029,8 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
     tab: 'library',
     anchor: id('disc-label'),
     file: 'library-organization.tsx',
-    hint: 'CD 1, Disc 1',
-    keywords: 'disc cd multi',
+    hint: 'Disc, CD, or no automatic disc folders',
+    keywords: 'disc cd multi flatten disable',
   },
   {
     label: 'Artist tag separator',

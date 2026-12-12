@@ -52,6 +52,9 @@ jobs:
           cache: pip
           cache-dependency-path: requirements-dev.txt
 
+      - name: Install ffmpeg
+        # the tagging, conversion and repair tests skip without it
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - name: Install dependencies and run tests
         if: steps.recent.outputs.skip != 'true'
         env:
@@ -59,6 +62,8 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements-dev.txt
+          # the tagging tests build their audio with ffmpeg; without it they skip
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
           python -m ruff check --output-format=github .
           python -m compileall api core database services scripts web_server.py wsgi.py beatport_unified_scraper.py
           ./scripts/run_tests_chunked.sh

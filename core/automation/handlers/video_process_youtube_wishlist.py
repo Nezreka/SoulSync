@@ -330,7 +330,20 @@ def _default_enqueue_alternate(video: Dict[str, Any], best: Dict[str, Any],
         from core.video.client_grab import grab
         res = grab(transport_source, best.get("download_url"), fallback_magnet=best.get("magnet_uri"))
         if not res.get("ok"):
-            return {"ok": False, "error": res.get("error") or "the download client refused it"}
+            if res.get("unsafe"):
+                # a program or shortcut in the .torrent (#2502): never pick it again
+                try:
+                    db.add_video_blocklist({
+                        "kind": "youtube", "title": video.get("video_title"),
+                        "media_id": video.get("video_id"), "media_source": "youtube",
+                        "username": best.get("username"),
+                        "filename": best.get("title") or best.get("filename"),
+                        "release_title": best.get("title") or best.get("filename"),
+                        "reason": res.get("error")})
+                except Exception:   # noqa: BLE001 - the blocklist is an assist
+                    logger.debug("unsafe release blocklist write failed", exc_info=True)
+            return {"ok": False, "error": res.get("error") or "the download client refused it",
+                    **({"unsafe": True} if res.get("unsafe") else {})}
         best = {**best, "_client_ref": res["ref"]}
     settings = db.get_youtube_source_settings(video.get("channel_id"))
     ctx = enqueue_ctx(video, settings)

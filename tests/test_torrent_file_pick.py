@@ -286,7 +286,7 @@ def test_a_profile_that_takes_the_album_never_narrows(monkeypatch):
     assert _song_picker({"title": ""}, 3) is None and _song_picker(None, 3) is None
 
 
-def test_the_engine_passes_the_song_to_torrent_only():
+def test_the_engine_passes_the_song_to_torrent_and_lidarr_only():
     from core.download_engine.engine import DownloadEngine
     got = {}
 
@@ -298,7 +298,7 @@ def test_the_engine_passes_the_song_to_torrent_only():
             got[self.name] = kw
             return "id"
     eng = DownloadEngine.__new__(DownloadEngine)
-    plugins = {"torrent": P("torrent"), "usenet": P("usenet")}
+    plugins = {"torrent": P("torrent"), "usenet": P("usenet"), "lidarr": P("lidarr"), "tidal": P("tidal")}
     eng.get_plugin = plugins.get
     eng._resolve_canonical = lambda u: u
     song = {"title": "Luther", "artist": "K"}
@@ -306,6 +306,10 @@ def test_the_engine_passes_the_song_to_torrent_only():
     asyncio.run(eng.dispatch_download("usenet", "f", 0, quality_profile_id=1, wanted_track=song))
     assert got["torrent"] == {"quality_profile_id": 1, "wanted_track": song}
     assert got["usenet"] == {"quality_profile_id": 1}
+    asyncio.run(eng.dispatch_download("lidarr", "f", 0, quality_profile_id=1, wanted_track=song))
+    asyncio.run(eng.dispatch_download("tidal", "f", 0, quality_profile_id=1, wanted_track=song))
+    assert got["lidarr"] == {"wanted_track": song}
+    assert got["tidal"] == {}
 
 
 

@@ -251,8 +251,8 @@ export function FeaturePicker() {
                             <span className={styles.subText} id={`${labelId}-bg`}>
                               Also pause its background jobs
                               <span className={styles.rowDesc}>
-                                Hidden for every profile. Turning it back on for anyone resumes
-                                them.
+                                Hidden for everyone who signs in (the guest follows the admins).
+                                Turning it back on for anyone resumes them.
                               </span>
                             </span>
                             <Switch

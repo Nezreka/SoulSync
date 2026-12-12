@@ -75,6 +75,9 @@ AUDIO_MODES = ("any", "surround", "lossless", "atmos")
 # tagged with one of the languages (or MULTI) first, require = skip the rest.
 # a release with no tag is the original audio, so require skips it.
 LANGUAGE_MODES = ("off", "prefer", "require")
+# #2556, all opt in: a profile left alone ranks and imports exactly as before
+UNTAGGED_AUDIO = ("english", "unknown")   # what a release with no language tag is
+MULTI_AUDIO = ("match", "unknown")        # whether MULTI / dual audio counts as a match
 # which library a title on this profile is filed in: the main Movies / TV
 # folder, or the 4K one (Settings > Folders > Video, off until switched on)
 LIBRARIES = ("main", "4k")
@@ -106,6 +109,18 @@ def default_profile() -> dict:
         "prefer_repack": True,
         "audio_language_mode": "off",
         "audio_languages": [],
+        # #2556: the fallback policy. untagged / MULTI read as a match today;
+        # 'unknown' gives them no points and lets the after-download check decide
+        "untagged_audio": "english",
+        "multi_audio": "match",
+        # the original audio with full subtitles in this language is acceptable
+        "audio_fallback": False,
+        "fallback_subtitle_language": "en",
+        # the audio you want ranks above a better quality tier
+        "language_first": False,
+        # read the file's audio and subtitle tracks after it downloads, and
+        # leave it unresolved when neither the audio nor the fallback is met
+        "verify_languages": False,
         "library": "main",
         "max_movie_gb": 0,      # per-item size guard, split by runtime (0 = no limit)
         "max_episode_gb": 0,
@@ -205,6 +220,16 @@ def normalize(raw: Any) -> dict:
     d["prefer_repack"] = bool(raw.get("prefer_repack", d["prefer_repack"]))
     if raw.get("audio_language_mode") in LANGUAGE_MODES:
         d["audio_language_mode"] = raw["audio_language_mode"]
+    if raw.get("untagged_audio") in UNTAGGED_AUDIO:
+        d["untagged_audio"] = raw["untagged_audio"]
+    if raw.get("multi_audio") in MULTI_AUDIO:
+        d["multi_audio"] = raw["multi_audio"]
+    for key in ("audio_fallback", "language_first", "verify_languages"):
+        if key in raw:
+            d[key] = bool(raw.get(key))
+    fsl = str(raw.get("fallback_subtitle_language") or "").strip().lower()
+    if fsl in AUDIO_LANGUAGES:
+        d["fallback_subtitle_language"] = fsl
     if str(raw.get("library") or "").strip().lower() in LIBRARIES:
         d["library"] = str(raw["library"]).strip().lower()
     al = raw.get("audio_languages")

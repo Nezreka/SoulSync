@@ -507,8 +507,104 @@ class TidalWorker:
             self.stats['not_found'] += 1
             logger.debug(f"No match for album '{album_name}'")
 
+    def _track_from_matched_album(self, track_id: int, track_name: str) -> Optional[Dict[str, Any]]:
+        """Look up ``track_name`` inside its album's already-matched Tidal
+        tracklist before falling back to a global text search (#2456)."""
+        conn = None
+        try:
+            conn = self.db._get_connection()
+            row = conn.execute(
+                "SELECT json_extract(al.external_ids, '$.tidal'), t.track_number "
+                "FROM lib2_tracks t JOIN lib2_albums al ON t.album_id = al.id "
+                "WHERE t.id = ?",
+                (track_id,),
+            ).fetchone()
+        except Exception as e:
+            logger.debug("Tidal album lookup for track %s failed: %s", track_id, e)
+            return None
+        finally:
+            if conn:
+                conn.close()
+        if not row or not row[0]:
+            return None
+        tidal_album_id = str(row[0]).strip()
+        track_number = row[1]
+        if not tidal_album_id or not hasattr(self.client, 'get_album_tracks'):
+            return None
+
+        cache = getattr(self, '_album_tracks_cache', None)
+        if cache is None:
+            cache = {}
+            self._album_tracks_cache = cache
+
+        entries = cache.get(tidal_album_id)
+        if entries is None:
+            try:
+                raw_tracks = self.client.get_album_tracks(tidal_album_id) or []
+            except Exception as e:
+                logger.debug("Tidal album tracklist fetch for album %s failed: %s", tidal_album_id, e)
+                return None
+            entries = []
+            for t in raw_tracks:
+                if isinstance(t, dict):
+                    tid = t.get('id')
+                    title = t.get('title') or t.get('name') or ''
+                    tnum = t.get('track_number') or t.get('track_position')
+                else:
+                    tid = getattr(t, 'id', None)
+                    title = getattr(t, 'name', None) or getattr(t, 'title', None) or ''
+                    tnum = getattr(t, 'track_number', None)
+                if tid and title:
+                    entries.append({'id': str(tid), 'title': str(title), 'track_number': tnum})
+            if len(cache) >= 64:
+                cache.clear()
+            cache[tidal_album_id] = entries
+
+        if not entries:
+            return None
+
+        wanted = self._normalize_name(track_name)
+        exact = [e for e in entries if self._normalize_name(e['title']) == wanted]
+        if exact:
+            if track_number and len(exact) > 1:
+                for e in exact:
+                    if e.get('track_number') == track_number:
+                        return e
+            return exact[0]
+
+        best = None
+        best_score = 0.0
+        for e in entries:
+            if not self._name_matches(track_name, e['title']):
+                continue
+            score = SequenceMatcher(None, wanted, self._normalize_name(e['title'])).ratio()
+            if track_number and e.get('track_number') == track_number:
+                score += 0.01
+            if score > best_score:
+                best_score = score
+                best = e
+        return best
+
+    def _parent_artist_tidal_id(self, item: Dict[str, Any], track_id: int) -> Optional[str]:
+        """Return the parent artist's stored Tidal ID, if known."""
+        conn = None
+        try:
+            from core.library2.worker_support import stored_provider_id
+
+            conn = self.db._get_connection()
+            aid = parent_artist_id(conn, 'track', track_id)
+            if aid is None:
+                return None
+            tid = stored_provider_id(conn, 'artist', aid, 'tidal')
+            return str(tid).strip() if tid else None
+        except Exception:
+            return None
+        finally:
+            if conn:
+                conn.close()
+
     def _process_track(self, track_id: int, track_name: str, artist_name: str, item: Dict[str, Any]):
-        """Process a track: search Tidal, verify, fetch full details, store metadata"""
+        """Process a track: match from its Tidal album first, else search Tidal, verify, and store metadata"""
         # Issue #501: honor manual matches.
         _stored = honor_stored_match(
             self.db, entity_type='track', entity_id=track_id,
@@ -526,15 +622,45 @@ class TidalWorker:
                 self.stats['matched'] += 1
             return
 
-        result = self.client.search_track(artist_name, track_name)
+        # Look up the song in the already-matched Tidal album first so global
+        # search cannot return another artist's track with the same title (#2456).
+        result = self._track_from_matched_album(track_id, track_name)
+        from_album = result is not None
+        parent_tidal_id = None
+        if result is None:
+            parent_tidal_id = self._parent_artist_tidal_id(item, track_id)
+            try:
+                result = self.client.search_track(artist_name, track_name, artist_id=parent_tidal_id)
+            except TypeError:
+                result = self.client.search_track(artist_name, track_name)
         if result:
             result_name = result.get('title', '')
             if self._name_matches(track_name, result_name):
                 # Verify artist ID
                 result_artist = result.get('artist', {})
-                result_artist_id = result_artist.get('id') if result_artist else None
-                result_artist_name = result_artist.get('name') if result_artist else None
-                self._verify_artist_id(item, result_artist_id, result_artist_name)
+                result_artist_id = result_artist.get('id') if isinstance(result_artist, dict) else None
+                result_artist_name = result_artist.get('name') if isinstance(result_artist, dict) else None
+                cand_ids = [str(x) for x in (result.get('artist_ids') or []) if x]
+                if not cand_ids and result_artist_id:
+                    cand_ids = [str(result_artist_id)]
+                if (
+                    not from_album
+                    and parent_tidal_id
+                    and cand_ids
+                    and str(parent_tidal_id) not in cand_ids
+                    and not (result_artist_name and artist_name and self._name_matches(artist_name, result_artist_name))
+                ):
+                    self._mark_status('track', track_id, 'not_found')
+                    self.stats['not_found'] += 1
+                    logger.debug(
+                        "Artist mismatch for Tidal track '%s' (candidate artists %s != parent Tidal ID %s)",
+                        track_name,
+                        cand_ids,
+                        parent_tidal_id,
+                    )
+                    return
+                if not from_album:
+                    self._verify_artist_id(item, result_artist_id, result_artist_name)
 
                 # Fetch full track details
                 tidal_track_id = result.get('id')

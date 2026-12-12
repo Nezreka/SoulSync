@@ -13,6 +13,8 @@ import {
   VideoFoldersPanel,
   composeLines,
   drivePrefix,
+  queuedCheck,
+  streamSummary,
   videoFoldersSummary,
 } from './library-video-folders';
 import { videoDownloads } from './video-downloads';
@@ -189,6 +191,9 @@ describe('the folders', () => {
       seed_overrides: { '4': { ratio: 2 } },
       usenet_remove_completed: 'history',
       redownload_failed: true,
+      block_unsafe_files: true,
+      slow_min_kbps: 0,
+      slow_max_eta_hours: 0,
     });
   });
 
@@ -337,6 +342,41 @@ describe('the rules', () => {
   });
 });
 
+describe('drive checks', () => {
+  it('run two at a time, so they never hold every connection the browser has', async () => {
+    let running = 0;
+    let most = 0;
+    const releases: Array<() => void> = [];
+    const settle = async () => {
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    };
+    const all = Array.from({ length: 9 }, () =>
+      queuedCheck(async () => {
+        running++;
+        most = Math.max(most, running);
+        await new Promise<void>((resolve) => releases.push(resolve));
+        running--;
+      }),
+    );
+    try {
+      await settle();
+      expect(running).toBe(2);
+      // each one finishing lets exactly one more start
+      for (let done = 0; done < 7; done++) {
+        releases[done]();
+        await settle();
+        expect(running).toBe(2);
+      }
+      releases[7]();
+      releases[8]();
+      await Promise.all(all);
+      expect(most).toBe(2);
+    } finally {
+      releases.forEach((release) => release());
+    }
+  });
+});
+
 describe('the import folder (#2129)', () => {
   const URL = '/api/video/import/folder/settings';
   const sent = () => calls.filter((c) => c.method === 'POST' && c.url === URL).map((c) => c.body);
@@ -353,13 +393,17 @@ describe('the import folder (#2129)', () => {
     fireEvent.click(lockOf('video-import-folder-path'));
     expect(el('video-import-folder-path').readOnly).toBe(false);
     typeAndLeave(el('video-import-folder-path'), '/drop');
-    await waitFor(() => expect(sent()).toEqual([{ path: '/drop', auto: true }]));
+    await waitFor(() => expect(sent()).toEqual([{ path: '/drop', auto: true, adopt: false }]));
     expect(shell.showToast).toHaveBeenCalledWith('Import folder saved', 'success');
     fireEvent.click(el('video-import-folder-auto'));
     await waitFor(() => expect(sent()).toHaveLength(2));
-    expect(sent()[1]).toEqual({ path: '/drop', auto: false });
+    expect(sent()[1]).toEqual({ path: '/drop', auto: false, adopt: false });
     expect(el('video-import-folder-auto').checked).toBe(false);
     expect(posts()).toEqual([]);
+    // #2570: torrents added to the client by hand, saved with the rest
+    expect(el('video-adopt-client').checked).toBe(false);
+    fireEvent.click(el('video-adopt-client'));
+    await waitFor(() => expect(sent()[2]).toEqual({ path: '/drop', auto: false, adopt: true }));
   });
 
   it('a failed save says so', async () => {
@@ -433,5 +477,52 @@ describe('a suggested folder', () => {
     await shown();
     await waitFor(() => expect(row()).not.toBeNull());
     expect(row().querySelector('[data-drive-suggest]')).toBeNull();
+  });
+});
+
+// #2565: stream folders, .strm files and links to a streaming mount
+describe('stream folders', () => {
+  it('says what the last read found', () => {
+    expect(streamSummary(undefined)).toBe('Nothing found yet.');
+    expect(streamSummary({ ok: 1 })).toBe('1 title plays from a stream.');
+    expect(streamSummary({ ok: 3, empty: 1, unmatched: 2 })).toBe(
+      "3 titles play from a stream, 3 can't play yet.",
+    );
+  });
+
+  it("loads the folders and what can't play, and saves a removed folder", async () => {
+    answers['GET /api/video/stream-folders'] = {
+      success: true,
+      paths: ['/mnt/streams', '/mnt/other'],
+      counts: { ok: 4, empty: 1 },
+      problems: [
+        { path: '/mnt/streams/Heat.strm', state: 'empty', error: 'The .strm file is empty' },
+      ],
+    };
+    answers['PUT /api/video/stream-folders'] = {
+      success: true,
+      paths: ['/mnt/other'],
+      counts: {},
+      problems: [],
+    };
+    panel();
+    await shown();
+    await waitFor(() =>
+      expect(document.querySelector('[data-stream-summary]')?.textContent).toBe(
+        "4 titles play from a stream, 1 can't play yet.",
+      ),
+    );
+    expect(document.body.textContent).toContain('Heat.strm: The .strm file is empty');
+    const list = document.querySelector('[data-video-stream-paths]')!;
+    const remove = list.querySelector<HTMLButtonElement>('button[aria-label^="Remove"]');
+    expect(remove).toBeTruthy();
+    fireEvent.click(remove!);
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === 'PUT' && c.url === '/api/video/stream-folders')).toBe(
+        true,
+      ),
+    );
+    const put = calls.find((c) => c.method === 'PUT')!;
+    expect(put.body).toEqual({ paths: ['/mnt/other'] });
   });
 });

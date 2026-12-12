@@ -719,8 +719,20 @@ class WebUIDownloadMonitor:
 
     def _monitor_loop(self, generation):
         """Main monitoring loop - checks downloads every 1 second for responsive web UX"""
-        while (self.monitoring and self.monitored_batches
-               and generation == self._generation):
+        while True:
+            # the loop also ends when _check_all_downloads drops the last
+            # batch because it is gone from download_batches. the flag goes
+            # down under the lock start_monitoring takes, or every later
+            # start_monitoring sees monitoring=True and starts no thread: no
+            # batch is watched until the next restart, a finished transfer is
+            # never post-processed, an errored one never retried
+            with self._lock:
+                if not (self.monitoring and self.monitored_batches
+                        and generation == self._generation):
+                    if generation == self._generation:
+                        self.monitoring = False
+                        self.monitor_thread = None
+                    break
             try:
                 if globals().get('IS_SHUTTING_DOWN', False):
                     self.monitoring = False
@@ -772,6 +784,9 @@ class WebUIDownloadMonitor:
                         _is_release_task(task)
                         and task.get('download_id')
                         and task.get('status') in ['failed', 'not_found']
+                        # a release picked from search is imported once:
+                        # its outcome is final (core/downloads/release_pick)
+                        and not task.get('_release_pick_done')
                     )
                     if task['status'] not in ['downloading', 'queued'] and not release_recoverable:
                         continue

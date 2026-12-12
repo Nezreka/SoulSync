@@ -450,20 +450,30 @@ def duplicate_automation(
     return {'success': True, 'id': new_id}, 200
 
 
-def toggle_automation(database, automation_engine, automation_id: int) -> tuple[dict, int]:
-    """Toggle an automation's enabled state + reschedule/cancel."""
-    success = database.toggle_automation(automation_id)
+def toggle_automation(database, automation_engine, automation_id: int,
+                      enabled: Optional[bool] = None) -> tuple[dict, int]:
+    """Switch an automation on or off (``enabled``; flips without it) +
+    reschedule/cancel. Answers with the state it is in now."""
+    import sqlite3
+    try:
+        success = database.toggle_automation(automation_id, enabled)
+    except sqlite3.OperationalError as e:
+        # busy: nothing changed. said plainly, so the page can re-read the
+        # real state instead of a retry flipping it back (#2582)
+        logger.warning("automation %s not switched: %s", automation_id, e)
+        return {'error': 'The database is busy, the automation was not changed. Try again in a moment.',
+                'busy': True}, 503
     if not success:
         return {'error': 'Automation not found'}, 404
     mirror_automation_toggle(database, automation_id)
 
+    auto = database.get_automation(automation_id) or {}
     if automation_engine:
-        auto = database.get_automation(automation_id)
-        if auto and auto.get('enabled'):
+        if auto.get('enabled'):
             automation_engine.schedule_automation(automation_id)
         else:
             automation_engine.cancel_automation(automation_id)
-    return {'success': True}, 200
+    return {'success': True, 'enabled': bool(auto.get('enabled'))}, 200
 
 
 def run_automation(automation_engine, automation_id: int, profile_id: int) -> tuple[dict, int]:

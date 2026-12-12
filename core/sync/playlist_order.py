@@ -43,11 +43,13 @@ def write_server_order(server_type: str, client: Any, playlist_id: Any,
 
 
 def align_after_sync(server_type: str, client: Any, playlist_name: str,
-                     desired_ids: List[str], *, playlist_id: Optional[str] = None) -> str:
+                     desired_ids: List[str], *, playlist_id: Optional[str] = None,
+                     extras_in_place: bool = False) -> str:
     """put the synced playlist in the order the sync wrote it from. a track
-    someone added on the server stays, after the rest. answers 'aligned',
-    'in_order', 'skipped' (nothing to compare, or the playlist changed under
-    us) or 'failed'. never raises."""
+    someone added on the server stays, after the rest, or with
+    ``extras_in_place`` (a curated mirror, #2506) right after the track it
+    followed there. answers 'aligned', 'in_order', 'skipped' (nothing to
+    compare, or the playlist changed under us) or 'failed'. never raises."""
     if server_type not in SERVERS or client is None:
         return "skipped"
     desired = [str(i) for i in desired_ids if str(i or "")]
@@ -60,8 +62,9 @@ def align_after_sync(server_type: str, client: Any, playlist_name: str,
         if playlist_id is None:
             return "skipped"
         current = server_playlist_ids(server_type, client, playlist_id, playlist_name)
-        from core.sync.playlist_edit import plan_align_rewrite
-        ordered = plan_align_rewrite(current, desired, keep_extras=True)
+        from core.sync.playlist_edit import plan_align_keep_extras_in_place, plan_align_rewrite
+        ordered = (plan_align_keep_extras_in_place(current, desired) if extras_in_place
+                   else plan_align_rewrite(current, desired, keep_extras=True))
         if ordered is None:
             return "skipped"
         if ordered == current:
@@ -98,4 +101,24 @@ def follows_its_order(sync_id: Any, profile_id: Optional[int] = None, db: Any = 
         return False
 
 
-__all__ = ["align_after_sync", "follows_its_order", "server_playlist_ids", "write_server_order"]
+def is_curated_mirror(sync_id: Any, profile_id: Optional[int] = None, db: Any = None) -> bool:
+    """the sync is of a curated mirror (#2506): the server follows its order
+    in every sync mode, and songs added on the server keep their place."""
+    from core.sync.mirrored_server_link import mirrored_pk_from_sync_id
+    pk = mirrored_pk_from_sync_id(sync_id)
+    if pk is None:
+        return False
+    try:
+        if db is None:
+            from database.music_database import MusicDatabase
+            db = MusicDatabase()
+        row = db.get_mirrored_playlist(pk, profile_id=profile_id) if profile_id else \
+            db.get_mirrored_playlist(pk)
+        return bool(row and row.get('curated'))
+    except Exception as exc:  # noqa: BLE001 - unsure: a plain mirror
+        logger.debug("curated check for %s failed: %s", sync_id, exc)
+        return False
+
+
+__all__ = ["align_after_sync", "follows_its_order", "is_curated_mirror",
+           "server_playlist_ids", "write_server_order"]

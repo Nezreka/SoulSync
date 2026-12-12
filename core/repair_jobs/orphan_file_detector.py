@@ -263,14 +263,17 @@ class OrphanFileDetectorJob(RepairJob):
             return re.sub(r'\s*[\(\[][^)\]]*[\)\]]', '', s).strip()
 
         try:
-            from core.library2.maintenance_subjects import active_file_subjects
+            from core.library2.maintenance_subjects import active_file_subject_chunks
 
-            for subject in active_file_subjects(
+            # a chunk of whole albums at a time: only the paths are kept, and
+            # the whole library's subjects at once don't fit on a big library
+            for chunk in active_file_subject_chunks(
                 context.db, context.config_manager, include_missing=True,
             ):
-                parts = str(subject["path"]).replace('\\', '/').split('/')
-                for depth in range(1, min(5, len(parts) + 1)):
-                    known_suffixes.add('/'.join(parts[-depth:]).lower())
+                for subject in chunk:
+                    parts = str(subject["path"]).replace('\\', '/').split('/')
+                    for depth in range(1, min(5, len(parts) + 1)):
+                        known_suffixes.add('/'.join(parts[-depth:]).lower())
 
             conn = context.db._get_connection()
             try:

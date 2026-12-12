@@ -98,3 +98,45 @@ def test_a_saved_chain_naming_amazon_drops_it_on_load():
     # and the next save writes the chain that works
     load = model.split("    load(settings) {", 1)[1].split("\n    },", 1)[0]
     assert "if (cleaned) {" in load and "store.patch('download_source'" in load
+
+
+def test_resume_asks_the_host_check():
+    """#2631: resuming from the dashboard with no self-hosted url started a
+    worker that errored once per artist for hours."""
+    src = _read("web_server.py")
+    reg = src.split("id='amazon', display_name='Amazon Music'", 1)[1].split("),", 1)[0]
+    assert "pre_resume_check=_amazon_resume_pre_check" in reg
+    fn = src.split("def _amazon_resume_pre_check", 1)[1].split("\ndef ", 1)[0]
+    assert "_amazon_host_configured(config_manager)" in fn
+    assert "return (400," in fn
+
+
+def test_running_worker_pauses_itself_on_the_dead_host(monkeypatch):
+    from core import amazon_worker as aw
+    w = aw.AmazonWorker.__new__(aw.AmazonWorker)
+    w.paused = False
+    w.should_stop = False
+    w.current_item = None
+    import threading
+    w._stop_event = threading.Event()
+    w._empty_streak = 0
+    calls = []
+    monkeypatch.setattr(aw.AmazonWorker, "_host_ok", staticmethod(lambda: False))
+
+    def _next():
+        calls.append(1)
+        return None
+    w._get_next_item = _next
+
+    def _sleep(ev, secs):
+        w.should_stop = True
+    monkeypatch.setattr(aw, "interruptible_sleep", _sleep)
+    w._run()
+    assert w.paused is True
+    assert calls == []   # never asked the queue, so never hit the host
+
+
+@pytest.mark.parametrize("code", [520, 522, 524, 530])
+def test_cloudflare_origin_errors_are_an_outage(code):
+    from core.outage import is_source_outage
+    assert is_source_outage(RuntimeError(f"HTTP {code} for https://t2tunes.site/api/amazon-music/search"))

@@ -250,8 +250,13 @@ def waiting_files(transfer_root: str, min_age_seconds: int = SWEEP_MIN_AGE_SECON
     """Audio files in the transfer folder old enough for the sweep."""
     now = time.time() if now is None else now
     found = []
-    for path in Path(transfer_root).rglob('*'):
+    root = Path(transfer_root)
+    for path in root.rglob('*'):
         try:
+            # never a file in a dot folder: SoulSync's hidden staging (a copy
+            # still being imported) or a system's bookkeeping, not Lidarr's
+            if any(part.startswith('.') for part in path.relative_to(root).parts[:-1]):
+                continue
             if (path.is_file() and path.suffix.lower() in _AUDIO_EXTS
                     and now - path.stat().st_mtime >= min_age_seconds):
                 found.append(str(path))

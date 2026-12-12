@@ -76,6 +76,25 @@ def _native_subjects(context: JobContext):
     return scoped_file_subjects(context, active_file_subjects(context.db, context.config_manager))
 
 
+def _native_subject_chunks(context: JobContext, on_plan=None):
+    """``_native_subjects`` one chunk of whole albums at a time: the
+    whole-library list did not fit in memory on a big library, so the run
+    was killed before it finished. Every album is whole in its chunk, so the
+    per-album release check sees the files it saw before."""
+    from core.library2 import maintenance_subjects
+    from core.repair_jobs.base import get_scope_file_paths
+
+    allowed = get_scope_file_paths(context)
+    if allowed is not None and not allowed:
+        yield []
+        return
+    for everything in maintenance_subjects.active_file_subject_chunks(
+            context.db, context.config_manager, allowed_paths=allowed, on_plan=on_plan,
+            read=maintenance_subjects.active_file_subjects,
+            changes=getattr(context, 'album_changes', None)):
+        yield scoped_file_subjects(context, everything)
+
+
 def _snapshot_with_ids(conn, subject: Dict[str, Any], reads: List[int]) -> Dict[str, Any]:
     """the file's stored tag snapshot, read again once (while the run's
     budget lasts) when it was stored before snapshots kept the ids"""
@@ -116,8 +135,10 @@ class MbidMismatchDetectorJob(RepairJob):
 
     def scan(self, context: JobContext) -> JobResult:
         result = JobResult()
+        planned = []
+        parts = _native_subject_chunks(context, on_plan=planned.append)
         try:
-            subjects = _native_subjects(context)
+            subjects = next(parts, [])
         except Exception as e:
             logger.error("V2 subject enumeration failed: %s", e, exc_info=True)
             result.errors += 1
@@ -125,14 +146,37 @@ class MbidMismatchDetectorJob(RepairJob):
         settings = (context.config_manager.get(f'repair.jobs.{self.job_id}.settings', {})
                     if context.config_manager else {}) or {}
         threshold = float(settings.get('similarity_threshold', TITLE_SIMILARITY_THRESHOLD))
-        total = len(subjects)
+        # the chunks' file count (the scoped ones are counted as they come);
+        # the single read's own length when there was no plan
+        total = planned[0] if planned and planned[0] is not None else len(subjects)
         if context.update_progress:
             context.update_progress(0, total)
         if context.report_progress:
             context.report_progress(phase=f'Checking the MusicBrainz ids of {total} tracks...', total=total)
-        self._scan_recordings(context, result, subjects, threshold)
-        if not context.check_stop():
-            self._scan_album_releases(context, result, subjects)
+        # one run's state across the chunks: the recordings already asked,
+        # how far the walk is, the file reads left, and whether the recording
+        # half has stopped (as the single walk stopped it, for good)
+        run = {'seen': set(), 'done': 0, 'total': total, 'off': False}
+        reads = [MAX_FILE_READS]
+        walked = 0
+        while True:
+            walked += len(subjects)
+            if not run['off']:
+                run['off'] = self._scan_recordings(context, result, subjects, threshold, run)
+            if context.check_stop():
+                break
+            self._scan_album_releases(context, result, subjects, reads)
+            if context.check_stop():
+                break
+            try:
+                subjects = next(parts)
+            except StopIteration:
+                total = walked
+                break
+            except Exception as e:  # noqa: BLE001
+                logger.error("V2 subject enumeration failed: %s", e, exc_info=True)
+                result.errors += 1
+                break
         if context.update_progress:
             context.update_progress(total, total)
         if context.report_progress:
@@ -143,19 +187,24 @@ class MbidMismatchDetectorJob(RepairJob):
                 log_type='success' if result.findings_created == 0 and result.errors == 0 else 'warning')
         return result
 
-    def _scan_recordings(self, context, result, subjects, threshold):
-        """the library's recording id of each track, against what MusicBrainz says"""
+    def _scan_recordings(self, context, result, subjects, threshold, run=None):
+        """the library's recording id of each track, against what MusicBrainz
+        says. True when it stopped early: the rest of the run asks no more"""
         from core.library2.mb_recordings import NoAnswer, recording_answer
-        seen = set()
-        client = context.mb_client
-        for i, subject in enumerate(subjects):
+        if run is None:
+            run = {'seen': set(), 'done': 0, 'total': len(subjects)}
+        seen = run['seen']
+        client = context.mb_client or run.get('client')
+        for subject in subjects:
+            i = run['done']
+            run['done'] = i + 1
             if context.check_stop():
-                return
+                return True
             # and on any item while musicbrainz is paused, not 99 items later
             if (i % 100 == 0 or context.waiting_on_outage()) and context.wait_if_paused():
-                return
+                return True
             if context.update_progress and (i + 1) % 50 == 0:
-                context.update_progress(i + 1, len(subjects))
+                context.update_progress(i + 1, run['total'])
             track_id = subject.get('track_id')
             mbid = str(subject.get('musicbrainz_recording_id') or '').strip()
             result.scanned += 1
@@ -166,11 +215,12 @@ class MbidMismatchDetectorJob(RepairJob):
                 try:
                     from core.musicbrainz_client import MusicBrainzClient
                     client = MusicBrainzClient()
+                    run['client'] = client
                 except Exception as e:  # noqa: BLE001
                     logger.warning("MusicBrainz client not available: %s", e)
                     result.errors += 1
                     result.stopped_early = 'MusicBrainz client not available — cannot verify MBIDs'
-                    return
+                    return True
             try:
                 with closing(context.db._get_connection()) as conn:
                     answer = recording_answer(conn, int(track_id), mbid, client)
@@ -181,7 +231,7 @@ class MbidMismatchDetectorJob(RepairJob):
                 if context.report_progress:
                     context.report_progress(log_line=result.stopped_early, log_type='warning')
                 if 'server issue' in str(exc):
-                    return
+                    return True
                 continue
             title = subject.get('title')
             if not answer.get('found'):
@@ -192,15 +242,17 @@ class MbidMismatchDetectorJob(RepairJob):
                     context, result, subject, mbid, answer.get('title'), answer.get('artist'),
                     f'MBID points to "{answer.get("title")}" by {answer.get("artist")}, expected "{title}"')
 
-    def _scan_album_releases(self, context, result, subjects):
+    def _scan_album_releases(self, context, result, subjects, reads=None):
         """files of one album whose release ids disagree: the ones that are
-        not the library's"""
+        not the library's. ``reads``: the run's file reads left, shared by
+        its chunks"""
         from core.library2.retag import stored_differences
         by_album = defaultdict(list)
         for subject in subjects:
             if subject.get('album_id'):
                 by_album[subject['album_id']].append(subject)
-        reads = [MAX_FILE_READS]
+        if reads is None:
+            reads = [MAX_FILE_READS]
         if context.report_progress:
             context.report_progress(
                 phase=f'Checking album MBID consistency across {len(by_album)} albums...', log_type='info')
@@ -289,7 +341,7 @@ class MbidMismatchDetectorJob(RepairJob):
 
     def estimate_scope(self, context: JobContext) -> int:
         try:
-            return len(_native_subjects(context))
+            return sum(len(chunk) for chunk in _native_subject_chunks(context))
         except Exception:
             return 0
 

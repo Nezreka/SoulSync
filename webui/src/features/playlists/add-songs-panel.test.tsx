@@ -10,6 +10,7 @@ vi.mock('@/routes/search/-search.actions', () => ({ streamSearchTrack }));
 
 let posts: { url: string; body: unknown }[] = [];
 let addReply: unknown = { success: true, added: 1, duplicates: [], track_count: 2 };
+let suggestReply: unknown = { success: true, tracks: [], based_on: [] };
 const RECENT = [
   { title: 'Played Song', artist: 'Recent Artist', image_url: '/r.jpg' },
   { title: 'Already Here', artist: 'In Playlist' },
@@ -18,6 +19,7 @@ const RECENT = [
 beforeEach(() => {
   posts = [];
   addReply = { success: true, added: 1, duplicates: [], track_count: 2 };
+  suggestReply = { success: true, tracks: [], based_on: [] };
   fetchEnhancedSearch.mockReset().mockResolvedValue({
     spotify_tracks: [
       { name: 'Found Song', artists: ['Search Artist'], album: 'Alb', duration_ms: 200000 },
@@ -30,6 +32,7 @@ beforeEach(() => {
         posts.push({ url, body: JSON.parse(init.body as string) });
         return new Response(JSON.stringify(addReply));
       }
+      if (url.includes('/suggestions')) return new Response(JSON.stringify(suggestReply));
       return new Response(JSON.stringify({ success: true, tracks: RECENT }));
     }),
   );
@@ -155,5 +158,56 @@ describe('AddSongsPanel', () => {
     const props = setup();
     fireEvent.click(screen.getByLabelText('Close add songs'));
     expect(props.onClose).toHaveBeenCalled();
+  });
+});
+
+// #2550: songs like the playlist's, in your library and out of it
+describe('suggestions', () => {
+  it('shows them above recent plays, says which you own, and adds one', async () => {
+    suggestReply = {
+      success: true,
+      based_on: ['Massive Attack'],
+      tracks: [
+        { track_name: 'La Femme', artist_name: 'Air', in_library: true, lib2_track_id: 4 },
+        {
+          track_name: 'Kelly',
+          artist_name: 'Air',
+          in_library: false,
+          source: 'spotify',
+          source_id: 'sp9',
+        },
+        { track_name: 'Already Here', artist_name: 'In Playlist', in_library: true },
+      ],
+    };
+    setup();
+    const list = await screen.findByLabelText('Suggested songs');
+    expect(screen.getByText('Suggested for this playlist')).toHaveAttribute(
+      'title',
+      'Based on Massive Attack',
+    );
+    expect(list).toHaveTextContent('La Femme');
+    expect(list).toHaveTextContent('In your library');
+    expect(list).not.toHaveTextContent('Already Here'); // the playlist has it
+    fireEvent.click(screen.getByLabelText('Add Kelly to this playlist'));
+    await waitFor(() => expect(posts).toHaveLength(1));
+    expect(posts[0]).toEqual({
+      url: '/api/user-playlists/7/tracks',
+      body: {
+        tracks: [{ track_name: 'Kelly', artist_name: 'Air', source: 'spotify', source_id: 'sp9' }],
+        allow_duplicates: false,
+      },
+    });
+  });
+
+  it('a search hides them', async () => {
+    suggestReply = {
+      success: true,
+      based_on: ['Air'],
+      tracks: [{ track_name: 'La Femme', artist_name: 'Air', in_library: true }],
+    };
+    setup();
+    await screen.findByLabelText('Suggested songs');
+    fireEvent.change(screen.getByLabelText('Search for songs'), { target: { value: 'found' } });
+    await waitFor(() => expect(screen.queryByLabelText('Suggested songs')).toBeNull());
   });
 });

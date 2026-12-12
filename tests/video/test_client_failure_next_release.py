@@ -162,6 +162,7 @@ def test_a_replaced_release_leaves_the_client_with_its_files(db):
     assert db.removed == [("torrent", "SABnzbd_nzo_x", True)]
 
 
+
 def test_a_release_it_gave_up_on_stays_in_the_client(db):
     from core.video.download_config import save
     save(db, {"redownload_failed": False})

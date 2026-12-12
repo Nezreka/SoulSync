@@ -284,6 +284,35 @@ def _provider_ids(row: Mapping[str, Any]) -> Dict[str, str]:
     return ids
 
 
+def wanted_missing_counts(conn, artist_ids: List[int], *, profile_id: int = 1) -> Dict[int, int]:
+    """{artist_id: songs still wanted with no file here}, for one page of
+    artists. from the artists down (albums, tracks, then the wanted row by its
+    key), so a big library only pays for the page"""
+    ids = sorted({int(a) for a in artist_ids or ()})
+    if not ids:
+        return {}
+    try:
+        # CROSS JOIN pins the order: left to itself sqlite started from every
+        # wanted row of the profile (360k on a big library, 4s a page)
+        rows = conn.execute(
+            """SELECT al.primary_artist_id, COUNT(DISTINCT t.id)
+                 FROM json_each(?2) page
+                 CROSS JOIN lib2_albums al ON al.primary_artist_id = page.value
+                 CROSS JOIN lib2_tracks t ON t.album_id = al.id
+                 CROSS JOIN lib2_wanted_tracks w
+                         ON w.profile_id = ?1 AND w.track_id = t.id AND w.wanted = 1
+                WHERE NOT EXISTS (
+                      SELECT 1 FROM lib2_track_files f
+                       WHERE f.track_id = t.id
+                         AND COALESCE(f.file_state, 'active') NOT IN ('missing_confirmed', 'deleted'))
+                GROUP BY al.primary_artist_id""",
+            (int(profile_id), json.dumps(ids))).fetchall()
+    except Exception as exc:  # noqa: BLE001 - no projection yet: nothing is counted as wanted
+        logger.debug("wanted missing counts unavailable: %s", exc)
+        return {}
+    return {int(a): int(n) for a, n in rows}
+
+
 def list_artists(conn, *, search: str = "", sort: str = "name", monitored: str = "all",
                  page: int = 1, limit: int = 75, include_size: bool = True,
                  letter: str = "all", watchlist_filter: str = "all",
@@ -321,6 +350,7 @@ def list_artists(conn, *, search: str = "", sort: str = "name", monitored: str =
         upgradable = upgradable_track_counts(
             conn, "a.id IN (SELECT value FROM json_each(:page_artist_ids))",
             {"page_artist_ids": json.dumps(page_ids)})
+    wanted_missing = wanted_missing_counts(conn, [int(row["id"]) for row in rows], profile_id=profile_id)
     artists = []
     for r in rows:
         effective, overrides = projected[int(r["id"])]
@@ -347,6 +377,10 @@ def list_artists(conn, *, search: str = "", sort: str = "name", monitored: str =
             "track_count": track_count,
             "tracks_present": present,
             "tracks_missing": max(0, track_count - present),
+            # the songs you still want and don't have: what the card shows. a
+            # song you un-hearted (deleted on purpose, a bonus track you never
+            # wanted) isn't a gap to fill
+            "tracks_wanted_missing": wanted_missing.get(int(r["id"]), 0),
             # #2106: releases of unknown size, and what that makes the artist
             "unverified_albums": r["unverified_albums"] or 0,
             "completion": completion_state(track_count, present, r["unverified_albums"] or 0),
@@ -1535,7 +1569,7 @@ def _track_artists(conn, track_id: int) -> List[Dict[str, Any]]:
         FROM lib2_track_artists ta
         JOIN lib2_artists ar ON ar.id = ta.artist_id
         WHERE ta.track_id = ?
-        ORDER BY ta.position
+        ORDER BY CASE ta.role WHEN 'primary' THEN 0 ELSE 1 END, ta.position, ar.id
         """,
         (track_id,),
     ).fetchall()
@@ -1568,7 +1602,7 @@ def _track_artists_many(
               FROM lib2_track_artists ta
               JOIN lib2_artists ar ON ar.id=ta.artist_id
              WHERE ta.track_id IN ({marks})
-             ORDER BY ta.track_id, ta.position""",
+             ORDER BY ta.track_id, CASE ta.role WHEN 'primary' THEN 0 ELSE 1 END, ta.position, ar.id""",
         track_ids,
     ).fetchall()
     projected = project_metadata_many(
@@ -2004,7 +2038,12 @@ def _serialize_track(
                         "replaygain_album_peak",
                     )
                 )
-                has_lyrics = bool(tags_data.get("lyrics") or tags_data.get("unsyncedlyrics"))
+                has_lyrics = bool(
+                    tags_data.get("lyrics")
+                    or tags_data.get("unsyncedlyrics")
+                    or tags_data.get("synced_lyrics")
+                    or tags_data.get("syncedlyrics")
+                )
             except (AttributeError, TypeError, ValueError):
                 has_rg = False
                 has_lyrics = False

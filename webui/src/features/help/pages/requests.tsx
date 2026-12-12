@@ -316,7 +316,12 @@ export function musicRequestAnswers(
       body: (
         <>
           <p>
-            Waiting is what your admin hasn't answered yet; On the way is what they said yes to.
+            Waiting is what your admin hasn't answered yet; On the way is what they said yes to. A
+            movie or show on its way says what it's doing: waiting for its first search, still
+            looking (with how often it was searched and why a release was turned down), not out yet,
+            downloading or importing, and when it's searched next. Its history keeps the searches
+            and the release that was found. Under it are Manual search (for whoever answers
+            requests), your own wishlist row, and Downloads while it's on its way in.
           </p>
           <Acts>
             <Act kind="secondary" onClick={() => goHref('/requests?tab=on-the-way')}>

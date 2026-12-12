@@ -57,3 +57,32 @@ def test_a_media_server_cover_reaches_the_modal_as_a_loadable_url(tmp_path, monk
                         lambda url: f"/api/image-proxy?u={url}" if url.startswith("/library/") else url)
     thumb = redownload.search_metadata(tid)["current_track"]["thumb_url"]
     assert thumb == "/api/image-proxy?u=/library/metadata/123/thumb/1"
+
+
+def test_search_metadata_resolves_spotify_and_external_ids_2461(tmp_path, monkeypatch):
+    """#2461: opening Upgrade Track with a Spotify ID (or lib2:/spotify: prefix)
+    resolves to the lib2_tracks row instead of failing with invalid literal for int()."""
+    import core.library.redownload as redownload
+    db = MusicDatabase(str(tmp_path / "m.db"))
+    with db._get_connection() as conn:
+        tid = track(
+            conn, "Artist", "Album", "Song",
+            spotify_id="3JA9RGIiIpXrEQSIndecQ5",
+            external_ids='{"deezer": "dz999"}',
+            path="/m/song.mp3",
+        )
+        conn.commit()
+    monkeypatch.setattr(redownload, "get_database", lambda: db)
+    monkeypatch.setattr(
+        "core.metadata.multi_source_search.search_all_sources",
+        lambda *a, **k: SimpleNamespace(metadata_results={}, best_match=None),
+    )
+    monkeypatch.setattr(redownload, "spotify_client", None)
+
+    for raw in ("3JA9RGIiIpXrEQSIndecQ5", "spotify:3JA9RGIiIpXrEQSIndecQ5", f"lib2:{tid}", "dz999"):
+        res = redownload.search_metadata(raw)
+        assert res["current_track"]["id"] == tid
+
+    # Unknown non-numeric id raises clean LookupError('Track not found'), not ValueError.
+    with pytest.raises(LookupError, match="Track not found"):
+        redownload.search_metadata("nonexistentSpotifyId12345")

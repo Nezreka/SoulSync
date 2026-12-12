@@ -615,8 +615,13 @@ def _upgrade_snapshot_still_current(snapshot: _UpgradeSnapshot) -> bool:
     )
 
 
-def _prepare_upgrade_artifact(file_path: str, context: dict, profile: dict):
-    """Apply profile transforms in staging and return (primary, companions)."""
+def _prepare_upgrade_artifact(file_path: str, context: dict, profile: dict, *,
+                              strict: bool = True):
+    """Apply profile transforms in staging and return (primary, companions).
+
+    ``strict`` (an upgrade): a configured transform that fails raises, the
+    previous file is kept. Not strict (an ordinary import): a failed transform
+    is logged and the file imports as it is, as it always did."""
     from core.imports.file_ops import probe_audio_quality
     from core.quality.lossless import is_lossless_audio_path
 
@@ -633,7 +638,7 @@ def _prepare_upgrade_artifact(file_path: str, context: dict, profile: dict):
     )
     downsampled = downsample_hires_flac(
         primary, context, enabled=profile.get("downsample_enabled"))
-    if expects_downsample and not downsampled:
+    if expects_downsample and not downsampled and strict:
         raise RuntimeError("Configured upgrade downsample failed; previous file kept")
     if downsampled:
         primary = downsampled
@@ -649,18 +654,22 @@ def _prepare_upgrade_artifact(file_path: str, context: dict, profile: dict):
 
     lossy_enabled = bool(profile.get("lossy_copy_enabled"))
     expects_lossy = lossy_enabled and is_lossless_audio_path(primary)
+    source_quality = (probe_audio_quality(primary)
+                      if lossy_enabled and not expects_lossy and profile.get("lossy_copy_from_lossy")
+                      else None)
     lossy = create_lossy_copy(primary, settings={
         "enabled": profile.get("lossy_copy_enabled"),
         "codec": profile.get("lossy_copy_codec"),
         "bitrate": profile.get("lossy_copy_bitrate"),
         "delete_original": profile.get("lossy_copy_delete_original"),
+        "from_lossy": profile.get("lossy_copy_from_lossy"),
     })
-    if expects_lossy and not lossy:
+    if expects_lossy and not lossy and strict:
         raise RuntimeError("Configured upgrade lossy transform failed; previous file kept")
     if lossy:
         context["_quality_fallback_lossy_copy"] = True
         source_retained = os.path.exists(primary)
-        lossy_quality = probe_audio_quality(lossy)
+        lossy_quality = retained_lossy_quality(source_quality, probe_audio_quality(lossy))
         context.setdefault('_retention_transforms', []).append({
             'type': 'lossy_copy',
             'source_replaced': not source_retained,
@@ -674,6 +683,19 @@ def _prepare_upgrade_artifact(file_path: str, context: dict, profile: dict):
             primary = lossy
     context["_audio_quality"] = get_audio_quality_string(primary)
     return primary, companions
+
+
+def retained_lossy_quality(source_quality, output_quality):
+    """the quality a converted lossy file is counted at (#2496): never better
+    than the lossy file it came from, so an mp3 made from a 256 kbps aac can't
+    meet a cutoff the aac didn't and stop its upgrades. a lossless source
+    (None here) counts as its output, as before"""
+    if source_quality is None or output_quality is None:
+        return output_quality
+    from core.quality.lossless import is_lossless_format
+    if is_lossless_format(getattr(source_quality, 'format', None)):
+        return output_quality
+    return min((source_quality, output_quality), key=lambda q: q.tier_score())
 
 
 def _mark_task_quarantined(context: dict, quarantine_path: str | None) -> None:
@@ -834,6 +856,69 @@ def _discard_redundant_download(file_path: str, config_manager) -> bool:
     except (OSError, ValueError) as exc:
         logger.debug("[Protection] redundant download not removed (%s): %s", file_path, exc)
         return False
+
+
+def _is_improvement_wish(context: dict) -> bool:
+    """the request is for a better copy than the one owned (#2519)"""
+    try:
+        from core.wishlist.improvement import is_improvement_source
+        return (is_improvement_source(get_import_track_info(context).get('source_info'))
+                or _batch_force_replace(context))
+    except Exception:  # noqa: BLE001 - unknown: keep the wish
+        return True
+
+
+def _settle_wishlist_for_kept_existing(context: dict, final_path: str) -> None:
+    """the library already had this track and kept its own copy (#2519): the
+    request is met all the same. a fresh import clears its wishlist row, this
+    exit returned without it, so the song stayed wished for and was hunted
+    again. the library file is the proof (already owned, not a download).
+
+    not for a wish that exists to IMPROVE the song (an enhance, a quality
+    upgrade, a library upgrade check, a forced re-download): owning a copy is
+    not what it asked for, and this download didn't beat it."""
+    if _is_improvement_wish(context):
+        return
+    try:
+        from core.wishlist.removal_guard import REASON_ALREADY_OWNED
+        check_and_remove_from_wishlist(context, published_path=str(final_path),
+                                       reason=REASON_ALREADY_OWNED)
+    except Exception as exc:  # noqa: BLE001 - the wishlist cleanup catches it later
+        logger.warning("[Protection] wishlist not settled for a kept library file: %s", exc)
+
+
+def _is_soulsync_work_copy(file_path: str, config_manager) -> bool:
+    """Whether ``file_path`` is a copy SoulSync owns and may transform before
+    the move: in the downloads folder, or in a library's hidden staging folder
+    (release copies, import-folder matches, acquisitions, album staging). A
+    user's own file (the import folder, a manual import) is never converted
+    or deleted before its import is sure to happen."""
+    from core.downloads.atomic_album_publish import contains_staging_segment
+    if contains_staging_segment(file_path):
+        return True
+
+    def _under(folder_key: str, default: str) -> bool:
+        raw = config_manager.get(folder_key, default) or ''
+        if not raw:
+            return False
+        folder = os.path.realpath(docker_resolve_path(raw))
+        target = os.path.realpath(file_path)
+        return bool(folder) and target != folder and \
+            os.path.commonpath([folder, target]) == folder
+
+    try:
+        # the import folder is the user's, wherever it sits: nested inside the
+        # downloads folder (#976's unraid layout, /downloads/import) its files
+        # are still theirs, never converted before the import is certain
+        if _under('import.staging_path', ''):
+            return False
+        return _under('soulseek.download_path', './downloads')
+    except (OSError, ValueError):
+        return False
+
+
+def _wants_output_transforms(profile) -> bool:
+    return bool(profile) and bool(profile.get('downsample_enabled') or profile.get('lossy_copy_enabled'))
 
 
 def kept_existing_library_file(context: dict) -> bool:
@@ -1008,6 +1093,9 @@ def _maybe_stage_album_track(context, final_path):
                         # must degrade to today's direct publish, never take the
                         # download down with it.
                         try:
+                            # the staging folder with its media-server ignore files
+                            from core.downloads.atomic_album_publish import prepare_staging_parent
+                            prepare_staging_parent(transfer_dir)
                             os.makedirs(_staging_root, exist_ok=True)
                             _staging_ok = os.access(_staging_root, os.W_OK)
                         except OSError as _stage_err:
@@ -1241,17 +1329,20 @@ def _apply_profile_output_transforms(final_path: str, context: dict,
 
     _persist_verification_status(context, final_path)
 
+    source_quality = (probe_audio_quality(final_path)
+                      if profile and profile.get('lossy_copy_from_lossy') else None)
     lossy_path = create_lossy_copy(final_path, settings={
         'enabled': profile.get('lossy_copy_enabled'),
         'codec': profile.get('lossy_copy_codec'),
         'bitrate': profile.get('lossy_copy_bitrate'),
         'delete_original': profile.get('lossy_copy_delete_original'),
+        'from_lossy': profile.get('lossy_copy_from_lossy'),
     } if profile else None)
     if not lossy_path:
         return final_path
 
     source_retained = os.path.isfile(final_path)
-    lossy_quality = probe_audio_quality(lossy_path)
+    lossy_quality = retained_lossy_quality(source_quality, probe_audio_quality(lossy_path))
     context.setdefault('_retention_transforms', []).append({
         'type': 'lossy_copy',
         'source_replaced': not source_retained,
@@ -2103,7 +2194,10 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
             _attach_manual_skip_path(context_key, destination)
             record_download_provenance(context, True)
             activity_target = f"{album_name}/{filename}" if album_name else filename
-            add_activity_item("", "Download Complete", activity_target, "Now")
+            if not context.get('_release_pick_file'):
+                # a file of a release picked from search: its release posts
+                # one summary for all of them (core/downloads/release_pick)
+                add_activity_item("", "Download Complete", activity_target, "Now")
             logger.info(f"Simple download post-processing complete: {activity_target}")
             emit_track_downloaded(context, automation_engine)
             record_library_history_download(context)
@@ -2497,6 +2591,40 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 # else stays exactly as the #804 protection requires.
                 strip_musicbrainz_identity_tags(file_path)
 
+        _ext_changed_from = None
+        if _upgrade_snapshot is None:
+            # storm (discord): a 16-bit downsample or a lossy copy used to run
+            # on the file AFTER it took its final name, so a media server saw
+            # the hi-res file first, then the lossy one, and with "keep lossy
+            # only" a lossless file that vanished again. on a copy SoulSync
+            # owns the transforms run here, before the move, and the final
+            # name only ever gets the finished file (the lossy copy beside it
+            # goes the same way, as a companion). a user's own file keeps the
+            # old order: it is never converted before its import is certain.
+            _qp_pre = _resolve_context_quality_profile(context)
+            if _wants_output_transforms(_qp_pre) and _is_soulsync_work_copy(file_path, config_manager):
+                file_path, _upgrade_companions = _prepare_upgrade_artifact(
+                    file_path, context, _qp_pre, strict=False)
+                context['_output_transforms_done'] = True
+                _new_ext = os.path.splitext(file_path)[1]
+                _rebuilt, _rebuilt_is_replace = build_final_path_for_track(
+                    context, artist_context, album_info, _new_ext)
+                if not is_quality_upgrade:
+                    _rebuilt = _maybe_stage_album_track(context, _rebuilt)
+                if _rebuilt != final_path:
+                    logger.info(f"Resolved path after output transforms: '{_rebuilt}'")
+                    if os.path.splitext(_rebuilt)[1].lower() != os.path.splitext(final_path)[1].lower():
+                        # the library may hold this song under the old
+                        # extension (Song.flac, and the import is now
+                        # Song.mp3): protection and replace judge against it
+                        _ext_changed_from = final_path
+                    final_path, _final_is_replace = _rebuilt, _rebuilt_is_replace
+                    context['_final_processed_path'] = final_path
+                    _in_flight.hold(final_path)
+                    if _held_final:
+                        _in_flight.release(_held_final)
+                    _held_final = final_path
+
         if _upgrade_snapshot is not None:
             file_path, _upgrade_companions = _prepare_upgrade_artifact(
                 file_path, context, _upgrade_snapshot.profile)
@@ -2560,7 +2688,17 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
             _upgrade_decision.existing_resolved_path if _verified_upgrade else None)
         _replace_reason: str | None = "quality_upgrade" if _verified_upgrade else None
         logger.info(f"Moving '{os.path.basename(file_path)}' to '{final_path}'")
-        if os.path.exists(final_path):
+        # the library's copy of this song: at the final path, or (output
+        # transforms changed the extension) at the path with the old one
+        _existing_path = final_path
+        if (not os.path.exists(final_path) and _ext_changed_from
+                and os.path.exists(_ext_changed_from)):
+            _existing_path = _ext_changed_from
+            logger.info("[Protection] The library has this song as %s: judging against it",
+                        os.path.basename(_existing_path))
+            # an exit that keeps the library's file confirms THAT file
+            context['_final_processed_path'] = _existing_path
+        if os.path.exists(_existing_path):
             if not os.path.exists(file_path):
                 logger.info(f"[Protection] Destination exists and source already gone - file already transferred: {os.path.basename(final_path)}")
                 _confirm_existing_file_bookkeeping(
@@ -2594,7 +2732,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
             # before any of them, compare the REAL decoded lengths. A 30s HiFi
             # preview replacing a 220s track is caught here even if every header
             # (and AcoustID) was faked, and even for files no other gate saw.
-            if not _replacement_length_is_safe(final_path, file_path):
+            if not _replacement_length_is_safe(_existing_path, file_path):
                 logger.error(
                     "[Protection] Refusing to replace %s — the incoming file is "
                     "far shorter (likely a preview/truncated clip). Quarantining it.",
@@ -2641,10 +2779,10 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
             # permitted overwrite.
             if (_replace_lower and not _same_path_upgrade and not is_enhance_download
                     and not force_replace
-                    and not is_profile_upgrade(final_path, file_path, _quality_profile)):
+                    and not is_profile_upgrade(_existing_path, file_path, _quality_profile)):
                 from core.imports import quality_replace as _qr
                 try:
-                    _existing_known = _qr.probe_audio_quality(final_path) is not None
+                    _existing_known = _qr.probe_audio_quality(_existing_path) is not None
                 except Exception:  # noqa: BLE001 - unreadable is unknown
                     _existing_known = False
                 if not _existing_known:
@@ -2664,6 +2802,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 # Keep the staged source; optional staging cleanup owns it.
                 if _confirm_existing_file_bookkeeping(context, artist_context, album_info):
                     context['_kept_existing_library_file'] = True
+                    _settle_wishlist_for_kept_existing(context, final_path)
                     # ...a file in the import/staging folder is the person's
                     # own and stays. a file SoulSync downloaded is not: it was
                     # left in the downloads folder for good, and the next grab
@@ -2672,7 +2811,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 return
             try:
                 from mutagen import File as MutagenFile
-                existing_file = MutagenFile(final_path)
+                existing_file = MutagenFile(_existing_path)
                 has_metadata = existing_file is not None and len(existing_file.tags or {}) > 2
                 if _same_path_upgrade:
                     logger.info(
@@ -2698,6 +2837,7 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                         elif _confirm_existing_file_bookkeeping(
                                 context, artist_context, album_info):
                             context['_kept_existing_library_file'] = True
+                            _settle_wishlist_for_kept_existing(context, final_path)
                         return
                 elif is_enhance_download or force_replace:
                     if is_enhance_download:
@@ -2712,6 +2852,8 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 logger.error(f"[Protection] Error checking existing file metadata, proceeding with overwrite: {check_error}")
                 _replace_reason = "metadata_check_error_overwrite"
 
+        # going ahead: the import lands at its own final path
+        context['_final_processed_path'] = final_path
         if not os.path.exists(file_path):
             if os.path.exists(final_path):
                 logger.info(f"[Pre-Move] Source already gone and destination exists - another thread completed transfer: {os.path.basename(final_path)}")
@@ -2773,6 +2915,17 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
             except OSError as retire_error:
                 logger.warning("[Replace] Old file overwritten, not retired: %s", retire_error)
         safe_move_file(file_path, final_path)
+        if (_replace_reason and _existing_path != final_path
+                and os.path.exists(_existing_path)):
+            # the import replaced the song under another extension (lossy
+            # only: Song.mp3 replaced Song.flac): the old file is retired,
+            # restorable, never left beside the new one
+            try:
+                _retire_replaced_library_file(_existing_path, _replace_reason, context)
+                _record_replaced_file_path(context, _existing_path)
+            except OSError as retire_error:
+                logger.warning("[Replace] %s not retired: %s",
+                               os.path.basename(_existing_path), retire_error)
         for companion_source in _upgrade_companions:
             companion_final = os.path.splitext(final_path)[0] + os.path.splitext(
                 companion_source)[1]
@@ -2836,19 +2989,31 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
         download_cover_art(album_info, os.path.dirname(final_path), context)
         generate_lrc_file(final_path, context, artist_context, album_info)
 
-        if config_manager.get('post_processing.replaygain_enabled', False):
+        # #2553: "at download" off leaves the measuring to the background
+        # loudness check, which writes the tags when it gets there (and runs
+        # when Background work says, nights only if that's what's picked)
+        if (config_manager.get('post_processing.replaygain_enabled', False)
+                and config_manager.get('post_processing.replaygain_at_download', True)):
             try:
                 from core.replaygain import analyze_track as _rg_analyze, write_replaygain_tags as _rg_write, is_ffmpeg_available as _rg_ffmpeg_ok, get_target_lufs as _rg_target
                 if _rg_ffmpeg_ok():
                     lufs, peak_dbfs = _rg_analyze(final_path)
                     gain_db = _rg_target(config_manager) - lufs   # #1060 target setting
                     _rg_write(final_path, gain_db, peak_dbfs)
+                    # the lossy copy is made before the move now, so it no
+                    # longer inherits these from the source: same values
+                    for _companion in context.get('_companion_file_paths') or ():
+                        try:
+                            if os.path.isfile(_companion):
+                                _rg_write(_companion, gain_db, peak_dbfs)
+                        except Exception as _rg_companion_err:  # noqa: BLE001
+                            pp_logger.debug(f"ReplayGain on {_companion} skipped: {_rg_companion_err}")
                     pp_logger.info(f"ReplayGain: {gain_db:+.2f} dB, peak {peak_dbfs:.2f} dBFS — {os.path.basename(final_path)}")
             except Exception as rg_err:
                 pp_logger.debug(f"ReplayGain analysis skipped: {rg_err}")
 
         _qp_post = _resolve_context_quality_profile(context)
-        if _upgrade_snapshot is None:
+        if _upgrade_snapshot is None and not context.get('_output_transforms_done'):
             final_path = _apply_profile_output_transforms(
                 final_path, context, _qp_post)
         else:
@@ -2970,6 +3135,18 @@ def _post_process_matched_download(context_key, context, file_path, runtime, met
                 )
                 logger.warning(f"Source file gone, not retrying: {context_key}")
     finally:
+        # the import didn't take the file (kept the library's, couldn't
+        # measure it, the move failed): a lossy copy the pre-move transforms
+        # made beside our work copy is ours and goes; a published one has
+        # already moved. never an upgrade's (it keeps its artifact on purpose)
+        if context.get('_output_transforms_done'):
+            for _left in list(locals().get('_upgrade_companions') or ()):
+                try:
+                    if os.path.isfile(_left) and _is_soulsync_work_copy(_left, config_manager):
+                        os.remove(_left)
+                        logger.info("Removed the unused lossy copy %s", os.path.basename(_left))
+                except OSError as _left_err:
+                    logger.debug("unused lossy copy not removed (%s): %s", _left, _left_err)
         _in_flight.release(file_path)
         _in_flight.release(_held_final)
         file_lock.release()

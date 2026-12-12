@@ -17,6 +17,7 @@ imports it for the automation engine's cache-refresh dependency.
 from __future__ import annotations
 
 import collections
+import json
 import threading
 import time
 import uuid
@@ -32,6 +33,31 @@ from core.permissions import requires
 logger = get_logger("api.beatport")
 
 bp = Blueprint("beatport", __name__)
+
+
+@bp.after_request
+def _say_when_blocked(response):
+    """a failed beatport answer while beatport is blocking us says so (#2608).
+
+    the routes report what they could not find ("Featured Charts section not
+    found", an empty list); the reason is cloudflare's 403, which only the
+    scraper saw. one place swaps the reason in for every route.
+    """
+    try:
+        if response.mimetype != 'application/json' or response.direct_passthrough:
+            return response
+        body = response.get_json(silent=True)
+        if not isinstance(body, dict) or body.get('success') is not False:
+            return response
+        from beatport_unified_scraper import blocked_message
+        message = blocked_message()
+        if message:
+            body['error'] = message
+            body['blocked'] = True
+            response.set_data(json.dumps(body))
+    except Exception:  # noqa: BLE001 - the original answer still goes out
+        logger.debug("beatport block note failed", exc_info=True)
+    return response
 
 # Injected by configure() at boot — handlers only run after that.
 add_activity_item = None
@@ -1548,7 +1574,7 @@ def get_beatport_list():
         return jsonify({
             "success": False,
             "error": "Beatport didn't return this list. If it keeps happening Beatport is blocking "
-                     "requests, and a FlareSolverr at localhost:8191 gets past it.",
+                     "requests: set a FlareSolverr URL in Settings > Downloads > Indexers.",
         }), 502
     return jsonify({"success": True, **chart_data(listed)})
 
@@ -1576,7 +1602,7 @@ def import_beatport_list():
         return jsonify({
             "success": False,
             "error": "Beatport didn't return this list. If it keeps happening Beatport is blocking "
-                     "requests, and a FlareSolverr at localhost:8191 gets past it.",
+                     "requests: set a FlareSolverr URL in Settings > Downloads > Indexers.",
         }), 502
     chart = chart_data(listed)
     db = get_database()

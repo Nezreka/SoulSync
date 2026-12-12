@@ -20,7 +20,7 @@ _unread_checked = False
 _asked: set = set()   # libraries queued this run, so a save never re-queues one
 
 
-def _start_library_scans(db, server, before) -> list:
+def _start_library_scans(db, server, before, *, manual: bool = False) -> list:
     """read each newly switched on movie / tv library in the background
     (core/video/library_scan.py). the names of those started."""
     from core.video import library_scan
@@ -40,7 +40,9 @@ def _start_library_scans(db, server, before) -> list:
         return []
     # never on the request: the scan runs on its own thread
     _asked.update(new)
-    library_scan.start(db, new, keep=library_scan.picks(after))
+    # ``manual``: an admin switched the library on just now, so it's read even
+    # while the video side's background work is paused (#2523)
+    library_scan.start(db, new, keep=library_scan.picks(after), manual=manual)
     if new:
         logger.info("video libraries switched on, reading now: %s", ", ".join(t for _k, t in new))
     return [t for _k, t in new]
@@ -484,7 +486,7 @@ def register_routes(bp):
             # a movie or tv library switched on is read now, just that one,
             # not at the next scan. one switched off: nothing is deleted
             from core.video import library_scan
-            started = _start_library_scans(get_video_db(), server, before)
+            started = _start_library_scans(get_video_db(), server, before, manual=True)
             # the folders list follows the picks at once, not in 10 minutes
             from core.video import drive_map
             drive_map.forget_server_folders()

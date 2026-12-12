@@ -131,8 +131,8 @@ def build_strategies(scope: str, title: Any, *, year: Any = None, season: Any = 
     format, never another structured one (the ids already name the title).
     search_titles hands at most two, or four with the regional names you
     picked (#2367), so a search costs only a few more requests."""
-    from core.video.slskd_search import build_query
-    t = str(title or "").strip()
+    from core.video.slskd_search import build_query, search_words
+    t = search_words(title)   # "Avengers: Endgame" searched as "avengers:" (#2504)
     scope = str(scope or "movie").lower()
     imdb, tmdb, tvdb = _imdb_num(imdb_id), _as_int(tmdb_id), _as_int(tvdb_id)
     s_i, e_i = _as_int(season), _as_int(episode)
@@ -208,7 +208,7 @@ def build_strategies(scope: str, title: Any, *, year: Any = None, season: Any = 
 
     # the title's other names: one scene-formatted text query each
     for other in list(alt_titles or [])[:_MAX_ALT_TITLES]:
-        o = str(other or "").strip()
+        o = search_words(other)
         if not o or o.lower() == t.lower():
             continue
         if scope == "episode":

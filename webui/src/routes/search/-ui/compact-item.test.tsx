@@ -1,4 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ArtistFace, CoverCard, SourceMarks, TrackRow } from './compact-item';
@@ -115,6 +117,50 @@ describe('TrackRow', () => {
     });
     expect(onOpen).toHaveBeenCalledOnce();
     expect(onPlay).not.toHaveBeenCalled();
+  });
+
+  it('#2547: play plays, it never opens the download modal', () => {
+    const { onOpen, onPlay } = renderRow();
+    fireEvent.click(screen.getByRole('button', { name: 'Stream this track: Xtal' }));
+    expect(onPlay).toHaveBeenCalledOnce();
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  // #2547: measured in chromium: the button was 14x14 in a 58px row, so 254
+  // of 294 points in the first column hit the row and opened the download
+  // modal ("track analysis"). now play fills the column, edge to cover
+  describe('the first column is all play', () => {
+    const CSS = readFileSync(
+      resolve(process.cwd(), 'src/routes/search/-ui/search.module.css'),
+      'utf8',
+    ).replace(/\r\n/g, '\n');
+    /** every top level block for exactly this selector, joined */
+    const rule = (selector: string) => {
+      const blocks = CSS.split(`\n${selector} {`)
+        .slice(1)
+        .map((rest) => rest.slice(0, rest.indexOf('}')));
+      expect(blocks.length, `${selector} not found`).toBeGreaterThan(0);
+      return blocks.join('\n');
+    };
+
+    it('play stretches over the whole cell and out to the row edge', () => {
+      const play = rule('.trackPlay');
+      expect(play).toContain('align-self: stretch;');
+      expect(play).toContain('justify-self: stretch;');
+      expect(play).toMatch(/margin: -9px -6px -9px -10px;/);
+    });
+
+    it('the number under it never takes the click', () => {
+      expect(rule('.trackNum')).toContain('pointer-events: none;');
+    });
+
+    it('a screen with no hover shows play, never an unseen button', () => {
+      const at = CSS.indexOf('@media (hover: none) {');
+      expect(at, 'no hover: none block').toBeGreaterThan(-1);
+      const block = CSS.slice(at, CSS.indexOf('\n}\n', at));
+      expect(block).toMatch(/\.trackPlay \{\s*opacity: 1;/);
+      expect(block).toMatch(/\.trackNum \{\s*opacity: 0;/);
+    });
   });
 });
 

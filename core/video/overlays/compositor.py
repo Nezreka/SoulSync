@@ -539,25 +539,51 @@ def _ribbon_placement(layer, W, H):
     return cx, cy, 0
 
 
-def _passes_when(layer, values):
+def names_airing(definition) -> bool:
+    """a template with a rule on the Airing status (#2493). one without it was
+    made before Airing existed, and its Returning rules still mean a running
+    show: for it, an airing show reads as Returning"""
+    from .fields import _status
+    for layer in (definition or {}).get("layers") or []:
+        w = layer.get("when") if isinstance(layer, dict) else None
+        if isinstance(w, dict) and w.get("field") == "status" and _status(w.get("value")) == "Airing":
+            return True
+    return False
+
+
+def _passes_when(layer, values, airing_known=True):
     """Conditional visibility: a layer with a `when` rule renders only if the title's
-    data satisfies it. Mirrors the editor's whenPasses() exactly."""
+    data satisfies it. Mirrors the editor's whenPasses() exactly. ``airing_known``:
+    the template has a rule on Airing (names_airing); without one, Airing is
+    Returning, as it was before Airing existed."""
     w = layer.get("when")
     if not w or not w.get("field"):
         return True
     raw = (values or {}).get(w.get("field"))
     has = raw is not None and raw != ""
     op = w.get("op") or "exists"
+    want = w.get("value")
+    raw_word = raw
+    if w.get("field") == "status" and has:
+        # one vocabulary on both sides (#2490): 'Returning Series', 'continuing'
+        # and 'returning' are the same status, whichever one a rule was saved with
+        from .fields import _status
+        raw_word = (values or {}).get("status_raw") or raw
+        raw, want = _status(raw), (_status(want) or want)
+        if raw == "Airing" and not airing_known:
+            raw = "Returning"
     if op == "exists":
         return has
     if op == "neq":
-        return (not has) or str(raw).lower() != str(w.get("value")).lower()
+        return (not has) or str(raw).lower() != str(want).lower()
     if not has:
         return False
     if op == "eq":
-        return str(raw).lower() == str(w.get("value")).lower()
+        return str(raw).lower() == str(want).lower()
     if op == "contains":
-        return str(w.get("value")).lower() in str(raw).lower()
+        # a status rule's text can be the provider's own word ('series') or ours
+        return (str(w.get("value")).lower() in str(raw_word).lower()
+                or str(want).lower() in str(raw).lower())
     try:
         a, b = float(raw), float(w.get("value"))
     except (TypeError, ValueError):
@@ -614,20 +640,30 @@ def _logobadge_tile(layer, W, H, values, logo_loader):
     field = layer.get("field") or ""
     value = (values or {}).get(field)
     ref = logo_ref(field, value)
-    if ref and logo_loader:
+    data = None
+    # a status logo dropped in under the provider's own word
+    # ('returning_series.png') still matches after #2490's one word
+    refs = [ref]
+    if field == "status" and (values or {}).get("status_raw"):
+        refs.append(logo_ref(field, values["status_raw"]))
+    for cand in refs:
+        if not cand or not logo_loader:
+            continue
         try:
-            data = logo_loader(ref[0], ref[1])
+            data = logo_loader(cand[0], cand[1])
         except Exception:
             data = None
         if data:
-            try:
-                img = Image.open(io.BytesIO(data)).convert("RGBA")
-                tw = max(1, int(_as_float(layer.get("w"), 0.12) * W))
-                if img.width:
-                    img = img.resize((tw, max(1, round(img.height * tw / img.width))), Image.LANCZOS)
-                return _bg_wrap(img, layer, W, H)
-            except Exception:
-                logger.warning("logo badge image failed (%s/%s)", ref[0], ref[1], exc_info=True)
+            break
+    if data:
+        try:
+            img = Image.open(io.BytesIO(data)).convert("RGBA")
+            tw = max(1, int(_as_float(layer.get("w"), 0.12) * W))
+            if img.width:
+                img = img.resize((tw, max(1, round(img.height * tw / img.width))), Image.LANCZOS)
+            return _bg_wrap(img, layer, W, H)
+        except Exception:
+            logger.warning("logo badge image failed (%s=%s)", field, value, exc_info=True)
     # No pack / no match → render the value as a styled text badge instead.
     text = format_field(field, value)
     if not text:
@@ -807,10 +843,11 @@ def render_overlay(base_bytes: bytes, definition: dict, values: dict | None = No
     canvas = Image.open(io.BytesIO(base_bytes)).convert("RGBA")
     W, H = canvas.size
     layers = (definition or {}).get("layers") or []
+    airing_known = names_airing(definition)
     for layer in layers:
         if not isinstance(layer, dict) or layer.get("hidden"):
             continue
-        if not _passes_when(layer, values):
+        if not _passes_when(layer, values, airing_known):
             continue
         try:
             tile = _tile_for(layer, W, H, values, image_loader, logo_loader)

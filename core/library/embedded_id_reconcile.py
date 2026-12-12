@@ -252,6 +252,12 @@ def reconcile_library(
                 totals.errors += 1
                 logger.debug("reconcile: skipped track %s: %s", row['id'], exc, exc_info=True)
             finally:
+                # what this track wrote is saved before the next file is read:
+                # kept to the end of the page, the write lock was held across
+                # up to 500 tag reads from disk (12 s and more on a busy NAS,
+                # every other writer queued behind it)
+                if getattr(conn, "in_transaction", False):
+                    conn.commit()
                 totals.processed += 1
                 if on_progress:
                     on_progress(totals, row['title'])

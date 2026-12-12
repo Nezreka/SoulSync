@@ -1,11 +1,59 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { HttpResponse, http, server } from '@/test/msw';
 import { createTestQueryClient } from '@/test/query-client';
 
-import { RetagModal } from './retag-modal';
+import { KeptNote, RetagModal } from './retag-modal';
+
+describe('a title kept for its version word (#2549)', () => {
+  const track = {
+    track_id: 1,
+    album_id: 5,
+    title: 'Song',
+    track_number: 1,
+    album_title: 'Album',
+    album_type: 'album',
+    file_path: '/music/song.flac',
+    has_changes: false,
+    diff: [],
+  };
+
+  it('says why the title stays', () => {
+    render(
+      <KeptNote
+        track={{
+          ...track,
+          kept: [
+            {
+              field: 'Title',
+              file_value: 'Song (Instrumental)',
+              db_value: 'Song',
+              changed: false,
+              reason: 'version_word',
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByText(/kept as Song \(Instrumental\)/)).toBeTruthy();
+    expect(screen.getByText(/names a version/)).toBeTruthy();
+  });
+
+  it('shows nothing when nothing was kept', () => {
+    const { container } = render(<KeptNote track={track} />);
+    expect(container.textContent).toBe('');
+  });
+});
+
+beforeEach(() => {
+  server.use(
+    http.get('/api/library/v2/tag-history/batches', () =>
+      HttpResponse.json({ success: true, batches: [] }),
+    ),
+  );
+});
 
 it('uses the selected policy for both preview and writing', async () => {
   const previews: URLSearchParams[] = [];
@@ -380,4 +428,48 @@ it('hides the server sync for Navidrome, which reads tags itself', async () => {
   );
   await screen.findByRole('button', { name: 'Write tags (0)' });
   expect(screen.queryByLabelText(/Sync to/)).toBeNull();
+});
+
+it('shows recent music tag batches and undoes a batch with one click', async () => {
+  let undoneId: string | null = null;
+  server.use(
+    http.get('/api/library/v2/albums/5/tag-preview', () =>
+      HttpResponse.json({ success: true, server_type: 'navidrome', tracks: [] }),
+    ),
+    http.get('/api/library/v2/tag-history/batches', () =>
+      HttpResponse.json({
+        success: true,
+        batches: undoneId
+          ? []
+          : [
+              {
+                batch_id: 'batch-abc',
+                label: 'Album tag update',
+                file_count: 3,
+                created_at: '2026-12-05 12:00:00',
+                undone_at: null,
+              },
+            ],
+      }),
+    ),
+    http.post('/api/library/v2/tag-history/batches/batch-abc/undo', () => {
+      undoneId = 'batch-abc';
+      return HttpResponse.json({
+        success: true,
+        batch_id: 'batch-abc',
+        restored_files: 3,
+        restored_fields: 6,
+        errors: [],
+      });
+    }),
+  );
+  render(
+    <QueryClientProvider client={createTestQueryClient()}>
+      <RetagModal entity="albums" id={5} title="Album" onClose={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  await screen.findByText('Album tag update');
+  fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+  await screen.findByText(/Undid tag batch: restored 3 files/);
+  expect(undoneId).toBe('batch-abc');
 });

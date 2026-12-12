@@ -18,7 +18,8 @@ from __future__ import annotations
 import os
 
 from core.downloads import staging as ds
-from tests.downloads.test_downloads_staging import (  # noqa: F401 - reset_state is an autouse fixture
+from tests.downloads.test_downloads_staging import (
+    _claimed,  # noqa: F401 - reset_state is an autouse fixture
     _build_deps,
     _seed_task,
     _Track,
@@ -37,7 +38,7 @@ def _claims(tmp_path, files, name, artist):
     deps = _build_deps(transfer_path=str(tmp_path / 'transfer'), staging_files=files)
     _seed_task('t1')
     ok = ds.try_staging_match('t1', 'b1', _Track(name=name, artists=[artist]), deps)
-    return ok, os.listdir(tmp_path / 'transfer') if ok else []
+    return ok, _claimed(tmp_path / 'transfer') if ok else []
 
 
 class TestUntaggedReleaseFilenames:

@@ -1979,6 +1979,14 @@ def get_library_graph():
         try:
             cur = conn.cursor()
             owned, meta, artists = load_library_artists(cur)
+            # hardening #1: an artist the profile's rules hide isn't on the map
+            from core.profile_visibility import current_rules, visible_ids
+            if current_rules().is_music_restricted:
+                seen = visible_ids("artist", [a[3] for a in artists], music_conn=conn)
+                artists = [a for a in artists if a[3] in seen]
+                gone = {k for k, m in meta.items() if m.get("id") not in seen}
+                meta = {k: m for k, m in meta.items() if k not in gone}
+                owned = owned - gone
             rows = cur.execute(
                 "SELECT source_artist_id, similar_artist_name, similar_artist_spotify_id, "
                 "similar_artist_deezer_id, similar_artist_itunes_id, occurrence_count, popularity "

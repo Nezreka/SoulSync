@@ -328,6 +328,7 @@ class CommaArtistSplitterJob(RepairJob):
         else:
             artists = self._walk_artists(context, cursor_start, symbols, walk)
         seen_ids: set = set()
+        left_whole: list = []
         for artist_id, name in artists:
             if context.check_stop():
                 return result
@@ -364,8 +365,11 @@ class CommaArtistSplitterJob(RepairJob):
                 continue
             if info is None:
                 result.skipped += 1
+                left_whole.append((int(artist_id), name))
                 continue
             found.append(info)
+
+        self._remember_left_whole(context, left_whole)
 
         if walk['error'] is not None:
             result.errors += 1
@@ -448,6 +452,25 @@ class CommaArtistSplitterJob(RepairJob):
                          f'{result.skipped} skipped, {result.scanned} checked',
                 log_type='success')
         return result
+
+    @staticmethod
+    def _remember_left_whole(context: JobContext, artists: list) -> None:
+        """remember the artists this run checked and left whole, so the
+        automatic requests do not ask about them again straight away
+        (core.library2.split_checks). Never raises."""
+        if not artists:
+            return
+        conn = None
+        try:
+            from core.library2.split_checks import record_left_whole
+            conn = context.db._get_connection()
+            record_left_whole(conn, artists)
+            conn.commit()
+        except Exception as e:  # noqa: BLE001 - only means asking again
+            logger.debug("Split checks not remembered: %s", e)
+        finally:
+            if conn is not None:
+                conn.close()
 
     def _file_finding(self, context: JobContext, result: JobResult, details: dict,
                       entity_id: str, unconfirmed: bool) -> None:

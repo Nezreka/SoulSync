@@ -21,6 +21,9 @@ def test_each_companion_gets_a_verified_backup_and_its_own_rotation(tmp_path, mo
     _db(books)
     monkeypatch.setenv("PLAYER_DATABASE_PATH", str(player))
     monkeypatch.setenv("AUDIOBOOK_DATABASE_PATH", str(books))
+    # the key file sits beside the music database: the suite's shared one
+    # may have a key another test left there, which joined these results
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "music_library.db"))
     assert sorted(n for n, _ in bc.companion_databases()) == ["audiobooks", "player"]
     out = []
     for n in range(1, 5):
@@ -39,6 +42,9 @@ def test_a_missing_companion_is_skipped_and_a_broken_one_is_said_not_raised(tmp_
     player.write_bytes(b"this is not a database" * 40)
     monkeypatch.setenv("PLAYER_DATABASE_PATH", str(player))
     monkeypatch.setenv("AUDIOBOOK_DATABASE_PATH", str(tmp_path / "nope" / "audiobooks.db"))
+    # the key file sits beside the music database: the suite's shared one
+    # may have a key another test left there, which joined these results
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "music_library.db"))
     assert [n for n, _ in bc.companion_databases()] == ["player"]
     out = bc.backup_companions("20261101_010203", 5)
     assert len(out) == 1 and out[0]["ok"] is False and out[0]["error"]

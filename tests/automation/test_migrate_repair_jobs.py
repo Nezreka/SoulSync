@@ -219,11 +219,11 @@ class ToggleDB(FakeDB):
     def get_automation(self, automation_id):
         return next((r for r in self.rows if r["id"] == automation_id), None)
 
-    def toggle_automation(self, automation_id):
+    def toggle_automation(self, automation_id, enabled=None):
         r = self.get_automation(automation_id)
         if not r:
             return False
-        r["enabled"] = 0 if r["enabled"] else 1
+        r["enabled"] = (0 if r["enabled"] else 1) if enabled is None else int(bool(enabled))
         return True
 
     def bulk_set_enabled(self, ids, enabled):

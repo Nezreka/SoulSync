@@ -223,6 +223,7 @@ def create_video_blueprint() -> Blueprint:
     from .manager import register_routes as reg_manager
     from .title_status import register_routes as reg_title_status
     from .markers import register_routes as reg_markers
+    from .stream_folders import register_routes as reg_stream_folders
     reg_dashboard(bp)
     reg_scan(bp)
     reg_library(bp)
@@ -243,6 +244,8 @@ def create_video_blueprint() -> Blueprint:
     reg_collections(bp)
     reg_bulk(bp)
     reg_repair(bp)
+    from .leaving_soon import register_routes as reg_leaving_soon
+    reg_leaving_soon(bp)
     reg_issues(bp)
     reg_requests(bp)
     reg_notifications(bp)
@@ -254,6 +257,7 @@ def create_video_blueprint() -> Blueprint:
     reg_manager(bp)
     reg_title_status(bp)
     reg_markers(bp)
+    reg_stream_folders(bp)
 
     # the route inventory (#2166): every video view declares what it needs,
     # read from the same table the gate enforces, once the routes are on the app

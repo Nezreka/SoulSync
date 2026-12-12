@@ -111,7 +111,12 @@ describe('#2223: the album list filters by lock', () => {
 
     fireEvent.click(within(group).getByRole('button', { name: 'All' }));
     await waitFor(() => expect(router.state.location.search).toMatchObject({ review: '' }));
-    await waitFor(() => expect(albumRequests().at(-1)!.searchParams.has('review')).toBe(false));
+    // #2548: the unfiltered list was loaded a moment ago and is kept a
+    // minute, so All shows it again without a new request
+    expect(albumRequests().some((u) => !u.searchParams.has('review'))).toBe(true);
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Remove filter: Unlocked' })).toBeNull(),
+    );
   }, 30_000);
 
   it('the chip takes it off', async () => {

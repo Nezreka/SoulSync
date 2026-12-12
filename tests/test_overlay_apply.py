@@ -180,3 +180,18 @@ def test_template_restyle_changes_signature_but_value_noise_does_not():
     v = {"resolution": "2160p", "title": "A"}
     assert values_signature(d1, v) != values_signature(d2, v)
     assert values_signature(d1, v) == values_signature(d1, dict(v, title="B"))
+
+
+def test_a_failed_push_leaves_no_ledger_row_and_retries_next_run(db, tmp_path):
+    """#2492/#2491 review: a row written for a push that never reached the
+    server marked the title as overlaid, and the next run's matching
+    signature skipped it for good"""
+    store = AssetStore(tmp_path / "a")
+    applier = OverlayApplier(db, store, fetch_base=lambda k, i: _poster(),
+                             push_poster=lambda k, i, b, dk=None: None)
+    res = applier.apply_item("movie", 5, BADGE_TPL, {"resolution": "2160p"})
+    assert res["ok"] is False and res["pushed"] is False
+    assert db.get_overlay_apply("movie", 5) is None
+    h = _Harness(db, store)
+    assert h.applier.apply_item("movie", 5, BADGE_TPL, {"resolution": "2160p"})["pushed"]
+    assert db.get_overlay_apply("movie", 5)["plex_poster_key"] == "upload://k1"

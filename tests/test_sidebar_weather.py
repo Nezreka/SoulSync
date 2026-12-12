@@ -485,7 +485,9 @@ def test_get_feature_off_with_no_location(client, monkeypatch):
     body = client.get("/api/weather").get_json()
     assert body == {"success": True, "enabled": True, "location": None,
                     "units": "fahrenheit", "snapshot": None, "scene": None,
-                    "holidays": True, "own": False}
+                    "holidays": True, "own": False,
+                    # the admin sees the household switch (off by default)
+                    "share_household": False}
     assert _forecast_calls([]) == []
 
 
@@ -702,6 +704,105 @@ def test_member_never_sees_the_admins_weather(client, monkeypatch, cfg, db):
     assert body["own"] is True
     assert "Medford" not in json.dumps(body)
     assert _forecast_calls(calls) == []
+
+
+def test_the_household_switch_is_off_until_the_admin_turns_it_on(client, monkeypatch, cfg, db):
+    """#2163 stays fixed by default: a member somewhere else never sees your town."""
+    _admin_in_medford(client, monkeypatch)
+    assert client.get("/api/weather").get_json()["share_household"] is False
+    _as(monkeypatch, 5)
+    assert client.get("/api/weather").get_json()["location"] is None
+    # and a member can't turn it on
+    assert client.put("/api/weather/household", json={"enabled": True}).status_code == 403
+    assert cfg.get(sw.SHARE_KEY, False) is False
+
+
+def _on_a_device(client, pid):
+    """the request comes from a paired device signed in to this profile: never an admin"""
+    from flask import g
+
+    def _device():
+        g.device_auth = True
+        g.profile_id = pid
+
+    # the app already served the setup requests, so the hook goes straight in
+    client.application.before_request_funcs.setdefault(None, []).append(_device)
+
+
+def test_the_admin_on_a_paired_tv_sees_the_household_weather(client, monkeypatch, cfg, db):
+    """a device is never an admin, so the admin's app read as a member with no town."""
+    _admin_in_medford(client, monkeypatch)
+    _as(monkeypatch, 1, admin=False)
+    _on_a_device(client, 1)
+    _fake_http(monkeypatch)
+    body = client.get("/api/weather").get_json()
+    assert body["location"]["name"] == "Medford"
+    assert body["scene"]
+
+
+def test_a_member_on_a_paired_tv_still_gets_only_their_own(client, monkeypatch, cfg, db):
+    _admin_in_medford(client, monkeypatch)
+    _as(monkeypatch, 5, admin=False)
+    monkeypatch.setattr("core.profile_context.is_admin_profile", lambda pid: False)
+    _on_a_device(client, 5)
+    assert client.get("/api/weather").get_json()["location"] is None
+
+
+def test_a_phone_away_from_home_gets_the_weather_where_it_is(client, monkeypatch, cfg, db):
+    """on holiday the sky showed home's weather. the point is rounded and saved nowhere."""
+    _admin_in_medford(client, monkeypatch)
+    calls = _fake_http(monkeypatch)
+    body = client.get("/api/weather/here?lat=40.71234&lon=-74.00611").get_json()
+    assert body["success"] is True and body["scene"]
+    assert body["location"] == {"latitude": 40.7, "longitude": -74.0, "here": True, "country_code": "US"}
+    # asked about the rounded spot, never the exact one
+    forecast = _forecast_calls(calls)
+    assert forecast and "40.71234" not in forecast[0][0] and "-74.00611" not in forecast[0][0]
+    # home is untouched
+    assert cfg.get("weather.location_name") == "Medford"
+    assert client.get("/api/weather").get_json()["location"]["name"] == "Medford"
+
+
+def test_a_point_needs_real_numbers(client, monkeypatch, cfg, db):
+    _as(monkeypatch, 5)
+    assert client.get("/api/weather/here?lat=north&lon=1").status_code == 400
+    assert client.get("/api/weather/here?lat=91&lon=0").status_code == 400
+    assert client.get("/api/weather/here").status_code == 400
+
+
+def test_a_member_who_turned_weather_off_stays_off_away_too(client, monkeypatch, cfg, db):
+    _as(monkeypatch, 5)
+    client.put("/api/weather/display", json={"enabled": False})
+    calls = _fake_http(monkeypatch)
+    body = client.get("/api/weather/here?lat=40.7&lon=-74.0").get_json()
+    assert body["enabled"] is False and body["snapshot"] is None
+    assert _forecast_calls(calls) == []
+
+
+def test_a_shared_household_gives_kids_the_family_weather(client, monkeypatch, cfg, db):
+    """the kids' profile, in the same house, had no sky at all."""
+    _admin_in_medford(client, monkeypatch)
+    resp = client.put("/api/weather/household", json={"enabled": True})
+    assert resp.get_json() == {"success": True, "share_household": True}
+    _as(monkeypatch, 5)
+    _fake_http(monkeypatch)
+    body = client.get("/api/weather").get_json()
+    assert body["location"]["name"] == "Medford"
+    assert body["snapshot"] is not None and body["scene"]
+    assert body["own"] is False and body["household"] is True
+    # nothing written to the member's own row
+    assert "weather_profile:5" not in db.rows
+
+
+def test_a_members_own_town_still_wins_over_the_household(client, monkeypatch, cfg, db):
+    _admin_in_medford(client, monkeypatch)
+    client.put("/api/weather/household", json={"enabled": True})
+    _as(monkeypatch, 5)
+    _fake_http(monkeypatch, geocode=_GEOCODE_DE)
+    client.put("/api/weather/location", json={"location": "Berlin"})
+    body = client.get("/api/weather").get_json()
+    assert body["location"]["name"] == "Berlin" and body["own"] is True
+    assert "household" not in body
 
 
 def test_member_sets_their_own_place(client, monkeypatch, cfg, db, tmp_path):

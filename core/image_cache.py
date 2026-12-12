@@ -501,6 +501,29 @@ class ImageCache:
             logger.info("image_cache prune: %d expired, %d evicted for size", expired, evicted)
         return {"expired": expired, "evicted": evicted}
 
+    def forget_matching(self, fragments) -> int:
+        """Drop every cached copy (each size too) whose source URL contains one
+        of ``fragments``: a poster that just changed on the media server, so
+        the next view fetches the new one (#2491). Nothing else is touched."""
+        frags = sorted({str(f) for f in (fragments or ()) if f and len(str(f)) >= 8})
+        if not frags:
+            return 0
+        removed = 0
+        # one pass over the table per 200 posters: an apply run hands its
+        # whole batch over at the end, not one scan per poster
+        for i in range(0, len(frags), 200):
+            chunk = frags[i:i + 200]
+            clause = " OR ".join("instr(original_url, ?) > 0" for _ in chunk)
+            with self._db_lock:
+                with self._db() as conn:
+                    keys = [r["key"] for r in conn.execute(
+                        "SELECT key FROM image_cache WHERE " + clause, chunk).fetchall()]
+                    removed += self._delete_rows(conn, keys)
+                    conn.commit()
+        if removed:
+            logger.info("image_cache: %d cached copies of a changed image forgotten", removed)
+        return removed
+
     def clear(self) -> dict:
         """Empty the cache completely (the Settings button). Files and rows."""
         with self._db_lock:

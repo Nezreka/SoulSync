@@ -184,8 +184,8 @@ class Harness:
             conn.close()
 
     def _seed(self):
-        self.sql("INSERT INTO movies (server_source, server_id, tmdb_id, title, added_at) "
-                 "VALUES ('jellyfin', 'm1', ?, 'Owned', '2026-05-20 10:00:00')", (OWNED_MOVIE,))
+        self.sql("INSERT INTO movies (server_source, server_id, tmdb_id, title, added_at, has_file) "
+                 "VALUES ('jellyfin', 'm1', ?, 'Owned', '2026-05-20 10:00:00', 1)", (OWNED_MOVIE,))
         self.db.add_movie_to_wishlist(WISHED_MOVIE, "Wished", profile_id=2)
         self.db.add_video_request(profile_id=3, requester_name="Kid", kind="movie",
                                   tmdb_id=ASKED_MOVIE, title="Asked")
@@ -481,6 +481,16 @@ def test_download_profile_movie_request_goes_on_its_wishlist(client, h):
             "episode_number": None} in h.wishlist(2)
     assert h.wishlist(1) == []
     assert _post(client, 2, {"mediaType": "movie", "mediaId": NEW_MOVIE}).status_code == 409
+
+
+def test_a_request_taken_right_away_is_searched_right_away(client, h, monkeypatch):
+    """#2468: on the wishlist now means searched now, not at the next tick"""
+    from core.video import wishlist_search as ws
+    calls = []
+    monkeypatch.setattr(ws, "search_approved", lambda kind, tmdb, pids, **kw: calls.append((kind, tmdb, list(pids))))
+    assert _post(client, 2, {"mediaType": "movie", "mediaId": NEW_MOVIE}).status_code == 201
+    assert _post(client, 2, {"mediaType": "tv", "mediaId": OWNED_SHOW, "seasons": [1, 2]}).status_code == 201
+    assert calls == [("movie", NEW_MOVIE, [2]), ("show", OWNED_SHOW, [2])]
 
 
 def test_owned_movie_request_is_a_conflict(client, h):

@@ -14,6 +14,7 @@
     "/api/auth/login",
     "/api/auth/logout",
     "/api/auth/plex/check",
+    "/api/auth/plex/home",
     "/api/auth/plex/start",
     "/api/auth/recovery-reset",
     "/api/profiles/logout",

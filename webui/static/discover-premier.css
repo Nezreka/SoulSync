@@ -1444,21 +1444,6 @@
     box-shadow: 0 4px 14px rgba(162, 56, 255, 0.4) !important;
 }
 
-.dz-ed-progress {
-    width: 100% !important;
-    height: 4px !important;
-    border-radius: 9999px !important;
-    background: var(--elev-a10) !important;
-    overflow: hidden !important;
-    margin-top: 6px !important;
-}
-
-.dz-ed-progress-fill {
-    height: 100% !important;
-    background: linear-gradient(90deg, #a238ff, #06b6d4) !important;
-    border-radius: 9999px !important;
-    transition: width var(--dur-base) ease !important;
-}
 
 /* Hero Help & Blacklist frosted glass buttons. The preview switch is the
    third in the cluster: style.css parks help at right: 20px and block at

@@ -159,6 +159,26 @@ def missing_user_key(cfg=None, today: Optional[date] = None) -> bool:
     return user_key_required(today) and not user_key(cfg)
 
 
+def own_app_key(cfg=None) -> str:
+    """an application key the person gave: the env var or the install's own
+    setting. never soulsync's built in one."""
+    _, env, own, _ = _app_keys(cfg)
+    return env or own
+
+
+def configured(cfg=None, today: Optional[date] = None) -> bool:
+    """whether the person has set acoustid up, for the settings card.
+
+    a key they gave counts, soulsync's built in one doesn't. a linked or
+    pasted user key always counts. until the cutoff their own application
+    key counts too; from then on lookups need the user key, so only that
+    does. the api_key field alone isn't it: a one click link never fills it,
+    and an env var key never shows in it."""
+    if user_key(cfg):
+        return True
+    return not user_key_required(today) and bool(own_app_key(cfg))
+
+
 def key_tag(key: str) -> str:
     """a short hash, so a stored link can tell whether it is still the key in
     the settings without keeping the key twice"""

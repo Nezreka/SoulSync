@@ -36,11 +36,17 @@ async function postWithBlocklistCheck(
   return postDownload({ ...payload, ignore_blocklist: true });
 }
 
+/** "started" for a download that went through; its warning when it has one */
+export function startedToast(data: DownloadResponse, message: string): void {
+  if (data.warning) window.showToast?.(data.warning, 'warning');
+  else window.showToast?.(message, 'success');
+}
+
 export async function downloadTrack(track: BasicTrack): Promise<void> {
   try {
     const data = await postWithBlocklistCheck(track);
     if (!data) return;
-    if (data.success) window.showToast?.(`Download started: ${track.title ?? ''}`, 'success');
+    if (data.success) startedToast(data, `Download started: ${track.title ?? ''}`);
     else window.showToast?.(`Download failed: ${data.error}`, 'error');
   } catch (error) {
     console.error('Download error:', error);
@@ -53,7 +59,7 @@ export async function downloadAlbum(album: BasicAlbum): Promise<void> {
     const data = await postDownload(album);
     // The album route answers with a per-album summary ("Started 12 of 14…"),
     // so its message is shown rather than a generic line.
-    if (data.success) window.showToast?.(data.message ?? '', 'success');
+    if (data.success) startedToast(data, data.message ?? '');
     else window.showToast?.(`Album download failed: ${data.error}`, 'error');
   } catch (error) {
     console.error('Album download error:', error);
@@ -74,7 +80,7 @@ export async function downloadAlbumTrack(album: BasicAlbum, trackIndex: number):
   try {
     const data = await postWithBlocklistCheck({ ...track, result_type: 'track' });
     if (!data) return;
-    if (data.success) window.showToast?.(`Download started: ${track.title ?? ''}`, 'success');
+    if (data.success) startedToast(data, `Download started: ${track.title ?? ''}`);
     else window.showToast?.(`Track download failed: ${data.error}`, 'error');
   } catch (error) {
     console.error('Track download error:', error);

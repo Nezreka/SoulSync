@@ -65,6 +65,23 @@ def _conn():
     return base, headers
 
 
+# punctuation a release name never carries: "Avengers: Endgame" searched
+# as the word "avengers:", which no file or release named
+# "Avengers.Endgame.2019" has, so nothing came back (#2504). hyphens, dots,
+# ampersands and apostrophes stay (Spider-Man, Mr. Robot, Ocean's)
+_SEARCH_PUNCT = re.compile(r"[:;/\\|?!*\"<>,()\[\]{}#~^+=@\u2026\u201c\u201d\u00ab\u00bb\u2018\u201a\u201e"
+                           # the fullwidth forms east asian titles use (\uff1a is :)
+                           r"\uff01\uff02\uff08\uff09\uff0c\uff0f\uff1a\uff1b\uff1c\uff1e\uff1f\u3001\u300c\u300d]+")
+
+
+def search_words(text: Any) -> str:
+    """``text`` as words a search matches: the punctuation releases never
+    carry becomes a space, runs of spaces collapse. a title that is
+    nothing but punctuation (a band called "!!!") searches as it is."""
+    raw = " ".join(str(text or "").split())
+    return " ".join(_SEARCH_PUNCT.sub(" ", raw).split()) or raw
+
+
 def build_query(scope: str, title: Any, *, year: Any = None, season: Any = None,
                 episode: Any = None, air_date: Any = None, absolute: Any = None,
                 series_type: Any = None) -> str:
@@ -72,7 +89,7 @@ def build_query(scope: str, title: Any, *, year: Any = None, season: Any = None,
     Series type (P8) picks the episode identity the SCENE actually names releases
     by: daily shows release by air date ('Title 2026.07.08'), anime by absolute
     number ('Title 1071') — an SxxExx query would simply never find those."""
-    t = str(title or "").strip()
+    t = search_words(title)
     scope = (scope or "movie").lower()
     st = str(series_type or "").lower()
     try:

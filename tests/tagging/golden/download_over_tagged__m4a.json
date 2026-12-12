@@ -1,9 +1,15 @@
 {
+  "----:com.apple.iTunes:LABEL": [
+    "Old Label"
+  ],
   "----:com.apple.iTunes:initialkey": [
     "Am"
   ],
   "aART": [
     "Album Artist"
+  ],
+  "cprt": [
+    "(c) Old"
   ],
   "disk": [
     [
@@ -34,6 +40,9 @@
   ],
   "©grp": [
     "Old Group"
+  ],
+  "©lyr": [
+    "la la"
   ],
   "©nam": [
     "Song Title (Remix) é"

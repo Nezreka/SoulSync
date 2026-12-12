@@ -914,8 +914,10 @@ class TestPasteAnywhere:
         run_basic_search(url, _Orch(), run_async, source='soulseek')
         assert sc.searched == [url]
 
-    def test_link_id_box_gives_the_soundcloud_hint(self):
-        from core.search import by_id
+    def test_link_id_box_gives_the_soundcloud_hint(self, monkeypatch):
+        from core.search import by_id, link_resolver
+        # no network: the link resolver's page and song.link fetches find nothing
+        monkeypatch.setattr(link_resolver, "_default_http_get", lambda *a, **k: None)
         res = by_id.resolve_identifier(
             "https://soundcloud.com/artist/track", deps=None,
             client_resolver=lambda s: None)

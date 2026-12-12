@@ -96,6 +96,7 @@ describe('the cards', () => {
         'security-login-password',
         'security-recovery-question',
         'security-require-login',
+        'security-session-days',
         'security-plex-signin',
         'security-plex-signin-auto-create',
         'security-oidc-signin',
@@ -392,6 +393,27 @@ describe('the auth upgrades', () => {
     fireEvent.change(pick, { target: { value: '30' } });
     await act(() => store.flush());
     expect(saved().security).toMatchObject({ step_up_minutes: 30 });
+  });
+});
+
+describe('stay signed in (#2538)', () => {
+  it('lasts 30 days by default and saves a whole number of days', async () => {
+    section();
+    await loaded({ security: {} });
+    const pick = document.getElementById('security-session-days') as HTMLSelectElement;
+    expect(pick.value).toBe('30');
+    expect([...pick.options].map((o) => o.textContent)).toContain('Until the browser closes');
+    fireEvent.change(pick, { target: { value: '0' } });
+    await act(() => store.flush());
+    expect(saved().security).toMatchObject({ session_days: 0 });
+  });
+
+  it('shows a saved value that is not one of the choices', async () => {
+    section();
+    await loaded({ security: { session_days: 14 } });
+    const pick = document.getElementById('security-session-days') as HTMLSelectElement;
+    expect(pick.value).toBe('14');
+    expect(pick.selectedOptions[0].textContent).toBe('14 days');
   });
 });
 

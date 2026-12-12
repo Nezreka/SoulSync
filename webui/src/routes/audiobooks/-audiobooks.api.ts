@@ -296,6 +296,9 @@ export interface AudiobookWishlistView {
   worker: AudiobookWishlistSummary | null;
   /** asins this profile asked for and is still waiting on (Ask first, #2188) */
   requested: string[];
+  /** the read failed: the lists are empty because nothing came back, not
+   *  because nothing is wanted. keep what's shown (#2603) */
+  failed?: boolean;
 }
 
 const EMPTY_COUNTS: AudiobookWishlistCounts = {
@@ -310,7 +313,8 @@ const EMPTY_COUNTS: AudiobookWishlistCounts = {
 export async function fetchWishlist(): Promise<AudiobookWishlistView> {
   try {
     const data = await readJson<WishlistResponse>(audiobookClient.get('audiobooks/wishlist'));
-    if (!data?.success) return { items: [], counts: EMPTY_COUNTS, worker: null, requested: [] };
+    if (!data?.success)
+      return { items: [], counts: EMPTY_COUNTS, worker: null, requested: [], failed: true };
     return {
       items: Array.isArray(data.items) ? data.items : [],
       counts: data.counts ?? EMPTY_COUNTS,
@@ -319,7 +323,7 @@ export async function fetchWishlist(): Promise<AudiobookWishlistView> {
     };
   } catch (err) {
     console.error('Failed to load the audiobook wishlist:', err);
-    return { items: [], counts: EMPTY_COUNTS, worker: null, requested: [] };
+    return { items: [], counts: EMPTY_COUNTS, worker: null, requested: [], failed: true };
   }
 }
 

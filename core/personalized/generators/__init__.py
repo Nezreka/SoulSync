@@ -27,3 +27,4 @@ from core.personalized.generators import archives  # noqa: F401
 from core.personalized.generators import seasonal_mix  # noqa: F401
 from core.personalized.generators import listening_mix  # noqa: F401
 from core.personalized.generators import holiday_mix  # noqa: F401
+from core.personalized.generators import discover_shelves  # noqa: F401

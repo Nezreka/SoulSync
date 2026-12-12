@@ -82,6 +82,11 @@ def row_key(artist: Any, title: Any) -> str:
 # ── storage ─────────────────────────────────────────────────────────────────
 
 _TABLES = ("chart_entries", "chart_profile_regions", "chart_fetches", "idx_chart_entries_key")
+# columns added after the table shipped. file_path: an owned song's library
+# file, so play starts from the library. album_id, explicit (#2545): deezer's
+# album for a song, so a wishlist add or a download files it on its real
+# album, and its explicit flag, so a kids profile's chart leaves it out
+_LATE_COLUMNS = {"file_path": "TEXT", "album_id": "TEXT", "explicit": "INTEGER"}
 
 
 def ensure_tables(conn) -> None:
@@ -90,7 +95,7 @@ def ensure_tables(conn) -> None:
     # the scanners. so look first, read only
     have = {r[0] for r in conn.execute(
         "SELECT name FROM sqlite_master WHERE name IN (?, ?, ?, ?)", _TABLES)}
-    if have == set(_TABLES) and "file_path" in {
+    if have == set(_TABLES) and set(_LATE_COLUMNS) <= {
             r[1] for r in conn.execute("PRAGMA table_info(chart_entries)")}:
         return
     conn.execute("""CREATE TABLE IF NOT EXISTS chart_entries (
@@ -104,9 +109,10 @@ def ensure_tables(conn) -> None:
     conn.execute("""CREATE TABLE IF NOT EXISTS chart_fetches (
         region TEXT NOT NULL, kind TEXT NOT NULL, source TEXT, fetched_at REAL NOT NULL,
         playlist_id TEXT, error TEXT, PRIMARY KEY (region, kind))""")
-    # an owned song's library file, so play starts from the library
-    if "file_path" not in {r[1] for r in conn.execute("PRAGMA table_info(chart_entries)")}:
-        conn.execute("ALTER TABLE chart_entries ADD COLUMN file_path TEXT")
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(chart_entries)")}
+    for name, kind in _LATE_COLUMNS.items():
+        if name not in cols:
+            conn.execute(f"ALTER TABLE chart_entries ADD COLUMN {name} {kind}")
 
 
 # ── fetching ────────────────────────────────────────────────────────────────
@@ -159,8 +165,15 @@ def _deezer_songs(region: str, http=requests, interactive: bool = False) -> Tupl
         album = t.get("album") or {}
         rows.append({"rank": i, "title": t.get("title"), "artist": (t.get("artist") or {}).get("name"),
                      "album": album.get("title"), "image": album.get("cover_medium"),
-                     "deezer_id": str(t.get("id") or "") or None})
+                     "deezer_id": str(t.get("id") or "") or None,
+                     "album_id": str(album.get("id") or "") or None,
+                     "explicit": _explicit_flag(t.get("explicit_lyrics"))})
     return rows, pid
+
+
+def _explicit_flag(value) -> Optional[int]:
+    """deezer's explicit_lyrics as 1 / 0, None when it didn't say"""
+    return None if value is None else (1 if value else 0)
 
 
 def _apple(region: str, kind: str, http=requests) -> List[Dict[str, Any]]:
@@ -245,11 +258,12 @@ def store(conn, region: str, kind: str, source: str, rows: List[Dict[str, Any]],
         key = row_key(r.get("artist"), r.get("title"))
         owned, path = (r.get("owned"), r.get("file_path")) if r.get("owned") is not None else known.get(key, (None, None))
         out.append((source, region, kind, day, r["rank"], key, r.get("title"), r.get("artist"), r.get("album"),
-                    r.get("image"), r.get("deezer_id"), r.get("apple_id"), owned, path))
+                    r.get("image"), r.get("deezer_id"), r.get("apple_id"), owned, path,
+                    r.get("album_id"), r.get("explicit")))
     conn.executemany(
         """INSERT INTO chart_entries (source, region, kind, day, rank, row_key, title, artist, album, image,
-                                      deezer_id, apple_id, owned, file_path)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", out)
+                                      deezer_id, apple_id, owned, file_path, album_id, explicit)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""", out)
     cutoff = (date.fromisoformat(day) - timedelta(days=KEEP_DAYS)).isoformat()
     conn.execute("DELETE FROM chart_entries WHERE day < ?", (cutoff,))
     conn.execute("""INSERT INTO chart_fetches (region, kind, source, fetched_at, playlist_id, error)
@@ -372,6 +386,7 @@ def fetched(region: str, kind: str) -> Optional[Dict[str, Any]]:
         return None
     rows = [{"rank": r["rank"], "title": r.get("title"), "artist": r.get("artist"), "album": r.get("album"),
              "image": r.get("image"), "deezer_id": r.get("deezer_id"), "apple_id": r.get("apple_id"),
+             "album_id": r.get("album_id"), "explicit": _explicit_out(r.get("explicit")),
              "owned": None, "file_path": None, "move": None, "peak": r["rank"], "days_on_chart": 1,
              "days_at_1": 1 if r["rank"] == 1 else 0} for r in got["rows"]]
     return {"region": region, "kind": kind, "rows": rows, "day": got["day"], "source": got["source"],
@@ -379,6 +394,11 @@ def fetched(region: str, kind: str) -> Optional[Dict[str, Any]]:
 
 
 # ── reading ─────────────────────────────────────────────────────────────────
+
+def _explicit_out(value) -> Optional[bool]:
+    """the stored flag for the page and the kids guard: true, false or unknown"""
+    return None if value is None else bool(value)
+
 
 def read(conn, region: str, kind: str) -> Dict[str, Any]:
     """the latest snapshot with each row's movement, days at #1 (14 days),
@@ -407,7 +427,8 @@ def read(conn, region: str, kind: str) -> Dict[str, Any]:
         history.setdefault(key, []).append((day, int(rank)))
     two_weeks = (date.fromisoformat(today) - timedelta(days=13)).isoformat()
     for r in conn.execute(
-            """SELECT rank, row_key, title, artist, album, image, deezer_id, apple_id, owned, file_path
+            """SELECT rank, row_key, title, artist, album, image, deezer_id, apple_id, owned, file_path,
+                      album_id, explicit
                FROM chart_entries WHERE region=? AND kind=? AND day=? ORDER BY rank""", (region, kind, today)):
         hist = history.get(r[1], [])
         before = next((rank for day, rank in hist if day == prev), None) if prev else None
@@ -420,7 +441,7 @@ def read(conn, region: str, kind: str) -> Dict[str, Any]:
             move = before - int(r[0])  # positive: up
         out["rows"].append({
             "rank": r[0], "title": r[2], "artist": r[3], "album": r[4], "image": r[5],
-            "deezer_id": r[6], "apple_id": r[7],
+            "deezer_id": r[6], "apple_id": r[7], "album_id": r[10], "explicit": _explicit_out(r[11]),
             "owned": None if r[8] is None else bool(r[8]),
             "file_path": r[9] if r[8] else None,
             "move": move, "peak": min(rank for _d, rank in hist) if hist else r[0],

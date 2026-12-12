@@ -560,7 +560,7 @@ def get_primary_source(spotify_client_factory: Optional[MetadataClientFactory] =
         try:
             spotify = get_spotify_client(client_factory=spotify_client_factory)
             if not spotify:
-                return _default
+                return _spotify_stand_in(_default)
             # Availability, NOT auth: a user who picked Spotify Free
             # (metadata.spotify_free) has no credentials by design, so
             # is_spotify_authenticated() is False for them forever. Gating on it
@@ -578,11 +578,41 @@ def get_primary_source(spotify_client_factory: Optional[MetadataClientFactory] =
             if probe is None:
                 probe = spotify.is_spotify_authenticated
             if not probe():
-                return _default
+                return _spotify_stand_in(_default)
         except Exception:
-            return _default
+            return _spotify_stand_in(_default)
 
+    _note_spotify_back(source)
     return source
+
+
+# #2486: while spotify is unavailable (a rate-limit ban and its cooldown, a
+# lost sign-in) imports used the first source of the fixed list (deezer)
+# without a word, while the setting still said spotify. the stand-in is a
+# setting now (metadata.spotify_unavailable_source, empty: as before), and the
+# switch is logged once per stretch, not on every call
+_SPOTIFY_STAND_IN_KEY = "metadata.spotify_unavailable_source"
+_stand_in_noted: Optional[str] = None
+
+
+def _spotify_stand_in(default: str) -> str:
+    global _stand_in_noted
+    chosen = str(_get_config_value(_SPOTIFY_STAND_IN_KEY, "") or "").strip().lower()
+    source = chosen if (chosen and chosen != "spotify" and chosen in METADATA_SOURCE_PRIORITY
+                        and not experimental_source_rejected(chosen)) else default
+    if _stand_in_noted != source:
+        _stand_in_noted = source
+        logger.warning("Spotify isn't available right now (a rate limit or the sign-in); "
+                       "metadata comes from %s until it is back (Settings > Connections > "
+                       "Metadata source, While Spotify is unavailable)", source)
+    return source
+
+
+def _note_spotify_back(source: str) -> None:
+    global _stand_in_noted
+    if source == "spotify" and _stand_in_noted is not None:
+        _stand_in_noted = None
+        logger.info("Spotify is available again: metadata comes from Spotify")
 
 
 def get_primary_source_label() -> str:

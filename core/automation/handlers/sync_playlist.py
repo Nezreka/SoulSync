@@ -261,6 +261,26 @@ def _sync_single_mirrored_playlist(
     if not pl:
         return {'status': 'error', 'reason': 'Playlist not found'}
 
+    # #2561: what a music app added to or took off the server copy comes
+    # back first, so this sync writes the playlist with those edits in it
+    if pl.get('keep_server_edits') and getattr(deps, 'read_server_playlist_ids', None):
+        try:
+            from core.playlists.server_edits import pull_server_edits
+            from core.playlists.sync_names import sync_name_for
+            _edit_name = sync_name_for(
+                db, deps.config_manager.get_active_media_server(), pl) or pl.get('name')
+            _ids, _server = deps.read_server_playlist_ids(_edit_name, pl.get('profile_id'))
+            _took = pull_server_edits(db, pl, _ids, _server or '')
+            if _took['added'] or _took['removed']:
+                deps.update_progress(
+                    auto_id,
+                    log_line=(f"Took back edits from the server playlist: "
+                              f"{_took['added']} added, {_took['removed']} removed"),
+                    log_type='info',
+                )
+        except Exception as edit_err:  # noqa: BLE001 - a failed read never stops the sync
+            deps.logger.warning("taking back server playlist edits failed: %s", edit_err)
+
     tracks = db.get_mirrored_playlist_tracks(int(playlist_id))
     if not tracks:
         return {'status': 'error', 'reason': 'No tracks in playlist'}

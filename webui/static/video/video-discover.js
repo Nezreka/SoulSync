@@ -229,6 +229,9 @@
         var sub = [it.year, it.kind === 'movie' ? 'Movie' : 'TV'].filter(Boolean).join(' · ');
         var cb = window.VideoGet ? VideoGet.cardButton({ kind: it.kind, tmdbId: it.tmdb_id,
             libraryId: it.library_id, title: it.title, poster: it.poster, status: it.status, source: source }) : '';
+        // Play in soulsync's own player (#2525): owned and playable here only
+        var play = (owned && window.VideoPlay) ? VideoPlay.cardButton({ kind: it.kind,
+            libraryId: it.library_id, title: it.title }) : '';
         // 'Not interested' — un-owned cards only (you can't be uninterested in what you own).
         var notInt = (!owned && it.tmdb_id) ? '<button class="vsr-notint" type="button" title="Not interested" ' +
             'aria-label="Not interested" data-ig-kind="' + it.kind + '" data-ig-id="' + it.tmdb_id + '" ' +
@@ -237,7 +240,7 @@
         return '<a class="vsr-card' + (owned ? ' vsr-card--owned' : '') + '" href="' + href + '" ' +
             'data-vsr-open="' + it.kind + '" data-vsr-source="' + source + '" data-vsr-id="' + id +
             '"' + statusAttrs(it.kind, it.tmdb_id, owned) + ' style="--vgm-h:' + hueOf(it.title) + '">' + cb + notInt +
-            '<div class="vsr-poster">' + img + ribbon + rating + fresh +
+            '<div class="vsr-poster">' + img + ribbon + rating + fresh + play +
             '<span class="vsr-peek" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18">' +
             '<path d="M7 17L17 7M9 7h8v8" stroke="currentColor" stroke-width="2" fill="none" ' +
             'stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>' +
@@ -248,7 +251,10 @@
     function rankedCard(it, rank) {
         return '<div class="vsr-ranked"><span class="vsr-rank" aria-hidden="true">' + rank + '</span>' + card(it) + '</div>';
     }
-    function hydrateGet(root) { if (window.VideoWatchlist) VideoWatchlist.hydrate(root); }
+    function hydrateGet(root) {
+        if (window.VideoWatchlist) VideoWatchlist.hydrate(root);
+        if (window.VideoPlay) VideoPlay.hydrate(root);   // the owned cards' Play (#2525)
+    }
 
     // ── 'Not interested' + ignore-list management ─────────────────────────────
     // Resolves to the payload on a real success, null otherwise. Callers must

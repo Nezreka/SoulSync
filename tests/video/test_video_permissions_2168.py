@@ -284,6 +284,18 @@ def test_straight_get_and_ask_first_quality_becomes_a_request(env):
     assert req["tmdb_id"] == 604 and req["quality_profile_id"] == q["m4k"]
 
 
+def test_a_straight_get_is_searched_now(env, monkeypatch):
+    """#2468: a profile that downloads right away is an approval too"""
+    from core.video import wishlist_search as ws
+    client, _db, q, _a, as_member, _app = env
+    calls = []
+    monkeypatch.setattr(ws, "search_approved",
+                        lambda kind, tmdb, pids, **kw: calls.append((kind, int(tmdb), list(pids))))
+    as_member(**{"movies.quality": [q["m1080"]], "movies.quality_default": q["m1080"]})
+    assert _movie(client, get=True).get_json()["got"]
+    assert calls == [("movie", 603, [5])]
+
+
 def test_wishlist_and_watchlist_adds_hold_the_quality(env):
     client, db, q, _a, as_member, _app = env
     as_member(**{"movies.quality": [q["m1080"], q["m4k"]], "movies.quality_ask": [q["m4k"]],

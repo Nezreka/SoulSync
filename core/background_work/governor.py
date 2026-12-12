@@ -57,6 +57,7 @@ RESUME_AFTER = 20.0
 STALL_HOLD = 120.0        # a reported stall keeps heavy work off this long
 MIN_FREE_MEMORY = 0.08    # share of ram that must stay free for heavy work
 NIGHT = (1, 7)
+_CPU_REASONS = ("the server is busy", "streams need the CPU")
 
 
 @dataclass
@@ -223,6 +224,11 @@ class Governor:
             self._jobs.setdefault(job, {}).update(cost=cost, waiting=reason)
             return reason
 
+    def gate_reason(self, cost: str) -> Optional[str]:
+        """why this cost class waits right now, or None (for logs)"""
+        with self._lock:
+            return self._reason_for(cost)
+
     def _reason_for(self, cost: str) -> Optional[str]:
         p = self.pressure
         mode = self.mode()
@@ -269,7 +275,14 @@ class Governor:
                     self._paused[cost] = why
                     self._room_since[cost] = None
                 elif was:
-                    if p.foreground_cpu < RESUME_UNDER[cost]:
+                    # a cpu pause waits for real room (under RESUME_UNDER). any
+                    # other reason (memory, a stall, a cpu conversion) resumes
+                    # once it has been gone RESUME_AFTER and the cpu is under
+                    # the pause line: holding out for a quiet cpu kept work
+                    # frozen for hours on a server that never got quiet (#2630)
+                    cpu_pause = was in _CPU_REASONS
+                    limit = RESUME_UNDER[cost] if cpu_pause else PAUSE_AT[cost]
+                    if p.foreground_cpu < limit:
                         self._room_since[cost] = self._room_since[cost] or now
                         if now - self._room_since[cost] >= RESUME_AFTER:
                             self._paused[cost] = None

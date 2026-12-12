@@ -7,7 +7,7 @@ import type { LibRelease } from '../-player.types';
 
 import { plainText } from '../-lib/format';
 import { albumArtwork, libraryThumb, remoteImage } from '../-lib/images';
-import { ownedReleases } from '../-lib/music';
+import { albumName, ownedReleases } from '../-lib/music';
 import { artistItems } from '../-lib/play-items';
 import { artistQuery, artistQueue, topTracksQuery } from '../-player.api';
 import { Art, CardRail, Empty, Hero, PlayButton, styles as s } from '../-ui/kit';
@@ -33,7 +33,7 @@ export const Route = createFileRoute('/player/music/artist/$artistId')({
 function releaseCards(releases: LibRelease[]): RailCard[] {
   return releases.map((r) => ({
     key: `rel${r.id}`,
-    title: r.title,
+    title: albumName(r.title),
     subtitle:
       [r.year ? String(r.year) : '', r.album_type ?? ''].filter(Boolean).join(' · ') || undefined,
     art: libraryThumb(r.image_url) ?? remoteImage(r.remote_image_url),

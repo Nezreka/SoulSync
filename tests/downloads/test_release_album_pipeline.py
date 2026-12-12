@@ -203,7 +203,10 @@ def _rows(env, table):
 
 
 def _library_files(env):
-    return sorted(str(p.relative_to(env.library)) for p in env.library.rglob("*") if p.is_file())
+    """the library as a media server sees it: dot-folders (the staging
+    folder) and dotfiles skipped"""
+    return sorted(str(p.relative_to(env.library)).replace("\\", "/") for p in env.library.rglob("*")
+                  if p.is_file() and not any(part.startswith(".") for part in p.relative_to(env.library).parts))
 
 
 def test_default_profile_imports_only_the_requested_track(album_environment):
@@ -576,3 +579,40 @@ def test_only_additional_album_tracks_keep_the_album_import_provenance(album_env
     for ctx in contexts:
         assert ctx['_album_import_extra'] == {'album': ALBUM, 'download_source': 'usenet'}
     assert '_album_import_extra' not in env.context
+
+
+def test_a_release_track_never_shows_up_loose_in_the_library(album_environment, monkeypatch):
+    """storm (discord, dec 8): a release's tracks were copied into the library
+    root under their raw names ("/music/02 Baby I Don't Know Oh Oh.flac"),
+    tagged there and only then moved into Artist/Album. Navidrome scanned the
+    root in between and kept "missing file" ghosts, and the folder watcher
+    recorded the root copy as a library track of its own. Now the copy is made,
+    tagged and finished inside the library's hidden staging folder, and the
+    only thing a media server ever sees is the finished file at its final path.
+    """
+    env = album_environment
+    _request(env)
+    seen = []
+    tag = pipeline.enhance_file_metadata
+
+    def watching_tag(path, *args, **kwargs):
+        # what a media server scanning right now would find, while the file is
+        # still being tagged
+        seen.append((str(path), _library_files(env)))
+        return tag(path, *args, **kwargs)
+
+    monkeypatch.setattr(pipeline, "enhance_file_metadata", watching_tag)
+    assert _expand(env) == 2
+    assert len(seen) == 2
+    finished = {f"{ARTIST}/{ALBUM}/{number:02d} - {TITLES[number - 1]}.flac" for number in (2, 3)}
+    for path, visible in seen:
+        assert ".soulsync_atomic_staging" in path and ".release-copies" in path
+        # nothing loose in the root, nothing half done: only finished imports
+        assert set(visible) <= finished, visible
+    assert set(_library_files(env)) == finished
+    # no library row ever points at the root or at the staging folder
+    paths = {row["file_path"] for row in _rows(env, "tracks")}
+    assert paths == {str(_path(env, 2)), str(_path(env, 3))}
+    # and the copies' own folders went with them
+    copies = env.library / ".soulsync_atomic_staging" / ".release-copies"
+    assert not copies.exists() or not any(copies.iterdir())

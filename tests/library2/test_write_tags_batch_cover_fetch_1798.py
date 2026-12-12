@@ -47,13 +47,13 @@ def batch(imported_conn, legacy_db, tmp_path, monkeypatch):
                         lambda p: str(tmp_path / p.rsplit("/", 1)[-1]))
     monkeypatch.setattr("core.tag_writer.read_file_tags", lambda path: {**_TAGS, "path": path})
     monkeypatch.setattr("core.tag_writer.build_tag_diff",
-                        lambda existing, db: [{"field": "Title", "file_key": "title",
+                        lambda existing, db, **_kw: [{"field": "Title", "file_key": "title",
                                                "file_value": "t", "db_value": "t",
                                                "changed": existing["path"] in changed}])
     monkeypatch.setattr(retag, "_album_cover_data",
                         lambda _db, album_id: calls["covers"].append(album_id) or (b"img", "image/jpeg"))
     monkeypatch.setattr("core.tag_writer.write_tags_to_file",
-                        lambda path, data, *, embed_cover, cover_data:
+                        lambda path, data, *, embed_cover, cover_data, **_kw:
                         calls["writes"].append((path.rsplit("/", 1)[-1], cover_data))
                         or {"success": True})
 

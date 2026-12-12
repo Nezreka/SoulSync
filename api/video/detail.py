@@ -97,6 +97,26 @@ def _mark_wanted_episodes(db, data) -> None:
 
 
 def register_routes(bp):
+    # ── how this profile likes its movie and show pages (#2498) ──────────────
+    @bp.route("/detail-layout", methods=["GET"])
+    def video_detail_layout():
+        from . import get_video_db
+        from core.profile_context import get_current_profile_id
+        from core.video import detail_layout
+        return jsonify({"success": True,
+                        "layout": detail_layout.load(get_video_db(), get_current_profile_id())})
+
+    @bp.route("/detail-layout", methods=["PUT"])
+    def video_detail_layout_save():
+        from . import get_video_db
+        from core.profile_context import get_current_profile_id
+        from core.video import detail_layout
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return jsonify({"success": False, "error": "JSON body must be an object"}), 400
+        return jsonify({"success": True,
+                        "layout": detail_layout.save(get_video_db(), get_current_profile_id(), body)})
+
     @bp.route("/detail/tmdb/show/<int:tmdb_id>/series-type", methods=["GET"])
     def video_tmdb_show_series_type(tmdb_id):
         """The folder-routing type of a show, for the show page's Type chip and

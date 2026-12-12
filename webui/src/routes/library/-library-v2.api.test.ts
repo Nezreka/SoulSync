@@ -39,6 +39,7 @@ import {
   setLibraryV2PrimaryTrackFile,
   startLibraryV2AlbumReplayGain,
   startLibraryV2ScopedSearch,
+  getLibraryV2OverrideWriteJob,
   updateLibraryV2MetadataOverrides,
   updateLibraryV2ArtistSettings,
   updateLibraryV2UiPreferences,
@@ -83,6 +84,51 @@ describe('library v2 metadata api', () => {
     await expect(
       updateLibraryV2MetadataOverrides('track', 900, { title: 'Correct Title', track_number: 3 }),
     ).resolves.toEqual({ title: 'Correct Title', track_number: 3 });
+  });
+
+  it('sends write_to_files and auto_lock only when explicitly opted in and polls write job status', async () => {
+    const onWriteJob = vi.fn();
+    server.use(
+      http.patch('/api/library/v2/metadata-overrides/release_group/55', async ({ request }) => {
+        expect(await request.json()).toEqual({
+          set: { title: 'Edited Album' },
+          clear: [],
+          write_to_files: true,
+          auto_lock: true,
+        });
+        return HttpResponse.json({
+          success: true,
+          overrides: { title: 'Edited Album' },
+          write_job: { job_id: 'wt-job-1', status: 'queued' },
+        });
+      }),
+      http.get('/api/library/v2/metadata-overrides/write-jobs/wt-job-1', () =>
+        HttpResponse.json({
+          success: true,
+          job: {
+            job_id: 'wt-job-1',
+            entity_type: 'release_group',
+            entity_id: 55,
+            status: 'completed',
+            applied_files: 8,
+            batch_id: 'batch-1',
+          },
+        }),
+      ),
+    );
+
+    await expect(
+      updateLibraryV2MetadataOverrides('release_group', 55, { title: 'Edited Album' }, [], {
+        writeToFiles: true,
+        autoLock: true,
+        onWriteJob,
+      }),
+    ).resolves.toEqual({ title: 'Edited Album' });
+    expect(onWriteJob).toHaveBeenCalledWith('wt-job-1');
+
+    const job = await getLibraryV2OverrideWriteJob('wt-job-1');
+    expect(job.status).toBe('completed');
+    expect(job.applied_files).toBe(8);
   });
 
   it('surfaces a rejected metadata correction', async () => {

@@ -57,6 +57,21 @@ describe('describeFinding: a tag-scan finding', () => {
   });
 });
 
+describe('describeFinding: a Re-tag job finding (#2476)', () => {
+  it('names what the fix writes from the rows it will write', () => {
+    const finding = {
+      ...scan({ title: 'Attack on Tarir' }, { total_discs: 'mismatch', year: 'differs' }),
+      preview: [
+        { key: 'total_discs', label: 'Disc total', before: '2', after: '1' },
+        { key: 'SPOTIFY_ARTIST_ID', label: 'Spotify artist id', before: '', after: '3Ob' },
+      ],
+    };
+    expect(describeFinding(finding, 'Apply Tags').fix).toBe(
+      "Apply Tags writes the library's disc total and spotify artist id into the file. Nothing else in it changes.",
+    );
+  });
+});
+
 describe('describeFinding: plain words per type', () => {
   it('a split no provider confirms says so and asks to check it first', () => {
     const finding = (details: Record<string, unknown>) => ({
@@ -293,6 +308,10 @@ describe('describeFinding: the fix line is never a guess', () => {
       'Delete File removes this file. It asks first.',
     );
     expect(describeFinding(corrupt, 'Something Else').fix).toBe('');
+    // dead files ask which (#2505)
+    expect(describeFinding(corrupt, 'Re-download or remove').fix).toBe(
+      'Re-download or remove asks whether to get a fresh copy or take the track out of your library.',
+    );
   });
 
   it('a release pair that is blocked never promises a merge (#2146)', () => {

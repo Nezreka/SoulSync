@@ -181,3 +181,7 @@ class AutomationDeps:
     # can't say. an unchanged playlist still syncs when its server playlist
     # is gone (#1930). None in fixtures that don't exercise it.
     server_playlist_exists: Optional[Callable[..., Optional[bool]]] = None
+    # (playlist_name, profile_id) -> (track ids on the server playlist or
+    # None, server type). a My Playlist with keep_server_edits takes back
+    # what a music app changed there (#2561)
+    read_server_playlist_ids: Optional[Callable[..., Any]] = None

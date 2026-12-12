@@ -572,8 +572,41 @@ describe('AutomationsPage interactions', () => {
 
     fireEvent.click(screen.getByLabelText('Disable Nightly'));
     await waitFor(() => expect(sent('/automations/5/toggle')).toHaveLength(1));
+    // the state it wants, so a retry after a slow answer can't flip it back (#2582)
+    expect(sent('/automations/5/toggle')[0].body).toEqual({ enabled: false });
     // The switch is its own feedback.
     expect(window.showToast).not.toHaveBeenCalled();
+  });
+
+  it('a failed switch says so and shows what the server has now (#2582)', async () => {
+    renderLibrary([auto({ id: 5, name: 'Nightly' })]);
+    await screen.findByText('Nightly');
+    const real = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('/automations/5/toggle'))
+          return new Response(JSON.stringify({ error: 'The database is busy', busy: true }), {
+            status: 503,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        return real(input, init);
+      }),
+    );
+    const before = requests.filter(
+      (r) => r.method === 'GET' && /\/api\/automations(\?|$)/.test(r.url),
+    ).length;
+    fireEvent.click(screen.getByLabelText('Disable Nightly'));
+    await waitFor(() =>
+      expect(window.showToast).toHaveBeenCalledWith(expect.stringMatching(/busy/), 'error'),
+    );
+    await waitFor(() =>
+      expect(
+        requests.filter((r) => r.method === 'GET' && /\/api\/automations(\?|$)/.test(r.url)).length,
+      ).toBeGreaterThan(before),
+    );
   });
 
   it('runs an automation and reports it', async () => {

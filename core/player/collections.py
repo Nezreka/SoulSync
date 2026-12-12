@@ -401,6 +401,9 @@ def _spawn(db) -> None:
 def refresh_in_background(db) -> bool:
     """start a refresh unless one is running. never waits on it."""
     global _refreshing
+    from core.video import background_gate
+    if background_gate.paused():
+        return False   # nobody uses video and an admin paused it (#2523)
     with _refresh_lock:
         if _refreshing:
             return False

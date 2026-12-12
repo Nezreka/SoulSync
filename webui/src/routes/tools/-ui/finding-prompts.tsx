@@ -176,12 +176,38 @@ function OrphanPrompt({ resolve }: { resolve: (value: OrphanFixAction | null) =>
   );
 }
 
-function DeadFilePrompt({ resolve }: { resolve: (value: DeadFileFixAction | null) => void }) {
+export function deadFileWording(count = 1): { title: string; body: string } {
+  // #2505: the button said "Re-download all" and this asked "re-download or
+  // remove?", and with nothing left on disk "remove" read as deleting files
+  if (count > 1) {
+    return {
+      title: `${count.toLocaleString()} files are gone`,
+      body:
+        'The library lists these tracks, but their files are no longer on disk. Download fresh copies, ' +
+        'or take the tracks out of your library. Nothing is deleted from disk either way: the files are already gone.',
+    };
+  }
+  return {
+    title: 'This file is gone',
+    body:
+      'The library lists this track, but its file is no longer on disk. Download a fresh copy, ' +
+      'or take the track out of your library. Nothing is deleted from disk either way: the file is already gone.',
+  };
+}
+
+function DeadFilePrompt({
+  count,
+  resolve,
+}: {
+  count?: number;
+  resolve: (value: DeadFileFixAction | null) => void;
+}) {
+  const words = deadFileWording(count);
   return (
     <PromptOverlay
       maxWidth={420}
-      title="This file is gone"
-      body="The library lists this track, but its file is no longer on disk. Download a fresh copy, or take the track out of your library."
+      title={words.title}
+      body={words.body}
       cancelId="_dead-cancel"
       onCancel={() => resolve(null)}
     >
@@ -196,6 +222,54 @@ function DeadFilePrompt({ resolve }: { resolve: (value: DeadFileFixAction | null
         </button>
         <button id="_dead-remove" type="button" style={RED} onClick={() => resolve('remove')}>
           Remove from library
+        </button>
+      </div>
+    </PromptOverlay>
+  );
+}
+
+/** #2552: a genre enrichment finding whose raw genre matched several of the
+ *  allowed genres. the user picks the one it is, or keeps things as they are. */
+function GenrePickPrompt({
+  name,
+  choices,
+  resolve,
+}: {
+  name: string;
+  choices: Array<{ raw: string; candidates: string[] }>;
+  resolve: (value: string | null) => void;
+}) {
+  return (
+    <PromptOverlay
+      maxWidth={460}
+      title={name ? `Pick a genre for ${name}` : 'Pick a genre'}
+      body="These genres could mean more than one of your allowed genres. Pick the one that fits, or keep the genres as they are."
+      cancelId="_genre-pick-cancel"
+      onCancel={() => resolve(null)}
+    >
+      <div style={{ display: 'grid', gap: 10, margin: '0 0 12px', textAlign: 'left' }}>
+        {choices.map((choice) => (
+          <div key={choice.raw}>
+            <div style={{ fontSize: 12, opacity: 0.7, margin: '0 0 6px' }}>{choice.raw}</div>
+            <div style={ROW_WRAP}>
+              {choice.candidates.map((genre) => (
+                <button
+                  key={genre}
+                  type="button"
+                  style={INDIGO}
+                  data-genre-pick={genre}
+                  onClick={() => resolve(`genre:${genre}`)}
+                >
+                  {genre}
+                </button>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      <div style={ROW}>
+        <button id="_genre-pick-keep" type="button" style={GREY} onClick={() => resolve('keep')}>
+          Keep as is
         </button>
       </div>
     </PromptOverlay>
@@ -864,7 +938,7 @@ function TypeToConfirmDialog({
 
 type PendingPrompt =
   | { kind: 'orphan'; resolve: (value: OrphanFixAction | null) => void }
-  | { kind: 'dead'; resolve: (value: DeadFileFixAction | null) => void }
+  | { kind: 'dead'; count?: number; resolve: (value: DeadFileFixAction | null) => void }
   | {
       kind: 'acoustid';
       candidates?: string[];
@@ -872,6 +946,12 @@ type PendingPrompt =
       resolve: (value: string | null) => void;
     }
   | { kind: 'quality'; resolve: (value: QualityFixAction | null) => void }
+  | {
+      kind: 'genrePick';
+      name: string;
+      choices: Array<{ raw: string; candidates: string[] }>;
+      resolve: (value: string | null) => void;
+    }
   | { kind: 'backfill'; count: number; resolve: (value: BackfillFixAction | null) => void }
   | {
       kind: 'retag';
@@ -891,9 +971,14 @@ type PendingPrompt =
 
 export interface FindingPrompts {
   promptOrphan: () => Promise<OrphanFixAction | null>;
-  promptDeadFile: () => Promise<DeadFileFixAction | null>;
+  promptDeadFile: (count?: number) => Promise<DeadFileFixAction | null>;
   promptAcoustid: (candidates?: string[], count?: number) => Promise<string | null>;
   promptQuality: () => Promise<QualityFixAction | null>;
+  /** #2552: resolves 'genre:<name>', 'keep' or null */
+  promptGenrePick: (
+    name: string,
+    choices: Array<{ raw: string; candidates: string[] }>,
+  ) => Promise<string | null>;
   promptBackfill: (count: number) => Promise<BackfillFixAction | null>;
   promptRetag: (
     count: number,
@@ -930,9 +1015,9 @@ export function useFindingPrompts(): FindingPrompts {
     [],
   );
   const promptDeadFile = useCallback(
-    () =>
+    (count?: number) =>
       new Promise<DeadFileFixAction | null>((resolve) => {
-        setPending({ kind: 'dead', resolve });
+        setPending({ kind: 'dead', count, resolve });
       }),
     [],
   );
@@ -940,6 +1025,13 @@ export function useFindingPrompts(): FindingPrompts {
     (candidates?: string[], count?: number) =>
       new Promise<string | null>((resolve) => {
         setPending({ kind: 'acoustid', candidates, count, resolve });
+      }),
+    [],
+  );
+  const promptGenrePick = useCallback(
+    (name: string, choices: Array<{ raw: string; candidates: string[] }>) =>
+      new Promise<string | null>((resolve) => {
+        setPending({ kind: 'genrePick', name, choices, resolve });
       }),
     [],
   );
@@ -991,12 +1083,22 @@ export function useFindingPrompts(): FindingPrompts {
   if (pending?.kind === 'orphan') {
     promptNode = <OrphanPrompt resolve={(v) => settle(pending.resolve as never, v)} />;
   } else if (pending?.kind === 'dead') {
-    promptNode = <DeadFilePrompt resolve={(v) => settle(pending.resolve as never, v)} />;
+    promptNode = (
+      <DeadFilePrompt count={pending.count} resolve={(v) => settle(pending.resolve as never, v)} />
+    );
   } else if (pending?.kind === 'acoustid') {
     promptNode = (
       <AcoustidPrompt
         candidates={pending.candidates}
         count={pending.count}
+        resolve={(v) => settle(pending.resolve as never, v)}
+      />
+    );
+  } else if (pending?.kind === 'genrePick') {
+    promptNode = (
+      <GenrePickPrompt
+        name={pending.name}
+        choices={pending.choices}
         resolve={(v) => settle(pending.resolve as never, v)}
       />
     );
@@ -1044,6 +1146,7 @@ export function useFindingPrompts(): FindingPrompts {
     promptDeadFile,
     promptAcoustid,
     promptQuality,
+    promptGenrePick,
     promptBackfill,
     promptRetag,
     promptWitnessMe,

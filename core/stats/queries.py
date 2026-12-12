@@ -177,7 +177,11 @@ def get_year_in_listening(database, image_url_fixer: ImageUrlFixer,
         cursor.execute("SELECT value FROM metadata WHERE key = ?", (owner_key('stats_cache_year', owner),))
         row = cursor.fetchone()
         if row and row[0]:
-            data = json.loads(row[0])
+            cached_payload = json.loads(row[0])
+            # Rebuild once if a pre-upgrade cached payload lacks the enriched
+            # sprint/decade/clock fields so users never wait 30 min on upgrade.
+            if not cached_payload.get('has_data') or 'artist_sprint' in cached_payload:
+                data = cached_payload
     except Exception as e:
         logger.debug("year cache read failed, computing live: %s", e)
     finally:

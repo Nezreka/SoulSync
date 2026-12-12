@@ -61,9 +61,32 @@ export interface VideoWishRowBase {
   last_refusal_quality?: string | null;
   search_snapshot?: VideoSearchSnapshot | null;
   trouble?: VideoRowTrouble;
+  /** #2199: approved, held until someone picks the release by hand. */
+  awaiting_selection?: boolean;
 }
 
-export interface VideoMovieItem extends VideoWishRowBase {
+/** #2517: an approved request behind a wish (api/video/wishlist.py _annotate_requests). */
+export interface VideoRequestLink {
+  id: number;
+  requester?: string | null;
+  /** 'soulsync' | 'seerr' | … where it was asked. */
+  source?: string | null;
+  season_number?: number | null;
+  episode_number?: number | null;
+  /** held for a release pick. */
+  held?: boolean;
+}
+
+/** #2517: what a card in everyone's view (or any card with a request) carries. */
+export interface VideoWishWho {
+  /** everyone's view: the profile ids whose wishlist has it. */
+  wanted_by?: number[];
+  wanted_by_names?: string[];
+  /** approved requests that haven't arrived yet. */
+  requests?: VideoRequestLink[];
+}
+
+export interface VideoMovieItem extends VideoWishRowBase, VideoWishWho {
   kind?: 'movie';
   tmdb_id: number;
   title: string;
@@ -96,7 +119,7 @@ export interface VideoSeason {
 }
 
 /** A TV show, or a YouTube channel shaped like one (year = season, video = episode). */
-export interface VideoShowItem {
+export interface VideoShowItem extends VideoWishWho {
   kind?: 'show' | 'channel';
   source?: 'youtube';
   tmdb_id: number;
@@ -133,6 +156,10 @@ export interface VideoWishlistCounts {
 
 export interface VideoWishlistResponse<T> {
   success?: boolean;
+  /** #2517: the list is everyone's (asked for, and allowed). */
+  everyone?: boolean;
+  /** #2517: this profile may switch to everyone's (admins, moderators, see-all). */
+  can_see_everyone?: boolean;
   counts?: VideoWishlistCounts;
   items?: T[];
   pagination?: VideoPagination;

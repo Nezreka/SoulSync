@@ -94,6 +94,11 @@ def track_metadata_contexts(conn, track_ids: Iterable[int], *, purpose: str) -> 
     ids = sorted({int(value) for value in track_ids})
     result = {}
     albums = {}
+    # a credited artist's context, once per artist like the album's: every
+    # track of an artist used to carry its own copy of the artist row, a
+    # million copies on a million-track library. read-only for every reader
+    # (maintenance_subjects._display_subject_fields)
+    artists = {}
     for start in range(0, len(ids), MAX_TRACKS):
         batch = ids[start:start + MAX_TRACKS]
         marks = ','.join('?' for _ in batch)
@@ -133,10 +138,17 @@ def track_metadata_contexts(conn, track_ids: Iterable[int], *, purpose: str) -> 
                                                      edition_id=data.get("edition_id"))
             album = albums[key]
             credited = credits.get(tid)
-            artist_data = dict(credited) if credited is not None else album["artist_metadata"]
-            if credited and purpose != "provider_lookup":
-                artist_data = project_metadata(conn, entity_type="artist", entity_id=credited["id"],
-                                               provider_fields=artist_data)[0]
+            if credited is not None:
+                shared = artists.get(credited["id"])
+                if shared is None:
+                    artist_data = dict(credited)
+                    if purpose != "provider_lookup":
+                        artist_data = project_metadata(conn, entity_type="artist", entity_id=credited["id"],
+                                                       provider_fields=artist_data)[0]
+                    shared = artists[credited["id"]] = (artist_data, _source_ids(credited))
+                artist_data = shared[0]
+            else:
+                artist_data = album["artist_metadata"]
             name = artist_data.get("name") or ""
             # Retag uses artist_name for ALBUMARTIST and track_artist for ARTIST.
             # Preserve that existing write contract; lookup/display use the lead credit.
@@ -146,7 +158,7 @@ def track_metadata_contexts(conn, track_ids: Iterable[int], *, purpose: str) -> 
                         artist_id=credited["id"] if credited else album["artist_id"],
                         album_artist_id=album["artist_id"], album_artist_name=album["artist_name"],
                         track_source_ids=_source_ids(row), album_source_ids=album["album_source_ids"],
-                        artist_source_ids=_source_ids(credited) if credited else album["artist_source_ids"],
+                        artist_source_ids=shared[1] if credited else album["artist_source_ids"],
                         album_artist_source_ids=album["artist_source_ids"],
                         album_metadata=album, artist_metadata=artist_data,
                         canonical_locked=album["canonical_locked"], metadata_purpose=purpose)

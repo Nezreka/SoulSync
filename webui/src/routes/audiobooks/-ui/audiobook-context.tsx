@@ -87,6 +87,7 @@ export function AudiobookProvider({ children }: { children: ReactNode }) {
 
   const refreshWishlist = useCallback(async () => {
     const view = await fetchWishlist();
+    if (view.failed) return; // keep what we knew (#2603)
     setWishlisted(new Set(view.items.map((item) => item.asin)));
     setWishlistCounts(view.counts);
     setRequested(new Set(view.requested));

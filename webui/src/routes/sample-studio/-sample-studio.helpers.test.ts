@@ -7,18 +7,19 @@ import {
   beatInterval,
   clamp,
   describeRenderParams,
-  downsamplePeaks,
   formatKeyBpm,
   formatTime,
   fxFromStashEntry,
   gridDensity,
+  PEAK_TIERS,
+  peakTierFor,
+  peaksForPixels,
   qualityTier,
   showOnsetTicks,
   slicesFromOnsets,
   suggestChopName,
   suggestChops,
   tempoBucket,
-  visiblePeakSlice,
 } from './-sample-studio.helpers';
 import { DEFAULT_FX } from './-sample-studio.types';
 
@@ -61,24 +62,6 @@ describe('beat math', () => {
   });
 });
 
-describe('downsamplePeaks', () => {
-  it('reduces bucket count preserving extremes', () => {
-    const min = [-0.1, -0.9, -0.2, -0.3];
-    const max = [0.2, 0.4, 0.8, 0.1];
-    const out = downsamplePeaks(min, max, 2);
-    expect(out.min).toEqual([-0.9, -0.3]);
-    expect(out.max).toEqual([0.4, 0.8]);
-  });
-  it('passes through when target >= length', () => {
-    const out = downsamplePeaks([-0.5], [0.5], 4);
-    expect(out.min).toEqual([-0.5]);
-    expect(out.max).toEqual([0.5]);
-  });
-  it('handles empty input', () => {
-    expect(downsamplePeaks([], [], 10)).toEqual({ min: [], max: [] });
-  });
-});
-
 describe('qualityTier', () => {
   it('classifies by container first', () => {
     expect(qualityTier(900, 'song.flac')).toBe('lossless');
@@ -111,35 +94,6 @@ describe('clamp', () => {
     expect(clamp(5, 0, 10)).toBe(5);
     expect(clamp(-1, 0, 10)).toBe(0);
     expect(clamp(99, 0, 10)).toBe(10);
-  });
-});
-
-describe('visiblePeakSlice', () => {
-  const min = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
-  const max = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
-
-  it('returns the whole array for a full-track view', () => {
-    const s = visiblePeakSlice(min, max, 100, 0, 100);
-    expect(s.min).toEqual(min);
-    expect(s.max).toEqual(max);
-  });
-
-  it('slices to the visible window when zoomed', () => {
-    // 10 buckets over 100s → bucket 2..5 covers 20..50s.
-    const s = visiblePeakSlice(min, max, 100, 20, 50);
-    expect(s.min).toEqual([2, 3, 4]);
-    expect(s.max).toEqual([12, 13, 14]);
-  });
-
-  it('clamps out-of-range windows', () => {
-    const s = visiblePeakSlice(min, max, 100, -50, 500);
-    expect(s.min).toEqual(min);
-    expect(s.max).toEqual(max);
-  });
-
-  it('returns at least one bucket for a degenerate window', () => {
-    const s = visiblePeakSlice(min, max, 100, 50, 50);
-    expect(s.min.length).toBeGreaterThan(0);
   });
 });
 
@@ -336,5 +290,94 @@ describe('showOnsetTicks', () => {
   it('shows ticks once they are far enough apart', () => {
     expect(showOnsetTicks(40, 1370)).toBe(true);
     expect(showOnsetTicks(0, 1370)).toBe(false);
+  });
+});
+
+describe('peaksForPixels (zoomed waveform)', () => {
+  // 1500 buckets over 180 s, about 8 a second
+  const n = 1500;
+  const min = Array.from({ length: n }, (_, i) => -((i % 10) + 1) / 10);
+  const max = Array.from({ length: n }, (_, i) => ((i % 10) + 1) / 10);
+
+  it('fills every pixel of a deep zoom (it stopped after the first few dozen)', () => {
+    // a 5 s window holds ~42 buckets; the canvas is 1000 px wide
+    const out = peaksForPixels(min, max, 180, 60, 65, 1000);
+    expect(out.min).toHaveLength(1000);
+    expect(out.max).toHaveLength(1000);
+    // nothing left blank: every column carries a bucket's peak
+    expect(out.max.every((v) => v > 0)).toBe(true);
+    expect(out.min.every((v) => v < 0)).toBe(true);
+    // a bucket spans several pixels: neighbours repeat
+    expect(out.max[0]).toBe(out.max[1]);
+  });
+
+  it('merges buckets when the window holds more than the width', () => {
+    const out = peaksForPixels(min, max, 180, 0, 180, 300);
+    expect(out.max).toHaveLength(300);
+    // 5 buckets a column: column 0 is buckets 0-4 (0.1..0.5), column 1 is 5-9
+    expect(out.max[0]).toBeCloseTo(0.5, 9);
+    expect(out.min[0]).toBeCloseTo(-0.5, 9);
+    expect(out.max[1]).toBeCloseTo(1, 9);
+    expect(out.min[1]).toBeCloseTo(-1, 9);
+  });
+
+  it('places buckets by their real length, so every tier lines up', () => {
+    // 100 buckets of 0.11 s over a 10.5 s track: bucket 90 starts at 9.9 s.
+    // duration/n would put 9.9 s at bucket 94 (0.4 s off)
+    const pulse = Array.from({ length: 100 }, (_, i) => (i === 90 ? 1 : 0));
+    const at = peaksForPixels(
+      pulse.map((v) => -v),
+      pulse,
+      10.5,
+      9.9,
+      9.95,
+      1,
+      0.11,
+    );
+    expect(at.max[0]).toBe(1);
+    const naive = peaksForPixels(
+      pulse.map((v) => -v),
+      pulse,
+      10.5,
+      9.9,
+      9.95,
+      1,
+    );
+    expect(naive.max[0]).toBe(0);
+  });
+
+  it('shows the right part of the track for the window', () => {
+    const ramp = Array.from({ length: 100 }, (_, i) => i / 100);
+    const out = peaksForPixels(
+      ramp.map((v) => -v),
+      ramp,
+      100,
+      50,
+      60,
+      10,
+    );
+    expect(out.max[0]).toBeCloseTo(0.5, 5);
+    expect(out.max[9]).toBeCloseTo(0.59, 5);
+  });
+
+  it('is empty for nothing to draw, and blank past the end of the track', () => {
+    expect(peaksForPixels([], [], 10, 0, 10, 100).max).toEqual([]);
+    expect(peaksForPixels(min, max, 180, 0, 180, 0).max).toEqual([]);
+    const past = peaksForPixels(min, max, 180, 170, 190, 20);
+    expect(past.max.slice(-5).every((v) => v === 0)).toBe(true);
+  });
+});
+
+describe('peakTierFor', () => {
+  it('stays on the base tier until the window needs more detail', () => {
+    expect(peakTierFor(180, 180, 1000)).toBe(PEAK_TIERS[0]);
+    expect(peakTierFor(180, 100, 1000)).toBe(PEAK_TIERS[1]);
+    expect(peakTierFor(180, 10, 1000)).toBe(PEAK_TIERS[2]);
+    // deeper than the finest tier: the finest, stretched
+    expect(peakTierFor(180, 1, 1000)).toBe(PEAK_TIERS[2]);
+  });
+  it('falls back to the base tier for an unknown size', () => {
+    expect(peakTierFor(0, 10, 1000)).toBe(PEAK_TIERS[0]);
+    expect(peakTierFor(180, 0, 1000)).toBe(PEAK_TIERS[0]);
   });
 });

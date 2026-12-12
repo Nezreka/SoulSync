@@ -236,6 +236,21 @@ def check_quality_target(file_path: str, context: dict) -> Optional[str]:
         logger.info("[QualityGuard] %s meets profile: %s", track_name, actual_label)
         return None
 
+    # #2496: a lossy file the profile converts after the import (Also convert
+    # lossy downloads) is judged by what it becomes, at no more than its own
+    # bitrate: an aac 320 for an mp3-320-only list passes as the mp3 320 it
+    # will be, a 128 kbps one doesn't
+    if profile.get("lossy_copy_enabled") and profile.get("lossy_copy_from_lossy"):
+        from core.imports.file_ops import lossy_conversion_plan
+        from core.quality.model import AudioQuality
+        plan = lossy_conversion_plan(aq, profile.get("lossy_copy_codec"), profile.get("lossy_copy_bitrate"))
+        if plan is not None:
+            predicted = AudioQuality(plan[0], int(plan[1]), None, None)
+            if quality_meets_profile(predicted, targets):
+                logger.info("[QualityGuard] %s is %s and will be converted to %s: accepted",
+                            track_name, actual_label, predicted.label())
+                return None
+
     # No target matched
     best_label = targets[0].label if targets else "?"
     if fallback_enabled or downsample_enabled:

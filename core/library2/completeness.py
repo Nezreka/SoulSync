@@ -304,6 +304,42 @@ def _delete_track_row(conn, track_id: int) -> None:
     conn.execute("DELETE FROM lib2_tracks WHERE id=?", (track_id,))
 
 
+_STRAY_SQL = """
+    SELECT t.id, t.title, t.track_number, COALESCE(t.disc_number, 1) AS disc_number
+      FROM lib2_tracks t
+      JOIN lib2_albums al ON al.id = t.album_id
+     WHERE t.album_id = ?
+       AND TRIM(COALESCE(al.musicbrainz_id, '')) <> ''
+       AND TRIM(COALESCE(t.musicbrainz_id, '')) = ''
+       AND NOT EXISTS (SELECT 1 FROM lib2_track_files f
+                        WHERE f.track_id = t.id AND COALESCE(f.file_state, 'active') <> 'deleted')
+       AND NOT EXISTS (SELECT 1 FROM lib2_monitor_rules r
+                        WHERE r.entity_type = 'track' AND r.entity_id = t.id
+                          AND r.monitored = 1 AND r.provenance = 'user_explicit')
+     ORDER BY COALESCE(t.disc_number, 1), t.track_number, t.id"""
+
+
+def stray_tracks(conn, album_id: int) -> List[dict]:
+    """songs an album holds that its release doesn't (#2569 follow-up, Storm's
+    compilation): rows left from earlier matches and downloads, sitting beside
+    the matched release's own tracks as a second track 1, a second track 2.
+    only on an album matched to a MusicBrainz release: a song with no
+    MusicBrainz id of its own, no file, and that you didn't heart yourself.
+    a song with a file or one you asked for is never one"""
+    return [dict(r) for r in conn.execute(_STRAY_SQL, (int(album_id),)).fetchall()]
+
+
+def remove_stray_tracks(conn, album_id: int, track_ids) -> int:
+    """remove the songs asked for that are still strays (checked again here,
+    so a row that got a file since the preview stays). does not commit"""
+    still = {int(r["id"]) for r in stray_tracks(conn, album_id)}
+    removed = 0
+    for tid in sorted({int(t) for t in track_ids or ()} & still):
+        _delete_track_row(conn, tid)
+        removed += 1
+    return removed
+
+
 def _trim_excess_fileless_tracks(conn, album_id: int, expected: int,
                                   protect_ids: Optional[set] = None) -> int:
     """Drop surplus provider-only rows when an old import over-materialized them.

@@ -267,6 +267,7 @@ function Serving({ info, onSaved }: { info: MusicApps; onSaved: () => void }) {
         label="Show Daily Mixes as playlists"
         htmlFor="music-app-daily-mixes"
         help="Each profile's Daily Mixes from Discover show in its music apps as read-only playlists. Turn this off if you sync them to your media server instead, so they don't show twice."
+        more="More Discover lists, like On Repeat, your blends, the mood mixes and Because You Listen To, come to your apps from Playlists, Add playlist, SoulSync Discovery. They renew every day."
       >
         <Switch
           id="music-app-daily-mixes"
@@ -303,6 +304,28 @@ function Serving({ info, onSaved }: { info: MusicApps; onSaved: () => void }) {
                 { value: '14', label: '14 days' },
                 { value: '30', label: '30 days' },
               ]}
+            />
+          </Row>
+          <Row
+            label="Show missing album tracks"
+            htmlFor="music-app-otf-missing-tracks"
+            help="An album's tracks you don't have show in it too, and stream on the fly like any unowned song. Off, an album shows only what you have."
+          >
+            <Switch
+              id="music-app-otf-missing-tracks"
+              checked={info.show_missing_album_tracks === true}
+              onChange={(e) => void save({ show_missing_album_tracks: e.target.checked })}
+            />
+          </Row>
+          <Row
+            label="Show artists and albums you don't have"
+            htmlFor="music-app-otf-catalogue"
+            help="Search lists artists and albums from Deezer too, an artist's page lists every release with their top songs, and an album you don't have plays on the fly. Opening one never downloads anything or changes your Watchlist."
+          >
+            <Switch
+              id="music-app-otf-catalogue"
+              checked={info.show_unowned_catalogue === true}
+              onChange={(e) => void save({ show_unowned_catalogue: e.target.checked })}
             />
           </Row>
           <Row

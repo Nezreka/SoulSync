@@ -448,7 +448,8 @@ def music_request_counts():
         # approved asks waiting for a release pick (#2199) are the admin's too
         return jsonify({"success": True,
                         "pending": len(_pending_groups(db)) + videos + media + _awaiting_count(db),
-                        "updates": 0})
+                        "updates": 0,
+                        "active": len(db.list_music_requests(status="approved"))})
     if _may_answer(None):
         # a moderator's badge: everyone else's waiting requests, plus news on
         # their own like any member
@@ -463,7 +464,8 @@ def music_request_counts():
                       if r["status"] != "pending" and not r.get("seen_at"))
         unseen += sum(1 for r in db.list_media_requests(profile_id=pid)
                       if r["status"] != "pending" and not r.get("seen_at"))
-        return jsonify({"success": True, "pending": waiting, "updates": unseen, "moderator": True})
+        return jsonify({"success": True, "pending": waiting, "updates": unseen, "moderator": True,
+                        "active": len(db.list_music_requests(status="approved"))})
     try:
         sweep_fulfillment(db, only_pid=pid)
     except Exception:  # noqa: BLE001
@@ -477,7 +479,9 @@ def music_request_counts():
     unseen += sum(1 for r in my_media if r["status"] != "pending" and not r.get("seen_at"))
     return jsonify({"success": True,
                     "pending": len(_pending_groups(db, only_pid=pid)) + pending_videos + pending_media,
-                    "updates": unseen})
+                    "updates": unseen,
+                    # on the way: the button stays while there are any (#2593)
+                    "active": len(db.list_music_requests(profile_id=pid, status="approved"))})
 
 
 @bp.route("/api/requests/music/seen", methods=["POST"])

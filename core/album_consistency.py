@@ -103,7 +103,13 @@ _STATUS_SCORES = {
 }
 
 
-def _score_release(release: dict, expected_track_count: int, target_barcode: Optional[str] = None) -> float:
+def _score_release(
+    release: dict,
+    expected_track_count: int,
+    target_barcode: Optional[str] = None,
+    *,
+    preferred_script: Optional[str] = None,
+) -> float:
     """Score a MusicBrainz release for preference ranking.
 
     Higher score = better candidate. Factors:
@@ -139,9 +145,30 @@ def _score_release(release: dict, expected_track_count: int, target_barcode: Opt
         score += 10
     # else: 0 points
 
-    # Status (0-10 points)
+    # Status (0-10 points; when preferred_script is english/romanised, a matching
+    # Pseudo-Release outranks the original-script Official release so the user gets
+    # translated/romanised track titles).
     status = release.get('status', '')
-    score += _STATUS_SCORES.get(status, 2)
+    from core.metadata.script_preference import (
+        get_preferred_script,
+        normalize_script_preference,
+        release_matches_preferred_script,
+    )
+    script_pref = (
+        normalize_script_preference(preferred_script)
+        if preferred_script is not None
+        else get_preferred_script()
+    )
+    if (
+        script_pref in ('english', 'romanised')
+        and status == 'Pseudo-Release'
+        and release_matches_preferred_script(release, script_pref)
+    ):
+        score += 18
+    else:
+        score += _STATUS_SCORES.get(status, 2)
+        if script_pref in ('english', 'romanised') and release_matches_preferred_script(release, script_pref):
+            score += 4
 
     # Country (0-10 points)
     country = release.get('country', '')

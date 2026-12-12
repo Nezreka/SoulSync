@@ -19,7 +19,18 @@ import {
   YoutubeFileOptions,
   YoutubeFollowCount,
 } from './library-video-organization';
-import { jobLine, providerOrder, renderTemplate, videoOrganization } from './video-organization';
+import {
+  MOVIE_EG,
+  cleanLabel,
+  fillForm,
+  jobLine,
+  orgBody,
+  providerOrder,
+  renderTemplate,
+  resolutionKey,
+  videoOrganization,
+  withResolutionLabel,
+} from './video-organization';
 
 const ORG = {
   movie_template: '$title ($year)/$title',
@@ -545,5 +556,34 @@ describe('the rules', () => {
     expect(jobLine({ job_id: 'missing_subtitles', enabled: true, interval_hours: 36 })).toBe(
       'On · every 36h · queues what’s missing · never run',
     );
+  });
+});
+
+describe('#2466: resolution labels', () => {
+  it('maps a resolution to the key its label is stored under, like the backend', () => {
+    expect(
+      ['2160p', '4K', 'UHD', '1080p', '720p', '576p', '480p', 'SD', ''].map(resolutionKey),
+    ).toEqual(['2160p', '2160p', '2160p', '1080p', '720p', '480p', '480p', '480p', '']);
+  });
+
+  it('labels the example and round-trips through the form', () => {
+    const form = fillForm({ resolution_labels: { '1080p': 'FHD' } });
+    expect(form.res_label_1080p).toBe('FHD');
+    const eg = withResolutionLabel(MOVIE_EG, form);
+    expect(renderTemplate('$title ($year) [$resolution]', eg, 'delete')).toBe(
+      'The Matrix (1999) [FHD]',
+    );
+    const body = orgBody({ ...form, res_label_2160p: ' 4K/ ', res_label_720p: '' }, [], {
+      whisper_model_downloaded: false,
+      whisper_model_path: '',
+      whisper_model_size_bytes: 0,
+      whisper_model_downloaded_at: '',
+    });
+    expect(body.resolution_labels).toEqual({ '2160p': '4K', '1080p': 'FHD' });
+  });
+
+  it('keeps a label out of the path the way the backend does', () => {
+    expect(cleanLabel(' F:u*l?l"<HD>| ')).toBe('FullHD');
+    expect(cleanLabel('x'.repeat(40))).toHaveLength(24);
   });
 });

@@ -48,6 +48,7 @@ _SERVERS = ("plex", "jellyfin")
 
 # folders that never hold anything worth showing
 _SKIP_DIR = re.compile(r"^(?:\.|@eadir$|#recycle$|\$recycle\.bin$|lost\+found$|system volume information$|"
+                       r"ss_recycle$|ss_quarantine$|"
                        r"\.?thumbnails?$|\.?trash)", re.I)
 
 

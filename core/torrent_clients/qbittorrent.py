@@ -21,6 +21,9 @@ import requests as http_requests
 from core.settings import config_manager
 from core.async_utils import run_control
 from core.torrent_clients.base import TorrentStatus, normalize_client_url, tracker_host
+from core.torrent_clients.status_board import (
+    SharedClient, board_of, chunks, drop_session, ensure_login, forget_torrent,
+    shared_client)
 from utils.logging_config import get_logger
 
 logger = get_logger("torrent.qbittorrent")
@@ -62,7 +65,11 @@ _QBIT_STATE_MAP = {
     "stoppedUP":       "completed",
     "forcedMetaDL":    "downloading",
     "queuedDL":        "queued",
-    "queuedUP":        "queued",
+    # finished downloading, waiting for a seed slot (qBittorrent's "max
+    # active uploads/torrents" limits). the files are all there: as
+    # "queued" the music side waited out its poll and failed it as
+    # stalled, which with 20-30 grabs at once was most of them (#2513)
+    "queuedUP":        "seeding",
     "stalledDL":       "stalled",
     "stalledUP":       "seeding",
     "uploading":       "seeding",
@@ -106,9 +113,18 @@ class QBittorrentAdapter:
         # Start what SoulSync adds even when qBittorrent's "add torrents stopped"
         # preference is on (other clients sharing qBittorrent keep that default).
         self._start_torrents = bool(config_manager.get('torrent_client.start_torrents', False))
-        # Drop any existing session — credentials may have changed.
+        # every adapter for this client shares one login and one batched
+        # torrents/info read (#2527): the factories build a new adapter per
+        # call. changed credentials are another client, with its own login
+        self._shared = shared_client('qbittorrent', self._url, self._username, self._password)
         with self._session_lock:
             self._session = None
+
+    def _auth(self):
+        """where the logged-in session lives: the client's shared one, or this
+        adapter's own when it was built without __init__ (tests)"""
+        shared = getattr(self, '_shared', None)
+        return shared if isinstance(shared, SharedClient) else self
 
     def reload_settings(self) -> None:
         self._load_config()
@@ -135,7 +151,8 @@ class QBittorrentAdapter:
 
     def _check_connection_sync(self) -> bool:
         try:
-            sess = self._ensure_session_sync()
+            # the user asked: try now, even if a login just failed
+            sess = self._ensure_session_sync(retry_failed=True)
             if sess is None:
                 return False
             resp = sess.get(f"{self._url}/api/v2/app/version", timeout=self.DEFAULT_TIMEOUT)
@@ -144,45 +161,48 @@ class QBittorrentAdapter:
             logger.error("qBittorrent connection probe failed: %s", e)
             return False
 
-    def _ensure_session_sync(self) -> Optional[http_requests.Session]:
-        with self._session_lock:
-            if self._session is not None:
-                return self._session
-            sess = http_requests.Session()
-            # No-auth setup — skip login.
-            if not self._username and not self._password:
-                self._session = sess
-                return sess
-            try:
-                resp = sess.post(
-                    f"{self._url}/api/v2/auth/login",
-                    data={'username': self._username, 'password': self._password},
-                    # qBittorrent rejects login attempts that arrive without a
-                    # Referer matching its configured host (CSRF guard). Sending
-                    # the WebUI's own URL satisfies the check.
-                    headers={'Referer': self._url},
-                    timeout=self.DEFAULT_TIMEOUT,
-                )
-                body = resp.text.strip()
-                has_sid = bool(sess.cookies.get('SID'))
-                # qBittorrent reports BAD credentials as HTTP 200 + body "Fails."
-                # (it does NOT use a 4xx). SUCCESS is the SID auth cookie and/or a
-                # success body: "Ok." on <= 5.1, or an empty HTTP 204 on 5.2.0+,
-                # which changed /api/v2/auth/login to return 204 No Content.
-                # The old check required body == "Ok." and so rejected 5.2.0+.
-                login_ok = (
-                    resp.ok
-                    and body.lower() != 'fails.'
-                    and (has_sid or resp.status_code == 204 or body in ('', 'Ok.'))
-                )
-                if not login_ok:
-                    logger.error("qBittorrent login failed: HTTP %s body=%r", resp.status_code, resp.text[:200])
-                    return None
-                self._session = sess
-                return sess
-            except Exception as e:
-                logger.error("qBittorrent login error: %s", e)
+    def _ensure_session_sync(self, *, retry_failed: bool = False) -> Optional[http_requests.Session]:
+        # one login at a time for the client, outside its lock: with the
+        # session shared process wide (#2527), a login held under the lock
+        # made every poller queue behind it, N x 15s against a qBittorrent
+        # that's down. a failed login is remembered for a few seconds
+        return ensure_login(self._auth(), self._login_sync,
+                            wait=self.DEFAULT_TIMEOUT + 5, retry_failed=retry_failed)
+
+    def _login_sync(self) -> Optional[http_requests.Session]:
+        sess = http_requests.Session()
+        # No-auth setup — skip login.
+        if not self._username and not self._password:
+            return sess
+        try:
+            resp = sess.post(
+                f"{self._url}/api/v2/auth/login",
+                data={'username': self._username, 'password': self._password},
+                # qBittorrent rejects login attempts that arrive without a
+                # Referer matching its configured host (CSRF guard). Sending
+                # the WebUI's own URL satisfies the check.
+                headers={'Referer': self._url},
+                timeout=self.DEFAULT_TIMEOUT,
+            )
+            body = resp.text.strip()
+            has_sid = bool(sess.cookies.get('SID'))
+            # qBittorrent reports BAD credentials as HTTP 200 + body "Fails."
+            # (it does NOT use a 4xx). SUCCESS is the SID auth cookie and/or a
+            # success body: "Ok." on <= 5.1, or an empty HTTP 204 on 5.2.0+,
+            # which changed /api/v2/auth/login to return 204 No Content.
+            # The old check required body == "Ok." and so rejected 5.2.0+.
+            login_ok = (
+                resp.ok
+                and body.lower() != 'fails.'
+                and (has_sid or resp.status_code == 204 or body in ('', 'Ok.'))
+            )
+            if not login_ok:
+                logger.error("qBittorrent login failed: HTTP %s body=%r", resp.status_code, resp.text[:200])
                 return None
+            return sess
+        except Exception as e:
+            logger.error("qBittorrent login error: %s", e)
+            return None
 
     def _call(self, method: str, path: str, **kwargs) -> Optional[http_requests.Response]:
         sess = self._ensure_session_sync()
@@ -192,10 +212,13 @@ class QBittorrentAdapter:
             kwargs.setdefault('timeout', self.DEFAULT_TIMEOUT)
             kwargs.setdefault('headers', {}).setdefault('Referer', self._url)
             resp = sess.request(method, f"{self._url}{path}", **kwargs)
-            # Session expired — try one re-login and retry.
+            # Session expired — try one re-login and retry. only the caller
+            # whose own session expired clears it: with many downloads polling
+            # at once, every 403 used to drop the shared session and log in
+            # again, so each fresh login was thrown away by the next caller's
+            # stale 403 and qBittorrent saw a burst of logins (#2527)
             if resp.status_code == 403:
-                with self._session_lock:
-                    self._session = None
+                drop_session(self._auth(), sess)
                 sess = self._ensure_session_sync()
                 if sess is None:
                     return None
@@ -392,20 +415,86 @@ class QBittorrentAdapter:
         return await run_control(self._get_status_sync, torrent_id)
 
     def _get_status_sync(self, torrent_id: str) -> Optional[TorrentStatus]:
-        resp = self._call('GET', '/api/v2/torrents/info', params={'hashes': torrent_id})
-        if not resp or not resp.ok:
-            return None
-        try:
-            items = resp.json()
-        except Exception as e:
-            logger.error("qBittorrent get_status parse failed: %s", e)
-            return None
-        if not items:
-            return None
-        return self._parse_status(items[0])
+        return board_of(self).get(torrent_id)
+
+    def _fetch_many_sync(self, ids: List[str]) -> Optional[List[TorrentStatus]]:
+        """One torrents/info read for every watched hash (the board's fetch).
+        None when qBittorrent couldn't be read, so a slow or refused read is
+        never taken for "these torrents are gone"."""
+        out: List[TorrentStatus] = []
+        for part in chunks(ids, 100):
+            if not part:
+                continue
+            resp = self._call('GET', '/api/v2/torrents/info', params={'hashes': '|'.join(part)})
+            if not resp or not resp.ok:
+                return None
+            try:
+                items = resp.json()
+            except Exception as e:
+                logger.error("qBittorrent get_status parse failed: %s", e)
+                return None
+            out.extend(self._parse_status(item) for item in items or [])
+        return out
 
     async def get_all(self) -> List[TorrentStatus]:
         return await run_control(self._get_all_sync)
+
+    def inventory(self):
+        """every folder qbittorrent uses and every torrent's top-level names,
+        or None when any of it can't be read (#2502)"""
+        import os
+
+        from core.torrent_clients.base import inventory_entry, top_name
+        got = {}
+        for key, path in (("torrents", "/api/v2/torrents/info"), ("prefs", "/api/v2/app/preferences"),
+                          ("cats", "/api/v2/torrents/categories")):
+            resp = self._call('GET', path)
+            if not resp or not resp.ok:
+                return None
+            try:
+                got[key] = resp.json()
+            except ValueError:
+                return None
+        prefs = got["prefs"] if isinstance(got["prefs"], dict) else {}
+        default = prefs.get("save_path") or ""
+        paths = [default]
+        if prefs.get("temp_path"):
+            paths.append(prefs["temp_path"])
+        for cat in (got["cats"] or {}).values() if isinstance(got["cats"], dict) else []:
+            sp = (cat or {}).get("savePath") or ""
+            if sp:
+                # a relative category path sits under the default save path
+                paths.append(sp if os.path.isabs(sp) or ":" in sp[:3] else os.path.join(default, sp))
+        if not isinstance(got["torrents"], list) or not isinstance(got["prefs"], dict):
+            return None
+        torrents = []
+        for t in got["torrents"]:
+            if not isinstance(t, dict):
+                return None
+            save, content = t.get("save_path") or "", t.get("content_path") or ""
+            names = {t.get("name") or ""}
+            norm = content.replace("\\", "/").rstrip("/")
+            base = save.replace("\\", "/").rstrip("/")
+            if norm and norm.casefold() != base.casefold():
+                rel = norm[len(base):] if base and norm.startswith(base + "/") else norm.rsplit("/", 1)[-1]
+                names.add(top_name(rel))
+            else:
+                # no subfolder: its files sit loose in the save folder, so the
+                # content path is the folder itself. claim each file's own name
+                resp = self._call('GET', '/api/v2/torrents/files', params={'hash': t.get('hash') or ''})
+                if not resp or not resp.ok:
+                    return None
+                try:
+                    files = resp.json()
+                except ValueError:
+                    return None
+                if not isinstance(files, list):
+                    return None
+                names.update(top_name(f.get("name")) for f in files if isinstance(f, dict))
+            torrents.append(inventory_entry(save, names, [t.get("download_path") or ""],
+                                            complete=float(t.get("progress") or 0) >= 1.0, name=t.get("name") or "",
+                                            missing=t.get("state") in ("error", "missingFiles")))
+        return {"paths": [p for p in paths if p], "torrents": torrents}
 
     def _get_all_sync(self) -> List[TorrentStatus]:
         resp = self._call('GET', '/api/v2/torrents/info')
@@ -450,13 +539,16 @@ class QBittorrentAdapter:
             'hashes': torrent_id,
             'deleteFiles': 'true' if delete_files else 'false',
         })
+        forget_torrent(self, torrent_id)   # out of the batched read (#2527)
         return bool(resp and resp.ok)
 
     async def pause(self, torrent_id: str) -> bool:
         return await run_control(self._pause_sync, torrent_id)
 
     def _pause_sync(self, torrent_id: str) -> bool:
-        return self._stop_start('/api/v2/torrents/stop', '/api/v2/torrents/pause', torrent_id)
+        ok = self._stop_start('/api/v2/torrents/stop', '/api/v2/torrents/pause', torrent_id)
+        forget_torrent(self, torrent_id)   # the next poll reads it paused, not the old snapshot
+        return ok
 
     async def resume(self, torrent_id: str) -> bool:
         return await run_control(self._resume_sync, torrent_id)

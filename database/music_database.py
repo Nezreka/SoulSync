@@ -64,6 +64,48 @@ def _as_datetime(value):
 
 
 _database_initialized_paths = set()
+
+# get_provenance_by_file_path's basename fallback is a leading-wildcard LIKE,
+# a full read of track_downloads per call. A media-server deep scan asks for
+# every file of the library and almost none of them was downloaded here, so
+# each one paid that read to find nothing (13% of a 55-hour deep scan on a
+# 1.2M-file library). These are the basenames the table holds, lowercased,
+# rebuilt when its row count or newest id changes.
+# also rebuilt after this long: a reorganize renames file_path in place, which
+# moves neither the count nor the newest id, and a stale set would answer "no
+# match" for the renamed file
+_DOWNLOAD_BASENAMES_TTL = 600.0
+_download_basenames_lock = threading.Lock()
+_download_basenames: Dict[str, Any] = {}
+
+
+def _download_basename_may_match(cursor, fname: str, db_key: str = '') -> bool:
+    """False only when no track_downloads path can end in ``fname`` the way
+    the LIKE fallback matches it (ASCII case ignored). Never raises: an
+    unreadable table answers True and the LIKE decides."""
+    if '%' in fname or '_' in fname:
+        return True   # LIKE reads them as wildcards: leave those to it
+    try:
+        # keyed by database too: two databases can share a count and newest id
+        fp = (db_key, *tuple(cursor.execute(
+            "SELECT COUNT(*), MAX(id) FROM track_downloads").fetchone() or ()))
+        now = time.monotonic()
+        with _download_basenames_lock:
+            fresh = (_download_basenames.get('fp') == fp
+                     and now - _download_basenames.get('at', 0.0) < _DOWNLOAD_BASENAMES_TTL)
+            hit = _download_basenames.get('names') if fresh else None
+        if hit is None:
+            names = set()
+            for (path,) in cursor.execute("SELECT file_path FROM track_downloads"):
+                if path:
+                    names.add(str(path).replace('\\', '/').rsplit('/', 1)[-1].lower())
+            hit = frozenset(names)
+            with _download_basenames_lock:
+                _download_basenames.update(fp=fp, names=hit, at=now)
+        return fname.lower() in hit
+    except Exception:  # noqa: BLE001
+        return True
+
 _database_sidecar_warnings = set()
 _database_initialization_lock = threading.Lock()
 
@@ -937,6 +979,42 @@ def _album_rows_of(track_id) -> tuple:
     return (key + "::", key + ":;")
 
 
+# mirrored playlists the user deleted (#2590): anything that makes mirrors on
+# its own (the listenbrainz series placeholders) skips these
+_DISMISSED_DDL = ("CREATE TABLE IF NOT EXISTS mirrored_playlist_dismissed ("
+                  "source TEXT NOT NULL, source_playlist_id TEXT NOT NULL, profile_id INTEGER NOT NULL, "
+                  "dismissed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
+                  "PRIMARY KEY (source, source_playlist_id, profile_id))")
+
+
+def remember_dismissed_mirror(cursor, source, source_playlist_id, profile_id) -> None:
+    cursor.execute(_DISMISSED_DDL)
+    cursor.execute("INSERT OR REPLACE INTO mirrored_playlist_dismissed (source, source_playlist_id, profile_id) "
+                   "VALUES (?, ?, ?)", (str(source), str(source_playlist_id), int(profile_id or 1)))
+
+
+def forget_dismissed_mirror(cursor, source, source_playlist_id, profile_id) -> None:
+    try:
+        cursor.execute("DELETE FROM mirrored_playlist_dismissed WHERE source = ? AND source_playlist_id = ? "
+                       "AND profile_id = ?", (str(source), str(source_playlist_id), int(profile_id or 1)))
+    except Exception as e:  # noqa: BLE001 - no table yet: nothing was ever dismissed
+        logger.debug("no dismissed mirror to forget: %s", e)
+
+
+def mirror_was_dismissed(cursor, source, source_playlist_id, profile_id) -> bool:
+    try:
+        return cursor.execute(
+            "SELECT 1 FROM mirrored_playlist_dismissed WHERE source = ? AND source_playlist_id = ? "
+            "AND profile_id = ?", (str(source), str(source_playlist_id), int(profile_id or 1))).fetchone() is not None
+    except Exception:  # noqa: BLE001 - no table yet: nothing was ever dismissed
+        return False
+
+
+
+# #2615: wishlist schema reads, once per database file per process
+_MUSIC_REQUEST_SCHEMA_READY: set = set()
+_WISHLIST_COLUMNS: dict = {}
+
 class MusicDatabase:
     """SQLite database manager for SoulSync music library data"""
     
@@ -1110,6 +1188,10 @@ class MusicDatabase:
     
     def _initialize_database(self):
         """Create database tables if they don't exist"""
+        # migrations below may rebuild wishlist_tracks: its cached schema goes
+        _key = str(getattr(self, 'database_path', '') or '')
+        _MUSIC_REQUEST_SCHEMA_READY.discard(_key)
+        _WISHLIST_COLUMNS.pop(_key, None)
         from core.library2.upgrade_backup import (
             prepare_startup_upgrade, record_startup_upgrade, report_startup_phase,
         )
@@ -1771,6 +1853,11 @@ class MusicDatabase:
             self._add_profile_support_v2(cursor)
             self._add_profile_support_v3(cursor)
             self._add_profile_support_v4(cursor)
+            # #2615: every wishlist read is one profile's rows by date. on the
+            # date index alone it walked every profile's rows (60 profiles,
+            # each row's whole payload read) to keep one profile's
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_wishlist_profile_date "
+                           "ON wishlist_tracks (profile_id, date_added)")
             self._ensure_discovery_pool_decade_index(cursor)
             self._ensure_discovery_pool_shelf_index(cursor)
             self._fix_profile_one_owner_rows(cursor)
@@ -1985,6 +2072,7 @@ class MusicDatabase:
             self._add_mirrored_playlist_sync_mode_column(cursor)
             self._add_mirrored_playlist_quality_profile_column(cursor)
             self._add_mirrored_playlist_rotating_column(cursor)
+            self._add_curated_mirror_columns(cursor)
             self._add_mirrored_playlist_uncatalogued_column(cursor)
             self._add_mirrored_playlist_source_skipped_column(cursor)
             self._add_mirrored_playlist_track_added_at_column(cursor)
@@ -3466,6 +3554,30 @@ class MusicDatabase:
                 logger.info("Added allow_uncatalogued column to mirrored_playlists table")
         except Exception as e:
             logger.error(f"Error adding allow_uncatalogued column to mirrored_playlists: {e}")
+
+    def _add_curated_mirror_columns(self, cursor):
+        """curated mirrors (#2506, core/playlists/curated): ``curated`` keeps
+        your arrangement through a refresh, ``keep_removed`` keeps the songs
+        the source drops, ``curated_hidden`` the source ids you removed (JSON).
+        each track row's ``origin`` says where it came from."""
+        try:
+            cursor.execute("PRAGMA table_info(mirrored_playlists)")
+            cols = {c[1] for c in cursor.fetchall()}
+            if cols:
+                # keep_server_edits (#2561): a My Playlist takes back what a
+                # music app on the media server added to or took off its copy
+                for name, decl in (("curated", "INTEGER NOT NULL DEFAULT 0"),
+                                   ("keep_removed", "INTEGER NOT NULL DEFAULT 0"),
+                                   ("curated_hidden", "TEXT DEFAULT NULL"),
+                                   ("keep_server_edits", "INTEGER NOT NULL DEFAULT 0")):
+                    if name not in cols:
+                        cursor.execute(f"ALTER TABLE mirrored_playlists ADD COLUMN {name} {decl}")
+            cursor.execute("PRAGMA table_info(mirrored_playlist_tracks)")
+            tcols = {c[1] for c in cursor.fetchall()}
+            if tcols and 'origin' not in tcols:
+                cursor.execute("ALTER TABLE mirrored_playlist_tracks ADD COLUMN origin TEXT DEFAULT NULL")
+        except Exception as e:
+            logger.error(f"Error adding curated mirror columns: {e}")
 
     def _add_mirrored_playlist_rotating_column(self, cursor):
         """Rotating playlists (#2039). a rotating playlist's downloads are
@@ -7793,12 +7905,16 @@ class MusicDatabase:
             if owner is None:
                 owner = SHARED_OWNER
             played_at = canonical_played_at(event.get('played_at')) or event.get('played_at')
+            # the title and artist too: a song with no track id (an unowned
+            # song, #2514) must never pick another NULL-id play from the same
+            # second and mark that one for scrobbling
             cursor.execute("""
                 SELECT id FROM listening_history
                 WHERE track_id IS ? AND played_at IS ?
+                  AND title IS ? AND artist IS ?
                   AND server_source = 'soulsync_web' AND profile_id = ?
                 ORDER BY id DESC LIMIT 1
-            """, (event.get('track_id'), played_at, owner))
+            """, (event.get('track_id'), played_at, event.get('title'), event.get('artist'), owner))
             row = cursor.fetchone()
             return row[0] if row else None
         except Exception as e:
@@ -8786,6 +8902,13 @@ class MusicDatabase:
             'days': [],
             'streak': {'days': 0, 'start': None, 'end': None},
             'top_genres': [],
+            'hours': [0] * 24,
+            'weekdays': [0] * 7,
+            'artist_sprint': [],
+            'decades': [],
+            'release_year_avg': None,
+            'intro_track': None,
+            'outro_track': None,
         }
 
         conn = None
@@ -8844,7 +8967,8 @@ class MusicDatabase:
                   AND artist IS NOT NULL AND artist != ''
                 GROUP BY ym, LOWER(artist)
             """, span)
-            month_leader = self._pick_month_leaders(cursor.fetchall())
+            month_artist_rows = cursor.fetchall()
+            month_leader = self._pick_month_leaders(month_artist_rows)
 
             month_rows = []
             for key, label in month_keys:
@@ -8877,6 +9001,49 @@ class MusicDatabase:
             for entry in top_artists:
                 entry['months_on_top'] = crowns.get(str(entry['name']).lower(), 0)
 
+            # Month-by-month cumulative race for the top 5 artists (Top Artist Sprint)
+            top_artist_keys = [str(a['name']).lower() for a in top_artists]
+            top_artist_set = set(top_artist_keys)
+            by_ym_artist = {}
+            for ym, artist_name, a_plays in month_artist_rows:
+                if not ym or not artist_name:
+                    continue
+                low = str(artist_name).lower()
+                if low in top_artist_set:
+                    by_ym_artist[(ym, low)] = by_ym_artist.get((ym, low), 0) + int(a_plays or 0)
+            running_totals = {k: 0 for k in top_artist_keys}
+            artist_sprint = []
+            for key, label in month_keys:
+                entries = []
+                for artist_obj in top_artists:
+                    low = str(artist_obj['name']).lower()
+                    monthly = by_ym_artist.get((key, low), 0)
+                    running_totals[low] += monthly
+                    entries.append({
+                        'name': artist_obj['name'],
+                        'monthly': monthly,
+                        'cumulative': running_totals[low],
+                    })
+                artist_sprint.append({'month': key, 'label': label, 'entries': entries})
+
+            # Each top artist's single most-played song by this listener (for 3D Trading Cards)
+            if top_artist_keys:
+                placeholders = ','.join('?' for _ in top_artist_keys)
+                cursor.execute(f"""
+                    SELECT LOWER(artist) AS ak, title, COUNT(*) AS plays
+                    FROM listening_history {window}
+                      AND LOWER(artist) IN ({placeholders})
+                      AND title IS NOT NULL AND title != ''
+                    GROUP BY ak, LOWER(title)
+                    ORDER BY plays DESC, LOWER(title) ASC
+                """, (*span, *top_artist_keys))
+                best_song_by_artist = {}
+                for ak, title_val, _p in cursor.fetchall():
+                    if ak not in best_song_by_artist:
+                        best_song_by_artist[ak] = title_val
+                for entry in top_artists:
+                    entry['top_track'] = best_song_by_artist.get(str(entry['name']).lower())
+
             top_albums = _top(f"""
                 SELECT album, artist, COUNT(*) AS plays
                 FROM listening_history {window}
@@ -8893,7 +9060,7 @@ class MusicDatabase:
                 GROUP BY LOWER(title), LOWER(artist)
                 ORDER BY plays DESC LIMIT ?
             """, lambda r: {'name': r[0], 'artist': r[1], 'album': r[2],
-                            'plays': r[3], 'first_played': r[4], 'last_played': r[5]})
+                            'plays': r[3], 'first_played': r[4], 'last_played': r[5]}, limit=10)
 
             # Discoveries: artists whose FIRST EVER play falls inside the
             # window. The comparison is against ALL of history, not against the
@@ -8927,9 +9094,25 @@ class MusicDatabase:
                 SELECT CAST(strftime('%H', played_at, 'localtime') AS INTEGER) AS h, COUNT(*) AS plays
                 FROM listening_history {window}
                 GROUP BY h HAVING h IS NOT NULL
-                ORDER BY plays DESC, h ASC LIMIT 1
+                ORDER BY plays DESC, h ASC
             """, span)
-            hour = cursor.fetchone()
+            hour_rows = cursor.fetchall()
+            hours = [0] * 24
+            for h_idx, h_plays in hour_rows:
+                if isinstance(h_idx, int) and 0 <= h_idx < 24:
+                    hours[h_idx] = int(h_plays or 0)
+            hour = hour_rows[0] if hour_rows else None
+
+            # Day-of-week rhythm (Monday = 0 .. Sunday = 6) for the Sound Clock slide
+            cursor.execute(f"""
+                SELECT CAST(strftime('%w', played_at, 'localtime') AS INTEGER) AS wd, COUNT(*) AS plays
+                FROM listening_history {window}
+                GROUP BY wd HAVING wd IS NOT NULL
+            """, span)
+            weekdays = [0] * 7
+            for wd_sun, wd_plays in cursor.fetchall():
+                if isinstance(wd_sun, int) and 0 <= wd_sun < 7:
+                    weekdays[(wd_sun + 6) % 7] = int(wd_plays or 0)
 
             # every day with music, for the calendar and the longest streak
             from core.stats.year_extras import longest_streak, top_genres
@@ -8964,6 +9147,73 @@ class MusicDatabase:
             for genres_str, n in cursor.fetchall():
                 self._accumulate_genres(genre_counts, genres_str, n or 0)
 
+            # Bookends of the year: very first play and latest play in the window
+            intro_track = None
+            outro_track = None
+            cursor.execute(f"""
+                SELECT title, artist, album, date(played_at, 'localtime')
+                FROM listening_history {window}
+                  AND title IS NOT NULL AND title != ''
+                ORDER BY played_at ASC LIMIT 1
+            """, span)
+            first_row = cursor.fetchone()
+            if first_row:
+                intro_track = {
+                    'name': first_row[0], 'artist': first_row[1] or '',
+                    'album': first_row[2] or '', 'date': first_row[3],
+                }
+            cursor.execute(f"""
+                SELECT title, artist, album, date(played_at, 'localtime')
+                FROM listening_history {window}
+                  AND title IS NOT NULL AND title != ''
+                ORDER BY played_at DESC LIMIT 1
+            """, span)
+            last_row = cursor.fetchone()
+            if last_row:
+                outro_track = {
+                    'name': last_row[0], 'artist': last_row[1] or '',
+                    'album': last_row[2] or '', 'date': last_row[3],
+                }
+
+            # Release-year distribution for Listening Age & Musical Time Machine
+            decades = []
+            release_year_avg = None
+            try:
+                cursor.execute(f"""
+                    WITH played AS MATERIALIZED (
+                        SELECT lh.lib2_track_id AS tid, COUNT(*) AS n
+                        FROM listening_history lh
+                        {lh_window} AND +lh.lib2_track_id IS NOT NULL
+                        GROUP BY +lh.lib2_track_id
+                    )
+                    SELECT COALESCE(al.year, CAST(SUBSTR(al.release_date, 1, 4) AS INTEGER)) AS yr,
+                           SUM(played.n) AS plays
+                    FROM played
+                    JOIN lib2_tracks t ON t.id = played.tid
+                    JOIN lib2_albums al ON al.id = t.album_id
+                    WHERE COALESCE(al.year, CAST(SUBSTR(al.release_date, 1, 4) AS INTEGER)) BETWEEN 1940 AND 2030
+                    GROUP BY yr
+                    ORDER BY yr ASC
+                """, span)
+                year_rows = [(int(r[0]), int(r[1] or 0)) for r in cursor.fetchall() if r[0] and r[1]]
+                total_yr_plays = sum(p for _, p in year_rows)
+                if total_yr_plays > 0:
+                    release_year_avg = int(round(sum(y * p for y, p in year_rows) / total_yr_plays))
+                    decade_map = {}
+                    for yr_val, p_val in year_rows:
+                        dec = (yr_val // 10) * 10
+                        decade_map[dec] = decade_map.get(dec, 0) + p_val
+                    for dec in sorted(decade_map.keys()):
+                        dec_plays = decade_map[dec]
+                        decades.append({
+                            'decade': dec,
+                            'label': f'{dec}s',
+                            'plays': dec_plays,
+                            'share': round(dec_plays / total_yr_plays, 3),
+                        })
+            except Exception as yr_err:
+                logger.debug(f"Year release-decade lookup skipped: {yr_err}")
+
             return {
                 'period': period,
                 'has_data': True,
@@ -8979,6 +9229,13 @@ class MusicDatabase:
                 'days': days,
                 'streak': longest_streak(d['date'] for d in days),
                 'top_genres': top_genres(genre_counts),
+                'hours': hours,
+                'weekdays': weekdays,
+                'artist_sprint': artist_sprint,
+                'decades': decades,
+                'release_year_avg': release_year_avg,
+                'intro_track': intro_track,
+                'outro_track': outro_track,
             }
         except Exception as e:
             logger.error(f"Error building year in listening: {e}")
@@ -10920,6 +11177,22 @@ class MusicDatabase:
             logger.error(f"Error verifying password for profile {profile_id}: {e}")
             return False
 
+    def profile_password_state(self, profile_id: int) -> Optional[bool]:
+        """True/False when the profile does or doesn't have a login password;
+        None when it couldn't be read (a busy or failing database). the
+        anti-lockout check needs to tell those apart: "set a password first"
+        for a read that failed sent a wizard that had just set one round in
+        circles (#2607)."""
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("SELECT password_hash FROM profiles WHERE id = ?", (profile_id,))
+                row = cursor.fetchone()
+                return bool(row and row['password_hash'])
+        except Exception as e:
+            logger.error(f"Error checking password for profile {profile_id}: {e}")
+            return None
+
     def profile_has_password(self, profile_id: int) -> bool:
         try:
             with self._get_connection() as conn:
@@ -12452,7 +12725,7 @@ class MusicDatabase:
         """
         from core.library2.media_mappings import resolve_mapping
         from core.library2.media_server_sync import (
-            adopt_scanned_file, recognize_track_artists, resolve_album, resolve_artist,
+            adopt_scanned_file, follow_played_file, recognize_track_artists, resolve_album, resolve_artist,
             server_track_names, upsert_track,
         )
         max_retries = 3
@@ -12536,6 +12809,9 @@ class MusicDatabase:
                     file_path = stored_spelling(cursor, file_path)
                     if is_deleted_quarantine_path(file_path):
                         return False
+                    # a known track whose own files are all gone
+                    follow_played_file(cursor, server_source, server_track_id,
+                                       file_path, file_size, bitrate)
 
                 catalogue_album = resolve_album(cursor, server_source, album_id)
                 catalogue_artist = resolve_artist(cursor, server_source, artist_id)
@@ -16427,6 +16703,7 @@ class MusicDatabase:
             "lossy_copy_codec": row["lossy_copy_codec"] or "mp3",
             "lossy_copy_bitrate": row["lossy_copy_bitrate"] or "320",
             "lossy_copy_delete_original": bool(row["lossy_copy_delete_original"]),
+            "lossy_copy_from_lossy": bool(_row_value(row, "lossy_copy_from_lossy")),
             "upgrade_policy": row["upgrade_policy"] or "acceptable",
             "upgrade_cutoff_index": int(row["upgrade_cutoff_index"] or 0),
         }
@@ -16463,6 +16740,7 @@ class MusicDatabase:
             "lossy_copy_codec": str(profile.get("lossy_copy_codec") or "mp3"),
             "lossy_copy_bitrate": str(profile.get("lossy_copy_bitrate") or "320"),
             "lossy_copy_delete_original": 1 if profile.get("lossy_copy_delete_original") else 0,
+            "lossy_copy_from_lossy": 1 if profile.get("lossy_copy_from_lossy") else 0,
             "release_import_mode": normalize_release_import_mode(profile.get("release_import_mode")),
             # None when the caller never named it: an update keeps what the row has
             "upgrade_whole_albums": ((1 if profile.get("upgrade_whole_albums") else 0)
@@ -16480,7 +16758,7 @@ class MusicDatabase:
         "is_default", "fallback_enabled", "rank_candidates_by_quality",
         "acoustid_required", "downsample_enabled", "deep_audio_verify",
         "replace_lower_quality", "lossy_copy_enabled", "lossy_copy_delete_original",
-        "upgrade_whole_albums",
+        "lossy_copy_from_lossy", "upgrade_whole_albums",
     )
 
     def list_quality_profiles(self) -> list:
@@ -16522,14 +16800,14 @@ class MusicDatabase:
                         search_mode, rank_candidates_by_quality, upgrade_policy,
                         upgrade_cutoff_index, acoustid_required, downsample_enabled, deep_audio_verify,
                         lossless_verify, replace_lower_quality, lossy_copy_enabled, lossy_copy_codec,
-                        lossy_copy_bitrate, lossy_copy_delete_original, release_import_mode,
-                        upgrade_whole_albums, is_default)
+                        lossy_copy_bitrate, lossy_copy_delete_original, lossy_copy_from_lossy,
+                        release_import_mode, upgrade_whole_albums, is_default)
                    VALUES (:name, :description, :ranked_targets, :fallback_enabled,
                            :search_mode, :rank_candidates_by_quality, :upgrade_policy,
                            :upgrade_cutoff_index, :acoustid_required, :downsample_enabled, :deep_audio_verify,
                            :lossless_verify, :replace_lower_quality, :lossy_copy_enabled, :lossy_copy_codec,
-                           :lossy_copy_bitrate, :lossy_copy_delete_original, :release_import_mode,
-                           COALESCE(:upgrade_whole_albums, 0), 0)""",
+                           :lossy_copy_bitrate, :lossy_copy_delete_original, :lossy_copy_from_lossy,
+                           :release_import_mode, COALESCE(:upgrade_whole_albums, 0), 0)""",
                 {"name": name, "description": "Custom profile", **params},
             )
             conn.commit()
@@ -16557,6 +16835,7 @@ class MusicDatabase:
                           replace_lower_quality=:replace_lower_quality, lossy_copy_enabled=:lossy_copy_enabled,
                           lossy_copy_codec=:lossy_copy_codec, lossy_copy_bitrate=:lossy_copy_bitrate,
                           lossy_copy_delete_original=:lossy_copy_delete_original,
+                          lossy_copy_from_lossy=:lossy_copy_from_lossy,
                           release_import_mode=:release_import_mode,
                           upgrade_whole_albums=COALESCE(:upgrade_whole_albums, upgrade_whole_albums),
                           updated_at=CURRENT_TIMESTAMP
@@ -17689,13 +17968,22 @@ class MusicDatabase:
                     ).fetchone()
                     if base_row is not None:
                         try:
-                            base_album_id = (
-                                (json.loads(base_row['spotify_data']).get('album') or {})
-                                .get('id', '')
-                            )
+                            base_album = json.loads(base_row['spotify_data']).get('album') or {}
                         except Exception:
-                            base_album_id = ''
-                        if base_album_id == album_id:
+                            base_album = {}
+                        base_album_id = str(base_album.get('id') or '') if isinstance(base_album, dict) else ''
+                        base_album_name = (str(base_album.get('name') or '').strip().lower()
+                                           if isinstance(base_album, dict) else '')
+                        new_album_name = (str(album_obj.get('name') or '').strip().lower()
+                                          if isinstance(album_obj, dict) else '')
+                        # #2557: a search hit with no album id went in under the
+                        # bare id. the library then names that same release
+                        # lib2-album:<stable id> (or the album by name), and
+                        # without this it queued the song a second time
+                        if (base_album_id == str(album_id or '')
+                                or (not base_album_id and (
+                                    str(album_id or '').startswith('lib2-album:')
+                                    or (base_album_name and base_album_name == new_album_name)))):
                             existing = base_row
                             insert_track_id = track_id
 
@@ -18766,6 +19054,17 @@ class MusicDatabase:
             logger.debug("get_wishlist_track failed: %s", e)
             return None
 
+    def _wishlist_columns(self, cursor) -> set:
+        """wishlist_tracks' columns, read once per database per process
+        (#2615); initialization forgets them, the only time they change"""
+        key = str(getattr(self, 'database_path', '') or '')
+        cols = _WISHLIST_COLUMNS.get(key) if key else None
+        if cols is None:
+            cols = {c[1] for c in cursor.execute("PRAGMA table_info(wishlist_tracks)").fetchall()}
+            if key and cols:
+                _WISHLIST_COLUMNS[key] = cols
+        return cols
+
     def get_wishlist_tracks(self, limit: Optional[int] = None, profile_id: int = 1,
                             offset: int = 0, category: Optional[str] = None,
                             approved_only: bool = False,
@@ -18784,7 +19083,7 @@ class MusicDatabase:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
 
-                wl_cols = {c[1] for c in cursor.execute("PRAGMA table_info(wishlist_tracks)").fetchall()}
+                wl_cols = self._wishlist_columns(cursor)
                 explicit_col = ('quality_profile_explicit' if 'quality_profile_explicit' in wl_cols
                                 else '0 AS quality_profile_explicit')
                 # a request held for a release pick (#2199) says so: the
@@ -24223,6 +24522,10 @@ class MusicDatabase:
             if row is None:
                 import os as _os
                 fname = _os.path.basename(file_path.replace('\\', '/'))
+                if fname and not _download_basename_may_match(cursor, fname, str(getattr(self, 'database_path', '') or '')):
+                    # no download has a file of that name: the LIKE below
+                    # can only miss, and it reads the whole table to do so
+                    fname = ''
                 if fname:
                     cursor.execute(
                         "SELECT * FROM track_downloads WHERE file_path LIKE ? OR file_path LIKE ? "
@@ -27488,6 +27791,10 @@ class MusicDatabase:
         """
         from core.playlists.source_refs import coalesce_mirror_track, stable_source_track_id
 
+        # an edit (core/playlists/user_playlists) hands the list exactly as it
+        # should be; a refresh of a curated mirror merges into yours (#2506)
+        edit = bool(kwargs.pop('edit', False))
+
         # #990: accept mirror-shaped AND Spotify-shaped tracks (the GET playlist
         # endpoints return the Spotify shape, which users feed straight back in).
         tracks = [coalesce_mirror_track(t) for t in (tracks or [])]
@@ -27518,6 +27825,8 @@ class MusicDatabase:
                 resolved_quality_profile_id = self._resolve_quality_profile_id(
                     cursor, quality_profile_id
                 )
+                # mirrored on purpose: a delete remembered earlier is forgotten (#2590)
+                forget_dismissed_mirror(cursor, source, str(source_playlist_id), profile_id)
                 # Upsert the playlist row
                 cursor.execute("""
                     INSERT INTO mirrored_playlists
@@ -27629,6 +27938,9 @@ class MusicDatabase:
                     logger.debug("Failed to preserve mirrored playlist added_by: %s", e)
                 now_utc = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')
 
+                if not edit:
+                    tracks = self._curated_refresh(cursor, playlist_id, tracks)
+
                 # Replace all tracks
                 from core.playlists.source_refs import stable_source_track_id
                 cursor.execute("DELETE FROM mirrored_playlist_tracks WHERE playlist_id=?", (playlist_id,))
@@ -27646,22 +27958,71 @@ class MusicDatabase:
                         extra = old_extra_map[sid]
                     added_at = t.get('added_at') or (old_added_map.get(sid) if sid else None) or now_utc
                     added_by = t.get('added_by_profile_id') or (old_by_map.get(sid) if sid else None)
+                    origin = t.get('origin')
+                    origin = origin if origin in ('manual', 'kept') else None
                     cursor.execute("""
                         INSERT INTO mirrored_playlist_tracks
-                            (playlist_id, position, track_name, artist_name, album_name, duration_ms, image_url, source_track_id, extra_data, added_at, added_by_profile_id)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            (playlist_id, position, track_name, artist_name, album_name, duration_ms, image_url, source_track_id, extra_data, added_at, added_by_profile_id, origin)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, (
                         playlist_id, i + 1,
                         t.get('track_name', ''), t.get('artist_name', ''),
                         t.get('album_name', ''), t.get('duration_ms', 0),
-                        t.get('image_url'), sid or None, extra, added_at, added_by
+                        t.get('image_url'), sid or None, extra, added_at, added_by, origin
                     ))
+                cursor.execute("UPDATE mirrored_playlists SET track_count=? WHERE id=?",
+                               (len(tracks), playlist_id))
                 conn.commit()
                 logger.info(f"Mirrored playlist '{name}' ({source}) with {len(tracks)} tracks")
                 return playlist_id
         except Exception as e:
             logger.error(f"Error mirroring playlist: {e}")
             return None
+
+    def _curated_refresh(self, cursor, playlist_id: int, tracks: List[Dict]) -> List[Dict]:
+        """a refresh of a curated mirror merges into its rows (#2506); any
+        other mirror takes the source's list as it is."""
+        try:
+            row = cursor.execute(
+                "SELECT curated, keep_removed, curated_hidden FROM mirrored_playlists WHERE id=?",
+                (playlist_id,)).fetchone()
+        except Exception:  # noqa: BLE001 - columns not there yet: a plain mirror
+            return tracks
+        if not row or not row['curated']:
+            return tracks
+        from core.playlists.curated import merge_refresh
+        current = [dict(r) for r in cursor.execute(
+            "SELECT * FROM mirrored_playlist_tracks WHERE playlist_id=? ORDER BY position",
+            (playlist_id,)).fetchall()]
+        for r in current:
+            for k in ('id', 'playlist_id', 'position'):
+                r.pop(k, None)
+        try:
+            hidden = json.loads(row['curated_hidden'] or '[]')
+        except (TypeError, ValueError):
+            hidden = []
+        return merge_refresh(current, tracks, keep_removed=bool(row['keep_removed']),
+                             hidden=hidden if isinstance(hidden, list) else [])
+
+    def hide_curated_source_track(self, playlist_id: int, source_track_id: str) -> None:
+        """a source song you removed from a curated mirror stays out (#2506)."""
+        sid = str(source_track_id or '').strip()
+        if not sid:
+            return
+        with self._get_connection() as conn:
+            row = conn.execute("SELECT curated_hidden FROM mirrored_playlists WHERE id=?",
+                               (int(playlist_id),)).fetchone()
+            try:
+                hidden = json.loads((row['curated_hidden'] if row else None) or '[]')
+            except (TypeError, ValueError):
+                hidden = []
+            if not isinstance(hidden, list):
+                hidden = []
+            if sid not in hidden:
+                hidden.append(sid)
+                conn.execute("UPDATE mirrored_playlists SET curated_hidden=? WHERE id=?",
+                             (json.dumps(hidden[-5000:]), int(playlist_id)))
+                conn.commit()
 
     def link_mirrored_playlist_to_server(
         self,
@@ -27993,6 +28354,7 @@ class MusicDatabase:
         pl = dict(row)
         pl['organize_by_playlist'] = bool(pl.get('organize_by_playlist', 0))
         pl['rotating'] = bool(pl.get('rotating', 0))
+        pl['keep_server_edits'] = bool(pl.get('keep_server_edits', 0))
         pl['allow_uncatalogued'] = bool(pl.get('allow_uncatalogued', 0))
         pl['is_request_list'] = bool(pl.get('is_request_list', 0))
         pl['auto_remove_fulfilled'] = bool(pl.get('auto_remove_fulfilled', 0))
@@ -28067,6 +28429,9 @@ class MusicDatabase:
             import re
             upstream_id = re.sub(r'_req_[a-f0-9]+$', '', str(upstream_id))
 
+        # a copy starts as a plain list: where a curated row came from
+        # (#2506) belongs to the playlist it was curated in
+        tracks = [{k: v for k, v in t.items() if k != 'origin'} for t in tracks or []]
         return self.mirror_playlist(
             source=original_source,
             source_playlist_id=new_source_playlist_id,
@@ -28324,6 +28689,9 @@ class MusicDatabase:
         rotating: Optional[bool] = None,
         allow_uncatalogued: Optional[bool] = None,
         private_plays: Optional[bool] = None,
+        curated: Optional[bool] = None,
+        keep_removed: Optional[bool] = None,
+        keep_server_edits: Optional[bool] = None,
     ) -> str:
         """Atomically update the per-playlist download preferences.
 
@@ -28374,6 +28742,22 @@ class MusicDatabase:
                 if private_plays is not None:
                     assignments.append("private_plays=?")
                     params.append(1 if private_plays else 0)
+
+                # #2506: curation, in the same statement as the rest
+                if curated is not None:
+                    assignments.append("curated=?")
+                    params.append(1 if curated else 0)
+                    if not curated:
+                        # handed back to its source: what you removed goes with it
+                        assignments.append("curated_hidden=NULL")
+
+                if keep_removed is not None:
+                    assignments.append("keep_removed=?")
+                    params.append(1 if keep_removed else 0)
+
+                if keep_server_edits is not None:
+                    assignments.append("keep_server_edits=?")
+                    params.append(1 if keep_server_edits else 0)
 
                 if not assignments:
                     return 'ok'
@@ -29027,11 +29411,19 @@ class MusicDatabase:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
                 owner_sql, owner_params = self._mirror_owner_clause(profile_id)
+                gone = cursor.execute(
+                    "SELECT source, source_playlist_id, profile_id FROM mirrored_playlists WHERE id = ?"
+                    + owner_sql, [playlist_id, *owner_params]).fetchone()
                 cursor.execute(
                     "DELETE FROM mirrored_playlists WHERE id = ?" + owner_sql,
                     [playlist_id, *owner_params],
                 )
                 deleted = cursor.rowcount > 0
+                if deleted and gone:
+                    # remembered, so nothing makes it again on its own: the
+                    # listenbrainz series placeholders came back after every
+                    # refresh (#2590). mirroring it by hand forgets this
+                    remember_dismissed_mirror(cursor, gone[0], str(gone[1]), gone[2])
                 if deleted:
                     self._delete_auto_sync_automations_for_playlist(
                         cursor, int(playlist_id), profile_id=profile_id
@@ -29265,20 +29657,25 @@ class MusicDatabase:
             logger.error(f"Error bulk toggling automations: {e}")
             return 0
 
-    def toggle_automation(self, automation_id: int) -> bool:
-        """Toggle the enabled state of an automation. Returns True on success."""
-        try:
-            with self._get_connection() as conn:
-                cursor = conn.cursor()
+    def toggle_automation(self, automation_id: int, enabled: Optional[bool] = None) -> bool:
+        """Switch an automation on or off. ``enabled`` sets it outright, so
+        asking twice lands on the same state (#2582); without it, it flips.
+        True when the automation exists. A database error raises: a locked
+        database was answered "not found" before"""
+        with self._get_connection() as conn:
+            cursor = conn.cursor()
+            if enabled is None:
                 cursor.execute(
                     "UPDATE automations SET enabled = CASE WHEN enabled = 1 THEN 0 ELSE 1 END, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
                     (automation_id,)
                 )
-                conn.commit()
-                return cursor.rowcount > 0
-        except Exception as e:
-            logger.error(f"Error toggling automation {automation_id}: {e}")
-            return False
+            else:
+                cursor.execute(
+                    "UPDATE automations SET enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (1 if enabled else 0, automation_id)
+                )
+            conn.commit()
+            return cursor.rowcount > 0
 
     def update_automation_run(self, automation_id: int, next_run=None, error=None, last_result=None) -> bool:
         """Record a run: set last_run=now, increment run_count, optionally set next_run, last_error, last_result."""
@@ -30014,7 +30411,17 @@ class MusicDatabase:
     def _ensure_music_request_schema(self, cursor) -> None:
         """idempotent, cheap: two columns and a table. run defensively before
         use because the old wishlist rebuild migration recreates the table
-        from a fixed column list."""
+        from a fixed column list. once per database per process: the schema
+        reads took seconds while a startup migration held the db (#2615), on
+        every wishlist read; initialization forgets it."""
+        key = str(getattr(self, 'database_path', '') or '')
+        if key and key in _MUSIC_REQUEST_SCHEMA_READY:
+            return
+        self._ensure_music_request_schema_now(cursor)
+        if key:
+            _MUSIC_REQUEST_SCHEMA_READY.add(key)
+
+    def _ensure_music_request_schema_now(self, cursor) -> None:
         cursor.execute("PRAGMA table_info(wishlist_tracks)")
         cols = {c[1] for c in cursor.fetchall()}
         if cols and 'request_status' not in cols:

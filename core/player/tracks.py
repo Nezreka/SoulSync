@@ -34,6 +34,8 @@ TEXT_CODECS = {"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text", "mic
 IMAGE_CODECS = {"hdmv_pgs_subtitle", "pgssub", "dvd_subtitle", "dvdsub", "dvb_subtitle", "xsub"}
 SIDECAR_EXTS = (".srt", ".ass", ".ssa", ".vtt", ".sub")
 BROWSER_AUDIO = {"aac", "mp3", "opus", "vorbis", "flac"}
+# ffprobe's field_order for a picture stored as two fields
+INTERLACED_ORDERS = {"tt", "bb", "tb", "bt"}
 
 _probe_cache: Dict[Any, Dict[str, Any]] = {}
 _probe_lock = threading.Lock()
@@ -82,7 +84,12 @@ def parse_probe(data: Dict[str, Any]) -> Dict[str, Any]:
                           "width": _num(st.get("width")), "height": _num(st.get("height")),
                           "fps": _fps(st.get("avg_frame_rate") or st.get("r_frame_rate")),
                           "bit_depth": _bit_depth(st), "transfer": st.get("color_transfer") or None,
-                          "bitrate": _num(st.get("bit_rate"))})
+                          "bitrate": _num(st.get("bit_rate")),
+                          # broadcast recordings (1080i hdtv): copied into the
+                          # converter's mp4 they stutter on a tv, so they're
+                          # deinterlaced instead (transcode.plan). only said when true
+                          **({"interlaced": True}
+                             if str(st.get("field_order") or "").lower() in INTERLACED_ORDERS else {})})
     fmt = data.get("format") or {}
     return {"audio": audio, "subtitles": subs, "video": video,
             "format": {"name": fmt.get("format_name") or None, "bitrate": _num(fmt.get("bit_rate")),
@@ -201,7 +208,7 @@ def probe(ffprobe: str, source: str, key: Any) -> Dict[str, List[Dict[str, Any]]
         return hit
     cmd = [ffprobe, "-v", "error", "-show_entries",
            "stream=index,codec_type,codec_name,profile,channels,channel_layout,bit_rate,sample_rate,"
-           "width,height,avg_frame_rate,r_frame_rate,pix_fmt,bits_per_raw_sample,color_transfer"
+           "width,height,avg_frame_rate,r_frame_rate,pix_fmt,bits_per_raw_sample,color_transfer,field_order"
            ":stream_tags=language,title:stream_disposition=default,forced,hearing_impaired,attached_pic"
            ":format=format_name,bit_rate,duration"
            ":chapter=start_time,end_time:chapter_tags=title", "-of", "json", source]

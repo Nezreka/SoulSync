@@ -624,13 +624,25 @@ def try_staging_match(task_id, batch_id, track, deps: StagingDeps):
             except Exception as _exc:  # noqa: BLE001
                 logger.debug("lidarr staging root lookup failed: %s", _exc)
         dest_filename = os.path.basename(best_match['full_path'])
-        dest_path = os.path.join(transfer_dir, dest_filename)
-        os.makedirs(transfer_dir, exist_ok=True)
-
-        # Don't overwrite existing files
-        if os.path.exists(dest_path):
-            base, ext = os.path.splitext(dest_filename)
-            dest_path = os.path.join(transfer_dir, f"{base}_staging{ext}")
+        # into its own folder in the library's hidden staging folder, never the
+        # library root: the import tags it there and its last step into
+        # Artist/Album is a same-drive rename, so the media server and the
+        # folder watcher only ever see the finished file (storm: navidrome kept
+        # "missing file" ghosts of root copies). it keeps its name (track
+        # numbers are read from it), and its own folder means no clash.
+        import tempfile
+        from core.downloads.atomic_album_publish import release_copies_dir
+        copies = release_copies_dir(transfer_dir)
+        if copies:
+            dest_path = os.path.join(tempfile.mkdtemp(prefix="staged-", dir=copies), dest_filename)
+        else:
+            # staging unusable (logged with the folder and its owner): the old
+            # direct copy, so the match still imports
+            os.makedirs(transfer_dir, exist_ok=True)
+            dest_path = os.path.join(transfer_dir, dest_filename)
+            if os.path.exists(dest_path):
+                base, ext = os.path.splitext(dest_filename)
+                dest_path = os.path.join(transfer_dir, f"{base}_staging{ext}")
 
         import shutil
         # held before the copy lands: the folder watcher leaves it to the
@@ -638,7 +650,9 @@ def try_staging_match(task_id, batch_id, track, deps: StagingDeps):
         from core.imports import in_flight
         in_flight.hold(dest_path)
         shutil.copy2(best_match['full_path'], dest_path)
-        logger.info(f"[Staging] Copied to music library folder: {dest_path}")
+        from core.downloads.atomic_album_publish import note_copy
+        note_copy(dest_path, best_match['full_path'])
+        logger.info(f"[Staging] Copied into the library's staging folder: {dest_path}")
 
         # Mark task as completed with staging context.
         # If the batch was populated by the torrent / usenet album-bundle
@@ -826,7 +840,17 @@ def try_staging_match(task_id, batch_id, track, deps: StagingDeps):
             matched_downloads_context[context_key] = context
 
         # Trigger post-processing which handles tagging, path building, and DB insertion
-        deps.post_process_matched_download_with_verification(context_key, context, dest_path, task_id, batch_id)
+        try:
+            deps.post_process_matched_download_with_verification(context_key, context, dest_path, task_id, batch_id)
+        finally:
+            # the import moved it out, kept the library's own file, or failed.
+            # a copy it didn't take goes with its folder, but only while the
+            # original is still in the import folder: a private album bundle
+            # removed its original above, and then the copy is the only one
+            # (the startup sweep moves a leftover to the recycle bin, never
+            # deletes it)
+            from core.downloads.atomic_album_publish import discard_unused_copy
+            discard_unused_copy(dest_path, original=best_match['full_path'])
         return True
 
     except Exception as e:

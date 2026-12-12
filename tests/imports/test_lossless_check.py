@@ -62,3 +62,33 @@ def test_on_real_files_a_128_kbps_transcode_is_caught_and_the_source_is_not(tmp_
     assert _ffmpeg("-f", "lavfi", "-i", "anoisesrc=color=pink:duration=40:sample_rate=44100:amplitude=0.5",
                    "-af", "lowpass=f=14000", "-ac", "2", str(soft))
     assert lc.detect_lossy_transcode(str(soft)) is None
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
+@pytest.mark.parametrize("rate", [96000, 192000])
+def test_2482_a_transcode_saved_at_a_high_sample_rate_is_caught(tmp_path, rate):
+    """the same 128 kbps mp3 saved as a 96 or 192 kHz flac read -66/-64 dB in
+    the top band through filters made for 44.1 kHz, and passed. a file above
+    48 kHz is measured at 44.1 kHz now"""
+    real = tmp_path / "real.flac"
+    if not _ffmpeg("-f", "lavfi", "-i", "anoisesrc=color=pink:duration=40:sample_rate=44100:amplitude=0.5",
+                   "-ac", "2", str(real)):
+        pytest.skip("ffmpeg could not make the test file")
+    mp3 = tmp_path / "lossy.mp3"
+    fake = tmp_path / f"fake{rate}.flac"
+    if not (_ffmpeg("-i", str(real), "-c:a", "libmp3lame", "-b:a", "128k", str(mp3))
+            and _ffmpeg("-i", str(mp3), "-ar", str(rate), "-sample_fmt", "s32", str(fake))):
+        pytest.skip("this ffmpeg has no mp3 encoder")
+    reason = lc.detect_lossy_transcode(str(fake))
+    assert reason and "lossy source" in reason
+    # a genuine high-rate file still passes
+    hires = tmp_path / f"real{rate}.flac"
+    assert _ffmpeg("-f", "lavfi", "-i", f"anoisesrc=color=pink:duration=40:sample_rate={rate}:amplitude=0.5",
+                   "-ac", "2", "-sample_fmt", "s32", str(hires))
+    assert lc.detect_lossy_transcode(str(hires)) is None
+
+
+def test_2482_only_the_download_sources_own_names_are_trusted_stores():
+    assert lc.is_official_store("deezer_dl") and lc.is_official_store("qobuz")
+    # deezer downloads are 'deezer_dl': a bare 'deezer' was only ever a soulseek user
+    assert not lc.is_official_store("deezer")

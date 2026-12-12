@@ -88,12 +88,19 @@ def _write_quality(dest, label, symbols):
         dest["QUALITY"] = [label]
 
 
+def _canonical_vorbis_map():
+    from core.metadata import tagfields
+    from core.metadata.source import VORBIS_TAG_MAP
+    mapping = {f.vorbis.upper(): name.upper() for name, f in tagfields.FIELDS.items()}
+    mapping.update({v.upper(): k for k, v in VORBIS_TAG_MAP.items()})
+    return mapping
+
+
 def _vorbis_to_id3(fields, dest, symbols):
     from mutagen import id3
     from core.metadata.musicbrainz_tags import write_tag
-    from core.metadata.source import VORBIS_TAG_MAP
     from core.metadata.track_number_format import format_track_number_tag
-    canonical = {v: k for k, v in VORBIS_TAG_MAP.items()}
+    canonical = _canonical_vorbis_map()
     total = next((fields[k][0] for k in _TRACK_TOTAL_KEYS if fields.get(k)), None)
     for key, values in fields.items():
         if key in _DROP or key in _TRACK_TOTAL_KEYS:
@@ -115,12 +122,15 @@ def _vorbis_to_id3(fields, dest, symbols):
 
 def _vorbis_to_mp4(fields, dest, symbols):
     from core.metadata.musicbrainz_tags import write_tag
-    from core.metadata.source import VORBIS_TAG_MAP
     from core.metadata.track_number_format import format_track_number_tuple
-    canonical = {v: k for k, v in VORBIS_TAG_MAP.items()}
+    canonical = _canonical_vorbis_map()
+    has_plain_lyrics = any(fields.get(k) for k in _LYRICS_KEYS)
     total = next((fields[k][0] for k in _TRACK_TOTAL_KEYS if fields.get(k)), None)
     for key, values in fields.items():
         if key in _DROP or key in _TRACK_TOTAL_KEYS:
+            continue
+        if key == "SYNCEDLYRICS" and has_plain_lyrics:
+            # MP4 has only one lyrics atom (©lyr); keep plain lyrics there when both exist.
             continue
         if key in _MP4_TEXT:
             dest[_MP4_TEXT[key]] = values

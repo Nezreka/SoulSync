@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 
 import { plural } from './-lib/format';
 import { keywordQuery, videoCatalogQuery } from './-player.api';
-import { extraCard, ownedByTmdb } from './-ui/detail';
+import { extraCard, ownedByTmdb, ownedId } from './-ui/detail';
 import { CardGrid, CardRail, Empty, PageTitle, styles as s } from './-ui/kit';
 import { NotPartOfProfile } from './-ui/not-part';
 import { useSections } from './-ui/sections';
@@ -27,9 +27,9 @@ function KeywordPage() {
   if (!sections.video) return <NotPartOfProfile what="Movies and TV" />;
 
   const all = [...(titles.data?.movies ?? []), ...(titles.data?.shows ?? [])];
-  const mine = all.filter((t) => t.library_id ?? owned.get(t.tmdb_id));
-  const movies = (titles.data?.movies ?? []).filter((t) => !(t.library_id ?? owned.get(t.tmdb_id)));
-  const shows = (titles.data?.shows ?? []).filter((t) => !(t.library_id ?? owned.get(t.tmdb_id)));
+  const mine = all.filter((t) => ownedId(owned, t));
+  const movies = (titles.data?.movies ?? []).filter((t) => !ownedId(owned, t));
+  const shows = (titles.data?.shows ?? []).filter((t) => !ownedId(owned, t));
 
   return (
     <>

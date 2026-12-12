@@ -331,6 +331,8 @@ export async function postWishlistCleanup(): Promise<{
   success?: boolean;
   removed_count?: number;
   processed_count?: number;
+  remaining_count?: number;
+  message?: string;
   error?: string;
 }> {
   return readJson(await fetch('/api/wishlist/cleanup', { method: 'POST' }));
@@ -525,6 +527,8 @@ export async function checkMirroredLibrary(playlistId: number | string): Promise
 export interface MirroredPlaylistDetail {
   error?: string;
   name?: string;
+  /** curated (#2506): its songs are yours to edit, like your own playlist's */
+  curated?: boolean;
   /** the rename when there is one, else name */
   display_name?: string;
   source?: string;

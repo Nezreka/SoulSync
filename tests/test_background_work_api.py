@@ -115,7 +115,8 @@ def test_settings_put_takes_good_values_and_refuses_the_rest(client, monkeypatch
 
 
 def test_the_live_strip_takes_counts_a_little_old_from_every_job(monkeypatch):
-    """it polls every 3 s: each job's status walks whole tables when asked fresh"""
+    """it polls every 3 s: each job's counts walk whole tables, so the strip
+    takes them a little old, and only from a job that's doing something"""
     import core.analysis.worker as aw
     import core.library2.loudness_worker as lw
     import core.video.markers.job as mj
@@ -124,21 +125,32 @@ def test_the_live_strip_takes_counts_a_little_old_from_every_job(monkeypatch):
     asked = {}
 
     class Job(FakeJob):
-        def __init__(self, name):
-            super().__init__({"enabled": True})
+        def __init__(self, name, status):
+            super().__init__(status)
             self.name = name
 
-        def status(self, max_age=0):
-            asked[self.name] = max_age
+        def status(self, max_age=0, counts=True):
+            if counts:
+                asked[self.name] = max_age
             return dict(self._status)
-    monkeypatch.setattr(aw, "get_worker", lambda: Job("music"))
-    monkeypatch.setattr(lw, "get_worker", lambda: None)
-    monkeypatch.setattr(mj, "peek_job", lambda: Job("markers"))
-    monkeypatch.setattr(tj, "_job", Job("thumbs"))
-    bw.music_lane()
-    bw.video_lane()
-    assert asked == {"music": bw.LIVE_COUNTS_MAX_AGE, "markers": bw.LIVE_COUNTS_MAX_AGE,
-                     "thumbs": bw.LIVE_COUNTS_MAX_AGE}
+
+    def run(status):
+        asked.clear()
+        monkeypatch.setattr(aw, "get_worker", lambda: Job("music", status))
+        monkeypatch.setattr(lw, "get_worker", lambda: None)
+        monkeypatch.setattr(mj, "peek_job", lambda: Job("markers", status))
+        monkeypatch.setattr(tj, "_job", Job("thumbs", status))
+        bw.music_lane()
+        bw.video_lane()
+        return dict(asked)
+
+    # caught up or switched off: the bell open all day never counts
+    assert run({"enabled": True}) == {}
+    assert run({"enabled": False}) == {}
+    # working: counts a little old from every job
+    assert run({"enabled": True, "current": {"track_id": 1}}) == {
+        "music": bw.LIVE_COUNTS_MAX_AGE, "markers": bw.LIVE_COUNTS_MAX_AGE,
+        "thumbs": bw.LIVE_COUNTS_MAX_AGE}
     assert bw.LIVE_COUNTS_MAX_AGE >= 30
 
 

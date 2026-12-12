@@ -300,6 +300,8 @@ Your Music library folder must ultimately point to the same physical directory y
 >
 > **Result:** SoulSync writes to \`/app/Transfer\` in the container → appears at \`/mnt/media/music\` on the host → Plex sees it and adds it to your library.
 
+**The hidden staging folder.** Your media server only ever sees a finished file at its final Artist/Album path. Anything SoulSync is still working on (a torrent or usenet track being tagged, an album waiting for its last track, a whole-album upgrade) sits in \`.soulsync_atomic_staging\` inside the music library folder, so the last step is a rename on the same drive and nothing half done is ever scanned. The folder holds \`.ignore\`, \`.ndignore\` and \`.plexignore\` files so Jellyfin, Navidrome and Plex skip it even with hidden folders turned on. Leave it there: SoulSync clears what a restart left behind on its own.
+
 ## Moving the music library folder
 
 To move it (say from \`/app/Transfer\` to \`/music\`), change both halves: the volume mount in docker-compose and **Settings → Library → Folders → Music library folder**. Restart the container. Your files keep playing straight away, but the library still remembers the old locations until you run **Tools → Update File Locations** (check, then update). A library scan also catches up on its own once the old folder is gone. Only the library's records change, never the files, and a run can be undone from the same card.

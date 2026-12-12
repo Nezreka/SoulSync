@@ -54,12 +54,13 @@ def companion_databases() -> List[Tuple[str, str]]:
 def backup_companions(stamp: str, max_keep: int) -> List[Dict[str, Any]]:
     """back each companion up as ``<db>.backup_<stamp>`` and rotate its old
     ones. returns [{name, ok, file | error, size_bytes}]. never raises."""
-    from core.db_integrity import DBIntegrityError, room_for, rotate_backups, safe_backup
+    from core.db_integrity import DBIntegrityError, new_backup_path, room_for, rotate_backups, safe_backup
     results: List[Dict[str, Any]] = []
     for name, path in companion_databases():
-        dest = f"{path}.backup_{stamp}"
         try:
-            short = room_for(path, os.path.getsize(path))
+            # the backup folder the admin picked, else beside it (#2588)
+            dest = new_backup_path(path, stamp)
+            short = room_for(dest, os.path.getsize(path))
             if short:
                 raise OSError(short)
             safe_backup(path, dest)

@@ -246,6 +246,20 @@ def _moderation_refusal(db, req):
     return None
 
 
+def _search_now(req, pids):
+    """#2468: an approval is searched now, not at the next wishlist tick
+    (best-effort: what isn't found stays wished for the tick)"""
+    try:
+        from core.video.wishlist_search import search_approved
+        return search_approved(req.get("kind"), req.get("tmdb_id"), pids,
+                               season_number=req.get("season_number"),
+                               episode_number=req.get("episode_number"))
+    except Exception:  # noqa: BLE001 - the approval already landed
+        logger.exception("approved search failed to start for %s %s",
+                         req.get("kind"), req.get("tmdb_id"))
+        return False
+
+
 def _land(db, req, claim_pids, body, held=False):
     """put an approved (or straight-got) title into acquisition for every
     claimant: movie → wishlist, episode → that episode wished, youtube → the
@@ -396,6 +410,13 @@ def sweep_arrivals():
     from core.requests.video import sweep_arrivals as _sweep
 
     from . import get_video_db
+    # #2517 first: a held request whose row dropped off gets it back, still
+    # held, before the settle below would read "no held rows" as "picked"
+    try:
+        from core.requests.video import keep_monitored
+        keep_monitored(get_video_db())
+    except Exception:  # noqa: BLE001 - the page still loads without it
+        logger.exception("approved video request re-wish failed")
     try:
         settle_manual(get_video_db())
     except Exception:  # noqa: BLE001 - the page still loads without it
@@ -533,6 +554,7 @@ def file_request(body):
         if not ok:
             return jsonify({"success": False, "error": "Couldn't add it. Try again in a moment."}), 500
         _stamp_quality(db, req, [_me()], quality)
+        _search_now(req, [_me()])
         return jsonify({"success": True, "got": True, "wished": wished, "quality_profile_id": quality})
     # a limited profile's quota (asks per window, any outcome counts)
     # each kind has its own: a movie spends the movie limit, a show, an
@@ -630,6 +652,34 @@ def _anything_held(db, req, pids) -> bool:
     if req.get("kind") == "episode":
         scope = {"season_number": req.get("season_number"), "episode_number": req.get("episode_number")}
     return bool(db.held_wishlist_rows(req.get("kind"), req.get("tmdb_id"), profile_ids=list(pids), **scope))
+
+
+def _drop_withdrawn_wish(db, req) -> int:
+    """#2517: the wish a withdrawn approved request put on its asker's
+    wishlist, unless another approved request of theirs still wants it.
+    other people's wishes are their own rows and stay."""
+    kind, tid = req.get("kind"), req.get("tmdb_id")
+    if kind not in ("movie", "episode", "show") or not tid:
+        return 0
+    pid = int(req.get("profile_id") or 1)
+    sn, en = req.get("season_number"), req.get("episode_number")
+    for other in db.approved_requests_awaiting_arrival():
+        if int(other.get("profile_id") or 0) != pid or other.get("id") == req.get("id"):
+            continue
+        if int(other.get("tmdb_id") or 0) != int(tid):
+            continue
+        if kind == "movie" and other.get("kind") == "movie":
+            return 0
+        if kind in ("episode", "show") and other.get("kind") == "show":
+            return 0
+        if kind == "show" and other.get("kind") == "episode":
+            return 0
+        if kind == "episode" and other.get("kind") == "episode" and \
+                (other.get("season_number"), other.get("episode_number")) == (sn, en):
+            return 0
+    scope = {"movie": "movie", "show": "show", "episode": "episode"}[kind]
+    return db.remove_from_wishlist(scope, tmdb_id=int(tid), season_number=sn, episode_number=en,
+                                   profile_id=pid) or 0
 
 
 def settle_manual(db) -> int:
@@ -790,6 +840,9 @@ def register_routes(bp):
         db.annotate_requests_in_library(rows)
         db.annotate_request_progress(rows)
         _annotate_held(db, rows)
+        # #2467: what an approved request is actually doing
+        from core.requests.video_progress import annotate as annotate_search
+        annotate_search(db, rows)
         if hasattr(db, "annotate_request_enrichment"):
             db.annotate_request_enrichment(rows, profiles_by_id=_profiles_by_id())
         moderator = access.is_moderator()
@@ -813,11 +866,15 @@ def register_routes(bp):
 
     @bp.route("/requests/counts", methods=["GET"])
     def video_request_counts():
-        """The nav badge: pending requests (all for admins, own for members)."""
+        """The nav badge: pending requests (all for admins, own for members).
+        active is the ones on the way: the button stays while there are any
+        (#2593), the badge counts only what waits for an answer."""
         from . import access, get_video_db
         sweep_arrivals()
-        return jsonify({"success": True, "pending": get_video_db().video_requests_pending_count(
-            None if access.may_see_all_requests() else _me())})
+        scope = None if access.may_see_all_requests() else _me()
+        db = get_video_db()
+        return jsonify({"success": True, "pending": db.video_requests_pending_count(scope),
+                        "active": db.video_requests_active_count(scope)})
 
     @bp.route("/requests/awaiting", methods=["GET"])
     def video_request_awaiting():
@@ -960,6 +1017,8 @@ def register_routes(bp):
                     monitor=over_mon)
         if held:
             db.set_video_requests_acquisition([r["id"] for r in claimed], "manual")
+        else:
+            _search_now(req, claim_pids)
         for r in claimed:
             _notify(r["profile_id"], f"{req['title']} was approved, " +
                     ("a release gets picked for it next" if held else "it's on the way"), "success")
@@ -974,6 +1033,49 @@ def register_routes(bp):
             logger.exception("request-approved event publish failed")
         return jsonify({"success": True, "wished": wished, "kind": req["kind"],
                         "approved": len(claimed), "acquisition": "manual" if held else "auto"})
+
+    @bp.route("/requests/<int:request_id>/search", methods=["POST"])
+    def video_request_search(request_id):
+        """#2467: Search now on an approved request, from the Requests page.
+        the rows live on the requesters' wishlists, not the admin's, so every
+        claimant's rows are cleared of their backoff and searched on every
+        source (a title wished by two people is still one search)."""
+        from . import access, get_video_db
+        if not _is_admin() and not access.is_moderator():
+            return jsonify({"success": False, "error": "Admin only."}), 403
+        db = get_video_db()
+        req = db.get_video_request(request_id)
+        if not req:
+            return jsonify({"success": False, "error": "Unknown request."}), 404
+        if req.get("status") != "approved" or req.get("kind") not in ("movie", "show", "episode"):
+            return jsonify({"success": False, "error": "Only an approved movie or show is searched."}), 409
+        refused = _moderation_refusal(db, req)
+        if refused:
+            return refused
+        pids = sorted({int(r.get("profile_id") or 1) for r in db.list_video_requests(status="approved", limit=1000)
+                       if _claim_key(r) == _claim_key(req)} | {int(req.get("profile_id") or 1)})
+        kind = "movie" if req["kind"] == "movie" else "episode"
+        scope = req["kind"]
+        sn = req.get("season_number") if scope == "episode" else None
+        en = req.get("episode_number") if scope == "episode" else None
+        try:
+            from core.automation.handlers.video_process_wishlist import reset_source_cooldowns
+            from core.video.wishlist_search import manual_search
+            reset_source_cooldowns()
+            out = {"queued": 0, "skipped": 0, "total": 0}
+            for pid in pids:
+                db.reset_wishlist_search_state(kind, req["tmdb_id"], season_number=sn,
+                                               episode_number=en, profile_id=pid)
+                res = manual_search(scope, req["tmdb_id"], season_number=sn, episode_number=en,
+                                    all_sources=True, profile_id=pid)
+                for k in ("queued", "skipped", "total"):
+                    out[k] += int(res.get(k) or 0)
+                if res.get("missing_target"):
+                    out["missing_target"] = res["missing_target"]
+        except Exception:  # noqa: BLE001
+            logger.exception("request search failed for %s", request_id)
+            return jsonify({"success": False, "error": "Search failed to start"}), 500
+        return jsonify({"success": True, **out})
 
     @bp.route("/requests/approve-all", methods=["POST"])
     def video_request_approve_all():
@@ -1048,14 +1150,22 @@ def register_routes(bp):
     @bp.route("/requests/<int:request_id>", methods=["DELETE"])
     def video_request_withdraw(request_id):
         """Pending: a member withdraws their OWN request (admins any).
-        Approved/denied: remove the row from history (same ownership rules) —
-        the approval's wishlist/watchlist entry is untouched."""
+        Approved/denied: remove the row from history (same ownership rules).
+        #2517: withdrawing an approved request that hasn't arrived stops it:
+        its asker's wish goes too, unless another of their requests still
+        wants the title. a request that arrived leaves the wishlist alone."""
         from . import get_video_db
         db = get_video_db()
+        req = db.get_video_request(request_id)
         ok = db.delete_video_request(
             request_id,
             profile_id=None if _is_admin() else _me(),
             include_resolved=True)
         if not ok:
             return jsonify({"success": False, "error": "Not yours, or already gone."}), 404
+        if req and req.get("status") == "approved" and not req.get("available_at"):
+            try:
+                _drop_withdrawn_wish(db, req)
+            except Exception:  # noqa: BLE001 - the request is gone either way
+                logger.exception("withdrawn request %s: its wish wasn't removed", request_id)
         return jsonify({"success": True})

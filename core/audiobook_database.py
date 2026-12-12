@@ -529,7 +529,9 @@ class AudiobookDatabase:
         if status:
             sql += " AND status = ?"
             params.append(status)
-        sql += " ORDER BY added_at DESC"
+        # newest first; id breaks a tie, so rows added in the same instant
+        # (a batch, or a fast test) come back in a stable order
+        sql += " ORDER BY added_at DESC, id DESC"
         return [self._wishlist_row(row) for row in conn.execute(sql, params)]
 
     def get_wishlist_due(

@@ -418,3 +418,111 @@ def test_executescript_cursor_is_tracked_like_the_others(db):
     cur = c.executescript("CREATE TABLE IF NOT EXISTS es(x); INSERT INTO es VALUES (1);")
     assert getattr(cur, "_pool_proxy", None) is c
     c.close()
+
+
+# ── #2626: a write transaction nobody can finish must not hold the lock ──
+
+def _writer_free(path) -> bool:
+    other = sqlite3.connect(str(path), timeout=0)
+    try:
+        other.execute("BEGIN IMMEDIATE")
+        other.rollback()
+        return True
+    except sqlite3.OperationalError:
+        return False
+    finally:
+        other.close()
+
+
+def _setup(db):
+    c = db._get_connection()
+    c.execute("CREATE TABLE IF NOT EXISTS abandoned(x)")
+    c.commit()
+    c.close()
+
+
+def test_a_write_held_by_cyclic_garbage_is_freed(db, tmp_path):
+    _setup(db)
+    gc.disable()
+    try:
+        class _Holder:
+            pass
+
+        def leave_it():
+            conn = db._get_connection()
+            conn.execute("INSERT INTO abandoned VALUES (1)")
+            # a cycle that keeps conn (and its write) until a full collection,
+            # like a caught exception's traceback holding the frame
+            h = _Holder()
+            h.conn = conn
+            h.me = h
+        leave_it()
+        assert not _writer_free(tmp_path / "pool.db")
+        assert cp.reclaim_abandoned(min_age=0) == []   # collected, not force-rolled back
+        assert _writer_free(tmp_path / "pool.db")
+    finally:
+        gc.enable()
+    c = db._get_connection()
+    assert c.execute("SELECT COUNT(*) FROM abandoned").fetchone()[0] == 0
+    c.close()
+
+
+def test_a_write_left_by_a_thread_that_ended_is_rolled_back(db, tmp_path):
+    _setup(db)
+    held = []
+
+    def worker():
+        conn = db._get_connection()
+        conn.execute("INSERT INTO abandoned VALUES (1)")
+        held.append(conn)          # outlives the thread, never committed
+    t = threading.Thread(target=worker, name="GoneWorker")
+    t.start()
+    t.join()
+    assert not _writer_free(tmp_path / "pool.db")
+    assert cp.reclaim_abandoned(min_age=60) == []      # too young yet
+    got = cp.reclaim_abandoned(min_age=0)
+    assert [g["thread"] for g in got] == ["GoneWorker"]
+    assert got[0]["began_with"].startswith("INSERT INTO abandoned")
+    assert _writer_free(tmp_path / "pool.db")
+    with pytest.raises(sqlite3.ProgrammingError):     # loud, never a silent lost write
+        held[0].execute("SELECT 1")
+
+
+def test_a_live_threads_transaction_is_never_touched(db, tmp_path):
+    _setup(db)
+    conn = db._get_connection()
+    conn.execute("INSERT INTO abandoned VALUES (1)")
+    try:
+        assert cp.reclaim_abandoned(min_age=0) == []
+        conn.commit()
+        assert conn.execute("SELECT COUNT(*) FROM abandoned").fetchone()[0] == 1
+    finally:
+        conn.close()
+
+
+def test_a_connection_handed_to_a_live_worker_is_the_workers(db, tmp_path):
+    _setup(db)
+    box = []
+    go, done = threading.Event(), threading.Event()
+
+    def taker():
+        box.append(db._get_connection())     # taken here, this thread then ends
+    t = threading.Thread(target=taker)
+    t.start()
+    t.join()
+
+    def user():
+        box[0].execute("INSERT INTO abandoned VALUES (2)")
+        go.set()
+        done.wait(5)
+        box[0].commit()
+    u = threading.Thread(target=user)
+    u.start()
+    go.wait(5)
+    try:
+        assert cp.reclaim_abandoned(min_age=0) == []
+    finally:
+        done.set()
+        u.join()
+    assert box[0].execute("SELECT COUNT(*) FROM abandoned").fetchone()[0] == 1
+    box[0].close()

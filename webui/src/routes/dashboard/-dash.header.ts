@@ -465,7 +465,11 @@ export function useDashboardHeader({ workers }: { workers: boolean }): Dashboard
         try {
           const response = await setProviderRunning(id, !isRunning);
           if (!response.ok) {
-            throw new Error(`Failed to ${isRunning ? 'pause' : 'resume'} ${label} enrichment`);
+            // the server says why when it refuses (amazon with no self-hosted url, #2631)
+            const body = (await response.json().catch(() => null)) as { error?: string } | null;
+            throw new Error(
+              body?.error || `Failed to ${isRunning ? 'pause' : 'resume'} ${label} enrichment`,
+            );
           }
           await refreshProvider(id);
         } catch (error) {

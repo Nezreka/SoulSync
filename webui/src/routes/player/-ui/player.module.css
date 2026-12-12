@@ -954,6 +954,57 @@
   }
 }
 
+/* ── pasted music link card in player search ─────────────────────────── */
+
+.searchLinkCard {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(var(--u) * 0.9);
+  padding: calc(var(--u) * 0.65);
+  border: 1px solid var(--pl-line);
+  border-radius: var(--radius-control);
+  background: var(--elev-a05);
+}
+
+.searchLinkBody {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.25);
+  min-width: 0;
+}
+
+.searchLinkActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--u) * 0.45);
+  margin-top: calc(var(--u) * 0.45);
+}
+
+.searchLinkBtn {
+  height: calc(var(--u) * 2.1);
+  padding: 0 calc(var(--u) * 0.8);
+  border: 1px solid var(--pl-line);
+  border-radius: var(--radius-pill);
+  background: var(--elev-a08);
+  color: var(--pl-text);
+  font: inherit;
+  font-size: calc(var(--u) * 0.82);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.searchLinkBtn[data-primary='true'] {
+  border-color: var(--pl-accent);
+  background: var(--pl-accent);
+  color: var(--pl-bg);
+}
+
+.searchLinkBtn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
 /* ── profile chip + menu ─────────────────────────────────────────────── */
 
 .headerEnd {
@@ -5416,4 +5467,49 @@ button.railMore {
   font: inherit;
   font-size: calc(var(--u) * 0.88);
   outline: none;
+}
+
+/* a youtube card's words over its picture: the channel above the video, on a
+   fade from the bottom. the channel is the larger, it's what you look for */
+.cardCaption {
+  position: absolute;
+  z-index: 1;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.1);
+  padding: calc(var(--u) * 1.6) calc(var(--u) * 0.6) calc(var(--u) * 0.5);
+  background: linear-gradient(to top, var(--black-a85), var(--black-a60) 45%, transparent);
+  pointer-events: none;
+}
+
+.cardCaption[data-progress] {
+  padding-bottom: calc(var(--u) * 1.05);
+}
+
+.cardCaptionShow {
+  overflow: hidden;
+  color: var(--pl-text);
+  font-size: calc(var(--u) * 0.82);
+  font-weight: 750;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cardCaptionTitle {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.7);
+  line-height: 1.25;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.cardBadge[data-top] {
+  top: calc(var(--u) * 0.45);
+  bottom: auto;
 }

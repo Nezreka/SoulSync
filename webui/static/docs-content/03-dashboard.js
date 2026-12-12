@@ -862,7 +862,7 @@ Per-source and nuclear options, each with a confirm dialog — **clearing requir
 - **Verdict banner** — "Cache is healthy" (✓) / "Minor issues detected" (⚠) / "Cleanup recommended" (✕).
 - **Count cards** — Total Entities, Search Results, **Junk Entries** (empty/placeholder names), **Failed MB Lookups** (clickable → opens the Failed MusicBrainz Lookups modal).
 - **By Source** bars, **By Type** pills (artists/albums/tracks), **Metrics** (Average Age, Total Cache Hits, Expiring in 24h, Expiring in 7 days).
-- **Clean up now** — runs the \`cache_evictor\` repair job in the background. The modal also notes the **Cache Maintenance** job clears these automatically (every 6h by default) and flags if it's switched off.
+- **Clean up now** — runs the \`cache_evictor\` repair job in the background. The modal also notes the **Cache Maintenance** job clears these automatically (every 6h by default) and flags if it's switched off. It works during a library upgrade too (it never touches your library); the database tidy-up part of it waits for the next run after the upgrade.
 
 ### Failed MusicBrainz Lookups
 
