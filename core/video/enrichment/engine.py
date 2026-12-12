@@ -533,7 +533,9 @@ class VideoEnrichmentEngine:
             except Exception:
                 logger.exception("video search failed for %r", query)
                 return []
-        return self._stamp_owned(results)
+        # a title you typed is found even when it's on the not-interested list
+        # (deleting a title puts it there): it says so instead of vanishing (#2645)
+        return self._stamp_owned(results, drop_ignored=False)
 
     def trending(self, window="week", kind=None) -> list:
         """Trending titles, annotated owned/not. ``window='day'`` is the real-time
@@ -571,7 +573,7 @@ class VideoEnrichmentEngine:
         coll["items"] = self._stamp_owned(items)
         return coll
 
-    def _stamp_owned(self, items):
+    def _stamp_owned(self, items, drop_ignored: bool = True):
         """Annotate each movie/show with its library_id for the active server —
         stamped fresh (not cached with ownership) so 'In Library' tracks scans.
         Batched: one query per kind for the whole list, not one per item."""
@@ -593,9 +595,13 @@ class VideoEnrichmentEngine:
             ignored = self.db.ignored_keys()
         except Exception:
             ignored = None
-        if ignored:
+        if ignored and drop_ignored:
             items = [r for r in (items or [])
                      if f"{r.get('kind')}:{r.get('tmdb_id')}" not in ignored]
+        elif ignored:
+            for r in items or []:
+                if f"{r.get('kind')}:{r.get('tmdb_id')}" in ignored:
+                    r["not_interested"] = True
         return items
 
     def discover_curated(self, key, page=1) -> list:

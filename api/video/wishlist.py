@@ -102,6 +102,16 @@ def _annotate_live_state(db, kind, items):
         logger.exception("wishlist live-state annotation failed")
 
 
+def _wanted_again(db, kind: str, tmdb_id) -> None:
+    """someone wished a title on the not-interested list (deleting a title
+    puts it there): they want it now, so it comes off and shows in Discover
+    again (#2645)"""
+    try:
+        db.remove_ignored(kind, int(tmdb_id))
+    except Exception:  # noqa: BLE001 - the wish is what matters
+        logger.debug("clearing not-interested for %s %s failed", kind, tmdb_id, exc_info=True)
+
+
 def _everyone() -> bool:
     """?everyone=1 from someone who may see every profile's requests (#2517):
     the wishlist of the whole server, each title once. anyone else asking for
@@ -486,6 +496,8 @@ def register_routes(bp):
                     poster_url=movie.get("poster_url") or None,
                     library_id=movie.get("library_id") or None, server_source=srv,
                     profile_id=_profile())
+                if ok:
+                    _wanted_again(db, "movie", movie["tmdb_id"])
                 if ok and held.get("quality") is not None:
                     db.set_wishlist_quality_for_tmdb(int(movie["tmdb_id"]), held["quality"],
                                                      profile_id=_profile())
@@ -501,6 +513,7 @@ def register_routes(bp):
                     library_id=show.get("library_id") or None, server_source=srv,
                     profile_id=_profile())
                 if n > 0:
+                    _wanted_again(db, "show", show["tmdb_id"])
                     # a show not in any library yet: store its type (TMDB's
                     # suggestion) so its episodes are filed in the right folder
                     from core.video.anime_hint import note_show_wanted
