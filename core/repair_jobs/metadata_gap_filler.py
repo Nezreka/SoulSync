@@ -2,7 +2,7 @@
 
 from typing import Any, Dict
 from core.library2.maintenance_subjects import subject_details
-from core.library2.maintenance_subjects import active_file_subjects
+from core.library2.maintenance_subjects import active_file_subject_chunks, active_file_subjects
 from core.metadata_service import get_client_for_source, get_primary_source, get_source_priority
 from core.repair_jobs import register_job
 from core.repair_jobs.base import (
@@ -56,35 +56,47 @@ class MetadataGapFillerJob(RepairJob):
         scope_artist = get_scope_artist(context)
         scope_key = scope_artist.casefold() if scope_artist else None
 
-        subjects: Dict[int, Dict[str, Any]] = {}
-        # an artist run takes the artist page's files (its aliases and the
-        # songs it guests on); an exact lead-credit name check dropped both
-        # one hand-tagged file protects its whole album (3.6.1's album lock):
-        # the user typed that release, its other tracks get no service ids
-        everything = active_file_subjects(context.db, context.config_manager)
-        for subject in drop_hand_tagged_albums(
-                context, artist_scoped_subjects(context, everything), everything):
-            track_id = int(subject["track_id"])
-            if track_id in subjects and not subject.get("is_primary"):
-                continue
-            missing_isrc = fill_isrc and not str(subject.get("isrc") or "").strip()
-            missing_mbid = fill_mb_id and not str(
-                (subject.get("track_source_ids") or {}).get("musicbrainz") or ""
-            ).strip()
-            if missing_isrc or missing_mbid:
-                subjects[track_id] = subject
-        work = list(subjects.values())
-        work.sort(key=lambda item: int(item["track_id"]))
         cursor_key = (
             f"repair.metadata_gap.cursor:{int(bool(fill_isrc))}:"
             f"{int(bool(fill_mb_id))}:{scope_key or '*'}"
         )
         cursor = _gap_cursor(context, cursor_key)
-        page = [item for item in work if int(item["track_id"]) > cursor][
-            :_METADATA_GAP_BATCH
-        ]
-        if not page and work:
-            page = work[:_METADATA_GAP_BATCH]
+        # a run works one page past the cursor (or from the start once it
+        # wrapped), so only the tracks that can land on a page are kept: the
+        # whole library's gaps as subjects didn't fit on a big library. a
+        # chunk of whole albums at a time holds every file of a track, so the
+        # primary-file choice below sees what the single read saw
+        after: Dict[int, Dict[str, Any]] = {}
+        first: Dict[int, Dict[str, Any]] = {}
+        for everything in active_file_subject_chunks(
+                context.db, context.config_manager, read=active_file_subjects):
+            subjects: Dict[int, Dict[str, Any]] = {}
+            # an artist run takes the artist page's files (its aliases and the
+            # songs it guests on); an exact lead-credit name check dropped both
+            # one hand-tagged file protects its whole album (3.6.1's album lock):
+            # the user typed that release, its other tracks get no service ids
+            for subject in drop_hand_tagged_albums(
+                    context, artist_scoped_subjects(context, everything), everything):
+                track_id = int(subject["track_id"])
+                if track_id in subjects and not subject.get("is_primary"):
+                    continue
+                missing_isrc = fill_isrc and not str(subject.get("isrc") or "").strip()
+                missing_mbid = fill_mb_id and not str(
+                    (subject.get("track_source_ids") or {}).get("musicbrainz") or ""
+                ).strip()
+                if missing_isrc or missing_mbid:
+                    subjects[track_id] = subject
+            for track_id, subject in subjects.items():
+                if track_id > cursor:
+                    after[track_id] = subject
+                first[track_id] = subject
+            for kept in (after, first):
+                if len(kept) > _METADATA_GAP_BATCH:
+                    for track_id in sorted(kept)[_METADATA_GAP_BATCH:]:
+                        del kept[track_id]
+        page = [after[t] for t in sorted(after)]
+        if not page and first:
+            page = [first[t] for t in sorted(first)]
         work = page
         total = len(work)
 
@@ -192,12 +204,13 @@ class MetadataGapFillerJob(RepairJob):
     def estimate_scope(self, context: JobContext) -> int:
         try:
             track_ids = set()
-            everything = active_file_subjects(context.db, context.config_manager)
-            for subject in drop_hand_tagged_albums(
-                    context, scoped_file_subjects(context, everything), everything):
-                ids = subject.get("track_source_ids") or {}
-                if not subject.get("isrc") or not ids.get("musicbrainz"):
-                    track_ids.add(int(subject["track_id"]))
+            for everything in active_file_subject_chunks(
+                    context.db, context.config_manager, read=active_file_subjects):
+                for subject in drop_hand_tagged_albums(
+                        context, scoped_file_subjects(context, everything), everything):
+                    ids = subject.get("track_source_ids") or {}
+                    if not subject.get("isrc") or not ids.get("musicbrainz"):
+                        track_ids.add(int(subject["track_id"]))
             return len(track_ids)
         except Exception:
             return 0
