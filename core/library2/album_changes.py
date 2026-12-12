@@ -214,8 +214,8 @@ def shared_album_signatures(conn, *, include_missing: bool = False,
         logger.warning("album signatures not kept for reuse: %s", exc)
         try:
             conn.rollback()
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as rb_exc:  # noqa: BLE001
+            logger.debug("signature cache rollback failed: %s", rb_exc)
     return out
 
 
@@ -306,8 +306,8 @@ class AlbumChanges:
             finally:
                 try:
                     conn.close()
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception as close_exc:  # noqa: BLE001
+                    logger.debug("album change check close failed: %s", close_exc)
         except Exception as exc:  # noqa: BLE001 - never stop a job over this
             logger.warning("album change check for %s failed, whole pass: %s", job_id, exc)
             self.full, self.reason, self._wanted = True, "change check failed", None
@@ -420,6 +420,38 @@ CHANGED_ONLY_JOBS = {
 
 PASS_NEUTRAL_SETTINGS = ("remember_empty_lookups", "recheck_after_days")
 
+# changed-only runs start at this many library files
+# (``repair.changed_only_min_files``). below it a whole pass is quick, and a
+# changed-only run has a cost: an album judged while a source was down or
+# had nothing yet isn't looked at again until the next whole pass, up to a
+# month later. so smaller libraries keep judging every album every run
+CHANGED_ONLY_MIN_FILES = 100_000
+
+
+def _big_enough(database: Any, config_manager: Any) -> bool:
+    """the library holds at least the changed-only threshold of files. an
+    unreadable count says yes: AlbumChanges falls back to a whole pass on
+    its own when the database can't be read"""
+    try:
+        floor = int(config_manager.get("repair.changed_only_min_files", CHANGED_ONLY_MIN_FILES)
+                    if config_manager else CHANGED_ONLY_MIN_FILES)
+    except (TypeError, ValueError):
+        floor = CHANGED_ONLY_MIN_FILES
+    if floor <= 0:
+        return True
+    try:
+        conn = database._get_connection()
+        try:
+            # LIMIT keeps this cheap however big the table is
+            count = conn.execute("SELECT COUNT(*) FROM (SELECT 1 FROM lib2_track_files LIMIT ?)",
+                                 (floor,)).fetchone()[0]
+        finally:
+            conn.close()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("library size unknown for changed-only runs: %s", exc)
+        return True
+    return int(count or 0) >= floor
+
 
 def changes_for_run(database: Any, config_manager: Any, job_id: str,
                     run_scope: Optional[Dict[str, Any]] = None) -> Optional[AlbumChanges]:
@@ -449,9 +481,11 @@ def changes_for_run(database: Any, config_manager: Any, job_id: str,
         days = FULL_PASS_DAYS
     if days <= 0:
         return None
+    if not _big_enough(database, config_manager):
+        return None
     return AlbumChanges(database, job_id, settings,
                         include_missing=CHANGED_ONLY_JOBS[job_id], full_pass_days=days)
 
 
-__all__ = ["AlbumChanges", "CHANGED_ONLY_JOBS", "album_signatures", "changes_for_run",
+__all__ = ["AlbumChanges", "CHANGED_ONLY_JOBS", "CHANGED_ONLY_MIN_FILES", "album_signatures", "changes_for_run",
            "settings_key", "FULL_PASS_DAYS"]

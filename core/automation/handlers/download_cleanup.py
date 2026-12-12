@@ -327,10 +327,17 @@ def _leftover_step(deps, automation_id, steps) -> None:
                 if val:
                     referenced.add(os.path.basename(str(val).replace('\\', '/')))
         skip = []
-        for key in ('download_source.album_bundle_staging_path', 'import.staging_path'):
+        for key in ('download_source.album_bundle_staging_path', 'import.staging_path',
+                    'soulseek.transfer_path'):
             value = deps.config_manager.get(key, None)
             if value:
                 skip.append(deps.docker_resolve_path(value))
+        # every library too (the shared one and each profile's own): a
+        # download folder pointed at, or inside, one must never have its old
+        # songs swept as leftovers
+        from core.library2.album_upgrade import all_library_roots
+        from database.music_database import get_database
+        skip.extend(deps.docker_resolve_path(r) for r in all_library_roots(get_database()) if r)
         result = sweep_stale_download_leftovers(
             download_root, max_age_days=days, referenced_basenames=referenced, skip_paths=skip)
         line = (f"Stale leftovers: removed {len(result['removed'])} file(s), "

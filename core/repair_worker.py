@@ -989,7 +989,6 @@ _COVER_PICK_WORDS = {
 
 def _is_lock_error(error) -> bool:
     """sqlite says "database is locked" or "database table is locked"."""
-    import sqlite3
     return isinstance(error, sqlite3.OperationalError) and "locked" in str(error).lower()
 
 class RepairWorker:

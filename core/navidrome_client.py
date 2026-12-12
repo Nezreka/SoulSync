@@ -1129,8 +1129,8 @@ class NavidromeClient(MediaServerBase):
             if on_page is not None:
                 try:
                     on_page(len(albums))
-                except Exception:  # noqa: BLE001 - a progress hook never stops the read
-                    pass
+                except Exception as exc:  # noqa: BLE001 - a progress hook never stops the read
+                    logger.debug(f"census progress hook failed: {exc}")
             if len(batch) < page or offset > 1_000_000:
                 return albums
             offset += page

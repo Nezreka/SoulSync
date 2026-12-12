@@ -111,6 +111,12 @@ def sweep_stale_download_leftovers(download_dir, *, max_age_days: float,
     def _skipped(path: str) -> bool:
         return any(path == sp or path.startswith(sp + os.sep) for sp in skips)
 
+    # a download folder that is (or sits inside) a skipped tree, like the
+    # music library, is never swept: every old song in it would look stale
+    if _skipped(root):
+        logger.warning("[Leftover Sweep] %s is inside a protected folder, not sweeping it", root)
+        return out
+
     try:
         tops = sorted(os.listdir(root))
     except OSError:
@@ -120,7 +126,7 @@ def sweep_stale_download_leftovers(download_dir, *, max_age_days: float,
         if top in _LEFTOVER_SKIP_DIRS or top.startswith('.') or not os.path.isdir(top_path) \
                 or os.path.islink(top_path) or _skipped(top_path):
             continue
-        for dirpath, dirnames, filenames in os.walk(top_path, topdown=False):
+        for dirpath, _dirnames, filenames in os.walk(top_path, topdown=False):
             if _skipped(dirpath):
                 continue
             for name in filenames:

@@ -164,7 +164,7 @@ def test_settings_change_forces_whole_pass(db):
     assert other.full and other.reason == "settings changed"
 
 
-def test_changes_for_run_only_for_listed_unscoped_jobs(db):
+def test_changes_for_run_only_for_listed_unscoped_jobs(db, monkeypatch):
     class _Cfg:
         def __init__(self, settings):
             self.settings = settings
@@ -172,6 +172,7 @@ def test_changes_for_run_only_for_listed_unscoped_jobs(db):
         def get(self, key, default=None):
             return self.settings
 
+    monkeypatch.setattr(album_changes, "CHANGED_ONLY_MIN_FILES", 0)
     assert changes_for_run(db, _Cfg({}), "orphan_file_detector") is None
     assert changes_for_run(db, _Cfg({}), "track_number_repair", {"file_paths": ["/m/x"]}) is None
     assert changes_for_run(db, _Cfg({"full_pass_days": 0}), "track_number_repair") is None
@@ -203,3 +204,24 @@ def test_chunks_skip_unchanged_albums(db, monkeypatch):
     got = list(ms.active_file_subject_chunks(db, None, allowed_paths={"/m/10/1.flac"},
                                              changes=run, read=lambda *a, **k: []))
     assert got == [[]] or got == []
+
+
+def test_small_libraries_keep_whole_passes(db, monkeypatch):
+    """below the size floor every run judges every album, as before: a
+    changed-only run would leave an album judged while a source was down
+    alone until the next whole pass"""
+    class _Cfg:
+        def __init__(self, floor=None):
+            self.floor = floor
+
+        def get(self, key, default=None):
+            if key == "repair.changed_only_min_files" and self.floor is not None:
+                return self.floor
+            return default
+
+    assert changes_for_run(db, _Cfg(), "track_number_repair") is None
+    assert changes_for_run(db, _Cfg(floor=10**9), "track_number_repair") is None
+    assert changes_for_run(db, _Cfg(floor=1), "track_number_repair") is not None
+    assert changes_for_run(db, _Cfg(floor=0), "track_number_repair") is not None
+    monkeypatch.setattr(album_changes, "CHANGED_ONLY_MIN_FILES", 1)
+    assert changes_for_run(db, _Cfg(), "track_number_repair") is not None

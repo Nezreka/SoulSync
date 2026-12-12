@@ -63,8 +63,8 @@ def _pass_done(conn, name: str) -> None:
     try:
         conn.execute("INSERT OR REPLACE INTO lib2_startup_passes (name, done_at) VALUES (?, ?)",
                      (name, time.time()))
-    except Exception:  # noqa: BLE001 - it simply runs again next start
-        pass
+    except Exception as exc:  # noqa: BLE001 - it simply runs again next start
+        logger.debug("startup pass %s not marked done: %s", name, exc)
 
 
 # --- Artists -----------------------------------------------------------------
