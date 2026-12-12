@@ -1639,21 +1639,27 @@ class RepairWorker:
             conn = self.db._get_connection()
             try:
                 marks = ','.join('?' for _ in NATIVE_SUBJECT_FINDING_TYPES)
-                cursor = conn.execute(
-                    f"DELETE FROM repair_findings WHERE status = 'pending' "
-                    f"AND finding_type IN ({marks}) "
+                legacy_subject = (
+                    f"status = 'pending' AND finding_type IN ({marks}) "
                     f"AND entity_id IS NOT NULL AND entity_id <> '' "
-                    f"AND entity_id NOT LIKE 'lib2:%'",
-                    tuple(sorted(NATIVE_SUBJECT_FINDING_TYPES)),
-                )
-                pruned = cursor.rowcount
+                    f"AND entity_id NOT LIKE 'lib2:%'")
                 # Track Number Repair's old folder scan named files, not
                 # tracks; its findings wrote tags and renamed files itself.
                 # The healer raises them again against the track
-                pruned += conn.execute(
-                    "DELETE FROM repair_findings WHERE status = 'pending' "
-                    "AND finding_type = 'track_number_mismatch' "
-                    "AND COALESCE(entity_id, '') = ''").rowcount
+                file_subject = ("status = 'pending' AND finding_type = 'track_number_mismatch' "
+                                "AND COALESCE(entity_id, '') = ''")
+                types = tuple(sorted(NATIVE_SUBJECT_FINDING_TYPES))
+                pruned = 0
+                # look with a plain read first: a DELETE takes the write lock
+                # before it searches, and on a large findings table that search
+                # ran at every startup with the lock held (79 s once, behind the
+                # startup writers) to delete nothing
+                for where, params in ((legacy_subject, types), (file_subject, ())):
+                    if conn.execute(f"SELECT 1 FROM repair_findings WHERE {where} LIMIT 1",
+                                    params).fetchone() is None:
+                        continue
+                    pruned += conn.execute(f"DELETE FROM repair_findings WHERE {where}",
+                                           params).rowcount
                 if pruned:
                     logger.info(
                         "Pruned %d pending findings whose subject predates "

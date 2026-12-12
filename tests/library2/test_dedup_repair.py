@@ -1353,3 +1353,38 @@ def test_three_rows_two_artists_link_only_within_each_artist(repair_db):
     assert links[uk] is None
     # the two american rows are one artist (one disagreeing id is a slip)
     assert {links[us_one], links[us_two]} in ({None, us_one}, {None, us_two})
+
+
+def test_the_sweep_after_a_scan_commits_each_fold(repair_db, monkeypatch):
+    """the post-scan sweep folds 100-200 rows; as one transaction it held the
+    write lock for seconds while it read its way to the next leftover"""
+    import core.library2.dedup_repair as dr
+    legacy_db, conn = repair_db
+    leftovers = []
+    for name in ("Labor Days", "Float", "Bazooka Tooth"):
+        artist = _artist(conn, f"Artist {name}")
+        album = _album(conn, artist, name)
+        leftover = conn.execute(
+            "INSERT INTO lib2_tracks(album_id, title, track_number, disc_number, duration) "
+            "VALUES(?, ?, 1, 1, 150000)", (album, f"{name} - Song")).lastrowid
+        kept = conn.execute(
+            "INSERT INTO lib2_tracks(album_id, title, track_number, disc_number, duration) "
+            "VALUES(?, 'Song', 1, 1, 150000)", (album,)).lastrowid
+        conn.execute("INSERT INTO lib2_track_files(track_id, path) VALUES(?, ?)",
+                     (kept, f"/m/{name}/01 - Song.flac"))
+        leftovers.append(leftover)
+    conn.commit()
+
+    open_at_read = []
+    real = dr._leftover_and_slot
+
+    def spy(c, track_id):
+        open_at_read.append(c.in_transaction)
+        return real(c, track_id)
+
+    monkeypatch.setattr(dr, "_leftover_and_slot", spy)
+    assert dr.fold_leftovers_after_scan(legacy_db) == 3
+    assert open_at_read == [False, False, False]
+    left = conn.execute(
+        f"SELECT COUNT(*) FROM lib2_tracks WHERE id IN ({','.join('?' * 3)})", leftovers).fetchone()[0]
+    assert left == 0
