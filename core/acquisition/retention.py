@@ -136,7 +136,6 @@ def prune_acquisition_journal(conn, *, days: int = DEFAULT_RETENTION_DAYS,
     cutoff = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(clock - days * 86400))
     has = tables.__contains__
     try:
-        conn.execute("BEGIN IMMEDIATE")
         # requests settled before the cutoff, with nothing of theirs still open
         open_import = (f"EXISTS (SELECT 1 FROM acquisition_imports i WHERE i.request_id=r.id "
                        f"AND i.status NOT IN ({_marks(SETTLED_IMPORTS)}))"
@@ -153,35 +152,80 @@ def prune_acquisition_journal(conn, *, days: int = DEFAULT_RETENTION_DAYS,
             params += SETTLED_IMPORTS
         if has("acquisition_grabs"):
             params += [*SETTLED_GRABS, cutoff]
-        conn.execute("CREATE TEMP TABLE IF NOT EXISTS _acq_prune_requests (id TEXT PRIMARY KEY)")
-        conn.execute("DELETE FROM _acq_prune_requests")
-        conn.execute(
-            f"""INSERT INTO _acq_prune_requests(id)
-                SELECT r.id FROM acquisition_requests r
-                 WHERE r.status IN ({_marks(SETTLED_REQUESTS)})
-                   AND COALESCE(r.completed_at, r.updated_at, r.created_at) < ?
-                   AND NOT {open_import} AND NOT {open_grab}""", params)
+        request_rows = (f"SELECT r.id FROM acquisition_requests r"
+                        f" WHERE r.status IN ({_marks(SETTLED_REQUESTS)})"
+                        f"   AND COALESCE(r.completed_at, r.updated_at, r.created_at) < ?"
+                        f"   AND NOT {open_import} AND NOT {open_grab}")
 
         # finished grabs before the cutoff, whose request (if any) goes too or is gone
+        grab_rows, gparams = "", []
         if has("acquisition_grabs"):
-            conn.execute("CREATE TEMP TABLE IF NOT EXISTS _acq_prune_grabs (download_id TEXT PRIMARY KEY)")
-            conn.execute("DELETE FROM _acq_prune_grabs")
             open_grab_import = (f"EXISTS (SELECT 1 FROM acquisition_imports i WHERE i.download_id=g.download_id "
                                 f"AND i.status NOT IN ({_marks(SETTLED_IMPORTS)}))"
                                 if has("acquisition_imports") else "0")
             gparams = [*SETTLED_GRABS, cutoff]
             if has("acquisition_imports"):
                 gparams += SETTLED_IMPORTS
-            conn.execute(
-                f"""INSERT INTO _acq_prune_grabs(download_id)
-                    SELECT g.download_id FROM acquisition_grabs g
-                     WHERE g.status IN ({_marks(SETTLED_GRABS)})
-                       AND COALESCE(g.updated_at, g.created_at) < ?
-                       AND NOT {open_grab_import}
-                       AND (g.acquisition_request_id IS NULL
-                            OR g.acquisition_request_id IN (SELECT id FROM _acq_prune_requests)
-                            OR g.acquisition_request_id NOT IN (SELECT id FROM acquisition_requests))""",
-                gparams)
+            grab_rows = (f"SELECT g.download_id FROM acquisition_grabs g"
+                         f" WHERE g.status IN ({_marks(SETTLED_GRABS)})"
+                         f"   AND COALESCE(g.updated_at, g.created_at) < ?"
+                         f"   AND NOT {open_grab_import}"
+                         f"   AND (g.acquisition_request_id IS NULL"
+                         f"        OR g.acquisition_request_id IN (SELECT id FROM _acq_prune_requests)"
+                         f"        OR g.acquisition_request_id NOT IN (SELECT id FROM acquisition_requests))")
+        candidate_rows = ("SELECT id FROM release_candidates"
+                          " WHERE (request_id IN (SELECT id FROM _acq_prune_requests) OR expires_at <= ?)")
+
+        # what goes is found by plain reads into TEMP tables, which take no
+        # lock on the database: the search for settled requests ran inside
+        # BEGIN IMMEDIATE and held every other writer 16 s (dec 12)
+        conn.execute("CREATE TEMP TABLE IF NOT EXISTS _acq_prune_requests (id TEXT PRIMARY KEY)")
+        conn.execute("DELETE FROM _acq_prune_requests")
+        conn.execute(f"INSERT INTO _acq_prune_requests(id) {request_rows}", params)
+        if has("acquisition_grabs"):
+            conn.execute("CREATE TEMP TABLE IF NOT EXISTS _acq_prune_grabs (download_id TEXT PRIMARY KEY)")
+            conn.execute("DELETE FROM _acq_prune_grabs")
+            conn.execute(f"INSERT INTO _acq_prune_grabs(download_id) {grab_rows}", gparams)
+        if has("release_candidates"):
+            conn.execute("CREATE TEMP TABLE IF NOT EXISTS _acq_prune_candidates (id TEXT PRIMARY KEY)")
+            conn.execute("DELETE FROM _acq_prune_candidates")
+            conn.execute(f"INSERT OR IGNORE INTO _acq_prune_candidates(id) {candidate_rows}", (clock,))
+        if getattr(conn, "in_transaction", False):
+            conn.commit()
+
+        found_in = ["_acq_prune_requests"]
+        if has("acquisition_grabs"):
+            found_in.append("_acq_prune_grabs")
+        if has("release_candidates"):
+            found_in.append("_acq_prune_candidates")
+        found = any(conn.execute(f"SELECT EXISTS(SELECT 1 FROM {table})").fetchone()[0]  # noqa: S608
+                    for table in found_in)
+        gate_ready = True
+        if has("acquisition_history"):
+            row = conn.execute("SELECT sql FROM sqlite_master WHERE type='trigger' "
+                               "AND name='trg_acquisition_history_no_delete'").fetchone()
+            gate_ready = (row is not None and "acquisition_history_prune_gate" in str(row[0] or "")
+                          and has("acquisition_history_prune_gate"))
+        if not found and gate_ready:
+            # nothing settled to delete: no write lock at all
+            if has("acquisition_history"):
+                stats["history"] = _prune_history(conn, cutoff, has("acquisition_grabs"))
+            if any(stats.values()):
+                logger.info("Acquisition journal pruned (older than %s days): %s", days, stats)
+            return stats
+
+        conn.execute("BEGIN IMMEDIATE")
+        # the rows found above are checked again under the lock, by key, so
+        # one that changed in between (a grab reopened, an import started) stays
+        conn.execute(f"DELETE FROM _acq_prune_requests WHERE id NOT IN "
+                     f"({request_rows} AND r.id IN (SELECT id FROM _acq_prune_requests))", params)
+        if has("acquisition_grabs"):
+            conn.execute(f"DELETE FROM _acq_prune_grabs WHERE download_id NOT IN "
+                         f"({grab_rows} AND g.download_id IN (SELECT download_id FROM _acq_prune_grabs))",
+                         gparams)
+        if has("release_candidates"):
+            conn.execute(f"DELETE FROM _acq_prune_candidates WHERE id NOT IN "
+                         f"({candidate_rows} AND id IN (SELECT id FROM _acq_prune_candidates))", (clock,))
 
         if has("acquisition_imports"):
             cur = conn.execute(
@@ -195,14 +239,6 @@ def prune_acquisition_journal(conn, *, days: int = DEFAULT_RETENTION_DAYS,
             stats["grabs"] = max(cur.rowcount, 0)
 
         # decisions go with their request, or with a candidate that is going
-        if has("release_candidates"):
-            conn.execute("CREATE TEMP TABLE IF NOT EXISTS _acq_prune_candidates (id TEXT PRIMARY KEY)")
-            conn.execute("DELETE FROM _acq_prune_candidates")
-            conn.execute(
-                """INSERT OR IGNORE INTO _acq_prune_candidates(id)
-                   SELECT id FROM release_candidates
-                    WHERE request_id IN (SELECT id FROM _acq_prune_requests) OR expires_at <= ?""",
-                (clock,))
         if has("candidate_decision_runs"):
             run_where = "request_id IN (SELECT id FROM _acq_prune_requests)"
             if has("release_candidates"):

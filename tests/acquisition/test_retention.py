@@ -206,3 +206,75 @@ def test_old_history_is_found_before_the_write_lock_is_taken(conn, monkeypatch):
             assert "SELECT rowid" not in sql
         elif inside and sql.lstrip().upper().startswith("SELECT ROWID FROM ACQUISITION_HISTORY"):
             raise AssertionError("searched the journal while holding the write lock")
+
+
+def _under_lock(statements):
+    inside, seen = False, []
+    for sql in statements:
+        if sql.startswith("BEGIN IMMEDIATE"):
+            inside = True
+        elif sql == "COMMIT":
+            inside = False
+        elif inside:
+            seen.append(sql.lstrip())
+    return seen
+
+
+def test_settled_requests_are_found_before_the_write_lock_is_taken(conn):
+    """the search for settled requests ran inside BEGIN IMMEDIATE (16 s on a
+    large journal, every other writer queued); under the lock only the rows
+    already found are checked again by key and deleted"""
+    _request(conn, "old-done", "completed")
+    _request(conn, "open", "pending")
+    _grab(conn, "dl-old", "old-done", "completed")
+    _candidate(conn, "cand-old", "old-done")
+    conn.commit()
+    statements = []
+    conn.set_trace_callback(statements.append)
+    stats = prune_acquisition_journal(conn, days=30)
+    conn.set_trace_callback(None)
+    assert stats["requests"] == 1 and stats["grabs"] == 1
+    assert _ids(conn, "acquisition_requests") == {"open"}
+    for sql in _under_lock(statements):
+        if "INTO _acq_prune_" in sql:
+            raise AssertionError("searched for what to prune while holding the write lock: " + sql[:80])
+        if sql.startswith("DELETE FROM _acq_prune_requests WHERE"):
+            assert "r.id IN (SELECT id FROM _acq_prune_requests)" in sql
+
+
+def test_nothing_settled_takes_no_write_lock(conn):
+    _request(conn, "open", "pending")
+    conn.commit()
+    prune_acquisition_journal(conn, days=30)   # first run sets up the history gate
+    statements = []
+    conn.set_trace_callback(statements.append)
+    prune_acquisition_journal(conn, days=30)
+    conn.set_trace_callback(None)
+    assert not [s for s in statements if s.startswith("BEGIN IMMEDIATE")]
+    assert _ids(conn, "acquisition_requests") == {"open"}
+
+
+def test_a_request_reopened_after_it_was_found_stays(conn, monkeypatch):
+    """between the read and the lock a grab of the request reopens: the check
+    under the lock keeps the request"""
+    import core.acquisition.retention as ret
+    _request(conn, "req", "completed")
+    _grab(conn, "dl", "req", "completed")
+    conn.commit()
+    real_execute_marker = {"done": False}
+    real = conn.execute
+
+    class Wrapped:
+        def __getattr__(self, name):
+            return getattr(conn, name)
+
+        def execute(self, sql, *a):
+            if sql.startswith("BEGIN IMMEDIATE") and not real_execute_marker["done"]:
+                real_execute_marker["done"] = True
+                real("UPDATE acquisition_grabs SET status='downloading' WHERE download_id='dl'")
+                conn.commit()
+            return real(sql, *a)
+
+    ret.prune_acquisition_journal(Wrapped(), days=30)
+    assert _ids(conn, "acquisition_requests") == {"req"}
+    assert _ids(conn, "acquisition_grabs", "download_id") == {"dl"}

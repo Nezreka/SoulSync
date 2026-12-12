@@ -706,20 +706,34 @@ def reconcile_persistent_grabs(
     applied = 0
     if not dry_run:
         for index, decision in enumerate(decisions):
+            # outside a caller's transaction each decision is its own write
+            # transaction, taken before its reads: a SAVEPOINT began a
+            # deferred one that read the grab and request first, and when
+            # another writer committed in between, the first write failed at
+            # once with "database is locked" (a stale WAL snapshot never waits
+            # on the busy timeout) - most runs on a busy install
+            own = not getattr(conn, "in_transaction", False)
             savepoint = f"persistent_reconcile_{index}"
-            conn.execute(f"SAVEPOINT {savepoint}")
+            conn.execute("BEGIN IMMEDIATE" if own else f"SAVEPOINT {savepoint}")
             try:
                 if _apply_decision(conn, decision):
                     applied += 1
-                conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+                conn.execute("COMMIT" if own else f"RELEASE SAVEPOINT {savepoint}")
             except (KeyError, ValueError) as exc:
-                conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
-                conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+                if own:
+                    conn.execute("ROLLBACK")
+                else:
+                    conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                    conn.execute(f"RELEASE SAVEPOINT {savepoint}")
                 logger.warning(
                     "Persistent grab %s changed during reconciliation: %s",
                     decision.download_id,
                     exc,
                 )
+            except BaseException:
+                if own and getattr(conn, "in_transaction", False):
+                    conn.execute("ROLLBACK")
+                raise
     counts = Counter(decision.reason for decision in decisions)
     counts.update(
         {f"action:{action}": count for action, count in Counter(

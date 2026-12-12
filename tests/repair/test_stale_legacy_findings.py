@@ -222,3 +222,24 @@ def test_a_finding_with_no_subject_at_all_still_retags_the_file(tmp_path: Path):
         {'correct_track_num': 7, '_test_tag_writer': written.update})
 
     assert result.get('stale_subject') is not True
+
+
+def test_the_prune_takes_no_write_lock_when_nothing_is_stale(tmp_path: Path):
+    """the startup prune ran its DELETEs every start; a DELETE takes the write
+    lock before it searches, so on a large findings table it held the lock for
+    the whole search to delete nothing"""
+    db = _db(tmp_path)
+    _pending(db, 'dead_file_cleaner', 'dead_file', 'lib2:1')
+    statements = []
+    real = db._get_connection
+
+    def traced():
+        conn = real()
+        conn.set_trace_callback(statements.append)
+        return conn
+
+    db._get_connection = traced
+    RepairWorker._prune_stale_legacy_findings(_worker(db, tmp_path))
+
+    assert not [s for s in statements if s.lstrip().upper().startswith(('DELETE', 'BEGIN'))]
+    assert _surviving(db) == {('dead_file', 'lib2:1')}
