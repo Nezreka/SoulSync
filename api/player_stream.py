@@ -140,7 +140,9 @@ def _declared_plays():
     def split(raw):
         return {x.strip().lower() for x in str(raw or "").split(",") if x.strip()}
     containers = {c if c.startswith(".") else "." + c for c in split(raw_c)}
-    video = {_norm(c) for c in split(request.args.get("codecs"))} | {"h264"}
+    # vcodecs: every video codec it decodes, software ones too (the android
+    # app); codecs alone is auto quality's list, hardware only there
+    video = {_norm(c) for c in split(request.args.get("vcodecs") or request.args.get("codecs"))} | {"h264"}
     audio = {_norm(c) for c in split(raw_a)} | {"aac"}
     return containers, video, audio
 

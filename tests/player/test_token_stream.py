@@ -405,6 +405,22 @@ def test_a_device_gets_only_what_it_cant_decode_converted(route, monkeypatch):
     assert plan.copy_video is False
 
 
+def test_vcodecs_is_the_direct_play_list_when_sent(route, monkeypatch):
+    """the android app sends codecs for auto (hardware decoders only) and
+    vcodecs for direct play (software ones too): a vp9 file its software
+    decoder plays isn't converted because auto's list left vp9 out"""
+    client, state, _ = route
+    _converting(monkeypatch, state)
+    import core.player.playable as P_
+    _file_is(P_.resolve("movie", "5"), "vp9", "ac3")
+    android = "&containers=mkv,mp4&codecs=h264,hevc&vcodecs=h264,hevc,vp9&acodecs=aac,ac3"
+    body = client.get("/api/player/playable/movie/5?q=original" + android).get_json()
+    assert body["verdict"]["verdict"] == "yes" and "transcode" not in body
+    # without vcodecs, codecs is the list (the roku sends one for both)
+    body = client.get("/api/player/playable/movie/5?q=original&containers=mkv&codecs=h264&acodecs=aac,ac3").get_json()
+    assert body["verdict"]["verdict"] == "no"
+
+
 def test_without_a_declaration_the_browser_rules_stand(route, monkeypatch):
     client, state, _ = route
     _converting(monkeypatch, state)
