@@ -113,6 +113,16 @@ def requested_books(profile_id, db=None) -> list:
     return [str(r.get("item_key") or "") for r in rows]
 
 
+def open_book_requests(db=None) -> list:
+    """every profile's book asks still open: waiting for an answer or for a
+    release pick (#2636). [{asin, profile_id, status}]"""
+    db = _music_db(db)
+    rows = (db.list_media_requests(status="pending", kind=AUDIOBOOK)
+            + db.list_media_requests(status="awaiting_selection", kind=AUDIOBOOK))
+    return [{"asin": str(r.get("item_key") or ""), "profile_id": int(r.get("profile_id") or 0),
+             "status": r.get("status")} for r in rows if r.get("item_key")]
+
+
 def file_book_request(profile_id, book: Mapping[str, Any], narrator_mode: str, db=None, source: str = ""):
     """file one book ask. (request id, None) or (None, "already") when the
     same book is already waiting, (None, "failed") when it couldn't be saved.

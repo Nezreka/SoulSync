@@ -244,3 +244,22 @@ def test_a_cancelled_request_waiting_for_an_admin_is_withdrawn(db):
                        audiobook_db=_Books(), book_lookup=lambda asin: {}, mode_of=lambda pid: "ask")
     assert out["cancelled"][0]["result"] == "withdrawn"
     assert db.list_media_requests(profile_id=kid, status="pending") == []
+
+
+# ── #2636: someone else's interest in a book, for an admin ────────────────────
+
+def test_the_household_map_names_who_has_it_and_skips_your_own(tmp_path, monkeypatch, db):
+    import api.audiobooks as ab
+    from core.audiobook_database import AudiobookDatabase
+    from core.requests.media import file_book_request
+    import core.requests.media as media
+    books = AudiobookDatabase(str(tmp_path / "audiobooks.db"))
+    kid = db.create_profile("Kid", avatar_color="#fff", is_admin=False)
+    file_book_request(kid, {"asin": "B1", "title": "The Witch"}, "exact", db=db)
+    books.add_to_wishlist({"asin": "B2", "title": "Dune"}, profile_id=kid)
+    books.add_to_wishlist({"asin": "B3", "title": "Mine"}, profile_id=1)
+    monkeypatch.setattr(media, "_music_db", lambda d=None: db)
+    monkeypatch.setattr(ab, "_profile_names", lambda: {1: "Admin", kid: "Kid"})
+    out = ab._household(books, 1)
+    assert out == {"B1": {"state": "pending", "profile_id": kid, "name": "Kid"},
+                   "B2": {"state": "wanted", "profile_id": kid, "name": "Kid"}}

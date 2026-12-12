@@ -278,6 +278,7 @@ interface WishlistResponse {
   /** every profile's books, for an admin who asked (#2640) */
   everyone?: boolean;
   can_see_everyone?: boolean;
+  household?: Record<string, HouseholdBook>;
   error?: string;
 }
 
@@ -306,6 +307,25 @@ export interface AudiobookWishlistView {
   everyone?: boolean;
   /** an admin: may switch to every profile's books */
   canSeeEveryone?: boolean;
+  /** an admin: books another profile already asked for or wants (#2636) */
+  household?: Record<string, HouseholdBook>;
+}
+
+/** someone else's open interest in a book: a request or a wishlist row (#2636) */
+export interface HouseholdBook {
+  state: 'pending' | 'awaiting_selection' | 'wanted' | 'searching' | 'grabbed' | 'failed' | string;
+  profile_id: number;
+  name: string;
+}
+
+/** what a book page says about it, and where that leads */
+export function householdWords(h: HouseholdBook): { label: string; to: string } {
+  const who = h.name || 'someone';
+  if (h.state === 'pending') return { label: `Requested by ${who}`, to: '/requests' };
+  if (h.state === 'awaiting_selection')
+    return { label: `Approved for ${who}, waiting for a release pick`, to: '/requests' };
+  if (h.state === 'grabbed') return { label: `Downloading for ${who}`, to: '/wishlist' };
+  return { label: `On ${who}'s wishlist`, to: '/wishlist' };
 }
 
 /** ?profile_id= for acting on another profile's wish (an admin, #2640) */
@@ -339,6 +359,7 @@ export async function fetchWishlist(everyone = false): Promise<AudiobookWishlist
       requested: Array.isArray(data.requested) ? data.requested.map(String) : [],
       everyone: Boolean(data.everyone),
       canSeeEveryone: Boolean(data.can_see_everyone),
+      household: data.household ?? {},
     };
   } catch (err) {
     console.error('Failed to load the audiobook wishlist:', err);
