@@ -25703,6 +25703,14 @@ def _spotify_resume_pre_check():
     return None
 
 
+def _amazon_resume_pre_check():
+    """Amazon only runs against a self-hosted T2Tunes: resuming with no
+    amazon.base_url (or the dead public host) would just error per artist (#2631)."""
+    if not _amazon_host_configured(config_manager):
+        return (400, 'Set amazon.base_url to your self-hosted T2Tunes instance first, the public host is gone')
+    return None
+
+
 _register_enrichment_services([
     _EnrichmentService(
         id='musicbrainz', display_name='MusicBrainz',
@@ -25764,6 +25772,7 @@ _register_enrichment_services([
         id='amazon', display_name='Amazon Music',
         worker_getter=lambda: amazon_worker,
         config_paused_key='amazon_enrichment_paused',
+        pre_resume_check=_amazon_resume_pre_check,
     ),
     _EnrichmentService(
         id='jiosaavn', display_name='JioSaavn',
