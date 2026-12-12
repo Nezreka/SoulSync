@@ -11816,6 +11816,15 @@ class VideoDatabase:
                     "WHERE e.show_id=?", (sid,))]
                 if paths and all(in_soulsync_folder(p) for p in paths):
                     out["show"].append(int(sid))
+            # a title named after the bin itself, with or without file rows
+            # left (plex's "ss recycle", #2643)
+            from core.video.recycle import is_soulsync_folder_title
+            for kind, table in (("movie", "movies"), ("show", "shows")):
+                for rid, title in conn.execute(
+                        f"SELECT id, title FROM {table} WHERE title LIKE '%recycle%' "
+                        "OR title LIKE '%quarantine%' OR title LIKE '%staging%'"):
+                    if is_soulsync_folder_title(title) and int(rid) not in out[kind]:
+                        out[kind].append(int(rid))
             return out
         finally:
             conn.close()
