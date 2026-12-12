@@ -26507,6 +26507,10 @@ app.register_blueprint(_bp_sp())
 from api.video import create_video_blueprint as _create_video_blueprint
 app.register_blueprint(_create_video_blueprint(), url_prefix='/api/video')
 
+# Games side API (isolated: reads database/games_library.db only, never music/video)
+from api.games import create_games_blueprint as _create_games_blueprint
+app.register_blueprint(_create_games_blueprint(), url_prefix='/api/games')
+
 # Podcasts API (isolated: public discovery, RSS parsing, episode downloads)
 from api.podcasts import create_podcasts_blueprint as _create_podcasts_blueprint
 app.register_blueprint(_create_podcasts_blueprint())

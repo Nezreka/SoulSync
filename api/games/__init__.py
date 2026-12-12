@@ -1,0 +1,127 @@
+"""SoulSync — GAMES side API package (isolated).
+
+A SEPARATE Flask blueprint from the music API (api_v1) and the video API
+(api/video). It reads only database/games_library.db via the games
+service layer (core.games.service.GamesLibrary) and imports nothing
+from the music or video API layers. Registered in web_server.py with a
+single additive line at url_prefix '/api/games', so music and video
+routing are untouched.
+
+Routes are thin adapters: every answer comes from the service layer
+(setup state, dashboard, library pages, game detail, catalog search,
+import, enrichment) — no games business logic lives here.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+from pathlib import Path
+
+from flask import Blueprint
+
+from utils.logging_config import get_logger
+
+logger = get_logger("games_api")
+
+# Lazily-created, process-wide GamesLibrary handle (the api.video
+# get_video_db pattern). GamesDatabase itself guards schema init
+# once-per-path, so this just avoids rebuilding the wrapper.
+_games_library = None
+_games_library_lock = threading.Lock()
+
+
+def get_games_library():
+    """Return the shared GamesLibrary instance (created on first use)."""
+    global _games_library
+    lib = _games_library
+    if lib is None:
+        with _games_library_lock:
+            lib = _games_library
+            if lib is None:
+                from core.games.service import GamesLibrary
+
+                lib = GamesLibrary()
+                if _games_library is None:
+                    _games_library = lib
+    return lib
+
+
+# Art files are addressed by their cache key — the sha256 hex the art
+# cache names its files with (core/games/artcache.py). A payload never
+# carries a filesystem path to the browser, and the art route accepts
+# nothing but a key, so there is no path for a request to traverse.
+_ART_KEY_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def art_key_for_path(local_path) -> str | None:
+    """The cache key for a recorded art file, or None when the recorded
+    path is not a cache file (its stem is not a sha256 hex)."""
+    if not local_path:
+        return None
+    stem = Path(str(local_path)).stem
+    return stem if _ART_KEY_RE.match(stem) else None
+
+
+def art_url(local_path) -> str | None:
+    """The /api/games/art URL for a recorded art file, or None."""
+    key = art_key_for_path(local_path)
+    return f"/api/games/art/{key}" if key else None
+
+
+def json_object_body():
+    """The request's JSON body as a dict: ``(body, None)`` or an error.
+
+    An absent body reads as an empty dict (the routes' own field
+    checks then answer). A body that IS present but is not a JSON
+    object — an array, a string, unparseable — is a 400: the action
+    routes read fields with .get(), and calling that on a list 500s.
+    """
+    from flask import jsonify, request
+
+    if not request.data:
+        return {}, None
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return None, (jsonify({"error": "a JSON object body is required"}), 400)
+    return body, None
+
+
+def setup_gate(library):
+    """None when games setup is complete, else a 409 naming what's missing.
+
+    The read routes sit behind this: until the required IGDB +
+    ScreenScraper setup exists (docs/design-games.md §3) the section
+    is in its finish-setup state, and the API says so instead of
+    serving a library the UI would only have to gate again. Setup,
+    settings, import, enrich and art stay open — they are how setup
+    gets finished, and DATs/imports need no credentials.
+    """
+    from flask import jsonify
+
+    state = library.setup_state()
+    if state["ready"]:
+        return None
+    return jsonify({
+        "error": "games setup is not complete",
+        "missing": state["missing"],
+        "setup_required": True,
+    }), 409
+
+
+def create_games_blueprint() -> Blueprint:
+    """Build the isolated /api/games blueprint with all games sub-routes."""
+    bp = Blueprint("games_api", __name__)
+
+    from .actions import register_routes as reg_actions
+    from .art import register_routes as reg_art
+    from .dashboard import register_routes as reg_dashboard
+    from .library import register_routes as reg_library
+    from .setup import register_routes as reg_setup
+
+    reg_setup(bp)
+    reg_dashboard(bp)
+    reg_library(bp)
+    reg_art(bp)
+    reg_actions(bp)
+    return bp

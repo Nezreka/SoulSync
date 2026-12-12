@@ -56,8 +56,9 @@ CREATE TABLE IF NOT EXISTS game_settings (
 
 -- Owned copies: one row per catalog rom the importer has filed into the
 -- library (the filed bytes were hash-verified at filing time — see
--- core/games/importer.py). Owned vs missing for a game is "does any of
--- its roms have a row here".
+-- core/games/importer.py). Owned vs missing for a game follows
+-- Boulder's rule: a game is owned only when ALL of its roms have a row
+-- here (a partially filed set is progress, not ownership).
 CREATE TABLE IF NOT EXISTS game_owned_files (
     id          INTEGER PRIMARY KEY,
     rom_id      INTEGER NOT NULL UNIQUE REFERENCES game_roms(id) ON DELETE CASCADE,

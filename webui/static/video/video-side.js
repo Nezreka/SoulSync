@@ -34,6 +34,7 @@
     var SIDE_KEY = 'soulsync_side';
     var MUSIC_SUBTITLE = 'Music Sync & Manager';
     var VIDEO_SUBTITLE = 'Movies, TV & YouTube';
+    var GAMES_SUBTITLE = 'Retro Games & Emulation';
     var DEFAULT_VIDEO_PAGE = 'video-dashboard';
 
     // ── URL routing — REAL links, mirroring music's /artist-detail/<source>/<id>.
@@ -217,7 +218,8 @@
 
     function readSide() {
         try {
-            return localStorage.getItem(SIDE_KEY) === 'video' ? 'video' : 'music';
+            var stored = localStorage.getItem(SIDE_KEY);
+            return stored === 'video' ? 'video' : stored === 'games' ? 'games' : 'music';
         } catch (e) {
             return 'music';
         }
@@ -577,6 +579,11 @@
     }
 
     // a React page on its video view (/tools?media=video, /active-downloads?media=video...)
+    function isGamesPath() {
+        var path = (window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname);
+        return path === '/games' || path.indexOf('/games/') === 0;
+    }
+
     function onSharedVideoUrl() {
         var path = (window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname).replace(/\/+$/, '');
         if (parseSharedPath(path, window.location.search)) return true;
@@ -619,7 +626,7 @@
     function applySide(side) {
         document.body.setAttribute('data-side', side);
         var subtitle = document.querySelector('.sidebar-header .app-subtitle');
-        if (subtitle) subtitle.textContent = side === 'video' ? VIDEO_SUBTITLE : MUSIC_SUBTITLE;
+        if (subtitle) subtitle.textContent = side === 'video' ? VIDEO_SUBTITLE : side === 'games' ? GAMES_SUBTITLE : MUSIC_SUBTITLE;
         var toggleButtons = document.querySelectorAll('.side-toggle-btn');
         for (var i = 0; i < toggleButtons.length; i++) {
             toggleButtons[i].classList.toggle(
@@ -631,6 +638,26 @@
     }
 
     function switchSide(side, opts) {
+        if (side === 'games') {
+            // Games is its own React section, not a music/video side: it is
+            // not part of the per-profile side system (sideAllowed knows only
+            // music/video), so it skips that gate — the games page itself is
+            // guarded by the shell bridge like every other React page.
+            persistSide('games');
+            applySide('games');
+            if (onPlayerNow()) return;
+            try {
+                var gamesRouter = window.SoulSyncWebRouter;
+                if (gamesRouter && typeof gamesRouter.navigateToPage === 'function') {
+                    gamesRouter.navigateToPage('games');
+                    return;
+                }
+            } catch (e) { /* fall through to a real redirect */ }
+            var gamesPath = window.SoulSyncURL && typeof window.SoulSyncURL.resolve === 'function'
+                ? window.SoulSyncURL.resolve('/games') : '/games';
+            try { window.location.assign(gamesPath); } catch (e2) { window.location.href = gamesPath; }
+            return;
+        }
         if (side !== 'music' && side !== 'video') return;
         // Per-profile side access: a profile locked to one side can't switch
         // away from it. `force` is the profile-apply path (init.js) moving the
@@ -640,6 +667,16 @@
         applySide(side);
         // the profile-apply force switch runs on /player too: flip the chrome, stay put
         if (onPlayerNow()) return;
+        if (side === 'music' && isGamesPath()) {
+            // Leaving the games section for music: games pages are React, so
+            // route home through the shell router — a bare replaceState would
+            // leave the games page mounted under the music chrome.
+            var gamesHome = typeof getProfileHomePage === 'function' ? getProfileHomePage() : 'dashboard';
+            try {
+                var musicRouter = window.SoulSyncWebRouter;
+                if (musicRouter && typeof musicRouter.navigateToPage === 'function') { musicRouter.navigateToPage(gamesHome); return; }
+            } catch (e) { /* fall through to the generic handling below */ }
+        }
         if (side === 'video') {
             // Land on the last-active video page and give it a real URL.
             var active = document.querySelector('.video-nav .nav-button.active');
@@ -794,10 +831,14 @@
         if (defaultNav) defaultNav.classList.add('active');
 
         var bootSide = (bootDetail || bootPage || bootShared) ? 'video' : readSide();
+        // A /games deep link boots on the games side whatever was persisted:
+        // games is its own section, outside the music/video side system.
+        if (BOOT_PATH === '/games' || BOOT_PATH.indexOf('/games/') === 0) bootSide = 'games';
         // Side access: if the profile is already known at boot (fast path),
         // land straight on the allowed side. When the profile loads later, the
         // profile-apply in init.js force-switches — this just avoids the flash.
-        if (!sideAllowed(bootSide)) bootSide = bootSide === 'video' ? 'music' : 'video';
+        // (games skips the flip: sideAllowed only knows music/video.)
+        if (bootSide !== 'games' && !sideAllowed(bootSide)) bootSide = bootSide === 'video' ? 'music' : 'video';
         applySide(bootSide);
 
         // On the video side without a detail deep link, show the initial page (the

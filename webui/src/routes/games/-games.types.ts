@@ -1,0 +1,180 @@
+/**
+ * The /api/games payloads (api/games in the server tree), typed to the
+ * shapes the routes return. Credentials never appear here: the settings
+ * surface is write-only, so setup carries configured booleans only.
+ */
+
+export interface GamesSetup {
+  ready: boolean;
+  /** human labels for the required pieces still missing */
+  missing: string[];
+  configured: { igdb: boolean; screenscraper: boolean };
+  credentials: {
+    igdb_client_id: boolean;
+    igdb_client_secret: boolean;
+    screenscraper_user: boolean;
+    screenscraper_password: boolean;
+    screenscraper_dev_id: boolean;
+    screenscraper_dev_password: boolean;
+  };
+  folders: {
+    library_folder: string | null;
+    bios_folder: string | null;
+    dat_folder: string | null;
+  };
+  dat: {
+    available: boolean;
+    systems: Array<{ code: string; name: string; games: number; roms: number }>;
+  };
+}
+
+/** the settings POST body: any subset; a credential left out is untouched */
+export interface GamesSettingsBody {
+  igdb_client_id?: string;
+  igdb_client_secret?: string;
+  screenscraper_user?: string;
+  screenscraper_password?: string;
+  screenscraper_dev_id?: string;
+  screenscraper_dev_password?: string;
+  library_folder?: string;
+  bios_folder?: string;
+  dat_folder?: string;
+}
+
+export interface GamesSystemStat {
+  code: string;
+  name: string;
+  dat_source: string;
+  games: number;
+  roms: number;
+  owned_games: number;
+  partial_games: number;
+  /** fully-owned share of the catalog, 0..1 */
+  completeness: number;
+}
+
+export interface GamesRecentImport {
+  id: number;
+  rom_id: number;
+  size: number | null;
+  imported_at: string;
+  rom_name: string;
+  game_id: number;
+  game_name: string;
+  system: string;
+}
+
+export interface GamesDashboard {
+  systems: GamesSystemStat[];
+  totals: {
+    games: number;
+    owned_games: number;
+    partial_games: number;
+    roms: number;
+    completeness: number;
+  };
+  recently_imported: GamesRecentImport[];
+}
+
+export interface GamesLibraryItem {
+  id: number;
+  system_id: number;
+  system: string;
+  name: string;
+  region: string | null;
+  revision: string | null;
+  rom_count: number;
+  roms_owned: number;
+  roms_total: number;
+  /** true only when the full rom set is filed (Boulder's rule) */
+  owned: boolean;
+  enrichment_state: string;
+  /** the /api/games/art URL for the cached boxart — the server never
+   * sends the cached file's filesystem path */
+  boxart_url: string | null;
+}
+
+export interface GamesLibraryPage {
+  items: GamesLibraryItem[];
+  total: number;
+  page: number;
+  per_page: number;
+  pages: number;
+}
+
+export interface GamesArt {
+  id: number;
+  game_id: number;
+  kind: string;
+  source: string;
+  source_url: string | null;
+  fetched_at: string;
+  /** the /api/games/art URL the file is served from (no local path) */
+  url: string | null;
+}
+
+export interface GamesRom {
+  id: number;
+  game_id: number;
+  name: string;
+  size: number | null;
+  crc32: string | null;
+  md5: string | null;
+  sha1: string | null;
+  owned: boolean;
+  owned_file: {
+    id: number;
+    rom_id: number;
+    /** the name the copy was filed as — never its absolute path */
+    filename: string | null;
+    size: number | null;
+    sha1: string | null;
+    imported_at: string;
+  } | null;
+}
+
+export interface GamesMetadata {
+  igdb_id: number | null;
+  name: string | null;
+  slug: string | null;
+  summary: string | null;
+  /** a JSON array string from the server, or null */
+  genres: string | null;
+  release_date: string | null;
+  developer: string | null;
+  publisher: string | null;
+  rating: number | null;
+  max_players_offline: number | null;
+  max_players_online: number | null;
+  coop: number | null;
+  splitscreen: number | null;
+  cover_url: string | null;
+  enrichment_state: string;
+  enrichment_error: string | null;
+  enriched_at: string | null;
+}
+
+export interface GamesDetail extends GamesLibraryItem {
+  metadata: GamesMetadata | null;
+  art: GamesArt[];
+  roms: GamesRom[];
+}
+
+export interface GamesImportReport {
+  system: string;
+  library_folder: string;
+  imported: Array<{ source: string; filed_as: string }>;
+  already_present: string[];
+  skipped: Array<{ source: string; entry: string; status: string; reason: string }>;
+  failed: Array<{ source: string; entry: string; status: string; reason: string; error: string }>;
+  counts: { imported: number; already_present: number; skipped: number; failed: number };
+}
+
+export interface GamesEnrichOutcome {
+  game_id: number;
+  state: string;
+  metadata: boolean;
+  art: Record<string, string>;
+  errors: string[];
+  notes: string[];
+}

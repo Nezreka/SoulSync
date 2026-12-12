@@ -67,6 +67,13 @@ any other data. Consequence: the catalog knows the *complete* universe of
 known dumps per system, so "missing" is computable everywhere (dashboard
 completeness %, missing-from-set reports, wishlist-from-missing).
 
+**Owned means the full rom set** (Boulder, Dec 12, 2026): a game counts
+as owned only when *every* catalog rom for it is filed — one disc of a
+two-disc game is partial progress, not ownership. Surfaces carry
+roms_owned / roms_total alongside the owned flag so partial sets show
+as in-progress, and dashboard completeness counts fully-owned games
+only.
+
 **Layer 2 — metadata (descriptions, art, ratings).**
 A stack, like music's multi-source model:
 - **IGDB** (primary structured data): summary, genres, release dates,

@@ -62,6 +62,33 @@ def test_blank_and_whitespace_values_count_as_missing(tmp_path: Path) -> None:
     assert "IGDB client id" in lib.setup_state()["missing"]
 
 
+def test_update_stores_a_credential_verbatim_and_empty_clears_it(
+    tmp_path: Path,
+) -> None:
+    """L4: whitespace can be part of a password — a save stores the
+    credential exactly as typed, reads it back exactly, and an empty
+    string still clears it."""
+    lib = _library(tmp_path)
+    settings = GamesSettings(lib.db)
+    padded = "  pass word with trailing space "
+    written = settings.update({"screenscraper_password": padded})
+    assert written == ["screenscraper_password"]
+    assert lib.db.get_setting("screenscraper_sspassword") == padded
+    assert settings.screenscraper_password == padded
+    # An empty string clears; the field reads back as unset.
+    settings.update({"screenscraper_password": ""})
+    assert lib.db.get_setting("screenscraper_sspassword") == ""
+    assert settings.screenscraper_password is None
+
+
+def test_update_still_trims_folder_values(tmp_path: Path) -> None:
+    """L4: only credentials are verbatim — folder paths keep the trim."""
+    lib = _library(tmp_path)
+    settings = GamesSettings(lib.db)
+    settings.update({"library_folder": "  /roms/games  "})
+    assert settings.library_folder == "/roms/games"
+
+
 def test_dev_credentials_are_optional_and_read_when_present(tmp_path: Path) -> None:
     lib = _library(tmp_path)
     settings = GamesSettings(lib.db)

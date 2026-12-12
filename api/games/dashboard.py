@@ -1,0 +1,42 @@
+"""Games dashboard endpoint.
+
+GET /api/games/dashboard -> per-system catalog size, owned counts and
+completeness, plus the most recent imports. Completeness follows
+Boulder's owned rule (docs/design-games.md §3): only fully-owned games
+count as owned; partially filed games surface as their own count.
+
+Recent-import rows are projected before they leave: the rom's name,
+game and system are the client's business, the filed copy's absolute
+path is not. Behind the setup gate like the other reads — 409 naming
+the missing pieces until setup is complete. A failure is a logged
+500, never an empty 200 dressed up as an empty library.
+"""
+
+from __future__ import annotations
+
+from flask import jsonify
+
+from core.permissions import signed_in
+from utils.logging_config import get_logger
+
+logger = get_logger("games_api.dashboard")
+
+
+def register_routes(bp):
+    @bp.route("/dashboard", methods=["GET"])
+    @signed_in
+    def games_dashboard():
+        from . import get_games_library, setup_gate
+
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        try:
+            payload = library.dashboard()
+        except Exception:
+            logger.exception("games dashboard failed")
+            return jsonify({"error": "dashboard failed"}), 500
+        for entry in payload["recently_imported"]:
+            entry.pop("path", None)
+        return jsonify(payload)

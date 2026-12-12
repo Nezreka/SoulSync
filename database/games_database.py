@@ -325,27 +325,51 @@ class GamesDatabase:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def list_systems(self) -> list[dict]:
+        """Every catalog system, in code order."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, code, name, dat_source FROM game_systems ORDER BY code"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def list_games(self, system_id: int | None = None) -> list[dict]:
         """Every catalog game, each with owned/missing and enrichment state."""
         return self.search_games("", system_id=system_id, limit=None)
 
     def search_games(
-        self, query: str, system_id: int | None = None, limit: int | None = 100
+        self,
+        query: str,
+        system_id: int | None = None,
+        limit: int | None = 100,
+        *,
+        offset: int = 0,
+        owned: bool | None = None,
     ) -> list[dict]:
         """Catalog games whose name contains ``query``.
 
         Matching is ASCII case-insensitive — SQLite LIKE semantics,
         nothing more (no Unicode case folding).
 
-        Each row carries ``owned`` (a verified copy of any of the game's
-        roms is on file), ``rom_count``, and the enrichment state
-        ('pending' when the game has never been attempted).
+        Each row carries ``owned``, ``roms_owned`` and ``roms_total``
+        (plus the ``rom_count`` alias of the total), and the enrichment
+        state ('pending' when the game has never been attempted).
+        Owned means the FULL rom set is filed (Boulder's rule,
+        docs/design-games.md §3): every catalog rom of the game has a
+        verified copy on file. A partially filed game — one disc of
+        two — is not owned; ``roms_owned``/``roms_total`` carry its
+        progress. A game with zero roms is never owned.
+
+        ``owned`` filters on that verdict when given (True = fully
+        owned only, False = everything not fully owned, partial games
+        included). ``offset`` only applies alongside a ``limit`` (or
+        with limit=None, where it pages from the offset to the end).
         """
         sql = (
             "SELECT g.id, g.system_id, s.code AS system, g.name, g.region, g.revision, "
-            "(SELECT COUNT(*) FROM game_roms r WHERE r.game_id = g.id) AS rom_count, "
-            "EXISTS (SELECT 1 FROM game_owned_files o "
-            "        JOIN game_roms r ON r.id = o.rom_id WHERE r.game_id = g.id) AS owned, "
+            f"{_ROMS_TOTAL_SQL} AS rom_count, "
+            f"{_ROMS_OWNED_SQL} AS roms_owned, "
+            f"{_OWNED_SQL} AS owned, "
             "COALESCE(m.enrichment_state, 'pending') AS enrichment_state "
             "FROM games g JOIN game_systems s ON s.id = g.system_id "
             "LEFT JOIN game_metadata m ON m.game_id = g.id "
@@ -355,16 +379,82 @@ class GamesDatabase:
         if system_id is not None:
             sql += " AND g.system_id = ?"
             params.append(system_id)
+        if owned is not None:
+            sql += f" AND {_OWNED_SQL} = ?"
+            params.append(1 if owned else 0)
         sql += " ORDER BY g.name"
         if limit is not None:
-            sql += " LIMIT ?"
-            params.append(int(limit))
+            sql += " LIMIT ? OFFSET ?"
+            params.extend((int(limit), int(offset)))
+        elif offset:
+            sql += " LIMIT -1 OFFSET ?"
+            params.append(int(offset))
         with self.connect() as conn:
             rows = conn.execute(sql, params).fetchall()
         games = [dict(row) for row in rows]
         for game in games:
             game["owned"] = bool(game["owned"])
+            game["roms_total"] = game["rom_count"]
         return games
+
+    def count_search_games(
+        self, query: str, system_id: int | None = None, *, owned: bool | None = None
+    ) -> int:
+        """How many catalog games a search_games call would match in total."""
+        sql = (
+            "SELECT COUNT(*) AS n FROM games g "
+            "JOIN game_systems s ON s.id = g.system_id "
+            "WHERE g.name LIKE ? ESCAPE '\\'"
+        )
+        params: list = [f"%{_escape_like(query)}%"]
+        if system_id is not None:
+            sql += " AND g.system_id = ?"
+            params.append(system_id)
+        if owned is not None:
+            sql += f" AND {_OWNED_SQL} = ?"
+            params.append(1 if owned else 0)
+        with self.connect() as conn:
+            row = conn.execute(sql, params).fetchone()
+        return int(row["n"])
+
+    def system_stats(self, system_id: int) -> dict:
+        """Dashboard numbers for one system.
+
+        ``games`` is the catalog size; ``owned_games`` counts only
+        fully-owned games (the complete rom set filed); ``partial_games``
+        counts games with some but not all roms filed — in progress,
+        never counted as owned.
+        """
+        sql = (
+            "SELECT COUNT(*) AS games, "
+            f"COALESCE(SUM({_OWNED_SQL}), 0) AS owned_games, "
+            f"COALESCE(SUM(CASE WHEN {_ROMS_OWNED_SQL} > 0 AND {_OWNED_SQL} = 0 "
+            "THEN 1 ELSE 0 END), 0) AS partial_games "
+            "FROM games g WHERE g.system_id = ?"
+        )
+        with self.connect() as conn:
+            row = conn.execute(sql, (system_id,)).fetchone()
+        return {
+            "games": int(row["games"]),
+            "owned_games": int(row["owned_games"]),
+            "partial_games": int(row["partial_games"]),
+        }
+
+    def recent_imports(self, limit: int = 20) -> list[dict]:
+        """The most recently filed verified copies, newest first."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT o.id, o.rom_id, o.path, o.size, o.imported_at, "
+                "r.name AS rom_name, r.game_id AS game_id, "
+                "g.name AS game_name, s.code AS system "
+                "FROM game_owned_files o "
+                "JOIN game_roms r ON r.id = o.rom_id "
+                "JOIN games g ON g.id = r.game_id "
+                "JOIN game_systems s ON s.id = g.system_id "
+                "ORDER BY o.imported_at DESC, o.id DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     # ── owned files ─────────────────────────────────────────────────────
     def record_owned_file(
@@ -392,14 +482,17 @@ class GamesDatabase:
         return dict(row) if row else None
 
     def game_is_owned(self, game_id: int) -> bool:
-        """True when a verified copy of any of the game's roms is on file."""
+        """True when the game's FULL rom set is filed (Boulder's rule).
+
+        Every catalog rom must have a verified copy on file; a game
+        with no roms, or with only some of them filed, is not owned.
+        """
         with self.connect() as conn:
             row = conn.execute(
-                "SELECT 1 AS x FROM game_owned_files o "
-                "JOIN game_roms r ON r.id = o.rom_id WHERE r.game_id = ? LIMIT 1",
+                f"SELECT {_OWNED_SQL} AS owned FROM games g WHERE g.id = ?",
                 (game_id,),
             ).fetchone()
-        return row is not None
+        return bool(row["owned"]) if row else False
 
     # ── layer-2 metadata + art ──────────────────────────────────────────
     def upsert_metadata(self, game_id: int, fields: dict) -> None:
@@ -482,6 +575,23 @@ class GamesDatabase:
                 (game_id, kind),
             ).fetchone()
         return dict(row) if row else None
+
+
+# The owned rule (Boulder, docs/design-games.md §3): a game is owned
+# only when EVERY catalog rom has a verified copy on file. These three
+# fragments are the one definition, shared by search_games,
+# count_search_games, system_stats and game_is_owned so the verdict can
+# never drift between surfaces. They interpolate into SQL as constants —
+# they are this module's own text, never user input.
+_ROMS_TOTAL_SQL = "(SELECT COUNT(*) FROM game_roms r WHERE r.game_id = g.id)"
+_ROMS_OWNED_SQL = (
+    "(SELECT COUNT(*) FROM game_owned_files o "
+    "JOIN game_roms r ON r.id = o.rom_id WHERE r.game_id = g.id)"
+)
+_OWNED_SQL = (
+    f"CASE WHEN {_ROMS_TOTAL_SQL} > 0 AND {_ROMS_OWNED_SQL} = {_ROMS_TOTAL_SQL} "
+    "THEN 1 ELSE 0 END"
+)
 
 
 # Columns upsert_metadata may write (the game_id key itself excluded).

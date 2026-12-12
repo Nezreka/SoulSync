@@ -1,0 +1,360 @@
+import { createMemoryHistory } from '@tanstack/react-router';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { AppRouterProvider, createAppRouter } from '@/app/router';
+import { createTestQueryClient } from '@/test/query-client';
+import { createShellBridge } from '@/test/shell-bridge';
+
+import type { GamesDashboard, GamesDetail, GamesSetup } from './-games.types';
+
+import * as gamesApi from './-games.api';
+
+function renderGamesRoute(initialEntries = ['/games']) {
+  const queryClient = createTestQueryClient();
+  const history = createMemoryHistory({ initialEntries });
+  const router = createAppRouter({ history, queryClient });
+
+  return {
+    history,
+    ...render(<AppRouterProvider router={router} queryClient={queryClient} />),
+  };
+}
+
+const readySetup: GamesSetup = {
+  ready: true,
+  missing: [],
+  configured: { igdb: true, screenscraper: true },
+  credentials: {
+    igdb_client_id: true,
+    igdb_client_secret: true,
+    screenscraper_user: true,
+    screenscraper_password: true,
+    screenscraper_dev_id: false,
+    screenscraper_dev_password: false,
+  },
+  folders: { library_folder: '/roms', bios_folder: null, dat_folder: null },
+  dat: {
+    available: true,
+    systems: [{ code: 'snes', name: 'Super Nintendo', games: 3, roms: 4 }],
+  },
+};
+
+const unreadySetup: GamesSetup = {
+  ...readySetup,
+  ready: false,
+  missing: ['IGDB client secret', 'ScreenScraper username'],
+  configured: { igdb: false, screenscraper: false },
+  credentials: { ...readySetup.credentials, igdb_client_secret: false, screenscraper_user: false },
+  folders: { library_folder: null, bios_folder: null, dat_folder: null },
+};
+
+const dashboard: GamesDashboard = {
+  systems: [
+    {
+      code: 'snes',
+      name: 'Super Nintendo',
+      dat_source: 'no-intro',
+      games: 3,
+      roms: 4,
+      owned_games: 1,
+      partial_games: 1,
+      completeness: 1 / 3,
+    },
+  ],
+  totals: { games: 3, owned_games: 1, partial_games: 1, roms: 4, completeness: 1 / 3 },
+  recently_imported: [
+    {
+      id: 1,
+      rom_id: 1,
+      size: 4194304,
+      imported_at: '2026-12-12T10:00:00Z',
+      rom_name: 'Chrono Trigger (USA).sfc',
+      game_id: 1,
+      game_name: 'Chrono Trigger',
+      system: 'snes',
+    },
+  ],
+};
+
+function mockReadyApis() {
+  vi.spyOn(gamesApi, 'fetchGamesSetup').mockResolvedValue(readySetup);
+  vi.spyOn(gamesApi, 'fetchGamesDashboard').mockResolvedValue(dashboard);
+}
+
+describe('games routes', () => {
+  beforeEach(() => {
+    window.SoulSyncWebShellBridge = createShellBridge();
+    vi.restoreAllMocks();
+  });
+
+  it('shows the finish-setup screen with the missing pieces named', async () => {
+    vi.spyOn(gamesApi, 'fetchGamesSetup').mockResolvedValue(unreadySetup);
+
+    renderGamesRoute();
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Finish setting up Games' })).toBeInTheDocument();
+    });
+    expect(screen.getByText('IGDB credentials')).toBeInTheDocument();
+    expect(screen.getByText('ScreenScraper account')).toBeInTheDocument();
+    // DATs are always available — the checklist says so
+    expect(screen.getByText(/Included with SoulSync/)).toBeInTheDocument();
+    // the form to complete setup is right there, credentials write-only
+    expect(screen.getByText('Client secret')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save games settings' })).toBeInTheDocument();
+  });
+
+  it('renders the dashboard with per-system completeness and recent imports', async () => {
+    mockReadyApis();
+
+    renderGamesRoute();
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Games' })).toBeInTheDocument();
+      expect(screen.getByText('33%')).toBeInTheDocument();
+    });
+    // the card and the import panel's system picker both name it
+    expect(screen.getAllByText('Super Nintendo').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText(/1 of 3 games owned/)).toBeInTheDocument();
+    expect(screen.getByText(/1 partial/)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText('Chrono Trigger')).toBeInTheDocument();
+    });
+  });
+
+  it('a child route under unfinished setup shows the setup screen, not the page', async () => {
+    vi.spyOn(gamesApi, 'fetchGamesSetup').mockResolvedValue(unreadySetup);
+
+    renderGamesRoute(['/games/library/2']);
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Finish setting up Games' })).toBeInTheDocument();
+    });
+  });
+
+  it('the import panel names a system outright — no auto-detect — defaulting to SNES', async () => {
+    mockReadyApis();
+    const importSpy = vi.spyOn(gamesApi, 'importGamesFolder').mockResolvedValue({
+      system: 'snes',
+      library_folder: '/roms',
+      imported: [],
+      already_present: [],
+      skipped: [],
+      failed: [],
+      counts: { imported: 0, already_present: 0, skipped: 0, failed: 0 },
+    });
+
+    renderGamesRoute();
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Games' })).toBeInTheDocument();
+    });
+    const select = screen.getByLabelText('System') as HTMLSelectElement;
+    // M3: the old "Auto-detect system" option promised detection that
+    // does not exist; the picker names the system, starting at SNES.
+    expect(Array.from(select.options).map((option) => option.textContent)).not.toContain(
+      'Auto-detect system',
+    );
+    expect(select.value).toBe('snes');
+
+    fireEvent.change(screen.getByPlaceholderText('/path/to/roms'), {
+      target: { value: '/roms-loose' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+    await waitFor(() => {
+      expect(importSpy).toHaveBeenCalledWith('/roms-loose', 'snes');
+    });
+  });
+
+  it('saves a credential exactly as typed — whitespace and all', async () => {
+    vi.spyOn(gamesApi, 'fetchGamesSetup').mockResolvedValue(readySetup);
+    const saveSpy = vi.spyOn(gamesApi, 'saveGamesSettings').mockResolvedValue(readySetup);
+
+    renderGamesRoute(['/games/settings']);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Save games settings' })).toBeInTheDocument();
+    });
+    // L4: a password's surrounding whitespace can be significant; the
+    // form must not trim it away on save.
+    fireEvent.change(
+      screen.getByLabelText((text) => text.startsWith('Client secret')),
+      { target: { value: '  padded secret  ' } },
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Save games settings' }));
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ igdb_client_secret: '  padded secret  ' }),
+      );
+    });
+  });
+
+  it('offers a clear action for a stored credential, and the save sends ""', async () => {
+    vi.spyOn(gamesApi, 'fetchGamesSetup').mockResolvedValue(readySetup);
+    const saveSpy = vi.spyOn(gamesApi, 'saveGamesSettings').mockResolvedValue(readySetup);
+
+    renderGamesRoute(['/games/settings']);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Clear saved Client secret' })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Clear saved Client secret' }));
+    expect(screen.getByText('Will be cleared on save')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save games settings' }));
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledWith(expect.objectContaining({ igdb_client_secret: '' }));
+    });
+  });
+
+  it('renders the library with owned, partial and missing badges', async () => {
+    mockReadyApis();
+    vi.spyOn(gamesApi, 'fetchGamesLibrary').mockResolvedValue({
+      items: [
+        {
+          id: 1,
+          system_id: 1,
+          system: 'snes',
+          name: 'Chrono Trigger',
+          region: 'USA',
+          revision: null,
+          rom_count: 1,
+          roms_owned: 1,
+          roms_total: 1,
+          owned: true,
+          enrichment_state: 'enriched',
+          boxart_url: null,
+        },
+        {
+          id: 2,
+          system_id: 1,
+          system: 'snes',
+          name: 'Tales of Phantasia',
+          region: 'Japan',
+          revision: null,
+          rom_count: 2,
+          roms_owned: 1,
+          roms_total: 2,
+          owned: false,
+          enrichment_state: 'pending',
+          boxart_url: null,
+        },
+        {
+          id: 3,
+          system_id: 1,
+          system: 'snes',
+          name: 'Star Fox 2',
+          region: 'USA',
+          revision: null,
+          rom_count: 1,
+          roms_owned: 0,
+          roms_total: 1,
+          owned: false,
+          enrichment_state: 'pending',
+          boxart_url: null,
+        },
+      ],
+      total: 3,
+      page: 1,
+      per_page: 48,
+      pages: 1,
+    });
+
+    renderGamesRoute(['/games/library']);
+
+    await waitFor(() => {
+      expect(screen.getByText('Chrono Trigger')).toBeInTheDocument();
+    });
+    // 'Owned'/'Missing' also label the filter pills — the badges double them
+    expect(screen.getAllByText('Owned').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('1 of 2 roms')).toBeInTheDocument();
+    expect(screen.getAllByText('Missing').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByPlaceholderText('Search the catalog…')).toBeInTheDocument();
+  });
+
+  it('renders the detail page with per-rom status and a re-enrich action', async () => {
+    mockReadyApis();
+    const detail: GamesDetail = {
+      id: 2,
+      system_id: 1,
+      system: 'snes',
+      name: 'Tales of Phantasia',
+      region: 'Japan',
+      revision: null,
+      rom_count: 2,
+      roms_owned: 1,
+      roms_total: 2,
+      owned: false,
+      enrichment_state: 'enriched',
+      boxart_url: null,
+      metadata: {
+        igdb_id: 762,
+        name: 'Tales of Phantasia',
+        slug: 'tales-of-phantasia',
+        summary: 'A role-playing game.',
+        genres: '["Role-playing (RPG)"]',
+        release_date: '1995-12-15',
+        developer: 'Wolf Team',
+        publisher: 'Namco',
+        rating: 82,
+        max_players_offline: 1,
+        max_players_online: null,
+        coop: 0,
+        splitscreen: 0,
+        cover_url: null,
+        enrichment_state: 'enriched',
+        enrichment_error: null,
+        enriched_at: '2026-12-12T10:00:00Z',
+      },
+      art: [],
+      roms: [
+        {
+          id: 1,
+          game_id: 2,
+          name: 'Tales of Phantasia (Japan) (Disc 1).sfc',
+          size: 100,
+          crc32: null,
+          md5: null,
+          sha1: null,
+          owned: true,
+          owned_file: {
+            id: 1,
+            rom_id: 1,
+            filename: 'Tales of Phantasia (Japan) (Disc 1).sfc',
+            size: 100,
+            sha1: null,
+            imported_at: '2026-12-12T10:00:00Z',
+          },
+        },
+        {
+          id: 2,
+          game_id: 2,
+          name: 'Tales of Phantasia (Japan) (Disc 2).sfc',
+          size: 100,
+          crc32: null,
+          md5: null,
+          sha1: null,
+          owned: false,
+          owned_file: null,
+        },
+      ],
+    };
+    vi.spyOn(gamesApi, 'fetchGameDetail').mockResolvedValue(detail);
+
+    renderGamesRoute(['/games/library/2']);
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Tales of Phantasia' })).toBeInTheDocument();
+    });
+    expect(screen.getByText('1 of 2 roms')).toBeInTheDocument();
+    expect(screen.getByText('Wolf Team')).toBeInTheDocument();
+    expect(screen.getByText('Role-playing (RPG)')).toBeInTheDocument();
+    expect(screen.getByText('1 player')).toBeInTheDocument();
+    // the rom's name AND its filed-as filename (the payload carries the
+    // filename, never the absolute path)
+    expect(screen.getAllByText('Tales of Phantasia (Japan) (Disc 1).sfc')).toHaveLength(2);
+    expect(screen.getByText('Owned')).toBeInTheDocument();
+    expect(screen.getByText('Missing')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Re-enrich' })).toBeInTheDocument();
+  });
+});

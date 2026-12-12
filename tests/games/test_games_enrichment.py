@@ -5,8 +5,9 @@ art downloads ride the fake HTTP transport, and the library is the P0
 synthetic SNES set. The behaviors pinned here are the plan's: metadata
 and art land in the games DB, failures are recorded with reasons (never
 swallowed), ScreenScraper-by-hash is primary with the name lookup and
-then libretro packs behind it, and owned means "a verified copy was
-filed by the importer".
+then libretro packs behind it, and owned means the game's full rom
+set was filed by the importer (Boulder's rule — these synthetic games
+are single-rom, so one filing settles each).
 """
 
 from __future__ import annotations

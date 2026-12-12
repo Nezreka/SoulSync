@@ -4,8 +4,10 @@ Wraps the catalog database and the identity machinery (DAT ingestion,
 hash scanning, import/organize) behind one object, the way the other
 sides expose their libraries. P0 surface: ingest a DAT, scan a folder,
 import a folder. P1a adds the catalog-enrichment surface: setup state,
-IGDB/ScreenScraper enrichment, and catalog search. Routes are a later
-phase; callers pass folders explicitly until then.
+IGDB/ScreenScraper enrichment, and catalog search. P1b adds the read
+models the manager UI consumes (dashboard, library pages, game detail)
+and the settings-driven import runner; the Flask routes in api/games
+are thin adapters over this layer.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from core.games import dat as dat_module
+from core.games.artcache import default_art_cache_dir
 from core.games.enrichment import GamesEnrichment
 from core.games.importer import ImportReport, import_folder
 from core.games.scanner import ScanResult, scan_folder
@@ -96,8 +99,166 @@ class GamesLibrary:
         return hits
 
     def game_is_owned(self, game_id: int) -> bool:
-        """True when a verified copy of the game is filed in the library."""
+        """True when the game's full rom set is filed in the library."""
         return self.db.game_is_owned(game_id)
+
+    # ── read models for the manager UI (P1b) ────────────────────────────
+    @property
+    def art_cache_dir(self) -> Path:
+        """The directory the art cache writes to (routes serve from it)."""
+        if self._art_cache_dir is not None:
+            return Path(self._art_cache_dir)
+        return default_art_cache_dir()
+
+    def dashboard(self) -> dict:
+        """Per-system catalog/owned/completeness + recent imports.
+
+        Completeness counts fully-owned games only (Boulder's owned
+        rule); partially filed games are reported as their own count,
+        never folded into owned.
+        """
+        systems = []
+        totals = {"games": 0, "owned_games": 0, "partial_games": 0, "roms": 0}
+        for system in self.db.list_systems():
+            counts = self.db.catalog_counts(system["id"])
+            stats = self.db.system_stats(system["id"])
+            games = stats["games"]
+            systems.append({
+                "code": system["code"],
+                "name": system["name"],
+                "dat_source": system["dat_source"],
+                "games": games,
+                "roms": counts["roms"],
+                "owned_games": stats["owned_games"],
+                "partial_games": stats["partial_games"],
+                "completeness": round(stats["owned_games"] / games, 4) if games else 0.0,
+            })
+            totals["games"] += games
+            totals["roms"] += counts["roms"]
+            totals["owned_games"] += stats["owned_games"]
+            totals["partial_games"] += stats["partial_games"]
+        totals["completeness"] = (
+            round(totals["owned_games"] / totals["games"], 4) if totals["games"] else 0.0
+        )
+        return {
+            "systems": systems,
+            "totals": totals,
+            "recently_imported": self.db.recent_imports(limit=20),
+        }
+
+    def library_page(
+        self,
+        query: str = "",
+        system: str | None = None,
+        *,
+        owned: bool | None = None,
+        page: int = 1,
+        per_page: int = 48,
+    ) -> dict:
+        """One page of the library grid, with boxart paths resolved.
+
+        Same row shape as search_catalog, paged: ``items`` plus the
+        total match count and page math the grid renders from.
+        """
+        system_id = None
+        if system is not None:
+            system_id = self.db.system_id_for_code(system)
+            if system_id is None:
+                return {"items": [], "total": 0, "page": page, "per_page": per_page, "pages": 0}
+        page = max(1, int(page))
+        per_page = max(1, min(200, int(per_page)))
+        total = self.db.count_search_games(query, system_id=system_id, owned=owned)
+        items = self.db.search_games(
+            query,
+            system_id=system_id,
+            limit=per_page,
+            offset=(page - 1) * per_page,
+            owned=owned,
+        )
+        for item in items:
+            boxart = self.db.art_for(item["id"], "boxart")
+            item["boxart_path"] = boxart["local_path"] if boxart else None
+        pages = (total + per_page - 1) // per_page if total else 0
+        return {
+            "items": items,
+            "total": total,
+            "page": page,
+            "per_page": per_page,
+            "pages": pages,
+        }
+
+    def game_detail(self, game_id: int) -> dict | None:
+        """Everything the detail page shows for one catalog game.
+
+        The catalog entry, its layer-2 metadata, its recorded art, and
+        its roms each with owned status — owned follows the full-set
+        rule, with roms_owned/roms_total carrying partial progress.
+        None when the game does not exist.
+        """
+        game = self.db.get_game(game_id)
+        if game is None:
+            return None
+        roms = []
+        roms_owned = 0
+        for rom in self.db.roms_for_game(game_id):
+            owned_file = self.db.owned_file_for_rom(rom["id"])
+            if owned_file is not None:
+                roms_owned += 1
+            roms.append({**rom, "owned": owned_file is not None, "owned_file": owned_file})
+        roms_total = len(roms)
+        metadata = self.db.get_metadata(game_id)
+        return {
+            **game,
+            "owned": roms_total > 0 and roms_owned == roms_total,
+            "roms_owned": roms_owned,
+            "roms_total": roms_total,
+            "enrichment_state": (metadata or {}).get("enrichment_state", "pending"),
+            "metadata": metadata,
+            "art": self.db.list_art(game_id),
+            "roms": roms,
+        }
+
+    def run_import(self, source_folder: str | Path, system: str = "snes") -> dict:
+        """Import a folder into the settings' library folder, as a dict.
+
+        The JSON-ready form of the import report the routes return.
+        Raises ValueError when no library folder is configured or the
+        source folder is not a directory.
+        """
+        library_root = self.settings.library_folder
+        if not library_root:
+            raise ValueError("no games library folder is configured")
+        source = Path(source_folder)
+        if not source.is_dir():
+            raise ValueError(f"import folder is not a directory: {source_folder}")
+        report = import_folder(self.db, source, library_root, system)
+
+        def skipped_entry(result: ScanResult) -> dict:
+            return {
+                "source": str(result.path),
+                "entry": result.entry_name,
+                "status": result.status,
+                "reason": result.reason,
+            }
+
+        return {
+            "system": system,
+            "library_folder": library_root,
+            "imported": [
+                {"source": str(src), "filed_as": str(dest)} for src, dest in report.imported
+            ],
+            "already_present": [str(dest) for dest in report.already_present],
+            "skipped": [skipped_entry(result) for result in report.skipped],
+            "failed": [
+                {**skipped_entry(result), "error": error} for result, error in report.failed
+            ],
+            "counts": {
+                "imported": len(report.imported),
+                "already_present": len(report.already_present),
+                "skipped": len(report.skipped),
+                "failed": len(report.failed),
+            },
+        }
 
     def ingest_dat(self, dat_path: str | Path, system: str | None = None) -> dict:
         """Parse a DAT file and replace that system's catalog with it.
