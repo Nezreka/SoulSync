@@ -175,6 +175,16 @@ def _profile() -> int:
     return acting_profile_id(request)
 
 
+def _profile_names() -> Dict[int, str]:
+    """{profile id: name}, for the admin's everyone view"""
+    try:
+        from core.media_accounts import profile_names
+        return profile_names()[0]
+    except Exception:  # noqa: BLE001 - the books show without names then
+        logger.debug("profile names for the audiobook wishlist failed", exc_info=True)
+        return {}
+
+
 def _download_denied():
     """A 403 when this profile may not download, otherwise ``None``.
 
@@ -646,10 +656,23 @@ def create_audiobooks_blueprint() -> Blueprint:
         a hundred round trips to answer what one already answers.
         """
         db = get_audiobook_db()
+        # an admin's view of every profile's books (#2640): who wants each, and
+        # the same actions on their behalf (?profile_id= on each call)
+        from .helpers import may_name_profile
+        can_all = bool(may_name_profile(request))
+        everyone = can_all and request.args.get("everyone") in ("1", "true", "yes")
+        whose = None if everyone else _profile()
+        items = db.get_wishlist(whose)
+        if everyone:
+            names = _profile_names()
+            for item in items:
+                item["profile_name"] = names.get(int(item.get("profile_id") or 0), "")
         payload = {
             "success": True,
-            "items": db.get_wishlist(_profile()),
-            "counts": db.wishlist_counts(_profile()),
+            "items": items,
+            "counts": db.wishlist_counts(whose),
+            "everyone": everyone,
+            "can_see_everyone": can_all,
         }
         # books this profile asked an admin for (#2188), so they read Requested
         if _asks_first():

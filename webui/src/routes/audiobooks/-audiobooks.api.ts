@@ -275,6 +275,9 @@ interface WishlistResponse {
   worker?: AudiobookWishlistSummary;
   /** books this profile asked an admin for and is waiting on (#2188) */
   requested?: string[];
+  /** every profile's books, for an admin who asked (#2640) */
+  everyone?: boolean;
+  can_see_everyone?: boolean;
   error?: string;
 }
 
@@ -299,6 +302,15 @@ export interface AudiobookWishlistView {
   /** the read failed: the lists are empty because nothing came back, not
    *  because nothing is wanted. keep what's shown (#2603) */
   failed?: boolean;
+  /** every profile's books are shown (#2640) */
+  everyone?: boolean;
+  /** an admin: may switch to every profile's books */
+  canSeeEveryone?: boolean;
+}
+
+/** ?profile_id= for acting on another profile's wish (an admin, #2640) */
+function whose(profileId?: number): { searchParams?: Record<string, string> } {
+  return profileId ? { searchParams: { profile_id: String(profileId) } } : {};
 }
 
 const EMPTY_COUNTS: AudiobookWishlistCounts = {
@@ -310,9 +322,14 @@ const EMPTY_COUNTS: AudiobookWishlistCounts = {
   total: 0,
 };
 
-export async function fetchWishlist(): Promise<AudiobookWishlistView> {
+export async function fetchWishlist(everyone = false): Promise<AudiobookWishlistView> {
   try {
-    const data = await readJson<WishlistResponse>(audiobookClient.get('audiobooks/wishlist'));
+    const data = await readJson<WishlistResponse>(
+      audiobookClient.get(
+        'audiobooks/wishlist',
+        everyone ? { searchParams: { everyone: '1' } } : {},
+      ),
+    );
     if (!data?.success)
       return { items: [], counts: EMPTY_COUNTS, worker: null, requested: [], failed: true };
     return {
@@ -320,6 +337,8 @@ export async function fetchWishlist(): Promise<AudiobookWishlistView> {
       counts: data.counts ?? EMPTY_COUNTS,
       worker: data.worker ?? null,
       requested: Array.isArray(data.requested) ? data.requested.map(String) : [],
+      everyone: Boolean(data.everyone),
+      canSeeEveryone: Boolean(data.can_see_everyone),
     };
   } catch (err) {
     console.error('Failed to load the audiobook wishlist:', err);
@@ -383,11 +402,11 @@ export async function addToWishlist(
   }
 }
 
-export async function removeFromWishlist(asin: string): Promise<boolean> {
+export async function removeFromWishlist(asin: string, profileId?: number): Promise<boolean> {
   if (!asin) return false;
   try {
     const data = await readJson<MutationResponse>(
-      audiobookClient.delete(`audiobooks/wishlist/${encodeURIComponent(asin)}`),
+      audiobookClient.delete(`audiobooks/wishlist/${encodeURIComponent(asin)}`, whose(profileId)),
     );
     return Boolean(data?.success);
   } catch (err) {
@@ -408,12 +427,13 @@ export async function removeFromWishlist(asin: string): Promise<boolean> {
  * and past the backoff on "not found yet", without removing and re-adding the
  * book, which would also throw away the narrator choice.
  */
-export async function retryWishlistEntry(asin: string): Promise<boolean> {
+export async function retryWishlistEntry(asin: string, profileId?: number): Promise<boolean> {
   if (!asin) return false;
   try {
     const data = await readJson<MutationResponse>(
       audiobookClient.patch(`audiobooks/wishlist/${encodeURIComponent(asin)}`, {
         json: { status: 'wanted' },
+        ...whose(profileId),
       }),
     );
     return Boolean(data?.success);
@@ -426,12 +446,14 @@ export async function retryWishlistEntry(asin: string): Promise<boolean> {
 export async function setNarratorMode(
   asin: string,
   narratorMode: AudiobookNarratorMode,
+  profileId?: number,
 ): Promise<boolean> {
   if (!asin) return false;
   try {
     const data = await readJson<MutationResponse>(
       audiobookClient.patch(`audiobooks/wishlist/${encodeURIComponent(asin)}`, {
         json: { narrator_mode: narratorMode },
+        ...whose(profileId),
       }),
     );
     return Boolean(data?.success);
@@ -453,6 +475,7 @@ export async function clearAudiobookWishlist(): Promise<boolean> {
 
 export async function searchWishlistBook(
   asin: string,
+  profileId?: number,
 ): Promise<{ success: boolean; outcome?: any; error?: string }> {
   if (!asin) return { success: false, error: 'No ASIN provided' };
   try {
@@ -463,6 +486,7 @@ export async function searchWishlistBook(
       audiobookClient.post(`audiobooks/wishlist/${encodeURIComponent(asin)}/search`, {
         json: {},
         timeout: 300_000,
+        ...whose(profileId),
       }),
     );
     return { success: Boolean(data?.success), outcome: data?.outcome, error: data?.error };

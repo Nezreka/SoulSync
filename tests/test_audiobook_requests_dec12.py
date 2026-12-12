@@ -178,3 +178,17 @@ def test_readmeabook_filing_onto_a_wishlist_searches_it(db):
                  audiobook_db=books, book_lookup=lambda asin: {}, mode_of=lambda pid: "download",
                  search_soon=lambda asin, pid: started.append((asin, pid)))
     assert started == [("B1", kid)]                                  # already on it: no second search
+
+
+# ── #2640 ─────────────────────────────────────────────────────────────────────
+
+def test_the_admin_view_reads_every_profiles_books(tmp_path):
+    from core.audiobook_database import AudiobookDatabase
+    books = AudiobookDatabase(str(tmp_path / "audiobooks.db"))
+    books.add_to_wishlist({"asin": "B1", "title": "The Witch"}, profile_id=1)
+    books.add_to_wishlist({"asin": "B1", "title": "The Witch"}, profile_id=3)
+    books.add_to_wishlist({"asin": "B2", "title": "Dune"}, profile_id=3)
+    assert sorted((r["asin"], r["profile_id"]) for r in books.get_wishlist(None)) == \
+        [("B1", 1), ("B1", 3), ("B2", 3)]
+    assert [r["asin"] for r in books.get_wishlist(1)] == ["B1"]
+    assert books.wishlist_counts(None)["total"] == 3 and books.wishlist_counts(3)["total"] == 2
