@@ -273,6 +273,7 @@ class VideoLibraryScanner:
 
             # ── Movies ── (skipped entirely on a TV-only scan)
             seen_movies: set[str] = set()
+            movie_paths: set[str] = set()
             movies = 0
             removed_m = 0
             if do_movies:
@@ -287,6 +288,12 @@ class VideoLibraryScanner:
                         continue
                     # a kept movie whose old copy also sits in the bin: only the real file
                     item = strip_soulsync_files(item)
+                    # the same file listed again under another id (two server
+                    # libraries over one folder): one movie, one card (#2642)
+                    paths = _file_paths(item)
+                    if paths and paths <= movie_paths:
+                        continue
+                    movie_paths |= paths
                     # Known already: re-upsert it anyway (don't skip) so a metadata
                     # change on an existing movie — e.g. a Plex re-match that fixed a bad
                     # title — actually propagates. In DELTA mode the source already
@@ -440,6 +447,17 @@ class VideoLibraryScanner:
             except Exception:   # noqa: BLE001 - never fails the scan itself
                 logger.debug("video scan: server link pass not started", exc_info=True)
 
+            # one file, two movie cards (#2642): a server that listed it twice,
+            # or soulsync's own row the server never took over
+            if do_movies:
+                try:
+                    twins = self.db.movies_sharing_a_file(server)
+                    if twins:
+                        n = self.db.drop_title_rows("movie", twins)
+                        logger.info("video scan: forgot %d movie row(s) holding a file another row has", n)
+                except Exception:   # noqa: BLE001 - never fails the scan itself
+                    logger.debug("video scan: duplicate movie cleanup failed", exc_info=True)
+
             # rows a media server made out of soulsync's own folders, from
             # before the bin was hidden: forgotten (rows only, the recycled
             # files stay in the bin and can still be restored) (#2526)
@@ -512,6 +530,16 @@ class VideoLibraryScanner:
 # Module-level singleton, bound to the (single) video DB.
 _scanner = None
 _scanner_lock = threading.Lock()
+
+
+def _file_paths(item: dict) -> set:
+    """the full paths of a scanned movie's files"""
+    out = set()
+    for f in (item.get("files") or ([item["file"]] if item.get("file") else [])):
+        p = (f.get("relative_path") or f.get("path")) if isinstance(f, dict) else f
+        if p:
+            out.add(str(p))
+    return out
 
 
 def _engine_pause_for_scan() -> None:

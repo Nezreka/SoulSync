@@ -30,6 +30,10 @@ from utils.logging_config import get_logger
 
 logger = get_logger("video_database")
 
+# the same name and this many exact bytes is the same video file. a tiny file
+# (a sample, a stub) could match by chance; a film or an episode can't (#2642)
+_SAME_FILE_MIN_BYTES = 10 * 1024 * 1024
+
 # Library Maintenance recurrence: how long a resolved finding keeps
 # suppressing a re-raise of the same problem (music's repair worker uses
 # the same window). Covers fixes that land asynchronously; past it, a
@@ -6977,6 +6981,28 @@ class VideoDatabase:
                 logger.info("video scan: %s took over soulsync's %s row %s",
                             server_source, table[:-1], row["id"])
                 return
+        # no id from the server yet (a title it hasn't matched, or matched in
+        # another language): the very file soulsync placed, by name and size,
+        # is the same movie, never a second card (#2642)
+        if table != "movies":
+            return
+        files = item.get("files") or ([item["file"]] if item.get("file") else [])
+        for f in files:
+            if not isinstance(f, dict):
+                continue
+            name, size = VideoDatabase._file_name(f.get("relative_path") or f.get("path")), f.get("size_bytes")
+            if not name or not size or size < _SAME_FILE_MIN_BYTES:
+                continue
+            for r in conn.execute(
+                    "SELECT m.id, f.relative_path FROM media_files f JOIN movies m ON m.id = f.movie_id "
+                    "WHERE f.size_bytes=? AND m.server_id LIKE 'ss:%' AND m.server_source IN (?, 'soulsync') "
+                    "ORDER BY m.id", (size, server_source)).fetchall():
+                if VideoDatabase._file_name(r["relative_path"]) == name:
+                    conn.execute("UPDATE movies SET server_source=?, server_id=? WHERE id=?",
+                                 (server_source, sid, r["id"]))
+                    logger.info("video scan: %s took over soulsync's movie row %s by its file",
+                                server_source, r["id"])
+                    return
 
     @classmethod
     def _rehome_owned(cls, conn, table: str, server_source: str, item: dict) -> None:
@@ -11826,6 +11852,48 @@ class VideoDatabase:
                     if is_soulsync_folder_title(title) and int(rid) not in out[kind]:
                         out[kind].append(int(rid))
             return out
+        finally:
+            conn.close()
+
+    def movies_sharing_a_file(self, server_source: str) -> list:
+        """movie rows of one server that hold the very same file as another
+        row of it, the one to forget from each pair (#2642): soulsync's own
+        row ("ss:") when the server's has its file by name and size, else the
+        newer of two rows at one path. rows only, files untouched"""
+        conn = self._get_connection()
+        try:
+            drop: set = set()
+            # one path, two rows
+            for r in conn.execute(
+                    "SELECT GROUP_CONCAT(DISTINCT m.id) AS ids FROM media_files f JOIN movies m ON m.id=f.movie_id "
+                    "WHERE m.server_source=? GROUP BY f.relative_path HAVING COUNT(DISTINCT m.id) > 1",
+                    (server_source,)):
+                ids = sorted(int(i) for i in str(r["ids"]).split(","))
+                rows = {x["id"]: x for x in conn.execute(
+                    f"SELECT id, server_id FROM movies WHERE id IN ({','.join('?' * len(ids))})", ids)}
+                keep = next((i for i in ids if not str(rows[i]["server_id"]).startswith("ss:")), ids[0])
+                drop.update(i for i in ids if i != keep)
+            # soulsync's row next to the server's, same file by name and size
+            ours = conn.execute(
+                "SELECT m.id, f.relative_path, f.size_bytes FROM movies m JOIN media_files f ON f.movie_id=m.id "
+                "WHERE m.server_id LIKE 'ss:%' AND m.server_source IN (?, 'soulsync') AND f.size_bytes >= ?",
+                (server_source, _SAME_FILE_MIN_BYTES)).fetchall()
+            files: dict = {}
+            for r in ours:
+                files.setdefault(r["id"], set()).add((self._file_name(r["relative_path"]), r["size_bytes"]))
+            for mid, mine in files.items():
+                if mid in drop:
+                    continue
+                twins = None
+                for name, size in mine:
+                    holders = {x["movie_id"] for x in conn.execute(
+                        "SELECT f.movie_id, f.relative_path FROM media_files f JOIN movies m ON m.id=f.movie_id "
+                        "WHERE f.size_bytes=? AND m.server_source=? AND m.server_id NOT LIKE 'ss:%'",
+                        (size, server_source)) if self._file_name(x["relative_path"]) == name}
+                    twins = holders if twins is None else twins & holders
+                if twins:
+                    drop.add(mid)
+            return sorted(drop)
         finally:
             conn.close()
 
