@@ -169,3 +169,55 @@ def test_processing_cleanup_discography_row_cleared_when_requested_album_owned()
     assert status == 200
     assert payload['removed_count'] == 1
     assert service.removed_ids == {'sp-1'}
+
+
+# ── #2625: both cleanup paths are bounded and share one guard ──
+
+def _tracks(n):
+    return [{"id": f"t{i}", "name": f"Song {i}", "artists": [{"name": "A"}],
+             "album": {"name": "Album", "album_type": "album"}} for i in range(n)]
+
+
+def test_the_cleanup_button_is_bounded_and_says_what_is_left(monkeypatch):
+    monkeypatch.setattr(processing, "owned_sweep_limits", lambda: (3600.0, 3, 86400.0))
+    service = _FakeWishlistService(_tracks(10))
+    db = _FakeMusicDatabase()
+    payload, status = processing.cleanup_wishlist_against_library(service, db, 1, "navidrome",
+                                                                  logger=_FakeLogger())
+    assert status == 200
+    assert len(db.track_checks) == 3
+    assert payload["processed_count"] == 3 and payload["remaining_count"] == 7
+    assert "run it again for the other 7" in payload["message"]
+
+
+def test_the_after_update_cleanup_is_bounded(monkeypatch):
+    monkeypatch.setattr(processing, "owned_sweep_limits", lambda: (3600.0, 4, 86400.0))
+    service = _FakeWishlistService(_tracks(10))
+    db = _FakeMusicDatabase()
+    processing.automatic_wishlist_cleanup_after_db_update(
+        wishlist_service=service,
+        profiles_database=SimpleNamespace(get_all_profiles=lambda: [{"id": 1}]),
+        music_database=db, active_server="navidrome", logger=_FakeLogger())
+    assert len(db.track_checks) == 4
+
+
+def test_the_button_does_not_stack_on_a_running_cleanup():
+    assert processing._claim_cleanup() is True
+    try:
+        db = _FakeMusicDatabase()
+        payload, status = processing.cleanup_wishlist_against_library(
+            _FakeWishlistService(_tracks(2)), db, 1, "navidrome", logger=_FakeLogger())
+        assert status == 409 and payload["success"] is False
+        assert db.track_checks == []
+        # and the after-update run skips too
+        assert processing.automatic_wishlist_cleanup_after_db_update(
+            wishlist_service=_FakeWishlistService(_tracks(2)),
+            profiles_database=SimpleNamespace(get_all_profiles=lambda: [{"id": 1}]),
+            music_database=db, active_server="navidrome", logger=_FakeLogger()) == 0
+        assert db.track_checks == []
+    finally:
+        processing._release_cleanup()
+    # released: the next click runs
+    _, status = processing.cleanup_wishlist_against_library(
+        _FakeWishlistService(_tracks(1)), _FakeMusicDatabase(), 1, "navidrome", logger=_FakeLogger())
+    assert status == 200

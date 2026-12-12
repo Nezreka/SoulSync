@@ -1103,6 +1103,7 @@ def remove_tracks_already_in_library(
     max_rows: int | None = None,
     recheck_after_s: float | None = None,
     clock: Callable[[], float] = time.monotonic,
+    progress: dict | None = None,
 ) -> int:
     """Remove wishlist entries that are already present in the library.
 
@@ -1113,6 +1114,7 @@ def remove_tracks_already_in_library(
     and a wishlist batch checks its own unchecked tracks before downloading
     them (``check_batch_tracks_owned``), so stopping early never sends an
     owned track to download. Without them it checks every row, as before.
+    ``progress``, when given, is filled with ``checked``, ``due`` and ``total``.
     """
     from core.library import manual_library_match as _mlm
 
@@ -1177,6 +1179,9 @@ def remove_tracks_already_in_library(
             kept_ids.append(track['wishlist_id'])
 
     _stamp_owned_checked(music_database, kept_ids, logger)
+    if progress is not None:
+        progress.update({'checked': checked, 'due': len(cleanup_tracks), 'total': total_rows,
+                         'stopped_early': stopped_early})
     if incremental or stopped_early:
         left = len(cleanup_tracks) - checked
         logger.info(
@@ -1802,21 +1807,36 @@ def cleanup_wishlist_against_library(
 
         logger.info(f"[Wishlist Cleanup] Found {len(wishlist_tracks)} tracks in wishlist")
 
-        removed_count = remove_tracks_already_in_library(
-            wishlist_service,
-            SimpleNamespace(get_all_profiles=lambda: [{"id": profile_id}]),
-            music_database,
-            active_server,
-            logger=logger,
-            log_prefix="[Wishlist Cleanup]",
-        )
+        if not _claim_cleanup():
+            return {"success": False,
+                    "error": "A wishlist cleanup is already running, try again in a minute"}, 409
+        progress: dict = {}
+        try:
+            removed_count = remove_tracks_already_in_library(
+                wishlist_service,
+                SimpleNamespace(get_all_profiles=lambda: [{"id": profile_id}]),
+                music_database,
+                active_server,
+                logger=logger,
+                log_prefix="[Wishlist Cleanup]",
+                progress=progress,
+                **_bounded_sweep_kwargs(),
+            )
+        finally:
+            _release_cleanup()
 
+        checked = int(progress.get('checked') or 0)
+        left = max(0, int(progress.get('due') or 0) - checked)
         logger.info(f"[Wishlist Cleanup] Completed cleanup: {removed_count} tracks removed from wishlist")
+        message = f"Wishlist cleanup completed: {removed_count} tracks removed"
+        if progress.get('stopped_early') and left:
+            message += f" ({checked} checked, run it again for the other {left})"
         return {
             "success": True,
-            "message": f"Wishlist cleanup completed: {removed_count} tracks removed",
+            "message": message,
             "removed_count": removed_count,
-            "processed_count": len(wishlist_tracks),
+            "processed_count": checked,
+            "remaining_count": left,
         }, 200
 
     except Exception as e:
@@ -2309,8 +2329,37 @@ def process_wishlist_automatically(
 # completed downloads queued behind them forever. One cleanup at a time —
 # a request that arrives while one is running is SKIPPED (the next DB update
 # will fire another against fresher state; nothing is lost by not stacking).
+#
+# #2625: the button and the after-update run share this guard (a manual run
+# used to stack on an automatic one), and both are bounded: one run checks
+# the rows checked longest ago inside the owned-sweep time and row limits,
+# so the rest roll to the next update or click. a whole pass on a 6k
+# wishlist took hours and starved every other writer.
 _auto_cleanup_lock = threading.Lock()
 _auto_cleanup_running = False
+
+
+def _claim_cleanup() -> bool:
+    global _auto_cleanup_running
+    with _auto_cleanup_lock:
+        if _auto_cleanup_running:
+            return False
+        _auto_cleanup_running = True
+        return True
+
+
+def _release_cleanup() -> None:
+    global _auto_cleanup_running
+    with _auto_cleanup_lock:
+        _auto_cleanup_running = False
+
+
+def _bounded_sweep_kwargs() -> dict:
+    """one bounded pass: every row is due (recheck 0, the library just
+    changed), never-checked first then oldest, inside the owned-sweep limits"""
+    budget_s, max_rows, _recheck_s = owned_sweep_limits()
+    return {'incremental': True, 'time_budget_s': budget_s, 'max_rows': max_rows,
+            'recheck_after_s': 0.0}
 
 
 def automatic_wishlist_cleanup_after_db_update(
@@ -2325,12 +2374,9 @@ def automatic_wishlist_cleanup_after_db_update(
 
     Overlap-guarded: only one cleanup runs at a time; concurrent requests are
     skipped (returning 0), never queued."""
-    global _auto_cleanup_running
-    with _auto_cleanup_lock:
-        if _auto_cleanup_running:
-            logger.info("[Auto Cleanup] Previous cleanup still running — skipping this one")
-            return 0
-        _auto_cleanup_running = True
+    if not _claim_cleanup():
+        logger.info("[Auto Cleanup] Previous cleanup still running, skipping this one")
+        return 0
     try:
         return _automatic_wishlist_cleanup_inner(
             wishlist_service=wishlist_service,
@@ -2340,8 +2386,7 @@ def automatic_wishlist_cleanup_after_db_update(
             logger=logger,
         )
     finally:
-        with _auto_cleanup_lock:
-            _auto_cleanup_running = False
+        _release_cleanup()
 
 
 def _automatic_wishlist_cleanup_inner(
@@ -2381,6 +2426,7 @@ def _automatic_wishlist_cleanup_inner(
             active_server,
             logger=logger,
             log_prefix="[Auto Cleanup]",
+            **_bounded_sweep_kwargs(),
         )
 
         logger.info(f"[Auto Cleanup] Completed automatic cleanup: {removed_count} tracks removed from wishlist")
