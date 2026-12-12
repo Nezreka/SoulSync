@@ -182,7 +182,7 @@ def hls_command(
     ]
     times = window_times(start_seg, end_seg, first, t0, seg_sec)
     if plan.copy_video:
-        cmd += ["-c:v", "copy", "-bsf:v", "h264_mp4toannexb"]
+        cmd += ["-c:v", "copy", "-bsf:v", _ANNEXB.get(_codec(plan), "h264_mp4toannexb")]
     else:
         cmd += T._video_args(enc or ("libx264", "CPU", [], ""), plan, tonemap, on_gpu,
                              keyframes=["-force_key_frames", times, "-g", "48", "-sc_threshold", "0"])
@@ -421,6 +421,18 @@ def copy_ok(ffprobe: str, source: str, start_seg: int, t0: float = 0.0,
     return seek
 
 
+# a copied picture in a .ts segment: h264 and hevc only. av1 and vp9 have no
+# place in mpeg-ts a player reads (a roku that decodes av1 got a segment
+# ffmpeg couldn't write), so they're converted. each keeps its own annex b
+# filter: the h264 one fails on hevc
+_ANNEXB = {"h264": "h264_mp4toannexb", "hevc": "hevc_mp4toannexb"}
+
+
+def _codec(plan) -> str:
+    from core.video.direct_play import _norm
+    return _norm(getattr(plan, "src_codec", None) or "")
+
+
 def _start(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
            can_tonemap: bool, t0: float) -> _HlsSession:
     """a new ffmpeg from ``seg_idx`` (keyframes probed outside the main lock)"""
@@ -430,6 +442,9 @@ def _start(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
     from core.player import transcode as T
     p = plan
     seek = None
+    if p.copy_video and _codec(p) not in _ANNEXB:
+        p = replace(p, copy_video=False,
+                    reasons=list(p.reasons) + [f"{(_codec(p) or 'this').upper()} video can't go in HLS segments"])
     if p.copy_video:
         if session_key not in _no_copy:
             seek = copy_ok(T.ffprobe_for(ffmpeg), source, seg_idx, t0)

@@ -10,15 +10,30 @@ from __future__ import annotations
 from typing import Optional
 
 from core.player.playable import Refused, Source
+from utils.logging_config import get_logger
+
+logger = get_logger("player.youtube")
 
 VIDEO_ID_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
-_DURATION_CACHE: dict[str, Optional[float]] = {}
+# what ffprobe said about each file: duration and the first video and audio
+# codecs. a youtube download is never scanned like a library file, so this is
+# the only place its codecs are read (without them every youtube file was a "maybe",
+# and a roku direct-played opus audio it can't decode: picture, no sound)
+_PROBE_CACHE: dict[tuple, dict] = {}
 
 
-def _probe_duration(path: str) -> Optional[float]:
-    if path in _DURATION_CACHE:
-        return _DURATION_CACHE[path]
-    dur: Optional[float] = None
+def _probe(path: str) -> dict:
+    """{'duration', 'video_codec', 'audio_codec', 'height'}, each None when
+    unknown. cached by path, size and mtime"""
+    import os
+    try:
+        st = os.stat(path)
+        key = (path, st.st_size, int(st.st_mtime))
+    except OSError:
+        key = (path, None, None)
+    if key in _PROBE_CACHE:
+        return _PROBE_CACHE[key]
+    facts: dict = {"duration": None, "video_codec": None, "audio_codec": None, "height": None}
     try:
         import json
         import subprocess
@@ -26,21 +41,33 @@ def _probe_duration(path: str) -> Optional[float]:
         ffmpeg = T.ffmpeg_path()
         ffprobe = T.ffprobe_for(ffmpeg) if ffmpeg else "ffprobe"
         out = subprocess.run(
-            [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "json", path],
+            [ffprobe, "-v", "error", "-show_entries",
+             "format=duration:stream=codec_type,codec_name,height", "-of", "json", path],
             capture_output=True, text=True, errors="replace", timeout=8,
         )
         if out.returncode == 0 and out.stdout:
-            raw = (json.loads(out.stdout).get("format") or {}).get("duration")
-            if raw is not None:
-                val = float(raw)
-                if val > 0:
-                    dur = val
-    except Exception:  # noqa: BLE001
-        dur = None
-    if len(_DURATION_CACHE) > 2048:
-        _DURATION_CACHE.clear()
-    _DURATION_CACHE[path] = dur
-    return dur
+            data = json.loads(out.stdout)
+            raw = (data.get("format") or {}).get("duration")
+            if raw is not None and float(raw) > 0:
+                facts["duration"] = float(raw)
+            for st_ in data.get("streams") or []:
+                kind = st_.get("codec_type")
+                if kind == "video" and facts["video_codec"] is None and st_.get("codec_name") not in (None, "mjpeg", "png"):
+                    facts["video_codec"] = st_.get("codec_name")
+                    facts["height"] = st_.get("height")
+                elif kind == "audio" and facts["audio_codec"] is None:
+                    facts["audio_codec"] = st_.get("codec_name")
+    except Exception as exc:  # noqa: BLE001 - unknown stays None: the verdict says maybe
+        logger.debug("ffprobe failed for a youtube file: %s", exc)
+    if len(_PROBE_CACHE) > 2048:
+        _PROBE_CACHE.clear()
+    _PROBE_CACHE[key] = facts
+    return facts
+
+
+def _probe_duration(path: str) -> Optional[float]:
+    """the file's length by ffprobe (the video source falls back to it)"""
+    return _probe(path)["duration"]
 
 
 def locate(item_id: str) -> Source:
@@ -78,6 +105,11 @@ def locate(item_id: str) -> Source:
     local = resolve_video_file_path(row[0], video_base_dirs(db))
     if not local:
         raise Refused(404, "no_file", "SoulSync can't reach that video's file.")
+    facts = _probe(local)
     if not duration:
-        duration = _probe_duration(local)
-    return Source("file", mime_for(local), path=local, duration=duration, verdict=direct_play_verdict(local))
+        duration = facts["duration"]
+    private = {"video_codec": facts["video_codec"], "audio_codec": facts["audio_codec"],
+               "height": facts["height"]}
+    verdict = direct_play_verdict(local, facts["video_codec"], facts["audio_codec"])
+    return Source("file", mime_for(local), path=local, duration=duration, verdict=verdict,
+                  private=private)

@@ -245,3 +245,49 @@ def test_the_cast_limit_follows_the_admin_slots(monkeypatch, tmp_path):
     with H._lock:
         H._make_room_locked()
     assert H._sessions == {} and a.proc.killed
+
+
+# a roku declares hevc and av1: a copied picture must fit a .ts segment
+
+ROKU = ({"h264", "hevc", "av1"}, {"aac", "mp3", "ac3", "eac3"})
+
+
+def test_copied_hevc_uses_the_hevc_annexb_filter():
+    p = T.plan("hevc", "aac", quality="original", height=1080, copyable=ROKU)
+    assert p.copy_video
+    cmd = H.hls_command("ffmpeg", "in.mkv", p, 0, "/tmp/s", enc=None, seek=(0.0, 0.0), end_seg=2)
+    assert cmd[cmd.index("-bsf:v") + 1] == "hevc_mp4toannexb"
+
+
+def test_copied_h264_keeps_the_h264_filter():
+    p = T.plan("h264", "aac", quality="original", height=1080, copyable=ROKU)
+    cmd = H.hls_command("ffmpeg", "in.mp4", p, 0, "/tmp/s", enc=None, seek=(0.0, 0.0), end_seg=2)
+    assert cmd[cmd.index("-bsf:v") + 1] == "h264_mp4toannexb"
+
+
+def test_av1_is_converted_for_hls_even_when_the_device_decodes_it(monkeypatch, tmp_path):
+    """a youtube download (av1 + opus) on a roku: the plan copies av1, the
+    segment can't hold it, so the session converts the picture"""
+    p = T.plan("av1", "opus", quality="original", height=1080, copyable=ROKU)
+    assert p.copy_video and not p.copy_audio
+    seen = {}
+
+    class _Proc:
+        pid = 1
+
+        def poll(self):
+            return None
+
+    def fake_popen(cmd, **kw):
+        seen["cmd"] = cmd
+        return _Proc()
+    monkeypatch.setattr(H.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(H, "copy_ok", lambda *a, **k: (0.0, 0.0))
+    monkeypatch.setattr(H.tempfile, "mkdtemp", lambda prefix="": str(tmp_path))
+    try:
+        H._start("k-av1", 0, "ffmpeg", "in.mp4", p, hwaccel.CPU, False, 0.0)
+    except Exception:  # noqa: BLE001 - only the command matters here
+        pass
+    cmd = seen["cmd"]
+    assert "copy" not in cmd[cmd.index("-c:v") + 1]
+    assert cmd[cmd.index("-c:a") + 1] == "aac"
