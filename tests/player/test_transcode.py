@@ -453,6 +453,28 @@ def test_the_admin_slots_setting_is_the_limit(monkeypatch):
     assert T._slots.in_use == 0
 
 
+def test_interlaced_video_is_deinterlaced_not_copied():
+    # a 1080i hdtv recording copied into the converter's mp4 stuttered on a
+    # shield (frames dropped, sound fine); the file played direct was fine
+    cpu = ("libx264", "CPU", [], "")
+    i = T.plan("h264", "ac3", codec_facts={"interlaced": True})
+    assert (i.copy_video, i.copy_audio, i.deinterlace) == (False, False, True)
+    assert i.reasons == ["interlaced video deinterlaced", "AC3 audio to AAC"]
+    vf = T.command("ffmpeg", "x.mkv", i, 0, cpu)
+    assert vf[vf.index("-vf") + 1].startswith("bwdif=mode=send_field:deint=interlaced,scale=")
+    # a gpu encode still deinterlaces: the frames come back to the cpu for it
+    from core.player import hwaccel
+    job = T.build("ffmpeg", "x.mkv", i, 0, hwaccel.make("nvenc"))
+    assert "bwdif=mode=send_field:deint=interlaced" in " ".join(job.cmd)
+    # progressive is copied as before, and never deinterlaced
+    p = T.plan("h264", "ac3", codec_facts={"interlaced": False})
+    assert (p.copy_video, p.deinterlace) == (True, False)
+    assert "bwdif" not in " ".join(T.command("ffmpeg", "x", T.plan("hevc", "aac"), 0, cpu))
+    # a shrink still says why it shrinks, and still deinterlaces
+    small = T.plan("h264", "aac", quality="720p", height=1080, codec_facts={"interlaced": True})
+    assert small.deinterlace and small.reasons == ["H264 video to H.264 at 720p"]
+
+
 def test_build_keeps_a_cpu_twin_only_for_gpu_jobs():
     from core.player import hwaccel
     hevc = T.plan("hevc", "aac", quality="720p")

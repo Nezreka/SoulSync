@@ -146,3 +146,12 @@ def test_lyrics_for_a_track_this_profile_cant_play(client, monkeypatch):
     monkeypatch.setattr(P, "resolve", refuse)
     res = client.get("/api/player/lyrics/track/5")
     assert res.status_code == 404 and res.get_json()["error"] == "not_found"
+
+
+def test_the_probe_says_when_the_picture_is_interlaced():
+    def video(order):
+        return K.parse_probe({"streams": [{"codec_type": "video", "codec_name": "h264", "field_order": order}]})["video"][0]
+    assert video("tt")["interlaced"] is True
+    assert video("bb")["interlaced"] is True
+    assert "interlaced" not in video("progressive")
+    assert "interlaced" not in video(None)

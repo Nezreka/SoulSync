@@ -89,7 +89,7 @@ def _transcode_url(item_type: str, item_id: str, part, quality: str) -> str:
 
 
 def _video_facts(source) -> dict:
-    """the picture's codec, bit depth, profile and bitrate, from the file's
+    """the picture's codec, bit depth, profile, bitrate and interlacing, from the file's
     header (probed once, shared with the tracks route). {} when unknown"""
     try:
         from api.player_tracks import source_tracks
@@ -103,6 +103,8 @@ def _video_facts(source) -> dict:
         return {}
     video = (full.get("video") or [{}])[0]
     out = {k: video.get(k) for k in ("codec", "bit_depth", "profile")}
+    if video.get("interlaced"):
+        out["interlaced"] = True
     fmt = full.get("format") or {}
     bits = video.get("bitrate")
     if not bits and fmt.get("bitrate"):
