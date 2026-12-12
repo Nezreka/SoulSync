@@ -199,7 +199,8 @@ def held_titles(db) -> Optional[Callable[[Dict[str, Any]], bool]]:
 
 def annotate_upgrades(items: List[Dict[str, Any]], cutoff_rank: int,
                       cutoff_for: Optional[Callable[[Dict[str, Any]], int]] = None,
-                      held: Optional[Callable[[Dict[str, Any]], bool]] = None) -> List[Dict[str, Any]]:
+                      held: Optional[Callable[[Dict[str, Any]], bool]] = None,
+                      done: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
     """Upgrade-until-cutoff eligibility over the wishlist rows (pure).
 
     Unowned items pass through untouched. Owned items (the queries annotate
@@ -218,7 +219,10 @@ def annotate_upgrades(items: List[Dict[str, Any]], cutoff_rank: int,
     ``cutoff_rank``. Still pure — the callable is injected.
 
     ``held``: says an owned item's title is padlocked. it is skipped, the
-    copy it has stays."""
+    copy it has stays.
+
+    ``done``: when given, the owned items that already meet their cutoff are
+    put in it, so the drain can take their rows off (#2644)."""
     from core.video.quality_eval import resolution_rank
     out = []
     for it in items or []:
@@ -234,11 +238,48 @@ def annotate_upgrades(items: List[Dict[str, Any]], cutoff_rank: int,
             continue
         eff_cutoff = cutoff_for(it) if cutoff_for is not None else cutoff_rank
         if eff_cutoff and cur >= eff_cutoff:
+            if done is not None:
+                done.append(it)
             continue
         it = dict(it)
         it["_min_rank"] = cur
         out.append(it)
     return out
+
+
+def clear_finished_wishes(db, items: List[Dict[str, Any]], media_type: str) -> int:
+    """wishlist rows for titles already owned at their cutoff come off (#2644).
+    a file the media server found (not a download soulsync finished) never
+    went through the download's own clean-up, so its row stayed on the
+    wishlist reading Wanted, owned and never searched. each profile is
+    judged by its own quality profile, as a landed download is; a profile
+    whose cutoff is higher keeps its row. returns rows looked at."""
+    if not items:
+        return 0
+    from core.video.download_monitor import _remove_satisfied_episode_wishes, _remove_satisfied_movie_wishes
+    from core.video.quality_eval import resolution_rank
+    n = 0
+    for it in items:
+        labels = [r.strip() for r in str(it.get("owned_resolutions") or "").split(",") if r.strip()]
+        label = max(labels, key=resolution_rank, default="")
+        if not resolution_rank(label):
+            continue
+        try:
+            if media_type == "movie" and it.get("tmdb_id"):
+                scope = ({"video_library_id": int(it["video_library_id"])}
+                         if it.get("video_library_id") else {})
+                _remove_satisfied_movie_wishes(db, int(it["tmdb_id"]), label, False, scope=scope)
+                n += 1
+            elif (media_type == "episode" and it.get("show_tmdb_id")
+                  and it.get("season_number") is not None and it.get("episode_number") is not None):
+                _remove_satisfied_episode_wishes(db, int(it["show_tmdb_id"]), int(it["season_number"]),
+                                                 int(it["episode_number"]), label, False)
+                n += 1
+        except Exception:   # noqa: BLE001 - the next pass tries again
+            logger.debug("clearing a finished wish failed", exc_info=True)
+    if n:
+        logger.info("video wishlist: %d %s row(s) already owned at their cutoff taken off", n, media_type)
+    return n
 
 
 def _cutoff_rank_for_item(item: Dict[str, Any]) -> int:
@@ -1629,8 +1670,10 @@ def auto_video_process_wishlist(
             per_item = _cutoff_rank_for_item if any(
                 it.get("quality_profile_id") for it in items) else None
             from api.video import get_video_db as _held_db
+            finished: List[Dict[str, Any]] = []
             items = annotate_upgrades(items, cutoff_rank, cutoff_for=per_item,
-                                      held=held_titles(_held_db()))
+                                      held=held_titles(_held_db()), done=finished)
+            clear_finished_wishes(_held_db(), finished, media_type)
         active = set(active_keys(media_type) or set())
         todo = [it for it in items if item_key(it, media_type) not in active]
         if media_type == "episode":
