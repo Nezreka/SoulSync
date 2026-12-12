@@ -662,6 +662,7 @@ const RMAB_OUTCOME: Record<string, string> = {
   refused: "that profile can't get audiobooks",
   no_asin: 'no Audible ASIN',
   failed: "couldn't be saved",
+  cancelled: 'cancelled in ReadMeABook',
 };
 
 /** ReadMeABook (#2592): audiobook requests made there, picked up and filled

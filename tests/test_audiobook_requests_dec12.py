@@ -192,3 +192,55 @@ def test_the_admin_view_reads_every_profiles_books(tmp_path):
         [("B1", 1), ("B1", 3), ("B2", 3)]
     assert [r["asin"] for r in books.get_wishlist(1)] == ["B1"]
     assert books.wishlist_counts(None)["total"] == 3 and books.wishlist_counts(3)["total"] == 2
+
+
+# ── #2648: a cancel in ReadMeABook is followed here ──────────────────────────
+
+def test_a_cancelled_wish_comes_off_while_still_only_wanted(db):
+    books = _Books()
+    kid = db.create_profile("Kid", avatar_color="#fff", is_admin=False)
+    _poll(db, [_req("1", "B1", name="kid")], books=books)
+    assert ("B1", kid) in books.rows
+    out, books, _ = _poll(db, [_req("1", "B1", name="kid", status="cancelled")], books=books)
+    assert ("B1", kid) not in books.rows
+    assert out["cancelled"] == [{"request_id": "1", "result": "unwished"}]
+    assert rs.handled(db)[0]["outcome"] == "cancelled"
+    out, _, _ = _poll(db, [_req("1", "B1", name="kid", status="cancelled")], books=books)
+    assert "cancelled" not in out                                    # once
+
+
+def test_a_cancelled_book_already_downloading_carries_on(db):
+    books = _Books()
+    kid = db.create_profile("Kid", avatar_color="#fff", is_admin=False)
+    _poll(db, [_req("1", "B1", name="kid")], books=books)
+    books.rows[("B1", kid)]["status"] = "grabbed"
+    out, books, _ = _poll(db, [_req("1", "B1", name="kid", status="cancelled")], books=books)
+    assert ("B1", kid) in books.rows and out["cancelled"][0]["result"] == "left"
+
+
+def test_a_book_the_profile_wanted_itself_stays_on_its_wishlist(db):
+    books = _Books()
+    kid = db.create_profile("Kid", avatar_color="#fff", is_admin=False)
+    books.add_to_wishlist({"asin": "B1", "title": "Mine"}, profile_id=kid)   # theirs before the request
+    _poll(db, [_req("1", "B1", name="kid")], books=books)
+    _poll(db, [_req("1", "B1", name="kid", status="cancelled")], books=books)
+    assert ("B1", kid) in books.rows
+
+
+def test_a_cancelled_request_waiting_for_an_admin_is_withdrawn(db):
+    from core.requests.media import file_book_request
+    kid = db.create_profile("Kid", avatar_color="#fff", is_admin=False)
+    reqs = [_req("1", "B1", name="kid")]
+
+    def filing(pid, book, mode, db=None, source=""):
+        return file_book_request(pid, book, mode, db=db, source=source)
+    rs.poll_once(db, _cfg(), remote=rc.ReadMeABook("http://rmab:3030", "rmab_x", http=_Http(reqs)),
+                 audiobook_db=_Books(), book_lookup=lambda asin: {}, mode_of=lambda pid: "ask",
+                 file_request=lambda pid, book: filing(pid, book, "exact", db=db, source="readmeabook"))
+    assert len(db.list_media_requests(profile_id=kid, status="pending")) == 1
+    out = rs.poll_once(db, _cfg(), remote=rc.ReadMeABook("http://rmab:3030", "rmab_x",
+                                                         http=_Http([_req("1", "B1", name="kid",
+                                                                          status="cancelled")])),
+                       audiobook_db=_Books(), book_lookup=lambda asin: {}, mode_of=lambda pid: "ask")
+    assert out["cancelled"][0]["result"] == "withdrawn"
+    assert db.list_media_requests(profile_id=kid, status="pending") == []

@@ -249,7 +249,8 @@ def eligible(req: Dict[str, Any], cfg: Dict[str, Any], now: Optional[float] = No
 
 def poll_once(db, config, *, remote=None, audiobook_db=None, book_lookup: Optional[Callable] = None,
               mode_of: Optional[Callable] = None, file_request: Optional[Callable] = None,
-              search_soon: Optional[Callable] = None) -> Dict[str, Any]:
+              search_soon: Optional[Callable] = None,
+              withdraw: Optional[Callable] = None) -> Dict[str, Any]:
     """read ReadMeABook once and file what's new. the keyword arguments are
     seams for tests. returns {"taken": [...], "held": int, "skipped": int, "error": str|None}"""
     from core.readmeabook.client import ReadMeABook, ReadMeABookError, request_book, request_user
@@ -288,6 +289,10 @@ def poll_once(db, config, *, remote=None, audiobook_db=None, book_lookup: Option
             rid = str(req.get("id") or "").strip()
             if rid in legacy:
                 _backfill_asker(conn, legacy, rid, request_user(req))
+            if rid and str(req.get("status") or "").lower() == CANCELLED:
+                undone = _follow_cancel(db, conn, rid, audiobook_db, withdraw)
+                if undone:
+                    out.setdefault("cancelled", []).append({"request_id": rid, "result": undone})
             if not rid or _seen(conn, rid):
                 out["skipped"] += 1
                 continue
@@ -337,6 +342,50 @@ def poll_once(db, config, *, remote=None, audiobook_db=None, book_lookup: Option
     status.update(last_poll=time.time(), error=out["error"],
                   taken=status.get("taken", 0) + len(out["taken"]))
     return out
+
+
+CANCELLED = "cancelled"
+
+
+def _withdraw_pending(db, profile_id: int, asin: str) -> bool:
+    """take back the waiting book request soulsync filed, as its asker would.
+    one an admin already answered is theirs now and stays"""
+    for r in db.list_media_requests(profile_id=int(profile_id), status="pending", kind="audiobook") or []:
+        if str(r.get("item_key") or "") == asin:
+            return bool(db.delete_media_request(r["id"]))
+    return False
+
+
+def _follow_cancel(db, conn, rid: str, audiobook_db, withdraw: Optional[Callable] = None) -> str:
+    """a request cancelled in ReadMeABook is taken back here too (#2648), only
+    as far as nothing has started: a request still waiting for an admin is
+    withdrawn, a wishlist row filing it made comes off while it's still only
+    wanted. a book being downloaded, one another profile wanted itself, or a
+    request an admin already answered is left be. once per request.
+    returns what was done, or "" when nothing was there to undo"""
+    row = _row(conn, rid)
+    if row is None or row["outcome"] not in ("wishlisted", "requested"):
+        return ""
+    asin, pid = row["asin"] or "", row["profile_id"]
+    result = "left"
+    try:
+        if row["outcome"] == "requested" and pid:
+            if (withdraw or (lambda p, a: _withdraw_pending(db, p, a)))(int(pid), asin):
+                result = "withdrawn"
+        elif row["outcome"] == "wishlisted" and pid and _row_was_ours(audiobook_db, row):
+            if _wish_status(audiobook_db, asin, pid) in ("wanted", "failed"):
+                audiobook_db.remove_from_wishlist(asin, int(pid))
+                result = "unwished"
+    except Exception:  # noqa: BLE001 - tried again on the next poll
+        logger.debug("following ReadMeABook cancel of %s failed", rid, exc_info=True)
+        return ""
+    conn.execute("UPDATE readmeabook_requests SET outcome = ?, detail = ? WHERE request_id = ?",
+                 (CANCELLED, {"withdrawn": "cancelled in ReadMeABook, the request here was withdrawn",
+                              "unwished": "cancelled in ReadMeABook, taken off the wishlist"}.get(
+                     result, "cancelled in ReadMeABook, already under way here so it carries on"), rid))
+    conn.commit()
+    logger.info("ReadMeABook request %s was cancelled there: %s", rid, result)
+    return result
 
 
 def _file(pid: int, book: Dict[str, Any], mode_of, audiobook_db, file_request,
