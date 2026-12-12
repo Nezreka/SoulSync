@@ -19,6 +19,56 @@ export const ACQUISITION_ROWS: ReadonlyArray<{
   { kind: 'audiobook', label: 'Audiobooks', hint: 'Books, not podcast episodes' },
 ];
 
+export type AcquisitionRow = (typeof ACQUISITION_ROWS)[number];
+
+/**
+ * One row per kind: Download automatically or I pick the release. The
+ * dialog draws them around its draft, and Settings > Downloads > Policies
+ * draws each media's own rows on its scope.
+ */
+export function ApprovalModeRows({
+  rows,
+  modes,
+  disabled = false,
+  onChange,
+}: {
+  rows: ReadonlyArray<AcquisitionRow>;
+  modes: AcquisitionModes;
+  disabled?: boolean;
+  onChange: (kind: AcquisitionKind, mode: AcquisitionMode) => void;
+}) {
+  return (
+    <ul className={styles.modeList}>
+      {rows.map((row) => (
+        <li key={row.kind} className={styles.modeRow}>
+          <div className={styles.modeText}>
+            <span className={styles.modeLabel}>{row.label}</span>
+            <span className={styles.modeHint}>{row.hint}</span>
+          </div>
+          <OptionButtonGroup size="sm">
+            <OptionButton
+              selected={modes[row.kind] === 'auto'}
+              aria-label={`${row.label}: download automatically`}
+              disabled={disabled}
+              onClick={() => onChange(row.kind, 'auto')}
+            >
+              Download automatically
+            </OptionButton>
+            <OptionButton
+              selected={modes[row.kind] === 'manual'}
+              aria-label={`${row.label}: I pick the release`}
+              disabled={disabled}
+              onClick={() => onChange(row.kind, 'manual')}
+            >
+              I pick the release
+            </OptionButton>
+          </OptionButtonGroup>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
  * Admin: how an approved request gets its release (#2199), one choice per
  * kind. Automatic is what approving always did. "I pick the release" holds
@@ -59,32 +109,7 @@ export function ApprovalSettingsDialog({
         <span>What happens next, for each kind of request</span>
       </DialogHeader>
       <DialogBody>
-        <ul className={styles.modeList}>
-          {ACQUISITION_ROWS.map((row) => (
-            <li key={row.kind} className={styles.modeRow}>
-              <div className={styles.modeText}>
-                <span className={styles.modeLabel}>{row.label}</span>
-                <span className={styles.modeHint}>{row.hint}</span>
-              </div>
-              <OptionButtonGroup size="sm">
-                <OptionButton
-                  selected={draft[row.kind] === 'auto'}
-                  aria-label={`${row.label}: download automatically`}
-                  onClick={() => set(row.kind, 'auto')}
-                >
-                  Download automatically
-                </OptionButton>
-                <OptionButton
-                  selected={draft[row.kind] === 'manual'}
-                  aria-label={`${row.label}: I pick the release`}
-                  onClick={() => set(row.kind, 'manual')}
-                >
-                  I pick the release
-                </OptionButton>
-              </OptionButtonGroup>
-            </li>
-          ))}
-        </ul>
+        <ApprovalModeRows rows={ACQUISITION_ROWS} modes={draft} onChange={set} />
         <p className={styles.modeNote}>
           Picking it yourself: an approved request waits on the Pick a release tab, and nothing
           automatic downloads it until you choose one. You can still go the other way for one

@@ -3978,6 +3978,16 @@
     },
     "success": true
   },
+  "/api/requests/acquisition": {
+    "may_change": true,
+    "modes": {
+      "audiobook": "auto",
+      "movie": "auto",
+      "music": "auto",
+      "tv": "auto"
+    },
+    "success": true
+  },
   "/api/requests/music/counts": {
     "pending": 2,
     "success": true

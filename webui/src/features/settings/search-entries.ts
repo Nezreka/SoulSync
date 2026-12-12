@@ -735,6 +735,30 @@ export const SETTINGS_ENTRIES: SettingsEntry[] = entries([
 
   // ── Downloads ──
   {
+    label: 'When you approve a request',
+    tab: 'downloads',
+    anchor: id('stg-approval-music'),
+    file: 'downloads/approval-card.tsx',
+    hint: 'Policies > Music',
+    keywords: 'approval approve requests pick release manual automatic hold music',
+  },
+  {
+    label: 'When you approve a request',
+    tab: 'downloads',
+    anchor: id('stg-approval-video'),
+    file: 'downloads/approval-card.tsx',
+    hint: 'Policies > Video',
+    keywords: 'approval approve requests pick release manual automatic hold movies tv',
+  },
+  {
+    label: 'When you approve a request',
+    tab: 'downloads',
+    anchor: id('stg-approval-audiobooks'),
+    file: 'downloads/approval-card.tsx',
+    hint: 'Policies > Audiobooks',
+    keywords: 'approval approve requests pick release manual automatic hold audiobooks books',
+  },
+  {
     label: 'Download Behaviour',
     tab: 'downloads',
     anchor: heading('Download behaviour'),

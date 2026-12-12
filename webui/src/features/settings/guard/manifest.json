@@ -15470,6 +15470,20 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#stg-approval-music \"Music: download automatically\"": {
+      "label": "Music: download automatically",
+      "anchor": "stg-approval-music",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-approval-music \"Music: I pick the release\"": {
+      "label": "Music: I pick the release",
+      "anchor": "stg-approval-music",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#music-seeding-goals \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "music-seeding-goals",
@@ -15694,6 +15708,34 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#stg-approval-video \"Movies: download automatically\"": {
+      "label": "Movies: download automatically",
+      "anchor": "stg-approval-video",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-approval-video \"Movies: I pick the release\"": {
+      "label": "Movies: I pick the release",
+      "anchor": "stg-approval-video",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-approval-video \"TV: download automatically\"": {
+      "label": "TV: download automatically",
+      "anchor": "stg-approval-video",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-approval-video \"TV: I pick the release\"": {
+      "label": "TV: I pick the release",
+      "anchor": "stg-approval-video",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#video-seeding-goals \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "video-seeding-goals",
@@ -15717,6 +15759,20 @@
     "#video-usenet-remove-completed-group \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "video-usenet-remove-completed-group",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-approval-audiobooks \"Audiobooks: download automatically\"": {
+      "label": "Audiobooks: download automatically",
+      "anchor": "stg-approval-audiobooks",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-approval-audiobooks \"Audiobooks: I pick the release\"": {
+      "label": "Audiobooks: I pick the release",
+      "anchor": "stg-approval-audiobooks",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
