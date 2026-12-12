@@ -120,6 +120,56 @@ def _extract(result: ScanResult, dest: Path) -> None:
             _copy_content(source, dest, result.strip_header)
 
 
+def _record_owned(
+    db: GamesDatabase, result: ScanResult, dest: Path, hashes=None
+) -> None:
+    """Note the filed copy in the catalog DB (owned vs missing, P1a).
+
+    ``hashes`` are the hashes OF THE LIBRARY COPY (the just-filed copy
+    was re-verified by _file_verified_content; an already-present copy
+    is hashed and checked by _library_copy_hashes before it gets
+    here) — never the source file's hashes taken on faith. A
+    bookkeeping failure must not fail an import whose bytes are
+    already safely filed, so it is logged, not raised.
+    """
+    if result.rom_id is None:
+        return
+    hashes = hashes if hashes is not None else result.hashes
+    try:
+        db.record_owned_file(
+            result.rom_id,
+            str(dest),
+            size=hashes.size if hashes else None,
+            sha1=hashes.sha1 if hashes else None,
+        )
+    except Exception:
+        logger.exception("Could not record owned file for rom %s", result.rom_name)
+
+
+def _library_copy_hashes(result: ScanResult, dest: Path):
+    """The existing library copy's hashes, when they ARE the verified ones.
+
+    An already-present destination is only "owned" if the copy itself
+    hashes to the verified hashes of the scan result — a file that
+    merely sits at the canonical path (wrong bytes, a bad dump placed
+    there by hand) proves nothing. Returns the copy's RomHashes on a
+    match, else None.
+    """
+    if result.hashes is None:
+        return None
+    try:
+        with dest.open("rb") as filed:
+            copy_hashes = hash_stream(filed)
+    except OSError:
+        return None
+    expected = result.hashes
+    if (copy_hashes.sha1, copy_hashes.md5, copy_hashes.crc32, copy_hashes.size) != (
+        expected.sha1, expected.md5, expected.crc32, expected.size,
+    ):
+        return None
+    return copy_hashes
+
+
 def import_folder(
     db: GamesDatabase,
     source_folder: str | Path,
@@ -144,7 +194,19 @@ def import_folder(
         try:
             dest = _destination(library_root, str(result.rom_name))
             if dest.exists():
+                copy_hashes = _library_copy_hashes(result, dest)
+                if copy_hashes is None:
+                    # Something sits at the canonical path but is not
+                    # the verified dump: never overwrite it (P0 rule),
+                    # never record it as owned — report it instead.
+                    report.failed.append((result, (
+                        f"existing library copy at {dest} does not match "
+                        "the verified hashes; left untouched, not "
+                        "recorded as owned"
+                    )))
+                    continue
                 report.already_present.append(dest)
+                _record_owned(db, result, dest, copy_hashes)
                 continue
             _file_verified_content(result, library_root)
         except Exception as error:  # per-file isolation: report, never abort
@@ -152,6 +214,7 @@ def import_folder(
             report.failed.append((result, str(error)))
             continue
         report.imported.append((result.path, dest))
+        _record_owned(db, result, dest)
     logger.info(
         "Import from %s: %d imported, %d already present, %d skipped, %d failed",
         source_folder, len(report.imported), len(report.already_present),

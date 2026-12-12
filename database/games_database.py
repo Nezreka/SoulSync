@@ -13,9 +13,11 @@ user_version as a schema backstop — but the implementations are
 independent.
 
 The schema itself lives alongside this file in games_schema.sql and is
-executed verbatim on first init. For P0 it holds only the layer-1
-identity catalog (docs/design-games.md §3): systems, games, and roms as
-published by the DATs. Owned copies are a later phase.
+executed verbatim on first init. P0 brought the layer-1 identity catalog
+(docs/design-games.md §3): systems, games, and roms as published by the
+DATs. P1a adds the side's settings store, owned-file records, layer-2
+metadata, and art records — all as new IF NOT EXISTS tables, so a P0
+database picks them up on its next init untouched.
 """
 
 from __future__ import annotations
@@ -34,7 +36,8 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 
 # Bump when games_schema.sql changes in a way worth recording. Stored in
 # PRAGMA user_version as a backstop indicator (nothing gates on it yet).
-SCHEMA_VERSION = 1
+# v2: P1a tables (game_settings, game_owned_files, game_metadata, game_art).
+SCHEMA_VERSION = 2
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
@@ -108,8 +111,17 @@ class GamesDatabase:
         schema = _SCHEMA_FILE.read_text(encoding="utf-8")
         conn = self._get_connection()
         try:
+            # The version the file already carries, read BEFORE the
+            # schema runs (the video_database.py pattern): data
+            # migrations gate on it, and the stamp below never moves a
+            # version backwards — a newer database opened by older
+            # code keeps the version it arrived with.
+            prev_version = int(conn.execute("PRAGMA user_version").fetchone()[0])
             conn.executescript(schema)
-            conn.execute(f"PRAGMA user_version = {int(SCHEMA_VERSION)}")
+            self._run_data_migrations(conn, prev_version)
+            conn.execute(
+                f"PRAGMA user_version = {max(prev_version, int(SCHEMA_VERSION))}"
+            )
             conn.commit()
             logger.info(
                 "Games database ready at %s (schema v%d)",
@@ -121,6 +133,18 @@ class GamesDatabase:
             raise
         finally:
             conn.close()
+
+    @staticmethod
+    def _run_data_migrations(conn: sqlite3.Connection, prev_version: int) -> None:
+        """One-time data fixes, gated on the PRAGMA user_version the DB
+        carried in (mirrors video_database.py's pattern).
+
+        Nothing gates yet: v1 → v2 was purely additive tables, which
+        the schema script's IF NOT EXISTS statements handle on their
+        own. A future change that must rewrite existing rows adds its
+        gate here, e.g. ``if prev_version < 3: ...``.
+        """
+        return None
 
     # ── catalog writes ──────────────────────────────────────────────────
     def upsert_system(self, code: str, name: str, dat_source: str = "no-intro") -> int:
@@ -221,8 +245,9 @@ class GamesDatabase:
             # rather than whatever order SQLite happens to scan in.
             # The ambiguity is inherent to the shared hash itself.
             row = conn.execute(
-                "SELECT g.name AS game_name, g.region AS region, g.revision AS revision, "
-                "r.name AS rom_name, r.size AS size, r.crc32 AS crc32, r.md5 AS md5, r.sha1 AS sha1 "
+                "SELECT g.id AS game_id, g.name AS game_name, g.region AS region, "
+                "g.revision AS revision, r.id AS rom_id, r.name AS rom_name, r.size AS size, "
+                "r.crc32 AS crc32, r.md5 AS md5, r.sha1 AS sha1 "
                 "FROM game_roms r JOIN games g ON g.id = r.game_id "
                 f"WHERE g.system_id = ? AND {clause} ORDER BY r.id LIMIT 1",
                 (system_id, *params),
@@ -258,3 +283,223 @@ class GamesDatabase:
                 (system_id,),
             ).fetchone()["n"]
         return {"games": int(games), "roms": int(roms)}
+
+    # ── game_settings KV (mirrors video_settings in the video DB) ──────
+    def get_setting(self, key: str, default=None):
+        """One games-side setting (credentials live here), or ``default``."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT value FROM game_settings WHERE key = ?", (key,)
+            ).fetchone()
+        return row["value"] if row is not None else default
+
+    def set_setting(self, key: str, value: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO game_settings (key, value, updated_at) "
+                "VALUES (?, ?, CURRENT_TIMESTAMP) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
+                "updated_at = CURRENT_TIMESTAMP",
+                (key, value),
+            )
+            conn.commit()
+
+    # ── catalog game reads (P1a: search + enrichment inputs) ───────────
+    def get_game(self, game_id: int) -> dict | None:
+        """One catalog game with its system code, or None."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT g.id, g.system_id, s.code AS system, g.name, g.region, g.revision "
+                "FROM games g JOIN game_systems s ON s.id = g.system_id WHERE g.id = ?",
+                (game_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def roms_for_game(self, game_id: int) -> list[dict]:
+        """The catalog roms of one game, in DAT order."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, game_id, name, size, crc32, md5, sha1 FROM game_roms "
+                "WHERE game_id = ? ORDER BY id",
+                (game_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_games(self, system_id: int | None = None) -> list[dict]:
+        """Every catalog game, each with owned/missing and enrichment state."""
+        return self.search_games("", system_id=system_id, limit=None)
+
+    def search_games(
+        self, query: str, system_id: int | None = None, limit: int | None = 100
+    ) -> list[dict]:
+        """Catalog games whose name contains ``query``.
+
+        Matching is ASCII case-insensitive — SQLite LIKE semantics,
+        nothing more (no Unicode case folding).
+
+        Each row carries ``owned`` (a verified copy of any of the game's
+        roms is on file), ``rom_count``, and the enrichment state
+        ('pending' when the game has never been attempted).
+        """
+        sql = (
+            "SELECT g.id, g.system_id, s.code AS system, g.name, g.region, g.revision, "
+            "(SELECT COUNT(*) FROM game_roms r WHERE r.game_id = g.id) AS rom_count, "
+            "EXISTS (SELECT 1 FROM game_owned_files o "
+            "        JOIN game_roms r ON r.id = o.rom_id WHERE r.game_id = g.id) AS owned, "
+            "COALESCE(m.enrichment_state, 'pending') AS enrichment_state "
+            "FROM games g JOIN game_systems s ON s.id = g.system_id "
+            "LEFT JOIN game_metadata m ON m.game_id = g.id "
+            "WHERE g.name LIKE ? ESCAPE '\\'"
+        )
+        params: list = [f"%{_escape_like(query)}%"]
+        if system_id is not None:
+            sql += " AND g.system_id = ?"
+            params.append(system_id)
+        sql += " ORDER BY g.name"
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(int(limit))
+        with self.connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        games = [dict(row) for row in rows]
+        for game in games:
+            game["owned"] = bool(game["owned"])
+        return games
+
+    # ── owned files ─────────────────────────────────────────────────────
+    def record_owned_file(
+        self, rom_id: int, path: str, size: int | None = None, sha1: str | None = None
+    ) -> None:
+        """Record (or refresh) the filed, verified copy of one catalog rom."""
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO game_owned_files (rom_id, path, size, sha1, imported_at) "
+                "VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP) "
+                "ON CONFLICT(rom_id) DO UPDATE SET path = excluded.path, "
+                "size = excluded.size, sha1 = excluded.sha1, "
+                "imported_at = CURRENT_TIMESTAMP",
+                (rom_id, path, size, sha1),
+            )
+            conn.commit()
+
+    def owned_file_for_rom(self, rom_id: int) -> dict | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT id, rom_id, path, size, sha1, imported_at "
+                "FROM game_owned_files WHERE rom_id = ?",
+                (rom_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def game_is_owned(self, game_id: int) -> bool:
+        """True when a verified copy of any of the game's roms is on file."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 AS x FROM game_owned_files o "
+                "JOIN game_roms r ON r.id = o.rom_id WHERE r.game_id = ? LIMIT 1",
+                (game_id,),
+            ).fetchone()
+        return row is not None
+
+    # ── layer-2 metadata + art ──────────────────────────────────────────
+    def upsert_metadata(self, game_id: int, fields: dict) -> None:
+        """Insert or update a game's metadata row from a field subset.
+
+        Only whitelisted columns are written; ``enrichment_state`` and
+        friends travel through here too, so the enrichment service has
+        exactly one write path for the record. The write is a single
+        ON CONFLICT upsert (no check-then-insert race).
+
+        Content columns MERGE: an update overwrites a stored value
+        only when the new value is non-empty (COALESCE against the
+        excluded row), so a sparse re-match can never blank fields an
+        earlier, richer match produced. The bookkeeping columns
+        (enrichment_state / enrichment_error / enriched_at) describe
+        the latest attempt and always take the new value — including
+        None, which is how a success clears a previous error.
+        """
+        writable = {k: v for k, v in fields.items() if k in _METADATA_COLUMNS}
+        with self.connect() as conn:
+            if not writable:
+                conn.execute(
+                    "INSERT OR IGNORE INTO game_metadata (game_id) VALUES (?)",
+                    (game_id,),
+                )
+                conn.commit()
+                return
+            columns = ["game_id", *writable]
+            assignments = ", ".join(
+                f"{column} = excluded.{column}"
+                if column in _METADATA_BOOKKEEPING_COLUMNS
+                else f"{column} = COALESCE(excluded.{column}, game_metadata.{column})"
+                for column in writable
+            )
+            conn.execute(
+                f"INSERT INTO game_metadata ({', '.join(columns)}) "
+                f"VALUES ({', '.join('?' for _ in columns)}) "
+                f"ON CONFLICT(game_id) DO UPDATE SET {assignments}, "
+                "updated_at = CURRENT_TIMESTAMP",
+                (game_id, *writable.values()),
+            )
+            conn.commit()
+
+    def get_metadata(self, game_id: int) -> dict | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM game_metadata WHERE game_id = ?", (game_id,)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def record_art(
+        self, game_id: int, kind: str, source: str, source_url: str | None, local_path: str
+    ) -> None:
+        """Record (or replace) the cached art file for one game + kind."""
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO game_art (game_id, kind, source, source_url, local_path, fetched_at) "
+                "VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP) "
+                "ON CONFLICT(game_id, kind) DO UPDATE SET source = excluded.source, "
+                "source_url = excluded.source_url, local_path = excluded.local_path, "
+                "fetched_at = CURRENT_TIMESTAMP",
+                (game_id, kind, source, source_url, local_path),
+            )
+            conn.commit()
+
+    def list_art(self, game_id: int) -> list[dict]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, game_id, kind, source, source_url, local_path, fetched_at "
+                "FROM game_art WHERE game_id = ? ORDER BY kind",
+                (game_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def art_for(self, game_id: int, kind: str) -> dict | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT id, game_id, kind, source, source_url, local_path, fetched_at "
+                "FROM game_art WHERE game_id = ? AND kind = ?",
+                (game_id, kind),
+            ).fetchone()
+        return dict(row) if row else None
+
+
+# Columns upsert_metadata may write (the game_id key itself excluded).
+_METADATA_COLUMNS = frozenset({
+    "igdb_id", "name", "slug", "summary", "genres", "release_date",
+    "developer", "publisher", "rating", "max_players_offline",
+    "max_players_online", "coop", "splitscreen", "cover_url",
+    "enrichment_state", "enrichment_error", "enriched_at",
+})
+
+# The subset of _METADATA_COLUMNS that describes the latest enrichment
+# ATTEMPT rather than the matched record: on conflict these always take
+# the new value (see upsert_metadata's merge rules).
+_METADATA_BOOKKEEPING_COLUMNS = frozenset({
+    "enrichment_state", "enrichment_error", "enriched_at",
+})
+
+
+def _escape_like(text: str) -> str:
+    """Escape LIKE wildcards so a search string matches literally."""
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

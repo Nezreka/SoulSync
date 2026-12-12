@@ -56,6 +56,8 @@ class ScanResult:
     reason: str
     game_name: str | None = None
     rom_name: str | None = None
+    game_id: int | None = None
+    rom_id: int | None = None
     region: str | None = None
     revision: str | None = None
     header_stripped: bool = False
@@ -117,6 +119,8 @@ def _identify_candidate(
                 reason=reason,
                 game_name=match["game_name"],
                 rom_name=match["rom_name"],
+                game_id=match["game_id"],
+                rom_id=match["rom_id"],
                 region=match["region"],
                 revision=match["revision"],
                 header_stripped=via_stripped,

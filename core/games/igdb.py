@@ -1,0 +1,349 @@
+"""IGDB client — the catalog's primary structured metadata (P1a).
+
+Docs/design-games.md §3 layer 2: summary, genres, release dates,
+companies, ratings, and the player counts / multiplayer flags that gate
+co-op offers in §8. Access is via the user's own Twitch app credentials
+(provide-nothing posture, §12): OAuth client-credentials against
+id.twitch.tv, then Apicalypse queries against api.igdb.com.
+
+Shape mirrors the video enrichment clients (core/video/enrichment/
+clients.py): a thin adapter with an ``enabled`` property and timeouts on
+every call, whose failures RAISE typed errors (core/games/errors.py) so
+the enrichment service records them — a rate-limit or an outage must
+never be mistaken for "IGDB has no such game". A None return means
+exactly that: IGDB answered and has no match.
+
+The HTTP layer is injectable (the ``requests`` module by default) so
+tests run fully offline against a fake.
+"""
+
+from __future__ import annotations
+
+import re
+import time
+from datetime import datetime, timezone
+
+from core.games.errors import (
+    AuthError,
+    HttpError,
+    NetworkError,
+    NotConfiguredError,
+    redact,
+)
+from utils.logging_config import get_logger
+
+logger = get_logger("games_igdb")
+
+TOKEN_URL = "https://id.twitch.tv/oauth2/token"
+API_URL = "https://api.igdb.com/v4/games"
+
+# IGDB's published ceiling is 4 requests/second; stay politely under it.
+DEFAULT_MIN_INTERVAL = 0.30
+_TOKEN_REFRESH_MARGIN = 60.0  # re-auth this many seconds before expiry
+_TRANSIENT_STATUSES = {429, 500, 502, 503, 504}
+_MAX_RETRIES = 2
+
+# Catalog system code → IGDB platform id (IGDB's platform list). Same
+# discipline as the ScreenScraper system map: only ids verified against
+# the source's own list belong here; an unmapped system falls back to
+# name-only matching rather than guessing an id.
+PLATFORM_IDS = {
+    "snes": 19,     # Super Nintendo Entertainment System
+    "nes": 18,      # Nintendo Entertainment System
+    "gb": 33,       # Game Boy
+    "gbc": 22,      # Game Boy Color
+    "gba": 24,      # Game Boy Advance
+    "n64": 4,       # Nintendo 64
+    "genesis": 29,  # Sega Mega Drive / Genesis
+    "psx": 7,       # PlayStation
+}
+
+_FIELDS = (
+    "name, slug, summary, rating, first_release_date, genres.name, "
+    "alternative_names.name, cover.url, platforms, "
+    "involved_companies.company.name, involved_companies.developer, "
+    "involved_companies.publisher, "
+    "multiplayer_modes.platform, "
+    "multiplayer_modes.offlinemax, multiplayer_modes.onlinemax, "
+    "multiplayer_modes.offlinecoop, multiplayer_modes.onlinecoop, "
+    "multiplayer_modes.campaigncoop, multiplayer_modes.splitscreen, "
+    "multiplayer_modes.splitscreenonline"
+)
+
+
+def _slugify(title: str) -> str:
+    """IGDB's slug shape for a title: lowercase, runs of non-alnum → '-'."""
+    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+
+
+def _aggregate_modes(modes: list[dict]) -> dict:
+    """Player counts / co-op flags over a set of multiplayer modes.
+
+    The stored fields tell the LOCAL story for the platform the user
+    owns: ``coop`` is local co-op (offlinecoop or campaigncoop) — an
+    online-only co-op mode does NOT set it — and ``splitscreen`` is
+    the local splitscreen flag. Online play surfaces only through
+    ``max_players_online``.
+    """
+    return {
+        "max_players_offline": max(
+            (int(m["offlinemax"]) for m in modes if m.get("offlinemax")), default=None
+        ),
+        "max_players_online": max(
+            (int(m["onlinemax"]) for m in modes if m.get("onlinemax")), default=None
+        ),
+        "coop": any(m["offlinecoop"] or m["campaigncoop"] for m in modes),
+        "splitscreen": any(m["splitscreen"] for m in modes),
+    }
+
+
+def _parse_game(raw: dict) -> dict:
+    """One raw IGDB game object → the catalog metadata shape.
+
+    The multiplayer aggregates here span ALL of the game's platforms
+    (the parse has no catalog system to scope to); match_game re-scopes
+    them to the catalog platform before a record is stored.
+    """
+    companies = raw.get("involved_companies") or []
+    developer = publisher = None
+    for entry in companies:
+        if not isinstance(entry, dict):
+            continue
+        name = ((entry.get("company") or {}).get("name") or "").strip() or None
+        if name and entry.get("developer") and developer is None:
+            developer = name
+        if name and entry.get("publisher") and publisher is None:
+            publisher = name
+    modes = []
+    for mode in raw.get("multiplayer_modes") or []:
+        if not isinstance(mode, dict):
+            continue
+        modes.append({
+            "platform": mode.get("platform"),
+            "offlinemax": mode.get("offlinemax"),
+            "onlinemax": mode.get("onlinemax"),
+            "offlinecoop": bool(mode.get("offlinecoop")),
+            "onlinecoop": bool(mode.get("onlinecoop")),
+            "campaigncoop": bool(mode.get("campaigncoop")),
+            "splitscreen": bool(mode.get("splitscreen")),
+            "splitscreenonline": bool(mode.get("splitscreenonline")),
+        })
+    platforms = []
+    for platform in raw.get("platforms") or []:
+        platform_id = platform.get("id") if isinstance(platform, dict) else platform
+        if isinstance(platform_id, int):
+            platforms.append(platform_id)
+    release_date = None
+    if raw.get("first_release_date"):
+        release_date = datetime.fromtimestamp(
+            int(raw["first_release_date"]), tz=timezone.utc
+        ).strftime("%Y-%m-%d")
+    cover_url = ((raw.get("cover") or {}).get("url") or "").strip() or None
+    if cover_url:
+        if cover_url.startswith("//"):
+            cover_url = "https:" + cover_url
+        cover_url = cover_url.replace("t_thumb", "t_cover_big")
+    return {
+        "igdb_id": raw.get("id"),
+        "name": (raw.get("name") or "").strip() or None,
+        "slug": raw.get("slug"),
+        "summary": (raw.get("summary") or "").strip() or None,
+        "genres": [
+            g["name"] for g in (raw.get("genres") or [])
+            if isinstance(g, dict) and g.get("name")
+        ],
+        "release_date": release_date,
+        "developer": developer,
+        "publisher": publisher,
+        "rating": raw.get("rating"),
+        **_aggregate_modes(modes),
+        "platforms": platforms,
+        "cover_url": cover_url,
+        "_alternative_names": [
+            a["name"] for a in (raw.get("alternative_names") or [])
+            if isinstance(a, dict) and a.get("name")
+        ],
+        "_modes": modes,
+    }
+
+
+def _scope_to_platform(candidate: dict, platform_id: int | None) -> dict:
+    """Recompute a match's multiplayer fields for one platform.
+
+    Only modes IGDB attributes to that platform count. When IGDB
+    returns modes with NO platform attribution at all, there is
+    nothing to scope by and the parse's all-platform aggregates stand
+    (the fallback is deliberate, not an oversight).
+    """
+    if platform_id is None:
+        return candidate
+    modes = candidate.get("_modes") or []
+    attributed = [m for m in modes if m.get("platform") is not None]
+    if not attributed:
+        return candidate
+    scoped = [m for m in attributed if m["platform"] == platform_id]
+    candidate.update(_aggregate_modes(scoped))
+    return candidate
+
+
+class IGDBClient:
+    """IGDB lookups over the user's Twitch app credentials."""
+
+    def __init__(
+        self,
+        client_id: str | None,
+        client_secret: str | None,
+        *,
+        http=None,
+        clock=time.time,
+        sleeper=time.sleep,
+        min_interval: float = DEFAULT_MIN_INTERVAL,
+    ):
+        self.client_id = client_id or None
+        self.client_secret = client_secret or None
+        if http is None:
+            import requests
+
+            http = requests
+        self._http = http
+        self._clock = clock
+        self._sleeper = sleeper
+        self._min_interval = float(min_interval)
+        self._last_call_at = 0.0
+        self._token: str | None = None
+        self._token_expires_at = 0.0
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.client_id and self.client_secret)
+
+    # ── transport ───────────────────────────────────────────────────────
+    def _throttle(self) -> None:
+        wait = self._min_interval - (self._clock() - self._last_call_at)
+        if wait > 0:
+            self._sleeper(wait)
+        self._last_call_at = self._clock()
+
+    def _request(self, method: str, url: str, **kwargs):
+        """One HTTP call with transient retries; typed errors on failure."""
+        last_error: Exception | None = None
+        for attempt in range(_MAX_RETRIES + 1):
+            self._throttle()
+            try:
+                response = self._http.request(method, url, timeout=15, **kwargs)
+            except Exception as error:  # requests' own exception family
+                last_error = NetworkError(redact(f"IGDB request failed: {error}"))
+            else:
+                if response.status_code not in _TRANSIENT_STATUSES:
+                    return response
+                last_error = HttpError(
+                    f"IGDB answered HTTP {response.status_code}", response.status_code
+                )
+            if attempt < _MAX_RETRIES:
+                self._sleeper(0.5 * (attempt + 1))
+        assert last_error is not None
+        raise last_error
+
+    # ── auth ────────────────────────────────────────────────────────────
+    def _access_token(self) -> str:
+        """The cached OAuth token, re-authing when absent or near expiry."""
+        if self._token and self._clock() < self._token_expires_at - _TOKEN_REFRESH_MARGIN:
+            return self._token
+        response = self._request(
+            "POST",
+            TOKEN_URL,
+            data={
+                "client_id": self.client_id,
+                "client_secret": self.client_secret,
+                "grant_type": "client_credentials",
+            },
+        )
+        if response.status_code != 200:
+            raise AuthError(
+                f"Twitch OAuth rejected the IGDB credentials (HTTP {response.status_code})"
+            )
+        payload = response.json() or {}
+        token = payload.get("access_token")
+        if not token:
+            raise AuthError("Twitch OAuth answered without an access token")
+        self._token = str(token)
+        self._token_expires_at = self._clock() + float(payload.get("expires_in") or 0)
+        logger.debug("IGDB access token acquired (expires in %ss)", payload.get("expires_in"))
+        return self._token
+
+    def _api_search(self, title: str) -> list[dict]:
+        """Raw candidate list for a title search (one re-auth on a 401)."""
+        query = title.replace("\\", "\\\\").replace('"', '\\"')
+        body = f'search "{query}"; fields {_FIELDS}; limit 25;'
+        for attempt in range(2):
+            response = self._request(
+                "POST",
+                API_URL,
+                data=body.encode("utf-8"),
+                headers={
+                    "Client-ID": self.client_id or "",
+                    "Authorization": f"Bearer {self._access_token()}",
+                    "Accept": "application/json",
+                },
+            )
+            if response.status_code == 401 and attempt == 0:
+                # A revoked/expired token: drop it and re-auth once.
+                self._token = None
+                self._token_expires_at = 0.0
+                continue
+            if response.status_code != 200:
+                raise HttpError(
+                    f"IGDB search answered HTTP {response.status_code}",
+                    response.status_code,
+                )
+            return [row for row in (response.json() or []) if isinstance(row, dict)]
+        raise AuthError("IGDB rejected a freshly issued token")  # pragma: no cover
+
+    # ── public surface ──────────────────────────────────────────────────
+    def search_games(self, title: str) -> list[dict]:
+        """Parsed candidates for a title, best-effort order as IGDB ranks."""
+        if not self.enabled:
+            raise NotConfiguredError("IGDB credentials are not configured")
+        return [_parse_game(row) for row in self._api_search(title)]
+
+    def match_game(self, title: str, system: str | None = None) -> dict | None:
+        """The one IGDB game a catalog title means, or None.
+
+        Preference is strict — an exact name (or alternative name) match
+        first, then an exact slug match. A fuzzy first hit is never
+        taken: the video side learned this the hard way ("The Super" is
+        not The Super Mario Galaxy Movie). No exact/slug match = IGDB
+        has no confident answer, and the caller records a no-match.
+
+        When the catalog ``system`` maps to an IGDB platform, matches
+        ON that platform win over same-name games for other platforms
+        (the SNES and Genesis Aladdins are different games): exact-name
+        among platform matches beats exact-name global, and the
+        winner's multiplayer fields are scoped to that platform. An
+        unmapped system falls back to name-only matching.
+        """
+        candidates = self.search_games(title)
+        platform_id = PLATFORM_IDS.get(system) if system else None
+        pools = [candidates]
+        if platform_id is not None:
+            on_platform = [c for c in candidates if platform_id in c["platforms"]]
+            if on_platform:
+                pools.insert(0, on_platform)
+        wanted = title.strip().casefold()
+
+        def exact(candidate: dict) -> bool:
+            names = [candidate["name"] or "", *candidate["_alternative_names"]]
+            return any(name.strip().casefold() == wanted for name in names)
+
+        for pool in pools:
+            for candidate in pool:
+                if exact(candidate):
+                    return _scope_to_platform(candidate, platform_id)
+        wanted_slug = _slugify(title)
+        for pool in pools:
+            for candidate in pool:
+                if candidate["slug"] and candidate["slug"] == wanted_slug:
+                    return _scope_to_platform(candidate, platform_id)
+        logger.debug("IGDB: no exact/slug match for %r among %d candidates",
+                     title, len(candidates))
+        return None
