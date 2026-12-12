@@ -1161,11 +1161,11 @@ class SoulseekClient(DownloadSourcePlugin):
             # Try multiple API formats as slskd API may vary between versions
             endpoints_to_try = [
                 # Format 1: With username and remove parameter (original format)
-                f'transfers/downloads/{username}/{encoded_id}?remove={str(remove).lower()}',
+                f'transfers/downloads/{self._quote(username)}/{encoded_id}?remove={str(remove).lower()}',
                 # Format 2: Simple format with just download_id (used in sync.py)
                 f'transfers/downloads/{encoded_id}',
                 # Format 3: Alternative format without remove parameter
-                f'transfers/downloads/{username}/{encoded_id}'
+                f'transfers/downloads/{self._quote(username)}/{encoded_id}'
             ]
 
             action = "Removing" if remove else "Cancelling"
@@ -1190,7 +1190,7 @@ class SoulseekClient(DownloadSourcePlugin):
                         dl_basename = os.path.basename(download.filename.replace('\\', '/'))
                         if dl_basename == target_basename and download.username == username:
                             real_id = quote(str(download.id), safe='')
-                            fallback_endpoint = f'transfers/downloads/{username}/{real_id}?remove={str(remove).lower()}'
+                            fallback_endpoint = f'transfers/downloads/{self._quote(username)}/{real_id}?remove={str(remove).lower()}'
                             logger.debug(f"Found matching transfer with real ID, trying: {fallback_endpoint}")
                             response = await self._make_request('DELETE', fallback_endpoint)
                             if response is not None:
@@ -1223,7 +1223,7 @@ class SoulseekClient(DownloadSourcePlugin):
         
         try:
             # Use the API endpoint format: /transfers/downloads/{username}/{download_id}?remove={true/false}
-            endpoint = f'transfers/downloads/{username}/{download_id}?remove={str(remove).lower()}'
+            endpoint = f'transfers/downloads/{self._quote(username)}/{self._quote(download_id)}?remove={str(remove).lower()}'
             action = "Signaling completion" if remove else "Signaling cancellation"
             logger.debug(f"{action} for download {download_id} from {username}")
             
@@ -1540,7 +1540,7 @@ class SoulseekClient(DownloadSourcePlugin):
                             skipped_foreign += 1
                             continue
                         encoded_id = quote(str(file_id), safe='')
-                        endpoint = f'transfers/downloads/{username}/{encoded_id}?remove=true'
+                        endpoint = f'transfers/downloads/{self._quote(username)}/{encoded_id}?remove=true'
                         result = await self._make_request('DELETE', endpoint)
                         if result is not None:
                             cancelled += 1
@@ -1621,7 +1621,7 @@ class SoulseekClient(DownloadSourcePlugin):
                         file_id = file_data.get('id', '')
                         if not file_id:
                             continue
-                        endpoint = (f"transfers/downloads/{username}/"
+                        endpoint = (f"transfers/downloads/{self._quote(username)}/"
                                     f"{quote(str(file_id), safe='')}?remove=true")
                         if await self._make_request('DELETE', endpoint) is not None:
                             removed += 1
