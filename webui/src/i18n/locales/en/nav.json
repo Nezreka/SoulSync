@@ -1,0 +1,133 @@
+{
+  "nav": {
+    "audiobooks": {
+      "title": "Audiobooks"
+    },
+    "automations": {
+      "title": "Automations"
+    },
+    "chat": {
+      "title": "Chat"
+    },
+    "customize": {
+      "title": "Customize"
+    },
+    "dashboard": {
+      "title": "Dashboard"
+    },
+    "discover": {
+      "title": "Discover"
+    },
+    "downloads": {
+      "title": "Downloads"
+    },
+    "help": {
+      "title": "Help & Docs"
+    },
+    "hydrabase": {
+      "title": "Hydrabase"
+    },
+    "import": {
+      "title": "Import"
+    },
+    "issues": {
+      "title": "Issues"
+    },
+    "library": {
+      "title": "Library"
+    },
+    "player": {
+      "open": "Open Player",
+      "watchListen": "Watch and listen"
+    },
+    "podcasts": {
+      "title": "Podcasts"
+    },
+    "requests": {
+      "title": "Requests"
+    },
+    "sampleStudio": {
+      "title": "Sample Studio"
+    },
+    "search": {
+      "title": "Search"
+    },
+    "section": {
+      "collect": "Collect",
+      "manage": "Manage",
+      "system": "System"
+    },
+    "settings": {
+      "title": "Settings"
+    },
+    "side": {
+      "audio": "Audio",
+      "video": "Video"
+    },
+    "stats": {
+      "title": "Stats"
+    },
+    "sync": {
+      "title": "Playlists"
+    },
+    "tools": {
+      "title": "Tools"
+    },
+    "video": {
+      "automations": {
+        "title": "Automations"
+      },
+      "calendar": {
+        "title": "Calendar"
+      },
+      "chat": {
+        "title": "Chat"
+      },
+      "dashboard": {
+        "title": "Dashboard"
+      },
+      "discover": {
+        "title": "Discover"
+      },
+      "downloads": {
+        "title": "Downloads"
+      },
+      "help": {
+        "title": "Help & Docs"
+      },
+      "import": {
+        "title": "Import"
+      },
+      "issues": {
+        "title": "Issues"
+      },
+      "library": {
+        "title": "Library"
+      },
+      "requests": {
+        "title": "Requests"
+      },
+      "search": {
+        "title": "Search"
+      },
+      "settings": {
+        "title": "Settings"
+      },
+      "tools": {
+        "title": "Tools"
+      },
+      "watchlist": {
+        "title": "Watchlist"
+      },
+      "wishlist": {
+        "title": "Wishlist"
+      }
+    },
+    "watchlist": {
+      "title": "Watchlist"
+    },
+    "wishlist": {
+      "title": "Wishlist"
+    }
+  }
+}

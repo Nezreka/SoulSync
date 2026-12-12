@@ -1,3 +1,13 @@
+/* Translations for the lines this file draws. window.__t comes from i18n.js;
+ * a local fallback keeps tests that load this file on its own from throwing. */
+var __t = window.__t || function (key, fallback, params) {
+  var text = fallback === undefined ? key : String(fallback);
+  if (!params) return text;
+  return text.replace(/\{\{?\s*(\w+)\s*\}?\}/g, function (match, name) {
+    return Object.prototype.hasOwnProperty.call(params, name) ? params[name] : match;
+  });
+};
+
 // Live folder checks for Settings > Folders. Any input marked
 // data-folder-check="<group>" gets a status line under it: ready and how much
 // room is left, will be created, can't write there, a Windows path typed into
@@ -6,6 +16,8 @@
 // checked together so duplicates and nesting show up. The server side is
 // core/onboarding/paths.py, shared with first-run setup.
 (function () {
+
+
     'use strict';
 
     var CHECK_URL = '/api/onboarding/check-paths';
@@ -34,8 +46,8 @@
     function freeSpace(bytes) {
         if (bytes == null || bytes < 0) return '';
         var gb = bytes / 1024 / 1024 / 1024;
-        if (gb >= 1024) return (gb / 1024).toFixed(gb >= 10240 ? 0 : 1) + ' TB free';
-        return (gb >= 100 ? gb.toFixed(0) : gb.toFixed(1)) + ' GB free';
+        if (gb >= 1024) return __t('shell.folder.tbFree', '{{size}} TB free', { size: (gb / 1024).toFixed(gb >= 10240 ? 0 : 1) });
+        return __t('shell.folder.gbFree', '{{size}} GB free', { size: (gb >= 100 ? gb.toFixed(0) : gb.toFixed(1)) });
     }
 
     function statusEl(input) {
@@ -95,15 +107,15 @@
         }
         // an extra folder is only ever read: missing means unplugged or mistyped
         if (result.state === 'create' && input.getAttribute('data-folder-role') === 'existing') {
-            show(input, 'warn', 'Not found. Check the drive is plugged in and the path is right');
+            show(input, 'warn', __t('shell.folder.notFound', 'Not found. Check the drive is plugged in and the path is right'));
             return;
         }
         if (result.state === 'create') {
-            show(input, 'info', 'Doesn\'t exist yet. SoulSync creates it on first use' +
+            show(input, 'info', __t('shell.folder.missing', 'Doesn\'t exist yet. SoulSync creates it on first use') +
                  (room ? ' · ' + room : ''));
             return;
         }
-        show(input, 'ok', 'Ready' + (room ? ' · ' + room : ''));
+        show(input, 'ok', __t('shell.folder.ready', 'Ready') + (room ? ' · ' + room : ''));
     }
 
     function check(group) {

@@ -1,0 +1,110 @@
+/* Interface translations for the React app.
+ *
+ * The server already resolved this request's language and inlined the catalogs
+ * as window.__I18N__ (docs/adr/0008), so i18next starts synchronously with real
+ * resources — no fetch before first paint, no flash of English. English is the
+ * fallback and is fetched in the background for keys the active language lacks.
+ */
+import i18next from 'i18next';
+import { initReactI18next } from 'react-i18next';
+
+export type LanguagePack = {
+  code: string;
+  builtin: boolean;
+  instance: boolean;
+  removable: boolean;
+  coverage: number;
+};
+
+type ShellPayload = {
+  language?: string;
+  languages?: string[];
+  packs?: LanguagePack[];
+  namespaces?: string[];
+  resources?: Record<string, unknown>;
+};
+
+const BUNDLE = 'translation';
+
+const shell = ((window as unknown as { __I18N__?: ShellPayload }).__I18N__ || {}) as ShellPayload;
+const initialLanguage = shell.language || 'en';
+const initialResources =
+  shell.resources && Object.keys(shell.resources).length
+    ? { [initialLanguage]: { [BUNDLE]: shell.resources } }
+    : {};
+const namespaces =
+  shell.namespaces && shell.namespaces.length ? shell.namespaces : ['common', 'nav'];
+
+i18next.use(initReactI18next).init({
+  lng: initialLanguage,
+  fallbackLng: 'en',
+  supportedLngs: [initialLanguage, 'en'],
+  ns: [BUNDLE],
+  defaultNS: BUNDLE,
+  resources: initialResources,
+  keySeparator: '.',
+  nsSeparator: false, // a key never carries a "ns:" prefix
+  pluralSeparator: '_',
+  interpolation: { escapeValue: false }, // React escapes for us
+  returnNull: false,
+});
+
+/** Key lookup for code outside React (legacy shell modules, event handlers). */
+export const t = i18next.t.bind(i18next) as typeof i18next.t;
+
+/** Every language on disk, with where it came from and how complete it is. */
+export function availablePacks(): LanguagePack[] {
+  const packs = shell.packs;
+  if (packs && packs.length) return packs;
+  return availableLanguages().map((code) => ({
+    code,
+    builtin: code === 'en',
+    instance: false,
+    removable: false,
+    coverage: code === 'en' ? 1 : 0,
+  }));
+}
+
+/** Languages the server already resolved for this request — no fetch on mount. */
+export function availableLanguages(): string[] {
+  const list = shell.languages;
+  return list && list.length ? list : [initialLanguage];
+}
+
+async function loadLanguage(language: string): Promise<void> {
+  const response = await fetch(`/api/i18n/catalog?lang=${encodeURIComponent(language)}`, {
+    credentials: 'same-origin',
+  });
+  if (!response.ok) return;
+  const payload = (await response.json()) as ShellPayload;
+  if (payload.resources) i18next.addResourceBundle(language, BUNDLE, payload.resources, true, true);
+}
+
+/** Switch the interface language and persist it on the profile (docs/adr/0006). */
+export async function setLanguage(language: string): Promise<void> {
+  if (language !== initialLanguage) await loadLanguage(language);
+  await i18next.changeLanguage(language);
+  document.documentElement.lang = language;
+  try {
+    await fetch('/api/i18n/preference', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ language }),
+    });
+  } catch {
+    // The language still applies for this page; a failed write retries on the next pick.
+  }
+}
+
+export function getLanguage(): string {
+  return i18next.language || initialLanguage;
+}
+
+export { i18next };
+export { useTranslation } from 'react-i18next';
+
+// English fallback for keys the active language does not define yet.
+if (initialLanguage !== 'en') {
+  void loadLanguage('en');
+}

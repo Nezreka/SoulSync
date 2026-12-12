@@ -118,6 +118,9 @@ def _globals_excluding(target: Path) -> set[str]:
             continue
         source = path.read_text(encoding="utf-8", errors="replace")
         names |= set(_DECL.findall(source)) | set(_VAR.findall(source))
+        # a classic script that assigns window.X publishes a global the others
+        # read bare, exactly like the shell bundle's exports (see _shell_globals)
+        names |= {m.group(1) for m in re.finditer(r"window\.([A-Za-z_$][\w$]*)\s*=", source)}
 
     index = (_WEBUI / "index.html").read_text(encoding="utf-8", errors="replace")
     names |= set(_DECL_INDENTED.findall(index)) | set(_VAR_INDENTED.findall(index))

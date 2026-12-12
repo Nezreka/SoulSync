@@ -1,0 +1,70 @@
+{
+  "shell": {
+    "common": {
+      "back": "Back",
+      "cancel": "Cancel",
+      "copy": "Copy",
+      "done": "Done",
+      "next": "Next"
+    },
+    "folder": {
+      "gbFree": "{{size}} GB free",
+      "missing": "Doesn't exist yet. SoulSync creates it on first use",
+      "notFound": "Not found. Check the drive is plugged in and the path is right",
+      "ready": "Ready",
+      "tbFree": "{{size}} TB free"
+    },
+    "invite": {
+      "createButton": "Create link",
+      "createSub": "Whoever opens it picks a name and joins following the template you choose here.",
+      "createTitle": "Create an invite link",
+      "day1": "1 day",
+      "day3": "3 days",
+      "day30": "30 days",
+      "fineTune": "Fine-tune anything in their permissions once they join.",
+      "hours": "hours",
+      "linkAria": "Invite link",
+      "noteLabel": "Note (optional)",
+      "notePlaceholder": "For Kim",
+      "runsOut": "Runs out after",
+      "sendSub": "It works once and runs out in {{span}}. You won't see it again after closing this.",
+      "sendTitle": "Send this link",
+      "startAs": "They start as",
+      "stateExpired": "Expired",
+      "stateOpen": "Open",
+      "stateRevoked": "Revoked",
+      "stateUsed": "Used",
+      "week1": "1 week"
+    },
+    "profile": {
+      "addButton": "Add profile",
+      "addTitle": "Add a profile",
+      "avatarTab": "Avatar",
+      "editTitle": "Edit",
+      "fineTune": "Fine-tune anything in their permissions once they're added.",
+      "followsAndFineTune": "They follow {{template}}. Fine-tune anything for them now, or later from People.",
+      "imageTab": "Image",
+      "initialTab": "Initial",
+      "nameLabel": "Name",
+      "nameTab": "Name",
+      "openPermissions": "Open permissions",
+      "openToFinish": "Open their permissions to finish setting them up.",
+      "pasteLink": "or paste a link: https://…/photo.jpg",
+      "pictureHint": "Any picture up to 3 MB, cropped square. A link works too; if it won't load, the initial shows.",
+      "pinHint": "Asked when someone picks this profile.",
+      "pinLabel": "PIN to open this profile",
+      "readyBut": "{{name}} is ready, but {{problems}}",
+      "readyFollows": "{{name}} is ready and follows {{template}}",
+      "readyTitle": "{{name}} is ready",
+      "selfTitle": "Your profile",
+      "startFrom": "Start from",
+      "stepAccess": "Access",
+      "stepPinLibrary": "PIN & library",
+      "stepProfile": "Profile",
+      "stepSignIn": "Sign-in",
+      "uploadPicture": "Upload a picture",
+      "who": "Who",
+      "whoIsHere": "Who's here?"
+    }
+  }
+}
