@@ -1255,7 +1255,7 @@ class SoulseekClient(DownloadSourcePlugin):
         if not self.base_url:
             return None
         try:
-            response = await self._make_request('POST', f'users/{username}/directory',
+            response = await self._make_request('POST', f'users/{self._quote(username)}/directory',
                                                  json={"directory": directory})
             if not response:
                 logger.warning(f"Browse got empty/None response for {username}:{directory}")

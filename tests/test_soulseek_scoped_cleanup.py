@@ -298,3 +298,12 @@ def test_signal_and_cancel_escape_the_username_too():
     calls = _rig(c)
     asyncio.run(c.signal_download_completion('id-1', 'dj#1', remove=True))
     assert _deletes(calls) == ['transfers/downloads/dj%231/id-1?remove=true']
+
+
+def test_browsing_a_folder_escapes_the_username():
+    """the browse call built the same path raw: a peer named 'dj#1' was
+    asked for as 'dj' and the folder never listed (#2639 follow-up)"""
+    c = _client()
+    calls = _rig(c)
+    asyncio.run(c.browse_user_directory('dj#1 x', 'Music\\Album'))
+    assert calls[0] == ('POST', 'users/dj%231%20x/directory')
