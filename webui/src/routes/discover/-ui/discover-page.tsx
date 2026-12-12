@@ -1275,7 +1275,7 @@ export function DiscoverPage() {
           />
         );
       case 'deezer-editorial':
-        return <DeezerEditorialShelf onToast={(m) => toast(m, 'error')} />;
+        return <DeezerEditorialShelf />;
       case 'top-charts':
         return <TopChartsShelf />;
       case 'music-news':

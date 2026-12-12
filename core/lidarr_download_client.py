@@ -15,6 +15,7 @@ Lidarr downloads full albums — SoulSync imports only the tracks it needs.
 import os
 import re
 import time
+import unicodedata
 import uuid
 import shutil
 import threading
@@ -282,11 +283,16 @@ class LidarrDownloadClient(DownloadSourcePlugin):
             logger.error(f"Lidarr search error: {e}")
             return ([], [])
 
-    async def download(self, username: str, filename: str, file_size: int = 0) -> Optional[str]:
+    async def download(self, username: str, filename: str, file_size: int = 0,
+                       *, wanted_track=None) -> Optional[str]:
         """Trigger a download via Lidarr.
 
         Extracts the album ID from the filename (id||display pattern),
         adds the album to Lidarr if needed, and triggers a search.
+
+        ``wanted_track`` (``{title, artist}``) is the song the request wants.
+        Lidarr's album/lookup lists no tracks, so a search result usually
+        names only the album and the song can't be read back from it.
         """
         if not self.is_configured():
             return None
@@ -300,6 +306,8 @@ class LidarrDownloadClient(DownloadSourcePlugin):
             parts = filename.split('||', 1)
             album_foreign_id = parts[0]
             display_name = parts[1]
+
+        requested_title = str((wanted_track or {}).get('title') or '').strip()
 
         with self._download_lock:
             self.active_downloads[download_id] = {
@@ -316,14 +324,15 @@ class LidarrDownloadClient(DownloadSourcePlugin):
         # Start background download thread
         thread = threading.Thread(
             target=self._download_thread_worker,
-            args=(download_id, album_foreign_id, display_name),
+            args=(download_id, album_foreign_id, display_name, requested_title),
             daemon=True,
             name=f'lidarr-dl-{download_id[:8]}',
         )
         thread.start()
         return download_id
 
-    def _download_thread_worker(self, download_id: str, album_foreign_id: str, display_name: str):
+    def _download_thread_worker(self, download_id: str, album_foreign_id: str, display_name: str,
+                                requested_title: str = ''):
         """Background worker that manages the Lidarr download lifecycle."""
         try:
             # Step 1: Look up the album in Lidarr
@@ -381,17 +390,18 @@ class LidarrDownloadClient(DownloadSourcePlugin):
             # track. Post-processing then tagged track 1 with the
             # requested track's metadata. Misfiling guaranteed.
             #
-            # New behavior: identify the wanted track by title (parsed
-            # from display_name), look up its trackFile via Lidarr's
-            # `track` API, copy ONLY that file. For album-level
-            # dispatches (no specific track in display_name), fall back
-            # to copying the first imported file so existing
-            # album-grab UX still works.
+            # New behavior: identify the wanted track by title (the
+            # request's own, else parsed from display_name), look up its
+            # trackFile via Lidarr's `track` API, copy ONLY that file. An
+            # album without the requested track fails, so the next
+            # candidate is tried. For album-level dispatches (no specific
+            # track), fall back to copying the first imported file so
+            # existing album-grab UX still works.
             with self._download_lock:
                 self.active_downloads[download_id]['progress'] = 96.0
 
             try:
-                wanted_title = self._extract_wanted_track_title(display_name)
+                wanted_title = requested_title or self._extract_wanted_track_title(display_name)
                 wanted_src = self._pick_track_file_for_wanted(lidarr_album_id, wanted_title)
 
                 if wanted_src:
@@ -414,11 +424,18 @@ class LidarrDownloadClient(DownloadSourcePlugin):
                         f"Lidarr download complete: {display_name} "
                         f"-> {os.path.basename(dst_path)}"
                     )
+                elif requested_title:
+                    # Another song under the wanted one's name is worse than
+                    # no file: the duration check only catches it when the
+                    # two lengths differ.
+                    self._set_error(
+                        download_id, f"Lidarr has no file for '{requested_title}' in this album")
                 else:
-                    # No specific track wanted (album dispatch) OR fuzzy
-                    # match failed. Fall back to copying the first imported
-                    # file so something always lands on disk; album-level
-                    # callers still get a usable file_path.
+                    # No specific track requested (album dispatch). Copy the
+                    # album; callers get its first file as file_path. A title
+                    # only parsed from display_name lands here too when it
+                    # doesn't match: it can be the end of an album name that
+                    # has a ' - ' in it.
                     track_files = self._api_get('trackfile', params={'albumId': lidarr_album_id})
                     if not track_files:
                         self._set_error(download_id, 'No files found after download')
@@ -1297,9 +1314,8 @@ class LidarrDownloadClient(DownloadSourcePlugin):
 
         Walks Lidarr's `track` API to map track titles → trackFileIds,
         then resolves the trackFileId to a path via `trackfile`. Returns
-        None when the album has no usable wanted-track match (caller
-        falls back to the first imported file in that case so
-        album-level dispatches still work).
+        None when the album has no usable wanted-track match (the caller
+        fails a download that requested a track then).
         """
         if not wanted_title:
             return None
@@ -1326,7 +1342,7 @@ class LidarrDownloadClient(DownloadSourcePlugin):
                 best_track_file_id = track_file_id
 
         # 0.7 threshold avoids picking the wrong track when none match
-        # well — caller falls back to first-imported behavior in that case.
+        # well — see the caller for what happens then.
         if best_score < 0.7 or best_track_file_id is None:
             return None
 
@@ -1341,10 +1357,14 @@ class LidarrDownloadClient(DownloadSourcePlugin):
 
     @staticmethod
     def _normalize_for_match(s: str) -> str:
-        """Lower + strip punctuation + collapse whitespace for fuzzy compare."""
+        """Lower + strip accents and punctuation + collapse whitespace for
+        fuzzy compare. Accents because services spell them differently
+        ("Ci manchera'" / "Ci mancherà"); only U+0300-036F, so kana keep
+        their voicing marks."""
         if not s:
             return ''
-        cleaned = re.sub(r'[^\w\s]', '', s.lower())
+        folded = re.sub('[\u0300-\u036f]', '', unicodedata.normalize('NFKD', s.lower()))
+        cleaned = re.sub(r'[^\w\s]', '', unicodedata.normalize('NFC', folded))
         return ' '.join(cleaned.split())
 
     @staticmethod

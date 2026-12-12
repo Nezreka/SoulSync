@@ -120,6 +120,27 @@ def scan_finding_parts(details: Dict[str, Any]) -> Dict[str, list]:
     return {name: sorted(fields) for name, fields in parts.items()}
 
 
+def quiet_fields(details: Dict[str, Any]) -> set:
+    """The tag fields this finding saw differ and the settings leave alone
+    ('differs': Flag Year / Genre Differences off), as tag field names."""
+    checks = (details.get('validation') or {}).get('checks') or {}
+    return {_CHECK_FIELDS[k] for k, v in checks.items() if v == 'differs' and k in _CHECK_FIELDS}
+
+
+def stored_diff_options(details: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The write a job-filed finding (one with a stored ``diff``) is allowed
+    when that diff holds a difference the settings leave alone (#2476): the
+    rows it showed, minus those. None when nothing in it is quiet, so the
+    finding writes as it always did."""
+    quiet = quiet_fields(details)
+    rows = [d for d in details.get('diff') or () if d.get('changed')]
+    keys = {'artist' if d.get('file_key') == 'artists' else d.get('file_key') for d in rows}
+    if not quiet or not keys & quiet:
+        return None
+    return retag_options({'fields': sorted(k for k in keys - quiet if k),
+                          'cover_art': 'fill_missing', 'lyrics': 'skip'})
+
+
 def scan_finding_options(details: Dict[str, Any], *, fill_only: bool = False) -> Optional[Dict[str, Any]]:
     """The write a scan-made finding is allowed: the fields it flagged.
 
@@ -156,7 +177,7 @@ def scan_finding_options(details: Dict[str, Any], *, fill_only: bool = False) ->
 def _policy_diff(file_tags, db_data, options):
     from core.tag_writer import build_tag_diff
     selected = options.get('fields')
-    diff = build_tag_diff(file_tags, db_data)
+    diff = build_tag_diff(file_tags, db_data, keep_version_titles=True)
     for item in diff:
         key = item['file_key']
         # the ARTISTS list belongs to the artist field
@@ -196,6 +217,10 @@ def _lyrics_for_row(row):
     return (getattr(lyrics, 'synced_lyrics', None) or getattr(lyrics, 'plain_lyrics', None)) if lyrics else data.get('lyrics')
 
 
+class FileOwnershipChanged(ValueError):
+    """the reviewed file belongs to another track (or library) now"""
+
+
 def repair_field_protection(database, file_path, fields, *, track_id=None, file_id=None,
                             follows_file_tags=False):
     """Revalidate file ownership and manual fields immediately before a repair.
@@ -226,7 +251,7 @@ def repair_field_protection(database, file_path, fields, *, track_id=None, file_
         target = resolve_lib2_path(file_path) or file_path
         if not any((file_id is None or f['id'] == file_id) and
                    (f['path'] == file_path or resolve_lib2_path(f['path']) == target) for f in files):
-            raise ValueError('Reviewed file no longer belongs to this track/library')
+            raise FileOwnershipChanged('Reviewed file no longer belongs to this track/library')
         rows = _track_rows(conn, [int(track_id)])
         if not rows:
             raise ValueError('Track no longer exists')
@@ -412,6 +437,10 @@ def _apply_overrides(conn, row: Any, data: Dict[str, Any]) -> Dict[str, str]:
         override = (by_entity.get(entity_type) or {}).get(field_name)
         if override is None:
             continue
+        if data_key == "title":
+            # hand-set, even when it equals the catalogue: re-tag's version
+            # word guard never holds a title the user chose (#2549)
+            data["_title_hand_set"] = True
         catalogue_value = data.get(data_key)
         value = override.value
         if data_key == "genres":
@@ -678,8 +707,12 @@ def _annotate_manual(diff: List[Dict[str, Any]],
 
 
 def tag_preview(contexts: List[Dict[str, Any]], *, on_observation=None, options=None,
-                hand_tagged_keys=None) -> List[Dict[str, Any]]:
-    """Per-track diff of file tags vs a materialized lib2 snapshot. Never raises."""
+                hand_tagged_keys=None, file_is_the_track: bool = False) -> List[Dict[str, Any]]:
+    """Per-track diff of file tags vs a materialized lib2 snapshot. Never raises.
+
+    ``file_is_the_track``: the user said this file is this track (a slot
+    move), so its title is written even over a version word (#2549 keeps
+    those on a plain re-tag)."""
     from core.library2.paths import resolve_lib2_path
     from core.tag_writer import build_tag_diff, read_file_tags
     from core.repair_jobs.base import is_hand_tagged_path
@@ -687,6 +720,8 @@ def tag_preview(contexts: List[Dict[str, Any]], *, on_observation=None, options=
     out: List[Dict[str, Any]] = []
     for row in contexts:
         row = {**row, 'db_data': dict(row['db_data'])}
+        if file_is_the_track:
+            row['db_data']['_title_hand_set'] = True
         policy = retag_options(options) if options is not None else None
         entry: Dict[str, Any] = {
             "track_id": row["id"],
@@ -738,10 +773,13 @@ def tag_preview(contexts: List[Dict[str, Any]], *, on_observation=None, options=
                     and (policy['mode'] == 'overwrite' or not file_tags.get('lyrics') or row.get('sibling_files'))):
                 row['db_data']['lyrics'] = _lyrics_for_row(row)
             diff = _annotate_manual(
-                _policy_diff(file_tags, row['db_data'], policy) if policy else build_tag_diff(file_tags, row["db_data"]),
+                _policy_diff(file_tags, row['db_data'], policy) if policy
+                else build_tag_diff(file_tags, row["db_data"], keep_version_titles=True),
                 row["db_data"].get("_manual_fields") or {},
             )
             changed = [d for d in diff if d.get("changed")]
+            # what re-tag leaves alone on purpose, and why (#2549)
+            kept = [d for d in diff if d.get("reason")]
             # The write reaches every sibling file (dd28-38), so the preview
             # must show what it would change there too, labelled by file.
             for sibling in row.get("sibling_files") or []:
@@ -752,11 +790,13 @@ def tag_preview(contexts: List[Dict[str, Any]], *, on_observation=None, options=
                 name = os.path.basename(sibling_path)
                 changed += [
                     {**d, "field": f"{d['field']} ({name})", "file_id": sibling["id"]}
-                    for d in _annotate_manual(_policy_diff(sibling_tags, row['db_data'], policy) if policy else build_tag_diff(sibling_tags, row["db_data"]),
+                    for d in _annotate_manual(_policy_diff(sibling_tags, row['db_data'], policy) if policy
+                                              else build_tag_diff(sibling_tags, row["db_data"], keep_version_titles=True),
                                               row["db_data"].get("_manual_fields") or {})
                     if d.get("changed")]
             entry.update(
                 diff=changed,
+                kept=kept,
                 has_changes=bool(changed),
                 # Counted here so the bulk prompt can say "23 findings, 4 of
                 # them hand-set" without the caller walking every diff row.
@@ -835,7 +875,8 @@ def _preferred_cover_data(database, album_id: int,
     when no source had one. Never raises.
     """
     try:
-        from core.settings import config_manager
+        from core.metadata.common import get_config_manager
+        config_manager = get_config_manager()
         order = config_manager.get('metadata_enhancement.album_art_order')
         if not isinstance(order, (list, tuple)) or not order:
             return None
@@ -966,14 +1007,17 @@ def _change_record(file, diff, written, before, after, cover):
 
 def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                        protect_hand_tagged=False, overwrite_manual=None,
-                       progress=None, lyrics_value=None, legacy=False, record_changes=False):
+                       progress=None, lyrics_value=None, legacy=False, record_changes=False,
+                       file_is_the_track=False):
     """Policy adapter around effective metadata, diff and the partial writer."""
     from core.library2.paths import resolve_lib2_path
     from core.library2.tag_cache import read_tag_snapshot
     from core.metadata.common import get_file_lock
     from core.tag_writer import write_tag_fields, write_tags_to_file, build_tag_diff, _multi_artist_write_enabled
     from core.repair_jobs.base import hand_tagged_path_keys, is_hand_tagged_path
-    stats = {'written': 0, 'skipped': 0, 'failed': 0, 'errors': []}
+    stats = {'written': 0, 'skipped': 0, 'failed': 0, 'errors': [], 'batch_id': None}
+    history_changes = []
+    history_covers = []
     # only a caller that keeps them asks: an artist-wide write would carry
     # every old lyric sheet back in its reply
     changes = stats.setdefault('changes', []) if record_changes else None
@@ -1018,6 +1062,8 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                     data = _db_data_for_row(conn, fresh[0])
             _release_manual_fields(data, row['id'], overwrite_manual)
             data = _gate_extra_tags(data, policy, legacy)
+            if file_is_the_track:
+                data['_title_hand_set'] = True
             if policy['lyrics'] == 'fetch' and ('fields' not in policy or 'lyrics' in policy['fields']):
                 data['lyrics'] = lyrics_value if lyrics_value is not None else _lyrics_for_row({**row, 'db_data': data})
             for index, file in enumerate(files):
@@ -1047,7 +1093,7 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                         tags = read_tag_snapshot(path)
                         if tags.get('error') and not legacy:
                             raise ValueError(tags['error'])
-                        legacy_diff = build_tag_diff(tags, data) if legacy else []
+                        legacy_diff = build_tag_diff(tags, data, keep_version_titles=True) if legacy else []
                         legacy_changed = bool(tags.get('error')) or any(item.get('changed') for item in legacy_diff)
                         cover = None
                         # #2046: tags open, artwork locked: the tags are written,
@@ -1071,7 +1117,8 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                                 _persist_file_tags(database, file['id'], tags)
                                 stats['written' if rg_written else 'skipped'] += 1
                                 continue
-                            result = write_tags_to_file(path, data, embed_cover=bool(cover), cover_data=cover)
+                            result = write_tags_to_file(path, data, embed_cover=bool(cover), cover_data=cover,
+                                                        keep_version_titles=True)
                             if result.get('success'):
                                 stats['written'] += 1
                                 after = read_tag_snapshot(path)
@@ -1106,12 +1153,55 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
                             _persist_file_tags(database, file['id'], tags)
                             stats['written' if rg_written else 'skipped'] += 1
                             continue
-                        result = write_tag_fields(path, fields, cover_data=cover, clear=clear)
+                        from core.metadata import field_locks as _FL
+                        from core.metadata import tag_history as _TH
+                        from core.metadata import tagfields as _TF
+
+                        # Extract old cover bytes ONLY when replacing an existing cover.
+                        _old_cov_bytes, _old_cov_mime = (
+                            _TH._extract_cover_bytes(path)
+                            if (cover is not None and tags.get('has_cover_art'))
+                            else (None, None)
+                        )
+                        result = write_tag_fields(
+                            path, fields, cover_data=cover, clear=clear,
+                            track_id=row['id'], return_before=True,
+                        )
                         if not result.get('success'):
                             stats['failed'] += 1
                             stats['errors'].append({'track_id': row['id'], 'file_id': file['id'], 'error': result.get('error')})
                             continue
                         stats['written'] += 1
+                        # Exact raw multi-value before-lists captured inside write_tag_fields
+                        # (zero extra file opens; preserves multi-value genre & ARTISTS lists!).
+                        _before_by_canon = result.get('before_values') or {}
+                        _written_set = set(result.get('written_fields') or ())
+                        _skipped_set = {_FL.canonical_field_name(s) for s in (result.get('skipped_locked') or ())}
+                        for _fk, _fval in fields.items():
+                            _canon = _FL.canonical_field_name(_fk)
+                            if _canon not in _TF.FIELDS or _canon in _skipped_set:
+                                continue
+                            if _written_set and _fk not in _written_set and _canon not in _written_set:
+                                continue
+                            _bvals = _before_by_canon.get(_canon, [])
+                            _avals = _TH._norm_field_list(_fval)
+                            if _bvals != _avals:
+                                history_changes.append((row['id'], path, _canon, _bvals, _avals))
+                        for _ck in clear:
+                            _canon = _FL.canonical_field_name(_ck)
+                            if _canon not in _TF.FIELDS or _canon in _skipped_set:
+                                continue
+                            _bvals = _before_by_canon.get(_canon, [])
+                            if _bvals:
+                                history_changes.append((row['id'], path, _canon, _bvals, []))
+                        if cover is not None and 'cover_art' not in _skipped_set and (
+                            not _written_set or 'cover_art' in _written_set
+                        ):
+                            if _old_cov_bytes != cover[0]:
+                                history_covers.append((
+                                    row['id'], path, _old_cov_mime, _old_cov_bytes,
+                                    1 if _old_cov_bytes else 0,
+                                ))
                         after = read_tag_snapshot(path)
                         if changes is not None:
                             changes.append(_change_record(file, diff, fields, tags, after, cover))
@@ -1126,13 +1216,46 @@ def _write_policy_tags(database, track_ids, policy, *, file_ids=None,
             [{'id': row['file_id']}, *row['sibling_files']]):
         stats['failed'] += 1
         stats['errors'].append({'error': 'Reviewed file no longer belongs to this track/library'})
+    if history_changes or history_covers:
+        try:
+            from core.metadata.consensus import record_field_provenance
+            from core.metadata.tag_history import record_external_batch
+            prov_source = (
+                str(policy.get('source') or '').strip().lower()
+                if policy.get('source') and str(policy.get('source')).lower() != 'auto'
+                else 'library'
+            )
+            hconn = database._get_connection()
+            try:
+                stats['batch_id'] = record_external_batch(
+                    hconn,
+                    label=f"Retag ({len({c[1] for c in history_changes} | {c[1] for c in history_covers})} files)",
+                    changes=history_changes,
+                    cover_backups=history_covers,
+                )
+                for tid, _fp, canon, _bvals, avals in history_changes:
+                    if tid is not None and avals:
+                        record_field_provenance(
+                            hconn,
+                            int(tid),
+                            canon,
+                            avals[0] if len(avals) == 1 else ", ".join(avals),
+                            [prov_source],
+                            0.85,
+                        )
+                hconn.commit()
+            finally:
+                hconn.close()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("retag tag_history recording skipped: %s", exc)
     return stats
 
 
 def write_tags(database, track_ids: List[int], *, embed_cover: bool = True,
                force_cover: bool = False, overwrite_manual: Any = None,
                progress=None, file_ids=None, protect_hand_tagged: bool = True,
-               options=None, lyrics_value=None, record_changes: bool = False) -> Dict[str, Any]:
+               options=None, lyrics_value=None, record_changes: bool = False,
+               file_is_the_track: bool = False) -> Dict[str, Any]:
     """Write lib2 DB metadata into the files' tags.
 
     ``overwrite_manual`` releases fields a person set by hand back to the
@@ -1162,7 +1285,8 @@ def write_tags(database, track_ids: List[int], *, embed_cover: bool = True,
                               protect_hand_tagged=protect_hand_tagged,
                               overwrite_manual=overwrite_manual, progress=progress,
                               lyrics_value=lyrics_value, legacy=options is None,
-                              record_changes=record_changes)
+                              record_changes=record_changes,
+                              file_is_the_track=file_is_the_track)
 
 
 def write_approved(database, track_ids: List[int], fields: List[str], *,

@@ -114,6 +114,8 @@ class MusicBrainzWorker:
         # (album, artist) -> (time, (group, unread)): the rows of one wishlist
         # album share one track-list check (_match_wishlist_album)
         self._wishlist_verdicts: Dict[tuple, tuple] = {}
+        # wishlist answers whose save failed: saved again next pass (#2601)
+        self._unsaved_wishlist: Dict[Any, tuple] = {}
 
         # Retry configuration
         self.retry_days = 30  # Retry 'not_found' items after 30 days
@@ -598,23 +600,20 @@ class MusicBrainzWorker:
                     self.stats['not_found'] += 1
 
             elif item_type == 'wishlist':
-                group = item.get('release_group') or None
-                unread = False
-                if not group and item.get('album'):
-                    group, unread = self._match_wishlist_album(item)
-                if group:
-                    self.mb_service.update_wishlist_release_group(item_id, group, 'matched')
-                    self.stats['matched'] += 1
-                    logger.info(f"Matched wishlist album '{item_name}' → release group {group}")
-                elif unread:
-                    # the track list could not be read: ask again later
-                    # rather than calling the album unknown
-                    self.mb_service.update_wishlist_release_group(item_id, None, 'error')
-                    self.stats['errors'] += 1
+                # a result whose save failed last time is saved again as it
+                # is: musicbrainz isn't asked twice for an answer already had
+                held = self._unsaved_wishlist.pop(item_id, None) if hasattr(self, '_unsaved_wishlist') else None
+                if held is not None:
+                    group, status = held
                 else:
-                    self.mb_service.update_wishlist_release_group(item_id, None, 'not_found')
-                    self.stats['not_found'] += 1
-                    logger.debug(f"No release group for wishlist album '{item_name}'")
+                    group = item.get('release_group') or None
+                    unread = False
+                    if not group and item.get('album'):
+                        group, unread = self._match_wishlist_album(item)
+                    # unread: the track list could not be read, ask again
+                    # later rather than calling the album unknown
+                    status = 'matched' if group else ('error' if unread else 'not_found')
+                self._save_wishlist_result(item_id, item_name, group, status)
 
             elif item_type == 'track':
                 # The artist pass runs before tracks (priority 1), so the
@@ -679,6 +678,35 @@ class MusicBrainzWorker:
                     self.mb_service.update_track_mbid(item['id'], None, 'error')
             except Exception as e2:
                 logger.error(f"Error updating item status: {e2}")
+
+    _UNSAVED_PAUSE_S = 5
+
+    def _save_wishlist_result(self, item_id, item_name, group, status):
+        """store a wishlist row's answer, and only call it matched once it is
+        saved (#2601: "Matched" was logged right after the write failed with
+        database is locked). an answer that couldn't be saved is held and
+        saved again on the next pass, after a short pause so a busy database
+        isn't asked again at once; the row stays unmarked meanwhile, so
+        nothing is lost or called done"""
+        if not self.mb_service.update_wishlist_release_group(item_id, group, status):
+            if not hasattr(self, '_unsaved_wishlist'):
+                self._unsaved_wishlist = {}
+            self._unsaved_wishlist[item_id] = (group, status)
+            self.stats['errors'] += 1
+            logger.warning("Wishlist album '%s': %s, but the database was busy and it wasn't saved. "
+                           "Saving it again shortly.",
+                           item_name, f"release group {group}" if group else status.replace('_', ' '))
+            interruptible_sleep(self._stop_event, self._UNSAVED_PAUSE_S)
+            return False
+        if status == 'matched':
+            self.stats['matched'] += 1
+            logger.info(f"Matched wishlist album '{item_name}' → release group {group}")
+        elif status == 'error':
+            self.stats['errors'] += 1
+        else:
+            self.stats['not_found'] += 1
+            logger.debug(f"No release group for wishlist album '{item_name}'")
+        return True
 
     def _count_pending_items(self) -> int:
         """Count how many items still need processing"""

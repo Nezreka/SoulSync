@@ -52,6 +52,9 @@ export function downloadsBody(c: DownloadsConfig) {
     seed_overrides: c.seed_overrides || {},
     usenet_remove_completed: str('usenet_remove_completed') || 'off',
     redownload_failed: c.redownload_failed !== false,
+    block_unsafe_files: c.block_unsafe_files !== false,
+    slow_min_kbps: parseInt(asText(c.slow_min_kbps), 10) || 0,
+    slow_max_eta_hours: parseInt(asText(c.slow_max_eta_hours), 10) || 0,
     alt_title_countries: c.alt_title_countries,
   };
   // the extra folders: their list arrived with the load, else they are left alone

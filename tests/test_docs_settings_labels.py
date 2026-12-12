@@ -99,6 +99,8 @@ LABELS: list[tuple[str, str]] = [
     ("Multi-Disc Folder Label", "11-settings.js"),
     ("Search timeout", "11-settings.js"),
     ("Replace lower quality files on import", "11-settings.js"),
+    ("Colons in names", "11-settings.js"),
+    ("Other symbols in names", "11-settings.js"),
     # Miscellaneous
     ("Accent color", "11-settings.js"),
     ("Log level", "11-settings.js"),

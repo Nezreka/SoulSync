@@ -63,6 +63,8 @@ export const VALID_VARS = {
     '$albumartist',
     '$artistletter',
     '$albumartistletter',
+    '$albumartistthe',
+    '$albumartisttheletter',
     '$album',
     '$albumtype',
     '$atypes',
@@ -98,6 +100,8 @@ export const VALID_VARS = {
     '$albumartist',
     '$artistletter',
     '$albumartistletter',
+    '$albumartistthe',
+    '$albumartisttheletter',
     '$album',
     '$albumtype',
     '$atypes',
@@ -241,6 +245,7 @@ export const PREVIEW_SCENARIOS = [
   ['explicit', 'Explicit'],
   ['multidisc', 'Multi-disc'],
   ['samename', 'Shared artist name'],
+  ['symbols', 'Symbols'],
 ] as const;
 export type Scenario = (typeof PREVIEW_SCENARIOS)[number][0];
 export const SCENARIO_KEY = 'soulsync.pathPreviewScenario';
@@ -280,6 +285,8 @@ export function previewBody(
       collab_artist_mode: str(org.collab_artist_mode) || 'first',
       artistletter_symbol_fallback: org.artistletter_symbol_fallback === true,
       unicode_substitution: org.unicode_substitution === true,
+      colon_replacement: str(org.colon_replacement) || 'underscore',
+      illegal_character_replacement: str(org.illegal_character_replacement) || 'underscore',
       disc_label: str(org.disc_label) || 'Disc',
     },
   };

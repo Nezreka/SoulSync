@@ -392,9 +392,12 @@ class WishlistService:
         profile_id: int = 1,
         approved_only: bool = False,
         include_held: bool = False,
+        fill_durations: bool = True,
     ) -> List[Dict[str, Any]]:
         """
         Get wishlist tracks formatted for the download modal.
+        ``fill_durations=False`` skips the catalogue length lookup, for a
+        caller that only counts (the stats, #2603).
         Returns tracks in a format similar to playlist tracks for compatibility.
         ``approved_only``: just the rows an admin approved (a profile without
         download rights, see core/requests/music.py). an approved request
@@ -423,16 +426,22 @@ class WishlistService:
                 formatted_track.setdefault("profile_id", profile_id)
                 formatted_tracks.append(formatted_track)
 
-            try:
-                from core.library2.wishlist_mirror import fill_catalogue_durations
-                fill_catalogue_durations(self.database, formatted_tracks)
-            except Exception as e:  # noqa: BLE001 - a length is a check, not the queue
-                logger.warning("Wishlist: catalogue lengths not filled in: %s", e)
+            if fill_durations:
+                try:
+                    from core.library2.wishlist_mirror import fill_catalogue_durations
+                    fill_catalogue_durations(self.database, formatted_tracks)
+                except Exception as e:  # noqa: BLE001 - a length is a check, not the queue
+                    logger.warning("Wishlist: catalogue lengths not filled in: %s", e)
             return formatted_tracks
 
         except Exception as e:
             logger.error(f"Error getting wishlist tracks for download: {e}")
             return []
+
+    def get_wishlist_tracks_for_count(self, profile_id: int = 1) -> List[Dict[str, Any]]:
+        """the rows the stats count: the download feed's, without the
+        catalogue lengths, which no count reads (#2603)"""
+        return self.get_wishlist_tracks_for_download(profile_id=profile_id, fill_durations=False)
 
     def mark_track_download_result(
         self,

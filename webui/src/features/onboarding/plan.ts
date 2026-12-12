@@ -203,18 +203,34 @@ export function serverLabel(kind: Draft['server']['kind']): string {
 
 /** the values a server's own config section takes */
 export function serverConfig(s: Draft['server']): Record<string, string> {
+  let config: Record<string, string>;
   switch (s.kind) {
     case 'plex':
-      return { base_url: s.url.trim(), token: s.token.trim() };
+      config = { base_url: s.url.trim(), token: s.token.trim() };
+      break;
     case 'jellyfin':
-      return { base_url: s.url.trim(), api_key: s.apiKey.trim() };
+      config = { base_url: s.url.trim(), api_key: s.apiKey.trim() };
+      break;
     case 'navidrome':
-      return { base_url: s.url.trim(), username: s.username.trim(), password: s.password };
+      config = { base_url: s.url.trim(), username: s.username.trim(), password: s.password };
+      break;
     case 'music_assistant':
-      return { base_url: s.url.trim(), token: s.token.trim() };
+      config = { base_url: s.url.trim(), token: s.token.trim() };
+      break;
     default:
       return {};
   }
+  return withoutBlanks(config);
+}
+
+/**
+ * A blank value is never written (#2607). A draft restored after "Finish
+ * later" or a second run of the flow comes back with every secret blanked
+ * (they never touch storage), and saving it wrote '' over the token, key or
+ * password the server already had, so the media server read as not set up.
+ */
+function withoutBlanks(config: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(config).filter(([, value]) => value !== ''));
 }
 
 export function downloadSourceConfig(chain: SourceId[]): Record<string, unknown> {
@@ -234,6 +250,10 @@ export function buildSettingsPatch(d: Draft): Record<string, Record<string, unkn
     const prev = (patch[section] as Record<string, unknown> | undefined) ?? {};
     patch[section] = { ...prev, ...values };
   };
+  // setup is under way until the ready step completes it: the download
+  // source written below would otherwise read as a finished setup, and the
+  // saves after this one were refused with profile_required (#2598)
+  set('setup', { in_progress: true });
 
   if (d.server.kind) {
     patch.active_media_server = d.server.kind;
@@ -253,7 +273,10 @@ export function buildSettingsPatch(d: Draft): Record<string, Record<string, unkn
   if (music) {
     if (d.chain.length) set('download_source', downloadSourceConfig(d.chain));
     if (d.chain.includes('soulseek'))
-      set('soulseek', { slskd_url: d.slskd.url.trim(), api_key: d.slskd.apiKey.trim() });
+      set(
+        'soulseek',
+        withoutBlanks({ slskd_url: d.slskd.url.trim(), api_key: d.slskd.apiKey.trim() }),
+      );
     if (d.chain.includes('deezer_dl') && d.deezerArl.trim())
       set('deezer_download', { arl: d.deezerArl.trim() });
     set('metadata', { fallback_source: d.catalogue });

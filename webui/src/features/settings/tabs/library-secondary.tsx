@@ -9,7 +9,7 @@
  * also added to the additional music libraries, so SoulSync reads it.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { SettingsStore } from '../settings-store';
 
@@ -36,7 +36,7 @@ type Check = {
   name?: string;
   message?: string;
 };
-type Item = {
+export type Item = {
   album_id: number;
   title: string;
   artist: string;
@@ -45,13 +45,17 @@ type Item = {
   src: string;
   dst: string;
 };
-type MoveResult = {
+export type MoveResult = {
   success?: boolean;
   error?: string;
   items?: Item[];
   to_move?: number;
   moved?: number;
   failed?: number;
+  /** files that arrived or changed while an album moved: left where they were */
+  left?: number;
+  /** old files a move could not remove yet (open somewhere): retried later */
+  pending?: number;
 };
 
 const WHY: Record<string, string> = {
@@ -59,6 +63,67 @@ const WHY: Record<string, string> = {
   genre: 'genre',
   'album title': 'album title',
 };
+
+/** what a finished move says beyond the count: old files it could not
+ *  remove yet (retried at the next start or scan), and files that arrived
+ *  or changed while it moved (left where they were) */
+export function moveNotes(data: MoveResult): string {
+  const n = (count: number) => `${count} file${count === 1 ? '' : 's'}`;
+  return (
+    (data.pending
+      ? ` Couldn't remove the old copy of ${n(data.pending)} yet, it's open somewhere. It'll retry.`
+      : '') +
+    (data.left ? ` ${n(data.left)} that arrived while it moved stayed where they were.` : '')
+  );
+}
+
+/** how often a running move is asked how far it got */
+export const MOVE_POLL_MS = 500;
+
+type MoveJob = {
+  state?: string;
+  done?: number;
+  total?: number;
+  result?: MoveResult;
+};
+
+/** what moving the owned albums would do, for one library (none: the secondary one) */
+export async function previewMove(body: { library?: string }): Promise<MoveResult> {
+  const response = await fetch('/api/secondary-library/move', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ apply: false, ...body }),
+  });
+  const data = (await response.json()) as MoveResult;
+  if (!data.success) throw new Error(data.error || 'failed');
+  return data;
+}
+
+/** move the albums a preview showed. the server runs it in the background;
+ *  this asks how far it got until it is done, and says each step */
+export async function moveAlbums(
+  body: { album_ids: number[]; library?: string },
+  onStep: (done: number, total: number) => void,
+): Promise<MoveResult> {
+  const response = await fetch('/api/secondary-library/move', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ apply: true, ...body }),
+  });
+  const data = (await response.json()) as { success?: boolean; error?: string; job?: MoveJob };
+  if (!data.success) throw new Error(data.error || 'failed');
+  let job: MoveJob = data.job || {};
+  while (job.state === 'running') {
+    onStep(job.done || 0, job.total || 0);
+    await new Promise((resolve) => setTimeout(resolve, MOVE_POLL_MS));
+    const polled = (await (await fetch('/api/secondary-library/move')).json()) as {
+      job?: MoveJob;
+    };
+    job = polled.job || {};
+  }
+  if (job.state !== 'done') throw new Error(job.result?.error || 'the move stopped');
+  return { ...job.result, success: true };
+}
 
 /** what the card shows from the saved settings */
 export function secondaryValues(library: Record<string, unknown>) {
@@ -72,13 +137,31 @@ export function secondaryValues(library: Record<string, unknown>) {
   };
 }
 
+/**
+ * The additional music libraries with the secondary folder in them (#2473):
+ * ``path`` joins the list in place of ``replaces``, the half-typed spelling
+ * this card added a keystroke ago. A folder the list already had stays, and
+ * ``added`` says whether ``path`` is new (only then may it give way later).
+ */
+export function withSecondaryFolder(
+  rows: string[],
+  path: string,
+  replaces: string | null,
+): { next: string[]; added: boolean } {
+  const have = rows.includes(path);
+  const kept = replaces && replaces !== path ? rows.filter((r) => r !== replaces) : rows;
+  return { next: path && !have ? [...kept, path] : kept, added: Boolean(path) && !have };
+}
+
 export function SecondaryLibrary({
   store,
   onFolder,
 }: {
   store: SettingsStore;
-  /** the folder joins the additional music libraries list */
-  onFolder?: (path: string) => void;
+  /** the folder joins the additional music libraries list, in place of
+   *  ``replaces`` (the one this card added a keystroke ago, #2473); true when
+   *  it was added, false when the list already had it */
+  onFolder?: (path: string, replaces: string | null) => boolean;
 }) {
   const settings = useSettings(store);
   const loads = useLoads(store);
@@ -103,20 +186,33 @@ export function SecondaryLibrary({
       .catch(() => setCheck(null));
   }, [loads]);
 
+  // the folder is typed a letter at a time and saved as it goes: each new
+  // spelling takes the place of the one this card added, so the list ends up
+  // with the finished folder, not one row per keystroke (#2473). a folder the
+  // list already had is never taken out
+  const added = useRef<string | null>(null);
   useEffect(() => {
-    if (loads && values.enabled && values.path.trim()) onFolder?.(values.path.trim());
+    if (!loads || !values.enabled || !onFolder) return;
+    const path = values.path.trim();
+    const took = onFolder(path, added.current);
+    added.current = took ? path : null;
   }, [loads, values.enabled, values.path]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function move(apply: boolean) {
     setPlan((p) => ({ ...p, busy: true }));
     try {
-      const response = await fetch('/api/secondary-library/move', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ apply }),
-      });
-      const data = (await response.json()) as MoveResult;
-      if (!data.success) throw new Error(data.error || 'failed');
+      let data: MoveResult;
+      if (apply) {
+        // only what the preview showed; the server refuses the rest
+        const ids = (plan.items || []).filter((i) => i.action === 'move').map((i) => i.album_id);
+        data = await moveAlbums({ album_ids: ids }, (done, total) =>
+          setPlan((p) => ({ ...p, say: `Moving: ${done} of ${total} done.` })),
+        );
+      } else {
+        // the rules on screen are the rules previewed
+        await store.flush();
+        data = await previewMove({});
+      }
       const items = data.items || [];
       if (!apply) {
         const todo = data.to_move || 0;
@@ -136,6 +232,7 @@ export function SecondaryLibrary({
         say:
           `Moved ${moved} album${moved === 1 ? '' : 's'}.` +
           (data.failed ? ` ${data.failed} failed, see below.` : '') +
+          moveNotes(data) +
           ' Your media server was asked to rescan.',
       });
       toast(`Moved ${moved} album${moved === 1 ? '' : 's'} to ${values.name}`, 'success');

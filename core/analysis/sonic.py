@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import numpy as np
 
@@ -247,8 +247,11 @@ def _scores(idx: Index, i: int) -> np.ndarray:
 
 
 def similar_tracks(db: Any, track_id: int, *, limit: int = 20, per_artist: int = PER_ARTIST,
-                   other_artists_only: bool = False) -> List[Dict[str, Any]]:
+                   other_artists_only: bool = False,
+                   allowed_ids: Optional[Set[int]] = None) -> List[Dict[str, Any]]:
     """the songs that sound most like this one, a few per artist at most"""
+    if allowed_ids is not None and int(track_id) not in allowed_ids:
+        return []
     idx = get_index(db)
     i = idx.row.get(int(track_id))
     if i is None:
@@ -261,6 +264,9 @@ def similar_tracks(db: Any, track_id: int, *, limit: int = 20, per_artist: int =
     for j in np.argsort(-sc):
         if j == i:
             continue
+        tid = int(idx.ids[j])
+        if allowed_ids is not None and tid not in allowed_ids:
+            continue
         a = int(idx.artist[j])
         if other_artists_only and a == int(idx.artist[i]) and a != -1:
             continue
@@ -270,16 +276,19 @@ def similar_tracks(db: Any, track_id: int, *, limit: int = 20, per_artist: int =
             continue
         per[a] = per.get(a, 0) + 1
         seen.add((a, idx.title[j]))
-        out.append({"track_id": int(idx.ids[j]), "score": round(float(sc[j]), 4),
+        out.append({"track_id": tid, "score": round(float(sc[j]), 4),
                     "bpm": _f(idx.bpm[j]), "camelot": idx.camelot[j]})
         if len(out) >= limit:
             break
     return out
 
 
-def sonic_adventure(db: Any, start_track_id: int, end_track_id: int, *, steps: int = 8) -> List[Dict[str, Any]]:
+def sonic_adventure(db: Any, start_track_id: int, end_track_id: int, *, steps: int = 8,
+                    allowed_ids: Optional[Set[int]] = None) -> List[Dict[str, Any]]:
     """a smooth path from one song to another: each step the song nearest
     the point that far along, never the same artist twice in a row"""
+    if allowed_ids is not None and (int(start_track_id) not in allowed_ids or int(end_track_id) not in allowed_ids):
+        return []
     idx = get_index(db)
     a, b = idx.row.get(int(start_track_id)), idx.row.get(int(end_track_id))
     if a is None or b is None:
@@ -295,11 +304,14 @@ def sonic_adventure(db: Any, start_track_id: int, end_track_id: int, *, steps: i
         sims = idx.vecs @ target
         for j in np.argsort(-sims):
             j = int(j)
+            tid = int(idx.ids[j])
+            if allowed_ids is not None and tid not in allowed_ids:
+                continue
             if j in used or (int(idx.artist[j]) == prev_artist and prev_artist != -1):
                 continue
             used.add(j)
             prev_artist = int(idx.artist[j])
-            path.append({"track_id": int(idx.ids[j]), "step": s, "score": round(float(sims[j]), 4),
+            path.append({"track_id": tid, "step": s, "score": round(float(sims[j]), 4),
                          "bpm": _f(idx.bpm[j]), "camelot": idx.camelot[j]})
             break
     path.append({"track_id": int(idx.ids[b]), "step": len(path), "bpm": _f(idx.bpm[b]),

@@ -93,7 +93,7 @@ def test_pause_saves_and_refuses_what_it_cannot_pause():
     assert uf.set_paused(db, 'podcasts', False) == ['audiobooks']
     import pytest
     with pytest.raises(ValueError):
-        uf.set_paused(db, 'video', True)
+        uf.set_paused(db, 'discover', True)   # no install-wide jobs to pause (video can be, #2523)
 
 
 # ── through the real engine ──────────────────────────────────────────────────

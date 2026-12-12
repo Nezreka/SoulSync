@@ -535,6 +535,27 @@ describe('the views', () => {
     await waitFor(() => expect(lastCall('manager/titles')?.url).toContain('sort=size&dir=asc'));
   });
 
+  it('#2469: the poster grid sorts too, newest first, and flips with the arrow', async () => {
+    await mount();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Sort' }), {
+      target: { value: 'added' },
+    });
+    await waitFor(() => expect(lastCall('manager/titles')?.url).toContain('sort=added&dir=desc'));
+    fireEvent.click(screen.getByRole('button', { name: /^Descending/ }));
+    await waitFor(() => expect(lastCall('manager/titles')?.url).toContain('sort=added&dir=asc'));
+  });
+
+  it('#2469: movies and tv each keep their own order, across a reload', async () => {
+    await mount();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Sort' }), { target: { value: 'size' } });
+    await waitFor(() => expect(lastCall('manager/titles')?.url).toContain('sort=size&dir=desc'));
+    expect(JSON.parse(window.localStorage.getItem('vmgr:sort') ?? '{}')).toEqual({
+      'movies:posters': { by: 'size', dir: 'desc' },
+    });
+    // a show-only order is offered on the tv side, not the movie one
+    expect(screen.queryByRole('option', { name: 'Missing episodes' })).toBeNull();
+  });
+
   it('lists the files themselves, and never shows the last view under the new one', async () => {
     await mount();
     fireEvent.click(screen.getByRole('button', { name: 'Files' }));
@@ -971,5 +992,59 @@ describe('the words', () => {
     expect(changedFields(before, { ...before, year: ' ', title: 'Alien ' }, 'movie')).toEqual({
       year: null,
     });
+  });
+});
+
+describe('#2492: the quality badge on posters', () => {
+  const grid = (badge?: 'always' | 'overlay' | 'never') =>
+    render(
+      <PosterGrid
+        rows={[
+          title({ id: 1, resolution: '1080p', overlay: true }),
+          title({ id: 2, title: 'Brazil', resolution: '4K', overlay: false }),
+        ]}
+        side="movies"
+        selected={new Set()}
+        selecting={false}
+        loading={false}
+        onToggle={() => {}}
+        onEdit={() => {}}
+        badge={badge}
+      />,
+    );
+  const badges = () =>
+    [...document.querySelectorAll('article')].map((card) =>
+      card.textContent?.includes('1080p') || card.textContent?.includes('4K') ? 'badge' : 'none',
+    );
+
+  it('#2491: a poster with an overlay asks for its new art by the overlay time', () => {
+    render(
+      <PosterGrid
+        rows={[
+          title({ id: 1, has_poster: true, overlay: true, overlay_at: '2026-12-08 03:00:00' }),
+        ]}
+        side="movies"
+        selected={new Set()}
+        selecting={false}
+        loading={false}
+        onToggle={() => {}}
+        onEdit={() => {}}
+      />,
+    );
+    const img = document.querySelector('article img') as HTMLImageElement;
+    expect(img.getAttribute('src')).toContain('&v=2026-12-08%2003%3A00%3A00');
+  });
+
+  it('shows on every poster by default', () => {
+    grid();
+    expect(badges()).toEqual(['badge', 'badge']);
+  });
+
+  it('leaves a poster with an overlay alone, or every poster', () => {
+    const first = grid('overlay');
+    expect(badges()).toEqual(['none', 'badge']);
+    first.unmount();
+    grid('never');
+    expect(badges()).toEqual(['none', 'none']);
   });
 });

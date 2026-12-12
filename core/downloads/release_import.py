@@ -40,6 +40,8 @@ class ReleaseFile:
     disc_number: int = 0
     duration_ms: float = 0
     tagged: bool = False
+    album_artist: str = ""
+    year: str = ""
 
 
 def _text(value: Any) -> str:
@@ -72,6 +74,8 @@ def read_release_file(path: str) -> ReleaseFile:
         _number(tags.get("disc_number")),
         duration,
         not tags.get("error") and bool(tags.get("title")),
+        str(tags.get("album_artist") or ""),
+        str(tags.get("year") or "")[:4],
     )
 
 
@@ -428,6 +432,8 @@ def import_album_tracks(context_key: str, context: dict, files: list[ReleaseFile
                         os.unlink(path)
                     except OSError as exc:
                         logger.warning("[Album Tracks] Could not remove unused copy %s: %s", path, exc)
+                from core.downloads.atomic_album_publish import drop_release_copy_folder
+                drop_release_copy_folder(path)
             if ctx.get("_pipeline_import_succeeded"):
                 imported += 1
                 _recently_imported(key, published_path=ctx.get('_final_processed_path') or ctx.get('_final_path'))

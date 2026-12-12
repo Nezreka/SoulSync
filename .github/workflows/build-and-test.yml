@@ -37,6 +37,11 @@ jobs:
       - name: Install dependencies
         run: python -m pip install --upgrade pip && python -m pip install -r requirements-dev.txt
 
+      # the tagging tests build their audio files with ffmpeg; without it 895
+      # of them skipped quietly and ci passed on 47
+      - name: Install ffmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
       - name: Lint with ruff
         run: python -m ruff check --output-format=github .
 

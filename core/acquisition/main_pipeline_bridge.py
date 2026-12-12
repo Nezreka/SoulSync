@@ -234,6 +234,20 @@ def _write_provenance(destination: Path, *, import_id: str, track_id: int) -> No
                        redact_sensitive_text(exc))
 
 
+def _clear_published_working_copy(staged: Path, transfer_dir: str) -> None:
+    """The import published: the working copy moved into the library, so its
+    marker (and an old one an earlier version left beside a root copy) is
+    only clutter now. A copy still there (kept for some reason) keeps its
+    marker, so a later run still knows it as ours."""
+    for copy in (staged, Path(transfer_dir) / staged.name):
+        marker = _provenance_path(copy)
+        try:
+            if marker.is_file() and not copy.exists():
+                marker.unlink()
+        except OSError as exc:  # noqa: BLE001 - clutter, never an error
+            logger.debug("acquisition marker not removed (%s): %s", marker.name, exc)
+
+
 def _discard_working_copy(destination: Path) -> None:
     for path in (destination, _provenance_path(destination)):
         try:
@@ -272,10 +286,26 @@ def _stage_working_copy(
     if copier is None:
         from core.download_plugins.album_bundle import atomic_copy_to_staging
         copier = atomic_copy_to_staging
-    destination_root = Path(transfer_dir)
-    destination_root.mkdir(parents=True, exist_ok=True)
+    # in the library's hidden staging folder, never its root: the pipeline
+    # tags this copy where it is, and a media server scanning the root saw it
+    # (storm: navidrome kept "missing file" ghosts). still one fixed name per
+    # import and track, so a resumed import finds its own copy (FI-03).
+    from core.downloads.atomic_album_publish import ACQUISITION_DIRNAME, staging_subdir
     prefix = sanitize_filename(str(import_id)).replace(" ", "_")
-    destination = destination_root / f"{prefix}_{track_id}_{source.name}"
+    name = f"{prefix}_{track_id}_{source.name}"
+    hidden = staging_subdir(transfer_dir, ACQUISITION_DIRNAME)
+    destination_root = Path(hidden) if hidden else Path(transfer_dir)
+    destination_root.mkdir(parents=True, exist_ok=True)
+    destination = destination_root / name
+    legacy = Path(transfer_dir) / name
+    if hidden and legacy.is_file():
+        # a copy an earlier version left in the library root: ours (its marker
+        # says so) goes, the import starts again from the untouched original
+        provenance = _read_provenance(legacy)
+        if (str(provenance.get("import_id") or "") == str(import_id)
+                and int(provenance.get("track_id") or 0) == int(track_id)):
+            logger.info("Removing this import's old working copy from the library root: %s", legacy.name)
+            _discard_working_copy(legacy)
     if destination.is_file():
         unchanged = (
             destination.stat().st_size == source.stat().st_size
@@ -460,6 +490,7 @@ def dispatch_import_to_main_pipeline(
             if _pipeline_published(context, connection_factory):
                 notify_pipeline_import_success(
                     context, connection_factory=connection_factory)
+                _clear_published_working_copy(Path(staged_path), transfer_dir)
             with tasks_lock:
                 status = str(download_tasks.get(task_id, {}).get("status") or "unknown")
                 if status == "completed":

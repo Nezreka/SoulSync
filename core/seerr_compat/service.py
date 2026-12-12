@@ -725,6 +725,7 @@ class SeerrCompat:
                                             server_source=srv, profile_id=pid,
                                             quality_profile_id=quality):
                 raise SeerrError(500, "Could not add the movie to the wishlist.")
+            self._search_now("movie", tmdb_id, pid)
             # no soulsync request row, so id 0: a seerr client can't cancel it,
             # it's taken off the wishlist in soulsync
             return self._created(0, shapes.REQUEST_APPROVED, shapes.STATUS_PROCESSING, p, kind,
@@ -759,8 +760,20 @@ class SeerrCompat:
             # that comes later; a pick someone made already stays
             db.set_title_profile_choice("show", tmdb_id, quality)
         self._show_wanted(tmdb_id)
+        if eps:
+            self._search_now("show", tmdb_id, pid)
         return self._created(0, shapes.REQUEST_APPROVED, shapes.STATUS_PROCESSING, p, kind,
                              tmdb_id, wanted, quality)
+
+    @staticmethod
+    def _search_now(kind, tmdb_id, pid) -> None:
+        """#2468: taken right away means searched right away, not at the next
+        wishlist tick (what isn't found stays wished)"""
+        try:
+            from core.video.wishlist_search import search_approved
+            search_approved(kind, tmdb_id, [pid])
+        except Exception:  # noqa: BLE001 - the request already landed
+            logger.exception("seerr: search for %s %s failed to start", kind, tmdb_id)
 
     def _quota(self, p, kind) -> Optional[Dict[str, int]]:
         """{limit, days} from the acting profile's limit for this kind

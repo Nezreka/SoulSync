@@ -31,8 +31,10 @@ def library(tmp_path, monkeypatch):
                        'tracknumber': '7', 'tracktotal': '13', 'discnumber': '1', 'disctotal': '1', 'date': '2026', 'genre': 'Rock'}.items():
         audio[key] = [value]
     audio.save()
+    # Re-tag switched on: these are its findings (off, the scan files none, #2576)
     config = SimpleNamespace(get=lambda key, default=None: {'metadata_enhancement.embed_album_art': False,
-                                                          'metadata_enhancement.cover_art_download': False}.get(key, default))
+                                                          'metadata_enhancement.cover_art_download': False,
+                                                          'repair.jobs.library_retag': {'enabled': True}}.get(key, default))
     monkeypatch.setattr('core.metadata.common.get_config_manager', lambda: config)
     db = RowDb(str(tmp_path / 'library.db'))
     with closing(db._get_connection()) as conn, conn:

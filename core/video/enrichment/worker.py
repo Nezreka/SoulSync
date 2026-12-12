@@ -93,9 +93,11 @@ class VideoEnrichmentWorker:
 
     # ── loop ──────────────────────────────────────────────────────────────────
     def _run(self):
+        from core.video import background_gate
         while not self.should_stop:
-            if self.paused or not self.enabled:
-                self._stop.wait(1.0)
+            if self.paused or not self.enabled or background_gate.paused():
+                # background_gate: nobody uses video and an admin paused it (#2523)
+                self._stop.wait(1.0 if not background_gate.paused() else 30.0)
                 continue
             # Daily-limit cooldown: idle until the quota resets, then auto-resume
             # (re-checks periodically so we pick back up shortly after midnight UTC).

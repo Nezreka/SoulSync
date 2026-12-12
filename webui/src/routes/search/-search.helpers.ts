@@ -83,10 +83,11 @@ export const MBID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 
 /** a pasted link, one token, no spaces. the lookup endpoint says if it knows the site */
 export const LINK_RE = /^https?:\/\/\S+$/i;
+export const SPOTIFY_URI_RE = /^spotify:(track|album|artist|playlist):[A-Za-z0-9]+$/i;
 
 export function isIdLookupQuery(query: string): boolean {
   const trimmed = query.trim();
-  return MBID_RE.test(trimmed) || LINK_RE.test(trimmed);
+  return MBID_RE.test(trimmed) || LINK_RE.test(trimmed) || SPOTIFY_URI_RE.test(trimmed);
 }
 
 export function shouldSearch(query: string): boolean {

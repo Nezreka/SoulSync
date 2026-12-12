@@ -385,6 +385,11 @@ class ListenBrainzManager:
             match = detect_series(playlist_title or "")
             if match is None:
                 return
+            # the user deleted this one: it stays deleted (#2590). it came
+            # back after every refresh, auto-refresh job on or off
+            from database.music_database import mirror_was_dismissed
+            if mirror_was_dismissed(cursor, match.source_for_mirror, match.series_id, self.profile_id):
+                return
             cursor.execute(
                 """
                 INSERT OR IGNORE INTO mirrored_playlists

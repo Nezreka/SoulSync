@@ -652,3 +652,53 @@ def test_the_start_applies_a_staged_restore_before_the_settings_open_the_databas
                          text=True, timeout=120)
     assert out.returncode == 0, out.stderr[-2000:]
     assert out.stdout.strip().splitlines()[-1] == "False"
+
+
+# ── #2589: cancelling a download while it is being prepared ──────────────────
+
+def test_a_download_being_prepared_can_be_cancelled(env, monkeypatch):
+    """the reporter's export sat preparing on an 8 GB database and there was
+    no way out but a restart. cancel stops it at its next step, removes its
+    own copies, frees the backup lock; the databases are left as they were"""
+    import threading
+
+    from core import db_integrity as dbi
+
+    started, go_on = threading.Event(), threading.Event()
+    real = dbi.safe_backup
+
+    def slow_backup(path, snap, progress=None, **kw):
+        def held(stage, done, total):
+            if stage == "copy" and done:
+                started.set()
+                go_on.wait(5)
+            progress(stage, done, total)
+        return real(path, snap, progress=held, **kw)
+
+    monkeypatch.setattr(dbi, "_BACKUP_STEP_PAGES", 1)
+    monkeypatch.setattr(dbi, "safe_backup", slow_backup)
+    before = _get(env.music, "metadata", "marker") if os.path.exists(env.music) else None
+    job = bb.start_export(False, "9.9.9+test")
+    assert started.wait(10)
+    folder = os.path.join(env.data, bb.EXPORT_PREFIX + job["id"])
+    assert os.path.isdir(folder)
+
+    assert bb.discard_export() is True
+    assert bb.export_status()["state"] == "cancelling"
+    with pytest.raises(bb.BundleError):
+        bb.start_export(False, "9.9.9+test")            # not a second one on top
+    go_on.set()
+    end = time.time() + 20
+    while bb.export_status() is not None and time.time() < end:
+        time.sleep(0.05)
+    assert bb.export_status() is None
+    assert not os.path.exists(folder)
+    assert dbi.backup_lock.acquire(blocking=False)       # free for the next backup
+    dbi.backup_lock.release()
+    if before is not None:
+        assert _get(env.music, "metadata", "marker") == before
+    # and a new download works after it
+    monkeypatch.setattr(dbi, "safe_backup", real)
+    bb.start_export(False, "9.9.9+test")
+    assert _wait(bb.export_status, ("preparing",))["state"] == "ready"
+    bb.discard_export()

@@ -1090,6 +1090,32 @@ def create_audiobooks_blueprint() -> Blueprint:
             "root": library_root(), "scan": scan_status(db),
         })
 
+    @bp.route("/library/<asin>/about", methods=["GET"])
+    @device_playback
+    @requires("books.access")
+    def library_about(asin: str):
+        """one library book's page for the players: the book, its blurb and
+        rating when it's matched to the catalogue, the rest of its series in
+        reading order and more by its author, all from your library. a slow
+        or missing catalogue costs only the blurb."""
+        from core.audiobook_about import build_about
+
+        db = get_audiobook_db()
+        row = db.get_library_entry(asin)
+        if row is None:
+            return jsonify({"success": False, "error": "Book not found"}), 404
+        catalog = row.get("catalog_book") or None
+        catalog_asin = str(row.get("catalog_asin") or "")
+        if (not catalog and row.get("match_status") in _SETTLED_MATCHES
+                and catalog_asin and not catalog_asin.startswith("local:")):
+            try:
+                found = get_audiobook_client().get_book(catalog_asin, marketplace=_marketplace())
+                catalog = found.to_dict() if found else None
+            except Exception as e:  # noqa: BLE001 - the page still has the shelf
+                logger.debug("book about: catalogue lookup failed for %s: %s", catalog_asin, e)
+                catalog = None
+        return jsonify({"success": True, **build_about(row, db.get_library(), catalog, _member_library_row)})
+
     @bp.route("/library/<asin>/matches", methods=["GET"])
     @admin_only
     def library_matches(asin: str):

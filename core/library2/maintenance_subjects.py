@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 from contextlib import closing
-from typing import Any, Dict, Iterable, List, Mapping, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from core.library.path_resolver import is_deleted_quarantine_path
 from core.library2.provider_ids import source_ids_from_values
@@ -78,6 +78,25 @@ def _display_subject_fields(subject: Dict[str, Any], context: Mapping[str, Any],
                 subject[target] = context[source]
 
 
+# columns whose text repeats across a library's files: the release's and the
+# artist's facts on every one of their tracks, and short status words. on a
+# million-file library each row brought its own copy of every one of them
+_SHARED_TEXT = frozenset((
+    "format", "quality_tier", "source", "import_status", "processing_status",
+    "verification_status", "acoustid_status", "file_state", "file_role",
+    "acquired_quality_json", "retention_json", "missing_tags_json",
+    "metadata_gaps_json", "pipeline_result_json",
+    "track_style", "track_mood", "copyright",
+    "album_title", "album_type", "release_date", "album_spotify_id",
+    "album_musicbrainz_id", "album_external_ids", "album_image", "album_genres",
+    "album_label", "album_upc", "album_style", "album_mood", "artist_name",
+    "album_artist_name", "artist_sort_name", "artist_spotify_id",
+    "artist_musicbrainz_id", "artist_external_ids", "artist_image", "artist_genres",
+    "artist_summary", "artist_style", "artist_mood", "artist_label",
+    "artist_banner_url",
+))
+
+
 def active_file_subjects(
     database: Any,
     config_manager: Any,
@@ -121,7 +140,7 @@ def active_file_subjects(
         if wanted_ids is not None:
             state_clause += " AND f.id IN (SELECT value FROM json_each(?))"
             params.append(json.dumps(wanted_ids))
-        rows = conn.execute(
+        rows_cursor = conn.execute(
             f"""SELECT f.id AS file_id, f.track_id, f.path, f.original_path,
                        f.is_primary, f.primary_manual, f.file_role,
                        f.derived_from_file_id, f.acquired_quality_json,
@@ -179,14 +198,29 @@ def active_file_subjects(
               ORDER BY al.id, COALESCE(t.disc_number,1),
                        COALESCE(t.track_number,2147483647), f.id""",
             params,
-        ).fetchall()
-        rows = [row for row in rows if not is_deleted_quarantine_path(row["path"])]
-        ids = {int(row["track_id"]) for row in rows}
+        )
+        # row by row, each straight into its subject: fetchall() held every
+        # row of the library next to the subjects built from it. text the
+        # rows repeat (see _SHARED_TEXT) is kept once and shared; str is
+        # immutable, so every subject still reads the same value
+        shared: Dict[str, str] = {}
+        rows: List[Dict[str, Any]] = []
+        ids = set()
+        for raw in rows_cursor:
+            if is_deleted_quarantine_path(raw["path"]):
+                continue
+            row = dict(raw)
+            for key in _SHARED_TEXT.intersection(row):
+                value = row[key]
+                if isinstance(value, str):
+                    row[key] = shared.setdefault(value, value)
+            rows.append(row)
+            ids.add(int(row["track_id"]))
+        del shared
         contexts = {key: track_metadata_contexts(conn, ids, purpose=key)
                     for key in dict.fromkeys(("provider_lookup", purpose))}
         subjects: List[Dict[str, Any]] = []
-        for row in rows:
-            subject = dict(row)
+        for subject in rows:
             subject["track_source_ids"] = source_ids_from_values(
                 spotify_id=subject.pop("track_spotify_id", None),
                 musicbrainz_id=subject.pop("track_musicbrainz_id", None),
@@ -229,14 +263,197 @@ def active_file_subjects(
         return drop_locked_subjects(conn, subjects)
 
 
+# files per chunk of whole albums (active_file_subject_chunks)
+SUBJECT_CHUNK_FILES = 5000
+
+
+def _album_file_chunks(database: Any, *, include_missing: bool, allowed_paths=None,
+                       chunk_files: Optional[int] = None,
+                       changes=None) -> Optional[List[List[int]]]:
+    """The library's file ids in whole albums of about ``chunk_files`` files,
+    album order; with ``allowed_paths`` (scope keys) only the albums holding
+    a file in it. None when the database can't be asked this way, or holds
+    nothing to split."""
+    from core.library2.sql_util import owner_clause
+    chunk_files = chunk_files or SUBJECT_CHUNK_FILES
+    try:
+        conn = database._get_connection()
+    except Exception:  # noqa: BLE001 - a test double: no plan
+        return None
+    try:
+        state = ("COALESCE(f.file_state,'active')<>'deleted'" if include_missing
+                 else "COALESCE(f.file_state,'active')='active'")
+        rows = conn.execute(
+            "SELECT t.album_id, f.id, " + ("f.path" if allowed_paths else "NULL") + " "
+            "FROM lib2_track_files f JOIN lib2_tracks t ON t.id=f.track_id "
+            "JOIN lib2_albums al ON al.id=t.album_id "
+            f"WHERE f.path IS NOT NULL AND f.path<>'' AND {state}"
+            + owner_clause(column="f.owner_profile_id") + " ORDER BY al.id, f.id")
+        albums: List[list] = []
+        last: Any = object()
+        if allowed_paths:
+            from core.repair_jobs.base import _file_scope_key
+        for album_id, file_id, path in rows:
+            if album_id != last:
+                # ``changes``: only the albums changed since the job's last
+                # run (a whole-library run's; a file scope has none)
+                albums.append([[], allowed_paths is None
+                               and (changes is None or changes.wanted(album_id))])
+                last = album_id
+            albums[-1][0].append(int(file_id))
+            if allowed_paths and not albums[-1][1] and _file_scope_key(path) in allowed_paths:
+                albums[-1][1] = True
+    except Exception:  # noqa: BLE001 - no plan: the single read
+        return None
+    finally:
+        # a pooled connection goes back to the pool; any other (a caller's
+        # own, maybe shared with the read that follows) is left as it was
+        from database.connection_pool import PooledConnection
+        if isinstance(conn, PooledConnection):
+            conn.close()
+    chunks: List[List[int]] = []
+    current: List[int] = []
+    for file_ids, wanted in albums:
+        if not wanted:
+            continue
+        if current and len(current) + len(file_ids) > chunk_files:
+            chunks.append(current)
+            current = []
+        current.extend(file_ids)
+    if current:
+        chunks.append(current)
+    if not chunks and changes is not None and albums:
+        # nothing changed since the last run: nothing to read (None would
+        # mean the single read of everything)
+        return []
+    return chunks or None
+
+
+def active_file_subject_chunks(
+    database: Any,
+    config_manager: Any,
+    *,
+    include_missing: bool = False,
+    purpose: str = "provider_lookup",
+    allowed_paths=None,
+    chunk_files: Optional[int] = None,
+    on_plan=None,
+    read=None,
+    changes=None,
+):
+    """``active_file_subjects`` a chunk of whole albums at a time.
+
+    The whole-library list holds every file's subject and metadata context at
+    once: past 14 GB on a 1.2M-file library, so a job that asked for it was
+    killed before it finished, every time. Per-album rules (the locks here,
+    a job's hand-tagged albums) see whole albums in every chunk, so each file
+    gets the verdict the single read gave it. ``allowed_paths`` (a run's file
+    scope keys) skips the albums holding none of its files. With no plan to
+    split by (a test double, an empty library) it yields the single read.
+    """
+    # a stand-in reader (a test's) gets the single read it was written for
+    real = read is None or read is active_file_subjects
+    # ``changes`` (a whole-library run's AlbumChanges): only the albums that
+    # changed since the job last judged them
+    if allowed_paths is not None:
+        changes = None
+    plan = _album_file_chunks(database, include_missing=include_missing,
+                              allowed_paths=allowed_paths, chunk_files=chunk_files,
+                              changes=changes) if real else None
+    # how many files the chunks hold (None for the single read): a progress
+    # bar's end
+    if on_plan is not None:
+        on_plan(sum(len(c) for c in plan) if plan is not None else None)
+    # ``read``: the caller's own name for active_file_subjects, so a job's
+    # module-level import (and what a test puts there) is the one asked
+    read = read or active_file_subjects
+    if plan is None:
+        # only the arguments the caller set, as the single read was called
+        extra = {}
+        if include_missing:
+            extra["include_missing"] = True
+        if purpose != "provider_lookup":
+            extra["purpose"] = purpose
+        yield read(database, config_manager, **extra)
+        return
+    for file_ids in plan:
+        wanted = set(file_ids)
+        yield [s for s in read(database, config_manager,
+                               include_missing=include_missing,
+                               purpose=purpose, file_ids=file_ids)
+               if s.get("file_id") in wanted]
+
+
+# albums per chunk of active_album_subject_chunks
+ALBUM_CHUNK = 2000
+
+
+def _album_file_predicate(owner: str, require_active_files: bool) -> str:
+    return "" if not require_active_files else f"""
+                   AND EXISTS (
+                       SELECT 1 FROM lib2_tracks tx
+                       JOIN lib2_track_files fx ON fx.track_id=tx.id
+                      WHERE tx.album_id=al.id
+                        AND COALESCE(fx.file_state,'active')='active'{owner})
+        """
+
+
+def active_album_subject_chunks(
+    database: Any,
+    config_manager: Any,
+    *,
+    require_active_files: bool = True,
+    purpose: str = "provider_lookup",
+    chunk_albums: Optional[int] = None,
+    on_plan=None,
+    changes=None,
+):
+    """``active_album_subjects`` about ``chunk_albums`` albums at a time, in
+    album order. The whole list holds a dict (with two metadata contexts) per
+    album: past 6 GB on a 250k-album library, and growing while the run that
+    asked was still reading it. One light id query plans the chunks; each is
+    read by id range. ``on_plan(count)`` gets the number of albums.
+    ``changes`` (a whole-library run's AlbumChanges): only the albums that
+    changed since the job last judged them."""
+    validate_metadata_purpose(purpose)
+    chunk_albums = chunk_albums or ALBUM_CHUNK
+    with closing(database._get_connection()) as conn:
+        if not _table_exists(conn, "lib2_albums"):
+            if on_plan is not None:
+                on_plan(0)
+            return
+        from core.library2.sql_util import owner_clause
+        owner = owner_clause(column="fx.owner_profile_id")
+        ids = [int(r[0]) for r in conn.execute(
+            "SELECT al.id FROM lib2_albums al WHERE al.title IS NOT NULL AND al.title<>'' "
+            + _album_file_predicate(owner, require_active_files) + " ORDER BY al.id")]
+    if changes is not None:
+        ids = [album_id for album_id in ids if changes.wanted(album_id)]
+    if on_plan is not None:
+        on_plan(len(ids))
+    for start in range(0, len(ids), chunk_albums):
+        part = ids[start:start + chunk_albums]
+        subjects = active_album_subjects(database, config_manager,
+                                         require_active_files=require_active_files,
+                                         purpose=purpose, id_range=(part[0], part[-1]))
+        if changes is not None:
+            # the range also holds the unchanged albums between wanted ones
+            wanted = set(part)
+            subjects = [s for s in subjects if s.get("album_id") in wanted]
+        yield subjects
+
+
 def active_album_subjects(
     database: Any,
     config_manager: Any,
     *,
     require_active_files: bool = True,
     purpose: str = "provider_lookup",
+    id_range: Optional[Tuple[int, int]] = None,
 ) -> List[Dict[str, Any]]:
-    """Return native releases with provider IDs and an optional file anchor."""
+    """Return native releases with provider IDs and an optional file anchor.
+    ``id_range`` (first, last album id) reads only those albums
+    (active_album_subject_chunks)."""
 
     validate_metadata_purpose(purpose)
 
@@ -245,13 +462,9 @@ def active_album_subjects(
             return []
         from core.library2.sql_util import owner_clause
         owner = owner_clause(column="fx.owner_profile_id")
-        file_predicate = "" if not require_active_files else f"""
-                   AND EXISTS (
-                       SELECT 1 FROM lib2_tracks tx
-                       JOIN lib2_track_files fx ON fx.track_id=tx.id
-                      WHERE tx.album_id=al.id
-                        AND COALESCE(fx.file_state,'active')='active'{owner})
-        """
+        file_predicate = _album_file_predicate(owner, require_active_files)
+        if id_range is not None:
+            file_predicate += f" AND al.id BETWEEN {int(id_range[0])} AND {int(id_range[1])} "
         rows = conn.execute(
             f"""SELECT al.id AS album_id, al.primary_artist_id AS artist_id,
                        al.title, al.album_type, al.release_date,

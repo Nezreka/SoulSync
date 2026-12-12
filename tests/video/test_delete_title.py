@@ -417,7 +417,7 @@ def test_a_recycled_title_folder_restores_in_one_step(db, tmp_path):
 
 
 def test_an_expired_title_folder_is_purged_and_a_young_one_kept(db, tmp_path):
-    trash = tmp_path / "TV" / "ss_recycle"
+    trash = tmp_path / "TV" / ".ss_recycle"
     old = trash / "20000101_000000_Old Show (2001)"
     (old / "Season 01").mkdir(parents=True)
     (old / "Season 01" / "a.mkv").write_bytes(b"x" * 10)

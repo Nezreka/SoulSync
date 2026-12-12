@@ -118,9 +118,9 @@ def test_download_populates_active_downloads_with_album_oriented_state(lidarr_cl
 
 def test_download_spawns_daemon_thread_targeting_worker(lidarr_client):
     """Pinning: thread target is `_download_thread_worker(download_id,
-    album_foreign_id, display_name)` — 3 args, not 4 like streaming
-    sources. Lidarr doesn't need original_filename because the album
-    foreign id IS the unique key."""
+    album_foreign_id, display_name, requested_title)`. Lidarr doesn't need
+    original_filename because the album foreign id IS the unique key; the
+    title is the requested song's, empty for an album dispatch."""
     captured_kwargs = {}
 
     def capture_thread(*args, **kwargs):
@@ -133,6 +133,7 @@ def test_download_spawns_daemon_thread_targeting_worker(lidarr_client):
     assert captured_kwargs.get('daemon') is True
     assert captured_kwargs.get('target') == lidarr_client._download_thread_worker
     args = captured_kwargs.get('args', ())
-    assert len(args) == 3  # 3-arg signature
+    assert len(args) == 4
     assert args[1] == 'mbid-x'
     assert args[2] == 'Album'
+    assert args[3] == ''

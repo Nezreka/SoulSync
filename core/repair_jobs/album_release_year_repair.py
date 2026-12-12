@@ -23,7 +23,8 @@ from contextlib import closing
 from typing import Any, Dict, List, Optional
 
 from core.library2.maintenance_subjects import (
-    active_album_subjects, active_file_subjects, subject_details,
+    active_album_subject_chunks, active_album_subjects, active_file_subject_chunks,
+    active_file_subjects, subject_details,
 )
 # the fetcher's names, for the callers that knew them here
 from core.library2.original_dates import (  # noqa: F401
@@ -119,7 +120,13 @@ class AlbumReleaseYearRepairJob(RepairJob):
 
     def estimate_scope(self, context: JobContext) -> int:
         try:
-            return len(active_album_subjects(context.db, context.config_manager))
+            # the plan's light id query, not the whole list of subjects
+            count = {'n': 0}
+            chunks = active_album_subject_chunks(context.db, context.config_manager, chunk_albums=1,
+                                                 on_plan=lambda n: count.update(n=n))
+            next(chunks, None)
+            chunks.close()
+            return count['n']
         except Exception as e:
             logger.debug("estimate_scope query failed: %s", e)
             return 0
@@ -131,25 +138,45 @@ class AlbumReleaseYearRepairJob(RepairJob):
         client = context.mb_client
         memo: Dict[Any, Any] = {}
         reads = [MAX_FILE_READS]
+        # a chunk of whole albums at a time: every file's subject plus every
+        # album's at once went past 14 GB on a 1.2M-file library. the albums
+        # go in album order, a chunk at a time, each chunk by artist and title
+        plan = {'total': 0}
         try:
-            files_by_album: Dict[int, List[Dict[str, Any]]] = {}
-            for subject in drop_hand_tagged(context, active_file_subjects(context.db, context.config_manager)):
-                files_by_album.setdefault(int(subject['album_id']), []).append(subject)
-            albums = [a for a in active_album_subjects(context.db, context.config_manager)
-                      if int(a['album_id']) in files_by_album]
-            albums.sort(key=lambda a: (str(a.get('artist_name') or '').casefold(),
-                                       str(a.get('title') or '').casefold()))
+            counter = active_album_subject_chunks(context.db, context.config_manager, chunk_albums=1,
+                                                  on_plan=lambda n: plan.update(total=n))
+            next(counter, None)
+            counter.close()
+            file_chunks = active_file_subject_chunks(context.db, context.config_manager,
+                                                     read=active_file_subjects)
         except Exception as e:  # noqa: BLE001
             logger.error("Release year subjects not read: %s", e, exc_info=True)
             result.errors += 1
             return result
-        total = len(albums)
+        total = plan['total']
+        files_by_album: Dict[int, List[Dict[str, Any]]] = {}
+
+        def _albums():
+            for chunk in file_chunks:
+                files_by_album.clear()
+                for subject in drop_hand_tagged(context, chunk):
+                    files_by_album.setdefault(int(subject['album_id']), []).append(subject)
+                if not files_by_album:
+                    continue
+                albums = [a for a in active_album_subjects(
+                              context.db, context.config_manager,
+                              id_range=(min(files_by_album), max(files_by_album)))
+                          if int(a['album_id']) in files_by_album]
+                albums.sort(key=lambda a: (str(a.get('artist_name') or '').casefold(),
+                                           str(a.get('title') or '').casefold()))
+                yield from albums
+
         if context.report_progress:
             mode = 'DRY RUN' if dry_run else 'LIVE'
             context.report_progress(phase=f'Checking original release dates of {total} albums ({mode})...',
                                     log_line=f'Starting scan in {mode} mode ({total} albums)',
                                     log_type='info', scanned=0, total=total)
-        for idx, album in enumerate(albums):
+        for idx, album in enumerate(_albums()):
             # and on any album while musicbrainz is paused, not 9 albums later
             if context.check_stop() or ((idx % 10 == 0 or context.waiting_on_outage())
                                         and context.wait_if_paused()):

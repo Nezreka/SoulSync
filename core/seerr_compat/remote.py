@@ -22,7 +22,12 @@ TIMEOUT_S = 10
 
 
 class SeerrRemoteError(Exception):
-    pass
+    """``status`` is the HTTP status seerr answered with; None when it
+    couldn't be reached at all."""
+
+    def __init__(self, message: str = "", status: Optional[int] = None):
+        super().__init__(message)
+        self.status = status
 
 
 def base_url(url: str) -> str:
@@ -59,7 +64,8 @@ class SeerrRemote:
             raise SeerrRemoteError("could not reach seerr: %s" % e) from e
         code = int(getattr(r, "status_code", 0) or 0)
         if code < 200 or code >= 300:
-            raise SeerrRemoteError("seerr answered HTTP %s for %s %s" % (code, method, path))
+            raise SeerrRemoteError("seerr answered HTTP %s for %s %s" % (code, method, path),
+                                   status=code or None)
         try:
             return r.json()
         except Exception:  # noqa: BLE001 - an empty answer is fine for a status push

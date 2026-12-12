@@ -1517,10 +1517,13 @@
         var sub = [it.year, it.kind === 'movie' ? 'Movie' : 'TV'].filter(Boolean).join(' · ');
         var cb = window.VideoGet ? VideoGet.cardButton({ kind: it.kind, tmdbId: it.tmdb_id,
             libraryId: it.library_id, title: it.title, poster: it.poster, status: it.status, source: source }) : '';
+        // Play in soulsync's own player (#2525): owned and playable here only
+        var play = (owned && window.VideoPlay) ? VideoPlay.cardButton({ kind: it.kind,
+            libraryId: it.library_id, title: it.title }) : '';
         return '<a class="vsr-card" href="' + href + '" ' +
             'data-vsr-open="' + it.kind + '" data-vsr-source="' + source + '" data-vsr-id="' + id + '"' +
             statusAttrs(it.kind, it.tmdb_id, owned) + '>' + cb +
-            '<div class="vsr-poster">' + img + ribbon + rating +
+            '<div class="vsr-poster">' + img + ribbon + rating + play +
             '<span class="vsr-peek" aria-hidden="true">i</span></div>' +
             '<div class="vsr-info"><span class="vsr-name" title="' + esc(it.title) + '">' + esc(it.title) +
             '</span><span class="vsr-sub">' + esc(sub) + '</span></div></a>';
@@ -1611,6 +1614,7 @@
         else host.insertAdjacentHTML('beforeend', html);
         var fresh = host.querySelector('[data-group="' + kind + '"]');
         if (fresh && window.VideoWatchlist) VideoWatchlist.hydrate(fresh);
+        if (fresh && window.VideoPlay) VideoPlay.hydrate(fresh);
         checkEmpty();
     }
     function fillMulti(results) {
@@ -1673,6 +1677,7 @@
             '<span class="vsr-group-ic" aria-hidden="true">🔥</span>Trending this week</h2>' +
             '<div class="vsr-grid">' + trendingCache.map(titleCard).join('') + '</div></div>';
         if (window.VideoWatchlist) VideoWatchlist.hydrate(host);
+        if (window.VideoPlay) VideoPlay.hydrate(host);
     }
     function loadTrending() {
         if (trendingCache !== null) { if (!lastQuery) renderTrending(); return; }

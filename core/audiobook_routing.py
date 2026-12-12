@@ -262,14 +262,17 @@ def _repoint_moved_album(source: str, destination: str) -> None:
     from core.library2.track_files import repoint_file_path
 
     with closing(_database()._get_connection()) as conn, conn:
-        prefix = source.rstrip(os.sep) + os.sep
+        # a range on the path, not substr(path, ...): the path index serves
+        # it, where substr read every file row once per album moved
+        low = source.rstrip(os.sep) + os.sep
+        high = low[:-1] + chr(ord(low[-1]) + 1)
         paths = conn.execute(
             "SELECT path FROM lib2_track_files WHERE "
             "COALESCE(file_state,'active')<>'deleted' "
-            "AND (path=? OR substr(path,1,?)=?) UNION "
+            "AND (path=? OR (path>=? AND path<?)) UNION "
             "SELECT file_path FROM track_downloads WHERE "
-            "file_path=? OR substr(file_path,1,?)=?",
-            (source, len(prefix), prefix, source, len(prefix), prefix),
+            "file_path=? OR (file_path>=? AND file_path<?)",
+            (source, low, high, source, low, high),
         ).fetchall()
         for row in paths:
             old = row[0]

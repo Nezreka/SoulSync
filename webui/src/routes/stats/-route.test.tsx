@@ -7,6 +7,10 @@ import { HttpResponse, http, server } from '@/test/msw';
 import { createTestQueryClient } from '@/test/query-client';
 import { createShellBridge } from '@/test/shell-bridge';
 
+// the year story is a big page with a big stylesheet and these walk it
+// slide by slide; 15s is not enough on a loaded machine
+vi.setConfig({ testTimeout: 45_000 });
+
 function renderStatsRoute(initialEntries = ['/stats']) {
   const queryClient = createTestQueryClient();
   const history = createMemoryHistory({ initialEntries });

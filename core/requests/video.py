@@ -136,6 +136,57 @@ def sweep_arrivals(db, notify: Callable[[int, str, str], Any]) -> int:
     return marked
 
 
+def keep_monitored(db) -> int:
+    """#2517: an approved movie or episode that hasn't arrived stays wanted.
+    when its requester's wishlist lost it (removed by hand, or a library
+    change dropped the row) it's put back, held for a pick again when the
+    request was approved that way, and the request's history says so once.
+    shows follow through the watchlist and their monitor policy, so they're
+    left to it. returns rows put back."""
+    rows = db.requests_without_a_wish(db.approved_requests_awaiting_arrival())
+    if not rows:
+        return 0
+    # once per request, and never after its asker took it off their wishlist
+    skip = db.requests_not_refiled([r["id"] for r in rows])
+    rows = [r for r in rows if int(r["id"]) not in skip]
+    back = 0
+    for r in rows:
+        held = r.get("acquisition") == "manual"
+        pid = int(r.get("profile_id") or 1)
+        try:
+            qp = r.get("quality_profile_id")
+            if r["kind"] == "movie":
+                ok = db.add_movie_to_wishlist(int(r["tmdb_id"]), r.get("title") or "",
+                                              year=r.get("year"), poster_url=r.get("poster_url"),
+                                              profile_id=pid, awaiting_selection=held,
+                                              quality_profile_id=int(qp) if qp else None)
+            else:
+                import re
+                show_title = re.sub(r" S\d+E\d+$", "", r.get("title") or "")
+                ep = {"season_number": int(r["season_number"]),
+                      "episode_number": int(r["episode_number"])}
+                try:      # the card's title, still and air date, like _land
+                    from core.video.episode_context import fill_episode_context
+                    ep = fill_episode_context(int(r["tmdb_id"]), [ep])[0]
+                except Exception:  # noqa: BLE001, S110 - the bare numbers still search
+                    pass
+                ok = db.add_episodes_to_wishlist(
+                    int(r["tmdb_id"]), show_title or (r.get("title") or ""), [ep],
+                    poster_url=r.get("poster_url"), profile_id=pid,
+                    **({"awaiting_selection": True} if held else {})) > 0
+        except Exception:  # noqa: BLE001 - the next sweep tries again
+            continue
+        if ok:
+            back += 1
+            try:
+                db.record_video_request_event([r["id"]], "requeued", actor_name="System",
+                                              source="system",
+                                              details="Back on the wishlist, it had dropped off")
+            except Exception:  # noqa: BLE001, S110 - the history line never undoes the wish
+                pass
+    return back
+
+
 __all__ = ["monitor_for_new_request", "trusted_poster", "parse_tmdb_id",
            "parse_youtube_id", "parse_season_episode", "episode_request_title",
-           "youtube_poster_url", "request_metadata", "sweep_arrivals"]
+           "youtube_poster_url", "request_metadata", "sweep_arrivals", "keep_monitored"]

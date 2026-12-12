@@ -77,8 +77,43 @@ export interface VideoScanStatus {
   episodes?: number;
   percent?: number | null;
   removed?: number;
+  /** #2488: titles that look removed but were kept, waiting for an admin */
+  kept?: number;
   error?: string | null;
   last_scan_at?: string | null;
+}
+
+/** a removal a scan held back (#2488) */
+export interface HeldRemoval {
+  key: string;
+  table: 'movies' | 'shows';
+  server_source: string;
+  count: number;
+  existing: number | null;
+  reason: string | null;
+  at: string | null;
+  titles: Array<{ title: string; year: number | null }>;
+}
+
+export async function fetchHeldRemovals(): Promise<HeldRemoval[]> {
+  const got = await getJson<{ held?: HeldRemoval[] }>('/api/video/scan/held');
+  return got?.held ?? [];
+}
+
+export function confirmHeldRemoval(
+  hold: HeldRemoval,
+): Promise<{ removed?: number; error?: string }> {
+  return sendJson('/api/video/scan/held/confirm', 'POST', {
+    table: hold.table,
+    server_source: hold.server_source,
+  });
+}
+
+export function keepHeldRemoval(hold: HeldRemoval): Promise<{ success?: boolean }> {
+  return sendJson('/api/video/scan/held/dismiss', 'POST', {
+    table: hold.table,
+    server_source: hold.server_source,
+  });
 }
 
 export function fetchVideoScanStatus(): Promise<VideoScanStatus | null> {
@@ -300,4 +335,213 @@ export function backupSizeLabel(bytes: number): string {
 
 export function mediaTargetLabel(target: VideoMediaTarget): string {
   return target === 'movie' ? 'Movies' : target === 'show' ? 'TV' : 'Movies + TV';
+}
+
+// ── Leaving Soon (#2503) ─────────────────────────────────────────────────────
+
+export type LeavingKind = 'movie' | 'show';
+export type LeavingAction = 'recycle' | 'unmonitor' | 'unwish';
+
+export interface LeavingCondition {
+  field: string;
+  op: string;
+  value?: unknown;
+}
+
+export interface LeavingRule {
+  id?: number;
+  name: string;
+  kind: LeavingKind;
+  definition: { match: 'all' | 'any'; rules: LeavingCondition[] };
+  grace_days: number;
+  action: LeavingAction;
+  enabled: boolean;
+}
+
+export interface LeavingFieldOption {
+  value: number;
+  label: string;
+}
+
+export interface LeavingField {
+  field: string;
+  label: string;
+  /** number | text | date | days | bool | multi | person | decade | franchise | library */
+  type: string;
+  ops: string[];
+  options?: Array<string | number | LeavingFieldOption>;
+}
+
+export interface LeavingRow {
+  id: number;
+  rule_id: number | null;
+  kind: LeavingKind;
+  item_id: number;
+  tmdb_id: number | null;
+  title: string;
+  year: number | null;
+  scheduled_at: number;
+  leaves_at: number;
+  action: LeavingAction;
+  status: 'pending' | 'rescued' | 'done' | 'failed' | 'undone';
+  reason: string | null;
+  done_at: number | null;
+  /** what the action did: recycle bin entries, for undo */
+  result?: { trash_entries?: string[] } | null;
+}
+
+export interface LeavingSoonState {
+  enabled: boolean;
+  rules: LeavingRule[];
+  pending: LeavingRow[];
+  history: LeavingRow[];
+  fields: Record<LeavingKind, LeavingField[]>;
+  error?: string;
+}
+
+export interface LeavingPreviewItem {
+  rule: string;
+  kind: LeavingKind;
+  item_id: number;
+  title: string;
+  year: number | null;
+  action: LeavingAction;
+  leaves_at: number;
+}
+
+export interface LeavingPreview {
+  new?: LeavingPreviewItem[];
+  pending?: LeavingRow[];
+  due?: LeavingRow[];
+  error?: string;
+}
+
+const LEAVING = '/api/video/repair/leaving-soon';
+
+export function fetchLeavingSoon(): Promise<LeavingSoonState | null> {
+  return getJson<LeavingSoonState>(LEAVING);
+}
+
+export function setLeavingSoonEnabled(on: boolean): Promise<{ enabled?: boolean; error?: string }> {
+  return sendJson(`${LEAVING}/enabled`, 'POST', { on });
+}
+
+export function saveLeavingRule(
+  rule: LeavingRule,
+): Promise<{ rule?: LeavingRule; error?: string }> {
+  return rule.id
+    ? sendJson(`${LEAVING}/rules/${rule.id}`, 'PUT', rule)
+    : sendJson(`${LEAVING}/rules`, 'POST', rule);
+}
+
+export function deleteLeavingRule(id: number): Promise<{ success?: boolean; error?: string }> {
+  return sendJson(`${LEAVING}/rules/${id}`, 'DELETE');
+}
+
+export function previewLeaving(rule?: LeavingRule): Promise<LeavingPreview> {
+  return sendJson(`${LEAVING}/preview`, 'POST', rule ? { rule } : {});
+}
+
+export function runLeavingSoon(): Promise<{
+  added?: number;
+  rescued?: number;
+  done?: number;
+  failed?: number;
+  error?: string;
+}> {
+  return sendJson(`${LEAVING}/run`, 'POST');
+}
+
+export function keepLeaving(id: number): Promise<{ success?: boolean; error?: string }> {
+  return sendJson(`${LEAVING}/${id}/keep`, 'POST');
+}
+
+export function undoLeaving(
+  id: number,
+): Promise<{ success?: boolean; message?: string; error?: string }> {
+  return sendJson(`${LEAVING}/${id}/undo`, 'POST');
+}
+
+/** "Jan 3", from epoch seconds */
+export function leavingDate(epoch: number): string {
+  return new Date(epoch * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+export const LEAVING_ACTIONS: Record<LeavingAction, string> = {
+  recycle: 'Delete to the recycle bin',
+  unmonitor: 'Stop following it',
+  unwish: 'Take it off the wishlist',
+};
+
+// ── Download cleanup (#2502): the ignore list and orphaned downloads ─────────
+
+export interface DownloadIgnore {
+  names: string[];
+  trackers: string[];
+  categories: string[];
+  hashes: string[];
+}
+
+export interface OrphanItem {
+  path: string;
+  name: string;
+  folder: string;
+  size_bytes: number;
+  age_days: number;
+}
+
+export interface OrphanRecycled {
+  trash_path: string;
+  original: string;
+  at: number;
+  size_bytes: number;
+}
+
+const CLEANUP = '/api/video/repair/download-cleanup';
+
+export function fetchDownloadCleanup(): Promise<{
+  ignore?: DownloadIgnore;
+  recycled?: OrphanRecycled[];
+} | null> {
+  return getJson(CLEANUP);
+}
+
+export function saveDownloadIgnore(
+  ignore: DownloadIgnore,
+): Promise<{ ignore?: DownloadIgnore; error?: string }> {
+  return sendJson(`${CLEANUP}/ignore`, 'POST', ignore);
+}
+
+export function findOrphans(olderThanDays: number): Promise<{
+  items?: OrphanItem[];
+  folders?: string[];
+  skipped?: string[];
+  /** why nothing was judged: a client couldn't say what it has, or a torrent's folder can't be reached */
+  blocked?: string | null;
+  /** download folders shared with another app or a library: not looked in */
+  shared?: string[];
+  /** each shared folder: what it's shared with */
+  shared_with?: Record<string, string>;
+  /** finished torrents the client says are in error (a local error, not tracker trouble) */
+  missing?: string[];
+  error?: string;
+}> {
+  return sendJson(`${CLEANUP}/orphans`, 'POST', { older_than_days: olderThanDays });
+}
+
+export function recycleOrphans(
+  paths: string[],
+  olderThanDays: number,
+): Promise<{
+  moved?: number;
+  size_bytes?: number;
+  skipped?: string[];
+  errors?: string[];
+  error?: string;
+}> {
+  return sendJson(`${CLEANUP}/orphans/recycle`, 'POST', { paths, older_than_days: olderThanDays });
+}
+
+export function putBackOrphan(trashPath: string): Promise<{ success?: boolean; error?: string }> {
+  return sendJson(`${CLEANUP}/orphans/put-back`, 'POST', { trash_path: trashPath });
 }

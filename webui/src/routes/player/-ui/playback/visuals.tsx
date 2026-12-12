@@ -25,12 +25,44 @@ import s from './music-view.module.css';
 import { getEngine } from './use-player';
 
 const KEY = 'ss-player:visual';
+const DRIFT_KEY = 'ss-player:moving_bg';
 let theme: ThemeId | null = null;
+let drift: boolean | null = null;
 const listeners = new Set<() => void>();
 
 function reducedMotion() {
   return (
     typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+function readDrift(): boolean {
+  if (reducedMotion()) return false;
+  try {
+    return localStorage.getItem(DRIFT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setMovingBg(on: boolean) {
+  drift = on;
+  try {
+    localStorage.setItem(DRIFT_KEY, on ? '1' : '0');
+  } catch {
+    /* private window */
+  }
+  for (const l of listeners) l();
+}
+
+export function useMovingBg(): boolean {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => (drift ??= readDrift()),
+    () => false,
   );
 }
 
@@ -71,20 +103,31 @@ export function useVisual(): ThemeId {
 
 export function VisualsMenu() {
   const current = useVisual();
+  const movingBg = useMovingBg();
   return (
     <PopMenu
       label="Visuals"
       title="Visuals (v)"
       below
       icon={<VisualsIcon />}
-      options={THEMES.map((t) => ({
-        key: t.id,
-        label: t.name,
-        detail: t.id === 'none' ? 'Just the cover’s colours' : t.blurb,
-        selected: t.id === current,
-        keepOpen: true,
-        onSelect: () => setVisual(t.id),
-      }))}
+      options={[
+        {
+          key: '__drift__',
+          label: movingBg ? 'Moving background: On' : 'Moving background: Off',
+          detail: 'Cover palette drifts slowly (respects reduced motion)',
+          selected: movingBg,
+          keepOpen: true,
+          onSelect: () => setMovingBg(!movingBg),
+        },
+        ...THEMES.map((t) => ({
+          key: t.id,
+          label: t.name,
+          detail: t.id === 'none' ? 'Just the cover’s colours' : t.blurb,
+          selected: t.id === current,
+          keepOpen: true,
+          onSelect: () => setVisual(t.id),
+        })),
+      ]}
     />
   );
 }
@@ -94,6 +137,7 @@ export function Visuals({ art, music }: { art: string | null; music: boolean }) 
   const canvas = useRef<HTMLCanvasElement>(null);
   const viz = useRef<Visualizer | null>(null);
   const current = useVisual();
+  const movingBg = useMovingBg();
   const on = music && current !== 'none';
 
   // the visuals: made while they're on, gone when they're off
@@ -156,7 +200,7 @@ export function Visuals({ art, music }: { art: string | null; music: boolean }) 
 
   return (
     <div ref={root} className={s.bg} aria-hidden="true">
-      <div className={s.bgTint} />
+      <div className={s.bgTint} data-drift={movingBg && !reducedMotion() ? 'true' : undefined} />
       {art ? <RetryImg className={s.bgArt} src={art} alt="" /> : null}
       {on ? <canvas ref={canvas} className={s.bgCanvas} /> : null}
     </div>

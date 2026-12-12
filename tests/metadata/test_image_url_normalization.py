@@ -77,7 +77,13 @@ def test_navidrome_cover_normalization_is_stable_and_does_not_register_images(mo
     from core.metadata import artwork
     import core.image_cache as image_cache
     from types import SimpleNamespace
-    monkeypatch.setattr(artwork, 'get_config_manager', lambda: SimpleNamespace(get_active_media_server=lambda: 'navidrome'))
+    # a real navidrome config: without get_navidrome_config the AttributeError
+    # was swallowed and the url came back unchanged, so a second pass that
+    # broke the url still passed (#2520)
+    monkeypatch.setattr(artwork, 'get_config_manager', lambda: SimpleNamespace(
+        get_active_media_server=lambda: 'navidrome',
+        get_navidrome_config=lambda: {'base_url': 'http://navidrome:4533', 'username': 'u', 'password': 'p'}))
+    monkeypatch.setattr(artwork, '_active_client_image_url', lambda _: None)
     monkeypatch.setattr(image_cache, 'cached_image_url', lambda _: pytest.fail('library serialization must not write image cache'))
     for salt in ('old', 'new'):
         assert artwork.normalize_image_url(f'http://navidrome:4533/rest/getCoverArt?id=al-123&s={salt}&t=secret') == '/api/navidrome/cover/al-123'

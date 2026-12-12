@@ -102,8 +102,9 @@ export function RedownloadModal({
     meta._source = choice.source;
     chosenMetaRef.current = meta;
     setStep(2);
+    const resolvedTrackId = metadata?.current_track?.id ?? track.id;
     void streamRedownloadSources(
-      track.id,
+      resolvedTrackId,
       meta,
       (source, fresh, all, rejected) => {
         setColumns((prev) => [...prev, { source, candidates: fresh, rejected }]);
@@ -131,7 +132,13 @@ export function RedownloadModal({
     setDownloading(candidate);
     setStep(3);
     try {
-      await startRedownloadRequest(track.id, chosenMetaRef.current ?? {}, candidate, deleteOld);
+      const resolvedTrackId = metadata?.current_track?.id ?? track.id;
+      await startRedownloadRequest(
+        resolvedTrackId,
+        chosenMetaRef.current ?? {},
+        candidate,
+        deleteOld,
+      );
       pollRedownloadProgress({
         onTick: setProgress,
         onComplete: () => {

@@ -454,4 +454,42 @@ describe('Sidebar Weather', () => {
     expect(shell.showToast).toHaveBeenCalledWith('Sidebar weather turned off', 'success');
     expect(shell.showToast).toHaveBeenCalledWith('Sidebar weather off', 'success');
   });
+
+  it("says when it was updated as a time, not the server's timestamp", () => {
+    const iso = '2026-12-06T19:43:47.155586+00:00';
+    const line = weatherStatus({
+      location: { name: 'Medford' },
+      snapshot: { fetched_at: iso, current: { temp: 42 } },
+    });
+    const time = new Date(iso).toLocaleTimeString(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+    expect(line).toBe(`Medford, 42°F, updated ${time}`);
+    expect(line).not.toContain('2026-12-06');
+  });
+
+  it("a member sees no household switch; it is the admin's", async () => {
+    tile();
+    await waitFor(() => expect(box('sw-location').value).toBe('97501'));
+    expect(document.getElementById('sw-household')).toBeNull();
+  });
+
+  it('the admin shares the household weather with one switch', async () => {
+    weather.share_household = false;
+    tile();
+    await waitFor(() => expect(box('sw-household')).not.toBeNull());
+    expect(box('sw-household').checked).toBe(false);
+    fireEvent.click(box('sw-household'));
+    await waitFor(() =>
+      expect(calls.filter((c) => c.method === 'PUT')).toContainEqual({
+        url: '/api/weather/household',
+        method: 'PUT',
+        body: { enabled: true },
+      }),
+    );
+    await waitFor(() =>
+      expect(shell.showToast).toHaveBeenCalledWith('Household weather shared', 'success'),
+    );
+  });
 });

@@ -69,6 +69,9 @@ def _stub_ffmpeg_success(monkeypatch, fake_flac: Path):
         return SimpleNamespace(returncode=0, stderr="", stdout="")
 
     monkeypatch.setattr(file_ops.subprocess, "run", _fake_run)
+    # the fake copy counts as audio (the original only goes once the copy
+    # reads as audio, #2496; test_lossy_from_lossy_2496 covers a broken one)
+    monkeypatch.setattr(file_ops, "probe_audio_quality", lambda _p: SimpleNamespace())
 
     # Skip the mutagen tagging step — file is fake bytes, mutagen would
     # raise. Accepting the silent-fail path is fine here; tests assert

@@ -8,7 +8,7 @@ from core.text.title_match import numbers_conflict
 from utils.logging_config import get_logger
 from utils.log_context import item_ident, with_job
 from database.music_database import MusicDatabase
-from core.amazon_client import AmazonClient
+from core.amazon_client import AmazonClient, amazon_host_configured
 from core.worker_utils import idle_backoff_seconds, interruptible_sleep
 from core.library2.worker_support import MATCHED, honor_stored_match
 from core import outage
@@ -120,6 +120,17 @@ class AmazonWorker:
                     interruptible_sleep(self._stop_event, 1)
                     continue
 
+                # no self-hosted amazon.base_url (unset, or the dead public
+                # host): every request would fail, so pause instead of walking
+                # the whole library one error at a time (#2631)
+                if not self._host_ok():
+                    self.paused = True
+                    self.current_item = None
+                    logger.warning(
+                        "Amazon enrichment paused: amazon.base_url must point at "
+                        "a self-hosted T2Tunes instance (the public host is gone)")
+                    continue
+
                 # amazon is paused for an outage: wait it out a little at a
                 # time, so a resume by hand starts the next item right away
                 if outage.blocked('amazon'):
@@ -151,6 +162,15 @@ class AmazonWorker:
                 interruptible_sleep(self._stop_event, 5)
 
         logger.info("Amazon worker thread finished")
+
+    @staticmethod
+    def _host_ok() -> bool:
+        try:
+            from core.settings import config_manager
+            return amazon_host_configured(config_manager)
+        except Exception as e:   # noqa: BLE001 - never stop the loop over a config read
+            logger.debug("amazon host check failed: %s", e)
+            return True
 
     def _get_next_item(self) -> Optional[Dict[str, Any]]:
         """Get next item to process from the Library-v2 catalogue.

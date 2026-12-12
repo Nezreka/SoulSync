@@ -181,8 +181,7 @@ class TestReconcileAfterScan:
         called = []
         monkeypatch.setattr(web_server, "_reconcile_library_tracks",
                             lambda *a, **k: called.append(1))
-        monkeypatch.setattr(web_server, "get_database",
-                            lambda: (_ for _ in ()).throw(AssertionError("no db needed")))
+        monkeypatch.setattr(web_server, "get_database", lambda: _FakeDb())
         web_server._reconcile_after_scan(w)
         assert called == []
 
@@ -225,14 +224,75 @@ class _Totals:
     conflicts = 0
 
 
-class _FakeConn:
+class _FakeConn(__import__('sqlite3').Connection):
+    """one in-memory database a test's reconcile reads and writes (its list of
+    tracks waiting for their tags is kept there)"""
     def close(self):
         pass
 
 
 class _FakeDb:
+    def __init__(self):
+        import sqlite3
+        self.conn = sqlite3.connect(':memory:', factory=_FakeConn)
+
     def _get_connection(self):
-        return _FakeConn()
+        return self.conn
+
+
+# ── the list of tracks waiting for their tags outlives the run ──────────────
+
+
+class TestPendingTagReads:
+    def _fake_reconcile(self, seen, stop_after=None, worker=None):
+        def _fake(conn, track_ids=None, on_progress=None, should_stop=None,
+                  server_source=None):
+            seen.append((server_source, sorted(track_ids)))
+            if stop_after is not None and len(seen) >= stop_after:
+                worker.should_stop = True
+            return _Totals()
+        return _fake
+
+    def test_a_run_cut_short_leaves_the_rest_for_the_next_scan(self, monkeypatch):
+        import web_server
+        db = _FakeDb()
+        monkeypatch.setattr(web_server, "get_database", lambda: db)
+
+        first = _bare_worker("navidrome")
+        first._new_track_ids = {f"srv-{n:04d}" for n in range(1200)}
+        seen = []
+        monkeypatch.setattr(web_server, "_reconcile_library_tracks",
+                            self._fake_reconcile(seen, stop_after=2, worker=first))
+        web_server._reconcile_after_scan(first)
+        # chunk 1 was read; chunk 2 was cut by the stop, so it and chunk 3 wait
+        assert len(seen) == 2
+        from core.library import pending_tag_reads
+        left = pending_tag_reads.pending(db.conn)["navidrome"]
+        assert len(left) == 700
+
+        # a restart: a new scan with nothing new reads the rest
+        second = _bare_worker("navidrome")
+        second._new_track_ids = set()
+        seen2 = []
+        monkeypatch.setattr(web_server, "_reconcile_library_tracks", self._fake_reconcile(seen2))
+        web_server._reconcile_after_scan(second)
+        assert sum(len(ids) for _, ids in seen2) == 700
+        assert {source for source, _ in seen2} == {"navidrome"}
+        assert pending_tag_reads.pending(db.conn) == {}
+
+    def test_what_an_earlier_scan_left_is_read_before_the_new_tracks(self, monkeypatch):
+        import web_server
+        from core.library import pending_tag_reads
+        db = _FakeDb()
+        monkeypatch.setattr(web_server, "get_database", lambda: db)
+        pending_tag_reads.add(db.conn, "navidrome", ["old-1"])
+        w = _bare_worker("navidrome")
+        w._new_track_ids = {"new-1"}
+        seen = []
+        monkeypatch.setattr(web_server, "_reconcile_library_tracks", self._fake_reconcile(seen))
+        web_server._reconcile_after_scan(w)
+        assert seen == [("navidrome", ["new-1", "old-1"])]
+        assert pending_tag_reads.pending(db.conn) == {}
 
 
 # ── end to end: a real file, a real fill ────────────────────────────────────

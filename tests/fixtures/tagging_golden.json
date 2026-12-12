@@ -234,6 +234,9 @@
   "TKEY": [
    "B"
   ],
+  "TMOO": [
+   "Happy"
+  ],
   "TPE1": [
    "Coldplay, Guest"
   ],
@@ -273,9 +276,6 @@
   ],
   "TXXX:LASTFM_URL": [
    "https://www.last.fm/music/Coldplay/_/Yellow"
-  ],
-  "TXXX:MOOD": [
-   "Happy"
   ],
   "TXXX:MusicBrainz Album Id": [
    "33333333-3333-4333-8333-333333333333"
@@ -739,6 +739,9 @@
   "TKEY": [
    "B"
   ],
+  "TMOO": [
+   "Happy"
+  ],
   "TPE1": [
    "Coldplay"
   ],
@@ -781,9 +784,6 @@
   ],
   "TXXX:LASTFM_URL": [
    "https://www.last.fm/music/Coldplay/_/Yellow"
-  ],
-  "TXXX:MOOD": [
-   "Happy"
   ],
   "TXXX:MusicBrainz Album Id": [
    "33333333-3333-4333-8333-333333333333"
@@ -1223,6 +1223,9 @@
   "TKEY": [
    "B"
   ],
+  "TMOO": [
+   "Happy"
+  ],
   "TPE1": [
    "Coldplay"
   ],
@@ -1261,9 +1264,6 @@
   ],
   "TXXX:LASTFM_URL": [
    "https://www.last.fm/music/Coldplay/_/Yellow"
-  ],
-  "TXXX:MOOD": [
-   "Happy"
   ],
   "TXXX:MusicBrainz Album Id": [
    "33333333-3333-4333-8333-333333333333"

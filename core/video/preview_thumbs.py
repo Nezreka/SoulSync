@@ -189,9 +189,24 @@ def command(ffmpeg: str, video_path: str, out_dir: Path, *, hdr: bool = False,
 
 
 def generate(video_path: str, dest: Path, *, duration_s: Optional[float] = None, hdr: bool = False,
-             runner: Optional[Callable] = None) -> Dict[str, Any]:
+             runner: Optional[Callable] = None,
+             keep_going: Optional[Callable[[], bool]] = None) -> Dict[str, Any]:
     """make the sheets into ``dest`` (a .trickplay folder): built aside, swapped
-    in when whole. returns {bytes, sheets}"""
+    in when whole. returns {bytes, sheets}.
+
+    ``keep_going`` says whether this video still wants thumbnails (its library
+    or the job wasn't switched off). once it says no, the running ffmpeg is
+    ended, the keyframes-only retry isn't started and Cancelled is raised;
+    the .part folder goes either way (#2533)"""
+    from core.background_work.proc import Cancelled
+
+    def cancelled() -> bool:
+        if keep_going is None:
+            return False
+        try:
+            return not keep_going()
+        except Exception:  # noqa: BLE001 - a broken check never ends the work
+            return False
     from core.player.transcode import ffmpeg_path
     ff = ffmpeg_path() or "ffmpeg"
     tonemap = False
@@ -212,10 +227,16 @@ def generate(video_path: str, dest: Path, *, duration_s: Optional[float] = None,
             pre = low_priority()
         except Exception:  # noqa: BLE001 - no nice here: run as is
             pre = []
-        run = runner or _governed
+        if runner is not None:
+            run = runner
+        else:
+            def run(cmd, timeout):
+                return _governed(cmd, timeout, cancel=cancelled if keep_going else None)
         # paused time doesn't count; a 3 hour 4k film on a slow box still finishes
         timeout = max(1800.0, (duration_s or 3600) * 1.5)
         for skip in ("bidir", "nokey"):
+            if cancelled():
+                raise Cancelled("switched off")
             for old in sheet_dir.glob("*.jpg"):
                 old.unlink()
             res = run(pre + command(ff, video_path, sheet_dir, hdr=hdr, tonemap=tonemap, skip=skip), timeout)
@@ -237,10 +258,10 @@ def generate(video_path: str, dest: Path, *, duration_s: Optional[float] = None,
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _governed(cmd: list, timeout: float):
+def _governed(cmd: list, timeout: float, cancel: Optional[Callable[[], bool]] = None):
     from core.background_work import HEAVY
     from core.background_work.proc import run
-    return run(cmd, job=JOB, cost=HEAVY, capture_output=True, timeout=timeout)
+    return run(cmd, job=JOB, cost=HEAVY, capture_output=True, timeout=timeout, cancel=cancel)
 
 
 def remove(video_path: str) -> int:

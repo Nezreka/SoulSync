@@ -33,7 +33,7 @@ function check(name, cond, got) {
 function setup(patch) {
     _testSetState(Object.assign({
         view: 'room', room: 'SoulSync', homeRoom: 'SoulSync',
-        channel: 'general', thread: null, ssOnly: false,
+        channel: 'general', thread: null, ssOnly: false, editing: null,
     }, patch));
 }
 function payload() { return _tagRoomPayload({ message: 'hi' }); }
@@ -70,6 +70,13 @@ p = payload();
 check('other room: plain payload, no chan', p.plain === true && !('chan' in p), p);
 setup({ ssOnly: true, room: 'Other' });
 check('other room ss-only: envelope', _plainOn() === false, _plainOn());
+
+// an edit in #general: the edit key only exists in the envelope. plain mode
+// stripped it and posted the new words as a second message
+setup({ ssOnly: false, channel: 'general', editing: { key: 'me|2026-12-08T10:00:00|old' } });
+check('edit in #general: not plain', _plainOn() === false, _plainOn());
+p = payload();
+check('edit in #general: envelope payload', !p.plain, p);
 
 // a PM is plaintext by nature, never "plain mode"
 setup({ view: 'pm', ssOnly: false });

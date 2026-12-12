@@ -85,10 +85,18 @@ def ingest_landed(db, dl: dict, dest_path: str, *, replaced: Optional[str] = Non
     ``{kind, id}`` (the movie or episode row), or None when it isn't a
     library title (youtube, an unknown identity). never raises."""
     try:
-        return _ingest(db, dl or {}, dest_path, replaced)
+        out = _ingest(db, dl or {}, dest_path, replaced)
     except Exception:   # noqa: BLE001 - the file is placed; the next scan still finds it
         logger.exception("video download %s: couldn't write it into the library", (dl or {}).get("id"))
         return None
+    # the library the new file sits in counts now, not at the next scan (#2501)
+    if out:
+        from core.video.libraries import attribute_title
+        if out.get("kind") == "movie":
+            attribute_title(db, "movie", out.get("id"))
+        elif out.get("show_id"):
+            attribute_title(db, "show", out.get("show_id"))
+    return out
 
 
 def _ingest(db, dl: dict, dest_path: str, replaced: Optional[str]) -> Optional[dict]:

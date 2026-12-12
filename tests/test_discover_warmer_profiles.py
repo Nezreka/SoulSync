@@ -38,10 +38,15 @@ def test_an_anonymous_request_is_refused_on_a_multi_profile_install(ws):
         assert client.get(PATH).status_code == 401
 
 
-def test_the_sweep_warms_every_profile(ws):
+def test_the_sweep_warms_every_profile_in_scope(ws):
+    # every enabled profile on a small install; on a big one the admin and
+    # the people seen lately (#2614, core/discovery/warm_scope.py)
     import api.discover_routes as routes
+    from core.discovery import warm_scope
 
-    profiles = [p['id'] for p in ws.get_database().get_all_profiles() if not p.get('disabled')]
+    db = ws.get_database()
+    profiles = [p['id'] for p in warm_scope.profiles_to_warm(db.get_all_profiles(), db)]
+    assert 1 in profiles
     stats = ws._discover_warm_sweep(paths=[PATH])
     assert stats['failed'] == []
     assert stats['ok'] + stats['skipped'] == len(profiles)

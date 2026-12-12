@@ -1,0 +1,131 @@
+.headerRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.scoreGroup {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.scoreValue {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.gradeBadge {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-a15);
+  background: var(--elev-a06);
+}
+
+.summaryText {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--fg-a70);
+}
+
+.categoryList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.categoryChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+  border: 1px solid var(--line-a12);
+  background: var(--elev-a04);
+  color: var(--fg-a80);
+}
+
+.categoryCount {
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.actionsRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.notice {
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: var(--fg-a80);
+}
+
+.progressRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.progressNotice {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--fg-a80);
+}
+
+.errorNotice {
+  margin-top: 10px;
+  font-size: 12.5px;
+  color: var(--danger-light);
+}
+
+.presetList {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.presetItem {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line-a10);
+  background: var(--elev-a03);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.presetLabel {
+  display: block;
+  font-weight: 600;
+}
+
+.presetDesc {
+  display: block;
+  font-size: 11.5px;
+  color: var(--fg-a60);
+  margin-top: 2px;
+}
+
+.presetTag {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--success);
+  margin-left: 6px;
+}

@@ -3,7 +3,7 @@
  * songs, copy a mirror to My Playlists, and the Liked Songs cover.
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { MirroredTrack } from '../-sync.mirrored';
@@ -122,6 +122,23 @@ describe('sort', () => {
     expect(titles()).toEqual(['Bravo', 'Charlie', 'alpha']);
     expect(document.querySelector('.mm-row')).not.toHaveAttribute('draggable');
     expect(screen.getByText('Back to custom order to drag tracks around')).toBeInTheDocument();
+  });
+
+  it('#2511: reopening the playlist keeps the last sort', () => {
+    renderModal(MINE, EDITS);
+    fireEvent.change(screen.getByLabelText('Sort tracks'), { target: { value: 'artist' } });
+    cleanup();
+    renderModal(MINE, EDITS);
+    expect(screen.getByLabelText('Sort tracks')).toHaveValue('artist');
+    expect(titles()).toEqual(['Bravo', 'Charlie', 'alpha']);
+  });
+
+  it('#2511: a kept filter with nothing left in it is dropped, never an empty list', () => {
+    // a filter kept from before, for a status no row has any more
+    window.sessionStorage.setItem('soulsync.mirrored.filter.3', 'missing');
+    renderModal(MINE, EDITS);
+    expect(titles()).toEqual(['Charlie', 'alpha', 'Bravo']);
+    expect(window.sessionStorage.getItem('soulsync.mirrored.filter.3')).toBeNull();
   });
 
   it('remove still takes the right track out of a sorted view', () => {

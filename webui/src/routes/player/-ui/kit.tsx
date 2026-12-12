@@ -191,11 +191,15 @@ export function Card({
   }, [menuOpen]);
 
   const { handlers, panel } = usePreview(card.preview, card.title, card.href);
-  const settingsQ = useQuery({ ...playerSettingsQuery(), enabled: !!card.preview });
+  const settingsQ = useQuery({
+    ...playerSettingsQuery(),
+    enabled: !!card.preview || !!card.caption,
+  });
   const prefs = settingsQ.data?.settings;
   const showMovieRatings = prefs?.show_movie_ratings ?? false;
   const showTvEpisodeCount = prefs?.show_tv_episode_count ?? true;
   const showYearOnCards = prefs?.show_year_on_cards ?? true;
+  const caption = card.caption && (prefs?.show_youtube_titles ?? true) ? card.caption : null;
 
   const visibleBadge = (() => {
     if (!card.badge) return undefined;
@@ -230,10 +234,21 @@ export function Card({
             <PlusIcon />
           </span>
         ) : null}
-        {visibleBadge ? <span className={s.cardBadge}>{visibleBadge}</span> : null}
+        {visibleBadge ? (
+          // with a caption along the bottom, the badge moves to the top corner
+          <span className={s.cardBadge} data-top={caption ? true : undefined}>
+            {visibleBadge}
+          </span>
+        ) : null}
         {card.chip ? (
           <span className={s.cardChip} title={`Also in ${card.chip}`}>
             {card.chip}
+          </span>
+        ) : null}
+        {caption ? (
+          <span className={s.cardCaption} data-progress={card.progress !== undefined || undefined}>
+            <span className={s.cardCaptionShow}>{caption.show}</span>
+            <span className={s.cardCaptionTitle}>{caption.title}</span>
           </span>
         ) : null}
         {card.progress !== undefined ? (

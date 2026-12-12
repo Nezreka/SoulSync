@@ -102,11 +102,18 @@ def _default_scanner(db):
 
 def start(db, libraries: Iterable[Tuple[str, str]], *, keep: Optional[Iterable[Tuple[str, str]]] = None,
           build: Callable[[str, str], Any] = _default_build,
-          scanner: Optional[Any] = None) -> bool:
+          scanner: Optional[Any] = None, manual: bool = False) -> bool:
     """queue each (kind, title) and read them on a thread of their own.
     ``keep``: every library still switched on; a queued one no longer in it
     is dropped (switched off before it was read). True when a thread started."""
     global _worker
+    # #2523: nobody uses video and an admin paused it (a music-only install
+    # whose plex/jellyfin was connected for music): no library is read in the
+    # background. a library an admin switched on by hand (``manual``) still is
+    from core.video import background_gate
+    if not manual and background_gate.paused():
+        logger.info("video background work is paused: library read skipped")
+        return False
     todo = [(k, str(t)) for k, t in libraries if k in KINDS and str(t or "").strip()]
     with _lock:
         if keep is not None:

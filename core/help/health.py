@@ -521,25 +521,31 @@ def check_library_coverage() -> List[dict]:
 
 
 def check_secondary_library() -> List[dict]:
-    """#2332: the media server returns none of the secondary library folder
-    (its account lost access). the last scan's answer, else a check now"""
+    """#2332: the media server returns none of a library folder a rule files
+    albums in (its account lost access). the last scan's answer, else a check
+    now. one finding per library that is on"""
     try:
-        from core.library_rules import active_rules, hidden_message, last_check, visibility_check
+        from core.library_rules import active_list, hidden_message, last_checks, visibility_check
     except Exception:  # noqa: BLE001
         return []
-    if active_rules() is None:
-        return []
-    result = last_check() or visibility_check()
-    if not result.get("checked"):
-        return []
-    name = result.get("name") or "Secondary"
+    checks = last_checks()
+    out: List[dict] = []
     fix = [fix_settings("Open library folders", "library-folders")]
-    if result.get("hidden"):
-        return [finding("paths.secondary_library", "warning", "paths",
-                        f"Your media server returns none of your {name} library",
-                        hidden_message(result), fix)]
-    return [finding("paths.secondary_library", "ok", "paths",
-                    f"Your media server sees your {name} library")]
+    for current in active_list():
+        result = checks.get(current.id) or visibility_check(current=current)
+        if not result.get("checked"):
+            continue
+        name = result.get("name") or current.name
+        # the secondary library keeps the finding id it always had
+        fid = ("paths.secondary_library" if current.id == "secondary"
+               else f"paths.secondary_library.{current.id}")
+        if result.get("hidden"):
+            out.append(finding(fid, "warning", "paths",
+                               f"Your media server returns none of your {name} library",
+                               hidden_message(result), fix))
+        else:
+            out.append(finding(fid, "ok", "paths", f"Your media server sees your {name} library"))
+    return out
 
 
 def _video_settings() -> dict:

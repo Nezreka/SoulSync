@@ -7,6 +7,7 @@ import json
 import os
 import re
 import threading
+import unicodedata
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Optional
@@ -22,6 +23,7 @@ from core.library2.artist_lookup import credit_knowledge
 from core.imports.compilation import is_various_artists_credit, is_various_artists_name
 from core.imports.library_names import library_names, swap_credit
 from core.library.case_folding import resolve_existing_case_dir
+from core.text.colons import COLON_MODES, replace_colons
 from core.imports.context import (
     extract_artist_name,
     get_import_clean_title,
@@ -35,7 +37,7 @@ from core.imports.context import (
 logger = get_logger("imports.paths")
 
 
-def artist_letter(artist, symbol_fallback=None):
+def artist_letter(artist, symbol_fallback=None, *, lidarr=False):
     """The $artistletter value — the ONE implementation all four call sites
     share (both template engines + the music-video path builder).
 
@@ -49,9 +51,25 @@ def artist_letter(artist, symbol_fallback=None):
     ...) lands in one '#' catch-all instead of fragmenting the library into
     per-character folders.
 
+    Lidarr mode (``lidarr=True``, for $albumartisttheletter): lidarr's
+    first-character rule. the first character if it is a letter or digit,
+    else the second, else '_'; uppercased with its accent dropped
+    ('Édith Piaf' → 'E', ':wumpscut:' → 'W', '!!!' → '_'). other scripts
+    keep their initial ('坂本龍一' → '坂'). the symbol fallback setting is
+    not read in this mode.
+
     ``symbol_fallback=None`` reads the config; pass a bool to force either
     mode (tests, previews).
     """
+    if lidarr:
+        for char in str(artist or "")[:2]:
+            category = unicodedata.category(char)
+            if category[0] == "L" or category == "Nd":
+                upper = unicodedata.normalize("NFD", char.upper())
+                folded = "".join(c for c in upper if unicodedata.category(c) != "Mn")
+                # recomposed, so a hangul syllable stays whole ('웅', not 'ᄋ')
+                return unicodedata.normalize("NFC", folded)[:1]
+        return "_"
     literal = (artist or "U")[0].upper()
     if symbol_fallback is None:
         try:
@@ -61,11 +79,23 @@ def artist_letter(artist, symbol_fallback=None):
             symbol_fallback = False
     if not symbol_fallback:
         return literal
-    import unicodedata
     folded = unicodedata.normalize("NFKD", str(artist or ""))
     folded = "".join(c for c in folded if not unicodedata.combining(c))
     lead = folded[:1].upper()
     return lead if "A" <= lead <= "Z" else "#"
+
+
+# lidarr's TitlePrefixRegex: a leading article, the name, then any trailing
+# "(...)" groups, which stay at the end
+_TITLE_PREFIX_RE = re.compile(r"^(The|An|A) (.*?)((?: *\([^)]+\))*)$", re.IGNORECASE)
+
+
+def title_the(name) -> str:
+    """lidarr's article move: 'The Beatles' → 'Beatles, The', 'The Beatles
+    (UK)' → 'Beatles, The (UK)', 'A Tribe Called Quest' → 'Tribe Called
+    Quest, A'. whole words only, so 'A-ha' and 'Anthrax' stay as they are.
+    stripped first: a space either side would keep the article in place."""
+    return _TITLE_PREFIX_RE.sub(r"\2, \1\3", str(name or "").strip())
 
 
 # #1868: the settings page previews templates with values it hasn't saved
@@ -502,12 +532,21 @@ def build_simple_download_destination(context, file_path: str):
             album_name = album_value
 
     filename = Path(file_path).name
+    # a file of a release picked from search lands under its album's artist
+    # (core/downloads/release_pick), never loose at the library root
+    artist_folder = str(search_result.get("artist_folder") or "").strip()
+    if artist_folder.lower() in {"unknown", "unknown artist"}:
+        artist_folder = ""
+    base_dir = transfer_dir / sanitize_filename(artist_folder) if artist_folder else transfer_dir
     if album_name and str(album_name).lower() not in {"unknown", "unknown album", ""}:
         album_name = sanitize_filename(str(album_name))
-        destination_dir = transfer_dir / album_name
+        # two albums of one name by one artist (self-titled ones) each keep
+        # their own folder; the tags still say the album's own name
+        album_folder = str(search_result.get("album_folder") or "").strip()
+        destination_dir = base_dir / (sanitize_filename(album_folder) if album_folder else album_name)
     else:
         album_name = ""
-        destination_dir = transfer_dir
+        destination_dir = base_dir
 
     destination_dir.mkdir(parents=True, exist_ok=True)
     return destination_dir / filename, album_name, filename
@@ -551,6 +590,83 @@ def unicode_substitution_enabled() -> bool:
         return False
 
 
+def _colon_mode(value) -> str:
+    """a stored colon_replacement as naming reads it: one of the video colon
+    modes (delete, dash, space_dash_space, smart), anything else underscore."""
+    mode = str(value or "").strip().lower()
+    return mode if mode in COLON_MODES else "underscore"
+
+
+def _symbols_mode(value) -> str:
+    """a stored illegal_character_replacement as naming reads it: lidarr, or
+    underscore for anything else."""
+    mode = str(value or "").strip().lower()
+    return mode if mode == "lidarr" else "underscore"
+
+
+def colon_replacement_mode() -> str:
+    """file_organization.colon_replacement: underscore unless set to one of
+    the video colon modes (delete, dash, space_dash_space, smart)."""
+    try:
+        mode = _get_config_manager().get("file_organization.colon_replacement", "underscore")
+    except Exception:   # config unavailable → underscores, as always
+        return "underscore"
+    return _colon_mode(mode)
+
+
+def illegal_character_replacement_mode() -> str:
+    """file_organization.illegal_character_replacement: underscore unless
+    set to lidarr."""
+    try:
+        mode = _get_config_manager().get("file_organization.illegal_character_replacement", "underscore")
+    except Exception:   # config unavailable → underscores, as always
+        return "underscore"
+    return _symbols_mode(mode)
+
+
+def _naming_modes() -> tuple:
+    """(lookalikes, colon mode, symbols mode): read once per render and handed
+    down, so a render doesn't go back to the config for every value."""
+    return unicode_substitution_enabled(), colon_replacement_mode(), illegal_character_replacement_mode()
+
+
+# lidarr's stand-ins for the forbidden characters. the colon has its own setting.
+_LIDARR_CHARACTERS = str.maketrans({
+    "\\": "+", "/": "+", "?": "!", "*": "-", "<": "", ">": "", "|": "", '"': "",
+})
+_FORBIDDEN_RE = re.compile(r'[<>:"/\\|?*]')
+# lidarr's FileNameCleanupRegex: a run of one separator character becomes one
+_SEPARATOR_RUN_RE = re.compile(r"([- ._])\1+")
+
+
+def replace_lidarr_characters(name: str) -> str:
+    """'AC/DC' → 'AC+DC', 'Why?' → 'Why!', 'Re*Mix' → 'Re-Mix', <>|" dropped."""
+    return name.translate(_LIDARR_CHARACTERS)
+
+
+def lidarr_clean_value(value: str) -> str:
+    """one template value cleaned the way lidarr cleans a token: the colon
+    mode, the character map, a run of one separator squeezed to one, then
+    leading dots/spaces and trailing spaces trimmed. a trailing dot stays
+    ('DAMN.'): the folder or file name around it is still sanitized, which
+    drops it only where it would end the name. a colon left by the
+    underscore colon mode goes the usual way (lookalike or '_')."""
+    return _lidarr_clean(value, _naming_modes())
+
+
+def _lidarr_clean(value: str, modes: tuple) -> str:
+    lookalikes, colon, _symbols = modes
+    text = str(value).strip()
+    if colon != "underscore":
+        text = replace_colons(text, colon)
+    text = replace_lidarr_characters(text)
+    text = _SEPARATOR_RUN_RE.sub(r"\1", text)
+    text = text.lstrip(" .").rstrip(" ")
+    text = _FORBIDDEN_RE.sub(
+        lambda m: _LOOKALIKES.get(m.group(), "_") if lookalikes else "_", text)
+    return text or "_"
+
+
 def substitute_lookalikes(name: str) -> str:
     """swap windows-forbidden characters for lookalikes instead of '_'.
 
@@ -575,9 +691,19 @@ def substitute_lookalikes(name: str) -> str:
 
 def sanitize_filename(filename: str) -> str:
     """Sanitize filename for file system compatibility."""
-    if unicode_substitution_enabled():
+    return _sanitize(filename, _naming_modes())
+
+
+def _sanitize(filename: str, modes: tuple) -> str:
+    lookalikes, colon, symbols = modes
+    # the opt-in modes go first; lookalikes and '_' take whatever they leave
+    if colon != "underscore":
+        filename = replace_colons(filename, colon)
+    if symbols == "lidarr":
+        filename = replace_lidarr_characters(filename)
+    if lookalikes:
         filename = substitute_lookalikes(re.sub(r"\s+", " ", filename).strip())
-    sanitized = re.sub(r'[<>:"/\\|?*]', "_", filename)
+    sanitized = _FORBIDDEN_RE.sub("_", filename)
     sanitized = re.sub(r"\s+", " ", sanitized).strip()
     # Windows forbids TRAILING dots/spaces; Unix hides anything with a LEADING
     # dot. #1129: "...Baby One More Time" created a dotfile directory that was
@@ -608,12 +734,23 @@ def _shorten(name: str, max_bytes: int) -> str:
     return (head or "_") + tag
 
 
+def _value_cleaner(modes: tuple):
+    """how one template value is cleaned under ``modes``."""
+    clean = _lidarr_clean if modes[2] == "lidarr" else _sanitize
+    return lambda value: clean(value, modes)
+
+
 def sanitize_context_values(context: dict) -> dict:
     """Sanitize all string values in a template context for path safety."""
+    return _sanitize_context(context, _naming_modes())
+
+
+def _sanitize_context(context: dict, modes: tuple) -> dict:
+    clean = _value_cleaner(modes)
     sanitized = {}
     for key, value in context.items():
         if isinstance(value, str) and value:
-            sanitized[key] = sanitize_filename(value)
+            sanitized[key] = clean(value)
         else:
             sanitized[key] = value
     return sanitized
@@ -853,6 +990,12 @@ def apply_artist_facts(template: str, album_artist: str, track_artist: str, cont
     only when another artist in the library has the same name, so unique
     artists keep a plain folder. all of it comes from what enrichment
     stored; an artist the library doesn't know renders nothing."""
+    return _apply_artist_facts(template, album_artist, track_artist, context, None)
+
+
+def _apply_artist_facts(template: str, album_artist: str, track_artist: str, context: dict,
+                        modes) -> str:
+    """apply_artist_facts with the naming modes the render read (None reads them)."""
     if not template or not _ARTIST_FACT_RE.search(template):
         return template
     from core.imports.artist_facts import artist_facts, composite_chain, info_chain
@@ -868,6 +1011,8 @@ def apply_artist_facts(template: str, album_artist: str, track_artist: str, cont
                              album=context.get("album"))
         same = str(track_artist or "").casefold() == str(album_artist or "").casefold()
         track = album if same else artist_facts(track_artist)
+    # a fact is a template value, cleaned the way the others are
+    clean = _value_cleaner(modes if modes is not None else _naming_modes())
     result = template
     for prefix, facts in (("albumartist", album), ("artist", track)):
         info = info_chain(facts)
@@ -880,14 +1025,18 @@ def apply_artist_facts(template: str, album_artist: str, track_artist: str, cont
             "clash": info if facts.get("clash") else "",
         }
         for name in _ARTIST_FACT_NAMES:
-            value = sanitize_filename(values[name]) if values[name] else ""
+            value = clean(values[name]) if values[name] else ""
             result = result.replace("${" + prefix + name + "}", value)
             result = re.sub(r"\$" + prefix + name + r"(?![a-z])", lambda _m, v=value: v, result)
     return result
 
 
-def _replace_template_variables(template: str, context: dict) -> str:
-    clean_context = sanitize_context_values(context)
+def _replace_template_variables(template: str, context: dict, modes=None) -> str:
+    if modes is None:
+        modes = _naming_modes()
+    clean_context = _sanitize_context(context, modes)
+    # a name resolved below is a template value too, cleaned the same way
+    clean_value = _value_cleaner(modes)
     result = apply_content_rating(template, context.get("explicit"), context.get("album_explicit"))
     template = result
 
@@ -895,23 +1044,24 @@ def _replace_template_variables(template: str, context: dict) -> str:
     # at the library root (#2023)
     artist_value = clean_context.get("artist") or "Unknown Artist"
     album_artist_value = clean_context.get("albumartist") or artist_value
+    # the same name unsanitized: the collab match reads it (the list's names
+    # aren't sanitized either), and $albumartistthe moves its article first
+    album_artist_raw = str(context.get("albumartist") or context.get("artist") or "Unknown Artist")
     collab_mode = _get_config_manager().get("file_organization.collab_artist_mode", "first")
     if collab_mode == "first" and album_artist_value:
         artists_list = context.get("_artists_list")
-        # match on the raw name: the list's names aren't sanitized either
-        _raw_album_artist = str(context.get("albumartist") or context.get("artist") or album_artist_value)
         # the album list can be the combined name itself while the track
         # names the primary on its own, or no list splits it at all (#2028)
         primary = collab_primary(
-            _raw_album_artist, artists_list, context.get("_track_artists_list"),
+            album_artist_raw, artists_list, context.get("_track_artists_list"),
             known_names=context.get("_collab_known_names") or (), **credit_knowledge())
         if primary:
             # the list's name is raw: unsanitized, a collab album went to
             # "L.A.B." and a solo one to "L.A.B" (#1954), and a "/" in it
             # made an extra folder. the library's name for it when it has
             # another one (#2165)
-            album_artist_value = sanitize_filename(
-                swap_credit(primary, context.get("_library_names")))
+            album_artist_raw = swap_credit(primary, context.get("_library_names"))
+            album_artist_value = clean_value(album_artist_raw)
         elif artists_list and len(artists_list) == 1:
             itunes_artist_id = context.get("_itunes_artist_id")
             if itunes_artist_id and ("," in album_artist_value or " & " in album_artist_value):
@@ -920,8 +1070,8 @@ def _replace_template_variables(template: str, context: dict) -> str:
                     if resolved_client and hasattr(resolved_client, "resolve_primary_artist"):
                         resolved = resolved_client.resolve_primary_artist(itunes_artist_id)
                         if resolved and resolved != album_artist_value:
-                            album_artist_value = sanitize_filename(
-                                swap_credit(resolved, context.get("_library_names")))
+                            album_artist_raw = swap_credit(resolved, context.get("_library_names"))
+                            album_artist_value = clean_value(album_artist_raw)
                 except Exception as e:
                     logger.debug("resolve primary artist failed: %s", e)
 
@@ -940,6 +1090,13 @@ def _replace_template_variables(template: str, context: dict) -> str:
     )
 
     album_artist_letter_value = artist_letter(album_artist_value)
+    # lidarr's order: the article moves on the raw name, then it's cleaned.
+    # only worked out for a template that asks for it
+    uses_the = "albumartistthe" in template
+    if uses_the:
+        _album_artist_the = title_the(album_artist_raw)
+        album_artist_the_value = clean_value(_album_artist_the)
+        album_artist_the_letter_value = artist_letter(_album_artist_the, lidarr=True)
     has_albumartist_in_template = bool(re.search(r"\$(?:\{albumartist\}|albumartist(?![a-zA-Z0-9_]))", template))
     has_artist_in_template = bool(re.search(r"\$(?:\{artist\}|artist(?![a-zA-Z0-9_]))", template))
 
@@ -958,11 +1115,13 @@ def _replace_template_variables(template: str, context: dict) -> str:
     _facts_album_artist = (
         str(context.get("albumartist") or context.get("artist") or "")
         if album_artist_value == clean_context.get("albumartist") else album_artist_value)
-    result = apply_artist_facts(result, _facts_album_artist, context.get("artist"), context)
+    result = _apply_artist_facts(result, _facts_album_artist, context.get("artist"), context, modes)
 
     bracket_map = {
         "albumartist": album_artist_value,
         "albumartistletter": album_artist_letter_value,
+        **({"albumartistthe": album_artist_the_value,
+            "albumartisttheletter": album_artist_the_letter_value} if uses_the else {}),
         "albumtype": clean_context.get("albumtype", "Album"),
         "atypes": clean_context.get("atypes", ""),
         "playlist": clean_context.get("playlist_name", ""),
@@ -1003,7 +1162,11 @@ def _replace_template_variables(template: str, context: dict) -> str:
 
     result = result.replace("$disambiguation", clean_context.get("disambiguation", ""))
     result = result.replace("$label", clean_context.get("label", ""))
-    # $albumartistletter must replace before $albumartist (longest-prefix-first)
+    # $albumartisttheletter, $albumartistthe and $albumartistletter must
+    # replace before $albumartist (longest-prefix-first)
+    if uses_the:
+        result = result.replace("$albumartisttheletter", album_artist_the_letter_value)
+        result = result.replace("$albumartistthe", album_artist_the_value)
     result = result.replace("$albumartistletter", album_artist_letter_value)
     result = result.replace("$albumartist", album_artist_value)
     result = result.replace("$albumtype", clean_context.get("albumtype", "Album"))
@@ -1151,8 +1314,8 @@ def template_uses_disc_variable(template: str) -> bool:
 
 def auto_disc_folder(template: str, total_discs: int, disc_number: int, disc_label: str) -> str:
     """the "Disc 2" folder added under a multi-disc album, or "" when the album
-    has one disc or the template places the disc itself."""
-    if total_discs <= 1 or template_uses_disc_variable(template):
+    has one disc, automatic disc folders are off, or the template places the disc itself."""
+    if disc_label == "none" or total_discs <= 1 or template_uses_disc_variable(template):
         return ""
     return f"{disc_label} {disc_number}"
 
@@ -1264,7 +1427,9 @@ def get_file_path_from_template_raw(template: str, context: dict) -> tuple[str, 
             template, context.get("track_disambiguation", ""), context.get("title", ""))
     _template_has_disc = template_uses_disc_variable(template)
     template = _folder_quality_template(template)
-    full_path = apply_path_template(template, context)
+    # the naming modes, read once for the values, the folders and the name
+    modes = _naming_modes()
+    full_path = _replace_template_variables(template, context, modes)
     folder_quality = context.get("album_quality") or context.get("quality", "")
 
     quality_value = context.get("quality", "")
@@ -1298,9 +1463,9 @@ def get_file_path_from_template_raw(template: str, context: dict) -> tuple[str, 
         filename_base = re.sub(r"^\s*-\s*", "", filename_base)
         filename_base = re.sub(r"\s+", " ", filename_base).strip()
 
-        sanitized_folders = [sanitize_filename(part) for part in cleaned_folders]
+        sanitized_folders = [_sanitize(part, modes) for part in cleaned_folders]
         folder_path = os.path.join(*sanitized_folders) if sanitized_folders else ""
-        return folder_path, sanitize_filename(filename_base)
+        return folder_path, _sanitize(filename_base, modes)
 
     full_path = full_path.replace("$quality", quality_value)
     full_path = full_path.replace("$discnum", disc_value_raw)
@@ -1310,7 +1475,7 @@ def get_file_path_from_template_raw(template: str, context: dict) -> tuple[str, 
     full_path = re.sub(r"\s*\{\s*\}", "", full_path)
     full_path = re.sub(r"\s*-\s*$", "", full_path)
     full_path = re.sub(r"\s+", " ", full_path).strip()
-    return "", sanitize_filename(full_path)
+    return "", _sanitize(full_path, modes)
 
 
 _ARTIST_TOKEN_RE = re.compile(r"\$\{(?:album)?artist[a-z]*\}|\$(?:album)?artist[a-z]*")
@@ -1411,7 +1576,9 @@ def get_file_path_from_template(context: dict, template_type: str = "album_path"
             template, context.get("track_disambiguation", ""), context.get("title", ""))
     _template_has_disc = template_uses_disc_variable(template)
     template = _folder_quality_template(template)
-    full_path = apply_path_template(template, context)
+    # the naming modes, read once for the values, the folders and the name
+    modes = _naming_modes()
+    full_path = _replace_template_variables(template, context, modes)
     folder_quality = context.get("album_quality") or context.get("quality", "")
 
     path_parts = full_path.split("/")
@@ -1449,9 +1616,9 @@ def get_file_path_from_template(context: dict, template_type: str = "album_path"
         filename_base = re.sub(r"^\s*-\s*", "", filename_base)
         filename_base = re.sub(r"\s+", " ", filename_base).strip()
 
-        sanitized_folders = [sanitize_filename(part) for part in cleaned_folders]
+        sanitized_folders = [_sanitize(part, modes) for part in cleaned_folders]
         folder_path = os.path.join(*sanitized_folders) if sanitized_folders else ""
-        filename = sanitize_filename(filename_base)
+        filename = _sanitize(filename_base, modes)
         return folder_path, filename
 
     full_path = full_path.replace("$quality", quality_value)
@@ -1462,7 +1629,7 @@ def get_file_path_from_template(context: dict, template_type: str = "album_path"
     full_path = re.sub(r"\s*\{\s*\}", "", full_path)
     full_path = re.sub(r"\s*-\s*$", "", full_path)
     full_path = re.sub(r"\s+", " ", full_path).strip()
-    return "", sanitize_filename(full_path)
+    return "", _sanitize(full_path, modes)
 
 
 def _max_disc_number(album_tracks: Any) -> int:
@@ -2067,7 +2234,10 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
         # album that resolved to one disc, so a stray disc 2 keeps the skip.
         _discs_share_one_folder = (
             total_discs > 1 and template_keeps_discs_in_one_folder(album_template))
-        if (filename_base and (not _multi_disc_album or _discs_share_one_folder)
+        # With automatic disc folders off, use the rendered path rather than
+        # sending tracks back into folders from the previous layout.
+        if (filename_base and disc_label != "none"
+                and (not _multi_disc_album or _discs_share_one_folder)
                 and raw_album_type not in ("compilation", "compile", "compilations")
                 and not context.get("_no_album_folder_reuse")):
             try:
@@ -2146,8 +2316,9 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
             artist_name_sanitized = sanitize_filename(template_context["albumartist"])
             album_folder_name = f"{artist_name_sanitized} - {album_name_sanitized}"
             album_relative = os.path.join(artist_name_sanitized, album_folder_name)
-        if total_discs > 1:
-            album_relative = os.path.join(album_relative, f"{disc_label} {disc_number}")
+        fallback_disc = auto_disc_folder("", total_discs, disc_number, disc_label)
+        if fallback_disc:
+            album_relative = os.path.join(album_relative, fallback_disc)
         # #1091, same rule on the no-template path.
         album_dir = resolve_existing_case_dir(transfer_dir, album_relative)
         _ensure_dir(album_dir, exist_ok=True)

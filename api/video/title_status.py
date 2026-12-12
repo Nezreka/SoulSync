@@ -90,6 +90,9 @@ def register_routes(bp):
                     continue
                 got = ts.batch(db, store, kind, ids, server=srv, today=today)
                 reqs = store.title_requests(kind, ids)
+                # #2565: the titles a stream folder can play
+                from core.video.stream_links import streamed_tmdb_ids
+                streams = streamed_tmdb_ids(db, kind, ids)
                 if kind == "movie":
                     mine_wished = set((db.wishlist_state(movie_ids=ids, profile_id=me) or {})
                                       .get("movies") or ())
@@ -101,7 +104,7 @@ def register_routes(bp):
                     rows = reqs.get(tid) or []
                     mine = any(int(r.get("profile_id") or 0) == me for r in rows)
                     st = row.get("status")
-                    if not st and not mine and tid not in mine_wished:
+                    if not st and not mine and tid not in mine_wished and tid not in streams:
                         continue
                     state = row.get("state") or {}
                     out["%s:%d" % (kind, tid)] = {
@@ -109,6 +112,7 @@ def register_routes(bp):
                         "reason": ts.processing_reason(state) if st == ts.PROCESSING else None,
                         "progress": state.get("progress") if st == ts.DOWNLOADING else None,
                         "mine": mine, "wished": tid in mine_wished,
+                        "stream": tid in streams,
                         "request": ts.request_state(kind, st, state, rows, me)}
         except Exception:  # noqa: BLE001 - a missing badge never breaks a page
             logger.exception("title status batch failed")
@@ -129,6 +133,7 @@ def register_routes(bp):
         if cap is not None and not tmdb_title_allowed(db, kind, tmdb_id, cap):
             return restricted_response()
         srv, today, me = _server(), date.today().isoformat(), _me()
+        from core.video.stream_links import streamed_tmdb_ids
         try:
             row = ts.batch(db, store, kind, [tmdb_id], server=srv, today=today).get(tmdb_id) or {}
             state = row.get("state") or {}
@@ -145,6 +150,7 @@ def register_routes(bp):
                 "episodes": ({"aired": sum(a for a, _o in cov.values()),
                               "owned": sum(o for _a, o in cov.values())} if cov else None),
                 "seasons": seasons,
+                "stream": bool(streamed_tmdb_ids(db, kind, [tmdb_id])),
                 "requests": ts.public_requests(rows, me, _is_admin()),
                 "request": ts.request_state(kind, st, state, rows, me)})
         except Exception:  # noqa: BLE001 - the page still renders without the block

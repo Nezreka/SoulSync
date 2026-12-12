@@ -227,6 +227,44 @@ describe("the admin's own connection in settings", () => {
     await vi.waitFor(() => expect(go).toHaveBeenCalledWith('/api/profiles/me/oidc-connect/start'));
   });
 
+  describe('connect asks for step-up first (#2539)', () => {
+    afterEach(() => {
+      delete (window as unknown as { SoulSyncStepUp?: unknown }).SoulSyncStepUp;
+    });
+
+    async function clickConnect(ensure: () => Promise<boolean>) {
+      (window as unknown as { SoulSyncStepUp: unknown }).SoulSyncStepUp = { ensure };
+      const box = adminBox();
+      status({ enabled: true, label: 'x', icon: '', connected: false });
+      server.use(
+        http.get('*/api/auth/oidc/available', () =>
+          HttpResponse.json({ success: true, enabled: true }),
+        ),
+      );
+      const go = vi.fn();
+      await renderOidcAdmin(box, go);
+      (box.querySelector('button') as HTMLButtonElement).click();
+      return go;
+    }
+
+    it('confirmed: goes on to the provider', async () => {
+      const ensure = vi.fn(async () => true);
+      const go = await clickConnect(ensure);
+      await vi.waitFor(() =>
+        expect(go).toHaveBeenCalledWith('/api/profiles/me/oidc-connect/start'),
+      );
+      expect(ensure).toHaveBeenCalledTimes(1);
+    });
+
+    it('cancelled: stays put, no raw reauth_required page', async () => {
+      const ensure = vi.fn(async () => false);
+      const go = await clickConnect(ensure);
+      await vi.waitFor(() => expect(ensure).toHaveBeenCalledTimes(1));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(go).not.toHaveBeenCalled();
+    });
+  });
+
   it('asks the server nothing until an admin is known to be signed in', async () => {
     const box = adminBox();
     let calls = 0;

@@ -67,6 +67,20 @@ def endpoint_is_blocked(endpoint: Any, blocked: Iterable[str]) -> bool:
     blocked = blocked if isinstance(blocked, (set, frozenset)) else frozenset(blocked)
     return name in blocked or name.rpartition(".")[2] in blocked
 
+# repair jobs a hand-started run may start during an upgrade: they never
+# touch the catalogue (the metadata cache, its own logs), so the barrier has
+# nothing to protect from them (#2478: Clean up now answered 409)
+CATALOGUE_FREE_JOBS = frozenset({"cache_evictor"})
+
+
+def run_is_catalogue_free(endpoint: Any, view_args: Any) -> bool:
+    """a repair-job run request for a job on CATALOGUE_FREE_JOBS"""
+    if str(endpoint or "").rpartition(".")[2] != "repair_job_run":
+        return False
+    job_id = (view_args or {}).get("job_id") if isinstance(view_args, dict) else None
+    return str(job_id or "") in CATALOGUE_FREE_JOBS
+
+
 # In-process heavy work that is NOT a claimed bootstrap run: the deferred
 # convergence passes (iss32-M03). They deserve the same quiet as the import —
 # on an interrupted migration they are the same amount of writing — but they

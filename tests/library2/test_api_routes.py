@@ -2473,8 +2473,12 @@ def test_file_tags_read_and_edit_the_named_version(api, monkeypatch):
     import core.library.file_tags as file_tags
     monkeypatch.setattr(file_tags, "read_embedded_tags",
                         lambda path: read.append(path) or {"available": False})
+    kwargs = []
+    # the tagging wave's per-field locks: the edit names its track and whether
+    # it overrides a lock
     monkeypatch.setattr(file_tags, "write_embedded_tag",
-                        lambda path, key, value: written.append(path) or {"success": True})
+                        lambda path, key, value, **kw: written.append(path) or kwargs.append(kw)
+                        or {"success": True})
     track = ids["album_track"]
 
     client.get(f"/api/library/v2/tracks/{track}/file-tags?file_id={mp3_id}")
@@ -2482,6 +2486,7 @@ def test_file_tags_read_and_edit_the_named_version(api, monkeypatch):
                 json={"key": "title", "value": "x", "file_id": mp3_id})
 
     assert read[0].endswith("one-dance.mp3") and written[0].endswith("one-dance.mp3")
+    assert kwargs[0] == {"override_lock": False, "track_id": track}
     # another track's file is not this track's version
     other = client.get(f"/api/library/v2/tracks/{ids['ep_track']}/file-tags?file_id={mp3_id}")
     assert other.get_json()["available"] is False
@@ -5301,3 +5306,206 @@ def test_bulk_delete_files_reports_a_partial_failure(api, tmp_path, monkeypatch)
     with _conn(db) as conn:
         left = [r[0] for r in conn.execute("SELECT id FROM lib2_artists")]
     assert left == [kendrick]
+
+
+def _monitored_song_with_file(client, db, ids, tmp_path):
+    path = tmp_path / "song.flac"
+    path.write_bytes(b"audio")
+    with _conn(db) as conn:
+        conn.execute("UPDATE lib2_track_files SET path=? WHERE track_id=?", (str(path), ids["album_track"]))
+        conn.commit()
+    client.post(f"/api/library/v2/tracks/{ids['album_track']}/monitor", json={"monitored": True})
+    return path
+
+
+def _not_wanted_and_unmonitored(db, track_id):
+    with _conn(db) as conn:
+        wanted = conn.execute("SELECT wanted FROM lib2_wanted_tracks WHERE track_id=? AND profile_id=1",
+                              (track_id,)).fetchone()
+        rule = conn.execute("SELECT monitored FROM lib2_monitor_rules "
+                            "WHERE entity_type='track' AND entity_id=? AND profile_id=1", (track_id,)).fetchone()
+    return (wanted is None or wanted[0] == 0) and rule is not None and rule[0] == 0
+
+
+def test_a_song_deleted_from_the_library_is_not_wanted_again(api, tmp_path):
+    """#2591: deleting a song from the library put it on Wanted and it was
+    downloaded straight back, in a playlist or not"""
+    client, db, ids = api
+    _monitored_song_with_file(client, db, ids, tmp_path)
+    r = client.delete(f"/api/library/track/{ids['album_track']}")
+    assert r.status_code == 200, r.get_json()
+    assert _not_wanted_and_unmonitored(db, ids["album_track"])
+
+
+def test_songs_deleted_together_are_not_wanted_again(api, tmp_path):
+    client, db, ids = api
+    _monitored_song_with_file(client, db, ids, tmp_path)
+    r = client.post("/api/library/v2/songs/bulk-delete", json={"ids": [ids["album_track"]], "delete_files": False})
+    assert r.status_code == 200, r.get_json()
+    assert _not_wanted_and_unmonitored(db, ids["album_track"])
+
+
+# ── the artist card shows only songs you still want ──────────────────────────
+
+def test_the_artist_card_counts_only_songs_you_still_want(api):
+    """GoshDarnedHero (discord): coming from Lidarr, he deletes songs he
+    doesn't like and wanted the album to stop reading '2 missing'. a song you
+    un-hearted isn't a gap; one you still want is"""
+    client, db, ids = api
+    # EP Song has no file: hearted it is wanted, un-hearted it isn't
+    client.post(f"/api/library/v2/tracks/{ids['ep_track']}/monitor", json={"monitored": True})
+    card = next(a for a in client.get("/api/library/v2/artists").get_json()["artists"]
+                if a["id"] == ids["artist"])
+    assert card["tracks_wanted_missing"] == 1
+    client.post(f"/api/library/v2/tracks/{ids['ep_track']}/monitor", json={"monitored": False})
+    card = next(a for a in client.get("/api/library/v2/artists").get_json()["artists"]
+                if a["id"] == ids["artist"])
+    assert card["tracks_wanted_missing"] == 0
+
+
+def test_watching_an_artist_never_turns_its_card_complete(api):
+    """GoshDarnedHero (discord): the eye put the artist on his watchlist and
+    the card went from '3 / 5 tracks, 2 missing' to '3 / 3, Complete': the
+    old card counted an unwatched artist's whole albums and a watched one's
+    wanted songs. the card's one line is the songs still wanted, either way,
+    and watching can't take any away"""
+    from core.library2.monitor_sync import sync_watchlist_addition
+    client, db, ids = api
+
+    def card():
+        return next(a for a in client.get("/api/library/v2/artists").get_json()["artists"]
+                    if a["id"] == ids["artist"])
+
+    before = card()["tracks_wanted_missing"]
+    name = card()["name"]
+    assert sync_watchlist_addition(db, name=name, profile_id=1) == ids["artist"]
+    assert card()["tracks_wanted_missing"] >= before
+
+
+def test_stop_wanting_an_albums_missing_songs_sticks_until_taken_back(api):
+    """#2594: keep only the songs you like. 'stop wanting the missing songs'
+    on an album is a user choice per song: watching the artist doesn't bring
+    them back, the album's own heart does"""
+    from core.library2.monitor_sync import sync_watchlist_addition
+    client, db, ids = api
+
+    def card():
+        return next(a for a in client.get("/api/library/v2/artists").get_json()["artists"]
+                    if a["id"] == ids["artist"])
+
+    client.post(f"/api/library/v2/albums/{ids['ep']}/monitor", json={"monitored": True})
+    assert card()["tracks_wanted_missing"] >= 1
+    out = client.post(f"/api/library/v2/albums/{ids['ep']}/unwant-missing").get_json()
+    assert out["success"] and out["unwanted"] >= 1
+    assert card()["tracks_wanted_missing"] == 0
+    with db._get_connection() as conn:
+        rule = conn.execute(
+            "SELECT monitored, provenance FROM lib2_monitor_rules"
+            " WHERE entity_type='track' AND entity_id=?", (ids["ep_track"],)).fetchone()
+    assert tuple(rule) == (0, "user_explicit")
+    def ep_song_wanted():
+        with db._get_connection() as conn:
+            row = conn.execute("SELECT wanted FROM lib2_wanted_tracks"
+                               " WHERE profile_id=1 AND track_id=?", (ids["ep_track"],)).fetchone()
+        return bool(row and row[0])
+
+    sync_watchlist_addition(db, name=card()["name"], profile_id=1)
+    assert not ep_song_wanted()                               # watching keeps the choice
+    assert client.post(f"/api/library/v2/albums/{ids['ep']}/unwant-missing").get_json()["unwanted"] == 0
+    client.post(f"/api/library/v2/albums/{ids['ep']}/monitor", json={"monitored": True})
+    assert ep_song_wanted()                                   # the album's heart takes it back
+    assert client.post("/api/library/v2/albums/999999/unwant-missing").status_code == 404
+
+
+def test_the_wanted_count_starts_from_the_page_not_every_wanted_row():
+    """it ran first over every wanted row of the profile: 360k rows and 4s
+    for each page of artists. the page's artists lead the plan"""
+    import sqlite3
+    from unittest import mock
+
+    from core.library2 import queries as Q
+    seen = []
+    conn = sqlite3.connect(":memory:")
+    conn.executescript(
+        "CREATE TABLE lib2_albums(id INTEGER PRIMARY KEY, primary_artist_id INTEGER);"
+        "CREATE INDEX a_artist ON lib2_albums(primary_artist_id);"
+        "CREATE TABLE lib2_tracks(id INTEGER PRIMARY KEY, album_id INTEGER);"
+        "CREATE INDEX t_album ON lib2_tracks(album_id);"
+        "CREATE TABLE lib2_wanted_tracks(profile_id INTEGER, track_id INTEGER, wanted INTEGER,"
+        " UNIQUE(profile_id, track_id));"
+        "CREATE INDEX w_wanted ON lib2_wanted_tracks(profile_id, wanted);"
+        "CREATE TABLE lib2_track_files(id INTEGER PRIMARY KEY, track_id INTEGER, file_state TEXT);"
+        "CREATE INDEX f_track ON lib2_track_files(track_id);"
+        "INSERT INTO lib2_albums VALUES (1, 7);"
+        "INSERT INTO lib2_tracks VALUES (10, 1), (11, 1);"
+        "INSERT INTO lib2_wanted_tracks VALUES (1, 10, 1), (1, 11, 1);"
+        "INSERT INTO lib2_track_files VALUES (1, 11, 'active');")
+    real = conn.execute
+
+    class _Conn:
+        def execute(self, sql, params=()):
+            seen.append(real("EXPLAIN QUERY PLAN " + sql, params).fetchall())
+            return real(sql, params)
+
+    with mock.patch.object(Q, "logger"):
+        assert Q.wanted_missing_counts(_Conn(), [7]) == {7: 1}
+    first = [row[3] for row in seen[0] if not str(row[3]).startswith(("CORRELATED", "USE TEMP"))][0]
+    assert "json_each" in first or "page" in first, first
+
+
+# ── leftover songs beside an album's release (Storm, discord) ────────────────
+
+def _poisoned(db, ids):
+    """Views matched to a MusicBrainz release, with its own track and two
+    leftovers from older matches: one with no file, one that has a file"""
+    with _conn(db) as conn:
+        conn.execute("UPDATE lib2_albums SET musicbrainz_id='mb-release' WHERE id=?", (ids["views"],))
+        conn.execute("UPDATE lib2_tracks SET musicbrainz_id='mb-rec-1' WHERE id=?", (ids["album_track"],))
+        cur = conn.execute("INSERT INTO lib2_tracks(album_id, title, track_number) VALUES(?, 'The Magic Flute', 1)",
+                           (ids["views"],))
+        stray = cur.lastrowid
+        cur = conn.execute("INSERT INTO lib2_tracks(album_id, title, track_number) VALUES(?, 'Has A File', 2)",
+                           (ids["views"],))
+        kept = cur.lastrowid
+        conn.execute("INSERT INTO lib2_track_files(track_id, path) VALUES(?, '/m/kept.flac')", (kept,))
+        # the release's own song with no file yet: a gap, never a leftover
+        conn.execute("INSERT INTO lib2_tracks(album_id, title, track_number, musicbrainz_id) "
+                     "VALUES(?, 'Release Song', 3, 'mb-rec-2')", (ids["views"],))
+        conn.commit()
+    return stray, kept
+
+
+def test_an_albums_leftover_songs_are_listed_then_removed(api):
+    client, db, ids = api
+    stray, kept = _poisoned(db, ids)
+    listed = client.get(f"/api/library/v2/albums/{ids['views']}/stray-tracks").get_json()["tracks"]
+    assert [t["id"] for t in listed] == [stray]                    # never one with a file, never the release's own
+    r = client.post(f"/api/library/v2/albums/{ids['views']}/stray-tracks",
+                    json={"track_ids": [stray, kept, ids["album_track"]]}).get_json()
+    assert r["removed"] == 1 and r["tracks"] == []
+    with _conn(db) as conn:
+        left = {r[0] for r in conn.execute("SELECT id FROM lib2_tracks WHERE album_id=?", (ids["views"],))}
+    assert stray not in left and {kept, ids["album_track"]} <= left
+
+
+def test_a_song_you_hearted_is_not_a_leftover(api):
+    client, db, ids = api
+    stray, _ = _poisoned(db, ids)
+    client.post(f"/api/library/v2/tracks/{stray}/monitor", json={"monitored": True})
+    assert client.get(f"/api/library/v2/albums/{ids['views']}/stray-tracks").get_json()["tracks"] == []
+
+
+def test_an_album_with_no_release_has_no_leftovers(api):
+    client, db, ids = api
+    with _conn(db) as conn:
+        conn.execute("INSERT INTO lib2_tracks(album_id, title, track_number) VALUES(?, 'X', 3)", (ids["views"],))
+        conn.commit()
+    assert client.get(f"/api/library/v2/albums/{ids['views']}/stray-tracks").get_json()["tracks"] == []
+
+
+def test_only_an_admin_cleans_up(api):
+    client, db, ids = api
+    stray, _ = _poisoned(db, ids)
+    db.active_profile = 2
+    r = client.post(f"/api/library/v2/albums/{ids['views']}/stray-tracks", json={"track_ids": [stray]})
+    assert r.status_code in (403, 404)

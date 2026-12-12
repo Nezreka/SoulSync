@@ -331,6 +331,31 @@ def test_an_empty_mount_point_counts_as_gone(storm):
     assert stats.get("paths_relocated") == 3
 
 
+def test_an_old_folder_with_only_hidden_leftovers_counts_as_gone(storm):
+    """the old library folder keeps SoulSync's hidden staging folder (and its
+    media-server ignore files) or a .DS_Store: nothing of the user's"""
+    from core.downloads.atomic_album_publish import prepare_staging_parent
+    prepare_staging_parent(str(storm["old_root"]))
+    (storm["old_root"] / ".DS_Store").write_bytes(b"x")
+    stats = scan.rescan_files(storm["db"], file_ids=storm["ids"])
+    assert stats.get("paths_relocated") == 3
+
+
+def test_a_scan_that_leaves_records_says_where_the_fix_is(storm, monkeypatch):
+    """the old folder still holds files: the scan won't follow it, and says
+    so once per folder with the count, pointing at Tools"""
+    keep = storm["old_root"] / "Someone Else" / "Album" / "01 - Other.flac"
+    keep.parent.mkdir(parents=True)
+    keep.write_bytes(b"other")
+    said = []
+    monkeypatch.setattr(path_repoint.logger, "warning", lambda msg, *args, **kw: said.append(msg % args))
+    scan.rescan_files(storm["db"], file_ids=storm["ids"])
+    told = [line for line in said if "Update File Locations" in line]
+    assert len(told) == 1
+    assert told[0].startswith("Library scan: 3 file record(s) still name ")
+    assert str(storm["old_root"]) in told[0] and str(storm["new_root"]) in told[0]
+
+
 def test_judge_answers_present_for_a_path_on_disk(storm):
     here = storm["new_root"] / "Artist" / "Album" / "01 - Song 1.flac"
     verdict = path_repoint.judge(str(here), len(AUDIO), roots=[str(storm["new_root"])])

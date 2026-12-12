@@ -62,6 +62,14 @@ from core.repair_jobs import missing_cover_art as mca
 _REAL_NAME_SEARCH = mca._artist_art_by_name
 
 
+
+@pytest.fixture(autouse=True)
+def _fresh_signatures(monkeypatch):
+    # these tests change rows between runs and expect the next run to see it;
+    # reuse across runs has its own tests (test_album_signature_reuse.py)
+    from core.library2 import album_changes as _ac
+    monkeypatch.setattr(_ac, "SIGNATURE_REUSE_S", 0.0)
+
 @pytest.fixture(autouse=True)
 def _no_artist_name_search(monkeypatch):
     """the name-search fallback talks to real clients; tests opt in"""
@@ -367,3 +375,229 @@ def test_the_name_search_takes_only_an_exact_name(monkeypatch):
     monkeypatch.setattr(ms, 'get_client_for_source', lambda source: _Client())
     assert _REAL_NAME_SEARCH('Artist', ['deezer']) == ('https://right', 'deezer')
     assert _REAL_NAME_SEARCH('Nobody', ['deezer']) == (None, None)
+
+
+# ── a whole-library run judges the changed albums only (album_changes) ───────
+
+def _three_album_db():
+    conn = _make_db(file_path='/music/A1/01.flac')
+    for album_id in (2, 3):
+        conn.execute("INSERT INTO lib2_albums (id, primary_artist_id, title, image_url, external_ids) "
+                     "VALUES (?, 1, ?, '', '{}')", (album_id, f'Album {album_id}'))
+        conn.execute("INSERT INTO lib2_tracks (id, album_id, title, track_number) VALUES (?, ?, 'T', 1)",
+                     (album_id, album_id))
+        conn.execute("INSERT INTO lib2_track_files (track_id, path, format, is_primary) "
+                     "VALUES (?, ?, 'flac', 1)", (album_id, f'/music/A{album_id}/01.flac'))
+    conn.commit()
+    return conn
+
+
+def _warm(conn, monkeypatch):
+    """one plain run reads every file's tags into the cache, as the library's
+    scans have long done: an album with unread tags is never remembered as
+    judged (album_changes), so the runs after this one are the ones measured"""
+    _run(conn, monkeypatch)
+    assert conn.execute("SELECT COUNT(*) FROM lib2_track_files"
+                        " WHERE COALESCE(tags_json,'') IN ('', '{}', 'null')").fetchone()[0] == 0
+
+
+def _run(conn, monkeypatch, changes=None, progress=None):
+    context = _make_context(conn)
+    context.album_changes = changes
+    if progress is not None:
+        context.update_progress = lambda done, total: progress.append((done, total))
+    seen = []
+    _patch_disk(monkeypatch, resolved=lambda raw: raw, embedded=False, sidecar=False, record=seen)
+    _patch_artwork(monkeypatch, album=_found())
+    result = mca.MissingCoverArtJob().scan(context)
+    return result, {p.split('/')[2] for p in seen if p.startswith('/music/')}
+
+
+def test_a_changed_albums_run_reads_only_the_changed_albums(monkeypatch):
+    from core.library2.album_changes import AlbumChanges
+    conn = _three_album_db()
+    _warm(conn, monkeypatch)
+    db = SimpleNamespace(_get_connection=lambda: conn)
+
+    first = AlbumChanges(db, 'missing_cover_art', {}, now=1000.0)
+    result, read = _run(conn, monkeypatch, first)
+    assert result.scanned == 3 and read == {'A1', 'A2', 'A3'}
+    first.record_run(now=1001.0)
+
+    unchanged = AlbumChanges(db, 'missing_cover_art', {}, now=2000.0)
+    result, read = _run(conn, monkeypatch, unchanged)
+    assert result.scanned == 0 and read == set()
+
+    conn.execute("UPDATE lib2_albums SET image_url='https://new/cover' WHERE id=2")
+    conn.commit()
+    changed = AlbumChanges(db, 'missing_cover_art', {}, now=3000.0)
+    result, read = _run(conn, monkeypatch, changed)
+    assert result.scanned == 1 and read == {'A2'}
+
+
+def test_a_whole_pass_cut_short_goes_on_after_the_last_whole_chunk(monkeypatch):
+    from core.library2.album_changes import AlbumChanges
+    from core.library2 import maintenance_subjects as ms
+    monkeypatch.setattr(ms, 'ALBUM_CHUNK', 1)
+    conn = _three_album_db()
+    _warm(conn, monkeypatch)
+    db = SimpleNamespace(_get_connection=lambda: conn)
+
+    cut = AlbumChanges(db, 'missing_cover_art', {}, now=1000.0)
+    context = _make_context(conn)
+    context.album_changes = cut
+    calls = {'n': 0}
+
+    def stop_on_third_album():
+        calls['n'] += 1
+        return calls['n'] >= 3
+    context.check_stop = stop_on_third_album
+    _patch_disk(monkeypatch, resolved=lambda raw: raw, embedded=False, sidecar=False)
+    _patch_artwork(monkeypatch, album=_found())
+    assert mca.MissingCoverArtJob().scan(context).scanned == 2
+
+    resumed = AlbumChanges(db, 'missing_cover_art', {}, now=1100.0)
+    result, read = _run(conn, monkeypatch, resumed)
+    assert read == {'A3'}
+
+
+def test_the_bar_moves_while_the_run_works(monkeypatch):
+    from core.library2 import maintenance_subjects as ms
+    monkeypatch.setattr(ms, 'ALBUM_CHUNK', 1)
+    conn = _three_album_db()
+    progress = []
+    _run(conn, monkeypatch, progress=progress)
+    assert progress[0] == (0, 3)
+    assert progress[-1] == (3, 3)
+
+
+def test_an_artist_photo_is_looked_up_once_per_run(monkeypatch):
+    """a DJ with a thousand albums and no photo: one lookup, not a thousand"""
+    from core.repair_jobs import missing_cover_art as mca
+    calls = []
+    monkeypatch.setattr('core.library2.provider_adapters.fetch_artwork_url',
+                        lambda kind, **k: calls.append(('fetch', k['artist_name'])) or None)
+    monkeypatch.setattr(mca, '_artist_art_by_name',
+                        lambda name, source_order=None: calls.append(('name', name)) or ('u', 'deezer'))
+    job = mca.MissingCoverArtJob()
+    job._artist_photos = {}
+    dj = {'artist_id': 7, 'artist_name': 'DJ', 'artist_source_ids': {}}
+    other = {'artist_id': 8, 'artist_name': 'Other', 'artist_source_ids': {}}
+    results = [job._artist_photo(s) for s in (dj, dj, dj, other, dj)]
+    assert calls == [('fetch', 'DJ'), ('name', 'DJ'), ('fetch', 'Other'), ('name', 'Other')]
+    assert all(r is results[0] for r in (results[1], results[2], results[4]))
+    assert results[0].url == 'u'
+
+
+class _FakeMemory:
+    def __init__(self, empty=()):
+        self.empty = set(empty)
+        self.remembered, self.forgotten = [], []
+
+    def recently_empty(self, key, sig):
+        return key in self.empty
+
+    def remember(self, key, sig):
+        self.remembered.append(key)
+
+    def forget(self, key):
+        self.forgotten.append(key)
+
+
+class _Health:
+    count = 0
+
+
+def test_an_artist_with_no_photo_is_not_asked_again_after_a_restart(monkeypatch):
+    """remembered as photo-less: the next run (a new job object) skips the lookup"""
+    from core.repair_jobs import missing_cover_art as mca
+    calls = []
+    monkeypatch.setattr('core.library2.provider_adapters.fetch_artwork_url',
+                        lambda kind, **k: calls.append(k['artist_name']) or None)
+    monkeypatch.setattr(mca, '_artist_art_by_name', lambda name, source_order=None: (None, None))
+    job = mca.MissingCoverArtJob()
+    job._artist_memory, job._artist_health = _FakeMemory(empty={'7'}), _Health()
+    dj = {'artist_id': 7, 'artist_name': 'DJ', 'artist_source_ids': {}}
+    new = {'artist_id': 8, 'artist_name': 'New', 'artist_source_ids': {}}
+    assert job._artist_photo(dj) is None and job._artist_photo(new) is None
+    assert calls == ['New']
+    assert job._artist_memory.remembered == ['8']
+
+
+def test_a_failed_photo_lookup_is_not_remembered_as_empty(monkeypatch):
+    from core.repair_jobs import missing_cover_art as mca
+    health = _Health()
+
+    def fetch(kind, **k):
+        health.count += 1  # a throttled request
+        return None
+    monkeypatch.setattr('core.library2.provider_adapters.fetch_artwork_url', fetch)
+    monkeypatch.setattr(mca, '_artist_art_by_name', lambda name, source_order=None: (None, None))
+    job = mca.MissingCoverArtJob()
+    job._artist_memory, job._artist_health = _FakeMemory(), health
+    job._artist_photo({'artist_id': 9, 'artist_name': 'X', 'artist_source_ids': {}})
+    assert job._artist_memory.remembered == []
+
+
+def test_a_found_photo_clears_the_memory(monkeypatch):
+    from core.repair_jobs import missing_cover_art as mca
+    monkeypatch.setattr('core.library2.provider_adapters.fetch_artwork_url', lambda kind, **k: None)
+    monkeypatch.setattr(mca, '_artist_art_by_name', lambda name, source_order=None: ('u', 'deezer'))
+    job = mca.MissingCoverArtJob()
+    job._artist_memory, job._artist_health = _FakeMemory(), _Health()
+    assert job._artist_photo({'artist_id': 9, 'artist_name': 'X', 'artist_source_ids': {}}).url == 'u'
+    assert job._artist_memory.forgotten == ['9'] and job._artist_memory.remembered == []
+
+
+class _FoundMemory:
+    def __init__(self, stored=None):
+        self.stored = dict(stored or {})
+        self.remembered, self.forgotten = {}, []
+
+    def recent(self, key):
+        return self.stored.get(key)
+
+    def remember(self, key, value):
+        self.remembered[key] = value
+
+    def forget(self, key):
+        self.forgotten.append(key)
+
+
+def test_a_found_artist_photo_is_reused_by_the_next_run(monkeypatch):
+    """only suggested, so the artist stays photo-less: the next run (a new job
+    object, after a restart too) takes the kept photo instead of searching"""
+    from core.repair_jobs import missing_cover_art as mca
+    calls = []
+    monkeypatch.setattr('core.library2.provider_adapters.fetch_artwork_url',
+                        lambda kind, **k: calls.append(k['artist_name']) or None)
+    monkeypatch.setattr(mca, '_artist_art_by_name',
+                        lambda name, source_order=None: ('https://img/1', 'deezer'))
+    first = mca.MissingCoverArtJob()
+    first._artist_memory, first._artist_health = _FakeMemory(), _Health()
+    first._artist_found = _FoundMemory()
+    dj = {'artist_id': 7, 'artist_name': 'DJ', 'artist_source_ids': {}}
+    assert first._artist_photo(dj).url == 'https://img/1'
+    kept = first._artist_found.remembered
+
+    second = mca.MissingCoverArtJob()
+    second._artist_memory, second._artist_health = _FakeMemory(), _Health()
+    second._artist_found = _FoundMemory(kept)
+    again = second._artist_photo(dj)
+    assert again.url == 'https://img/1' and again.source == 'deezer'
+    assert calls == ['DJ']
+
+
+def test_a_kept_photo_for_other_provider_ids_is_not_reused(monkeypatch):
+    from core.repair_jobs import missing_cover_art as mca
+    import json as _json
+    calls = []
+    monkeypatch.setattr('core.library2.provider_adapters.fetch_artwork_url',
+                        lambda kind, **k: calls.append(1) or None)
+    monkeypatch.setattr(mca, '_artist_art_by_name', lambda name, source_order=None: (None, None))
+    job = mca.MissingCoverArtJob()
+    job._artist_memory, job._artist_health = _FakeMemory(), _Health()
+    job._artist_found = _FoundMemory({'7': _json.dumps({'sig': 'other', 'url': 'u', 'source': 's'})})
+    assert job._artist_photo({'artist_id': 7, 'artist_name': 'DJ',
+                              'artist_source_ids': {'deezer': '1'}}) is None
+    assert calls and job._artist_found.forgotten == ['7']

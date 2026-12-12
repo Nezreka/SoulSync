@@ -898,6 +898,16 @@ async function startAudioPlayback(isCurrent = () => true, signal, handoff = null
                 return { status: 'played' }; // HTMLMediaElement.play acknowledged playback.
 
             } catch (playError) {
+                // the browser wants a click before sound starts (a page opened
+                // by a link, a story that starts its own soundtrack): nothing is
+                // wrong with the song, so no retries and no "Playback failed".
+                // it stays loaded and the play button starts it (#2483)
+                if (playError && playError.name === 'NotAllowedError') {
+                    if (!isCurrent()) return { status: 'superseded' };
+                    hideLoadingAnimation();
+                    setPlayingState(false);
+                    return { status: 'blocked' };
+                }
                 retryCount++;
                 console.warn(`⚠️ Audio play attempt ${retryCount} failed:`, playError.message);
 
@@ -2841,6 +2851,7 @@ async function playQueueItem(index, options = {}) {
     const generation = npPlaybackGeneration;
     const signal = npPlaybackAbort.signal;
     const isCurrent = () => generation === npPlaybackGeneration && !signal.aborted && (!options.isCurrent || options.isCurrent());
+    let autoplayBlocked = false;   // the browser held the sound for a click (#2483)
     if (!isCurrent()) return { status: 'superseded' };
     let releaseSetup;
     if (index < 0 || index >= npQueue.length) return { status: 'empty' };
@@ -2911,9 +2922,11 @@ async function playQueueItem(index, options = {}) {
             if (!result.success) throw new Error(result.error || 'Preview unavailable');
             if (audioPlayer) audioPlayer.loop = (npRepeatMode === 'one');
             const playback = await startAudioPlayback(isCurrent, signal);
+            autoplayBlocked = playback?.status === 'blocked';
             if (playback?.status !== 'played') {
                 if (playback?.status === 'superseded') return playback;
-                throw new Error(playback?.error || 'Playback did not start');
+                // a refused autoplay is loaded and waiting for play, not a bad track
+                if (playback?.status !== 'blocked') throw new Error(playback?.error || 'Playback did not start');
             }
         } else if (track.is_library) {
             const previousSetup = npPlaybackSetup;
@@ -2977,9 +2990,11 @@ async function playQueueItem(index, options = {}) {
             // Re-apply repeat-one loop property
             if (audioPlayer) audioPlayer.loop = (npRepeatMode === 'one');
             const playback = await startAudioPlayback(isCurrent, signal, options.handoff || null);
+            autoplayBlocked = playback?.status === 'blocked';
             if (playback?.status !== 'played') {
                 if (playback?.status === 'superseded') return playback;
-                throw new Error(playback?.error || 'Playback did not start');
+                // a refused autoplay is loaded and waiting for play, not a bad track
+                if (playback?.status !== 'blocked') throw new Error(playback?.error || 'Playback did not start');
             }
         } else {
             // Non-library (stream) tracks cannot be queued for auto-advance
@@ -3023,6 +3038,7 @@ async function playQueueItem(index, options = {}) {
 
     renderNpQueue();
     updateNpPrevNextButtons();
+    if (autoplayBlocked) return { status: 'blocked' };
     return { status: (track.is_library || preview) ? 'played' : 'unsupported' };
 }
 

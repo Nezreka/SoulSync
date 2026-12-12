@@ -638,15 +638,17 @@ class PlaylistSyncService:
         return client.update_playlist(playlist_name, tracks, **id_kw)
 
     def _align_own_playlist(self, playlist, server_type, media_client, tracks,
-                            profile_id, server_playlist_id=None) -> str:
+                            profile_id, server_playlist_id=None, curated=False) -> str:
         """after a reconcile, the server playlist gets the playlist's order
-        too: your own, and a mirror's (its source's). never fails the sync."""
+        too: your own, and a mirror's (its source's). a curated mirror's
+        (#2506) after an append too, and songs added on the server keep their
+        place there. never fails the sync."""
         from core.sync.playlist_order import align_after_sync, follows_its_order
         if not follows_its_order(getattr(playlist, 'id', ''), profile_id):
             return 'skipped'
         desired = [str(getattr(t, 'ratingKey', '') or '') for t in tracks or []]
         return align_after_sync(server_type, media_client, playlist.name, desired,
-                                playlist_id=server_playlist_id)
+                                playlist_id=server_playlist_id, extras_in_place=curated)
 
     def _resolve_mirrored_server_playlist_id(
         self,
@@ -1010,12 +1012,23 @@ class PlaylistSyncService:
                         # thread, under the write lock, so a concurrent
                         # sync's write cannot reset or replace it between
                         # this write and its readback (#1754).
+                        from core.sync.playlist_order import is_curated_mirror
+                        _curated = is_curated_mirror(getattr(playlist, 'id', ''), profile_id)
                         with _playlist_write_lock(server_type):
                             if sync_mode == 'append':
                                 ok = media_client.append_to_playlist(
                                     playlist.name, plex_tracks, **_navidrome_id_kw,
                                     **_append_kw)
-                            elif sync_mode == 'reconcile':
+                                if ok and _curated:
+                                    # append adds a late match at the end: a
+                                    # curated mirror puts it in its place (#2506)
+                                    self._align_own_playlist(
+                                        playlist, server_type, media_client, plex_tracks,
+                                        profile_id, server_playlist_id, curated=True)
+                            elif sync_mode == 'reconcile' or (_curated and sync_mode == 'replace'):
+                                # a curated mirror's replace is a reconcile: the
+                                # same songs in the same order, but the server
+                                # playlist keeps its identity and artwork (#2506)
                                 ok = self._reconcile_or_replace(
                                     media_client, playlist.name, plex_tracks,
                                     **_navidrome_id_kw)
@@ -1024,7 +1037,7 @@ class PlaylistSyncService:
                                     # playlist's order goes to the server too (#2374)
                                     self._align_own_playlist(
                                         playlist, server_type, media_client, plex_tracks,
-                                        profile_id, server_playlist_id)
+                                        profile_id, server_playlist_id, curated=_curated)
                             else:
                                 ok = media_client.update_playlist(
                                     playlist.name, plex_tracks, **_navidrome_id_kw)

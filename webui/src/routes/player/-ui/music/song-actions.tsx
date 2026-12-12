@@ -1,6 +1,7 @@
 /**
  * a song's own two buttons where it plays: the heart (Liked Songs, the
- * playlist every music app pins first) and add to playlist.
+ * playlist every music app pins first) and add to playlist. full screen now
+ * playing adds the song's radio and a sonic adventure from it (journeys).
  */
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -10,11 +11,12 @@ import type { PlayItem } from '../../-engine/types';
 
 import { songFromItem } from '../../-lib/playlists';
 import { playlistEdits, playlistsQuery } from '../../-player.api';
-import { HeartIcon, PlusIcon } from '../icons';
+import { HeartIcon, PlusIcon, SendIcon, SparkIcon } from '../icons';
 import s from '../playback/playback.module.css';
 import { openAddToPlaylist } from './add-to-playlist';
+import { openAdventure, startRadio } from './sonic-adventure';
 
-export function SongActions({ item }: { item: PlayItem }) {
+export function SongActions({ item, journeys = false }: { item: PlayItem; journeys?: boolean }) {
   const song = songFromItem(item);
   const queryClient = useQueryClient();
   const lists = useQuery({ ...playlistsQuery(), enabled: !!song });
@@ -72,6 +74,30 @@ export function SongActions({ item }: { item: PlayItem }) {
       >
         <PlusIcon />
       </button>
+      {journeys && item.type === 'track' ? (
+        <>
+          <button
+            type="button"
+            className={s.ctl}
+            aria-label="Start radio from this song"
+            title="Start radio"
+            onClick={() => void startRadio(item)}
+            data-nav
+          >
+            <SparkIcon />
+          </button>
+          <button
+            type="button"
+            className={s.ctl}
+            aria-label="Sonic adventure from this song"
+            title="Sonic adventure"
+            onClick={() => openAdventure(item)}
+            data-nav
+          >
+            <SendIcon />
+          </button>
+        </>
+      ) : null}
     </span>
   );
 }

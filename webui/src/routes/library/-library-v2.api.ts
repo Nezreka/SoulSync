@@ -1,6 +1,6 @@
 import type { ResponsePromise } from 'ky';
 
-import { queryOptions, type QueryClient } from '@tanstack/react-query';
+import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/react-query';
 
 import type { CandidateDecision } from '@/features/downloads/decisions';
 
@@ -1266,18 +1266,59 @@ export type LibraryV2MetadataEntity =
   | 'release_edition'
   | 'recording';
 
+export interface LibraryV2MetadataOverrideOptions {
+  writeToFiles?: boolean;
+  autoLock?: boolean;
+  onWriteJob?: (jobId: string) => void;
+}
+
+export interface LibraryV2OverrideWriteJob {
+  job_id: string;
+  entity_type: string;
+  entity_id: number;
+  status: 'queued' | 'running' | 'completed' | 'failed';
+  applied_files?: number;
+  changed_fields?: number;
+  batch_id?: string | null;
+  locked_fields?: string[];
+  errors?: string[];
+  error?: string | null;
+}
+
+export async function getLibraryV2OverrideWriteJob(
+  jobId: string,
+): Promise<LibraryV2OverrideWriteJob> {
+  const payload = await lib2Json<Ok & { job: LibraryV2OverrideWriteJob }>(
+    apiClient.get(`library/v2/metadata-overrides/write-jobs/${encodeURIComponent(jobId)}`),
+    'Could not check tag write job',
+  );
+  return payload.job;
+}
+
 export async function updateLibraryV2MetadataOverrides(
   entity: LibraryV2MetadataEntity,
   entityId: number,
   values: Record<string, unknown>,
   clear: string[] = [],
+  options?: LibraryV2MetadataOverrideOptions,
 ): Promise<Record<string, unknown>> {
-  const payload = await lib2Json<Ok & { overrides?: Record<string, unknown> }>(
+  const body: Record<string, unknown> = { set: values, clear };
+  if (options?.writeToFiles) {
+    body.write_to_files = true;
+    body.auto_lock = Boolean(options.autoLock);
+  }
+  const payload = await lib2Json<
+    Ok & { overrides?: Record<string, unknown>; write_job?: { job_id?: string; status?: string } }
+  >(
     apiClient.patch(`library/v2/metadata-overrides/${entity}/${entityId}`, {
-      json: { set: values, clear },
+      json: body,
     }),
     'Edit failed',
   );
+  const jobId = payload.write_job?.job_id;
+  if (jobId && options?.onWriteJob) {
+    options.onWriteJob(jobId);
+  }
   return payload.overrides ?? {};
 }
 
@@ -1637,6 +1678,19 @@ export interface LibraryV2HistoryEntry {
   changed_fields?: string[];
   job_id?: string | null;
   payload?: Record<string, unknown>;
+  /** `title_healed`: the scan took the file's title back (#2549); undone with
+   *  `undoLibraryV2TitleHeal`. */
+  heal_id?: number;
+  undone?: boolean;
+}
+
+/** Put a title the scan took back from its file the way it was. The scan never
+ *  heals that track again. */
+export async function undoLibraryV2TitleHeal(healId: number): Promise<void> {
+  await lib2Json(
+    apiClient.post(`library/v2/title-heals/${healId}/undo`),
+    'Could not undo the title change',
+  );
 }
 
 export async function fetchLibraryV2ArtistHistory(
@@ -1690,6 +1744,9 @@ export interface LibraryV2TagDiffField {
    *  nor the tag name is that key, so the row carries it rather than making
    *  the client keep its own copy of the mapping. */
   manual_key?: string;
+  /** Why re-tag leaves this row alone. `version_word`: the file's title is the
+   *  library's plus a version qualifier like "(Instrumental)" (#2549). */
+  reason?: 'version_word';
 }
 
 export interface LibraryV2TagPreviewTrack {
@@ -1701,6 +1758,8 @@ export interface LibraryV2TagPreviewTrack {
   album_type: string | null;
   file_path: string | null;
   diff: LibraryV2TagDiffField[];
+  /** Rows re-tag keeps as they are on purpose, each with its `reason`. */
+  kept?: LibraryV2TagDiffField[];
   has_changes: boolean;
   /** Whether any changing field on this track is hand-set. */
   has_manual_conflict?: boolean;
@@ -2016,6 +2075,16 @@ export async function startLibraryV2AlbumReplayGain(albumId: number): Promise<st
   );
   if (!payload.job_id) throw new Error('ReplayGain did not return a job id');
   return payload.job_id;
+}
+
+/** #2594: stop wanting the album's songs you don't have. each is un-hearted
+ *  as your own choice; the album's heart takes them back. returns how many */
+export async function unwantLibraryV2AlbumMissing(albumId: number): Promise<number> {
+  const payload = await lib2Json<Ok & { unwanted?: number }>(
+    apiClient.post(`library/v2/albums/${albumId}/unwant-missing`, { json: {} }),
+    "Couldn't change what's wanted",
+  );
+  return payload.unwanted ?? 0;
 }
 
 /** Analyze one track and write its track-level ReplayGain tags (synchronous).
@@ -2533,18 +2602,52 @@ export function libraryV2EnabledQueryOptions() {
   });
 }
 
-export function libraryV2ArtistsQueryOptions(
-  search: Pick<LibraryV2Search, 'q' | 'sort' | 'page' | 'monitored'> & {
-    includeSize?: boolean;
-  } & LibraryV2ListFilters,
-) {
-  const queryKey = [
+/** #2548: the next page after this one, or none at the end */
+export function nextListPage(last: {
+  pagination?: LibraryV2Pagination | null;
+}): number | undefined {
+  const p = last.pagination;
+  return p?.has_next ? p.page + 1 : undefined;
+}
+
+/** #2548: the page before the window's first one, or none at the top */
+export function previousListPage(first: {
+  pagination?: LibraryV2Pagination | null;
+}): number | undefined {
+  const p = first.pagination;
+  return p?.has_prev && p.page > 1 ? p.page - 1 : undefined;
+}
+
+/** a scrolling list keeps this many pages (6 x 75 = 450 rows). past it the
+ *  far end is dropped and loads again when you scroll back to it, so the dom
+ *  stays bounded and a refresh asks for 6 pages at most, not every page you
+ *  scrolled past one after another */
+export const LIST_WINDOW_PAGES = 6;
+
+/** the window shared by every scrolling list */
+export const LIST_WINDOW = {
+  maxPages: LIST_WINDOW_PAGES,
+  // fresh a minute: the trip to an artist and back shows the same window
+  // without asking for it again
+  staleTime: 60_000,
+  // and kept half an hour, so the scroll it comes back to still fits
+  gcTime: 30 * 60_000,
+} as const;
+
+type ArtistsListSearch = Pick<LibraryV2Search, 'q' | 'sort' | 'monitored'> & {
+  includeSize?: boolean;
+} & LibraryV2ListFilters;
+
+/** #2548: the artists list, one page at a time as the user scrolls. same
+ *  endpoint and page size as before, only the next page is asked for */
+export function libraryV2ArtistsListQueryOptions(search: ArtistsListSearch) {
+  const keyOf = (page: number) => [
     ...LIBRARY_V2_QUERY_KEY,
     'artists',
     search.q,
     search.sort,
     search.monitored,
-    search.page,
+    page,
     Boolean(search.includeSize),
     search.letter ?? 'all',
     search.source ?? '',
@@ -2559,38 +2662,51 @@ export function libraryV2ArtistsQueryOptions(
     search.pctMax ?? '',
     search.credit ?? '',
   ];
-  return queryOptions({
-    queryKey,
-    queryFn: async () => {
-      const data = await fetchLibraryV2Artists(search);
-      rememberPage(queryKey, data);
+  const firstKey = keyOf(1);
+  return infiniteQueryOptions({
+    queryKey: [...firstKey.slice(0, 5), 'scroll', ...firstKey.slice(6)],
+    initialPageParam: 1,
+    queryFn: async ({ pageParam }) => {
+      const data = await fetchLibraryV2Artists({ ...search, page: pageParam });
+      if (pageParam === 1) rememberPage(firstKey, data);
       return data;
     },
-    // a fresh load paints the last list this browser saw, then refetches at
-    // once (updated at 0 = stale): cards in a frame, the real list right after
-    initialData: () => recallPage<ArtistsResponse>(queryKey),
+    getNextPageParam: nextListPage,
+    getPreviousPageParam: previousListPage,
+    ...LIST_WINDOW,
+    // a fresh load paints the last first page this browser saw, then refetches
+    // at once (updated at 0 = stale): cards in a frame, the real list right after
+    initialData: () => {
+      const first = recallPage<ArtistsResponse>(firstKey);
+      return first ? { pages: [first], pageParams: [1] } : undefined;
+    },
     initialDataUpdatedAt: 0,
   });
 }
 
-export function libraryV2AlbumsQueryOptions(
-  search: Pick<LibraryV2Search, 'q' | 'albumSort' | 'page' | 'monitored'> &
-    Pick<LibraryV2ListFilters, 'letter' | 'source' | 'review' | 'holiday'>,
-) {
-  return queryOptions({
+type AlbumsListSearch = Pick<LibraryV2Search, 'q' | 'albumSort' | 'monitored'> &
+  Pick<LibraryV2ListFilters, 'letter' | 'source' | 'review' | 'holiday'>;
+
+/** #2548: the albums list, a page at a time as the user scrolls */
+export function libraryV2AlbumsListQueryOptions(search: AlbumsListSearch) {
+  return infiniteQueryOptions({
     queryKey: [
       ...LIBRARY_V2_QUERY_KEY,
       'albums',
+      'scroll',
       search.q,
       search.albumSort,
       search.monitored,
-      search.page,
       search.letter ?? 'all',
       search.source ?? '',
       search.review ?? '',
       search.holiday ?? '',
     ],
-    queryFn: () => fetchLibraryV2Albums(search),
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) => fetchLibraryV2Albums({ ...search, page: pageParam }),
+    getNextPageParam: nextListPage,
+    getPreviousPageParam: previousListPage,
+    ...LIST_WINDOW,
   });
 }
 
@@ -2681,13 +2797,30 @@ export async function editTrackFileTag(
   key: string,
   value: string,
   fileId?: number,
+  overrideLock = false,
 ): Promise<void> {
+  const payload: Record<string, unknown> = { key, value };
+  if (fileId != null) payload.file_id = fileId;
+  if (overrideLock) payload.override_lock = true;
   await lib2Json(
-    apiClient.post(`library/v2/tracks/${trackId}/file-tags/edit`, {
-      json: fileId == null ? { key, value } : { key, value, file_id: fileId },
-    }),
+    apiClient.post(`library/v2/tracks/${trackId}/file-tags/edit`, { json: payload }),
     'Failed to edit tag',
   );
+}
+
+export async function toggleTrackFileTagLock(
+  trackId: number,
+  key: string,
+  action: 'lock' | 'unlock',
+  fileId?: number,
+): Promise<string[]> {
+  const payload: Record<string, unknown> = { key, action };
+  if (fileId != null) payload.file_id = fileId;
+  const res = await lib2Json<Ok & { locked_fields?: string[] }>(
+    apiClient.post(`library/v2/tracks/${trackId}/file-tags/edit`, { json: payload }),
+    'Failed to update tag lock',
+  );
+  return res.locked_fields ?? [];
 }
 
 export function libraryV2TrackFileTagsQueryOptions(
@@ -3371,4 +3504,52 @@ export async function revertArtToOriginal(
   }>(apiClient.post(`${kind}/${id}/art/revert`, { throwHttpErrors: false }));
   if (!data.success) throw new Error(data.error || "Couldn't put the original back");
   return { restored: data.restored ?? 0, server_updated: Boolean(data.server_updated) };
+}
+
+// Phase 7: music tag batch history and one-click undo.
+
+export interface LibraryV2TagBatch {
+  batch_id: string;
+  label: string;
+  file_count: number;
+  created_at: string;
+  undone_at: string | null;
+}
+
+export async function fetchLibraryV2TagBatches(limit = 10): Promise<LibraryV2TagBatch[]> {
+  const payload = await readJson<Ok & { batches?: LibraryV2TagBatch[] }>(
+    apiClient.get('library/v2/tag-history/batches', {
+      searchParams: { limit: String(limit) },
+      throwHttpErrors: false,
+    }),
+  );
+  return payload.success && Array.isArray(payload.batches) ? payload.batches : [];
+}
+
+export async function undoLibraryV2TagBatch(batchId: string): Promise<{
+  batch_id: string;
+  restored_files: number;
+  restored_fields: number;
+  already_undone?: boolean;
+  errors: string[];
+}> {
+  const res = await lib2Json<
+    Ok & {
+      batch_id?: string;
+      restored_files?: number;
+      restored_fields?: number;
+      already_undone?: boolean;
+      errors?: string[];
+    }
+  >(
+    apiClient.post(`library/v2/tag-history/batches/${encodeURIComponent(batchId)}/undo`),
+    'Failed to undo tag batch',
+  );
+  return {
+    batch_id: res.batch_id ?? batchId,
+    restored_files: res.restored_files ?? 0,
+    restored_fields: res.restored_fields ?? 0,
+    already_undone: res.already_undone,
+    errors: res.errors ?? [],
+  };
 }

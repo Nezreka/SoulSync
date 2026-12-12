@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 from difflib import SequenceMatcher
 
 from core.genre_filter import DEFAULT_GENRES, _normalize_for_match
@@ -189,6 +190,16 @@ def collect_cached_candidates(cache, row: dict, entity_type: str) -> tuple[list[
     return out, hits
 
 
+_COMPOSITE_SPLIT = re.compile(r"\s*[/;,|]\s*")
+
+
+def composite_parts(raw) -> list[str]:
+    """"Rap/Hip Hop" -> ["Rap", "Hip Hop"]. only real separators, so
+    "R&B" and "Drum & Bass" stay whole"""
+    parts = [p for p in _COMPOSITE_SPLIT.split(str(raw or '').strip()) if p.strip()]
+    return parts if len(parts) > 1 else []
+
+
 def propose_genres(existing: list[str], candidates: list[dict], whitelist: list[str], max_genres: int, cache=None, run_cache=None,
                    parents=None) -> dict:
     """``parents`` (core/genre_tree.py): a genre off the whitelist rolls up to
@@ -199,17 +210,31 @@ def propose_genres(existing: list[str], candidates: list[dict], whitelist: list[
     if parents is not None:
         for g in whitelist or []:
             spelled.setdefault(_normalize_for_match(g), g)
-    for candidate in candidates:
+    def _one(raw):
         up = None
         if parents is not None:
             from core.genre_tree import nearest_allowed
-            up = nearest_allowed(candidate['raw_genre'], spelled, parents)
+            up = nearest_allowed(raw, spelled, parents)
         if up is not None:
-            result = {'status': 'accepted', 'matched_genre': spelled[up], 'score': 1.0, 'candidates': []}
-        else:
-            result = translate_genre(candidate['raw_genre'], whitelist, cache, run_cache)
-        item = dict(candidate, translated_genre=result.get('matched_genre'), score=result.get('score'), status=result['status'], candidates=result.get('candidates', []), cache_hit=result.get('cache_hit', False))
-        translated.append(item)
+            return {'status': 'accepted', 'matched_genre': spelled[up], 'score': 1.0, 'candidates': []}
+        return translate_genre(raw, whitelist, cache, run_cache)
+
+    def _item(candidate, raw, result):
+        return dict(candidate, raw_genre=raw, translated_genre=result.get('matched_genre'), score=result.get('score'),
+                    status=result['status'], candidates=result.get('candidates', []), cache_hit=result.get('cache_hit', False))
+
+    for candidate in candidates:
+        raw = candidate['raw_genre']
+        result = _one(raw)
+        # #2552: deezer and others glue genres, "Rap/Hip Hop". the whole thing
+        # never matches, so try each half. any half that lands wins
+        parts = composite_parts(raw) if result['status'] != 'accepted' else []
+        if parts:
+            split = [(part, _one(part)) for part in parts]
+            if any(r['status'] == 'accepted' for _, r in split):
+                translated.extend(_item(candidate, part, r) for part, r in split)
+                continue
+        translated.append(_item(candidate, raw, result))
     existing_norm = {_normalize_for_match(x) for x in original}
     support = {}
     for item in translated:

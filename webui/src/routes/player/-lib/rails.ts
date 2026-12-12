@@ -49,6 +49,12 @@ export interface RailCard {
   artSizes?: string;
   /** a small label over the artwork's corner: a duration, an episode count */
   badge?: string;
+  /**
+   * words over the bottom of the art: the show (a youtube channel) above the
+   * episode (the video). a youtube picture alone doesn't say which video it
+   * is. shown when the profile's show_youtube_titles is on
+   */
+  caption?: { show: string; title: string };
   /** a small tag on the art's top corner: "4K" when another copy is 4K */
   chip?: string;
   /** you have it: a small check on the art, the words in its tooltip */
@@ -123,6 +129,10 @@ export function continueCard(row: ProgressRow): RailCard {
     shape: SHAPE_BY_TYPE[row.item_type] ?? 'square',
     progress: fraction(row.position_seconds, row.duration_seconds),
     source: { itemType: row.item_type, itemId: row.item_id },
+    caption:
+      youtube && meta.title
+        ? { show: meta.subtitle || meta.parent_title || 'YouTube', title: meta.title }
+        : undefined,
   };
 }
 
@@ -371,13 +381,14 @@ export function recentYoutubeCards(videos: readonly CatalogYoutube[], limit = 20
     key: `youtube:${v.id}`,
     title: v.title,
     subtitle: v.channel_title ?? undefined,
-    // the year's season poster soulsync composed for the channel, like the tv
-    // app; the still when the server is older and sends none
-    art: v.season_poster ? appURL(v.season_poster) : youtubeThumb(v.thumbnail_url, 'card', v.id),
+    // the video's own still: the channel's season poster is the year drawn big
+    // ("2026") and said nothing about which video this is
+    art: youtubeThumb(v.thumbnail_url, 'card', v.id),
     // its channel, opened on this video: browse first, one more click plays
     // it, the way an episode opens its season (the tv and phone do the same)
     href: youtubeVideoHref(v.id, v.channel_id) ?? '/player/youtube',
-    shape: (v.season_poster ? 'poster' : 'wide') as 'poster' | 'wide',
+    shape: 'wide' as const,
+    caption: { show: v.channel_title || 'YouTube', title: v.title },
     badge: v.duration_seconds ? clockDurationShort(v.duration_seconds) : undefined,
     have: v.watched ? 'Watched' : undefined,
     progress: placeProgress(v),

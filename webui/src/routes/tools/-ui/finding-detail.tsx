@@ -1139,10 +1139,14 @@ function FindingDetailBody({
               </div>
               <div className="repair-spectrum-legend">
                 <span className="repair-spectrum-legend-detected">
-                  {spectrum.cutoff} kHz detected
+                  {d.music_to_khz
+                    ? `music up to ${spectrum.cutoff} kHz`
+                    : `${spectrum.cutoff} kHz detected`}
                 </span>
                 <span className="repair-spectrum-legend-expected">
-                  {spectrum.expectedMin} kHz expected min
+                  {d.music_to_khz
+                    ? `nothing above ${spectrum.expectedMin} kHz`
+                    : `${spectrum.expectedMin} kHz expected min`}
                 </span>
               </div>
             </div>

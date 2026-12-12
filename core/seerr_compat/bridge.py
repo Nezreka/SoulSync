@@ -53,9 +53,19 @@ GONE = "gone"               # withdrawn in soulsync, or declined in seerr
 
 _MEDIA_RANK = {None: 0, "partial": 1, "available": 2}
 
+# seerr's MediaStatus (server/constants/media.ts): 5 = available, 4 = partly
+SEERR_MEDIA_AVAILABLE = 5
+# how far back, and how often per link, an "available" seerr was told is
+# checked again (#2516): seerr's own availability sync can undo it while the
+# media server hasn't scanned the file yet
+VERIFY_DAYS = 14
+VERIFY_EVERY_S = 6 * 3600
+VERIFY_PER_ROUND = 50       # checks per round, newest first: a big backlog spreads over rounds
+
 # the table is in database/video_schema.sql (v78)
 _FIELDS = ("seerr_media_id", "profile_id", "soulsync_request_id", "seasons", "all_seasons", "is4k",
-           "outcome", "seerr_status", "pushed_decision", "pushed_media", "requester")
+           "outcome", "seerr_status", "pushed_decision", "pushed_media", "requester",
+           "told_available_at", "checked_at")
 
 
 def _int(value, default=None):
@@ -107,6 +117,25 @@ class SeerrLinks:
 
     def forget(self, srid: int) -> None:
         self._run("DELETE FROM seerr_request_links WHERE seerr_request_id=?", (int(srid),))
+
+    def told_available(self, days: int = VERIFY_DAYS, every_s: int = VERIFY_EVERY_S,
+                       limit: int = VERIFY_PER_ROUND) -> List[dict]:
+        """links seerr was first told are available in the last ``days``
+        (told_available_at, not updated_at: every write refreshes that) and
+        not checked in the last ``every_s``, newest first. a link from before
+        the stamp existed counts from its last write."""
+        # a link told before the stamp existed: its last write stands in,
+        # once (every later write moves updated_at, so it can't stay the clock)
+        self._run("UPDATE seerr_request_links SET told_available_at=updated_at "
+                  "WHERE pushed_media='available' AND told_available_at IS NULL")
+        return self._run(
+            "SELECT * FROM seerr_request_links WHERE pushed_media='available' "
+            "AND outcome IN (?, ?) "
+            "AND told_available_at >= datetime('now', ?) "
+            "AND (checked_at IS NULL OR checked_at <= datetime('now', ?)) "
+            "ORDER BY told_available_at DESC LIMIT ?",
+            (ADDED, EXISTS, "-%d days" % int(days), "-%d seconds" % int(every_s), int(limit)),
+            fetch=True)
 
     def open_links(self, limit: int = 500) -> List[dict]:
         """links that may still have something to tell seerr."""
@@ -185,6 +214,8 @@ def from_remote(full: Dict[str, Any]) -> Dict[str, Any]:
             "tmdb_id": _int(media.get("tmdbId")), "media_id": _int(media.get("id")),
             "seasons": full.get("seasons"), "is4k": _truthy(full.get("is4k")),
             "status": _int(full.get("status")),
+            # seerr's MediaStatus for the side asked for (5 = available)
+            "media_status": _int(media.get("status4k") if _truthy(full.get("is4k")) else media.get("status")),
             "requested_by": full.get("requestedBy") if isinstance(full.get("requestedBy"), dict) else {}}
 
 
@@ -412,7 +443,9 @@ class SeerrBridge:
         got = ts.batch(svc._db(), svc.store, kind, [tmdb], server=svc._server(),
                        today=svc._today()).get(tmdb) or {}
         if kind == "movie":
-            return "available" if got.get("owned") else None
+            # a movie row can outlive its file: only a file is available
+            return ("available" if got.get("owned")
+                    and self._movie_has_file(tmdb, four_k=bool(link.get("is4k"))) else None)
         cov = got.get("coverage") or {}
         try:
             wanted = json.loads(link.get("seasons") or "null")
@@ -462,7 +495,84 @@ class SeerrBridge:
         except SeerrRemoteError as e:
             logger.warning("seerr bridge: could not mark seerr media %s %s: %s", media_id, state, e)
             return
-        self.links.update(srid, pushed_media=state)
+        logger.info("seerr bridge: told seerr request %s is %s", srid, state)
+        if state == "available" and not link.get("told_available_at"):
+            from datetime import datetime, timezone
+            self.links.update(srid, pushed_media=state,
+                              told_available_at=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"))
+        else:
+            self.links.update(srid, pushed_media=state)
+
+    def _movie_has_file(self, tmdb: int, *, four_k: bool = False) -> bool:
+        """a file for the movie, its own row or the one it was matched to by
+        hand; for a 4k request, a 2160p file (seerr's 4k status)"""
+        conn = self.svc._db()._get_connection()
+        try:
+            # the names a 4k file goes by (library_manager's ladder): plex says 4k
+            res = (" AND EXISTS (SELECT 1 FROM media_files f WHERE f.movie_id=movies.id "
+                   "AND LOWER(COALESCE(f.resolution, '')) IN ('4k', '2160', '2160p', 'uhd'))") \
+                if four_k else ""
+            return conn.execute(
+                "SELECT 1 FROM movies WHERE has_file=1 AND (tmdb_id=? OR id IN "
+                "(SELECT library_id FROM video_manual_matches WHERE kind='movie' AND tmdb_id=?))"
+                + res + " LIMIT 1", (int(tmdb), int(tmdb))).fetchone() is not None
+        except Exception:  # noqa: BLE001 - unreadable is not here
+            logger.debug("seerr bridge: file check failed for movie %s", tmdb, exc_info=True)
+            return False
+        finally:
+            conn.close()
+
+    def verify(self) -> int:
+        """#2516: seerr's own availability sync can mark media unavailable again
+        when the media server hasn't scanned a file soulsync placed yet. for the
+        requests seerr was first told are available in the last VERIFY_DAYS,
+        newest first and each at most every VERIFY_EVERY_S (kept in the link,
+        so a restart doesn't check everything again), read seerr's media
+        status and say available again while soulsync still has the title.
+        the reads happen outside the bridge lock, and the round stops at the
+        first one seerr doesn't answer. returns how many were said again."""
+        from datetime import datetime, timezone
+        remote = self.remote()
+        if remote is None:
+            return 0
+        again = 0
+        for link in self.links.told_available():
+            srid = int(link["seerr_request_id"])
+            stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+            try:
+                full = from_remote(remote.get_request(srid))
+            except SeerrRemoteError as e:
+                status = getattr(e, "status", None)
+                if status is not None and 400 <= int(status) < 500:
+                    # seerr answered about this one request (deleted: 404):
+                    # nothing more to check for it, the rest still are
+                    logger.debug("seerr bridge: request %s answered %s for the check", srid, status)
+                    if int(status) == 404:
+                        self.links.update(srid, checked_at=stamp, outcome=GONE)
+                    else:
+                        self.links.update(srid, checked_at=stamp)
+                    continue
+                logger.debug("seerr bridge: request %s unreadable for the check, next round: %s", srid, e)
+                break      # seerr down or failing: don't walk the rest into it
+            self.links.update(srid, checked_at=stamp)
+            if full.get("media_status") == SEERR_MEDIA_AVAILABLE:
+                continue
+            if self._media_state(link) != "available":
+                continue       # soulsync no longer has it either: nothing to say
+            media_id = _int(link.get("seerr_media_id")) or full.get("media_id")
+            if not media_id:
+                continue
+            try:
+                remote.media_status(media_id, "available", bool(link.get("is4k")))
+            except SeerrRemoteError as e:
+                logger.warning("seerr bridge: could not mark seerr media %s available again: %s",
+                               media_id, e)
+                break
+            logger.info("seerr bridge: seerr had request %s as not available, told it again", srid)
+            with self._sync_lock:
+                self.links.update(srid, pushed_media="available")
+            again += 1
+        return again
 
     def sync(self, only: Optional[List[int]] = None) -> int:
         """tell seerr what changed: decisions made on soulsync's Requests page

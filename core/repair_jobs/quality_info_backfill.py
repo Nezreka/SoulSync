@@ -48,7 +48,11 @@ _GAPS = f"""
             sample_rate IS NULL
          OR format IS NULL OR format = ''
          OR (LOWER(format) IN ({','.join('?' for _ in _LOSSLESS_FORMATS)}) AND bit_depth IS NULL)
+         OR EXISTS (SELECT 1 FROM lib2_tracks gt
+                     WHERE gt.id = track_id AND (gt.duration IS NULL OR gt.duration <= 0))
 """
+# the last line is #2465: the standalone import stored no track length, and
+# rescan_files fills an empty one from the file (only an empty one)
 
 # a file the reader came back empty on (ape, wv, a damaged file) is not
 # probed again every run, only once it changes: same size, same answer
@@ -96,7 +100,7 @@ def _record_misses(db, file_ids: list) -> int:
 class QualityInfoBackfillJob(RepairJob):
     job_id = "quality_info_backfill"
     display_name = "Quality Info Backfill"
-    description = "Re-measures real audio quality for library files whose bitrate/sample-rate/bit-depth was never probed"
+    description = "Re-measures real audio quality (and a missing track length) for library files that were never probed"
     help_text = (
         "Some library entries — usually older imports, or ones that came in "
         "through a path that skipped the probe — only ever got format and "
@@ -107,7 +111,7 @@ class QualityInfoBackfillJob(RepairJob):
         "This job finds every file still missing that data and re-probes it "
         "with the same ground-truth reader Refresh & Scan uses (mutagen), so "
         "the whole library catches up automatically instead of one album at "
-        "a time. Purely additive — it only fills in currently-missing "
+        "a time. A song with no length gets its file's too. Purely additive — it only fills in currently-missing "
         "values, never overwrites a good measured one, so there is nothing "
         "to review. Does nothing when the new library feature is off."
     )

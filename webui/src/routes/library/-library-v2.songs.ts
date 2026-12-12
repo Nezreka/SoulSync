@@ -10,7 +10,7 @@
  * never a second delete path.
  */
 
-import { keepPreviousData, queryOptions } from '@tanstack/react-query';
+import { infiniteQueryOptions, keepPreviousData, queryOptions } from '@tanstack/react-query';
 
 import type { UserPlaylistTrack } from '@/features/playlists/user-playlists';
 
@@ -25,6 +25,7 @@ import {
   deleteLibraryV2Files,
   fetchLibraryV2FileDeletePreview,
   LIBRARY_V2_QUERY_KEY,
+  LIST_WINDOW,
   removeLibraryV2FileRecords,
 } from './-library-v2.api';
 
@@ -116,6 +117,32 @@ export function librarySongsQueryOptions(
     queryFn: () =>
       readJson<LibrarySongsResponse>(apiClient.get('library/v2/songs', { searchParams: params })),
     placeholderData: keepPreviousData,
+  });
+}
+
+/** #2548: the Songs view, a page at a time as the user scrolls. the list
+ *  shown stays up while a new filter's first page loads */
+export function librarySongsListQueryOptions(profileId: number, search: LibrarySearch) {
+  const asked = songsParams({ ...search, page: 1 }, LIBRARY_PAGE_SIZE);
+  return infiniteQueryOptions({
+    queryKey: [...LIBRARY_V2_QUERY_KEY, 'songs', 'scroll', profileId, asked] as const,
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) =>
+      readJson<LibrarySongsResponse>(
+        apiClient.get('library/v2/songs', {
+          searchParams: songsParams(search, LIBRARY_PAGE_SIZE, pageParam),
+        }),
+      ),
+    getNextPageParam: (last: LibrarySongsResponse) =>
+      last.pagination?.has_next ? last.pagination.page + 1 : undefined,
+    getPreviousPageParam: (first: LibrarySongsResponse) =>
+      first.pagination?.has_prev && first.pagination.page > 1
+        ? first.pagination.page - 1
+        : undefined,
+    // the last filter's list stays up while this one loads; the view shows
+    // only its first page then, never an old window under a new filter
+    placeholderData: keepPreviousData,
+    ...LIST_WINDOW,
   });
 }
 

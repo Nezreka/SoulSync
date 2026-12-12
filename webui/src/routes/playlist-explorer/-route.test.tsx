@@ -89,7 +89,9 @@ async function buildTheTree() {
   await waitFor(() => expect(document.querySelector('#explorer-root')).toBeTruthy());
 }
 
-describe('playlist-explorer route', () => {
+// building the explorer tree is real work; on a busy ci runner it can pass the
+// 15s default (it timed out three times on dec 8-9 with nothing wrong)
+describe('playlist-explorer route', { timeout: 45_000 }, () => {
   beforeEach(() => {
     window.SoulSyncWebShellBridge = createShellBridge();
   });
@@ -165,9 +167,9 @@ describe('playlist-explorer route', () => {
     await buildTheTree();
 
     fireEvent.click(screen.getByRole('button', { name: /Select All/ }));
-    expect(screen.getByText('2 albums selected')).toBeInTheDocument();
+    expect(await screen.findByText('2 albums selected')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Deselect/ }));
-    expect(screen.getByText('0 albums selected')).toBeInTheDocument();
+    expect(await screen.findByText('0 albums selected')).toBeInTheDocument();
   });
 
   it('refuses to open the wishlist with nothing selected', async () => {

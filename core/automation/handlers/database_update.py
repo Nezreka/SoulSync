@@ -133,7 +133,11 @@ def _run_with_progress(
     # Any of these advancing means the scan is alive. current_item (the artist
     # being processed) changes every artist even when the rounded progress %
     # holds steady, so it guards against a false stall during slow stretches.
-    last_progress_val = (0, 0, '')
+    # last_progress_at is the scan's heartbeat (#2036): its inner loops beat
+    # while no artist finishes (a Navidrome album census of 250k albums read
+    # 500 at a time ran 85 minutes with no artist), and this watchdog failed
+    # it as stalled after 30 minutes when it listened to the counts only
+    last_progress_val = (0, 0, '', None)
     last_warn_time = 0.0
     outcome = 'finished'
     while True:
@@ -142,7 +146,7 @@ def _run_with_progress(
         with deps.db_update_lock:
             current_status = state.get('status', 'idle')
             current_val = (state.get('processed', 0), state.get('progress', 0),
-                           state.get('current_item', ''))
+                           state.get('current_item', ''), state.get('last_progress_at'))
         if current_val != last_progress_val:
             last_progress_val = current_val
             last_progress_time = now

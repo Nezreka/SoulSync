@@ -571,3 +571,37 @@ def test_a_neighbours_file_is_not_handed_over(tmp_path):
         str(tmp_path / "downloads"), "downloads", "01 - Intro.flac",
         _ff._normalize_for_finding("01 - Intro.flac"), [])
     assert path and path.endswith("01 - Intro .flac") and score >= _ff._FUZZY_THRESHOLD
+
+
+def test_a_library_search_stops_at_its_time_budget(tmp_path):
+    from core.downloads import file_finder as ff
+    for i in range(5):
+        d = tmp_path / f"artist{i}"
+        d.mkdir()
+        (d / f"song{i}.mp3").write_bytes(b"x")
+    ticks = iter(range(100))
+    path, sim = ff._search_in_directory(
+        str(tmp_path), 'transfer', 'song4.mp3', ff._normalize_for_finding('song4.mp3'), [],
+        budget_s=1.5, clock=lambda: next(ticks))
+    # the clock passes the budget after the first two directories
+    assert sim < 1.0
+
+
+def test_without_a_budget_the_whole_folder_is_searched(tmp_path):
+    from core.downloads import file_finder as ff
+    for i in range(5):
+        d = tmp_path / f"artist{i}"
+        d.mkdir()
+        (d / f"song{i}.mp3").write_bytes(b"x")
+    path, sim = ff._search_in_directory(
+        str(tmp_path), 'transfer', 'song4.mp3', ff._normalize_for_finding('song4.mp3'), [])
+    assert sim == 1.0 and path.endswith('song4.mp3')
+
+
+def test_the_library_search_budget_reads_config(monkeypatch):
+    from core.downloads import file_finder as ff
+    from core.settings import config_manager
+    monkeypatch.setattr(config_manager, "get", lambda key, default=None: default)
+    assert ff.library_search_seconds() == 60.0
+    monkeypatch.setattr(config_manager, "get", lambda key, default=None: 0)
+    assert ff.library_search_seconds() is None

@@ -104,6 +104,20 @@ def test_disc_label_previews_a_multi_disc_album_whatever_the_scenario(saved):
     assert "/CD " not in out["paths"]["album_path"]
 
 
+@pytest.mark.parametrize("template,expected", [
+    ("$albumartist/$title", "The Beatles/Birthday.flac"),
+    ("$albumartist/CD $discnum/$title", "The Beatles/CD 2/Birthday.flac"),
+])
+def test_no_automatic_disc_folders_respects_the_template(saved, tmp_path, template, expected):
+    real = _import_destination(saved, tmp_path / "T", template, "none")
+    saved["file_organization.disc_label"] = "Disc"
+    out = preview_paths({"album_path": template, "compilation_path": "$albumartist/$title"},
+                        {"disc_label": "none"}, "multidisc")
+    assert real == out["paths"]["album_path"] == expected
+    assert out["paths"]["compilation_path"].count("/") == 1
+    assert out["disc_label_used"] is False
+
+
 def test_template_that_places_the_disc_says_the_label_is_unused(saved):
     out = preview_paths({"album_path": "$albumartist/$album/${disc}-$track $title"},
                         {"disc_label": "CD"}, "multidisc")
@@ -121,6 +135,24 @@ def test_unsaved_toggles_render_and_never_stick(saved):
     # outside the preview the importer reads the saved config again
     assert import_paths.unicode_substitution_enabled() is False
     assert import_paths._get_config_manager().get("file_organization.disc_label") == "Disc"
+
+
+def test_unsaved_colon_and_symbol_modes_render_and_never_stick(saved):
+    assert "symbols" in SCENARIOS
+    lidarr = {"album_path": "$albumartisttheletter/$albumartistthe/$album ($year)/"
+                            "$albumartist - $album - $track - $title"}
+    on = preview_paths(lidarr, {"colon_replacement": "smart",
+                                "illegal_character_replacement": "lidarr"}, "symbols")
+    off = preview_paths(lidarr, {}, "symbols")
+    assert on["paths"]["album_path"] == \
+        "A/AC+DC/Live - Are You Ready! (1992)/AC+DC - Live - Are You Ready! - 07 - T.N.T.flac"
+    assert off["paths"]["album_path"] == \
+        "A/AC_DC/Live_ Are You Ready_ (1992)/AC_DC - Live_ Are You Ready_ - 07 - T.N.T.flac"
+    # outside the preview the importer reads the saved config again
+    assert import_paths.colon_replacement_mode() == "underscore"
+    assert import_paths.illegal_character_replacement_mode() == "underscore"
+    assert "file_organization.colon_replacement" not in saved
+    assert "file_organization.illegal_character_replacement" not in saved
 
 
 def test_artist_letter_reads_the_previewed_toggle(saved):

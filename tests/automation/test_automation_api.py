@@ -13,6 +13,7 @@ from core.automation import api
 
 class _FakeDB:
     def __init__(self):
+        self.busy = False
         self._next_id = 1
         self.automations: dict[int, dict] = {}
         self.history: dict[int, list] = {}
@@ -58,11 +59,14 @@ class _FakeDB:
         del self.automations[automation_id]
         return True
 
-    def toggle_automation(self, automation_id):
+    def toggle_automation(self, automation_id, enabled=None):
+        if self.busy:
+            import sqlite3
+            raise sqlite3.OperationalError("database is locked")
         if automation_id not in self.automations:
             return False
         a = self.automations[automation_id]
-        a['enabled'] = 0 if a['enabled'] else 1
+        a['enabled'] = (0 if a['enabled'] else 1) if enabled is None else int(bool(enabled))
         return True
 
     def batch_update_group(self, ids, group_name):
@@ -518,6 +522,26 @@ def test_toggle_missing_returns_404():
     assert status == 404
 
 
+def test_asking_for_a_state_twice_lands_on_it(tmp_path=None):
+    """#2582: the page sends the state it wants. a slow answer and a retry
+    used to flip it back on"""
+    db = _FakeDB()
+    db.automations[2] = {'id': 2, 'enabled': 1}
+    eng = _FakeEngine()
+    for _ in range(2):
+        body, status = api.toggle_automation(db, eng, 2, False)
+        assert status == 200 and body['enabled'] is False
+    assert db.automations[2]['enabled'] == 0 and eng.cancelled == [2, 2]
+
+
+def test_a_busy_database_is_not_answered_not_found():
+    db = _FakeDB()
+    db.automations[2] = {'id': 2, 'enabled': 1}
+    db.busy = True
+    body, status = api.toggle_automation(db, _FakeEngine(), 2, False)
+    assert status == 503 and body.get('busy') and 'not changed' in body['error']
+
+
 # ---------------------------------------------------------------------------
 # run_automation
 # ---------------------------------------------------------------------------
@@ -566,3 +590,14 @@ def test_history_invalid_json_falls_back():
     assert out['history'][0]['log_lines'] == []
     # result_json stays as the original string when not parseable
     assert out['history'][0]['result_json'] == 'not json'
+
+
+def test_the_database_sets_the_state_asked_for(tmp_path):
+    from database.music_database import MusicDatabase
+    mdb = MusicDatabase(str(tmp_path / "m.db"))
+    aid = mdb.create_automation("Scan", "schedule", "{}", "scan_watchlist", "{}", profile_id=1)
+    for want in (False, False, True, True):
+        assert mdb.toggle_automation(aid, want)
+        assert bool(mdb.get_automation(aid)["enabled"]) is want
+    assert mdb.toggle_automation(aid) and not mdb.get_automation(aid)["enabled"]   # no state: flips
+    assert mdb.toggle_automation(99999, True) is False

@@ -367,6 +367,16 @@ def close_all() -> None:
             _sessions.pop(k).close()
 
 
+def close_others(prefix: str, keep: str) -> None:
+    """stop every session under ``prefix`` but ``keep``: a screen that
+    switched its audio track or subtitle is converting the item again
+    under a new key, and the old conversion would otherwise run on until
+    it idles out"""
+    with _lock:
+        for k in [k for k in _sessions if k.startswith(prefix) and k != keep]:
+            _sessions.pop(k).close()
+
+
 # the server stopping: no ffmpeg left transcoding into a temp folder
 atexit.register(close_all)
 

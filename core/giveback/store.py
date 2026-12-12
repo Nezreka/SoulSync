@@ -78,6 +78,17 @@ def record(conn: Any, kind: str, subject: str, mbid: str, status: str, *,
     return bool(cur.rowcount)
 
 
+def record_now(conn: Any, kind: str, subject: str, mbid: str, status: str, **kw: Any) -> bool:
+    """record and commit at once. a round reads tags, fingerprints files and
+    calls musicbrainz between its writes; sqlite has one writer, so an INSERT
+    left open across that work held every other write in the app for 30-40s
+    (#2628). use this anywhere more slow work follows the write."""
+    try:
+        return record(conn, kind, subject, mbid, status, **kw)
+    finally:
+        conn.commit()
+
+
 def record_many(conn: Any, rows: Iterable[Dict[str, Any]]) -> int:
     n = 0
     for r in rows:

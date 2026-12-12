@@ -130,11 +130,12 @@ Some actions ask the browser to prove again that it's you: making an API key (ei
 |--------|------|------|
 | `GET` | `/api/auth/reauth` | `{needed, fresh, methods, minutes, expires_in}` for this browser |
 | `POST` | `/api/auth/reauth` | `{password}` or `{pin}`. `401` when wrong, `429` after too many tries |
-| `GET` | `/api/auth/oidc/reauth/start` | a fresh sign-in at the provider (`prompt=login`, `max_age=0`), opened in a small window. The provider has to send `auth_time` |
+| `GET` | `/api/auth/oidc/reauth/start` | a fresh sign-in at the provider (`prompt=login`, `max_age=600`, room for a consent screen), opened in a small window. The provider has to send `auth_time` |
 
 - A password beats a PIN: a profile with both can only confirm with the password. While sign-in is OIDC only, only OIDC counts.
 - A profile with no password, PIN or OIDC link isn't asked. A profile with one but no way to use it right now gets `403 reauth_unavailable`.
 - One confirm lasts `security.step_up_minutes` (15 by default, 1 to 60) for that profile in that browser. A sign-in or sign-out drops it.
+- A sign-in lasts `security.session_days` (30 by default, 0 to 365) since the last visit: the session cookie gets an expiry and slides with each request. 0 is a browser-session cookie, gone when the browser closes. Signing out still ends it at once.
 - A per-profile key always gets `403 reauth_unavailable` here. An admin key from Settings isn't asked.
 
 ### Sign in through an auth proxy
@@ -214,6 +215,12 @@ An admin session or an admin-scope API key can make and read mirrored playlists 
 
 A `profile_id` that isn't a whole number, the guest, or a turned-off profile answers `400`; a profile that doesn't exist answers `404`. A read key can't call these routes. An admin key counts as an admin even with Require login on.
 
+### Where an approved movie or TV request stands (web UI routes)
+
+- Approving a movie, show or episode request (by hand, a straight get, or a Seerr request taken right away) searches for it at once: the wishlist run, over just that title, with every gate it always has. Nothing runs for a held request or while that kind's wishlist automation is off. What isn't found stays on the wishlist.
+- `GET /api/video/requests`: an approved row still on its way (or partly, or given up on) carries `search: {stage, searches, last_search_at, refusal}`. `stage` is `importing`, `downloading`, `not_released`, `refused` (a release was found and turned down, `refusal` says why), `not_found`, `waiting` (not searched yet) or `gave_up`. `searches` counts fruitless searches in a row; `last_search_at` is UTC.
+- `POST /api/video/requests/<id>/search` (admins, moderators): clears the backoff and searches every source now, on the wishlist of everyone who asked for that title. `{success, queued, skipped, total}`; `409` unless the request is an approved movie, show or episode.
+
 ### Approved requests that wait for a release pick (web UI routes)
 
 Each kind (music, movies, TV, audiobooks) can be set to have an admin pick the release instead of grabbing the best match. Everything starts on automatic. Music videos, YouTube videos and podcast episodes always download right away.
@@ -274,6 +281,7 @@ Your artists' releases around today: every artist with something in your library
 - `GET /api/library/v2/release-calendar?start=YYYY-MM-DD&days=7&scope=all|watchlist`: `{today, start, end, days, scope, total, counts: {owned, wanted, upcoming, missing}, releases: [{id, title, type, date, image_url, artist_id, artist_name, on_watchlist, state, musicbrainz_release_group_id?}], sweep: {swept_at, running, last_error}}`. `days` is 1 to 400. `type` is `album`, `ep` or `single`. `state`: `owned`, `wanted` (monitored: the wishlist gets it, on release day when it isn't out), `upcoming` or `missing` (out, not owned). A release only MusicBrainz knows so far has an id like `mb-<release group id>`. Opening the calendar starts the day's MusicBrainz check when the last one is a day old.
 - `POST /api/library/v2/release-calendar/refresh`: ask MusicBrainz about your artists now (releases 90 days either side of today, only artist MusicBrainz ids are sent). `{started}`, false when a check is already running.
 - To want a release: `POST /api/library/v2/albums/<id>/monitor` `{monitored: true}`.
+- To stop wanting the songs of a release you don't have (#2594): `POST /api/library/v2/albums/<id>/unwant-missing`. `{unwanted}`, how many. Each is saved as your own choice, so scans, new releases and the Watchlist leave it alone; `{monitored: true}` on the album wants them again. `404` for an unknown album.
 
 ### Charts (web UI routes)
 
@@ -374,12 +382,15 @@ What SoulSync works out in the background (song analysis, loudness, intros and c
 - `POST /api/background-work/<music|video>/pause` and `/resume`: every job in that lane. Enrichment keeps its own controls.
 - `GET /api/background-work/settings`: `{mode, thumbs: {location, folder, fallback_path, reserve_pct, reserve_gb, cap_gb}, music: {enabled, write_tags}, libraries: [{id, name, kind, mode, videos, est_bytes, free_bytes}]}`. A YouTube row (`id: null`) comes first when there are YouTube videos.
 - `PUT /api/background-work/settings` with any of `{mode: smart|idle|night|always, location: beside|data, folder: <full path or "">, youtube: off|new|played|all, music_enabled, music_write_tags: off|new|all}`. A bad value is refused (`400`) before anything is saved.
-- A video library's previews: `PUT /api/video/libraries/folders/<id>` `{options: {preview_thumbs: off|new|played|all}}`.
+- A video library's previews: `PUT /api/video/libraries/folders/<id>` `{options: {preview_thumbs: off|new|played|all}}`. Switching a library (or the job) off ends a video that's being made: its ffmpeg is stopped, the keyframes-only retry isn't started, and it isn't counted as a failure.
 - A player heartbeat (`POST /api/player/presence`) may carry `buffering: true` when the player ran dry (not on a seek): heavy work pauses for two minutes.
 - Auto quality: `GET /api/player/playable/<type>/<id>?q=auto` with what the player can do: `max_h` (screen height in real pixels), `codecs` (comma list: h264, hevc, av1, vp9), `hdr` (1/0), `dec_h` (the tallest it decodes, a 1080p TV: 1080), `kbps` (measured speed to the server) and `cap` (`1080p`/`720p`/`480p` after stalling). The answer carries `auto: {file_id, item_id, height, quality, converts, why}` and plays the copy picked (possibly another library's row). When converting a 4K file would be needed and the admin's rule is ask (or never), the answer is `{success: true, needs_choice: {message, reason, quality, height, item_id, options: [convert, original, get_copy], copy: {library_id, library}, never}}` with no url; ask again with `confirm4k=convert` or `confirm4k=original`. Under never, `confirm4k=convert` is refused too. The profile's access to the title is checked before anything about it is asked.
 - `GET /api/player/speedtest?bytes=<n>`: `n` random bytes (at most 8 MB, never cached) for the player to time.
 - The admin's 4K rule: `PUT /api/player/converting/settings` `{four_k: ask|allow|never}` (in its `GET` too). Under never a 4K picture is never converted: a fixed `q=1080p|720p|480p` on a 4K file, or one that can't play as it is, answers `403 {error: "no_4k_conversion"}` on playable and on `/api/player/transcode` alike. Only the sound may still be converted.
 - `POST /api/analysis/track/<id>` (analyse one song now) runs at once, never paused by the background work governor. `GET /api/analysis/track/<id>` now also carries `bpm_source` and `key_source` (`tag`, `metadata` or `analysis`), `bpm_confidence`, `key_confidence`, and the analysis's own `analysis_bpm` / `analysis_key`.
+- `GET /api/analysis/tracks?ids=1,2,3`: batch-fetch analysis rows (up to 200 tracks) with `duration_s`, `bpm`, `musical_key`, `camelot`, `peak_db`, `leading_silence_s`, `trailing_silence_s`, `mix_in_s`, `mix_out_s`, and `waveform` for the player seek bar and AutoMix.
+- `POST /api/analysis/automix/plan` `{current_track_id, next_track_id, mode?: "off"|"smart_fades"|"dj", max_fade_s?}`: computes a transition plan (`{transition: {mode, kind, mix_out_s, mix_in_s, fade_s, tempo_ratio, tempo_matched, phrase_beats, camelot_score, reason}, current_analysis, next_analysis}`). Consecutive tracks from the same album or zero-silence live/concept album segues always return `kind: "gapless_album"` with `fade_s: 0`. In `dj` mode, tempo matching is capped at ±6% (including half-time and double-time) and phrase-aligned to 8 or 16 beats.
+- `POST /api/analysis/automix/flow` `{track_ids: [...], seed_track_id?}`: reorders up to 200 queue tracks for smooth transitions using sonic embeddings, Camelot key compatibility, and BPM proximity, while pinning `seed_track_id` (or the first track) at index 0. Returns `{track_ids, metrics: {total_count, analyzed_count, avg_camelot, avg_bpm_delta}}`.
 
 ### Your Year extras (web UI routes)
 
@@ -419,11 +430,14 @@ Rotating personalized playlists (#2351): `PUT /api/personalized/playlist/<kind>[
 
 ### Secondary library (web UI routes, #2332)
 
-- `GET /api/secondary-library`: `{rules: {enabled, path, name, match_holiday, genres, album_titles, active, problem}, check: {checked, hidden, server, folder, files_on_disk, server_sees}}` (the last check, after a scan).
-- `POST /api/secondary-library/check` (admin): check now whether the media server returns any of the folder.
-- `POST /api/secondary-library/move` (admin): `{apply: false}` (default) previews, `{apply: true}` moves; optional `album_ids`. Returns `{items: [{album_id, title, artist, why: "holiday"|"genre"|"album title", action: "move"|"moved"|"exists"|"shared folder"|"failed", src, dst}], to_move, moved, skipped, failed}`. A move asks the media server to rescan.
+- `GET /api/secondary-library` (folders in `libraries` and `checks` are left out for anyone but an admin): `{rules: {enabled, path, name, match_holiday, genres, album_titles, active, problem}, check: {checked, hidden, server, folder, files_on_disk, server_sees}, libraries: [...], checks: {id: check}}`. `check` is the secondary library's last check, after a scan. `libraries` is every library in the order they are asked, the secondary one first (`id: "secondary"`); the others add `keywords` and `unmatched`. `checks` is each library's last check by id.
+- `POST /api/secondary-library/check` (admin): check now whether the media server returns any of each folder. `{check, checks}`.
+- `POST /api/secondary-library/move` (admin): `{apply: false}` (default) previews; optional `library` (an id from `libraries`, the secondary library by default). Lists only the albums that library takes: an album an earlier library matches is that one's. Returns `{id, name, folder, items: [{album_id, title, artist, why: "holiday"|"genre"|"album title"|"keyword"|"unmatched", action: "move"|"exists"|"shared folder", src, dst}], to_move}`. `{apply: true, album_ids: [...]}` moves: `album_ids` is required and every id must be one the preview lists as `move` right now, or nothing moves and it answers 409. The move runs in the background: `202 {job: {state: "running", library, done, total}}`, 409 while another move runs. A move asks the media server to rescan. An unknown or off library answers 409. Across drives each album is copied into `.<album>.soulsync-moving` beside its destination, checked file by file, renamed into place, repointed, then the source files that were copied are deleted (the folder is renamed to `.<album>.soulsync-old` first). Each step is kept in `lib2_library_moves`; at startup a move cut short is undone before the repoint and finished after it. A failed copy removes only what it wrote. While an album moves, a download of it is filed in the library it moves to. Files that arrived or changed in the old folder during the move stay there: `left` counts them, and each item lists them in `left`. Old files that could not be removed yet (open in another program, or a folder Windows would not rename) are counted in `pending` and listed per item; the journal stays at `deleting` and the removal is tried again at the next start, after each media server scan and before the next move, never while one runs (a lock held per album keeps recovery off a live move). A retry deletes exactly the files the catalogue was pointed at, saved in the journal, and never an old file an active `lib2_track_files` row names again (a scan took it back): that one is left.
+- `GET /api/secondary-library/move` (admin): the last move job, `{job: {state: "idle"|"running"|"done"|"error", library, done, total, result: {items, moved, skipped, failed, left, pending, error}}}`.
 
 Settings: `library.secondary_enabled` (false), `library.secondary_path`, `library.secondary_name` (`Holiday`), `library.secondary_match_holiday` (true), `library.secondary_genres`, `library.secondary_album_titles` (words split by `|` or commas). Matching downloads headed for the shared folder are filed under the secondary folder with the same naming template; an album already in the library stays where its files are. The folder is added to `library.music_paths` and counts as owned for the server-scoped ownership checks.
+
+More libraries: `library.extra_libraries` (`[]`), a list asked after the secondary library, in order, the first match wins. Each entry: `{id, enabled, name, path, genres, keywords, unmatched, match_holiday}`. `genres` match a whole genre or one of its parents in the genre tree (#2373, `genre_whitelist.parents` included), never part of a word; `keywords` are whole words in the album title, album artist or a genre; `unmatched: true` takes downloads matched only from their file tags or filed under Unknown Artist, and owned albums with no provider id on the album or its tracks once the configured primary source (`metadata.fallback_source`) and MusicBrainz both recorded `not_found` in `lib2_provider_attempts`, with no `matched`, `manual` or `error` attempt from any source. A folder that is, holds or sits in the main library folder, a profile's own library, `library.audiobooks_path`, `lidarr_download.transfer_path`, `soulseek.download_path`, `import.staging_path` or an earlier library that is on leaves that library off (`problem`). `POST /api/settings` answers 400 when `extra_libraries` is not a list of up to 20 entries with those fields and types, or repeats an id (or uses `secondary`). Every folder that is on is routed, owned, swept, added to `library.music_paths` and checked after a scan the same way as the secondary one.
 
 ### Library coverage and folder overrides (web UI routes, admins only)
 
@@ -578,6 +592,8 @@ The device itself:
 - `GET /api/devices/me/profiles`: `{profiles: [{id, name, avatar_color, avatar_url, needs}]}`, the profiles it may pick. `needs` is `password` in login mode, `pin` for a profile with a PIN, else null. A music app only sees profiles with **Use music apps** (`music.apps`). `409` once it has picked.
 - `POST /api/devices/me/profile` `{profile_id, pin?, password?}`: the pick, once. The same checks as `POST /api/profiles/select` (wrong tries throttled the same way); a profile with a PIN always asks for it here. `404` for a profile that isn't on its list, `409` once picked or past its 15 minutes.
 
+Sign in with Plex is `POST /api/auth/plex/start` (a Plex PIN for this browser and Plex's page to approve it), then `POST /api/auth/plex/check` until it answers. When the approved account is a Plex Home it answers `{choose: true, users: [{id, title, thumb, protected}]}` instead of signing in, and `POST /api/auth/plex/home` with `{user_id, pin?}` signs in as that person (#2612): Plex checks the PIN, five wrong ones end the attempt, the pick expires after five minutes and only works in the browser Plex approved. Who they are comes from their own Plex token, so a managed user is never the server owner's admin.
+
 Import Plex users (#2319) is Settings > People > Import from Plex, admin only. `GET /api/profiles/plex-import` lists everyone the Plex server is shared with (friends and home users who can see this server): `{users: [{id, username, title, name, email, thumb, home, managed, profile, match}], signin_enabled, signup_template_id}`. `match` is `linked` for the profile already linked to that Plex account, `home` or `name` for one that only looks like them, else null. `POST /api/profiles/plex-import` takes `{users: [{id, profile_id?}], template_id?}`: each `id` gets a new profile linked to the Plex account on that template (the sign-up template when left out), or with `profile_id` that profile gets the link (never an admin, never one linked to another Plex account). Users are read from Plex again, so nothing but the ids is taken from the request. It answers `{results: [{plex_id, name, status, profile_id, message}]}`, `status` one of `created`, `linked`, `exists`, `skipped`, `failed`; importing again answers `exists`. `503` when Plex can't be reached, `404` for a missing template. Sign in with Plex then lands on that profile, and the Seerr API lists profiles linked to Plex with `userType` 1 and their `plexUsername`.
 
 Person invites are the same as Settings > People > Invites: `GET/POST /api/profiles/invites` (admin, or an admin API key). `POST` takes `{preset: {template_id}, note?, expires_hours?}`; a new one lasts a week (168 hours, 1 to 720) unless `expires_hours` says otherwise, works once, and whoever opens it makes their own profile following that template.
@@ -723,7 +739,7 @@ What SoulSync does with each request:
 - With the Seerr URL set, SoulSync reads the full request from Seerr (`GET /api/v1/request/{id}`): who asked, the seasons asked for, and 4K. Without it, it uses what the webhook carries (the requester's name and the requested seasons).
 - Who asked is matched to a profile by their Plex account (Sign in with Plex and profiles imported from Plex are linked to it), then their Jellyfin user, then their Plex name, then a profile with their name. Nobody matched acts as `X-Api-User`, then the fallback profile, or is refused when unknown users are.
 - The request then follows that profile's rules, like any other: movies and TV separately, Download right away or Ask first, the rating limit, the request limit and the quality. A 4K request gets the profile's 4K quality profile, or is refused when it has none.
-- With the Seerr URL set, Seerr hears back: a request SoulSync takes right away is approved in Seerr (`POST /api/v1/request/{id}/approve`), one its rules refuse is declined (`/decline`), and one waiting on SoulSync's **Requests** page is approved or declined there when you decide. A request declined in Seerr withdraws the one still waiting in SoulSync. When the files land, Seerr's media is marked available (`POST /api/v1/media/{id}/available`), or partially available while seasons asked for, or the rest of the show, are still missing. 4K requests set Seerr's 4K status. Each of these is sent once.
+- With the Seerr URL set, Seerr hears back: a request SoulSync takes right away is approved in Seerr (`POST /api/v1/request/{id}/approve`), one its rules refuse is declined (`/decline`), and one waiting on SoulSync's **Requests** page is approved or declined there when you decide. A request declined in Seerr withdraws the one still waiting in SoulSync. When the files land, Seerr's media is marked available (`POST /api/v1/media/{id}/available`), or partially available while seasons asked for, or the rest of the show, are still missing. A movie is available once it has a file, not just a row left behind after one was deleted. 4K requests set Seerr's 4K status, once there's a 2160p file. Each of these is sent once, and every 20 minutes SoulSync sends anything an event missed. Seerr's own availability sync can mark a title unavailable again while the media server hasn't scanned a file SoulSync placed yet: for two weeks from the first time it told Seerr, SoulSync reads the request's media status back (newest first, each at most every 6 hours, remembered across restarts, stopping when Seerr doesn't answer) and says available again while it still has the file.
 
 `POST /seerr/api/v1/request` takes the same Seerr fields when a webhook template posts there: `seerrRequestId` (or `request_id`), `notification_type` and `requestedBy` (`{plexId, plexUsername, username, jellyfinUserId}`). A body without them is a plain request, as before. Both answer `201` with the request when something was filed, `200` with `outcome` (`exists`, `refused`) or `duplicate` / `ignored` otherwise.
 
@@ -732,6 +748,26 @@ What SoulSync does with each request:
 All under `/seerr/api/v1`: `status`, `auth/me`, `user`, `discover/trending`, `discover/movies` (plus `upcoming`, `studio`, `genre`), `discover/tv` (plus `upcoming`, `network`, `genre`), `discover/genreslider`, `search`, `movie` and `tv` (details, `similar`, `recommendations`), `person` (with `combined_credits`), `collection`, `request` (list, create, cancel), `webhook` (Seerr's webhook agent) and `media`. Seerr's watch-later list, outside ratings and Radarr/Sonarr service lists answer empty, since SoulSync doesn't keep them.
 
 ---
+
+## ReadMeABook
+
+SoulSync can fill audiobook requests made in [ReadMeABook](https://github.com/kikootwo/ReadMeABook) (#2592). It only reads ReadMeABook, through ReadMeABook's own API: `GET /api/requests?type=audiobook` with `Authorization: Bearer rmab_...` (an admin's API token). Approving a request there would start ReadMeABook's own download, so SoulSync never calls it.
+
+Turn it on in **Settings → System → API**: the URL, the token, and how often to check (60 seconds unless changed, 30 at least). A request still waiting (`pending`, `awaiting_approval`, `awaiting_search`, `awaiting_release`, `failed`, `warn`) is matched by its Audible ASIN and filed for the asker's profile the way that profile asks in SoulSync. Each request is handled once, across restarts. ReadMeABook marks it available when its library scan finds the book.
+
+Who asked (#2602, #2604): your mapping of that ReadMeABook user (kept by ReadMeABook's own user id, so a renamed Plex account still matches), then their Plex account, then a profile of exactly their name when only one profile has it. A disabled or Guest profile never matches. Someone unmatched is held until you map them (`readmeabook.unmatched: "hold"`, the default), then filed on the next check. Set it to `"profile"` to file them as `readmeabook.profile_id` with that profile's permissions instead.
+
+Requests ReadMeABook is still `searching` are left to it. Turn on `readmeabook.take_searching` to take ones that have sat searching (by `updatedAt`) for `readmeabook.searching_stale_days` (7 unless changed), for when ReadMeABook has no indexers left (#2605).
+
+The connection test reads every request with the same rule and says how many SoulSync would take, how many are held, handled, owned or still searching, beside ReadMeABook's own open count. It files nothing (#2606).
+
+| Method | Path | What it does |
+|---|---|---|
+| `GET` | `/api/readmeabook/status` | The last check, any error, and the 20 requests handled most recently with what came of each (`wishlisted`, `requested`, `owned`, `refused`, `no_asin`, `failed`). Admin. |
+| `POST` | `/api/readmeabook/check` | Check ReadMeABook now instead of waiting for the next round. Admin. |
+| `GET` | `/api/readmeabook/users` | The ReadMeABook users seen: `rmab_user_id`, `name`, `mapped_profile_id`, the profile they file as now and how (`mapped`, `plex`, `name`, `unmatched`), and how many requests are `held` or `filed`. Admin. |
+| `PUT` | `/api/readmeabook/users/<rmab_user_id>` | Map someone to a profile, `{"profile_id": 3}`, or `{"profile_id": null}` to take it off. Disabled and Guest profiles are refused. Admin. |
+| `POST` | `/api/readmeabook/users/<rmab_user_id>/reconcile` | Their requests filed under another profile before they were mapped, moved to their profile by its own rules. `{"apply": true}` moves them; without it, it only says what would happen. A wishlist row comes off the old profile only when the request made it. Books owned, downloading, or waiting as a request are left. Admin. |
 
 ## Player home layout
 
@@ -821,7 +857,8 @@ How the player, and paired apps, play something. Both routes take the signed-in 
 
 `item_type` is `track` (library v2 id), `movie` or `episode` (library id), `youtube` (a downloaded video's id) or `audiobook` (its library key). `?part=` picks a movie or episode file version (a media file id), or an audiobook's part (0 based).
 
-- `GET /api/player/playable/<item_type>/<item_id>`: `{mode, url, mime, duration, parts, chapters, verdict}`, how to play it, never where the file is. `parts` and `chapters` are an audiobook's timeline, read from its files: each part's `start` and `duration` in seconds on the book's clock, and each chapter's `start` and `title`. `verdict` is a video file's direct-play verdict (`yes`, `maybe` or `no`, with `reasons`).
+- `GET /api/player/playable/<item_type>/<item_id>`: `{mode, url, mime, duration, parts, chapters, verdict}`, how to play it, never where the file is. `parts` and `chapters` are an audiobook's timeline, read from its files: each part's `start` and `duration` in seconds on the book's clock, and each chapter's `start` and `title`. `verdict` is a video file's direct-play verdict (`yes`, `maybe` or `no`, with `reasons`). For a player that can't send headers (Roku), the answer also carries signed twins of its addresses: `stream_url` (what `url` plays), `stream_fallback_url` and `stream_transcode_url`. Each is the same path on `/api/player/token-stream/...` or `/api/player/token-transcode/...` (with `/start` for a converted seek) and a `?ct=` token for this profile, this item and its file, good for six hours. A token made by a paired device stops working as soon as that device is revoked, removed, or moved to another profile. The converter also answers as VOD HLS: the same `stream_url` or `stream_transcode_url` with `/index.m3u8` before the query is a playlist of the whole item in 6-second MPEG-TS segments, each carrying the same token and picks (`q`, `audio`, `burn`, `delay` and the declared codecs), for a player that can't play the converter's fragmented MP4 (Roku's video node). The answer says so with `token_transcode_hls: true`; a new pick starts a new conversion and stops the old one. A device that plays more than a browser (Roku) says so with `containers` (e.g. `mkv,mp4`) and `acodecs` (e.g. `aac,ac3,eac3`) beside `codecs`: the file is then judged for that device (`verdict.for` is `device`), plays as it is when the device decodes it, and when it can't, only the part it can't decode is converted (its converter links carry the same three, so seeking plans the same way). Without both, the browser rules apply.
+- `GET /api/audiobooks/library/<asin>/about`: one library book's page for a player, readable with a paired device's token. `{book, about, series, by_author}`. `book` is the book as the library lists it. `about` is the catalogue's `summary` (plain text, paragraphs split by a blank line), `subtitle`, `publisher`, `release_date`, `language`, `genres` and `rating` (`{average, count}`), or `{}` when the book has no settled match or the catalogue doesn't answer. `series` is every book of its series in your library in reading order, this one included (empty when it has no series). `by_author` is up to 12 more of the author's books in your library, newest first.
 - `GET /api/player/stream/<item_type>/<item_id>`: the bytes, with `Range` support (`206`), so a player can seek. A file SoulSync can't reach is relayed from your media server.
 
 #### Volume levelling
@@ -906,10 +943,16 @@ Phones, tablets and the web player keep downloads; the TV app sends things to an
 - `GET /api/player/music/artist/<artist_id>/top?limit=10`: the artist's most played songs this profile can play (play count, then newest), their own albums and the songs they're credited on. A song on two releases shows once, its most played copy. `[{track_id, title, artist, duration_ms, album_id, album, plays, explicit}]`.
 - `GET /api/player/music/radio/<track_id>?count=50`: a radio from one song (up to 100). The songs that sound like it, from the sonic index the music analysis builds; a song the analysis hasn't reached yet gets the artist's own songs instead, and a thin sonic answer is topped up from them. Only songs this profile may play. `{kind: "sonic" | "artist" | "none", seed: {...} | null, tracks: [{track_id, title, artist, artist_id, duration_ms, album_id, album}]}`; the seed is never in `tracks`.
 - `GET /api/player/music/adventure?from=<track_id>&to=<track_id>&steps=12`: a sonic adventure, the path of songs from one to the other (3 to 30 steps), each the song nearest that point between them. Only songs this profile may play: a step it may not play is left out. `{kind: "adventure" | "none", reason: null | "not_analysed" | "not_playable", tracks: [...]}`, both ends included, rows shaped like the radio's. A start or end song the background analysis hasn't reached is analysed on the spot (up to 12 s each); "not_analysed" means that failed. The radio route does the same for its seed.
+- `GET /api/player/music/album/<album_id>/more?limit=12`: returns `{album_id, featured_on: [{id, name, image_url, track_count, matched_tracks}], similar_albums: [{id, title, artist_name, year, image_url, remote_image_url, score, reason: "sonic"|"genre"}]}` for the "Featured on your playlists" and "You might also like" rails under an album.
+- `GET /api/player/playable/track/<track_id>` now also includes `audio: {format, bitrate_kbps, sample_rate, bit_depth, size_bytes, quality_tier, lossless}` for the Now Playing quality chip and Stats for Nerds.
 
 #### Lyrics
 
-- `GET /api/player/lyrics/track/<track_id>`: a library track's lyrics, `{success, synced, plain, source}`, the same answer as `POST /api/lyrics/fetch` (the `.lrc` beside the file and the file's own tags first, then LRCLib). Asked by track id: the server finds the file itself, so a client never sends a path. A track this profile can't play is refused the same way playback refuses it.
+- `GET /api/player/lyrics/track/<track_id>`: a library track's lyrics, `{success, synced, enhanced, plain, source, sync_type}` (`sync_type` is `word`, `line`, `plain`, or `none`). Checks local `.elrc` / `.lrc` / `.txt` sidecars and embedded tags first, then walks enabled online sources (LRCLIB, Paxsenix, LyricsPlus, BetterLyrics, lrc.red, NetEase, Musixmatch; only LRCLIB is on by default), cached and rate-limited, within one overall time limit (a lookup that runs out answers as not known yet, so nothing is cached as a miss), matching by ISRC first then duration within 2s, preferring word-synced over line-synced over plain. Optional query params: `?source=<id>` and `?refresh=1`. Asked by track id: the server finds the file itself, so a client never sends a path. A track this profile can't play is refused the same way playback refuses it.
+- `GET /api/player/lyrics/sources`: `{success, providers, order, enabled, prefer_word_synced, ai}` listing the configured online lyrics providers and safe AI translation status (never exposes API keys).
+- `POST /api/player/lyrics/track/<track_id>/translate`: body `{mode?: "translate"|"romanise"|"both", target_language?, lines?, force?}`. Translates lyrics via the configured OpenAI-compatible or local Ollama endpoint (`lyrics_ai`) and/or romanises Korean Hangul, Japanese Kana, Cyrillic, or CJK lines. Cached per track, language, mode, and lyrics hash in `lib2_lyrics_translations`.
+- `POST /api/player/lyrics/track/<track_id>/offset` (admin): body `{offset_ms, synced?, enhanced?}`. Shifts both line `[mm:ss.xx]` and word `<mm:ss.xx>` timestamps (positive shows lyrics earlier) and writes atomically to `.lrc`, `.elrc`, and embedded audio tags, respecting album locks.
+- `PUT /api/player/lyrics/track/<track_id>` (admin): body `{synced?, enhanced?, plain?, offset_ms?}`. Full lyrics editor saving directly to sidecars and embedded audio tags.
 
 #### Player settings
 
@@ -1012,6 +1055,7 @@ A paired screen that can be driven (the TV app) waits on its inbox while it's op
 - YouTube has the same tools: `{item_type: "youtube", item_ids: [...], watched}` marks videos watched or not (unwatched forgets where you were), all in one write. `{item_type: "youtube_channel", item_id: <channel_id>, watched}` marks every video of a channel, the ones past the channel page's 400 too, and returns `{count}`. Both are this profile's only, nothing goes to a media server.
 - `GET /api/player/youtube` gives each channel `unwatched_count`: how many of its videos (catalog plus downloads) this profile hasn't finished. Every video on the YouTube pages carries `watched` and `position_seconds` (0 when not started or finished).
 - `GET /api/player/video-catalog` carries this profile's place on its titles, the same three fields for a movie, an episode and a YouTube video: `position_seconds` (where it is, 0 when not started or finished), `duration_seconds` (its length in seconds, `null` when unknown) and `watched` (finished; false while a rewatch is part way). Each `recent_episodes` and `youtube` row carries them. Movie rows are positional, so they come in `progress`: `{movie: {<id>: {position_seconds, duration_seconds, watched: false}}, episode: {...}, youtube: {...}}`, only the titles part watched, keyed by id as a string. A finished title is in `watched` (`{movie, episode, youtube}` id lists, every watched movie, the episodes and videos among the rows). Draw a bar while `position_seconds > 0` and not `watched`, a check once `watched`. The place is the newer of the player's own and the media server's resume point, under the profile's watch scope, the same rules as Continue watching (a tap under 15 seconds in the player, or 10 on the server, isn't a place). The guest is shown nothing: empty lists and maps, every row at 0. An older server sends none of these.
+- `POST /api/player/playable` with `{movies: [ids], shows: [ids]}` (library ids, up to 200 of each): which of them this profile can play in the player, and which it is part way into. Returns `{movies: [ids], shows: [ids], resume: {movies: [ids], shows: [ids]}}`. A movie plays when it has a file, a show when any episode has one; the profile's movies/TV access, kids rating limits and the libraries the player hides from it apply. A title resumes by the same rules as Continue watching: the newer of the player's place and the media server's, under the profile's watch scope (a tap under 15 seconds in the player, or 10 on the server, isn't a place); a show resumes when any of its episodes has one. The guest resumes nothing. The manager draws its Play / Resume buttons from this. The player's movie, show and episode pages take `?play=1` and start the title once loaded (a show its next up, `?season=N&play=1` that season's first unwatched episode); the flag comes off the url (through the router) so back, reload and re-renders don't start it again.
 
 #### Audio and subtitle tracks
 
@@ -1761,6 +1805,18 @@ Only the **shared** listening history is read — the plays the admin's own stat
 ### Search
 
 Search external music sources (Spotify, iTunes, Hydrabase). These endpoints search **external services**, not your local library (use `/library/tracks` or `/library/lookup` for that).
+
+#### `POST /api/v1/links/resolve` (and web/app `POST /api/links/resolve`, `POST /api/links/action`)
+
+Resolve any pasted music link (Spotify, Apple Music, Tidal, Qobuz, Deezer, YouTube / YouTube Music, SoundCloud, Bandcamp, MusicBrainz, Discogs, `song.link` / `album.link` / `odesli.co`, `spotify:` URIs, or bare MusicBrainz UUIDs) across tracks, albums, artists, and playlists.
+
+```json
+{
+  "url": "https://tidal.com/browse/track/12345678"
+}
+```
+
+Returns `{kind, source, input_service, resolved_via, catalog_chain, title, artist, album, image_url, duration_ms, release_date, total_tracks, isrc, mbid, tracks, library: {in_library, playable, track_id, album_id, artist_id, owned_tracks, total_tracks}, actions: {play_now, open_album, open_artist, wishlist, download_now, import_playlist}}`. When the link's own catalog is unconfigured or misses a track, SoulSync falls back across configured catalogs (Deezer, iTunes, MusicBrainz) and reports the path in `resolved_via` and `catalog_chain`. `POST /api/links/action` (`{action: "wishlist"|"download", item}`) queues a resolved track or album bundle from the player, share target, or TV app.
 
 #### `POST /api/v1/search/tracks`
 
@@ -2598,6 +2654,10 @@ One of My Playlists can be shared with other profiles on the server. Roles: `own
 
 Every by-id user playlist route checks the role: tracks (`POST /tracks`, `POST /tracks/remove`, `DELETE /tracks/<pos>`, `PUT /order`) need editor, `PATCH` (description) and the cover routes need the owner, `POST /duplicate` works for anyone on it and the copy is yours. A profile not on the playlist gets `404`, a member without the role `403`. `GET /api/mirrored-playlists/<id>` opens for members with `my_role` and a `sharing` block, and every track carries `added_by_profile_id`. `GET /api/mirrored-playlists?include_shared=1` adds the playlists shared with you (with `my_role`, `owner_profile` and `my_profile_id`), and your own user playlists carry `member_count`. `GET /api/user-playlists` (the add-to-playlist picker) lists the shared ones you can edit with `shared` and `owner_name`. `/api/player/playlists` lists shared playlists among `yours` with `role` and `shared_by`. Rename, settings, sync, identify and delete stay on the owner's mirrored routes. When the owner's profile is deleted the playlist goes to the editor who joined first; with no editor it goes with the owner.
 
+#### Curated mirrors (#2506)
+
+`PATCH /api/mirrored-playlists/<id>/preferences` with `{"curated": true}` makes a mirror yours to arrange, and `{"keep_removed": true}` keeps the songs its source drops (a playlist of your own answers `400`: it always is yours). A curated mirror's songs are edited with the user playlist track routes: `POST /api/user-playlists/<id>/tracks` (with an optional `"at": <1-based position>` to put them in there; a track with only `track_name` and `artist_name` is a placeholder, matched when it turns up), `DELETE /api/user-playlists/<id>/tracks/<pos>` and `PUT /api/user-playlists/<id>/order`. Every track carries `origin`: `null` (from the source), `"manual"` (you put it in) or `"kept"` (the source dropped it, kept by `keep_removed`). A refresh keeps your rows and your order and brings in what the source adds after the song before it in the source; a source song you removed stays out. After every sync, in any mode, the server playlist is put in this order in place (a curated mirror's `replace` runs as a reconcile, so the playlist keeps its id); with `append`, a track added only on the server stays right after the track it followed there. Turning `curated` off forgets the removed songs. `GET /api/mirrored-playlists[/<id>]` says `curated` and `keep_removed`.
+
 #### What a profile shows: `GET` / `POST /api/profiles/me/features`
 
 Session routes (the signed-in browser, not an API key) behind **Customize** in the sidebar. Each profile hides the parts of SoulSync it doesn't use. This is a preference, not access: hidden pages still open from a link and their background jobs keep running. Page access stays with `allowed_pages`.
@@ -3319,6 +3379,8 @@ TMDB multi-search over movies, shows and people.
 
 `kind=movie|show` for a page of items (`search`, `sort`, `page`, `limit`); no `kind` returns counts only.
 
+`everyone=1` (admins, moderators and profiles with `requests.see_all`; anyone else gets their own) lists every profile's wishlist, each title once (a movie per library copy), with `wanted_by` (profile ids) and `wanted_by_names`; the answer says `everyone: true`. Every card, in either view, carries `requests`: the approved requests for it that haven't arrived yet (`id`, `requester`, `source` such as `seerr`, `held` when it waits for a release pick; a profile that can't see every request gets its own only). The list also says `can_see_everyone`, and movies and episodes carry `awaiting_selection`. `GET /api/v1/video/wishlist/counts?everyone=1` counts the same view.
+
 #### `GET /api/v1/video/wishlist/counts`
 
 #### `POST /api/v1/video/wishlist`
@@ -3747,6 +3809,7 @@ curl -H "Authorization: Bearer sk_..." \
 | POST | `/search/tracks` | Search external track sources |
 | POST | `/search/albums` | Search external album sources |
 | POST | `/search/artists` | Search external artist sources |
+| POST | `/links/resolve` | Resolve any music URL (Spotify, Apple, Tidal, Qobuz, Deezer, YouTube, SoundCloud, Bandcamp, song.link) |
 | **Downloads** | | |
 | GET | `/downloads` | List download tasks |
 | POST | `/downloads/<id>/cancel` | Cancel a download |
@@ -3833,6 +3896,14 @@ Public playlists by name, from the services that can be searched without anyone'
 
 `GET /api/playlists/public-preview?source=deezer|spotify&id=<id>` returns the first 50 songs of one of those playlists as `{songs: [{title, artist}], total}`, so you can look before adding it.
 
+#### Library scan: removals held back
+
+A Deep Scan that would remove more than half of a library over 100 titles does it only when the scan is trusted: the server's own count of the library matched what was read and no title failed. Otherwise the titles stay and the removal is held. `GET /api/video/scan/status` reports each library's `prune` (`stale`, `removed`, `kept`, `reason`) and a total `kept` after a scan.
+
+- `GET /api/video/scan/held` (admin): each held removal, `{key, table, server_source, count, existing, reason, at, titles}` with the first 25 titles.
+- `POST /api/video/scan/held/confirm` (admin), body `{table, server_source}`: removes the held titles still there, and their overlay records. Database rows only; no file is touched. Answers `{removed}`.
+- `POST /api/video/scan/held/dismiss` (admin), same body: keeps them for good (later scans don't hold them again; one the server lists again leaves that list). Any scan that sees a held title on the server takes it off the hold first.
+
 ### Video chapters
 
 `GET /api/player/tracks/<type>/<id>` also returns `chapters`: the file's own chapter marks as `[{start, end, title}]` in seconds (empty when the file has fewer than two). The web player lists them in its chapter menu.
@@ -3876,3 +3947,36 @@ Manage multiple simultaneous torrent/usenet client instances and per-library rou
 - `GET /api/download-clients/routing` — list per-library download routing overrides and effective resolved values.
 - `PUT /api/download-clients/routing/<library_key>` — save per-library overrides (`torrent_client_id`, `usenet_client_id`, `torrent_category`, `usenet_category`, `torrent_save_path`, `completed_path`, `prowlarr_indexer_ids`, `download_source_priority`).
 - `DELETE /api/download-clients/routing/<library_key>` — reset a library back to global defaults.
+
+## The other SoulSync projects (web UI route)
+
+- `GET /api/support/projects`: the newest stable release of the player app and the browser companion, for the Support SoulSync sheet's download buttons. `{player, companion}`, each `{version, published_at, release_url, files}` where `files` maps a file ending (`.apk`, `-chrome.zip`, `-firefox.zip`) to its download URL, or `null` when GitHub can't be reached. Looked up at most once an hour.
+
+## Sidebar weather
+
+Each profile has its own weather (#2163): an admin's is the install's, anyone else's is the town they set for themselves.
+
+- `GET /api/weather`: `{enabled, location, units, snapshot, scene, holidays, own}` for the asking profile, readable with a paired device's token. `scene` is `rain`, `snow`, `wind` or `clear`. An admin's answer also carries `share_household`. A member with no town of their own gets the install's weather with `household: true` when the admin shares it, else no location.
+- `GET /api/weather/here?lat=&lon=`: the weather at a point, for a phone that follows where it is, readable with a paired device's token. The point is rounded to a tenth of a degree and saved nowhere; the profile's own switches (shown, holidays, units) apply. `location` is `{latitude, longitude, here: true, country_code}`, the home country for its holidays.
+- `PUT /api/weather/location` `{location}`: a ZIP or a city for the asking profile; an empty string turns it off.
+- `PUT /api/weather/display`, `PUT /api/weather/holidays` `{enabled}` and `PUT /api/weather/units` `{use_celsius}`: the asking profile's own switches.
+- `PUT /api/weather/household` `{enabled}` (admin): members who haven't set a town see the install's weather. Off by default, for a server with people in other places.
+
+### Music Tag Preview & Batch Undo (`api/library_v2.py`)
+
+Side-by-side tag diffs, selective field writes, and one-click batch undo for library music files (admin for write/undo):
+
+- `POST /api/library/v2/tag-history/preview`: preview before/after tag diffs without modifying files. Body: `{files: [{track_id, fields, clear?}]}` (library `track_id` only; raw `file_path` is rejected). Returns `{success, previews}` with per-field lock status and action (`add`, `replace`, `clear`, `locked`, `unchanged`).
+- `POST /api/library/v2/tag-history/apply`: atomically apply all or selected tag fields across library tracks and record persistent undo history (`lib2_music_tag_batches`, `lib2_music_tag_changes`, `lib2_music_cover_backups`). Always respects per-field locks. Body: `{files: [{track_id, fields, clear?}], label?, selected_fields?}`. Returns `{success, batch_id, applied_files, changed_fields, skipped_locked, errors}`.
+- `GET /api/library/v2/tag-history/batches?limit=20`: list recent music tag write batches (`batch_id`, `label`, `file_count`, `created_at`, `undone_at`), including batches recorded by Re-tag, Make it perfect, and UI metadata write-through. Cover backups are deduplicated by SHA-256 and automatically pruned (`metadata_enhancement.tag_history_max_batches`, `tag_history_max_days`).
+- `POST /api/library/v2/tag-history/batches/<batch_id>/undo`: one-click idempotent undo of a recorded music tag batch, restoring prior tag values (including exact multi-value lists), removing newly added fields, and restoring or clearing embedded cover art (follows moved files via `track_id`).
+- `GET /api/library/v2/metadata-overrides/write-jobs/<job_id>`: poll the status of a background UI metadata write-through job (`queued`, `running`, `completed`, `failed`) started when `PATCH`/`PUT /api/library/v2/metadata-overrides/...` opts in with `write_to_files: true` (both `write_to_files` and `auto_lock` default to `false`).
+- `GET /api/library/v2/tracks/<track_id>/file-tags`: read live embedded tags from the track file alongside per-field consensus `provenance` (`{value, sources, confidence, summary}`) and `locked_fields`.
+- `POST /api/library/v2/tracks/<track_id>/file-tags/edit`: edit an embedded tag (`{key, value, override_lock?, lock?}`) or lock/unlock a field (`{key, action: "lock"|"unlock"}`) so background writers and re-tags never overwrite it.
+- `GET /api/library/v2/tag-health`: library-wide Tag Health score (`0..100`), letter grade, badge, and pending repair finding category counts (including `library_retag`) with plain-English summary. Cached per database for 30s.
+- `GET /api/library/v2/albums/<album_id>/tag-health`: per-album Tag Health score, grade, badge (`perfect`, `good`, `needs_attention`, `incomplete`), missing fields, and pending album/track findings.
+- `POST /api/library/v2/make-it-perfect`: paged preview (`dry_run: true`, default, with `limit` default 50 / max 200 and `after_track_id` cursor) or start/resume (`dry_run: false`, optional `run_id`) a background Make it perfect run for `{scope: "track"|"album"|"artist"|"library", entity_id?}`. Returns `409 Conflict` if an overlapping run is active. Background runs respect per-field locks, pause automatically for playback via the background governor and resume when clear, and record a unified undo `batch_id`.
+- `GET /api/library/v2/make-it-perfect/runs/<run_id>`: poll the status and progress of a Make it perfect run (`status`, `total_tracks`, `processed_tracks`, `updated_files`, `skipped_locked`, `batch_id`).
+- `POST /api/library/v2/make-it-perfect/runs/<run_id>/stop`: stop a queued, running, or paused Make it perfect run permanently (`status: "stopped"`, wakes an active worker immediately, and is never resumed on server restart).
+- `GET /api/library/v2/presets/managed-library`: inspect the Managed library onboarding preset checklist with current config values.
+- `POST /api/library/v2/presets/managed-library`: apply the Managed library preset (optional `{exclude_keys?, overrides?}`); every setting is written to its own config key and stays individually switchable.

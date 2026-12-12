@@ -395,8 +395,7 @@ describe('Library V2 artist detail — All Releases views', { timeout: 30_000 },
     );
     renderArtist('/library?artist=1&releases=library');
 
-    const title =
-      'On your Wishlist. SoulSync keeps upgrading it to its quality profile. Click to remove it';
+    const title = 'On your Wishlist. SoulSync gets the songs it is missing. Click to remove it';
     await waitFor(() => expect(screen.getAllByTitle(title).length).toBeGreaterThan(0));
   });
 

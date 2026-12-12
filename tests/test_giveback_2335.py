@@ -690,3 +690,60 @@ def test_musicbrainz_routes(client):
     r = client.post('/api/giveback/musicbrainz/connect')
     assert r.get_json()['url'].startswith('https://musicbrainz.org/oauth2/authorize?')
     assert client.post('/api/giveback/musicbrainz/code', json={'code': ''}).status_code == 400
+
+
+# ── #2628: no write lock held across file reads, fingerprints or musicbrainz ──
+
+def _writer_free(connect) -> bool:
+    other = sqlite3.connect(str(connect.path), timeout=0)
+    try:
+        other.execute("BEGIN IMMEDIATE")
+        other.rollback()
+        return True
+    except sqlite3.OperationalError:
+        return False
+    finally:
+        other.close()
+
+
+def test_acoustid_round_never_fingerprints_inside_a_write(db, tmp_path):
+    a = _track(db, tmp_path, 1)
+    _track(db, tmp_path, 2)
+    _, kw = _fakes()
+    free = []
+    # file 1's tags name another recording: a skipped row is written first
+    kw['read_tags_fn'] = lambda p: {'available': True, 'duration': 200.0,
+                                    'tags': {'musicbrainz_trackid': OTHER} if p == a else {}}
+
+    def fp(p):
+        free.append(_writer_free(db))
+        return (200.0, 'AQAAFP' + p[-7:])
+    kw['fingerprint_fn'] = fp
+    out = acoustid_submit.run_round(db, _on(), **kw)
+    assert out['skipped'] == 1 and out['sent'] == 1
+    assert free == [True]
+
+
+def test_isrc_round_never_reads_files_or_asks_musicbrainz_inside_a_write(db, tmp_path):
+    a = _track(db, tmp_path, 1)
+    b = _track(db, tmp_path, 2)
+    c = _track(db, tmp_path, 3, mbid=OTHER, fp_mbids=(OTHER,))
+    tags = {a: {'isrc': ISRC, 'musicbrainz_trackid': OTHER}, b: {'isrc': ISRC}, c: {'isrc': 'USRC17607839'}}
+    free = []
+    base = _isrc_kw(tags)
+    read = base['read_tags_fn']
+
+    def read_tags(p):
+        free.append(_writer_free(db))
+        return read(p)
+    base['read_tags_fn'] = read_tags
+
+    class _WS(FakeWS):
+        def recording_isrcs(self, recording):
+            free.append(_writer_free(db))
+            return super().recording_isrcs(recording)
+
+    # MBID already has the isrc: a PRESENT row is written before OTHER is asked
+    ws = _WS(have={MBID: [ISRC]})
+    isrc_submit.run_round(db, _on(), ws=ws, **base)
+    assert free and all(free)

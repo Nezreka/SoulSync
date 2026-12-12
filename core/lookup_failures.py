@@ -36,6 +36,18 @@ class LookupFailures:
 
     def __init__(self):
         self.count = 0
+        # failed requests by (method, url): a retry of the same request that
+        # is answered takes its failures back. MusicBrainz throttles with a
+        # 503 its client retries; counting those left every lookup "could not
+        # ask", so an empty answer was never remembered (dec 11)
+        self.pending = {}
+
+    def failed(self, key) -> None:
+        self.count += 1
+        self.pending[key] = self.pending.get(key, 0) + 1
+
+    def answered(self, key) -> None:
+        self.count -= self.pending.pop(key, 0)
 
 
 def _could_not_answer(response) -> bool:
@@ -65,18 +77,34 @@ def _install() -> None:
 
         def send(self, request, *args, **kwargs):
             watcher = getattr(_active, 'watcher', None)
+            key = (getattr(request, 'method', None), getattr(request, 'url', None))
             try:
                 response = _send(self, request, *args, **kwargs)
             except Exception:
                 if watcher is not None:
-                    watcher.count += 1
+                    _failed(watcher, key)
                 raise
-            if watcher is not None and _could_not_answer(response):
-                watcher.count += 1
+            if watcher is not None:
+                if _could_not_answer(response):
+                    _failed(watcher, key)
+                else:
+                    _answered(watcher, key)
             return response
 
         requests.adapters.HTTPAdapter.send = send
         _installed = True
+
+
+def _failed(watcher, key) -> None:
+    if hasattr(watcher, 'failed'):
+        watcher.failed(key)
+    else:
+        watcher.count += 1
+
+
+def _answered(watcher, key) -> None:
+    if hasattr(watcher, 'answered'):
+        watcher.answered(key)
 
 
 @contextmanager

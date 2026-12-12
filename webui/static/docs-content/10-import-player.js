@@ -166,6 +166,11 @@ Add tracks to the queue from the Enhanced Library Manager or download results. M
 
 **Smart Radio** mode (toggle in the queue header) automatically adds similar tracks when the queue runs out, based on genre, mood, style, and artist similarity. Playback continues seamlessly.
 
+In the player (\`/player\`), every song's menu (right-click, or its ⋯) and the full-screen now playing have two more ways to keep going:
+
+- **Start radio** plays the songs that sound like this one, picked from the sonic index the background song analysis builds. A song the analysis hasn't reached yet gets its artist's songs instead, and the note says so. Started from the song that's playing, it keeps playing and the radio replaces what was queued after it.
+- **Sonic adventure** asks for a song to end on, then plays the journey: the songs between sound like the way from one to the other. If one of the two songs hasn't been analysed yet, or isn't yours to play, it says so instead.
+
 **Repeat modes**: Off → Repeat All (loop queue) → Repeat One. **Shuffle** randomizes the next track from the remaining queue.
 
 ![The queue list inside Now Playing](player-queue.jpg)
@@ -189,7 +194,7 @@ The player at \`/player\` levels songs with the ReplayGain SoulSync already meas
 
 **Target loudness** is where levelled songs land (Standard is -18 LUFS, the ReplayGain reference; Loud matches streaming apps). **Pre-amp** adds or takes a little on top. **Prevent clipping** never turns a song up past the point its loudest moment would distort.
 
-A song whose file has no ReplayGain is measured in the background (one at a time, lowest priority; a scan or sync pauses it), and straight away the first time it's played. Until then it plays a little quieter rather than louder than the rest. With Apply ReplayGain tags on (Settings, Library, Processing), what it measures is also written into the file as ReplayGain tags (R128 for Opus), so other players level it too; a hand-tagged file or album is never touched, and a file that already has ReplayGain keeps its own. Turn it on later and what was measured while it was off goes into the files too, without measuring again, and Write Tags adds it as well. Off, nothing is written into your files: the ReplayGain Filler or the library page's ReplayGain buttons do that when you ask, and the Filler uses what was already measured instead of running ffmpeg again.
+A song whose file has no ReplayGain is measured in the background (one at a time, lowest priority; a scan or sync pauses it), and straight away the first time it's played. Until then it plays a little quieter rather than louder than the rest. With Write ReplayGain tags on (Settings, Library, Processing), what it measures is also written into the file as ReplayGain tags (R128 for Opus), so other players level it too; a hand-tagged file or album is never touched, and a file that already has ReplayGain keeps its own. Turn it on later and what was measured while it was off goes into the files too, without measuring again, and Write Tags adds it as well. Turn off Measure right after each download under it and new songs wait for this background check too, which follows Background work (System, Tasks), nights only if you pick that. Off, nothing is written into your files: the ReplayGain Filler or the library page's ReplayGain buttons do that when you ask, and the Filler uses what was already measured instead of running ffmpeg again.
 
 To stop the background measuring, turn off **Measure loudness in the background** (Settings, Library, Tags and artwork, Loudness). Songs that weren't measured then play a little quieter, as above.
 
@@ -207,7 +212,7 @@ SoulSync prepares a lot in the background: it finds intros and credits, measures
 
 **Smart** (the default) watches the machine rather than waiting for nobody to be playing. A conversion running on the CPU, a player that starts buffering, low memory or a busy CPU pause the heavy work on the spot, mid-file, and it carries on where it was once there has been room for a while. A song playing or a direct play doesn't stop it, and a conversion on the GPU leaves the CPU free. A library scan or a playlist sync holds it too.
 
-The other choices: **When nobody is playing** (waits until every screen has stopped), **Nights only** (1 to 7 am) and **Always** (never steps aside, for a machine with room to spare). Pick one in player setup's **Extras** step, or Settings, Server, Background work.
+The other choices: **When nobody is playing** (waits until every screen has stopped), **Nights only** (1 to 7 am) and **Always** (never steps aside, for a machine with room to spare). Pick one in player setup's **Extras** step, or Settings, System, Tasks, where **Song analysis** can also be turned off for good (a pause there only lasts until a restart).
 
 Every job takes what matters first: something someone just played, then what was added lately, then what people watch, then the rest, newest first.
 

@@ -1,7 +1,7 @@
 {
   "probes": [
     {
-      "match": "^#(download-path|transfer-path|staging-path|music-videos-path|playlists-materialize-path|m3u-entry-base-path|audiobooks-path|podcasts-path|secondary-path|video-download-path|video-import-folder-path|video-movies-path|video-tv-path|video-anime-path|video-youtube-path|video-movies-4k-path|video-tv-4k-path)$",
+      "match": "^#(download-path|transfer-path|staging-path|music-videos-path|playlists-materialize-path|m3u-entry-base-path|audiobooks-path|podcasts-path|secondary-path|extra-library-classical-path|video-download-path|video-import-folder-path|video-movies-path|video-tv-path|video-anime-path|video-youtube-path|video-movies-4k-path|video-tv-4k-path)$",
       "before": ["Unlock"],
       "why": "a path field is read-only until its Unlock button is clicked"
     },
@@ -161,6 +161,10 @@
       "click": ["#experimental-enable-ack-checkbox", "#experimental-enable-confirm-btn"]
     },
     {
+      "match": "^#video-library-\\d+-naming-",
+      "click": ["Save"]
+    },
+    {
       "match": "data-library-id=",
       "click": ["Save"]
     },
@@ -186,6 +190,10 @@
     }
   ],
   "noSave": [
+    {
+      "match": "#stg-library-tags-music input\\[type=\"checkbox\"\\]",
+      "why": "Managed library preset: these pick which recommended settings the preset applies, and are only read when Apply is pressed (which saves each picked setting)"
+    },
     {
       "match": "^#security-oidc-admin-groups$",
       "why": "the admin groups box is off until Admins by group is on: it saves once that switch is"

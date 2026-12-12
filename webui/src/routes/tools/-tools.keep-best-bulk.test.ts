@@ -7,6 +7,7 @@ import { bulkFixLoopMessage, bulkFixRunMessage } from './-tools.core';
 import {
   needsYouClause,
   needsYouLine,
+  needsYouList,
   recordingPairs,
   tallyFindings,
   tallySummary,
@@ -132,5 +133,16 @@ describe('the run messages', () => {
     expect(
       bulkFixLoopMessage(1, 0, '', 1, 0, 0, { needs: { protected: 1 }, only: true }).message,
     ).toBe('Kept best on 1, 1 needs you and stays open (1 where every other copy is protected)');
+  });
+});
+
+describe('wrong-song findings a Fix All leaves for you (#2609)', () => {
+  it('says what to pick', () => {
+    expect(needsYouList({ acoustid_pick: 3 })).toEqual([
+      '3 wrong songs where you pick Retag, Re-download or Delete',
+    ]);
+    expect(needsYouList({ acoustid_pick: 1 })).toEqual([
+      '1 wrong song where you pick Retag, Re-download or Delete',
+    ]);
   });
 });

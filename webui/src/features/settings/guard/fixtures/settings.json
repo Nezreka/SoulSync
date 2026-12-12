@@ -84,8 +84,10 @@
   },
   "file_organization": {
     "collab_artist_mode": "all",
+    "colon_replacement": "smart",
     "disc_label": "CD",
     "enabled": true,
+    "illegal_character_replacement": "lidarr",
     "templates": {
       "album_path": "$albumartist/$album ($year)/$track - $title",
       "audiobook_path": "$author/$title",
@@ -129,6 +131,18 @@
   },
   "library": {
     "audiobooks_additional_paths": ["/mnt/oldbooks"],
+    "extra_libraries": [
+      {
+        "enabled": false,
+        "genres": "classical",
+        "id": "classical",
+        "keywords": "",
+        "match_holiday": false,
+        "name": "Classical",
+        "path": "/music-classical",
+        "unmatched": false
+      }
+    ],
     "redownload_externally_deleted": false,
     "watch_folders": true,
     "watch_poll_minutes": 15,

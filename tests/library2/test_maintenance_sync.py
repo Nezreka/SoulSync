@@ -1108,7 +1108,7 @@ def test_fake_lossless_scanner_covers_v2_only_file(legacy_db, tmp_path, monkeypa
     monkeypatch.setattr(mod, "_is_ffprobe_available", lambda: True)
     monkeypatch.setattr(
         mod, "_analyze_file",
-        lambda path: {"sample_rate": 44100, "detected_cutoff_khz": 10.0,
+        lambda path: {"sample_rate": 44100, "lossy_reason": "lossless file made from a lossy source",
                       "bit_depth": 16, "bitrate": 900000},
     )
     findings = []

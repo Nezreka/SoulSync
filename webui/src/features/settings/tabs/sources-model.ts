@@ -343,7 +343,8 @@ export function createSourcesModel({
   /** each source's test; the same endpoints its own Test button uses */
   const probes: Record<string, () => Promise<boolean>> = {
     soulseek: () => testConnection('soulseek'),
-    tidal: () => testConnection('tidal'),
+    // the download source's own session, not the metadata client (#2616)
+    tidal: () => testConnection('tidal_download'),
     qobuz: () => fetchJson('/api/qobuz/auth/status').then((j) => j.authenticated === true),
     hifi: () => fetchJson('/api/hifi/status').then((j) => j.available === true),
     // POST with an empty body tests the SAVED ARL; a GET 405s

@@ -1210,10 +1210,18 @@ def naming_fingerprint() -> str:
     # a new file_organization toggle lands in everyone's stored section on
     # their next settings save. left in while off, that alone would change
     # the hash and unsettle every placed album, so off counts as absent.
+    # each option here, and the value that names files the old way, read the
+    # way naming reads it:
+    from core.imports.paths import _colon_mode, _symbols_mode
+    off = {
+        'unicode_substitution': lambda v: not v,
+        'colon_replacement': lambda v: _colon_mode(v) == 'underscore',
+        'illegal_character_replacement': lambda v: _symbols_mode(v) == 'underscore',
+    }
     org = values.get('file_organization')
-    if isinstance(org, dict) and not org.get('unicode_substitution'):
+    if isinstance(org, dict):
         values['file_organization'] = {k: v for k, v in org.items()
-                                       if k != 'unicode_substitution'}
+                                       if not (k in off and off[k](v))}
     blob = json.dumps(values, sort_keys=True, default=str)
     return hashlib.sha1(blob.encode('utf-8')).hexdigest()[:16]
 

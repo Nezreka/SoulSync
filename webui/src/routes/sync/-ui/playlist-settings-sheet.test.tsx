@@ -225,3 +225,39 @@ describe('the cover restore row', () => {
     expect(screen.getByText('Back to the collage of its songs')).toBeInTheDocument();
   });
 });
+
+// #2561: a My Playlist can keep what a music app changed on the server
+describe('the keep changes made in your music apps row', () => {
+  function renderEdits(over: Partial<MirroredPlaylistRow>) {
+    stubPreview();
+    const onToggleKeepServerEdits = vi.fn();
+    render(
+      <PlaylistSettingsSheet
+        row={{ id: 7, name: 'Mine', source: 'soulsync', ...over }}
+        name="Mine"
+        sourceLabel="SoulSync"
+        scheduleLabel="Daily"
+        onRename={vi.fn()}
+        onToggleOrganize={vi.fn()}
+        onSetSyncMode={vi.fn()}
+        onToggleKeepServerEdits={onToggleKeepServerEdits}
+        onDelete={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    return onToggleKeepServerEdits;
+  }
+
+  it('flips on your own playlist', () => {
+    const toggle = renderEdits({ keep_server_edits: false });
+    const box = screen.getByLabelText('Keep changes made in your music apps') as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    expect(toggle).toHaveBeenCalledWith(true);
+  });
+
+  it('is not offered on a mirror or a request list', () => {
+    renderEdits({ source: 'spotify' });
+    expect(screen.queryByLabelText('Keep changes made in your music apps')).toBeNull();
+  });
+});

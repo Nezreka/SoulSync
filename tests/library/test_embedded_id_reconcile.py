@@ -335,3 +335,22 @@ def test_the_post_scan_page_reads_only_its_rows_through_indexes():
     for sql in page_sql:
         plan = [str(r[3]) for r in conn.execute("EXPLAIN QUERY PLAN " + sql)]
         assert not any(p.startswith("SCAN") for p in plan), plan
+
+
+def test_no_file_is_read_while_a_write_is_open():
+    """the write lock is not held across the next file's tag read: kept to
+    the end of a page of 500, it was held 12 s and more on a busy NAS"""
+    conn, _cur = _make_library_db()
+    tags = {
+        '/a.flac': {'spotify_track_id': 'TA', 'spotify_album_id': 'ALB', 'spotify_artist_id': 'ART'},
+        '/b.flac': {'spotify_track_id': 'TB'},
+    }
+    open_at_read = []
+
+    def reader(path):
+        open_at_read.append(conn.in_transaction)
+        return tags.get(path)
+
+    totals = reconcile_library(conn, reader)
+    assert totals.ids_filled == 4
+    assert open_at_read == [False, False]

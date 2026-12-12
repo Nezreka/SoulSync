@@ -158,7 +158,7 @@ def test_preview_filmstrip_assembles_and_skips_failures(monkeypatch):
                     {"kind": "show", "id": 2, "tmdb_id": 20, "title": "B"},
                     {"kind": "movie", "id": 3, "tmdb_id": 30, "title": "C"}]
 
-    def fake_render(dbx, definition, pick):
+    def fake_render(dbx, definition, pick, **_kw):
         return None if pick["title"] == "B" else b"\xff\xd8jpeg"   # B fails to render
 
     monkeypatch.setattr(service, "_render_for_item", fake_render)

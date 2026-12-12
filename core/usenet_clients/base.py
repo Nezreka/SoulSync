@@ -64,6 +64,9 @@ class UsenetStatus:
     # adds them, so a gap right after this is expected. Adapters that can't
     # tell leave it False.
     fetching_nzb: bool = False
+    # False when the client doesn't report this job's own speed (SABnzbd's
+    # queue has none per slot): a speed floor (#2502) is never applied to it
+    speed_known: bool = True
     # True when a person removed the job in the client (SAB's ``Deleted``):
     # it ends the grab, but says nothing bad about the release itself
     removed_by_user: bool = False

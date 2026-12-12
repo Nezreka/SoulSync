@@ -739,6 +739,8 @@ def db_applier(database) -> Callable[[List[SwapItem]], None]:
                      item.file_id, item.track_id))
                 if cur.rowcount != 1:
                     raise RuntimeError(f"no library row for {os.path.basename(item.old_local)}")
+                from core.library2.track_files import notify_file_moved
+                notify_file_moved(conn, item.old_local, item.new_local or item.new_stored, track_id=item.track_id)
             try:
                 from core.library2.track_files import rank_files_by_profile
                 rank_files_by_profile(conn, [i.track_id for i in items])
@@ -1096,6 +1098,9 @@ def _upgrade_album(database, album_id, *, profile_id, sources, fetchers, config_
                 attempt_no += 1
                 staging = staging_dir_for(unit, attempt_no)
                 shutil.rmtree(staging, ignore_errors=True)
+                # the staging folder with its media-server ignore files
+                from core.downloads.atomic_album_publish import prepare_staging_parent
+                prepare_staging_parent(os.path.dirname(os.path.dirname(staging)))
                 os.makedirs(staging, exist_ok=True)
                 try:
                     verdict = _try_candidate(database, unit, candidate, staging, read=read,

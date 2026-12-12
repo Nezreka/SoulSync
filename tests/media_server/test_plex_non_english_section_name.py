@@ -33,6 +33,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from core.plex_client import PlexClient
+from tests.media_server.plex_xml_fakes import XmlServer, activities_xml, sections_xml
 
 
 def _make_client(*, all_libraries_mode: bool = False, music_library=None, server=None):
@@ -131,62 +132,42 @@ class TestTriggerLibraryScanNonEnglishSection:
 
 
 class TestIsLibraryScanningNonEnglishSection:
+    """#2507 moved the probe to live /library/sections + /activities reads;
+    these keep the #535 promise: the auto-detected section, never a literal
+    'Music' lookup."""
 
     def test_uses_auto_detected_section_for_refreshing_check(self):
-        """`is_library_scanning` must check the auto-detected
-        section's `refreshing` attribute — NOT a literal-name
-        lookup that fails on non-English servers."""
-        section = MagicMock(title='Música', refreshing=True)
-        server = MagicMock()
-        server.activities.return_value = []
-        server.library.section.side_effect = AssertionError("must not fall back")
+        section = MagicMock(title='Música', key=3)
+        server = XmlServer({'/library/sections': sections_xml([('3', 'artist', 'Música', '1')])})
         client = _make_client(server=server, music_library=section)
-
-        result = client.is_library_scanning()
-
-        assert result is True
+        assert client.is_library_scanning() is True
 
     def test_activity_match_uses_resolved_section_title(self):
-        """Activity feed match must filter by the resolved section's
-        title — NOT the library_name kwarg default ('Music'). Pre-fix
-        a Spanish server's "Música" scan activity wouldn't match the
-        literal 'music' substring check (well, "música".contains("music")
-        IS true here by coincidence — but for "Musique" / "Musik" /
-        "音乐" / "موسيقى" the substring miss is real)."""
-        section = MagicMock(title='موسيقى', refreshing=False)
-        activity = MagicMock(type='library.scan', title='Scanning موسيقى')
-        server = MagicMock()
-        server.activities.return_value = [activity]
-        server.library.section.side_effect = AssertionError("must not fall back")
+        """an activity without a section id matches on the resolved
+        section's title, not the 'Music' default"""
+        section = MagicMock(title='موسيقى', key=3)
+        server = XmlServer({
+            '/library/sections': sections_xml([('3', 'artist', 'موسيقى', '0')]),
+            '/activities': activities_xml([('library.scan', 'Scanning موسيقى', None)]),
+        })
         client = _make_client(server=server, music_library=section)
-
-        result = client.is_library_scanning()
-
-        assert result is True
+        assert client.is_library_scanning() is True
 
     def test_no_match_when_activity_for_unrelated_section(self):
-        """Sanity: activity for a DIFFERENT section's scan shouldn't
-        cause a false-positive "music library is scanning" reading."""
-        section = MagicMock(title='Música', refreshing=False)
-        # Activity is for a different section (e.g. Movies)
-        activity = MagicMock(type='library.scan', title='Scanning Películas')
-        server = MagicMock()
-        server.activities.return_value = [activity]
-        server.library.section.side_effect = AssertionError("must not fall back")
+        section = MagicMock(title='Música', key=3)
+        server = XmlServer({
+            '/library/sections': sections_xml([('3', 'artist', 'Música', '0')]),
+            '/activities': activities_xml([('library.scan', 'Scanning Películas', None)]),
+        })
         client = _make_client(server=server, music_library=section)
-
         assert client.is_library_scanning() is False
 
-    def test_falls_back_to_literal_lookup_when_no_auto_detection(self):
-        """Backward compat: music_library=None → literal section
-        lookup by library_name (default 'Music'). Same as before fix."""
-        looked_up = MagicMock(title='Music', refreshing=False)
-        server = MagicMock()
-        server.library.section.return_value = looked_up
-        server.activities.return_value = []
+    def test_falls_back_to_the_named_section_when_no_auto_detection(self):
+        """music_library=None: the section named library_name (default
+        'Music'), read live"""
+        server = XmlServer({
+            '/library/sections': sections_xml([('1', 'artist', 'Music', '0')]),
+            '/activities': activities_xml(),
+        })
         client = _make_client(server=server, music_library=None)
-
-        result = client.is_library_scanning()
-
-        assert result is False
-        server.library.section.assert_called_once_with('Music')
+        assert client.is_library_scanning() is False

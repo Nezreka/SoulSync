@@ -128,6 +128,32 @@ def direct_play_verdict(path: Any = None, video_codec: Any = None,
             "container": ext, "video": vid, "audio": aud}
 
 
+def device_verdict(browser: Dict[str, Any], *, containers, video, audio) -> Dict[str, Any]:
+    """the verdict above, judged for a device that said what it plays
+    (a roku: mkv, hevc, ac3...) instead of for a browser. ``browser`` is
+    the file's browser verdict (its container, video and audio already
+    read); ``containers`` ('.mkv'), ``video`` and ``audio`` are the sets the
+    device declared, normalized. a part it declared is yes, a part it
+    didn't is no (the device knows what it decodes: no guessing), and an
+    unknown part is maybe, the same rule as above."""
+    ext = str(browser.get("container") or "")
+    vid, aud = str(browser.get("video") or ""), str(browser.get("audio") or "")
+
+    def judge(value, allowed):
+        return ("yes" if value in allowed else "no") if value else "maybe"
+    c_v, v_v, a_v = judge(ext, containers), judge(vid, video), judge(aud, audio)
+    reasons: List[str] = []
+    if c_v == "no":
+        reasons.append("this device doesn't play %s files" % ext)
+    if v_v == "no":
+        reasons.append("this device doesn't decode %s video" % vid)
+    if a_v == "no":
+        reasons.append("this device doesn't decode %s audio" % aud)
+    verdict = max((c_v, v_v, a_v), key=lambda v: _ORDER[v])
+    return {"verdict": verdict, "reasons": reasons, "container": ext, "video": vid,
+            "audio": aud, "for": "device"}
+
+
 def stream_verdicts(video_codec: Any = None, audio_codec: Any = None) -> Dict[str, str]:
     """the video and audio streams judged on their own: ``{"video", "audio"}``,
     each yes / maybe / no. a transcoder copies a 'yes' stream and converts
@@ -149,4 +175,4 @@ def mime_for(path: Any) -> str:
     }.get(container_of(path), "application/octet-stream")
 
 
-__all__ = ["direct_play_verdict", "container_of", "mime_for", "stream_verdicts"]
+__all__ = ["direct_play_verdict", "device_verdict", "container_of", "mime_for", "stream_verdicts"]

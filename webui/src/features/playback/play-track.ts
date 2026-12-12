@@ -14,6 +14,17 @@
 
 import type { ShellBridge } from '../../platform/shell/bridge';
 
+import { permOn } from '../../platform/shell/my-permissions';
+
+/** #2545: a clean (kids) profile plays only what is in the library. the
+ *  server refuses every other stream for it; this says so in words instead
+ *  of a failed request */
+export function cleanProfileRefusesStream(): boolean {
+  if (!permOn('music.hide_explicit')) return false;
+  window.showToast?.('Only songs in your library play on this profile', 'info');
+  return true;
+}
+
 /** the owned copy of a song, ready for the player, or null on a miss. */
 export interface LibraryTrackPayload {
   id: string | number;
@@ -89,6 +100,7 @@ export async function playTrackByMetadata(
     bridge?.playLibraryTrack(track, albumTitle, artistName);
     return;
   }
+  if (cleanProfileRefusesStream()) return;
 
   bridge?.showLoadingOverlay(`Searching for ${title}...`);
   try {

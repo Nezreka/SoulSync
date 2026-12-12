@@ -248,6 +248,22 @@ describe('the page', () => {
     expect(saved().wishlist?.ignore_ttl_days).toBe(30);
   });
 
+  it('colons and the other symbols show underscore until saved, and each saves its own key', async () => {
+    act(() => store.hydrate({ file_organization: {} }));
+    card();
+    expect(input('colon-replacement').value).toBe('underscore');
+    expect(input('illegal-character-replacement').value).toBe('underscore');
+
+    fireEvent.change(input('colon-replacement'), { target: { value: 'smart' } });
+    fireEvent.change(input('illegal-character-replacement'), { target: { value: 'lidarr' } });
+    await waitFor(() => expect(store.hasPending()).toBe(false));
+    expect(saved()).toEqual({
+      file_organization: { colon_replacement: 'smart', illegal_character_replacement: 'lidarr' },
+    });
+    expect(input('colon-replacement').value).toBe('smart');
+    expect(input('illegal-character-replacement').value).toBe('lidarr');
+  });
+
   it('a template that would not work holds back only itself: every other setting saves', async () => {
     const host = createSettingsHost({ store, tabs: { library: LibraryTab }, effects: [] });
     act(() =>
@@ -440,6 +456,31 @@ describe('the path preview', () => {
     expect(slot('template-album-path').querySelector('[data-template-preview]')).toBeNull();
     await new Promise((done) => setTimeout(done, 20));
     expect(previews).toHaveLength(2);
+  });
+
+  it('the symbols example is offered, and the preview carries the colon and symbol modes', async () => {
+    act(() => store.hydrate({ file_organization: {} }));
+    card();
+    await waitFor(() => expect(previews).toHaveLength(1));
+    expect(previews[0].settings).toMatchObject({
+      colon_replacement: 'underscore',
+      illegal_character_replacement: 'underscore',
+    });
+    const symbols = document.querySelector<HTMLButtonElement>('[data-scenario="symbols"]')!;
+    expect(symbols.textContent).toBe('Symbols');
+    fireEvent.click(symbols);
+    await waitFor(() => expect(previews).toHaveLength(2));
+    expect(previews[1].scenario).toBe('symbols');
+    expect(symbols.getAttribute('aria-checked')).toBe('true');
+
+    fireEvent.change(input('colon-replacement'), { target: { value: 'smart' } });
+    await waitFor(() => expect(previews).toHaveLength(3));
+    fireEvent.change(input('illegal-character-replacement'), { target: { value: 'lidarr' } });
+    await waitFor(() => expect(previews).toHaveLength(4));
+    expect(previews[3]).toMatchObject({
+      scenario: 'symbols',
+      settings: { colon_replacement: 'smart', illegal_character_replacement: 'lidarr' },
+    });
   });
 
   it('says when the preview cannot be had', async () => {

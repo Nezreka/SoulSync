@@ -1,0 +1,72 @@
+{
+  "Ed Sheeran / - / Boat": {
+    "album": [
+      "-"
+    ],
+    "albumartist": [
+      "Ed Sheeran"
+    ],
+    "artist": [
+      "Ed Sheeran"
+    ],
+    "title": [
+      "Boat"
+    ]
+  },
+  "Korn / Untitled / Starting Over": {
+    "album": [
+      "Untitled"
+    ],
+    "albumartist": [
+      "Korn"
+    ],
+    "artist": [
+      "Korn"
+    ],
+    "title": [
+      "Starting Over"
+    ]
+  },
+  "NA / Album / None": {
+    "album": [
+      "Album"
+    ],
+    "albumartist": [
+      "NA"
+    ],
+    "artist": [
+      "NA"
+    ],
+    "title": [
+      "None"
+    ]
+  },
+  "Public Image Ltd / Album / Rise": {
+    "album": [
+      "Album"
+    ],
+    "albumartist": [
+      "Public Image Ltd"
+    ],
+    "artist": [
+      "Public Image Ltd"
+    ],
+    "title": [
+      "Rise"
+    ]
+  },
+  "XXXTentacion / ? / Moonlight": {
+    "album": [
+      "?"
+    ],
+    "albumartist": [
+      "XXXTentacion"
+    ],
+    "artist": [
+      "XXXTentacion"
+    ],
+    "title": [
+      "Moonlight"
+    ]
+  }
+}

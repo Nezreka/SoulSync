@@ -1221,3 +1221,19 @@ def test_a_resting_indexer_is_skipped_for_the_same_release_on_another():
         assert 'its indexer is resting after too many downloads' in download_tasks['release']['start_failures']
     finally:
         prowlarr_throttle._reset_for_tests()
+
+
+def test_a_lidarr_album_result_is_sent_the_song_the_task_wants():
+    """Lidarr's results name only the album, so the song travels beside it."""
+    got = {}
+
+    class _Orchestrator(_FakeSoulseek):
+        async def download(self, username, filename, size, **kwargs):
+            got[username] = kwargs
+            return "dl-1"
+
+    deps = _build_deps(soulseek=_Orchestrator())
+    _seed_task("t1", track_info={"name": "300 Lire", "artists": [{"name": "Gazebo Penguins"}]})
+    candidate = _Candidate(username="lidarr", filename="rg||Gazebo Penguins - Legna")
+    assert dc.attempt_download_with_candidates("t1", [candidate], _Track(name="300 Lire"), None, deps)
+    assert got["lidarr"]["wanted_track"] == {"title": "300 Lire", "artist": "Gazebo Penguins"}

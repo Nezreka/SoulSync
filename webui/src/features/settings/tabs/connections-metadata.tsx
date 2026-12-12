@@ -289,9 +289,45 @@ export function MetadataSourceGroup({ store }: { store: SettingsStore }) {
       />
       <Card id="stg-metadata-source">
         <MetadataPicker store={store} />
+        <SpotifyStandIn store={store} />
         <DiscographyPicker store={store} />
       </Card>
     </div>
+  );
+}
+
+/** #2486: what metadata comes from while Spotify is the primary source but
+ *  unavailable (a rate-limit ban, a lost sign-in). '' keeps the first free
+ *  source, Deezer, as before */
+export const SPOTIFY_STAND_IN_OPTIONS = [
+  { value: '', label: 'Deezer (as before)' },
+  { value: 'itunes', label: 'iTunes' },
+  { value: 'musicbrainz', label: 'MusicBrainz' },
+] as const;
+
+function SpotifyStandIn({ store }: { store: SettingsStore }) {
+  const settings = useSettings(store);
+  const meta = (settings.metadata || {}) as Record<string, unknown>;
+  if (savedSource(settings) !== 'spotify') return null;
+  const value =
+    typeof meta.spotify_unavailable_source === 'string' ? meta.spotify_unavailable_source : '';
+  return (
+    <Row
+      sub
+      field
+      label="While Spotify is unavailable"
+      htmlFor="metadata-spotify-stand-in"
+      help="During a Spotify rate limit or after its sign-in lapses, metadata comes from this source until Spotify is back. The switch is noted in the log."
+    >
+      <Select
+        id="metadata-spotify-stand-in"
+        value={value}
+        onChange={(event) =>
+          store.set('metadata', 'spotify_unavailable_source', event.target.value)
+        }
+        options={SPOTIFY_STAND_IN_OPTIONS.map((o) => ({ value: o.value, label: o.label }))}
+      />
+    </Row>
   );
 }
 

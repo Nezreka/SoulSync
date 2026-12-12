@@ -118,23 +118,40 @@ def _track_title_from_task(track_info: Any, context: Optional[dict]) -> str:
 
 
 def _copy_release_audio_to_transfer(source_path: str, transfer_dir: str) -> Optional[str]:
+    """Copy a release's track out of the client's folder for its import.
+
+    Into its own folder under ``<library>/.soulsync_atomic_staging/.release-copies``,
+    never the library root: the import tags it there and its last step into
+    Artist/Album is a rename on the same filesystem, so the media server and
+    the folder watcher only ever see the finished file at its final path. The
+    original keeps seeding; the copy keeps its name (track numbers are read
+    from it)."""
+    import tempfile
+    from core.downloads.atomic_album_publish import release_copies_dir
+
     try:
         src = Path(source_path)
         if not src.exists() or not src.is_file():
             return None
-        dest_dir = Path(transfer_dir)
-        dest_dir.mkdir(parents=True, exist_ok=True)
-        dest = dest_dir / src.name
-        if dest.exists():
-            stem, suffix = src.stem, src.suffix
+        parent = release_copies_dir(transfer_dir)
+        if parent:
+            dest = Path(tempfile.mkdtemp(prefix="copy-", dir=parent)) / src.name
+        else:
+            # staging unusable (logged with the folder and its owner): the old
+            # direct copy, so the download still goes through
+            dest_dir = Path(transfer_dir)
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            dest = dest_dir / src.name
             counter = 1
             while dest.exists():
-                dest = dest_dir / f"{stem}_release_{counter}{suffix}"
+                dest = dest_dir / f"{src.stem}_release_{counter}{src.suffix}"
                 counter += 1
         shutil.copy2(src, dest)
+        from core.downloads.atomic_album_publish import note_copy
+        note_copy(str(dest), str(src))
         return str(dest)
     except Exception as exc:
-        logger.warning("[Post-Processing] Could not copy release audio to the music library folder: %s", exc)
+        logger.warning("[Post-Processing] Could not copy release audio into the library's staging folder: %s", exc)
         return None
 
 
@@ -149,15 +166,18 @@ def _discard_unused_release_copy(copy_path: Optional[str]) -> bool:
     root, picked up by the media server, and a requeue added ``_release_1``,
     ``_release_2`` beside it. The release folder still has the original, so
     the copy is ours to remove. True when one was removed."""
+    removed = False
     try:
         if copy_path and os.path.isfile(copy_path):
             os.remove(copy_path)
             logger.info("[Post-Processing] Removed the release copy the import did not use: %s",
                         os.path.basename(copy_path))
-            return True
+            removed = True
     except OSError as exc:
         logger.warning("[Post-Processing] Could not remove unused release copy %s: %s", copy_path, exc)
-    return False
+    from core.downloads.atomic_album_publish import drop_release_copy_folder
+    drop_release_copy_folder(copy_path)
+    return removed
 
 
 def _remove_imported_usenet_job(download_id: str) -> None:
@@ -189,6 +209,67 @@ class PostProcessDeps:
     mark_task_completed: Callable[[str, Optional[dict]], None]
     on_download_completed: Callable[[str, str, bool], None]
     process_release_file: Optional[Callable] = None
+
+
+def _finish_whole_release_pick(task_id, batch_id, task, context_key, context, audio_files,
+                               transfer_dir, deps, download_id) -> bool:
+    """A torrent/usenet release grabbed straight from search imports every
+    audio file it holds (core/downloads/release_pick.py). True when this
+    handled the task; False leaves every other release task to the
+    requested-track import below."""
+    from core.downloads.release_pick import (
+        DONE_KEY, MODE_WHOLE, RELEASE_PICK_KEY, claim_release, import_whole_release, torrent_hash_for,
+    )
+
+    plan = (context or {}).get(RELEASE_PICK_KEY)
+    if not isinstance(plan, dict) or plan.get('mode') != MODE_WHOLE:
+        return False
+    audio_files = [deps.docker_resolve_path(path) for path in audio_files if _is_audio_file(path)]
+    result = None
+    if not audio_files:
+        result_ok, message = False, f"Not imported: no audio files in the {task.get('username')} release"
+    elif deps.process_release_file is None:
+        result_ok, message = False, "Not imported: the release importer isn't wired"
+    else:
+        # the seeding sweep leaves this torrent alone while its files copy
+        claim = torrent_hash_for(deps.download_orchestrator, download_id) if task.get('username') == 'torrent' else None
+        with claim_release(claim):
+            result = import_whole_release(
+                context_key, context, audio_files, transfer_dir,
+                process_file=deps.process_release_file,
+                copy_file=_copy_release_audio_to_transfer)
+        result_ok = result.ok
+        message = result.summary() if result_ok else f"Not imported: {result.summary()}"
+    with matched_context_lock:
+        matched_downloads_context.pop(context_key, None)
+    try:
+        # the release's outcome where every import outcome is told: how many
+        # songs came in, and why any did not
+        from core.downloads.release_pick import release_display_name
+        from core.runtime_state import add_activity_item
+        add_activity_item("", "Release Imported" if result_ok else "Release Not Imported",
+                          f"{release_display_name(task.get('filename'))}: {message}", "Now")
+    except Exception as activity_error:  # noqa: BLE001 - the feed is a courtesy
+        logger.debug("[Post-Processing] release activity skipped: %s", activity_error)
+    with tasks_lock:
+        if task_id in download_tasks:
+            # settled for good: the monitor and the status fallback never
+            # post-process this release again
+            download_tasks[task_id][DONE_KEY] = True
+            download_tasks[task_id]['release_summary'] = message
+            download_tasks[task_id]['release_partial'] = bool(result is not None and result.partial)
+            if result_ok:
+                deps.mark_task_completed(task_id, download_tasks[task_id].get('track_info'))
+            else:
+                download_tasks[task_id]['status'] = 'failed'
+                download_tasks[task_id]['error_message'] = message
+    if (result is not None and result.ok and result.complete and not result.left_out
+            and task.get('username') == 'usenet' and download_id):
+        # Remove Completed only when every file of the release imported and
+        # none was left out: otherwise the client's folder is the only copy
+        _remove_imported_usenet_job(download_id)
+    deps.on_download_completed(batch_id, task_id, result_ok)
+    return True
 
 
 def _get_task_context(make_context_key, username, filename, task_id):
@@ -229,6 +310,12 @@ def run_post_processing_worker(task_id: str, batch_id: str, deps: PostProcessDep
         # Check if task was cancelled or already completed during post-processing
         if task['status'] == 'cancelled':
             logger.warning(f"[Post-Processing] Task {task_id} was cancelled, skipping verification")
+            return
+        if task.get('_release_pick_done'):
+            # a release picked from search was imported once already; a
+            # second pass would run the requested-track path on a context
+            # that's gone and overwrite the real outcome
+            logger.info(f"[Post-Processing] Release pick {task_id} already settled, skipping")
             return
         if task['status'] == 'completed' or task.get('stream_processed'):
             logger.info(f"[Post-Processing] Task {task_id} already completed by stream processor, skipping verification")
@@ -368,6 +455,9 @@ def run_post_processing_worker(task_id: str, batch_id: str, deps: PostProcessDep
                     audio_files = list(getattr(status, 'audio_files', None) or [])
                     if not audio_files and getattr(status, 'file_path', None):
                         audio_files = [status.file_path]
+                    if _finish_whole_release_pick(task_id, batch_id, task, context_key, context,
+                                                  audio_files, transfer_dir, deps, actual_download_id):
+                        return
                     expected_title = _track_title_from_task(track_info, context)
                     expected_artist = ''
                     if isinstance(track_info, dict):
@@ -705,10 +795,15 @@ def run_post_processing_worker(task_id: str, batch_id: str, deps: PostProcessDep
                     context.pop('_pipeline_import_succeeded', None)  # this attempt's outcome only
                 # Run the existing post-processing logic with verification
                 deps.post_process_with_verification(context_key, context, found_file, task_id, batch_id)
-                if release_album and not context.get('_pipeline_import_succeeded'):
-                    # (only an import that did not succeed: one that did may
-                    # have filed the track right where the copy was)
-                    _discard_unused_release_copy(found_file)
+                if release_album:
+                    if not context.get('_pipeline_import_succeeded'):
+                        _discard_unused_release_copy(found_file)
+                    else:
+                        # the import moved it out, or kept the library's own
+                        # file and left it: either way the copy and its
+                        # staging folder go (the release still has the original)
+                        from core.downloads.atomic_album_publish import discard_unused_copy
+                        discard_unused_copy(found_file, original=release_album[1].path)
                 album_tracks_ok = True
                 if release_album and context.get('_pipeline_import_succeeded') and deps.process_release_file:
                     # The requested track is done and its task completed. The

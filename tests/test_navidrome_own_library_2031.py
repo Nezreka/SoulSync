@@ -541,6 +541,8 @@ def api(db, shared_client, monkeypatch, tmp_path):
     monkeypatch.setattr(up, '_media_server_engine', lambda: _engine(shared_client))
     state = SimpleNamespace(pid=1)
     monkeypatch.setattr(up, 'get_current_profile_id', lambda: state.pid)
+    # web_server's configure() sets this; alone (no earlier test) it's None
+    monkeypatch.setattr(up, '_require_login_enabled', lambda: False)
     app = Flask(__name__)
 
     def call(fn, *args, json=None, method='GET'):

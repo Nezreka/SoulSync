@@ -39,6 +39,19 @@ def test_smart_tells_a_separator_from_a_time():
     assert org.replace_colons("Title:", "smart").strip() == "Title -"
 
 
+def test_delete_removes_the_colons_itself():
+    # music's sanitizer turns a colon left behind into '_', so delete can't
+    # leave it for the path sanitizer to drop
+    assert org.replace_colons("Live: 12:30", "delete") == "Live 1230"
+    assert org.replace_colons("Live: 12:30") == "Live 1230"
+
+
+def test_music_and_video_share_one_implementation():
+    from core.text import colons
+    assert org.replace_colons is colons.replace_colons
+    assert org.COLON_MODES is colons.COLON_MODES
+
+
 def test_movies_and_episode_titles_follow_it_too():
     movie = {"title": "Star Wars: Episode IV", "year": 1977, "quality": "Bluray-1080p",
              "resolution": "1080p", "source": "bluray"}

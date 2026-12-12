@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { Link } from '@tanstack/react-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type {
   AudiobookNarratorMode,
@@ -107,6 +107,10 @@ export function WishlistAudiobooks({
   const [counts, setCounts] = useState<AudiobookWishlistCounts | null>(null);
   const [worker, setWorker] = useState<AudiobookWishlistSummary | null>(null);
   const [loading, setLoading] = useState(true);
+  // the last read failed (#2603): with nothing shown yet that's an error to
+  // retry, never "No audiobooks wanted yet"; with a list shown it stays
+  const [loadFailed, setLoadFailed] = useState(false);
+  const loadingNow = useRef(false);
   const [filter, setFilter] = useState<AudiobookWishlistStatus | 'all'>('all');
   const [query, setQuery] = useState('');
   useEffect(() => {
@@ -140,11 +144,20 @@ export function WishlistAudiobooks({
   };
 
   const load = useCallback(async () => {
-    const view = await fetchWishlist();
-    setItems(view.items);
-    setCounts(view.counts);
-    setWorker(view.worker);
-    setLoading(false);
+    if (loadingNow.current) return; // one read at a time, however slow
+    loadingNow.current = true;
+    try {
+      const view = await fetchWishlist();
+      setLoadFailed(Boolean(view.failed));
+      if (!view.failed) {
+        setItems(view.items);
+        setCounts(view.counts);
+        setWorker(view.worker);
+      }
+      setLoading(false);
+    } finally {
+      loadingNow.current = false;
+    }
   }, []);
 
   useEffect(() => {
@@ -455,6 +468,14 @@ export function WishlistAudiobooks({
       {/* ── Content Presentation ───────────────────────────────────────── */}
       {loading ? (
         <Skeleton className={styles.skeleton} />
+      ) : loadFailed && items.length === 0 ? (
+        <div className="wlp-empty" role="alert">
+          <h3>Couldn&apos;t load your audiobook wishlist</h3>
+          <p>The server didn&apos;t answer in time. Your books are still there.</p>
+          <button type="button" className="wlp-btn wlp-btn--primary" onClick={() => void load()}>
+            Try again
+          </button>
+        </div>
       ) : shown.length === 0 ? (
         <div className="wlp-empty">
           <div className="wlp-empty-icon" aria-hidden="true">

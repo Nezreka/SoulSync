@@ -114,11 +114,15 @@ export function AutomationsPage({ side = 'music' }: { side?: AutomationsSide }) 
   });
 
   const toggle = useMutation({
-    mutationFn: (a: Automation) => toggleAutomation(a.id),
+    mutationFn: (a: Automation) => toggleAutomation(a.id, !a.enabled),
     // Silent on success, as the vanilla toggle was — the switch itself is the
     // feedback, and a toast per flick would be noise.
     onSuccess: () => refresh(),
-    onError: fail,
+    // a slow answer may still have landed: show what the server has now (#2582)
+    onError: (error: Error) => {
+      fail(error);
+      void refresh();
+    },
   });
 
   const run = useMutation({

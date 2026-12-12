@@ -213,7 +213,8 @@ def test_one_post_answers_a_page_of_posters(client):
     st = out["statuses"]
     assert st["movie:%d" % OWNED_MOVIE]["status"] == "available"
     assert st["movie:%d" % WISHED_MOVIE] == {"status": "processing", "reason": "wished", "progress": None,
-                                             "mine": False, "wished": False, "request": "on_the_way"}
+                                             "mine": False, "wished": False, "stream": False,
+                                             "request": "on_the_way"}
     assert st["movie:%d" % ASKED_MOVIE]["status"] == "pending"
     assert st["movie:%d" % ASKED_MOVIE]["request"] == "others"
     assert st["movie:%d" % GRABBING_MOVIE]["progress"] == 42.4

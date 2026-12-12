@@ -157,6 +157,25 @@ def _row_dict(row: Any) -> Dict[str, Any]:
     }
 
 
+def missing_album_tracks(conn: Any, album_id: int) -> List[Dict[str, Any]]:
+    """an album's track rows with no file, by Missing's own rule (#2563): no
+    file in the caller's library (a suspected-missing one still counts as a
+    file), not consolidated into a copy that has one, and not a recording
+    that's on disk under another release. a music app shows these as songs
+    it can stream on the fly, so a song you own as a single never streams
+    from somewhere else inside the album."""
+    rows = conn.execute(
+        "SELECT t.id, t.title, t.track_number, t.disc_number, t.duration, "
+        "       t.spotify_id, t.isrc, t.track_artist "
+        "  FROM lib2_tracks t "
+        " WHERE t.album_id = ? AND TRIM(COALESCE(t.title, '')) <> '' "
+        f"  AND NOT ({_has_file_sql('t.id')}) AND NOT ({_consolidated_elsewhere_sql()}) "
+        f"  AND NOT ({owned_by_recording_sql(conn, 't')}) "
+        " ORDER BY COALESCE(t.disc_number, 1), COALESCE(t.track_number, 0), t.id",
+        (int(album_id),)).fetchall()
+    return [dict(r) for r in rows]
+
+
 def list_missing(conn: Any, *, search: str = "", page: int = 1, limit: int = 75,
                  profile_id: int = ADMIN_PROFILE_ID,
                  artist_id: int | None = None) -> Tuple[List[Dict[str, Any]], int]:

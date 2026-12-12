@@ -88,30 +88,111 @@ def is_healthy(db_path: str, *, timeout: float = 30.0) -> bool:
 
 # a rolling backup's name: <db>.backup_YYYYMMDD_HHMMSS and nothing after it
 _BACKUP_NAME = re.compile(r"\.backup_\d{8}_\d{6}$")
-_SIDECARS = ("-wal", "-shm", ".meta.json")
+# ``.verified``: what the backup's check found when it was made (size and
+# sha-256), so the rotation trusts it instead of reading the whole file again
+# over a network share (#2599). ``.partial``: a copy to the backup folder
+# that didn't finish, swept with the rest when its backup never appeared
+_SIDECARS = ("-wal", "-shm", ".meta.json", ".verified", ".partial")
+_VERIFIED = ".verified"
+_PARTIAL = ".partial"
+_STAGING = ".staging"
+_TRANSFER_CHUNK = 8 * 1024 * 1024
 
 # one backup or restore at a time, on either side: two in the same second
 # share a destination name, and a scheduled backup must not run into a restore
 backup_lock = threading.Lock()
 
 
-def list_backups(db_path: str) -> list:
+# where backups go (#2588): a folder the admin picked (another drive, a NAS,
+# a mounted folder in docker), or beside each database as always when unset
+BACKUP_FOLDER_KEY = "database.backup_folder"
+
+
+def backup_folder(config=None) -> Optional[str]:
+    """the folder the admin picked for backups, or None: beside the database"""
+    try:
+        if config is None:
+            from core.settings import config_manager as config
+        value = str(config.get(BACKUP_FOLDER_KEY, "") or "").strip()
+    except Exception:  # noqa: BLE001 - unreadable: beside the database
+        return None
+    return value or None
+
+
+def check_backup_folder(folder: str) -> Optional[str]:
+    """None when SoulSync can write backups into ``folder``, else why not"""
+    folder = str(folder or "").strip()
+    if not folder:
+        return None
+    if not os.path.isabs(folder):
+        return "Give the folder's full path."
+    if not os.path.isdir(folder):
+        return "That folder doesn't exist (in Docker, mount it into the container first)."
+    if not os.access(folder, os.W_OK | os.X_OK):
+        return "SoulSync can't write to that folder."
+    return None
+
+
+def backup_dirs(db_path: str, config=None) -> list:
+    """every folder a backup of ``db_path`` can be in: the picked folder
+    first, then beside the database (backups made before a folder was
+    picked stay listed, restorable and deletable)"""
+    here = os.path.dirname(db_path) or "."
+    picked = backup_folder(config)
+    dirs = [picked] if picked else []
+    if not any(os.path.normcase(os.path.abspath(d)) == os.path.normcase(os.path.abspath(here)) for d in dirs):
+        dirs.append(here)
+    return dirs
+
+
+def new_backup_path(db_path: str, stamp: str, config=None) -> str:
+    """where a new backup of ``db_path`` goes. a picked folder that is gone
+    raises: never a silent fallback to the database's own drive"""
+    picked = backup_folder(config)
+    if picked:
+        problem = check_backup_folder(picked)
+        if problem:
+            raise OSError(f"The backup folder {picked} can't be used: {problem}")
+        folder = picked
+    else:
+        folder = os.path.dirname(db_path) or "."
+    return os.path.join(folder, f"{os.path.basename(db_path)}.backup_{stamp}")
+
+
+def find_backup(db_path: str, filename: str, config=None) -> Optional[str]:
+    """a backup of ``db_path`` by its file name, in whichever folder it is"""
+    name = os.path.basename(str(filename or ""))
+    if name != filename or not name.startswith(os.path.basename(db_path) + ".backup_") \
+            or not _BACKUP_NAME.search(name):
+        return None
+    for folder in backup_dirs(db_path, config):
+        path = os.path.join(folder, name)
+        if os.path.isfile(path):
+            return path
+    return None
+
+
+def list_backups(db_path: str, config=None) -> list:
     """the rolling backups of ``db_path``: the backup files themselves, and
-    nothing else that shares their prefix.
+    nothing else that shares their prefix. in the picked backup folder and
+    beside the database (#2588), sorted by name, oldest first.
 
     every caller used to glob ``<db>.backup_*``, which also matches a
     backup's ``-wal`` / ``-shm`` sidecars and its ``.meta.json``. the rotation
     counted those as backups: with "keep 5" one backup and its sidecars were
     already three or four of the five, so each new backup evicted the real
     ones and only the newest ever survived."""
-    folder = os.path.dirname(db_path) or "."
     prefix = os.path.basename(db_path) + ".backup_"
-    try:
-        names = os.listdir(folder)
-    except OSError:
-        return []
-    return sorted(os.path.join(folder, n) for n in names
-                  if n.startswith(prefix) and _BACKUP_NAME.search(n))
+    found = {}
+    for folder in backup_dirs(db_path, config):
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            continue
+        for n in names:
+            if n.startswith(prefix) and _BACKUP_NAME.search(n):
+                found.setdefault(n, os.path.join(folder, n))
+    return [found[n] for n in sorted(found)]
 
 
 def remove_backup(path: str) -> None:
@@ -124,23 +205,43 @@ def remove_backup(path: str) -> None:
 def sweep_backup_leftovers(db_path: str) -> list:
     """delete the sidecars of backups that are gone (a ``-wal``, ``-shm`` or
     ``.meta.json`` whose backup file no longer exists). returns what went."""
-    folder = os.path.dirname(db_path) or "."
     prefix = os.path.basename(db_path) + ".backup_"
     gone = []
-    try:
-        names = os.listdir(folder)
-    except OSError:
-        return gone
-    have = set(names)
-    for n in names:
-        if not n.startswith(prefix):
+    for folder in backup_dirs(db_path):
+        try:
+            names = os.listdir(folder)
+        except OSError:
             continue
-        for side in _SIDECARS:
-            if n.endswith(side) and _BACKUP_NAME.search(n[:-len(side)]) and n[:-len(side)] not in have:
-                with contextlib.suppress(OSError):
-                    os.remove(os.path.join(folder, n))
-                    gone.append(n)
+        have = set(names)
+        for n in names:
+            if not n.startswith(prefix):
+                continue
+            for side in _SIDECARS:
+                if n.endswith(side) and _BACKUP_NAME.search(n[:-len(side)]) and n[:-len(side)] not in have:
+                    with contextlib.suppress(OSError):
+                        os.remove(os.path.join(folder, n))
+                        gone.append(n)
     return gone
+
+
+# how many backups of each database are kept (#2587): one number for every
+# backup, manual or scheduled, music, video and the companions. the manual
+# video backup kept 8 and the scheduled one 5, of the same files
+BACKUPS_KEEP_KEY = "database.backups_keep"
+BACKUPS_KEEP_DEFAULT = 5
+BACKUPS_KEEP_RANGE = (1, 50)
+
+
+def backups_to_keep(config=None) -> int:
+    """the admin's number (Settings > System > Backups), 5 when unset"""
+    try:
+        if config is None:
+            from core.settings import config_manager as config
+        value = int(config.get(BACKUPS_KEEP_KEY, BACKUPS_KEEP_DEFAULT))
+    except Exception:  # noqa: BLE001 - unreadable: the default
+        return BACKUPS_KEEP_DEFAULT
+    low, high = BACKUPS_KEEP_RANGE
+    return max(low, min(high, value))
 
 
 def rotate_backups(db_path: str, max_keep: int) -> list:
@@ -148,7 +249,7 @@ def rotate_backups(db_path: str, max_keep: int) -> list:
     newest healthy one), delete the rest with their sidecars, and sweep up
     sidecars left by backups deleted before. returns the backups removed."""
     removed = []
-    for path in prune_backups(list_backups(db_path), max_keep):
+    for path in prune_backups(list_backups(db_path), max_keep, health_check=backup_is_healthy):
         remove_backup(path)
         removed.append(path)
     sweep_backup_leftovers(db_path)
@@ -206,30 +307,49 @@ def _make_self_contained(db_path: str) -> None:
             os.remove(db_path + side)
 
 
-def safe_backup(src_path: str, dst_path: str, *, verify_source: bool = True,
-                verify_result: bool = True, progress=None) -> None:
-    """Back up ``src_path`` to ``dst_path`` via the SQLite Online Backup API,
-    refusing to produce a backup from (or keep a backup of) a corrupt DB.
+def _same_drive(a_dir: str, b_dir: str) -> bool:
+    """both folders on one filesystem. can't tell is yes: the backup is then
+    written in place, as it always was"""
+    try:
+        return os.stat(a_dir).st_dev == os.stat(b_dir).st_dev
+    except OSError:
+        return True
 
-    Raises ``DBIntegrityError`` and removes any partial ``dst_path`` when the
-    source is unhealthy (``verify_source``) or the produced backup fails its
-    own check (``verify_result``). On success ``dst_path`` is a verified-good
-    copy.
 
-    ``progress(stage, done, total)`` hears ``check``, ``copy`` with the bytes
-    copied so far, and ``verify``; given one, the copy runs in steps so there
-    is something to report.
-    """
-    report = progress or (lambda *_: None)
-    if verify_source:
-        report("check", 0, 0)
-    if verify_source and not is_healthy(src_path):
-        # Don't immortalize corruption — surface it so the caller can alert
-        # and, crucially, NOT rotate out the existing good backups.
-        raise DBIntegrityError(
-            f"Refusing to back up: source database failed integrity check ({src_path})"
-        )
+def _db_bytes(path: str) -> int:
+    """a live database's size with its write-ahead log"""
+    total = 0
+    for p in (path, path + "-wal"):
+        with contextlib.suppress(OSError):
+            total += os.path.getsize(p)
+    return total
 
+
+def _staging_path(src_path: str, dst_path: str) -> str:
+    """where a backup bound for another drive is made and checked first:
+    beside the live database, hidden, never named like a backup"""
+    here = os.path.dirname(os.path.abspath(src_path))
+    return os.path.join(here, "." + os.path.basename(dst_path) + _STAGING)
+
+
+def _sweep_stale_staging(src_path: str) -> None:
+    """staging copies left by a backup that was stopped halfway (a restart).
+    only this database's own, by their exact shape"""
+    here = os.path.dirname(os.path.abspath(src_path))
+    prefix = "." + os.path.basename(src_path) + ".backup_"
+    try:
+        names = os.listdir(here)
+    except OSError:
+        return
+    for n in names:
+        if n.startswith(prefix) and n.endswith(_STAGING) and _BACKUP_NAME.search(n[1:-len(_STAGING)]):
+            with contextlib.suppress(OSError):
+                os.remove(os.path.join(here, n))
+
+
+def _snapshot(src_path: str, dst_path: str, progress, report) -> None:
+    """the online backup api's copy of ``src_path`` into ``dst_path``. a
+    copy that fails removes its half-made file"""
     src = dst = None
     try:
         src = sqlite3.connect(src_path)
@@ -239,8 +359,17 @@ def safe_backup(src_path: str, dst_path: str, *, verify_source: bool = True,
         else:
             page = src.execute("PRAGMA page_size").fetchone()[0]
             report("copy", 0, 0)
+            # one snapshot for the whole copy: copied in steps, a write by any
+            # other connection between two steps starts the backup over, and on
+            # a big library that is written to all day it never finished (#2585,
+            # an 8 GB export stuck at 6.1 GB). a read transaction held across
+            # the steps pins the snapshot; in WAL the writers carry on meanwhile
+            src.isolation_level = None
+            src.execute("BEGIN")
+            src.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
             src.backup(dst, pages=_BACKUP_STEP_PAGES, progress=lambda _status, remaining, total:
                        report("copy", (total - remaining) * page, total * page))
+            src.execute("COMMIT")
     except BaseException:
         # connect() already created dst_path; don't leave it behind empty
         _close_quietly(dst)
@@ -252,19 +381,183 @@ def safe_backup(src_path: str, dst_path: str, *, verify_source: bool = True,
         _close_quietly(dst)
         _close_quietly(src)
 
-    _make_self_contained(dst_path)
 
-    if verify_result:
-        report("verify", 0, 0)
-    if verify_result and not is_healthy(dst_path):
-        # The copy itself came out bad — discard it rather than keep a dud.
+def _sha256(path: str) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(_TRANSFER_CHUNK), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _transfer(local: str, dst_path: str, report) -> str:
+    """move a checked backup to its folder on another drive: written in one
+    pass to ``<dst>.partial``, flushed to the drive, its size and sha-256
+    read back and compared, then renamed into place in that folder. a copy
+    that falls short, or doesn't read back the same, is removed and raises
+    OSError: the backups already there are untouched. returns the sha-256"""
+    import hashlib
+    partial = dst_path + _PARTIAL
+    total = os.path.getsize(local)
+    h = hashlib.sha256()
+    done = 0
+    try:
+        report("transfer", 0, total)
+        with open(local, "rb") as fi, open(partial, "wb") as fo:
+            for chunk in iter(lambda: fi.read(_TRANSFER_CHUNK), b""):
+                fo.write(chunk)
+                h.update(chunk)
+                done += len(chunk)
+                report("transfer", done, total)
+            fo.flush()
+            os.fsync(fo.fileno())
+        digest = h.hexdigest()
+        if os.path.getsize(partial) != total:
+            raise OSError(f"The copy in the backup folder came out short ({dst_path})")
+        report("confirm", 0, 0)
+        if _sha256(partial) != digest:
+            raise OSError(f"The copy in the backup folder doesn't match the checked backup ({dst_path})")
+        os.replace(partial, dst_path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(partial)
+        raise
+    # the rename itself, flushed (best effort: not every share allows it)
+    with contextlib.suppress(OSError, AttributeError):
+        fd = os.open(os.path.dirname(os.path.abspath(dst_path)), os.O_RDONLY)
         try:
-            os.remove(dst_path)
-        except OSError:
-            pass
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    return digest
+
+
+def _write_verified(dst_path: str, sha256: Optional[str]) -> None:
+    """what the check found, beside the backup: the rotation trusts a backup
+    whose size still matches instead of reading it all again (#2599)"""
+    import json
+    import time
+    try:
+        with open(dst_path + _VERIFIED, "w") as f:
+            json.dump({"size": os.path.getsize(dst_path), "sha256": sha256,
+                       "checked": int(time.time())}, f)
+    except OSError as e:
+        logger.debug("backup check record not written for %s: %s", dst_path, e)
+
+
+def backup_is_healthy(path: str) -> bool:
+    """a backup the rotation may protect as the newest good one: its own
+    check record when the file still has the size it was checked at (a
+    backup on a network share is not read through again, #2599), else the
+    full check, as before (backups made before the record existed)"""
+    import json
+    try:
+        with open(path + _VERIFIED) as f:
+            record = json.load(f)
+        if int(record.get("size") or -1) == os.path.getsize(path):
+            return True
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return is_healthy(path)
+
+
+@contextlib.contextmanager
+def readable_copy(backup_path: str, beside: str):
+    """the file to check and restore ``backup_path`` from: the backup itself
+    when it is on the same drive as ``beside`` (the live database), else a
+    copy read over in one pass beside it, removed afterwards (#2599: the
+    integrity check reads pages all over the file, and over NFS that took
+    an hour). no room for the copy: the backup itself, as before"""
+    import shutil
+    here = os.path.dirname(os.path.abspath(beside))
+    if _same_drive(os.path.dirname(os.path.abspath(backup_path)), here):
+        yield backup_path
+        return
+    local = os.path.join(here, "." + os.path.basename(backup_path) + ".restore-check")
+    try:
+        size = os.path.getsize(backup_path)
+        # an old backup still in wal mode keeps part of itself in its -wal:
+        # a copy of the main file alone would lose it
+        has_wal = os.path.getsize(backup_path + "-wal") > 0 if os.path.exists(backup_path + "-wal") else False
+    except OSError:
+        yield backup_path
+        return
+    if has_wal or room_for(local, size) is not None:
+        yield backup_path
+        return
+    try:
+        shutil.copyfile(backup_path, local)
+        yield local
+    finally:
+        for leftover in (local, local + "-wal", local + "-shm"):
+            with contextlib.suppress(OSError):
+                os.remove(leftover)
+
+
+def safe_backup(src_path: str, dst_path: str, *, verify_source: bool = True,
+                verify_result: bool = True, progress=None) -> None:
+    """Back up ``src_path`` to ``dst_path`` via the SQLite Online Backup API,
+    refusing to produce a backup from (or keep a backup of) a corrupt DB.
+
+    Raises ``DBIntegrityError`` and removes any partial ``dst_path`` when the
+    source is unhealthy (``verify_source``) or the produced backup fails its
+    own check (``verify_result``). On success ``dst_path`` is a verified-good
+    copy.
+
+    A backup bound for another drive (a NAS, #2599) is made and checked
+    beside the live database first, then moved over in one pass and read
+    back: SQLite's check reads pages all over the file, and over NFS it sat
+    for an hour on an 8 GB backup. Without the local room it is made in
+    place, as before.
+
+    ``progress(stage, done, total)`` hears ``check``, ``copy`` with the bytes
+    copied so far, and ``verify``; a backup moved to another drive also
+    ``transfer`` with its bytes and ``confirm``. given one, the copy runs in
+    steps so there is something to report.
+    """
+    report = progress or (lambda *_: None)
+    if verify_source:
+        report("check", 0, 0)
+    if verify_source and not is_healthy(src_path):
+        # Don't immortalize corruption — surface it so the caller can alert
+        # and, crucially, NOT rotate out the existing good backups.
         raise DBIntegrityError(
-            f"Backup produced a corrupt file and was discarded ({dst_path})"
+            f"Refusing to back up: source database failed integrity check ({src_path})"
         )
+
+    staged = None
+    dst_dir = os.path.dirname(os.path.abspath(dst_path))
+    if not _same_drive(os.path.dirname(os.path.abspath(src_path)), dst_dir):
+        _sweep_stale_staging(src_path)
+        candidate = _staging_path(src_path, dst_path)
+        short = room_for(candidate, _db_bytes(src_path))
+        if short is None:
+            staged = candidate
+        else:
+            logger.warning("Backup of %s made straight in the backup folder (no room beside the "
+                           "database to check it first): %s", src_path, short)
+    work = staged or dst_path
+    try:
+        _snapshot(src_path, work, progress, report)
+        _make_self_contained(work)
+
+        if verify_result:
+            report("verify", 0, 0)
+        if verify_result and not is_healthy(work):
+            # The copy itself came out bad — discard it rather than keep a dud.
+            with contextlib.suppress(OSError):
+                os.remove(work)
+            raise DBIntegrityError(
+                f"Backup produced a corrupt file and was discarded ({dst_path})"
+            )
+        digest = _transfer(staged, dst_path, report) if staged else None
+    finally:
+        if staged:
+            with contextlib.suppress(OSError):
+                os.remove(staged)
+    if verify_result:
+        _write_verified(dst_path, digest)
 
 
 def prune_backups(backup_paths, max_keep: int,

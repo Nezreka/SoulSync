@@ -110,6 +110,15 @@ def _bounded_cache_set(cache, key, value, max_entries: int) -> None:
             cache.popitem(last=False)
 
 
+def _whole_count(value) -> Optional[int]:
+    """a positive song count, or None (a total can arrive as '12' or '3/12')"""
+    try:
+        count = int(str(value).split('/')[-1])
+    except (TypeError, ValueError):
+        return None
+    return count if count > 0 else None
+
+
 def _call_source_lookup(label: str, func, *args, **kwargs):
     # Timed: these lookups are where import post-processing silently stalls
     # when an upstream is sick or contended (measured 4m+/track against a
@@ -141,9 +150,14 @@ SOURCE_TAG_CONFIG = {
     "MUSICBRAINZ_RELEASEGROUPID": "musicbrainz.tags.release_group_id",
     "MUSICBRAINZ_ALBUMARTISTID": "musicbrainz.tags.album_artist_id",
     "MUSICBRAINZ_RELEASETRACKID": "musicbrainz.tags.release_track_id",
+    "MUSICBRAINZ_WORKID": "musicbrainz.tags.work_id",
+    "MUSICBRAINZ_LABELID": "musicbrainz.tags.label_id",
+    "ACOUSTID_ID": "acoustid.tags.id",
     "RELEASETYPE": "musicbrainz.tags.release_type",
     "ORIGINALDATE": "musicbrainz.tags.original_date",
     "ORIGINALYEAR": "musicbrainz.tags.original_date",
+    "ORIGINALALBUM": "musicbrainz.tags.original_album",
+    "DISCSUBTITLE": "musicbrainz.tags.disc_subtitle",
     "DATE": "musicbrainz.tags.release_date",
     "LABEL": "musicbrainz.tags.label",
     "ARTISTSORT": "musicbrainz.tags.artist_sort",
@@ -159,6 +173,7 @@ SOURCE_TAG_CONFIG = {
     "ASIN": "musicbrainz.tags.asin",
     "DEEZER_TRACK_ID": "deezer.tags.track_id",
     "DEEZER_ARTIST_ID": "deezer.tags.artist_id",
+    "DEEZER_ALBUM_ID": "deezer.tags.album_id",
     "JIOSAAVN_TRACK_ID": "jiosaavn.tags.track_id",
     "JIOSAAVN_ARTIST_ID": "jiosaavn.tags.artist_id",
     "JIOSAAVN_ALBUM_ID": "jiosaavn.tags.album_id",
@@ -184,10 +199,15 @@ ID3_TAG_MAP = {
     "MUSICBRAINZ_RELEASEGROUPID": ("TXXX", "MusicBrainz Release Group Id"),
     "MUSICBRAINZ_ALBUMARTISTID": ("TXXX", "MusicBrainz Album Artist Id"),
     "MUSICBRAINZ_RELEASETRACKID": ("TXXX", "MusicBrainz Release Track Id"),
+    "MUSICBRAINZ_WORKID": ("TXXX", "MusicBrainz Work Id"),
+    "MUSICBRAINZ_LABELID": ("TXXX", "MusicBrainz Label Id"),
+    "ACOUSTID_ID": ("TXXX", "Acoustid Id"),
     "RELEASETYPE": ("TXXX", "MusicBrainz Album Type"),
     "RELEASESTATUS": ("TXXX", "MusicBrainz Album Status"),
     "RELEASECOUNTRY": ("TXXX", "MusicBrainz Album Release Country"),
     "ORIGINALDATE": ("TDOR", None),
+    "ORIGINALALBUM": ("TOAL", None),
+    "DISCSUBTITLE": ("TSST", None),
     "MEDIA": ("TMED", None),
     "ARTISTS": ("TXXX", "Artists"),
     "ORIGINALYEAR": ("TXXX", "originalyear"),
@@ -211,6 +231,9 @@ MP4_TAG_MAP = {
     "MUSICBRAINZ_RELEASEGROUPID": "MusicBrainz Release Group Id",
     "MUSICBRAINZ_ALBUMARTISTID": "MusicBrainz Album Artist Id",
     "MUSICBRAINZ_RELEASETRACKID": "MusicBrainz Release Track Id",
+    "MUSICBRAINZ_WORKID": "MusicBrainz Work Id",
+    "MUSICBRAINZ_LABELID": "MusicBrainz Label Id",
+    "ACOUSTID_ID": "Acoustid Id",
     "RELEASETYPE": "MusicBrainz Album Type",
     "RELEASESTATUS": "MusicBrainz Album Status",
     "RELEASECOUNTRY": "MusicBrainz Album Release Country",
@@ -503,6 +526,44 @@ def _process_musicbrainz_source(pp: dict, metadata: dict, cfg, runtime, track_ti
     if artist_result and artist_result.get("mbid"):
         pp["artist_mbid"] = artist_result["mbid"]
         pp["id_tags"]["MUSICBRAINZ_ARTIST_ID"] = pp["artist_mbid"]
+    # Phase 10: when preferred_script is english or romanised, resolve MusicBrainz
+    # artist aliases (with locale + primary) and apply the preferred script name
+    # before on_resolved writes core tags.
+    if pp.get("artist_mbid") and hasattr(mb_service, "resolve_artist_aliases_detailed"):
+        try:
+            from core.metadata.script_preference import (
+                get_preferred_script,
+                normalize_script_preference,
+                select_preferred_name,
+            )
+            raw_pref = cfg.get("metadata_enhancement.preferred_script", None) if cfg else None
+            pref_script = (
+                normalize_script_preference(raw_pref)
+                if raw_pref is not None
+                else get_preferred_script()
+            )
+            if pref_script in ("english", "romanised"):
+                detailed_aliases = mb_service.resolve_artist_aliases_detailed(pp["artist_mbid"])
+                if detailed_aliases:
+                    cur_artist = metadata.get("artist") or track_artist_name
+                    chosen = select_preferred_name(
+                        cur_artist, aliases=detailed_aliases, preference=pref_script
+                    )
+                    if chosen and chosen != cur_artist:
+                        metadata["artist"] = chosen
+                        if metadata.get("_artists_list"):
+                            metadata["_artists_list"] = [
+                                chosen if a == cur_artist else a for a in metadata["_artists_list"]
+                            ]
+                        if metadata.get("album_artist") == cur_artist:
+                            metadata["album_artist"] = chosen
+                        if metadata.get("_album_artists_list"):
+                            metadata["_album_artists_list"] = [
+                                chosen if a == cur_artist else a
+                                for a in metadata["_album_artists_list"]
+                            ]
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Preferred script alias resolution skipped: %s", exc)
     # §2.4 gating: when MusicBrainz's own artist lookup came back
     # empty, pp["artist_mbid"] can only have been seeded by the
     # depot consult (a promoted artist MBID) — and it GATES the
@@ -610,7 +671,11 @@ def _process_musicbrainz_source(pp: dict, metadata: dict, cfg, runtime, track_ti
                             if b_res and b_res[0].get("id"):
                                 release_mbid = b_res[0]["id"]
                         if not release_mbid:
-                            rc_result = _call_source_lookup("MusicBrainz release", mb_service.match_release, album_name_for_mb, artist_name)
+                            # the synced release's song count tells same-titled
+                            # releases apart (a digital album and its vinyl, #2475)
+                            rc_result = _call_source_lookup("MusicBrainz release", mb_service.match_release,
+                                                            album_name_for_mb, artist_name,
+                                                            track_count=_whole_count(metadata.get("total_tracks")))
                             if rc_result and rc_result.get("mbid"):
                                 release_mbid = rc_result["mbid"]
 
@@ -1864,10 +1929,16 @@ def _apply_metadata_reference(metadata: dict, reference: dict) -> None:
         metadata['_artists_list'] = list(ref_artists)
     if reference.get('artist_name'):
         metadata['_album_artists_list'] = [reference['artist_name']]
+    disc_number = reference.get('disc_number') or metadata['disc_number']
+    total_discs = reference.get('total_discs') or metadata.get('total_discs')
+    # the library knows a total only once every song of the edition is on it,
+    # which a partly owned album usually isn't at import time (#2474). the
+    # import's own count is the whole album's, so it only stands in on disc 1
+    # of an album with no second disc known
+    total_tracks = reference.get('track_count') or (
+        metadata.get('total_tracks') if (total_discs or 1) == 1 and (disc_number or 1) == 1 else None)
     metadata.update(track_number=reference.get('track_number') or metadata['track_number'],
-                    total_tracks=reference.get('track_count'),
-                    disc_number=reference.get('disc_number') or metadata['disc_number'],
-                    total_discs=reference.get('total_discs') or metadata.get('total_discs'))
+                    total_tracks=total_tracks, disc_number=disc_number, total_discs=total_discs)
 
 
 def _write_embedded_metadata(audio_file, metadata: dict, pp: dict, cfg, symbols):
@@ -2123,6 +2194,12 @@ def _write_embedded_metadata(audio_file, metadata: dict, pp: dict, cfg, symbols)
 
 def _update_album_year_in_database(db, metadata: dict, release_year) -> None:
     if db is None:
+        return
+    # no year found for the release: nothing to write (int(None) was logged
+    # as an error for every such import)
+    try:
+        release_year = int(release_year)
+    except (TypeError, ValueError):
         return
 
     try:
@@ -2786,6 +2863,21 @@ def extract_source_metadata(context: dict, artist: dict, album_info: dict) -> di
                                 len(all_artists), len(upgraded), upgraded,
                             )
                             all_artists = upgraded
+                            # #2486: the full list, with deezer's ids, for the
+                            # library's credits (autolink adds the guests the
+                            # library is missing; the tags alone had them)
+                            from core.deezer_client import contributor_names
+                            raw = (full.get("raw_data") or {}).get("contributors") or []
+                            credits, seen = [], set()
+                            for c in raw if isinstance(raw, list) else []:
+                                if isinstance(c, dict) and c.get("id") and c.get("name") \
+                                        and str(c["id"]) not in seen:
+                                    seen.add(str(c["id"]))
+                                    credits.append({"id": str(c["id"]), "name": str(c["name"])})
+                            if len(credits) > 1 and contributor_names(raw, "") == [c["name"] for c in credits]:
+                                context["_source_track_credits"] = {
+                                    "source": "deezer", "track_id": str(source_ids["track_id"]),
+                                    "artists": credits}
             except Exception as e:
                 logger.debug("Deezer contributors upgrade failed: %s", e)
 

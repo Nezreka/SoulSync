@@ -1,27 +1,25 @@
-**SoulSync 3.7.2 is out** :musical_note:
+**SoulSync 3.7.3 is out** :musical_note:
 
-**Light mode and themes.** Light, dim, dark, OLED and twelve more (Nord, Catppuccin, Synthwave, Game Boy...) everywhere, per profile. Dark stays the default.
+**Tagging v2.** The full Picard field set, lyrics and the best cover in every format, per-field locks, a preview before any write and one-click undo, plus Tag Health and Make it perfect.
 
-**Ratings and reviews.** Half stars and reviews on anything the player plays, with spoilers blurred and a quick "how was it?" at the credits.
+**The music player.** Karaoke lyrics with translation, AutoMix with gapless albums and DJ mode, a quality chip, a 10-band EQ with AutoEQ presets, album rails and song radio on the web.
 
-**The player.** Resume or Start over, Auto quality, scrubber previews, richer person pages, collections on Home and in the Guide, and ALAC, AIFF, WAV and WMA in the browser.
+**Paste a music link.** Spotify, Tidal, Qobuz, YouTube, Bandcamp and more, in any search box: play, wish or download it.
 
-**Smart background work.** Analysis, loudness and thumbnails run when the server is quiet.
+**Year in Listening.** A new beat-synced story with music videos, trading cards and a keepsake card studio.
 
-**Discover, Charts and News.** Your country's charts, news for your artists, concerts near you and a release calendar.
+**Music apps.** Artists and albums you don't own, an album's missing tracks, more Discover lists as playlists, and edits made in your apps kept on your playlists.
 
-**Remote access behind CGNAT.** Guided Tailscale and Cloudflare Tunnel setup.
+**Video.** A movie in two libraries, Leaving Soon, download cleanup, Play buttons, .strm folders, an audio language fallback and wishlist search.
 
-**Backups, Tasks and Security.** One-file backups, every worker in one list, confirm it's you and per-profile API keys.
+**Downloads.** Search grabs from torrents and usenet now import, files finish in hidden staging, and one status read per torrent client.
 
-**Downloads and requests.** Clients and folders per library (#2415), per-source pacing (#2414), a fuller Requests page (#2416) and Use a file I have.
+**Library and more.** Keep only the songs you like, ReadMeABook audiobook requests filled by SoulSync, Plex Home users picked at sign in, genre-sorted libraries, suggested songs in your playlists, ReplayGain on a night schedule, kids profiles kept off explicit music and shared household weather.
 
-**Music.** Sonic Adventure and radio from any song, Whisper lyrics that can hear just the singer, and tags written where every player reads them.
+**Backups.** A backup folder of your own, how many to keep, a full export that finishes on a busy library, and SQLite 3.54.1 in Docker.
 
-**One writer for your files.** Repair jobs fix the library and Re-tag writes the files (#2449, thanks @nick2000713).
+**Big libraries.** Repair jobs, Navidrome updates and the wishlist keep up on a million files, and a stuck database write can't hang the server.
 
-**Player app 0.7.6.** Radio, Sonic Adventure, an equalizer, smart filters and chapters.
-
-**Fixes.** #2387 to #2453: EPs keep their album (#2451, thanks @mvanhorn), season packs import (#2450), Update yt-dlp on uv installs (#2452), torrent clients with no saved type (#2453), player episode wishes with posters, a Top 10 weighed by votes, app playlist covers, whole Tidal albums (#2443), the lossless check (#2444) and Docker pairing ports. Thanks @fuzzcrash, @Beehtrix and @SeadogsBooty.
+**Fixes.** #2454 to #2631. Thanks @DCFrost, @hedigrrr1, @nick2000713, @savemosca, @TaunGadd, @zhyph, @Gambit-Checkmate, @SHANNWD, @Gamttae and @rogerr90 for PRs, and @PfannkuchenWolf, @SeadogsBooty, @cremonies, @QT3496, @katdotmov and everyone who reported.
 
 Full notes on GitHub.

@@ -186,6 +186,67 @@ def test_a_wishlist_row_without_a_match_is_marked_and_left_alone(db, worker):
     assert worker._get_next_item() is None
 
 
+def _locked_writes(worker, monkeypatch, times):
+    """the next ``times`` wishlist writes fail the way a busy database fails
+    them (database is locked), the rest go through"""
+    import sqlite3
+    real = worker.mb_service.db._get_connection
+    left = {"n": times}
+
+    class _Conn:
+        def __init__(self, conn):
+            self._conn = conn
+
+        def execute(self, sql, *args):
+            if "UPDATE wishlist_tracks" in sql and left["n"] > 0:
+                left["n"] -= 1
+                raise sqlite3.OperationalError("database is locked")
+            return self._conn.execute(sql, *args)
+
+        def __getattr__(self, name):
+            return getattr(self._conn, name)
+
+        def __enter__(self):
+            self._conn.__enter__()
+            return self
+
+        def __exit__(self, *exc):
+            return self._conn.__exit__(*exc)
+
+    monkeypatch.setattr(worker.mb_service.db, "_get_connection", lambda *a, **k: _Conn(real(*a, **k)))
+    monkeypatch.setattr(worker, "_UNSAVED_PAUSE_S", 0)
+
+
+def _wishlist_row(db):
+    with db._get_connection() as conn:
+        row = conn.execute("SELECT musicbrainz_release_group_id, musicbrainz_match_status"
+                           " FROM wishlist_tracks").fetchone()
+    return tuple(row)
+
+
+def test_a_wishlist_match_that_couldnt_be_saved_isnt_called_done(db, worker, monkeypatch):
+    """#2601: the write failed with database is locked and 'Matched' was
+    logged anyway. the match is held, the row stays unmarked, and the next
+    pass saves it without asking musicbrainz again"""
+    _wishlist(db, {"id": "sp1", "name": "Song", "artists": [{"name": "A"}],
+                   "album": {"name": "Album A", "artists": [{"name": "The Testers"}]}})
+    worker.mb_service.match_release = MagicMock(return_value={"mbid": REL, "release_group_mbid": RG})
+    _locked_writes(worker, monkeypatch, times=1)
+    assert worker.mb_service.update_wishlist_release_group(1, RG, "matched") is False
+    _locked_writes(worker, monkeypatch, times=1)
+    worker._process_item(worker._get_next_item())
+    assert _wishlist_row(db) == (None, None)
+    assert worker.stats["matched"] == 0 and worker.stats["errors"] == 1
+    # the next pass: the same row, saved from the held answer
+    item = worker._get_next_item()
+    assert item["type"] == "wishlist"
+    worker._process_item(item)
+    assert worker.mb_service.match_release.call_count == 1
+    assert _wishlist_row(db) == (RG, "matched")
+    assert worker.stats["matched"] == 1
+    assert worker._get_next_item() is None
+
+
 def test_a_wishlist_row_that_already_carries_a_group_skips_the_search(db, worker):
     _wishlist(db, {"id": "sp1", "name": "Song", "musicbrainz_release_group_id": RG, "album": {"name": "A"}})
     worker.mb_service.match_release = MagicMock()

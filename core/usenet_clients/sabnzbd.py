@@ -320,6 +320,7 @@ class SABnzbdAdapter:
             size=size_bytes,
             downloaded=max(0, downloaded_bytes),
             download_speed=0,  # queue endpoint doesn't include per-slot speed
+            speed_known=False,
             eta=eta,
             category=slot.get('cat'),
             waiting_in_queue=(slot.get('status') or '').lower() in _SAB_WAITING_STATES,

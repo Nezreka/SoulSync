@@ -890,6 +890,9 @@ class QobuzClient(DownloadSourcePlugin):
         ``get_user_favorite_tracks`` so the Sync page can treat
         favorites as just another playlist card (same pattern as
         Tidal's ``tidal-favorites``).
+
+        Return None if any page fails or ends before its reported total;
+        a partial response must not replace an existing mirrored playlist.
         """
         if not self.is_authenticated():
             logger.warning("Qobuz not authenticated — cannot fetch playlist")
@@ -897,6 +900,8 @@ class QobuzClient(DownloadSourcePlugin):
 
         if str(playlist_id) == self.QOBUZ_FAVORITES_ID:
             tracks = self.get_user_favorite_tracks()
+            if tracks is None:
+                return None
             return {
                 'id': self.QOBUZ_FAVORITES_ID,
                 'name': self.QOBUZ_FAVORITES_NAME,
@@ -913,6 +918,7 @@ class QobuzClient(DownloadSourcePlugin):
         tracks: List[Dict[str, Any]] = []
         offset = 0
         playlist_meta: Optional[Dict] = None
+        last_short = False
         while True:
             data = self._api_request('playlist/get', {
                 'playlist_id': playlist_id,
@@ -921,7 +927,8 @@ class QobuzClient(DownloadSourcePlugin):
                 'offset': offset,
             })
             if not data:
-                break
+                logger.warning(f"Qobuz playlist {playlist_id} fetch failed at offset {offset}")
+                return None
 
             if playlist_meta is None:
                 playlist_meta = data
@@ -929,6 +936,16 @@ class QobuzClient(DownloadSourcePlugin):
             track_container = data.get('tracks') or {}
             items = track_container.get('items', []) or []
             if not items:
+                if offset < int(track_container.get('total', offset) or 0) and not last_short:
+                    logger.warning(f"Qobuz playlist {playlist_id} ended before its track total at offset {offset}")
+                    return None
+                if offset < int(track_container.get('total', offset) or 0):
+                    # a short page, then an answered empty one: the list ends
+                    # here and qobuz's total counts tracks it won't list (gone
+                    # from the catalogue). failing here kept the mirror stale
+                    # forever, without a word (#2484 review)
+                    logger.info(f"Qobuz playlist {playlist_id} lists {offset} of the {track_container.get('total')} "
+                                "tracks its total counts; the rest aren't available")
                 break
 
             for raw in items:
@@ -938,8 +955,13 @@ class QobuzClient(DownloadSourcePlugin):
                     logger.debug(f"Skipping malformed Qobuz playlist track: {exc}")
 
             total = int(track_container.get('total', len(tracks)) or len(tracks))
+            # a short page that was asked for the end of the list: an empty
+            # page after it means the list ends there. a short page mid-list
+            # is qobuz's ~50 cap, and an empty one after it is a failure
+            last_short = (len(items) < self._PLAYLIST_PAGE_SIZE
+                          and offset + self._PLAYLIST_PAGE_SIZE >= total)
             offset += len(items)
-            if offset >= total or len(items) < self._PLAYLIST_PAGE_SIZE:
+            if offset >= total:
                 break
 
         if playlist_meta is None:
@@ -952,7 +974,7 @@ class QobuzClient(DownloadSourcePlugin):
         logger.info(f"Retrieved Qobuz playlist '{normalized['name']}' with {len(tracks)} tracks")
         return normalized
 
-    def get_user_favorite_tracks(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+    def get_user_favorite_tracks(self, limit: Optional[int] = None) -> Optional[List[Dict[str, Any]]]:
         """Fetch the authenticated user's favorited tracks.
 
         Mirrors ``TidalClient.get_collection_tracks`` — the Sync page's
@@ -960,13 +982,17 @@ class QobuzClient(DownloadSourcePlugin):
         fetches the full favorites collection so the card count and the
         discovered track list cannot silently diverge. Pass ``limit`` for
         explicit capped callers.
+
+        Return None when unauthenticated or when any requested page fails;
+        an empty list represents a successfully fetched empty collection.
         """
         if not self.is_authenticated():
             logger.warning("Qobuz not authenticated — cannot list favorite tracks")
-            return []
+            return None
 
         tracks: List[Dict[str, Any]] = []
         offset = 0
+        last_short = False
         while True:
             page_size = self._PLAYLIST_PAGE_SIZE if limit is None else min(self._PLAYLIST_PAGE_SIZE, limit - len(tracks))
             if page_size <= 0:
@@ -978,11 +1004,19 @@ class QobuzClient(DownloadSourcePlugin):
                 'offset': offset,
             })
             if not data:
-                break
+                logger.warning(f"Qobuz favorite tracks fetch failed at offset {offset}")
+                return None
 
             container = data.get('tracks') or {}
             items = container.get('items', []) or []
             if not items:
+                if offset < int(container.get('total', offset) or 0) and not last_short:
+                    logger.warning(f"Qobuz favorite tracks ended before their track total at offset {offset}")
+                    return None
+                if offset < int(container.get('total', offset) or 0):
+                    # a short page, then an answered empty one: the end (see get_playlist)
+                    logger.info(f"Qobuz favorites list {offset} of the {container.get('total')} tracks "
+                                "their total counts; the rest aren't available")
                 break
 
             for raw in items:
@@ -992,8 +1026,9 @@ class QobuzClient(DownloadSourcePlugin):
                     logger.debug(f"Skipping malformed Qobuz favorite track: {exc}")
 
             total = int(container.get('total', len(tracks)) or len(tracks))
+            last_short = len(items) < page_size and offset + page_size >= total   # see get_playlist
             offset += len(items)
-            if offset >= total or len(items) < page_size:
+            if offset >= total:
                 break
             if limit is not None and len(tracks) >= limit:
                 break

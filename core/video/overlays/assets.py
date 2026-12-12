@@ -87,6 +87,13 @@ class AssetStore:
         if d.is_dir():
             shutil.rmtree(d, ignore_errors=True)
 
+    def item_ids(self, kind: str) -> list:
+        """the item ids with stored art (a base or a backup) for ``kind``"""
+        d = self.root / str(kind)
+        if not d.is_dir():
+            return []
+        return [int(p.name) for p in d.iterdir() if p.is_dir() and p.name.isdigit()]
+
     # ── uploaded template images (logos/ribbons a user drops in) ──────────────
     def _uploads_dir(self) -> Path:
         return self.root / "_uploads"
@@ -183,3 +190,51 @@ class AssetStore:
                 f.unlink()
             except OSError:
                 pass
+
+
+# the overlay art kept per title, by the table its id belongs to
+_ITEM_TABLES = {"movie": "movies", "show": "shows", "season": "seasons", "episode": "episodes"}
+
+
+def sweep_orphan_assets(conn, store: "AssetStore | None" = None) -> int:
+    """Drop the stored base and backup posters of titles that are gone.
+
+    ids are reused (no AUTOINCREMENT), and the applier reads a stored base
+    first: a new title with a removed title's id would get that title's
+    poster burned in and pushed, and removing overlays would restore the
+    wrong backup. ``conn`` is a video database connection. Returns how many
+    title folders went. Best-effort per kind.
+
+    the folder swept is the one beside THAT database (where default_root puts
+    it for the live one): judging another library's folder by this database
+    would throw away every poster it holds."""
+    if store is None:
+        try:
+            row = conn.execute("PRAGMA database_list").fetchone()
+            path = row[2] if row else ""
+        except Exception:   # noqa: BLE001
+            path = ""
+        if not path:
+            return 0      # an in-memory database has no folder of its own
+        store = AssetStore(Path(path).resolve().parent / "video_poster_assets")
+    removed = 0
+    for kind, table in _ITEM_TABLES.items():
+        ids = store.item_ids(kind)
+        if not ids:
+            continue
+        try:
+            live = set()
+            for i in range(0, len(ids), 500):
+                chunk = ids[i:i + 500]
+                live.update(int(r[0]) for r in conn.execute(
+                    "SELECT id FROM %s WHERE id IN (%s)" % (table, ",".join("?" * len(chunk))), chunk))
+        except Exception:   # noqa: BLE001 - can't tell what's live: keep everything
+            logger.debug("overlay asset sweep: %s lookup failed", kind, exc_info=True)
+            continue
+        for item_id in ids:
+            if item_id not in live:
+                store.clear(kind, item_id)
+                removed += 1
+    if removed:
+        logger.info("Overlay assets: %d removed title(s)' stored posters dropped", removed)
+    return removed

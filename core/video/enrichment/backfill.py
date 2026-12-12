@@ -204,9 +204,14 @@ class VideoBackfillWorker:
 
     # ── loop ──────────────────────────────────────────────────────────────────
     def _run(self):
+        from core.video import background_gate
         while not self.should_stop:
             if self.paused:
                 self._stop.wait(1.0)
+                continue
+            if background_gate.paused():
+                # nobody uses video and an admin paused it (#2523)
+                self._stop.wait(30.0)
                 continue
             if not self.enabled:
                 self._stop.wait(self.ENABLED_TTL)

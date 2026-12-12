@@ -713,13 +713,30 @@ def test_every_field_in_the_table_reads_back_what_was_written(tmp_path, ext, nam
     path = _audio(tmp_path, ext)
     audio = _open(path)
     kind = tagfields.FIELDS[name].kind
-    text = "2001-02-03" if name == "date" else "value one"     # an ID3 date frame holds only a date
-    value = True if kind == "flag" else 120 if kind == "int" else text
+    if name in ("date", "originaldate"):
+        text = "2001-02-03"  # ID3 date frames (TDRC/TDOR) hold only a date
+    elif kind == "sylt":
+        text = "[00:01.00]value one"
+    else:
+        text = "value one"
+    if kind == "flag":
+        value = True
+    elif kind == "int":
+        value = 120
+    elif kind == "advisory":
+        value = 1
+    else:
+        value = text
     assert tagfields.write(audio, SYMBOLS, name, value) is True
     audio.save()
     back = tagfields.read(_open(path), SYMBOLS, name)
-    assert back == (["True"] if kind == "flag" and ext == "m4a" else ["1"] if kind == "flag"
-                    else ["120"] if kind == "int" else [text])
+    expected = (
+        ["True"] if kind == "flag" and ext == "m4a"
+        else ["1"] if kind in ("flag", "advisory")
+        else ["120"] if kind == "int"
+        else [text]
+    )
+    assert back == expected
     again = _open(path)
     assert tagfields.remove(again, SYMBOLS, name) is True
     again.save()

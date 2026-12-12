@@ -88,6 +88,162 @@ def _install_api_responder(client, responder):
     client._api_request = responder  # type: ignore[method-assign]
 
 
+def _refresh_page(items, total):
+    return {'id': 'X', 'name': 'Favorites', 'tracks': {'items': items, 'total': total}}
+
+
+def _refresh_tracks(count):
+    return [
+        {'id': i, 'title': f'Track {i}', 'performer': {'name': 'Artist'},
+         'album': {'title': 'Album', 'image': {}}, 'duration': 100}
+        for i in range(count)
+    ]
+
+
+@pytest.mark.parametrize('playlist_id', ['X', 'qobuz-favorites'])
+@pytest.mark.parametrize('failed_offset', [0, 100])
+@pytest.mark.parametrize('failed_page', [None, {}, {'tracks': {'items': [], 'total': 150}}])
+def test_get_playlist_rejects_failed_or_incomplete_pages(
+    authed_client, playlist_id, failed_offset, failed_page,
+):
+    offsets = []
+
+    def responder(endpoint, params=None):
+        offsets.append(params['offset'])
+        if params['offset'] == failed_offset:
+            return failed_page
+        return _refresh_page(_refresh_tracks(100), 150)
+
+    _install_api_responder(authed_client, responder)
+    assert authed_client.get_playlist(playlist_id) is None
+    assert offsets == ([0] if failed_offset == 0 else [0, 100])
+
+
+@pytest.mark.parametrize('playlist_id', ['X', 'qobuz-favorites'])
+def test_a_short_page_then_an_answered_empty_one_is_the_end(authed_client, playlist_id):
+    """qobuz's total can count tracks it won't list. after a short page, an
+    answered empty page is the end of the list, not a failure that kept the
+    mirror stale forever (#2484 review)"""
+    def responder(endpoint, params=None):
+        if params['offset'] == 0:
+            return _refresh_page(_refresh_tracks(100), 150)
+        if params['offset'] == 100:
+            return _refresh_page(_refresh_tracks(40), 150)     # short
+        return _refresh_page([], 150)                          # answered, empty
+
+    _install_api_responder(authed_client, responder)
+    playlist = authed_client.get_playlist(playlist_id)
+    assert playlist is not None and len(playlist['tracks']) == 140
+
+
+@pytest.mark.parametrize('playlist_id', ['X', 'qobuz-favorites'])
+def test_a_short_page_mid_list_then_an_empty_one_is_still_a_failure(authed_client, playlist_id):
+    """a short page that wasn't asked for the end (qobuz's ~50 cap on a 500
+    track list) followed by an empty one is a broken answer, not the end"""
+    def responder(endpoint, params=None):
+        if params['offset'] == 0:
+            return _refresh_page(_refresh_tracks(50), 500)     # capped, mid-list
+        return _refresh_page([], 500)
+
+    _install_api_responder(authed_client, responder)
+    assert authed_client.get_playlist(playlist_id) is None
+
+
+@pytest.mark.parametrize('playlist_id', ['X', 'qobuz-favorites'])
+def test_get_playlist_accepts_successfully_empty_collection(authed_client, playlist_id):
+    _install_api_responder(authed_client, lambda *a, **kw: _refresh_page([], 0))
+    playlist = authed_client.get_playlist(playlist_id)
+    assert playlist is not None
+    assert playlist['tracks'] == []
+    assert playlist['track_count'] == 0
+
+
+def test_get_user_favorite_tracks_failure_is_not_empty(qobuz_client_module, authed_client):
+    module, config = qobuz_client_module
+    _install_api_responder(authed_client, lambda *a, **kw: None)
+    assert authed_client.get_user_favorite_tracks() is None
+    config.clear()
+    unauthenticated = module.QobuzClient()
+    assert not unauthenticated.is_authenticated()
+    assert unauthenticated.get_user_favorite_tracks() is None
+
+
+@pytest.mark.parametrize('playlist_id', ['X', 'qobuz-favorites'])
+def test_get_playlist_follows_short_pages_with_remaining_tracks(authed_client, playlist_id):
+    offsets = []
+    raw_tracks = _refresh_tracks(75)
+
+    def responder(endpoint, params=None):
+        offset = params['offset']
+        offsets.append(offset)
+        return _refresh_page(raw_tracks[offset:offset + 50], 75)
+
+    _install_api_responder(authed_client, responder)
+    playlist = authed_client.get_playlist(playlist_id)
+    assert playlist is not None
+    assert len(playlist['tracks']) == 75
+    assert offsets == [0, 50]
+
+
+@pytest.mark.parametrize('playlist_id', ['X', 'qobuz-favorites'])
+@pytest.mark.parametrize('outcome', ['first_page_failure', 'later_page_failure', 'empty'])
+def test_qobuz_mirror_refresh_preserves_rows_on_fetch_failure(
+    authed_client, playlist_id, outcome, tmp_path, monkeypatch,
+):
+    import logging
+    from types import SimpleNamespace
+
+    from core.automation.handlers.refresh_mirrored import _refresh_playlists
+    from core.playlists.sources.qobuz import QobuzPlaylistSource
+    from database.music_database import MusicDatabase
+
+    db = MusicDatabase(str(tmp_path / 'mirror.db'))
+    tracks = [
+        {'source_track_id': str(i), 'track_name': f'Track {i}', 'artist_name': 'Artist',
+         'extra_data': {'discovered': True, 'matched_data': {'id': f'matched-{i}'}}}
+        for i in range(150)
+    ]
+    mirror_id = db.mirror_playlist(
+        source='qobuz', source_playlist_id=playlist_id, name='Favorites', tracks=tracks,
+    )
+    before = db.get_mirrored_playlist_tracks(mirror_id)
+    assert len(before) == 150
+
+    def responder(endpoint, params=None):
+        if outcome == 'empty':
+            return _refresh_page([], 0)
+        if outcome == 'first_page_failure' or params['offset'] > 0:
+            return None
+        return _refresh_page(_refresh_tracks(100), 150)
+
+    _install_api_responder(authed_client, responder)
+    adapter = QobuzPlaylistSource(lambda: authed_client)
+    progress = []
+    deps = SimpleNamespace(
+        playlist_source_registry=SimpleNamespace(get_source=lambda source: adapter),
+        update_progress=lambda *a, **kw: progress.append(kw),
+        logger=logging.getLogger('qobuz-refresh-test'),
+        engine=None,
+        config_manager=None,
+    )
+    monkeypatch.setattr(
+        'core.playlists.materialize_service.rebuild_mirrored_playlist_if_organized',
+        lambda *a, **kw: None,
+    )
+    playlist = db.get_mirrored_playlist(mirror_id)
+    refreshed, errors = _refresh_playlists([playlist], db, deps, None, skip_discovery=True)
+    after = db.get_mirrored_playlist_tracks(mirror_id)
+    if outcome == 'empty':
+        assert (refreshed, errors) == (1, [])
+        assert after == []
+    else:
+        assert refreshed == 0
+        assert len(errors) == 1
+        assert 'no tracks returned from source' in errors[0]
+        assert any(p.get('log_type') == 'error' for p in progress)
+        assert after == before
+
+
 # ---------------------------------------------------------------------------
 # get_user_playlists — pagination + normalization
 # ---------------------------------------------------------------------------

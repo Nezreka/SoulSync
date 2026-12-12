@@ -56,7 +56,7 @@ def test_discard_moves_into_the_library_trash(db, tmp_path):
     assert res["ok"] and res["recycled"]
     assert not f.exists()
     trash = Path(res["trash_path"])
-    assert trash.parent == tmp_path / "Movies" / "ss_recycle"
+    assert trash.parent == tmp_path / "Movies" / ".ss_recycle"
     assert trash.name.endswith("_Heat (1995) 1080p.mkv")      # timestamped entry
 
 
@@ -71,7 +71,7 @@ def test_discard_with_recycling_off_hard_deletes(db, tmp_path):
     f = _mkfile(tmp_path / "Movies" / "a.mkv")
     res = recycle.discard(str(f), _settings(recycle_deletes=False), db)
     assert res["ok"] and not res["recycled"] and not f.exists()
-    assert not (tmp_path / "Movies" / "ss_recycle").exists()
+    assert not (tmp_path / "Movies" / ".ss_recycle").exists()
 
 
 def test_file_outside_every_root_hard_deletes(db, tmp_path):
@@ -106,7 +106,7 @@ def _stamped(days_ago: float) -> str:
 
 
 def test_purge_removes_only_expired_entries(db, tmp_path):
-    trash = tmp_path / "Movies" / "ss_recycle"
+    trash = tmp_path / "Movies" / ".ss_recycle"
     old = _mkfile(trash / (_stamped(10) + "_old.mkv"), b"x" * 2048)
     fresh = _mkfile(trash / (_stamped(1) + "_fresh.mkv"))
     removed, freed = recycle.purge_old_detailed(_settings(recycle_keep_days=7), db)
@@ -119,7 +119,7 @@ def test_age_comes_from_the_name_stamp_not_mtime(db, tmp_path):
     years-old library file landed in the bin already 'expired' and the next
     purge deleted it instantly. Recycling something old must still buy you the
     full keep window."""
-    trash = tmp_path / "Movies" / "ss_recycle"
+    trash = tmp_path / "Movies" / ".ss_recycle"
     f = _mkfile(trash / (_stamped(1) + "_ancient.mkv"))
     ancient = time.time() - 900 * 86400          # recycled today, made in 2024
     os.utime(f, (ancient, ancient))
@@ -158,7 +158,7 @@ def test_end_to_end_recycled_file_expires_on_its_own_clock(db, tmp_path, monkeyp
 
 
 def test_discard_triggers_an_opportunistic_purge(db, tmp_path):
-    trash = tmp_path / "Movies" / "ss_recycle"
+    trash = tmp_path / "Movies" / ".ss_recycle"
     old = _mkfile(trash / (_stamped(30) + "_old.mkv"))
     f = _mkfile(tmp_path / "Movies" / "new.mkv")
     assert recycle.discard(str(f), _settings(), db)["ok"]
@@ -244,7 +244,7 @@ def test_upgrade_replace_routes_through_recycle(db, tmp_path):
                        library_dir=str(lib), recycle=recycle.discarder(db, settings))
     assert patch["status"] == "completed", patch
     assert not old_copy.exists()                              # replaced…
-    trash = tmp_path / "Movies" / "ss_recycle"
+    trash = tmp_path / "Movies" / ".ss_recycle"
     assert any(n.endswith("_Heat (1995) 720p.mkv") for n in os.listdir(trash))   # …into trash
 
 
@@ -259,7 +259,7 @@ def test_retention_delete_routes_through_recycle(db, tmp_path, monkeypatch):
         assert ok and freed == 3
         assert not f.exists()
         assert not (f.parent / "v.nfo").exists()              # sidecars removed outright
-        trash = tmp_path / "YouTube" / "ss_recycle"
+        trash = tmp_path / "YouTube" / ".ss_recycle"
         assert any(n.endswith("_v.mp4") for n in os.listdir(trash))
     finally:
         videoapi._video_db = None
@@ -301,7 +301,7 @@ def test_list_entries_sees_manifested_and_legacy_side_by_side(db, tmp_path):
     f = _mkfile(tmp_path / "Movies" / "A" / "a.mkv")
     recycle.discard(str(f), _settings(), db, reason="dup")
     # a legacy entry: stamped name, no manifest row (pre-manifest discard)
-    legacy = _mkfile(tmp_path / "Movies" / "ss_recycle" / "20250101_120000_old.mkv", b"yy")
+    legacy = _mkfile(tmp_path / "Movies" / ".ss_recycle" / "20250101_120000_old.mkv", b"yy")
     items = recycle.list_entries(_settings(), db)
     by_name = {i["name"]: i for i in items}
     assert any(n.endswith("_a.mkv") for n in by_name)
@@ -337,7 +337,7 @@ def test_restore_refuses_to_overwrite_an_existing_file(db, tmp_path):
 
 
 def test_legacy_restore_lands_in_restored_for_a_rescan(db, tmp_path):
-    legacy = _mkfile(tmp_path / "Movies" / "ss_recycle" / "20250101_120000_old movie.mkv")
+    legacy = _mkfile(tmp_path / "Movies" / ".ss_recycle" / "20250101_120000_old movie.mkv")
     entry = recycle.list_entries(_settings(), db)[0]
     out = recycle.restore_entry(entry["trash_dir"], entry["name"], _settings(), db)
     assert out["success"]

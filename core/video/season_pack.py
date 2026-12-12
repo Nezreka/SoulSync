@@ -59,7 +59,21 @@ MIN_EPISODE_BYTES = 32 * 1024 * 1024      # 32 MB
 
 # Where the episode number sits in a name — everything AFTER it is release detail
 # ('.1080p.WEB.sample'), everything before is the show's own title.
-_EPISODE_TOKEN = re.compile(r"(?i)s\d{1,3}[\s._-]?e\d{1,4}")
+_EPISODE_TOKEN = re.compile(
+    r"(?i)(?:s\d{1,3}[\s._-]?e\d{1,4}|\b\d{1,2}x\d{2,3}\b|"
+    r"\b(?:season|saison|staffel|temporada|stagione)[\s._-]?\d{1,2}[\s._-]+(?:episodes?|ep\.?)[\s._-]*\d{1,3}\b|"
+    r"\b(?:episodes?|ep\.?)[\s._-]*\d{1,3}\b|\be\d{2,3}\b)"
+)
+# Standalone episode number inside a known season pack ('Blade Runner 2099 E01.mkv',
+# 'E01E02.mkv', 'E01-E02.mkv', 'E01-02.mkv'). Word-bounded so it never fires inside
+# words or codecs (HEVC, WEB, REPACK) and only applied when season context is known.
+_BARE_EXX = re.compile(
+    r"(?<![A-Za-z0-9])E(\d{1,3})((?:[-.\s]?E\d{1,3})+|-\d{1,3}(?![\dp]))?(?![A-Za-z0-9])",
+    re.I,
+)
+_FOLDER_SEASON = re.compile(
+    r"(?i)(?:\bS(\d{1,3})\b|\b(?:season|saison|staffel|temporada|stagione)[\s._-]?(\d{1,2})\b)"
+)
 _SEGMENT_SPLIT = re.compile(r"[.\s_\-\[\]()]+")
 
 
@@ -130,17 +144,44 @@ def classify_file(path: Any, size_bytes: Any = None) -> Optional[str]:
     return None
 
 
+def _season_from_dirs(filename: str) -> Optional[int]:
+    """Infer season number from parent directory names (e.g. 'Season 1/Show E01.mkv')."""
+    parts = str(filename or "").replace("\\", "/").split("/")[:-1]
+    for folder in reversed(parts):
+        m = _FOLDER_SEASON.search(folder)
+        if m:
+            raw = m.group(1) or m.group(2)
+            try:
+                return int(raw)
+            except (TypeError, ValueError):
+                continue
+    return None
+
+
+def _coerce_season(want_season: Any) -> Optional[int]:
+    if want_season is None:
+        return None
+    try:
+        return int(want_season)
+    except (TypeError, ValueError):
+        return None
+
+
 def episode_keys_for(filename: Any, *, want_season: Any = None,
                      air_dates: Optional[Dict[str, tuple]] = None,
                      absolute_map: Optional[Dict[int, tuple]] = None) -> List[tuple]:
     """Every (season, episode) this filename claims — usually one, sometimes two.
 
     A multi-episode file (``S01E01E02``) genuinely IS both episodes, so it
-    claims both; the existing parser already reports the span. Daily and anime
-    naming are resolved through the caller's maps rather than guessed at here,
-    which keeps this pure and keeps the numbering authority in one place."""
+    claims both; the existing parser already reports the span. Season-pack files
+    that omit the season prefix (``Blade Runner 2099 E01.mkv``, ``Episode 02.mkv``)
+    inherit the season from their parent directory (``Season 1/``) or the pack's
+    ``want_season``. Daily and anime naming are resolved through the caller's
+    maps rather than guessed at here."""
     from core.video.release_parse import has_absolute_episode, parse_release
-    parsed = parse_release(os.path.basename(str(filename or "")))
+    raw_path = str(filename or "")
+    base = os.path.basename(raw_path)
+    parsed = parse_release(base)
     season, ep = parsed.get("season"), parsed.get("episode")
 
     if ep is not None and season is not None:
@@ -148,6 +189,18 @@ def episode_keys_for(filename: Any, *, want_season: Any = None,
         if end < ep:
             end = ep
         return [(season, n) for n in range(ep, end + 1)]
+
+    # Episode number present without season (e.g. 'Show Episode 01.mkv'):
+    # use parent folder season or the pack's known want_season.
+    fallback_season = _season_from_dirs(raw_path)
+    if fallback_season is None:
+        fallback_season = _coerce_season(want_season)
+
+    if ep is not None and fallback_season is not None:
+        end = parsed.get("episode_end") or ep
+        if end < ep:
+            end = ep
+        return [(fallback_season, n) for n in range(ep, end + 1)]
 
     # Daily series: the air date IS the identity ('Show.2026.07.08...').
     if parsed.get("air_date") and air_dates:
@@ -158,8 +211,21 @@ def episode_keys_for(filename: Any, *, want_season: Any = None,
     # Anime: scene numbering is absolute with no season.
     if absolute_map:
         for absolute, key in absolute_map.items():
-            if has_absolute_episode(os.path.basename(str(filename or "")), absolute):
+            if has_absolute_episode(base, absolute):
                 return [key]
+
+    # Season-pack bare E01 / E01E02 / E01-02 (only when season context is known,
+    # so unseasoned loose files never guess season 1).
+    if fallback_season is not None and not parsed.get("is_season_pack"):
+        stem = os.path.splitext(base)[0]
+        bm = _BARE_EXX.search(stem)
+        if bm:
+            first = int(bm.group(1))
+            tail = bm.group(2)
+            last = int(re.findall(r"\d+", tail)[-1]) if tail else first
+            if last < first:
+                last = first
+            return [(fallback_season, n) for n in range(first, last + 1)]
 
     # A bare 'S01' with no episode is the pack itself, not an episode.
     return []

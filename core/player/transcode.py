@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import subprocess
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, List, Optional
 
@@ -72,6 +73,15 @@ _slots: Any = _Slots()
 # each screen's running conversion, so its next one can stop it
 _owners: Dict[str, Any] = {}
 _owners_lock = threading.Lock()
+# every running conversion, owned or not: a full house frees the stalled ones
+_live: set = set()
+# a conversion nobody has read from this long is a paused or gone viewer:
+# its slot goes to the next one that needs it (#2575). a paused browser keeps
+# the connection open, so the request thread sits on a full socket and werkzeug
+# never calls close; the slot stayed taken until a restart
+STALL_SECONDS = 60
+# and one nobody has read from this long ends anyway, slots full or not
+ABANDONED_SECONDS = 30 * 60
 
 
 class Busy(Exception):
@@ -95,6 +105,8 @@ class Plan:
     src_codec: Optional[str] = None
     src_bit_depth: Optional[int] = None
     src_pix_fmt: Optional[str] = None
+    # a picture stored as fields (1080i broadcast): bwdif makes it 50/60 frames
+    deinterlace: bool = False
 
     @property
     def needed(self) -> bool:
@@ -186,11 +198,18 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
     src_kbps = facts.get("bitrate_kbps")
     over = bool(cap_kbps and src_kbps and src_kbps > cap_kbps)
     # burning a subtitle in draws on the picture: the video is converted
-    copy_video = v["video"] == "yes" and not shrink and burn is None and not deep and not over
+    # interlaced video copied into the fragmented mp4 drops frames on a tv
+    # (a shield stuttered on 1080i hdtv; the same file played direct was
+    # fine): it's converted and deinterlaced instead
+    interlaced = bool(facts.get("interlaced"))
+    copy_video = (v["video"] == "yes" and not shrink and burn is None and not deep and not over
+                  and not interlaced)
     copy_audio = v["audio"] == "yes"
     reasons = []
     if not copy_video:
-        if deep and v["video"] == "yes":
+        if interlaced and v["video"] == "yes" and not (shrink or over or deep or burn is not None):
+            reasons.append("interlaced video deinterlaced")
+        elif deep and v["video"] == "yes":
             reasons.append(deep + (f" at {qlabel}" if shrink else "")
                            + (" with subtitles drawn in" if burn is not None else ""))
         else:
@@ -206,7 +225,8 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
     return Plan(copy_video, copy_audio, reasons, quality=quality,
                 tonemap=bool(hdr) and not copy_video, audio=max(0, int(audio or 0)), burn=burn,
                 delay_ms=delay_ms, src_codec=(facts.get("codec") or _norm(video_codec) or None),
-                src_bit_depth=facts.get("bit_depth"), src_pix_fmt=facts.get("pix_fmt"))
+                src_bit_depth=facts.get("bit_depth"), src_pix_fmt=facts.get("pix_fmt"),
+                deinterlace=interlaced and not copy_video)
 
 
 # ── the encoder: the GPU's when it works, else the CPU's ────────────────
@@ -253,6 +273,10 @@ def _video_args(enc: Any, p: Plan, tonemap: bool, gpu_frames: bool = False,
         args = ["-vf", hwaccel.gpu_scale(enc, max_h), "-c:v", enc.name]
     else:
         chain: List[str] = []
+        if p.deinterlace:
+            # a frame per field (25i -> 50p), like the tv's own deinterlacer;
+            # frames already whole pass through untouched
+            chain.append("bwdif=mode=send_field:deint=interlaced")
         if tonemap:
             # HDR to SDR: linearise, map the highlights down, back to bt709
             chain.append("zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,"
@@ -300,9 +324,10 @@ def gpu_input(enc: Any, p: Plan, tonemap: bool) -> tuple:
     pre = list(enc.pre)
     if enc.key == "cpu" or not hwaccel.can_decode(enc.key, p.src_codec, p.src_bit_depth, p.src_pix_fmt):
         return pre, False, None
-    # tone mapping and burn-in still run on the CPU: the GPU decodes, the
+    # tone mapping, burn-in and deinterlacing still run on the CPU: the GPU decodes, the
     # frames come back for those filters
-    on_gpu = not tonemap and p.burn is None and hwaccel.gpu_scale(enc, 1080) is not None
+    on_gpu = (not tonemap and p.burn is None and not p.deinterlace
+              and hwaccel.gpu_scale(enc, 1080) is not None)
     pre += hwaccel.decode_args(enc, on_gpu)
     return pre, on_gpu, (str(p.src_codec).lower(), p.src_bit_depth or 8)
 
@@ -382,6 +407,7 @@ class _Run:
         self.primed = False
         self.used = {"encoder": job.label if job else None,
                      "hw_decode": bool(job and job.hw_decode), "fell_back": None}
+        self.last_read = time.monotonic()
 
     def __iter__(self):
         return self
@@ -455,10 +481,12 @@ class _Run:
                     self._blame_gpu()
             self.primed = True
             if data:
+                self.last_read = time.monotonic()
                 return data
         else:
             data = self.proc.stdout.read(CHUNK)
             if data:
+                self.last_read = time.monotonic()
                 return data
         self._report()
         self.close()
@@ -478,6 +506,7 @@ class _Run:
             if self.closed:
                 return
             self.closed = True
+            _live.discard(self)
             if self.owner and _owners.get(self.owner) is self:
                 del _owners[self.owner]
         try:
@@ -511,7 +540,9 @@ def stream(cmd: Any, owner: Optional[str] = None) -> Iterator[bytes]:
         if before is not None:
             before.close()
     if not _slots.acquire(blocking=False):
-        raise Busy()
+        # every slot taken: one a paused or gone viewer holds is freed for this one
+        if not (_reclaim(full=True) and _slots.acquire(blocking=False)):
+            raise Busy()
     err_file = None
     try:
         import tempfile
@@ -524,11 +555,32 @@ def stream(cmd: Any, owner: Optional[str] = None) -> Iterator[bytes]:
             err_file.close()
         raise
     run = _Run(proc, err_file, job)
-    if owner:
-        run.owner = owner
-        with _owners_lock:
+    with _owners_lock:
+        _live.add(run)
+        if owner:
+            run.owner = owner
             _owners[owner] = run
     return run
+
+
+def _reclaim(full: bool = False) -> int:
+    """end the conversions nobody is reading: any past ABANDONED_SECONDS, and
+    when ``full`` (every slot taken) the longest-stalled one past
+    STALL_SECONDS too. killing ffmpeg frees the slot now; the stuck request
+    thread finds the run closed when its socket moves again. returns how many
+    ended"""
+    now = time.monotonic()
+    with _owners_lock:
+        runs = sorted(_live, key=lambda r: r.last_read)
+    gone = [r for r in runs if now - r.last_read >= ABANDONED_SECONDS]
+    if full and not gone:
+        stalled = [r for r in runs if now - r.last_read >= STALL_SECONDS]
+        gone = stalled[:1]
+    for r in gone:
+        logger.info("stopping a conversion nobody has read for %ds, to free its slot",
+                    int(now - r.last_read))
+        r.close()
+    return len(gone)
 
 
 def running(owner: str) -> Optional[Dict[str, Any]]:

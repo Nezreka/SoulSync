@@ -2,6 +2,7 @@ import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { server } from '@/test/msw';
+import { ADULT, clearPerms, stubPerms } from '@/test/perms';
 
 import type { SearchAlbum, SearchTrack } from './-search.types';
 
@@ -402,6 +403,31 @@ describe('playOwnedTrack', () => {
 });
 
 describe('streamSearchTrack', () => {
+  it('#2545: a clean (kids) profile streams nothing outside the library', async () => {
+    stubPerms({ ...ADULT, 'music.hide_explicit': true });
+    const asks: unknown[] = [];
+    server.use(
+      http.post('/api/enhanced-search/stream-track', async ({ request }) => {
+        asks.push(await request.json());
+        return HttpResponse.json({ success: true, result: { username: 'someuser' } });
+      }),
+    );
+    const startStream = vi.fn();
+    window.SoulSyncWebShellBridge = { startStream } as never;
+    window.showToast = vi.fn() as never;
+    try {
+      await streamSearchTrack(track());
+    } finally {
+      clearPerms();
+    }
+    expect(asks).toEqual([]);
+    expect(startStream).not.toHaveBeenCalled();
+    expect(window.showToast).toHaveBeenCalledWith(
+      'Only songs in your library play on this profile',
+      'info',
+    );
+  });
+
   it('sends the track metadata and starts the player', async () => {
     let body: Record<string, unknown> = {};
     server.use(

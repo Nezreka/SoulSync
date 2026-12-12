@@ -334,6 +334,7 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
           buffered={state.buffered}
           chapters={state.chapters}
           spans={state.tracks?.markers}
+          wavy={state.status === 'playing'}
           marks={marks}
           heat={social.moments?.heat}
           peaks={social.moments?.peaks}

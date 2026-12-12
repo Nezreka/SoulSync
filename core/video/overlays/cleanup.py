@@ -83,8 +83,23 @@ def start_cleanup() -> bool:
     return True
 
 
+def _sweep_assets() -> None:
+    """the stored posters of titles that are gone go too (#2488)"""
+    try:
+        from api.video import get_video_db
+        from .assets import sweep_orphan_assets
+        conn = get_video_db()._get_connection()
+        try:
+            sweep_orphan_assets(conn)
+        finally:
+            conn.close()
+    except Exception:   # noqa: BLE001 - best-effort, never fails the cleanup
+        logger.debug("overlay asset sweep skipped", exc_info=True)
+
+
 def _run():
     try:
+        _sweep_assets()
         res = run_cleanup(on_step=lambda key, label: _JOB.update(step=key))
         _JOB.update(done=res.get("done", []), failed=res.get("failed", []),
                     phase="done" if res.get("ok") else "error", error=res.get("error"))

@@ -149,7 +149,7 @@ def test_fix_recycles_the_file_and_marks_fileless(db, worker, tmp_path):
     res = worker.fix_finding(f["id"])
     assert res["success"] and res["action"] == "cleaned" and "recycle bin" in res["message"]
     assert not real.exists()
-    trash = tmp_path / "Movies" / "ss_recycle"
+    trash = tmp_path / "Movies" / ".ss_recycle"
     assert any(n.endswith("_SeenIt.mkv") for n in (trash.iterdir() and [p.name for p in trash.iterdir()]))
     conn = db._get_connection()
     row = conn.execute("SELECT has_file FROM movies WHERE id=?", (mid,)).fetchone()
@@ -175,7 +175,7 @@ def test_fix_recycles_all_versions_of_a_multi_part_movie(db, worker, tmp_path):
     res = worker.fix_finding(f["id"])
     assert res["success"]
     assert not big.exists() and not small.exists()          # BOTH gone from the library
-    trash = tmp_path / "Movies" / "ss_recycle"
+    trash = tmp_path / "Movies" / ".ss_recycle"
     names = [p.name for p in trash.iterdir()]
     assert any(n.endswith("_MultiPart.mkv") for n in names)
     assert any(n.endswith("_MultiPart 720p.mkv") for n in names)

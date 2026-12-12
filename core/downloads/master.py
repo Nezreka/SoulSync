@@ -942,11 +942,12 @@ def _run_full_missing_tracks_process(batch_id, playlist_id, tracks_json, deps: M
         owned_checker = None
         if force_download_all and batch_check_owned and playlist_id == 'wishlist':
             try:
-                from core.wishlist.processing import BatchOwnedChecker
+                from core.wishlist.processing import BatchOwnedChecker, batch_owned_check_seconds
                 owned_checker = BatchOwnedChecker(
                     db, int(batch_profile_id or 1), tracks_json,
                     deps.config_manager.get_active_media_server(),
-                    logger=logger, log_prefix="[Wishlist Batch]")
+                    logger=logger, log_prefix="[Wishlist Batch]",
+                    budget_s=batch_owned_check_seconds())
             except Exception as _oc_err:  # noqa: BLE001 - the batch runs as it always did
                 logger.warning(f"[Wishlist Batch] Library check unavailable for {batch_id}: {_oc_err}")
                 owned_checker = None
@@ -1013,6 +1014,11 @@ def _run_full_missing_tracks_process(batch_id, playlist_id, tracks_json, deps: M
                     })
                     continue
 
+            _defer = getattr(owned_checker, 'should_defer', None)
+            if owned_checker is not None and not _exact and _defer is not None and _defer(track_data):
+                # not checked, so not downloaded: it stays in the wishlist and
+                # a later cycle checks it
+                continue
             if owned_checker is not None and not _exact:
                 try:
                     _is_owned, _owned_track = owned_checker.check(track_data)

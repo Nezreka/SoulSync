@@ -308,9 +308,12 @@ def start(settings: OidcSettings, doc: Dict[str, Any], redirect_uri: str, *,
     }
     if mode == REAUTH:
         # step-up: a real sign-in at the provider, not its remembered session.
-        # max_age=0 also makes the provider send auth_time, which is checked
+        # max_age makes the provider send auth_time, which check_reauth holds
+        # to after this flow started. not 0: a provider that shows a consent
+        # screen after the password (authelia) re-checks max_age once that's
+        # accepted, and a 0 has already run out by then (#2541)
         params["prompt"] = "login"
-        params["max_age"] = "0"
+        params["max_age"] = str(FLOW_MAX_AGE)
     endpoint = doc["authorization_endpoint"]
     sep = "&" if "?" in endpoint else "?"
     return endpoint + sep + urlencode(params), flow
@@ -544,8 +547,8 @@ def refresh(settings: OidcSettings, doc: Dict[str, Any], refresh_token: str, ide
 
 def check_reauth(claims: Dict[str, Any], flow: Flow, *, now: Optional[float] = None) -> None:
     """a step-up sign-in really happened just now at the provider. it was
-    asked for with max_age=0, so the token has to say when the person signed
-    in (auth_time), and that has to be after the flow started. a provider
+    asked for with prompt=login and max_age, so the token has to say when the
+    person signed in (auth_time), and that has to be after the flow started. a provider
     that leaves auth_time out is refused: without it the step-up could be its
     remembered session"""
     now = time.time() if now is None else now

@@ -43,6 +43,7 @@ export interface YearArtist {
   id?: string | number | null;
   global_listeners?: number | null;
   soul_id?: string | null;
+  top_track?: string | null;
 }
 
 export interface YearAlbum {
@@ -95,6 +96,32 @@ export interface YearGenre {
   share: number;
 }
 
+export interface YearSprintEntry {
+  name: string;
+  monthly: number;
+  cumulative: number;
+}
+
+export interface YearSprintMonth {
+  month: string;
+  label: string;
+  entries: YearSprintEntry[];
+}
+
+export interface YearDecade {
+  decade: number;
+  label: string;
+  plays: number;
+  share: number;
+}
+
+export interface YearBookendTrack {
+  name: string;
+  artist: string;
+  album: string;
+  date: string | null;
+}
+
 export interface YearInListening {
   period: YearPeriod;
   has_data: boolean;
@@ -116,6 +143,20 @@ export interface YearInListening {
   days?: YearDay[];
   streak?: YearStreak;
   top_genres?: YearGenre[];
+  /** 24 local-hour play counts (0..23), when computed by the updated backend. */
+  hours?: number[];
+  /** 7 weekday play counts (Mon=0..Sun=6), when computed by the updated backend. */
+  weekdays?: number[];
+  /** Month-by-month cumulative race data for top artists. */
+  artist_sprint?: YearSprintMonth[];
+  /** Release decade distribution from library album years. */
+  decades?: YearDecade[];
+  /** Play-weighted average release year for Listening Age. */
+  release_year_avg?: number | null;
+  /** First song played in this year window. */
+  intro_track?: YearBookendTrack | null;
+  /** Latest song played in this year window. */
+  outro_track?: YearBookendTrack | null;
   cached?: boolean;
 }
 
@@ -129,14 +170,24 @@ export type YearSlideKind =
   | 'opening'
   | 'totals'
   | 'months'
+  | 'artist-sprint'
   | 'top-artist'
   | 'artist-countdown'
+  | 'trading-cards'
   | 'top-albums'
+  | 'song-quiz'
   | 'top-track'
+  | 'song-countdown'
   | 'top-genre'
+  | 'listening-age'
   | 'discoveries'
   | 'streak'
   | 'busiest-day'
   | 'calendar'
   | 'when'
+  | 'listening-place'
+  | 'sound-status'
+  | 'year-book'
+  | 'persona'
+  | 'receipt'
   | 'card';

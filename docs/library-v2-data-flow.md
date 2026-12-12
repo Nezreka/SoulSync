@@ -216,6 +216,7 @@ search for the kernel. The ones that exist:
 | what is the value the user sees? | `core/library2/metadata_overrides.project_metadata` |
 | which provider id does this entity have? | `core/library2/worker_support.stored_provider_id` |
 | are these the same recording? | `core/library2/importer.dedup_title_key` |
+| is one title the other plus a version qualifier ("Song (Instrumental)" and "Song")? re-tag, Make it perfect, a Full Retag and the media server sync never drop it, and the scan gives a library title back its file's qualifier (#2549) | `core/library2/version_words.drops_version_qualifier` |
 | what tags does this file get? | `core/tag_writer` (via `core/library2/retag.py`) |
 | does this file's stored snapshot differ from the catalogue? | `core/library2/retag.stored_differences` |
 | what do a file's tags say, without opening it? | `core/library2/tag_cache.stored_snapshot` |

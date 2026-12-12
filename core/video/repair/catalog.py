@@ -139,6 +139,8 @@ VIDEO_JOB_CATEGORIES = {
     "naming_conformance": "Files & storage",
     "watched_cleanup": "Files & storage",
     "shelf_life": "Files & storage",
+    "leaving_soon": "Files & storage",
+    "orphaned_downloads": "Files & storage",
     "youtube_ghosts": "Files & storage",
     "quality_upgrade": "Quality",
     "missing_subtitles": "Quality",
@@ -153,7 +155,8 @@ VIDEO_JOB_CATEGORIES = {
 
 # Jobs whose fixes move, rename or delete real files. The settings drawer
 # shows its strongest warning on these.
-VIDEO_JOBS_WRITING_FILES = frozenset({"naming_conformance", "watched_cleanup", "shelf_life"})
+VIDEO_JOBS_WRITING_FILES = frozenset({"naming_conformance", "watched_cleanup", "shelf_life", "leaving_soon",
+                                      "orphaned_downloads"})
 
 
 def job_category(job_id: str) -> str:

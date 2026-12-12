@@ -714,6 +714,8 @@ def test_downloads_config_save_load(tmp_path, monkeypatch):
             # Remove Completed (usenet) is opt-in: off until someone picks it
             "usenet_remove_completed": "off",
             "redownload_failed": True,
+            # #2502: programs and shortcuts refused (on), the slow rule off
+            "block_unsafe_files": True, "slow_min_kbps": 0, "slow_max_eta_hours": 0,
             "monitor_specials": True,
             # the countries whose titles a search asks under too (#2367)
             "alt_title_countries": [],
@@ -735,6 +737,8 @@ def test_downloads_config_save_load(tmp_path, monkeypatch):
             "seed_mode": "soulsync", "seed_overrides": {},
             "usenet_remove_completed": "files",
             "redownload_failed": True,
+            # #2502: programs and shortcuts refused (on), the slow rule off
+            "block_unsafe_files": True, "slow_min_kbps": 0, "slow_max_eta_hours": 0,
             "monitor_specials": True,
             # the countries whose titles a search asks under too (#2367)
             "alt_title_countries": [],

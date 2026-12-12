@@ -66,6 +66,11 @@ export const savePermissions = (id: number, body: SaveBody) =>
 export const saveProfile = (id: number, body: Record<string, unknown>) =>
   call<{ success: boolean }>(`/api/profiles/${id}`, { method: 'PUT', body: JSON.stringify(body) });
 
+/** for good: the server asks "confirm it's you" first (the fetch wrapper
+ *  shows it), and refuses deleting yourself and the Guest */
+export const deleteProfile = (id: number) =>
+  call<{ success: boolean }>(`/api/profiles/${id}`, { method: 'DELETE' });
+
 export const saveFeatures = (id: number, body: Record<string, unknown>) =>
   call<FeaturesAdminPayload>(`/api/profiles/${id}/features`, {
     method: 'POST',

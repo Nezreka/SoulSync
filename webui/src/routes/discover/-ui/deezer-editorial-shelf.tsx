@@ -6,20 +6,20 @@
  * `.discover-section`, so a shelf that uses the same classes looks like the
  * rest of the page for free and cannot drift from it.
  *
- * Clicking a card does not start a second playlist pipeline. It hands the
- * playlist to the Sync page exactly as pasting its link would — see
- * openDeezerPlaylistInSync.
+ * #2555: clicking a card opens the playlist first, the same preview search
+ * shows, so you see what's in it. adding it to Playlists, downloading or
+ * wishlisting its songs happen from there.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
+
+import { PlaylistPreviewModal } from '@/routes/search/-ui/playlist-preview-modal';
 
 import {
   type DeezerEditorialGenre,
-  type DeezerHandoffStage,
   type DeezerEditorialPlaylist,
   fetchDeezerEditorial,
   fetchDeezerEditorialGenres,
-  openDeezerPlaylistInSync,
   searchDeezerPlaylists,
 } from '../-discover.deezer-editorial';
 import { DiscoverSection } from './discover-section';
@@ -27,35 +27,12 @@ import { DiscoverSection } from './discover-section';
 /** Genre 0 is Deezer's everything chart, and the row the shelf opens on. */
 const DEFAULT_GENRE = 0;
 
-/** What the card says while it works. Silence is what made this feel broken. */
-function handoffLabel(stage?: DeezerHandoffStage | null): string {
-  if (!stage) return 'Starting…';
-  if (stage.phase === 'mirroring') return 'Adding to Sync…';
-  const { done, total } = stage;
-  if (done != null && total) return `Loading ${done} / ${total} tracks…`;
-  if (total) return `Loading ${total} tracks…`;
-  return 'Loading tracks…';
-}
-
-/** 0-100. The load owns the bar; mirroring is quick and finishes it. */
-function handoffPercent(stage?: DeezerHandoffStage | null): number {
-  if (!stage) return 0;
-  if (stage.phase === 'mirroring') return 100;
-  const { done, total } = stage;
-  if (done == null || !total) return 0;
-  return Math.min(100, Math.round((done / total) * 100));
-}
-
 function PlaylistCard({
   playlist,
   onOpen,
-  busy,
-  stage,
 }: {
   playlist: DeezerEditorialPlaylist;
   onOpen: (p: DeezerEditorialPlaylist) => void;
-  busy?: boolean;
-  stage?: DeezerHandoffStage | null;
 }) {
   const [failed, setFailed] = useState(false);
   const tracks = playlist.track_count;
@@ -65,8 +42,7 @@ function PlaylistCard({
       className="ya-card discover-album-card"
       title={`${playlist.title} — ${playlist.creator}`}
       aria-label={`${playlist.title} by ${playlist.creator}, ${tracks} tracks`}
-      onClick={() => void onOpen(playlist)}
-      aria-busy={busy || undefined}
+      onClick={() => onOpen(playlist)}
     >
       <div className="ya-card-img">
         {!failed && playlist.image_url && (
@@ -78,19 +54,14 @@ function PlaylistCard({
       <div className="ya-card-info">
         <div className="ya-card-name">{playlist.title}</div>
         <div className="ya-card-sub">
-          {busy ? handoffLabel(stage) : `${playlist.creator}${tracks ? ` · ${tracks} tracks` : ''}`}
+          {`${playlist.creator}${tracks ? ` · ${tracks} tracks` : ''}`}
         </div>
-        {busy && (
-          <div className="dz-ed-progress" role="progressbar" aria-label="Adding to Sync">
-            <div className="dz-ed-progress-fill" style={{ width: `${handoffPercent(stage)}%` }} />
-          </div>
-        )}
       </div>
     </button>
   );
 }
 
-export function DeezerEditorialShelf({ onToast }: { onToast?: (message: string) => void }) {
+export function DeezerEditorialShelf() {
   const [genres, setGenres] = useState<DeezerEditorialGenre[]>([]);
   const [genreId, setGenreId] = useState<number>(DEFAULT_GENRE);
   const [query, setQuery] = useState('');
@@ -133,29 +104,13 @@ export function DeezerEditorialShelf({ onToast }: { onToast?: (message: string) 
     };
   }, [genreId, query]);
 
-  const [opening, setOpening] = useState<string | null>(null);
-  const [stage, setStage] = useState<DeezerHandoffStage | null>(null);
-
-  const open = useCallback(
-    async (playlist: DeezerEditorialPlaylist) => {
-      setOpening(playlist.id);
-      setStage({ phase: 'loading', total: playlist.track_count || undefined });
-      try {
-        const error = await openDeezerPlaylistInSync(playlist, setStage);
-        if (error) onToast?.(error);
-      } finally {
-        setOpening(null);
-        setStage(null);
-      }
-    },
-    [onToast],
-  );
+  const [preview, setPreview] = useState<DeezerEditorialPlaylist | null>(null);
 
   return (
     <DiscoverSection
       id="deezer-editorial"
       title="From Deezer's editors"
-      subtitle="Curated playlists, straight from Deezer. Pick one to match it against your library."
+      subtitle="Curated playlists, straight from Deezer. Pick one to see what's in it."
       count={playlists.length}
       loaded={!loading}
       actions={
@@ -207,16 +162,24 @@ export function DeezerEditorialShelf({ onToast }: { onToast?: (message: string) 
       ) : (
         <div className="discover-grid">
           {playlists.map((p) => (
-            <PlaylistCard
-              key={p.id}
-              playlist={p}
-              onOpen={open}
-              busy={opening === p.id}
-              stage={opening === p.id ? stage : null}
-            />
+            <PlaylistCard key={p.id} playlist={p} onOpen={setPreview} />
           ))}
         </div>
       )}
+      {preview ? (
+        <PlaylistPreviewModal
+          playlist={{
+            id: preview.id,
+            name: preview.title,
+            creator: preview.creator,
+            track_count: preview.track_count,
+            image_url: preview.image_url,
+            source: preview.source || 'deezer',
+            link: preview.link,
+          }}
+          onClose={() => setPreview(null)}
+        />
+      ) : null}
     </DiscoverSection>
   );
 }

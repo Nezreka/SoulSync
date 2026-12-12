@@ -76,6 +76,14 @@ class EmptyLookupMemory:
             return False
         return (time.time() - row[1]) < self._max_age
 
+    def recent(self, key: str) -> Optional[str]:
+        """The value stored for ``key`` while it is inside the window, else
+        None (for a memory that keeps an answer, not only "empty")."""
+        row = self._rows.get(key)
+        if not row or (time.time() - row[1]) >= self._max_age:
+            return None
+        return row[0]
+
     def remember(self, key: str, signature: str) -> None:
         now = time.time()
         self._rows[key] = (signature, now)

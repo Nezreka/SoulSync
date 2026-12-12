@@ -16,6 +16,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
+from database.video_database import FILE_LIBRARY_SQL
 from utils.logging_config import get_logger
 
 from . import edl, merge, store
@@ -49,8 +50,10 @@ def file_ctx(db, file_id: int, *, resolve: bool = True) -> Optional[FileCtx]:
     with store.connect(db) as conn:
         r = conn.execute(
             "SELECT f.id, f.movie_id, f.episode_id, f.relative_path, f.size_bytes, f.runtime_seconds, "
-            "m.video_library_id, COALESCE(m.hands_off, 0), e.show_id, e.season_number, e.episode_number, "
-            "s.video_library_id, COALESCE(s.hands_off, 0) FROM media_files f "
+            # the file's own library (#2501) for both: a movie's 4K file
+            # follows Movies 4K even when the movie is in Movies too
+            f"{FILE_LIBRARY_SQL}, COALESCE(m.hands_off, 0), e.show_id, e.season_number, e.episode_number, "
+            f"{FILE_LIBRARY_SQL}, COALESCE(s.hands_off, 0) FROM media_files f "
             "LEFT JOIN movies m ON m.id = f.movie_id LEFT JOIN episodes e ON e.id = f.episode_id "
             "LEFT JOIN shows s ON s.id = e.show_id WHERE f.id = ?", (int(file_id),)).fetchone()
     if not r or (r[1] is None and r[2] is None):

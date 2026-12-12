@@ -354,7 +354,8 @@
     function progressOf(r) {
         var p = (r && r.progress) || {};
         return { owned: Number(p.owned) || 0, wanted: Number(p.wanted) || 0,
-            failed: Number(p.failed) || 0, total: Number(p.total) || 0 };
+            failed: Number(p.failed) || 0, total: Number(p.total) || 0,
+            upgrading: Number(p.upgrading) || 0 };
     }
 
     // where a single row is at: pending | onway | available | denied
@@ -380,8 +381,17 @@
         }
         var p = progressOf(r);
         var show = r.kind === 'show';
-        if (st === 'available') return { text: 'In your library', tone: 'available' };
+        // #2516: here, and the quality profile still looking for a better copy
+        if (st === 'available') {
+            return { text: p.upgrading ? 'In your library · looking for a better copy' : 'In your library',
+                tone: 'available' };
+        }
         if (st === 'failed') return { text: 'Couldn’t find it', tone: 'failed' };
+        // #2517: nothing searches it anymore
+        if (st === 'stopped') {
+            return { text: r.stopped === 'removed' ? 'Taken off the wishlist' : 'No longer on the wishlist',
+                tone: 'failed' };
+        }
         if (st === 'partial') {
             if (show && p.wanted > 0 && p.total > 0) {
                 return { text: p.owned + ' of ' + p.total + ' episodes' +
@@ -389,7 +399,39 @@
             }
             return { text: 'Partly here' + (p.failed ? ' · ' + p.failed + ' failed' : ''), tone: 'partial' };
         }
-        return { text: 'On the way', tone: 'onway' };
+        return { text: stageWord(r) || 'On the way', tone: 'onway' };
+    }
+
+    // #2467: what an approved request is doing right now, from the backend's
+    // r.search {stage, searches, last_search_at, refusal, next_search_at}
+    function stageWord(r) {
+        var st = r && r.search && r.search.stage;
+        if (st === 'importing') return 'Importing';
+        if (st === 'downloading') return 'Downloading';
+        if (st === 'not_released') return 'Not out yet';
+        if (st === 'waiting') return 'Waiting for its first search';
+        if (st === 'not_found' || st === 'refused') return 'Still looking';
+        return '';
+    }
+
+    // the line under the status: how often it was searched, when, why the
+    // best release found was turned down, and when the next search is. ''
+    // when there is nothing to add
+    function searchLine(r, now) {
+        var s = r && r.search;
+        if (!s || !s.stage) return '';
+        if (s.stage === 'not_released') return 'It gets searched for once it’s released';
+        var next = untilTime(s.next_search_at, now);
+        if (s.stage === 'waiting') return next ? 'First search ' + next : '';
+        if (s.stage !== 'not_found' && s.stage !== 'refused' && s.stage !== 'gave_up') return '';
+        var n = Number(s.searches) || 0;
+        var parts = [];
+        if (n > 0) parts.push('Searched ' + (n === 1 ? 'once' : n + ' times') + (s.refusal ? '' : ', nothing found yet'));
+        var when = relativeTime(s.last_search_at, now);
+        if (when) parts.push('last ' + when);
+        if (s.refusal) parts.push('turned down: ' + s.refusal);
+        if (next) parts.push('next search ' + next);
+        return parts.join(' · ');
     }
 
     // 0-100 for a show still arriving, null when a bar would say nothing
@@ -404,7 +446,11 @@
     // is there something left for a search to find
     function canSearchAgain(r) {
         if (!r || r.status !== 'approved') return false;
-        return r.state === 'failed' || (r.state === 'partial' && progressOf(r).failed > 0);
+        if (r.state === 'failed' || (r.state === 'partial' && progressOf(r).failed > 0)) return true;
+        // #2467: still looking, not out yet or not searched yet: search it now
+        var st = r.search && r.search.stage;
+        return r.state === 'on_the_way' && (st === 'waiting' || st === 'not_found' ||
+            st === 'refused' || st === 'not_released');
     }
 
     // the chosen profile's name, '' for the default or one that's gone
@@ -476,6 +522,20 @@
         if (months < 12) return months + ' month' + (months === 1 ? '' : 's') + ' ago';
         var years = Math.round(months / 12);
         return years + ' year' + (years === 1 ? '' : 's') + ' ago';
+    }
+
+    // a time still to come, the way relativeTime says one gone: 'in 3 hours'
+    function untilTime(value, now) {
+        var ms = parseServerTime(value);
+        if (ms === null) return '';
+        var secs = Math.round((ms - (now || Date.now())) / 1000);
+        if (secs < 60) return 'any minute now';
+        var mins = Math.round(secs / 60);
+        if (mins < 60) return 'in ' + mins + ' min';
+        var hours = Math.round(mins / 60);
+        if (hours < 24) return 'in ' + hours + ' hour' + (hours === 1 ? '' : 's');
+        var days = Math.round(hours / 24);
+        return 'in ' + days + ' day' + (days === 1 ? '' : 's');
     }
 
     function exactTime(value) {
@@ -700,7 +760,7 @@
                     merged.push(ev);
                 });
             });
-            var evRank = { submitted: 0, approved: 1, declined: 1, modified: 2, download_started: 3, available: 4 };
+            var evRank = { submitted: 0, approved: 1, declined: 1, modified: 2, searched: 2, requeued: 2, found: 3, download_started: 3, available: 4 };
             merged.sort(function (a, b) {
                 var ta = parseServerTime(a.created_at) || 0;
                 var tb = parseServerTime(b.created_at) || 0;
@@ -758,6 +818,38 @@
             year: g.year || null, poster: g.poster_url || null,
             mediaId: g.tmdb_id, mediaSource: 'tmdb', tmdbId: g.tmdb_id
         });
+    }
+    // #2467: the ways in from an approved request still on its way: the
+    // release picker (who answers requests, a movie or an episode), the
+    // asker's own wishlist row (wishlists are per profile, so only theirs),
+    // and Downloads while it's downloading or importing
+    function shortcuts(g, viewer) {
+        var r = g && g.lead;
+        if (!r || r.status !== 'approved' || g.kind === 'youtube') return [];
+        if (r.state !== 'on_the_way' && r.state !== 'partial') return [];
+        var out = [];
+        if (viewer.decides && !g.held && (g.kind === 'movie' || g.kind === 'episode')) {
+            out.push({ id: 'manual', label: 'Manual search' });
+        }
+        if (viewer.mine) {
+            var title = g.kind === 'episode' ? String(g.title || '').replace(/ S\d+E\d+$/, '') : String(g.title || '');
+            out.push({ id: 'wishlist', label: 'Wishlist',
+                href: '/wishlist?media=' + (g.kind === 'movie' ? 'movies' : 'tv') + '&q=' + encodeURIComponent(title) });
+        }
+        var st = r.search && r.search.stage;
+        if (st === 'downloading' || st === 'importing') {
+            out.push({ id: 'downloads', label: 'Downloads', href: '/active-downloads?media=video' });
+        }
+        return out;
+    }
+    function shortcutsHtml(g) {
+        var list = shortcuts(g, { decides: decider(), mine: mineIn(g) });
+        if (!list.length) return '';
+        return '<div class="vreq-shortcuts">' + list.map(function (c) {
+            return c.href
+                ? '<a class="vreq-shortcut" href="' + esc(c.href) + '">' + esc(c.label) + '</a>'
+                : '<button class="vreq-shortcut" type="button" data-vreq-manual="' + esc(g.key) + '">' + esc(c.label) + '</button>';
+        }).join('') + '</div>';
     }
     function releaseToAuto(g) {
         act('/api/video/requests/' + g.rows[0].id + '/auto', 'POST', {}, 'It downloads automatically now');
@@ -921,7 +1013,14 @@
         declined: 'Request declined',
         modified: 'Request updated',
         download_started: 'Download initiated',
-        available: 'Available in library'
+        available: 'Available in library',
+        // #2467: what the searches found, one entry for a run of fruitless ones
+        searched: 'Searched',
+        found: 'Found a release',
+        // #2517: its wishlist row had dropped off and was put back, or its
+        // asker took it off (which stops it)
+        requeued: 'Back on the wishlist',
+        wish_removed: 'Taken off the wishlist'
     };
 
     function historyPanelHtml(g, open) {
@@ -934,7 +1033,9 @@
             evs.map(function (ev) {
                 var type = String(ev.event_type || 'modified');
                 var label = EVENT_LABELS[type] || 'Event';
-                var actor = ev.actor_name || (type === 'available' || type === 'download_started' ? 'System' : '');
+                var actor = ev.actor_name || (type === 'available' || type === 'download_started' ||
+                    type === 'searched' || type === 'found' || type === 'requeued' ? 'System' : '');
+                // (wish_removed carries the person who took it off)
                 var isSys = !ev.actor_id && (actor === 'System' || ev.source === 'system');
                 var srcBadge = (type === 'submitted' && ev.source && ev.source !== 'soulsync')
                     ? ' <span class="vreq-tl-src">via ' + esc(sourceLabelOf(ev.source)) + '</span>' : '';
@@ -973,6 +1074,10 @@
             ? '<button class="vreq-btn vreq-btn--primary" type="button" data-vreq-approve="' + first.id + '"' +
               (holdsByDefault(g.kind) ? ' title="Approve, then pick its release"' : '') + '>Approve</button>'
             : '';
+        if (!approve && isAdmin() && canSearchAgain(g.lead)) {
+            approve = '<button class="vreq-btn" type="button" data-vreq-search="' + esc(g.key) + '">' +
+                (g.lead.state === 'on_the_way' ? 'Search now' : 'Search again') + '</button>';
+        }
         if (!approve && picks(g)) {
             approve = g.kind === 'show'
                 ? '<a class="vreq-btn vreq-btn--primary" href="/requests?tab=pick" data-vreq-pick-tab>Pick releases</a>'
@@ -1042,6 +1147,8 @@
                     (headerMeta ? '<div class="vreq-sub">' + esc(headerMeta) + '</div>' : '') +
                     seasonsHtml(g) +
                     '<div class="vreq-status-row"><span class="vreq-status vreq-status-pill vreq-status--' + st.tone + '">' + esc(st.text) + '</span></div>' +
+                    (searchLine(g.lead) ? '<div class="vreq-search-line">' + esc(searchLine(g.lead)) + '</div>' : '') +
+                    shortcutsHtml(g) +
                     bar +
                 '</div>' +
                 '<div class="vreq-actions">' +
@@ -1240,14 +1347,22 @@
         return null;
     }
 
-    function setBadge(n) {
+    /** the badge counts what waits for an answer. the button hides only
+     *  when nothing waits and nothing is on the way (#2593: an admin with
+     *  13 on the way lost the button). active undefined: the page's own
+     *  list, which can only bring the button back */
+    function setBadge(n, active) {
         var b = $('[data-video-requests-badge]');
         if (!b) return;
         b.textContent = n;
         b.classList.toggle('hidden', !n);
-        // nothing pending = no button
         var nav = b.closest('.nav-button');
-        if (nav) nav.classList.toggle('nav-idle', !n);
+        if (!nav) return;
+        if (active === undefined) {
+            if (n) nav.classList.remove('nav-idle');
+        } else {
+            nav.classList.toggle('nav-idle', !(n || active));
+        }
     }
 
     function load() {
@@ -1328,10 +1443,11 @@
             confirmText: 'Withdraw', destructive: true }).then(function (yes) { if (yes) go(); });
     }
 
-    // admin: a title the searches gave up on, cleared and tried on every source
+    // admin: search a title now on every source, its backoff cleared. the
+    // rows are on the requesters' wishlists, so it goes through the request
+    // (#2467), not the admin's own wishlist
     function searchAgain(g) {
-        act('/api/video/wishlist/retry', 'POST',
-            { scope: g.kind === 'movie' ? 'movie' : 'show', tmdb_id: g.tmdb_id },
+        act('/api/video/requests/' + g.lead.id + '/search', 'POST', {},
             function (j) {
                 if (j.missing_target) return 'Set a download folder first';
                 if (!j.total) return 'Nothing left to search for';
@@ -1416,7 +1532,9 @@
             else if (g.kind !== 'youtube' && named) items.push({ id: 'seasons', label: 'Approve with quality…' });
             items.push({ id: 'decline', label: 'Decline…', danger: true });
         }
-        if (admin && canSearchAgain(g.lead)) items.push({ id: 'retry', label: 'Search again' });
+        if (admin && canSearchAgain(g.lead)) {
+            items.push({ id: 'retry', label: g.lead.state === 'on_the_way' ? 'Search now' : 'Search again' });
+        }
         if (picks(g)) items.push({ id: 'pick-auto', label: 'Download automatically instead' });
         if (g.bucket === 'pending' && !admin && mineIn(g)) items.push({ id: 'withdraw', label: 'Withdraw', danger: true });
         if (g.kind === 'youtube') {
@@ -1518,6 +1636,18 @@
                 var rowEl = ap.closest('[data-vreq-row]');
                 var g = rowEl && findGroup(rowEl.getAttribute('data-vreq-row'));
                 if (g) approve(g, null, ap);
+                return;
+            }
+            var sn = e.target.closest('[data-vreq-search]');
+            if (sn) {
+                var sg = findGroup(sn.getAttribute('data-vreq-search'));
+                if (sg) searchAgain(sg);
+                return;
+            }
+            var mn = e.target.closest('[data-vreq-manual]');
+            if (mn) {
+                var manualGroup = findGroup(mn.getAttribute('data-vreq-manual'));
+                if (manualGroup) pickRelease(manualGroup);
                 return;
             }
             var pk = e.target.closest('[data-vreq-pick]');
@@ -1874,7 +2004,7 @@
     function pollBadge() {
         fetch('/api/video/requests/counts', { headers: { 'Accept': 'application/json' } })
             .then(function (r) { return r.ok ? r.json() : null; })
-            .then(function (d) { if (d && d.success) setBadge(d.pending || 0); })
+            .then(function (d) { if (d && d.success) setBadge(d.pending || 0, d.active || 0); })
             .catch(function () { /* non-critical */ });
     }
 

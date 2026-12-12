@@ -47,10 +47,44 @@ _MUSIC_HOSTS = frozenset({'music.youtube.com', 'music.youtube.co.uk'})
 _TOPIC_RE = re.compile(r'\s*-\s*topic\s*$', re.IGNORECASE)
 
 # "Artist - Title": a hyphen/en-dash/em-dash flanked by spaces, both sides
-# non-empty. Splits on the FIRST such separator so "A - B (C Remix)" → ("A",
+# non-empty. Splits on the FIRST such separator so "A - B (C Remix)" -> ("A",
 # "B (C Remix)"). Spaces around the dash are required so hyphenated names like
 # "Jean-Michel Jarre" aren't split.
 _TITLE_SPLIT_RE = re.compile(r'^\s*(?P<artist>.+?)\s+[-–—]\s+(?P<title>.+?)\s*$')
+
+# Soundtrack / OST prefix like "Persona 5 OST 01 - Wake Up, Get Up, Get Out There"
+# or "Final Fantasy VII Soundtrack #04 - Aerith's Theme" or "Hollow Knight BGM 12 - Greenpath".
+# The left side is an album + track number, NOT an artist name.
+_OST_PREFIX_RE = re.compile(
+    r'^\s*(?P<album>.+?)\s+'
+    r'(?:OST|Original\s+Soundtrack|Soundtrack|BGM|Game\s+Rip)'
+    r'(?:\s*(?:Disc|CD|Vol\.?)\s*\d+)?'
+    r'(?:\s*[-#:]?\s*(?:Track\s*)?(?P<track>\d{1,3}))?\s*'
+    r'[-–—:]\s*(?:Track\s*(?P<track2>\d{1,3})\s*[-–—:]\s*)?'
+    r'(?P<title>.+?)\s*$',
+    re.IGNORECASE,
+)
+
+
+def parse_ost_title(title: Any) -> Tuple[str, int | None, str]:
+    """Parse ``"Persona 5 OST 01 - Wake Up, Get Up, Get Out There"`` into
+    ``(album_hint, track_number, clean_title)``.
+
+    Returns ``('', None, '')`` when ``title`` is not an OST/soundtrack prefix.
+    """
+    text = str(title or '').strip()
+    if not text:
+        return '', None, ''
+    m = _OST_PREFIX_RE.match(text)
+    if not m:
+        return '', None, ''
+    album = m.group('album').strip()
+    raw_num = m.group('track') or m.group('track2')
+    track_num = int(raw_num) if raw_num and raw_num.isdigit() else None
+    clean_title = m.group('title').strip()
+    if not album or not clean_title:
+        return '', None, ''
+    return album, track_num, clean_title
 
 
 def strip_topic_suffix(name: Any) -> str:
@@ -142,7 +176,16 @@ def derive_artist_and_title(
         if stripped and stripped != channel:
             return stripped, title
 
-    # 3. "<Artist> - <Title>" embedded in the title.
+    # 3. OST / soundtrack prefix ("Persona 5 OST 01 - Wake Up..."): the left
+    #    side is an album + track number, NOT the artist. Strip it to clean title
+    #    and fall through to channel (if music.youtube.com) or empty artist.
+    _ost_album, _ost_num, _ost_title = parse_ost_title(title)
+    if _ost_title:
+        if allow_channel_artist and channel:
+            return channel, _ost_title
+        return '', _ost_title
+
+    # 4. "<Artist> - <Title>" embedded in the title.
     m = _TITLE_SPLIT_RE.match(title)
     if m:
         artist = m.group('artist').strip()
@@ -150,13 +193,13 @@ def derive_artist_and_title(
         if artist and rest:
             return artist, rest
 
-    # 4. Plain channel — the artist on music.youtube.com, the playlist owner on
+    # 5. Plain channel — the artist on music.youtube.com, the playlist owner on
     #    youtube.com. Only the caller knows which, hence the flag.
     if allow_channel_artist and channel:
         return channel, title
 
-    # 5. No reliable artist signal — caller defaults to "Unknown Artist".
+    # 6. No reliable artist signal — caller defaults to "Unknown Artist".
     return '', title
 
 
-__all__ = ['derive_artist_and_title', 'is_music_youtube_url', 'strip_topic_suffix']
+__all__ = ['derive_artist_and_title', 'is_music_youtube_url', 'parse_ost_title', 'strip_topic_suffix']

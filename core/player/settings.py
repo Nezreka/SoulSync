@@ -162,6 +162,8 @@ SETTINGS: Dict[str, Tuple[Any, Callable[[Any], Any], str]] = {
                            "show the release year beneath movie and TV poster cards"),
     "show_episode_badges": (False, _bool,
                             "show resolution, runtime and rating badges on episode cards"),
+    "show_youtube_titles": (True, _bool,
+                            "show the channel and video title over youtube cards"),
     "accent_color": ("emerald", _accent,
                      "profile accent color for the player across all devices"),
     "canvas_theme": ("dark", _canvas,

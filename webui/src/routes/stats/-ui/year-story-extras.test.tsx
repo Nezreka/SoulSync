@@ -9,6 +9,10 @@ import { createShellBridge } from '@/test/shell-bridge';
 
 import type { YearInListening } from '../-year.types';
 
+// the year story is a big page with a big stylesheet and these walk it
+// slide by slide; 15s is not enough on a loaded machine
+vi.setConfig({ testTimeout: 45_000 });
+
 /**
  * The Year story's extras: the streak, busiest day, genre and calendar
  * slides, save as playlist, and the soundtrack pill.

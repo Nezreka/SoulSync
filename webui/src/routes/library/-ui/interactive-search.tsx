@@ -71,7 +71,10 @@ function meetsCutoffOnly(r: SourceSearchResult, profile: LibraryV2QualityProfile
  *  the index of the best ranked target it plausibly satisfies, or null when
  *  the source doesn't expose enough facts to judge (never falsely reject).
  *  The authoritative check still runs in the import pipeline. */
-function profileTargetRank(r: SourceSearchResult, targets: LibraryV2RankedTarget[]): number | null {
+export function profileTargetRank(
+  r: SourceSearchResult,
+  targets: LibraryV2RankedTarget[],
+): number | null {
   if (targets.length === 0) return null;
   const { fmt, kbps, sampleRate, bitDepth } = resultFacts(r);
   if (!fmt) return null; // source exposes no quality info — don't judge
@@ -81,6 +84,8 @@ function profileTargetRank(r: SourceSearchResult, targets: LibraryV2RankedTarget
     // Only enforce numeric facts the result actually exposes.
     if (t.bit_depth && bitDepth !== null && bitDepth < t.bit_depth) continue;
     if (t.min_sample_rate && sampleRate !== null && sampleRate < t.min_sample_rate) continue;
+    // #2481: a stated rate above the target's cap doesn't match it
+    if (t.max_sample_rate && sampleRate !== null && sampleRate > t.max_sample_rate) continue;
     if (t.min_bitrate && kbps !== null && kbps < t.min_bitrate) continue;
     // Hi-res targets need positive evidence, not just absence of counter-evidence.
     if (t.bit_depth && t.bit_depth > 16 && bitDepth === null) continue;

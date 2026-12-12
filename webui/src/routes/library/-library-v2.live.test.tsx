@@ -110,3 +110,42 @@ describe('useMaintenanceChanged', () => {
     expect(invalidate).not.toHaveBeenCalled();
   });
 });
+
+describe('useLibraryChanged and the server change feed (#2583)', () => {
+  it('refreshes at most every 20 s while imports stream changes', () => {
+    vi.useFakeTimers();
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    const { unmount } = renderHook(() => useLibraryChanged(), { wrapper: wrapper(client) });
+    const fileChanged = () =>
+      window.dispatchEvent(new CustomEvent('ss:library-changed', { detail: { file_ids: [1] } }));
+
+    act(() => fileChanged());
+    act(() => vi.advanceTimersByTime(500));
+    expect(invalidate).toHaveBeenCalledTimes(1); // the first one is quick
+    // an import's worth of files, one every second
+    for (let i = 0; i < 15; i += 1) {
+      act(() => fileChanged());
+      act(() => vi.advanceTimersByTime(1000));
+    }
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    act(() => vi.advanceTimersByTime(5000));
+    expect(invalidate).toHaveBeenCalledTimes(2); // 20 s after the last refresh, once
+    unmount();
+    vi.useRealTimers();
+  });
+
+  it('Watch All (no payload) still refreshes quickly', () => {
+    vi.useFakeTimers();
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    const { unmount } = renderHook(() => useLibraryChanged(), { wrapper: wrapper(client) });
+    act(() => window.dispatchEvent(new CustomEvent('ss:library-changed')));
+    act(() => vi.advanceTimersByTime(500));
+    act(() => window.dispatchEvent(new CustomEvent('ss:library-changed')));
+    act(() => vi.advanceTimersByTime(500));
+    expect(invalidate).toHaveBeenCalledTimes(2);
+    unmount();
+    vi.useRealTimers();
+  });
+});

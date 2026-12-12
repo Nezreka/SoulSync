@@ -16,7 +16,8 @@ import os
 from dataclasses import dataclass
 
 from core.downloads import staging as ds
-from tests.downloads.test_downloads_staging import (  # noqa: F401 - reset_state is an autouse fixture
+from tests.downloads.test_downloads_staging import (
+    _claimed,  # noqa: F401 - reset_state is an autouse fixture
     _build_deps,
     _seed_task,
     reset_state,
@@ -54,7 +55,7 @@ def _claim(tmp_path, files, track, task_info=None):
     deps = _build_deps(transfer_path=str(tmp_path / 'transfer'), staging_files=files)
     _seed_task('t1', track_info=task_info)
     ok = ds.try_staging_match('t1', 'b1', track, deps)
-    return ok, (os.listdir(tmp_path / 'transfer') if ok else [])
+    return ok, (_claimed(tmp_path / 'transfer') if ok else [])
 
 
 def test_each_task_claims_the_file_with_its_own_track_number(tmp_path):
@@ -127,7 +128,7 @@ def _claim_private(tmp_path, files, track, private=True):
     )
     _seed_task('t1')
     ok = ds.try_staging_match('t1', 'b1', track, deps)
-    return ok, (os.listdir(tmp_path / 'transfer') if ok else [])
+    return ok, (_claimed(tmp_path / 'transfer') if ok else [])
 
 
 def _parts(tmp_path):

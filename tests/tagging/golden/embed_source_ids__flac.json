@@ -1,0 +1,35 @@
+{
+  "deezer_album_id": [
+    "302127"
+  ],
+  "deezer_artist_id": [
+    "27"
+  ],
+  "deezer_track_id": [
+    "3135556"
+  ],
+  "itunes_album_id": [
+    "1440857780"
+  ],
+  "itunes_artist_id": [
+    "909253"
+  ],
+  "itunes_track_id": [
+    "1440857781"
+  ],
+  "musicbrainz_albumid": [
+    "11111111-2222-3333-4444-555555555552"
+  ],
+  "musicbrainz_trackid": [
+    "11111111-2222-3333-4444-555555555551"
+  ],
+  "spotify_album_id": [
+    "5Z9iiGl2FcIfa3BMiv6OIw"
+  ],
+  "spotify_artist_id": [
+    "0gxyHStUsqpMadRV0Di1Qt"
+  ],
+  "spotify_track_id": [
+    "4cOdK2wGLETKBW3PvgPWqT"
+  ]
+}

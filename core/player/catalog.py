@@ -25,6 +25,10 @@ from core.video import display_titles
 
 EPISODE_SAMPLE = 10
 RECENT_EPISODES = 50
+# a show's newest episodes the row carries; the rest are counted (new_in_show)
+RECENT_PER_SHOW = 10
+# episode files read looking for RECENT_EPISODES shows, at most
+RECENT_SCAN_MAX = 6000
 YOUTUBE_MAX = 3000
 
 MOVIE_FIELDS = ("id", "title", "year", "runtime_seconds", "content_rating", "rating",
@@ -183,17 +187,35 @@ def _overlaid(conn, show_ids, season_ids) -> set:
     return out
 
 
-def recent_episodes(conn, limit: int = RECENT_EPISODES) -> List[Dict[str, Any]]:
-    """the newest episode files, newest first, one row per episode. a top-n
-    sort over media_files, then a lookup for just those episodes."""
+def recent_episodes(conn, limit: int = RECENT_EPISODES, per_show: int = RECENT_PER_SHOW,
+                    scan_max: int = RECENT_SCAN_MAX) -> List[Dict[str, Any]]:
+    """the newest episode files, newest first, one row per episode, reaching
+    back far enough to cover the newest ``limit`` shows. the home rows draw one
+    card a show, so a season landing at once used to fill the whole list and
+    leave a handful of cards (Dec 10). each show keeps its ``per_show`` newest
+    episodes; its first row says how many landed in all (``new_in_show``).
+    one top-n read over media_files, stopped at the show past the limit, then
+    a lookup for just the kept episodes."""
     seen: Dict[int, str] = {}
+    counted: set = set()
+    per: Dict[int, int] = {}
     for r in conn.execute("""
-            SELECT episode_id, added_at FROM media_files WHERE episode_id IS NOT NULL
-            ORDER BY added_at DESC LIMIT ?""", (int(limit) * 4,)):
-        if r[0] not in seen:
-            seen[r[0]] = r[1]
-        if len(seen) >= limit:
-            break
+            SELECT mf.episode_id, mf.added_at, e.show_id FROM media_files mf
+            JOIN episodes e ON e.id = mf.episode_id
+            WHERE mf.episode_id IS NOT NULL
+            ORDER BY mf.added_at DESC LIMIT ?""", (int(scan_max),)):
+        episode_id, added_at, show_id = r[0], r[1], r[2]
+        # a second file of the same episode (another version) isn't another episode
+        if episode_id in counted:
+            continue
+        if show_id not in per:
+            if len(per) >= limit:
+                break
+            per[show_id] = 0
+        counted.add(episode_id)
+        per[show_id] += 1
+        if per[show_id] <= per_show:
+            seen[episode_id] = added_at
     if not seen:
         return []
     ids = list(seen)
@@ -214,11 +236,15 @@ def recent_episodes(conn, limit: int = RECENT_EPISODES) -> List[Dict[str, Any]]:
             "SELECT id, tmdb_id FROM shows WHERE id IN (%s)" % ",".join("?" for _ in sids), sids)
             if r[1] in names}
     out = []
+    firsts: set = set()
     for episode_id in ids:
         r = rows.get(episode_id)
         if r is None:
             continue
-        out.append({"id": r[0], "show_id": r[1], "show_title": shown.get(r[1], r[2]), "content_rating": r[3],
+        # the show's newest row carries its count (the rows past per_show included)
+        new_in_show = per.get(r[1], 1) if r[1] not in firsts else None
+        firsts.add(r[1])
+        out.append({"new_in_show": new_in_show, "id": r[0], "show_id": r[1], "show_title": shown.get(r[1], r[2]), "content_rating": r[3],
                     "season_number": r[4], "episode_number": r[5], "title": r[6],
                     "has_still": bool(r[7]), "added_at": seen[episode_id],
                     # the guide airs a new episode as a premiere: it needs its length

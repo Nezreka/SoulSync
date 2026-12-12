@@ -37,8 +37,17 @@ from utils.logging_config import get_logger
 logger = get_logger("library2.artist_equivalence")
 
 INDEX_TTL = 60.0
+# a build never takes more than a tenth of the time it is kept: on a library
+# whose index takes half a minute to build, 60s meant rebuilding it almost
+# without pause while imports ran
+_INDEX_COST_FACTOR = 10.0
+_INDEX_TTL_MAX = 1800.0
 _index_cache: Dict[str, Tuple[float, Dict[str, Set[str]]]] = {}
 _index_lock = threading.Lock()
+# the builds under way, per database: the other threads asking meanwhile wait
+# for it (or keep the stale index) instead of building their own
+_index_building: Dict[str, threading.Event] = {}
+_BUILD_WAIT = 300.0
 
 
 def clear_cache() -> None:
@@ -93,19 +102,43 @@ def _build_index(conn) -> Dict[str, Set[str]]:
 
 
 def _alias_index(conn, cache_key: Optional[str]) -> Dict[str, Set[str]]:
+    if not cache_key:
+        return _build_index(conn)
     now = time.monotonic()
-    if cache_key:
+    with _index_lock:
+        hit = _index_cache.get(cache_key)
+        if hit and now - hit[0] < max(INDEX_TTL, min(_INDEX_TTL_MAX, hit[2] * _INDEX_COST_FACTOR)):
+            return hit[1]
+        # one build per database at a time. on a big library a build takes
+        # ~40s of python: every thread that found the index stale built its
+        # own copy at once (a watchlist scan and the owned-track checks of a
+        # download batch, side by side), each holding a whole index and
+        # sharing the GIL while downloads waited
+        building = _index_building.get(cache_key)
+        mine = building is None
+        if mine:
+            building = _index_building[cache_key] = threading.Event()
+    if not mine:
+        # the stale index while another thread builds the new one: what the
+        # previous build saw, at most one build's time older than before
+        if hit:
+            return hit[1]
+        building.wait(_BUILD_WAIT)
         with _index_lock:
             hit = _index_cache.get(cache_key)
-            if hit and now - hit[0] < INDEX_TTL:
-                return hit[1]
-    index = _build_index(conn)
-    if cache_key and INDEX_TTL > 0:
+        return hit[1] if hit else _build_index(conn)
+    try:
+        index = _build_index(conn)
+        if INDEX_TTL > 0:
+            with _index_lock:
+                if len(_index_cache) > 64:
+                    _index_cache.clear()
+                _index_cache[cache_key] = (now, index, time.monotonic() - now)
+        return index
+    finally:
         with _index_lock:
-            if len(_index_cache) > 64:
-                _index_cache.clear()
-            _index_cache[cache_key] = (now, index)
-    return index
+            _index_building.pop(cache_key, None)
+        building.set()
 
 
 def _names_for_keys(conn, keys: Iterable[str]) -> List[str]:

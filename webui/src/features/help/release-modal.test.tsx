@@ -19,7 +19,7 @@ import { RELEASES } from './release-notes';
 
 const release = RELEASES[0];
 
-function show(options: Parameters<typeof openReleaseModal>[0] = { version: '3.7.2' }) {
+function show(options: Parameters<typeof openReleaseModal>[0] = { version: '3.7.3' }) {
   render(<ReleaseModal />);
   act(() => useReleaseModal.getState().show(options));
   return screen.getByRole('dialog');
@@ -88,12 +88,12 @@ describe('what it shows', () => {
 
   it('has no em or en dashes in its own copy', () => {
     const dialog = show({
-      version: '3.7.2',
+      version: '3.7.3',
       update: {
         update_available: true,
         is_docker: true,
-        current_version: '3.7.1',
-        latest_version: '3.7.2',
+        current_version: '3.7.2',
+        latest_version: '3.7.3',
       },
     });
     expect(dialog.textContent).not.toMatch(/[–—]/);
@@ -103,21 +103,21 @@ describe('what it shows', () => {
 describe('an update the button was glowing for', () => {
   it('says which version is out, and the GitHub link goes to that release', () => {
     const dialog = show({
-      version: '3.7.1',
+      version: '3.7.2',
       update: {
         update_available: true,
         severity: 'critical',
-        current_version: '3.7.1',
-        latest_version: '3.7.2',
-        release_url: 'https://github.com/Nezreka/SoulSync/releases/tag/v3.7.2',
+        current_version: '3.7.2',
+        latest_version: '3.7.3',
+        release_url: 'https://github.com/Nezreka/SoulSync/releases/tag/v3.7.3',
       },
     });
     const banner = within(dialog).getByRole('status');
     expect(banner).toHaveTextContent('Critical update available');
-    expect(banner).toHaveTextContent("You're on v3.7.1 and v3.7.2 is out.");
+    expect(banner).toHaveTextContent("You're on v3.7.2 and v3.7.3 is out.");
     expect(within(dialog).getByRole('link', { name: /Full notes on GitHub/ })).toHaveAttribute(
       'href',
-      'https://github.com/Nezreka/SoulSync/releases/tag/v3.7.2',
+      'https://github.com/Nezreka/SoulSync/releases/tag/v3.7.3',
     );
   });
 
@@ -164,7 +164,7 @@ describe('closing', () => {
 describe('the window bridge', () => {
   it('installReleaseModal lets the vanilla button open and close it', () => {
     installReleaseModal();
-    act(() => window.SoulSyncReleaseModal!.open({ version: '3.7.2' }));
+    act(() => window.SoulSyncReleaseModal!.open({ version: '3.7.3' }));
     expect(window.SoulSyncReleaseModal!.isOpen()).toBe(true);
     expect(document.getElementById('soulsync-release-modal-root')).not.toBeNull();
     act(() => closeReleaseModal());
@@ -172,8 +172,8 @@ describe('the window bridge', () => {
   });
 
   it('falls back to the page’s button for the version', () => {
-    document.body.innerHTML = '<button class="version-button">v3.7.2</button>';
+    document.body.innerHTML = '<button class="version-button">v3.7.3</button>';
     act(() => openReleaseModal());
-    expect(useReleaseModal.getState().version).toBe('3.7.2');
+    expect(useReleaseModal.getState().version).toBe('3.7.3');
   });
 });

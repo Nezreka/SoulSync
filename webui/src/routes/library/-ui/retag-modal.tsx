@@ -3,8 +3,10 @@ import { useEffect, useMemo, useState } from 'react';
 
 import {
   fetchLibraryV2JobStatus,
+  fetchLibraryV2TagBatches,
   fetchLibraryV2TagPreview,
   LIBRARY_V2_QUERY_KEY,
+  undoLibraryV2TagBatch,
   writeLibraryV2Tags,
   type LibraryV2TagPreviewTrack,
   type LibraryV2RetagPolicy,
@@ -66,6 +68,25 @@ function TagChanges({ track }: { track: LibraryV2TagPreviewTrack }) {
             <span className={styles.tagAfter}>{fieldValue(d.db_value)}</span>
           </div>
         ))}
+    </div>
+  );
+}
+
+/** What re-tag leaves alone on purpose, and why. */
+export function KeptNote({ track }: { track: LibraryV2TagPreviewTrack }) {
+  const kept = (track.kept ?? []).filter((d) => d.reason === 'version_word');
+  if (!kept.length) return null;
+  return (
+    <div className={styles.tagChanges}>
+      {kept.map((d) => (
+        <div className={styles.tagChange} key={d.field}>
+          <span className={styles.tagField}>{d.field}</span>
+          <span className={styles.tagBefore}>
+            kept as {fieldValue(d.file_value)}: it names a version the library&apos;s title leaves
+            out
+          </span>
+        </div>
+      ))}
     </div>
   );
 }
@@ -233,6 +254,38 @@ export function RetagModal({
   // Empty is the default and the safe answer: keep every one of them.
   const [released, setReleased] = useState<Set<string>>(new Set());
   const [phase, setPhase] = useState<'idle' | 'writing' | 'done' | 'error'>('idle');
+  const [undoingBatchId, setUndoingBatchId] = useState<string | null>(null);
+  const [undoNotice, setUndoNotice] = useState<string | null>(null);
+  const batchesQuery = useQuery({
+    queryKey: [...LIBRARY_V2_QUERY_KEY, 'tag-history-batches'],
+    queryFn: () => fetchLibraryV2TagBatches(5),
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const undoableBatches = useMemo(
+    () => (batchesQuery.data ?? []).filter((b) => !b.undone_at && b.file_count > 0),
+    [batchesQuery.data],
+  );
+
+  async function handleUndoBatch(batchId: string) {
+    setUndoingBatchId(batchId);
+    setUndoNotice(null);
+    try {
+      const res = await undoLibraryV2TagBatch(batchId);
+      setUndoNotice(
+        res.already_undone
+          ? 'That batch was already undone.'
+          : `Undid tag batch: restored ${res.restored_files} ${res.restored_files === 1 ? 'file' : 'files'}.`,
+      );
+      void batchesQuery.refetch();
+      void previewQuery.refetch();
+      void queryClient.invalidateQueries({ queryKey: LIBRARY_V2_QUERY_KEY });
+    } catch (err) {
+      setUndoNotice(err instanceof Error ? err.message : 'Could not undo tag batch.');
+    } finally {
+      setUndoingBatchId(null);
+    }
+  }
   const serverType = previewQuery.data?.server_type ?? null;
   const [syncToServer, setSyncToServer] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -482,6 +535,26 @@ export function RetagModal({
         </div>
       ) : null}
 
+      {undoableBatches.length > 0 || undoNotice ? (
+        <div className={styles.previewBar} role="region" aria-label="Recent tag batches">
+          {undoNotice ? <span className={styles.statusOk}>{undoNotice}</span> : null}
+          {undoableBatches.slice(0, 3).map((batch) => (
+            <span key={batch.batch_id} className={styles.previewQuiet}>
+              <strong>{batch.label}</strong> ({batch.file_count}{' '}
+              {batch.file_count === 1 ? 'file' : 'files'}){' '}
+              <button
+                type="button"
+                className={styles.btnGhost}
+                disabled={undoingBatchId !== null || phase === 'writing'}
+                onClick={() => void handleUndoBatch(batch.batch_id)}
+              >
+                {undoingBatchId === batch.batch_id ? 'Undoing…' : 'Undo'}
+              </button>
+            </span>
+          ))}
+        </div>
+      ) : null}
+
       <div className={styles.resultsWrap}>
         {previewQuery.isLoading ? (
           <div className={styles.inlineLoading}>Reading file tags…</div>
@@ -563,6 +636,7 @@ export function RetagModal({
                         ) : (
                           <span className={styles.statusOk}>tags match</span>
                         )}
+                        {!t.error && !t.protected ? <KeptNote track={t} /> : null}
                       </td>
                     </tr>
                   ))}

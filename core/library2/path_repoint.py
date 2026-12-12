@@ -52,6 +52,8 @@ from utils.logging_config import get_logger
 logger = get_logger("library2.path_repoint")
 
 BATCH = 500
+#: old/new folder pairs the scan already told the log about, this process
+_TOLD: set = set()
 #: groups listed in a preview; anything past this is counted under "other"
 MAX_GROUPS = 40
 EXAMPLES = 3
@@ -182,9 +184,13 @@ def _root_holding(path: str, roots: List[str]) -> Optional[str]:
 
 
 def _populated(folder: str) -> bool:
+    """Whether the folder still holds anything of the user's. Dot entries
+    don't count: SoulSync's own hidden staging folder (with its ignore files)
+    and a system's .DS_Store or .Trash stay behind in a library folder that
+    moved, and must not make it look like a live second copy."""
     try:
         with os.scandir(folder) as entries:
-            return any(True for _ in entries)
+            return any(not entry.name.startswith(".") for entry in entries)
     except OSError:
         return False
 
@@ -516,6 +522,8 @@ def _apply_batch(database, run_id: int,
                 if not moved:
                     refused += 1   # someone changed the record since it was read
                     continue
+                from core.library2.track_files import notify_file_moved
+                notify_file_moved(conn, old_path, new_path)
                 followed: Dict[str, List[Any]] = {}
                 for table, key, column in refs:
                     keys = [r[0] for r in conn.execute(
@@ -562,11 +570,28 @@ def repoint_scanned(database, rows: List[Dict[str, Any]], *,
             return {}
         cache = _DiskCache()
         moves: List[Tuple[Dict[str, Any], Verdict]] = []
+        waiting: Dict[Tuple[str, str], int] = {}
         for row in rows:
             verdict = judge(row.get("path"), row.get("size"), roots=roots,
                             config_manager=cm, require_old_root_gone=True, cache=cache)
             if verdict.status == REPOINT:
                 moves.append((row, verdict))
+            elif verdict.status == OLD_ROOT_LIVE:
+                key = (str(verdict.old_root or ""), str(verdict.new_root or ""))
+                waiting[key] = waiting.get(key, 0) + 1
+        for (old_root, new_root), count in waiting.items():
+            if (old_root, new_root) in _TOLD:
+                continue
+            _TOLD.add((old_root, new_root))
+            # the scan never follows a folder that still holds files (it may be
+            # a second copy), but it used to say nothing, and the records kept
+            # the old folder forever with no hint where the fix is (storm:
+            # /app/Transfer is a docker VOLUME, so the image keeps the folder)
+            logger.warning(
+                "Library scan: %d file record(s) still name %s, but the files are under %s "
+                "now. %s still has files in it, so the scan leaves them; Tools > Update "
+                "File Locations shows what it would move and does it.",
+                count, old_root, new_root, old_root)
         if not moves:
             return {}
         run_id = _start_run(database, "scan", resume=False)
@@ -650,6 +675,8 @@ def undo_run(database, run_id: int, *, batch: int = BATCH,
                     if back:
                         stats["restored"] += 1
                         restored_ids.append(int(entry["file_id"]))
+                        from core.library2.track_files import notify_file_moved
+                        notify_file_moved(conn, entry["new_path"], entry["old_path"])
                         try:
                             followed = json.loads(entry["refs_json"] or "{}")
                         except ValueError:

@@ -71,7 +71,7 @@ async function readProcessing(): Promise<{
  * `onRefresh` is held in a ref so a re-render cannot restart the interval and
  * silently double the poll rate.
  */
-export function useLiveWishlist(onRefresh: () => void): LiveWishlistState {
+export function useLiveWishlist(onRefresh: () => void, enabled = true): LiveWishlistState {
   const [processing, setProcessing] = useState(false);
   const [batchId, setBatchId] = useState<string | null>(null);
   const lastTotal = useRef<number | null>(null);
@@ -88,7 +88,9 @@ export function useLiveWishlist(onRefresh: () => void): LiveWishlistState {
   }, []);
 
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
     const tick = async () => {
       const { processing: active, total, batchId: runId } = await readProcessing();
@@ -108,14 +110,20 @@ export function useLiveWishlist(onRefresh: () => void): LiveWishlistState {
       wasProcessing.current = active;
     };
 
-    const timer = setInterval(() => void tick(), POLL_MS);
-    void tick();
+    // the next read starts POLL_MS after the last one answered, never on a
+    // fixed beat: a stats read that takes a minute on a big wishlist stacked
+    // a dozen up and took every connection the browser had (#2603)
+    const loop = async () => {
+      await tick();
+      if (!cancelled) timer = setTimeout(() => void loop(), POLL_MS);
+    };
+    void loop();
 
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      if (timer !== undefined) clearTimeout(timer);
     };
-  }, []);
+  }, [enabled]);
 
   return { processing, batchId };
 }

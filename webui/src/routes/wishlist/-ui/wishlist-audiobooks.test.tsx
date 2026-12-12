@@ -271,3 +271,33 @@ describe('a member who asks first for books (#2198)', () => {
     expect(screen.getByRole('button', { name: 'Find releases' })).toBeTruthy();
   });
 });
+
+describe('a slow server never empties the list (#2603)', () => {
+  it('the tab never asks the music stats, and a failed read is an error to retry, not an empty list', async () => {
+    const record = stubFetch([entry('B1', 'The Final Empire', 'wanted')]);
+    const answer = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    const real = answer.getMockImplementation() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    let failNext = true;
+    answer.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.includes('/api/audiobooks/wishlist') && failNext) {
+        failNext = false;
+        throw new TypeError('Failed to fetch');
+      }
+      return real(input, init);
+    });
+    renderTab();
+
+    await screen.findByText("Couldn't load your audiobook wishlist");
+    expect(screen.queryByText('No audiobooks wanted yet')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText('The Final Empire');
+    // the music hero's figures can take a minute on a big wishlist: the
+    // audiobook tab doesn't wait on them, or poll them
+    expect(record.some((r) => r.url.includes('/api/wishlist/stats'))).toBe(false);
+    expect(record.some((r) => r.url.includes('/api/wishlist/cycle'))).toBe(false);
+  });
+});

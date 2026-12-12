@@ -140,3 +140,33 @@ def test_is_event_action_enabled_honors_the_pause():
     assert eng.is_event_action_enabled('batch_complete', 'sync_playlist') is False
     masters[_MUSIC_KEY] = '1'
     assert eng.is_event_action_enabled('batch_complete', 'sync_playlist') is True
+
+
+# ── #2586: the database backups keep running through a pause ─────────────────
+
+_VIDEO_BACKUP = {'id': 27, 'name': 'Auto-Backup Database', 'enabled': True,
+                 'action_type': 'video_backup_database', 'action_config': '{}',
+                 'trigger_type': 'schedule', 'trigger_config': '{"interval": 72}',
+                 'owned_by': 'video', 'profile_id': 1}
+_MUSIC_BACKUP = dict(_VIDEO_BACKUP, id=3, action_type='backup_database', owned_by=None)
+
+
+def test_a_paused_video_side_still_backs_up_its_database():
+    """the reporter's: video automations paused, the 3-day video backup said
+    'skipped' and the newest copy was 5 days old"""
+    eng, _, calls = _engine({_VIDEO_KEY: '0'}, _VIDEO_BACKUP)
+    assert eng.automation_side(_VIDEO_BACKUP) == 'video'
+    eng.run_automation(27, skip_delay=False)
+    assert len(calls) == 1
+
+
+def test_a_paused_music_side_still_backs_up_its_database():
+    eng, _, calls = _engine({_MUSIC_KEY: '0'}, _MUSIC_BACKUP)
+    eng.run_automation(3, skip_delay=False)
+    assert len(calls) == 1
+
+
+def test_a_switched_off_backup_still_does_not_run():
+    eng, _, calls = _engine({_VIDEO_KEY: '1'}, dict(_VIDEO_BACKUP, enabled=False))
+    eng.run_automation(27, skip_delay=False)
+    assert calls == []

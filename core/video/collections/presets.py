@@ -704,6 +704,9 @@ def backfill_missing_franchises(db, engine=None, batch: int = 50, cap: int = 400
 
 def kick_franchise_backfill(db) -> bool:
     """Run the backfill in a background thread (at most one at a time)."""
+    from core.video import background_gate
+    if background_gate.paused():
+        return False   # nobody uses video and an admin paused it (#2523)
     with _backfill_lock:
         if _backfill_running[0]:
             return False

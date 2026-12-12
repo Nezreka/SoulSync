@@ -809,3 +809,62 @@ def test_refresh_catchup_fires_after_failed_run_distant_next_run(monkeypatch):
 
     eng.AutomationEngine(db_mock)._fix_refresh_stale_catchup()
     db_mock.update_automation.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# Startup keeps the row's own schedule (a user-tuned trigger) and does not
+# rush a long job back 15 minutes after a failed run.
+# ---------------------------------------------------------------------------
+
+
+def _startup_rows(rows):
+    """an engine over a db whose system rows are ``rows`` (by action type);
+    returns the engine and the next_run each row got"""
+    db = MagicMock()
+    db.get_system_automation_by_action.side_effect = lambda action: rows.get(action)
+    got = {}
+
+    def _update(aid, **kw):
+        if 'next_run' in kw:
+            got[aid] = kw['next_run']
+    db.update_automation.side_effect = _update
+    return AutomationEngine(db), got
+
+
+def _ago(hours):
+    return (datetime.now(timezone.utc) - timedelta(hours=hours)).strftime('%Y-%m-%d %H:%M:%S')
+
+
+def test_a_deep_scan_moved_to_monthly_keeps_its_monthly_next_run():
+    rows = {'deep_scan_library': {
+        'id': 9, 'trigger_type': 'monthly_time',
+        'trigger_config': json.dumps({'time': '03:00', 'day_of_month': 1}),
+        'last_run': _ago(5), 'last_error': None, 'next_run': '2099-01-01 02:00:00'}}
+    engine, got = _startup_rows(rows)
+    engine.ensure_system_automations()
+    # not "7 days after the last run": the future monthly next_run stays
+    assert 9 not in got
+
+
+def test_a_failed_long_interval_run_waits_for_its_interval():
+    rows = {'deep_scan_library': {
+        'id': 9, 'trigger_type': 'schedule',
+        'trigger_config': json.dumps({'interval': 7, 'unit': 'days'}),
+        'last_run': _ago(5), 'last_error': 'Update appears stuck', 'next_run': None}}
+    engine, got = _startup_rows(rows)
+    engine.ensure_system_automations()
+    next_run = datetime.strptime(got[9], '%Y-%m-%d %H:%M:%S').replace(tzinfo=timezone.utc)
+    # about 7 days after the last run, not 15 minutes from now
+    assert next_run - datetime.now(timezone.utc) > timedelta(days=6)
+
+
+def test_a_failed_hourly_run_still_retries_soon():
+    rows = {'start_database_update_hourly': {
+        'id': 43, 'trigger_type': 'schedule',
+        'trigger_config': json.dumps({'interval': 1, 'unit': 'hours'}),
+        'last_run': _ago(0.2), 'last_error': 'Update appears stuck', 'next_run': None}}
+    engine, got = _startup_rows(rows)
+    engine.ensure_system_automations()
+    assert 43 in got
+    next_run = datetime.strptime(got[43], '%Y-%m-%d %H:%M:%S').replace(tzinfo=timezone.utc)
+    assert next_run - datetime.now(timezone.utc) < timedelta(minutes=16)

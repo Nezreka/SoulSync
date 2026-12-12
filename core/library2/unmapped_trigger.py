@@ -24,6 +24,7 @@ time the hook fires, and a healing pass is never worth failing that.
 from __future__ import annotations
 
 import threading
+import time
 from contextlib import closing
 from typing import Any, Callable, Dict, Optional
 
@@ -38,6 +39,13 @@ DEFAULT_COOLDOWN_HOURS = 168.0
 # Long enough to swallow a whole album/playlist import, short enough that a
 # single-track download is still healed within a couple of minutes.
 DEFAULT_DEBOUNCE_SECONDS = 120.0
+# The library-wide passes of the reconcile (borrowed identities, browse-only
+# prune, placeholder images, the local credit split) at most this often from
+# the trigger. While downloads run it fires every couple of minutes, and each
+# of those passes reads the whole library; the new artists themselves are
+# still resolved on every run.
+SWEEP_INTERVAL_SECONDS = 1800.0
+_last_sweep: Optional[float] = None
 
 _lock = threading.Lock()
 _timer: Optional[threading.Timer] = None
@@ -59,10 +67,16 @@ def run_unmapped_artist_reconcile(*, cooldown_hours: float) -> Dict[str, Any]:
     from database.music_database import get_database
     from core.library2.native_enrich import reconcile_unmapped_native_artists
 
+    global _last_sweep
+    now = time.monotonic()
+    sweep = _last_sweep is None or now - _last_sweep >= SWEEP_INTERVAL_SECONDS
     db = get_database()
     with closing(db._get_connection()) as conn:
-        stats = reconcile_unmapped_native_artists(conn, cooldown_hours=cooldown_hours)
+        stats = reconcile_unmapped_native_artists(conn, cooldown_hours=cooldown_hours,
+                                                  sweep=sweep)
         conn.commit()
+    if sweep:
+        _last_sweep = now
     return stats
 
 
@@ -167,7 +181,8 @@ def wait_for_idle(timeout: float = 5.0) -> bool:
 
 
 def reset_for_tests() -> None:
-    global _timer, _running
+    global _timer, _running, _last_sweep
+    _last_sweep = None
     with _lock:
         if _timer is not None:
             _timer.cancel()
@@ -179,6 +194,7 @@ def reset_for_tests() -> None:
 __all__ = [
     "DEFAULT_COOLDOWN_HOURS",
     "DEFAULT_DEBOUNCE_SECONDS",
+    "SWEEP_INTERVAL_SECONDS",
     "reset_for_tests",
     "run_unmapped_artist_reconcile",
     "schedule_unmapped_artist_reconcile",

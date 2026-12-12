@@ -165,6 +165,10 @@ def build_runner(
                 if changed.rowcount != 1:
                     raise RuntimeError(f"track {track_id} file {planned_file['file_id']} changed since planning")
                 _repoint_findings(conn, old_row_path, row_new_path)
+                from core.library2.track_files import notify_file_moved
+                notify_file_moved(conn, old_row_path, row_new_path, track_id=int(track_id))
+                if planned_file.get('current_path_abs') and planned_file['current_path_abs'] != old_row_path:
+                    notify_file_moved(conn, planned_file['current_path_abs'], row_new_path, track_id=int(track_id))
                 repointed_ids.append(int(planned_file['file_id']))
             lib2_links = {"track_ids": [int(track_id)], "file_ids": sorted(repointed_ids)}
             # Findings carry their own path snapshot. Move those snapshots in

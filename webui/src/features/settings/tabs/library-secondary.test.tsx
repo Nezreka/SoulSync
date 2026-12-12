@@ -8,7 +8,7 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createSettingsStore, type SettingsPayload, type SettingsStore } from '../settings-store';
-import { SecondaryLibrary, secondaryValues } from './library-secondary';
+import { SecondaryLibrary, secondaryValues, withSecondaryFolder } from './library-secondary';
 
 type Shell = Window & Record<string, unknown>;
 const shell = window as unknown as Shell;
@@ -52,7 +52,7 @@ function stubFetch(routes: Record<string, unknown>) {
   vi.stubGlobal(
     'fetch',
     vi.fn((url: string, init?: RequestInit) => {
-      calls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      calls.push({ url, body: init?.body ? JSON.parse(init.body as string) : undefined });
       const key = Object.keys(routes).find((k) => url.endsWith(k)) ?? '';
       const value =
         typeof routes[key] === 'function'
@@ -99,7 +99,22 @@ describe('the card', () => {
       store.hydrate({ library: { secondary_enabled: true, secondary_path: '/music-holiday' } }),
     );
     render(<SecondaryLibrary store={store} onFolder={onFolder} />);
-    await waitFor(() => expect(onFolder).toHaveBeenCalledWith('/music-holiday'));
+    await waitFor(() => expect(onFolder).toHaveBeenCalledWith('/music-holiday', null));
+  });
+
+  it('#2473: typing the folder leaves one row, not one per keystroke', async () => {
+    stubFetch({ '/api/secondary-library': { success: true, check: {} } });
+    let rows = ['/music', '/archive'];
+    const onFolder = vi.fn((path: string, replaces: string | null) => {
+      const got = withSecondaryFolder(rows, path, replaces);
+      rows = got.next;
+      return got.added;
+    });
+    act(() => store.hydrate({ library: { secondary_enabled: true, secondary_path: '' } }));
+    render(<SecondaryLibrary store={store} onFolder={onFolder} />);
+    for (const typed of ['/', '/m', '/mu', '/mus', '/music', '/music-', '/music-x'])
+      fireEvent.change(input('secondary-path'), { target: { value: typed } });
+    await waitFor(() => expect(rows).toEqual(['/music', '/archive', '/music-x']));
   });
 
   it('shows a banner when the server returns none of the folder', async () => {
@@ -143,10 +158,21 @@ describe('the card', () => {
     ];
     const calls = stubFetch({
       '/api/secondary-library': { success: true, check: {} },
+      // the move runs in the background: started, then asked how it went
       '/api/secondary-library/move': (body: unknown) =>
-        (body as { apply?: boolean }).apply
-          ? { success: true, items: [{ ...items[0], action: 'moved' }, items[1]], moved: 1 }
-          : { success: true, items, to_move: 1 },
+        body === undefined
+          ? {
+              success: true,
+              job: {
+                state: 'done',
+                done: 1,
+                total: 1,
+                result: { items: [{ ...items[0], action: 'moved' }, items[1]], moved: 1 },
+              },
+            }
+          : (body as { apply?: boolean }).apply
+            ? { success: true, job: { state: 'running', done: 0, total: 1 } }
+            : { success: true, items, to_move: 1 },
     });
     const confirm = vi.fn(() => Promise.resolve(true));
     shell.showConfirmDialog = confirm;
@@ -164,9 +190,11 @@ describe('the card', () => {
     fireEvent.click(input('secondary-move'));
     await waitFor(() => expect(plan()).toContain('Moved 1 album.'));
     expect(confirm).toHaveBeenCalled();
+    // only the album the preview said would move is named
     expect(calls.filter((c) => c.url.endsWith('/move')).map((c) => c.body)).toEqual([
       { apply: false },
-      { apply: true },
+      { apply: true, album_ids: [1] },
+      undefined,
     ]);
   });
 
@@ -179,5 +207,31 @@ describe('the card', () => {
     );
     render(<SecondaryLibrary store={store} />);
     expect(document.body.textContent).toContain('No rule is on');
+  });
+});
+
+describe('the folder list (#2473)', () => {
+  it('a new spelling takes the place of the one the card added', () => {
+    expect(withSecondaryFolder(['/a'], '/b', null)).toEqual({ next: ['/a', '/b'], added: true });
+    expect(withSecondaryFolder(['/a', '/b'], '/bc', '/b')).toEqual({
+      next: ['/a', '/bc'],
+      added: true,
+    });
+  });
+
+  it('a folder the list already had is never taken out', () => {
+    // typed through an existing folder: it stays, and nothing marks it as the card's
+    expect(withSecondaryFolder(['/music', '/musi'], '/music', '/musi')).toEqual({
+      next: ['/music'],
+      added: false,
+    });
+    expect(withSecondaryFolder(['/music'], '/music2', null)).toEqual({
+      next: ['/music', '/music2'],
+      added: true,
+    });
+  });
+
+  it('emptying the field takes the half-typed folder out', () => {
+    expect(withSecondaryFolder(['/a', '/x'], '', '/x')).toEqual({ next: ['/a'], added: false });
   });
 });

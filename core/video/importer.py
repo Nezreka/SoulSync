@@ -337,7 +337,9 @@ def plan_import(dl: dict, src_path: str, *, list_dir: Callable, probe: dict | No
                 locked: bool = False,
                 absolute_of: Callable[[Any, Any], Any] | None = None,
                 series_type: str | None = None,
-                want_titles: Any = None) -> dict:
+                want_titles: Any = None,
+                language_profile: dict | None = None,
+                subtitle_fetch_languages: Any = ()) -> dict:
     """Decide what to do with a finished download. Returns one of:
 
       {"action": "import",  "dest": {...}, "quality_label": str}
@@ -404,11 +406,15 @@ def plan_import(dl: dict, src_path: str, *, list_dir: Callable, probe: dict | No
             # it spans; a date-named daily file matches on the episode's air date.
             if parsed.get("episode") is not None:
                 span_end = parsed.get("episode_end") or parsed.get("episode")
-                numbering_ok = (parsed.get("season") == ctx.get("season")
+                season_ok = (parsed.get("season") is None
+                             or parsed.get("season") == ctx.get("season"))
+                numbering_ok = (season_ok
                                 and parsed.get("episode") <= ctx.get("episode") <= span_end)
                 from core.video.numbering import ctx_alt
                 alt = ctx_alt(ctx)
-                alt_ok = bool(alt and parsed.get("season") == alt[0]
+                alt_season_ok = bool(alt and (parsed.get("season") is None
+                                              or parsed.get("season") == alt[0]))
+                alt_ok = bool(alt_season_ok
                               and parsed.get("episode") <= alt[1] <= span_end)
                 if alt and len(alt) > 2 and alt[2]:
                     # the wished number is another episode in the scene's
@@ -434,7 +440,8 @@ def plan_import(dl: dict, src_path: str, *, list_dir: Callable, probe: dict | No
                     from core.video.release_parse import title_region_year
                     want_year = _as_int(ctx.get("year"))
                     rel_year = title_region_year(parsed.get("title"))
-                    if tv_year_mismatch(rel_year, want_year):
+                    if tv_year_mismatch(rel_year, want_year,
+                                        want_title=want_titles or ctx.get("title")):
                         return _reject("Release is from %s, not %s (%s)"
                                        % (rel_year, ctx.get("title") or "this show", want_year))
     else:
@@ -454,6 +461,22 @@ def plan_import(dl: dict, src_path: str, *, list_dir: Callable, probe: dict | No
             if floor and 0 < dur < floor:
                 return _reject("Runtime is only %d min — looks like a sample/clip, not the %s"
                                % (int(dur // 60), scope), bad_release=True)
+            # #2556: the profile's language check, off the file's own tracks.
+            # a miss isn't filed: blocklisted, the wish stays, the file waits
+            # on the Import page
+            if language_profile:
+                from core.video.language_check import check as language_check
+                from core.video.language_check import sidecar_languages
+                try:
+                    beside = list_dir(os.path.dirname(src_path)) or []
+                except Exception:   # noqa: BLE001 - no listing: no sidecars
+                    beside = []
+                ok, why, _outcome = language_check(
+                    language_profile, probe,
+                    sidecars=sidecar_languages(src_path, [str(n) for n in beside]),
+                    fetch_languages=subtitle_fetch_languages or ())
+                if not ok:
+                    return _reject(why, bad_release=True)
         # Trust the FILE over the (often lying) scene name: real resolution always,
         # real codec only when the name didn't carry one.
         parsed = dict(parsed)

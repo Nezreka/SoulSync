@@ -822,7 +822,7 @@ def apply(database, album_id: int, *, release_token_: str, tokens: Iterable[str]
                 continue
             fields = {c["key"]: _write_value(c) for c in item["changes"] if c["after"] != ""}
             clear = [c["key"] for c in item["changes"] if c["after"] == ""]
-            written = write_tag_fields(path, fields, clear=clear)
+            written = write_tag_fields(path, fields, clear=clear, track_id=item["track_id"])
             if not written.get("success"):
                 out["failed"] += 1
                 out["errors"].append({"file_id": item["file_id"], "name": item["name"],

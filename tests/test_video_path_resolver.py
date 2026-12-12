@@ -158,7 +158,7 @@ def test_extra_drive_resolution_and_recycling_stay_on_that_drive(db, tmp_path):
     resolved = resolve_video_file_path("/plex/movies/Film/Film.mkv", video_base_dirs(db), size_bytes=5)
     assert resolved == str(file)
     assert containing_root(resolved, library_roots(db, "movie")) == str(root)
-    assert trash_dir_for(resolved, {}, db) == str(root / "ss_recycle")
+    assert trash_dir_for(resolved, {}, db) == str(root / ".ss_recycle")
     assert db.get_setting("movies_path") == str(tmp_path / "primary")
 
 

@@ -1037,6 +1037,54 @@ describe('while the next item loads', () => {
   });
 });
 
+describe('a converted stream cut short (#2575)', () => {
+  const converted = () => ({
+    url: '/t/1',
+    duration: 6000,
+    transcode: { video: 'copy' as const, audio: 'aac' as const, reasons: [] },
+  });
+
+  it('picks up at the same spot instead of calling it watched', async () => {
+    const t = setup({ playable: converted });
+    t.engine.playItems([movie('1'), movie('2')]);
+    await t.flush();
+    const el = t.media.video!;
+    el.tick(1500);
+    el.finish();
+    await settle();
+    await t.flush();
+    expect(el.src).toBe('/t/1?t=1500.30');
+    expect(t.engine.getState().item?.id).toBe('1');
+    expect(t.saves.some((x) => x.finished)).toBe(false);
+  });
+
+  it('a stream that ends at the same spot again really ends', async () => {
+    const t = setup({ playable: converted });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    const el = t.media.video!;
+    el.tick(1500);
+    el.finish();
+    await settle();
+    await t.flush();
+    el.tick(0.5);
+    el.finish();
+    await t.flush();
+    expect(t.engine.getState().status).toBe('ended');
+  });
+
+  it('the real end is still the end', async () => {
+    const t = setup({ playable: converted });
+    t.engine.playItems([movie('1')]);
+    await t.flush();
+    const el = t.media.video!;
+    el.tick(5990);
+    el.finish();
+    await t.flush();
+    expect(t.engine.getState().status).toBe('ended');
+  });
+});
+
 describe('two quick seeks on a converted stream', () => {
   it('the last one wins even when its answer comes first', async () => {
     const answers: Record<

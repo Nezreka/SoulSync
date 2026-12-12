@@ -82,7 +82,7 @@ DEFAULT_GENRES = [
     # Additional Pop
     "German Pop", "French Pop", "Turkish Pop",
     # Additional Latin
-    "Trap Latino", "Urbano Latino", "Tropicalia", "Mambo", "Bossa Nova",
+    "Trap Latino", "Urbano Latino", "Tropicalia", "Mambo",
     # Additional Reggae
     "Roots Reggae", "Lovers Rock",
     # Additional Jazz
@@ -90,7 +90,8 @@ DEFAULT_GENRES = [
     # Additional World
     "Qawwali", "Carnatic", "Hindustani",
     # Media
-    "Video Game Music", "Anime", "Soundtrack", "Film Score",
+    # (Soundtrack, Film Score and Bossa Nova are listed once, above: #2487)
+    "Video Game Music", "Anime",
     # Other
     "Experimental", "Avant-Garde", "Noise", "Spoken Word", "Comedy", "Instrumental",
     "A Cappella", "Worship", "Christian", "Christmas", "Holiday", "Easy Listening",

@@ -1477,7 +1477,7 @@ class _FakeMBService:
             return {"mbid": "rec-gated", "recording_disambiguation": None}
         return None
 
-    def match_release(self, album, artist_name):
+    def match_release(self, album, artist_name, **_kw):
         return {"mbid": "rel-1"}
 
 

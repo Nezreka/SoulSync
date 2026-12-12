@@ -180,3 +180,29 @@ def test_a_request_stays_while_its_grab_does(conn):
     assert _ids(conn, "acquisition_requests") == {"old-req"}
     assert _ids(conn, "acquisition_grabs", "download_id") == {"dl-late"}
     assert _ids(conn, "candidate_decision_runs") == {"run"}
+
+
+def test_old_history_is_found_before_the_write_lock_is_taken(conn, monkeypatch):
+    """the search through the journal runs as a plain read; only the delete by
+    rowid holds BEGIN IMMEDIATE"""
+    import core.acquisition.retention as ret
+    monkeypatch.setattr(ret, "HISTORY_BATCH", 2)
+    for hid in range(1, 6):
+        _history(conn, f"x{hid}", "request_created")
+    conn.commit()
+    statements = []
+    conn.set_trace_callback(statements.append)
+    prune_acquisition_journal(conn, days=30)
+    conn.set_trace_callback(None)
+    assert _ids(conn, "acquisition_history") == set()
+    inside = False
+    for sql in statements:
+        if sql.startswith("BEGIN IMMEDIATE"):
+            inside = True
+        elif sql == "COMMIT":
+            inside = False
+        elif inside and sql.lstrip().upper().startswith("DELETE FROM ACQUISITION_HISTORY WHERE"):
+            assert "rowid IN (?" in sql or "rowid IN (" in sql
+            assert "SELECT rowid" not in sql
+        elif inside and sql.lstrip().upper().startswith("SELECT ROWID FROM ACQUISITION_HISTORY"):
+            raise AssertionError("searched the journal while holding the write lock")

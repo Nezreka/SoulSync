@@ -171,3 +171,80 @@ def test_genre_fix_updates_library_v2_and_refuses_a_legacy_subject(tmp_path):
 
 def test_genre_enrichment_belongs_to_tags_and_metadata_category():
     assert job_category('genre_enrichment') == 'Tags & metadata'
+
+
+# #2552: deezer's "Rap/Hip Hop" never matched as a whole, so every finding
+# for it was ambiguous only and Apply had nothing it could do
+def test_composite_genre_matches_by_its_parts():
+    from core.metadata.genre_enrichment import composite_parts
+    assert composite_parts('Rap/Hip Hop') == ['Rap', 'Hip Hop']
+    assert composite_parts('R&B') == []
+    assert composite_parts('Drum & Bass') == []
+    proposal = propose_genres(
+        ['Rap/Hip Hop'], [{'raw_genre': 'Rap/Hip Hop', 'source': 'deezer'}],
+        ['Hip Hop', 'Abstract Hip Hop', 'Southern Hip Hop', 'Trip Hop', 'Rock'], 5)
+    assert proposal['added_genres'] == ['Hip Hop']
+    assert all(x['raw_genre'] != 'Rap/Hip Hop' for x in proposal['ambiguous_genres'])
+
+
+def test_composite_genre_rolls_up_by_its_parts():
+    proposal = propose_genres(
+        [], [{'raw_genre': 'Pop Punk/Emo', 'source': 'deezer'}], ['Punk Rock', 'Rock'], 5,
+        parents={'pop punk': 'punk rock', 'punk rock': 'rock'})
+    assert 'Punk Rock' in proposal['added_genres']
+
+
+def test_composite_genre_with_no_matching_part_stays_whole():
+    proposal = propose_genres([], [{'raw_genre': 'Zzzq/Qqzz', 'source': 'deezer'}], ['Rock'], 5)
+    assert proposal['added_genres'] == []
+    assert proposal['rejected_genres'] == ['Zzzq/Qqzz']
+
+
+def _artist(tmp_path, genres):
+    db = MusicDatabase(str(tmp_path / 'music.db'))
+    with db._get_connection() as conn:
+        artist_id = conn.execute(
+            "INSERT INTO lib2_artists (name, genres) VALUES (?, ?) RETURNING id",
+            ('Artist', json.dumps(genres)),
+        ).fetchone()[0]
+        conn.commit()
+    worker = RepairWorker.__new__(RepairWorker)
+    worker.db = db
+    return db, worker, artist_id
+
+
+def _genres(db, artist_id):
+    with db._get_connection() as conn:
+        return json.loads(conn.execute(
+            "SELECT genres FROM lib2_artists WHERE id = ?", (artist_id,)).fetchone()['genres'])
+
+
+AMBIG = {'added_genres': [], 'ambiguous_genres': [
+    {'raw_genre': 'Rap/Hip Hop', 'candidates': ['Hip Hop', 'Abstract Hip Hop', 'Trip Hop']}]}
+
+
+def test_ambiguous_genre_fix_adds_the_one_picked(tmp_path):
+    db, worker, aid = _artist(tmp_path, ['Rap/Hip Hop'])
+    res = worker._fix_genre_enrichment('artist', f'lib2:{aid}', None, dict(AMBIG, _fix_action='genre:hip hop'))
+    assert res == {'success': True, 'action': 'genres_applied'}
+    assert _genres(db, aid) == ['Rap/Hip Hop', 'Hip Hop']
+
+
+def test_ambiguous_genre_fix_refuses_a_genre_it_never_offered(tmp_path):
+    db, worker, aid = _artist(tmp_path, ['Rock'])
+    res = worker._fix_genre_enrichment('artist', f'lib2:{aid}', None, dict(AMBIG, _fix_action='genre:Polka'))
+    assert res['success'] is False
+    assert _genres(db, aid) == ['Rock']
+
+
+def test_ambiguous_genre_keep_closes_it_with_nothing_changed(tmp_path):
+    db, worker, aid = _artist(tmp_path, ['Rock'])
+    res = worker._fix_genre_enrichment('artist', f'lib2:{aid}', None, dict(AMBIG, _fix_action='keep'))
+    assert res == {'success': True, 'action': 'genres_kept'}
+    assert _genres(db, aid) == ['Rock']
+
+
+def test_ambiguous_genre_without_a_pick_asks_for_one(tmp_path):
+    db, worker, aid = _artist(tmp_path, ['Rock'])
+    res = worker._fix_genre_enrichment('artist', f'lib2:{aid}', None, dict(AMBIG))
+    assert res['success'] is False and res['needs_pick'] is True

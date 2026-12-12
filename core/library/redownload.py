@@ -103,6 +103,44 @@ def init(resolve_library_file_path_fn, attempt_download_with_candidates_fn, exec
     download_monitor = monitor
 
 
+def resolve_track_id(conn, track_id) -> int:
+    """Resolve a redownload route track id to a ``lib2_tracks.id`` integer (#2461).
+
+    Accepts a bare int / numeric string, a ``lib2:<id>`` subject id, or a
+    provider track id (Spotify id, ``spotify:<id>``, or MusicBrainz id) when a
+    caller or legacy finding hands in an external id instead of the catalogue id.
+    """
+    raw = str(track_id or '').strip()
+    if raw.startswith('lib2:'):
+        raw = raw.split(':', 1)[1].strip()
+    if not raw:
+        raise LookupError('Track not found')
+    try:
+        return int(raw)
+    except ValueError:
+        pass
+
+    candidate = raw.split(':', 1)[1].strip() if raw.startswith('spotify:') else raw
+    row = conn.execute(
+        "SELECT id FROM lib2_tracks WHERE spotify_id = ? OR musicbrainz_id = ? LIMIT 1",
+        (candidate, candidate),
+    ).fetchone()
+    if row:
+        return int(row[0])
+
+    # Fallback: check JSON external_ids (e.g. deezer/tidal/itunes/spotify) with exact match.
+    from core.library2.provider_ids import parse_external_ids
+    for ext_row in conn.execute(
+        "SELECT id, external_ids FROM lib2_tracks WHERE external_ids LIKE ? LIMIT 25",
+        (f'%{candidate}%',),
+    ).fetchall():
+        parsed = parse_external_ids(ext_row[1])
+        if candidate in parsed.values():
+            return int(ext_row[0])
+
+    raise LookupError('Track not found')
+
+
 def redownload_start(track_id):
     """Start downloading a specific track from a selected source to replace the current file."""
     try:
@@ -122,13 +160,16 @@ def redownload_start(track_id):
         from core.library2.sql_util import owner_clause
         database = get_database()
         conn = database._get_connection()
-        cursor = conn.cursor()
-        cursor.execute(
-            "SELECT path AS file_path, owner_profile_id FROM lib2_track_files WHERE track_id=? "
-            f"AND COALESCE(file_state,'active')='active'{owner_clause(column='owner_profile_id')} "
-            "ORDER BY is_primary DESC, id LIMIT 1", (track_id,))
-        row = cursor.fetchone()
-        conn.close()
+        try:
+            track_id = resolve_track_id(conn, track_id)
+            cursor = conn.cursor()
+            cursor.execute(
+                "SELECT path AS file_path, owner_profile_id FROM lib2_track_files WHERE track_id=? "
+                f"AND COALESCE(file_state,'active')='active'{owner_clause(column='owner_profile_id')} "
+                "ORDER BY is_primary DESC, id LIMIT 1", (track_id,))
+            row = cursor.fetchone()
+        finally:
+            conn.close()
 
         # the new file lands in the library the old one is in, whoever pressed
         # the button. without a stamp the worker (no request) filed it in the
@@ -340,6 +381,8 @@ def redownload_start(track_id):
             "batch_id": batch_id,
             "message": "Redownload started",
         })
+    except LookupError as e:
+        return jsonify({"success": False, "error": str(e)}), 404
     except Exception as e:
         logger.error(f"Error starting redownload: {e}", exc_info=True)
         return jsonify({"success": False, "error": str(e)}), 500
@@ -357,6 +400,7 @@ def search_metadata(track_id) -> dict:
 
     conn = get_database()._get_connection()
     try:
+        resolved_id = resolve_track_id(conn, track_id)
         row = conn.execute("""
             SELECT t.id, t.title, t.duration, t.spotify_id, t.external_ids,
                    al.title AS album_title, al.image_url AS thumb_url,
@@ -371,7 +415,7 @@ def search_metadata(track_id) -> dict:
               LEFT JOIN lib2_artists ar ON ar.id = al.primary_artist_id
               LEFT JOIN lib2_track_files f ON f.track_id = t.id AND f.is_primary = 1
                    AND COALESCE(f.file_state, 'active') <> 'deleted'
-             WHERE t.id = ?""", (int(track_id),)).fetchone()
+             WHERE t.id = ?""", (resolved_id,)).fetchone()
     finally:
         conn.close()
     if not row:

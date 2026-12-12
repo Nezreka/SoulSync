@@ -20,12 +20,13 @@ import {
   failingOnlyShows,
   initials,
   isFailingItem,
-  movieCardMeta,
+  movieCardLines,
+  movieTarget,
   movieZone,
   moviesNeedArt,
   rowZone,
   showEpisodes,
-  showMeta,
+  showCardMeta,
   showZone,
   showsNeedArt,
   sized,
@@ -33,7 +34,14 @@ import {
   ytImg,
 } from '../-video.helpers';
 import { VIDEO_SORTS } from '../-video.types';
-import { VIDEO_WISHLIST_CHANGED, useVideoWishlistActions } from '../-video.use-actions';
+import {
+  type VideoWishlistActions,
+  VIDEO_WISHLIST_CHANGED,
+  canSearch,
+  forOwner,
+  targetKey,
+  useVideoWishlistActions,
+} from '../-video.use-actions';
 import { artistHue, orbSizeClass } from '../-wishlist.helpers';
 import { NebulaOrb, NebulaPoster, NebulaStage, NebulaZone } from './nebula-parts';
 import { VideoMovieSheet, VideoShowSheet, openVideoDetail } from './video-sheets';
@@ -54,6 +62,8 @@ interface Props {
   onMedia: (media: VideoMedia) => void;
   onQuery: (q: string) => void;
   onFailing: (on: boolean) => void;
+  /** #2517: an admin may switch to every profile's wishlist. */
+  canSeeEveryone?: boolean;
 }
 
 /**
@@ -69,9 +79,10 @@ export function VideoWishlist({
   onMedia,
   onQuery,
   onFailing,
+  canSeeEveryone = false,
 }: Props) {
   const queryClient = useQueryClient();
-  const actions = useVideoWishlistActions(media);
+  const ownActions = useVideoWishlistActions(media);
 
   // the video sidebar reopens the wishlist on the tab you last had (video-side.js).
   useEffect(() => {
@@ -102,8 +113,36 @@ export function VideoWishlist({
     libraryPick?.media === media && tabLibraries.some((l) => l.id === libraryPick.id)
       ? libraryPick.id
       : 0;
+  // #2517: an admin's view of every profile's wishlist, each title once.
+  // remembered for the session; YouTube stays your own
+  const [everyonePick, setEveryonePick] = useState<boolean>(() => {
+    try {
+      return window.sessionStorage.getItem('soulsync.videoWishlistEveryone') === '1';
+    } catch {
+      return false;
+    }
+  });
+  // admins know it up front; moderators and see-all profiles hear it from
+  // the first list the server sends
+  const [serverSaysEveryone, setServerSaysEveryone] = useState(false);
+  const mayToggle = canSeeEveryone || serverSaysEveryone;
+  const everyone = mayToggle && everyonePick && media !== 'youtube';
+  // #2517: everyone's view is a look, so its panels remove nothing. #2560:
+  // but a search runs there, for the profile whose wish it is
+  const actions = useMemo(
+    () => (everyone ? { ...ownActions, readOnly: true, searchOthers: true } : ownActions),
+    [everyone, ownActions],
+  );
+  const pickEveryone = (on: boolean) => {
+    setEveryonePick(on);
+    try {
+      window.sessionStorage.setItem('soulsync.videoWishlistEveryone', on ? '1' : '0');
+    } catch {
+      /* private mode: it opens on yours */
+    }
+  };
   // any change to what's listed starts again at page one.
-  const listKey = `${media}|${debounced}|${sort}|${library}`;
+  const listKey = `${media}|${debounced}|${sort}|${library}|${everyone ? 'all' : 'mine'}`;
   const [paging, setPaging] = useState({ key: listKey, page: 1 });
   const page = paging.key === listKey ? paging.page : 1;
   const setPage = (p: number) => setPaging({ key: listKey, page: p });
@@ -114,9 +153,22 @@ export function VideoWishlist({
   const setOpenKey = (key: string | null) => setOpen(key ? { media, key } : null);
 
   const list = useQuery(
-    videoWishlistListQueryOptions(profileId, { media, search: debounced, sort, page, library }),
+    videoWishlistListQueryOptions(profileId, {
+      media,
+      search: debounced,
+      sort,
+      page,
+      library,
+      everyone,
+    }),
   );
-  const counts = useQuery(videoWishlistCountsQueryOptions(profileId));
+  const counts = useQuery(videoWishlistCountsQueryOptions(profileId, everyone));
+  const canSwitch = Boolean(
+    list.data && 'can_see_everyone' in list.data && list.data.can_see_everyone,
+  );
+  useEffect(() => {
+    if (canSwitch) setServerSaysEveryone(true);
+  }, [canSwitch]);
 
   // adds and removes elsewhere (the get modal, a detail page) refresh this page.
   useEffect(() => {
@@ -297,6 +349,19 @@ export function VideoWishlist({
             onChange={(event) => onQuery(event.target.value)}
           />
         </div>
+        {mayToggle && media !== 'youtube' ? (
+          <label className="wlp-sort">
+            Whose
+            <select
+              aria-label="Whose wishlist"
+              value={everyone ? 'everyone' : 'mine'}
+              onChange={(event) => pickEveryone(event.target.value === 'everyone')}
+            >
+              <option value="mine">Mine</option>
+              <option value="everyone">Everyone's</option>
+            </select>
+          </label>
+        ) : null}
         {tabLibraries.length > 1 ? (
           <label className="wlp-sort">
             Library
@@ -328,7 +393,7 @@ export function VideoWishlist({
             ))}
           </select>
         </label>
-        {tabHasItems ? (
+        {tabHasItems && !everyone ? (
           <ActionMenu
             className="wlp-menu"
             items={[
@@ -359,7 +424,7 @@ export function VideoWishlist({
             )}
           />
         ) : null}
-        {tabHasItems ? (
+        {tabHasItems && !everyone ? (
           <button
             type="button"
             className="wlp-btn wlp-btn--primary"
@@ -414,7 +479,13 @@ export function VideoWishlist({
                           key={keyOfMovie(m)}
                           title={m.title}
                           image={sized(m.poster_url || '', 342)}
-                          meta={movieCardMeta(m)}
+                          meta={movieCardLines(m).status}
+                          who={movieCardLines(m).who}
+                          quick={
+                            canSearch(actions) && !m.downloading ? (
+                              <MovieQuick movie={m} actions={actions} />
+                            ) : null
+                          }
                           stuck={VIDEO_STUCK_ZONES.has(zone.kind)}
                           expanded={openKey === keyOfMovie(m)}
                           data={{ tmdb: String(m.tmdb_id) }}
@@ -527,7 +598,7 @@ function ShowOrb({
       initials={initials(show.title)}
       hue={artistHue(show.title)}
       sizeClass={orbSizeClass(wanted)}
-      meta={showMeta(show)}
+      meta={showCardMeta(show)}
       stuck={stuck}
       failingCount={stuck ? Math.max(1, failing) : 0}
       expanded={expanded}
@@ -547,5 +618,34 @@ function ShowOrb({
       }
       openTitle={youtube ? 'Open channel page' : 'Open show page'}
     />
+  );
+}
+
+/** #2560: search now and pick a release, right on the poster. in everyone's
+ *  view the search is for the first person who wants it (the panel picks) */
+function MovieQuick({ movie, actions }: { movie: VideoMovieItem; actions: VideoWishlistActions }) {
+  const target = movieTarget(movie);
+  const act = forOwner(actions, movie.wanted_by?.[0] ?? null);
+  const whose = actions.searchOthers && movie.wanted_by_names?.[0];
+  return (
+    <>
+      <button
+        type="button"
+        disabled={actions.isBusy(targetKey('hunt', target))}
+        aria-label={`Search ${movie.title} now${whose ? ` for ${whose}` : ''}`}
+        title={`Search now, past the release window${whose ? `, for ${whose}` : ''}`}
+        onClick={() => void act.searchNow(target)}
+      >
+        Search now
+      </button>
+      <button
+        type="button"
+        aria-label={`Pick a release for ${movie.title}`}
+        title="Manual search — pick a release"
+        onClick={() => actions.pickMovie(movie)}
+      >
+        Pick
+      </button>
+    </>
   );
 }

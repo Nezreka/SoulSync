@@ -123,7 +123,8 @@ def test_a_good_restore_still_goes_through(env_db):
 
 def test_video_keep_n_is_counted_in_backups(env_db, monkeypatch):
     db, path = env_db
-    monkeypatch.setattr(br, "MAX_BACKUPS", 3)
+    import core.db_integrity as dbi
+    monkeypatch.setattr(dbi, "backups_to_keep", lambda config=None: 3)
     import itertools
     stamps = itertools.count(1)
 
@@ -187,3 +188,29 @@ def test_after_a_restore_the_database_is_initialised_again(tmp_path):
     finally:
         mdb._database_initialized_paths.discard(path)
         mdb._database_initialized_paths.discard(other)
+
+
+# ── #2587: one number for every backup ───────────────────────────────────────
+
+def test_manual_and_scheduled_backups_keep_the_same_number(monkeypatch):
+    """the manual video backup kept 8 and the scheduled one 5, of the same
+    files: a manual backup changed how many were kept and the next scheduled
+    run pruned them back. both read backups_to_keep() now"""
+    import inspect
+
+    import core.db_integrity as dbi
+    from core.automation.handlers import maintenance
+
+    assert "backups_to_keep()" in inspect.getsource(br.create_now)
+    assert "backups_to_keep()" in inspect.getsource(maintenance._backup_db_at)
+    assert not hasattr(br, "MAX_BACKUPS") and not hasattr(maintenance, "_MAX_BACKUPS")
+
+    class Cfg(dict):
+        def get(self, k, d=None):
+            return super().get(k, d)
+
+    assert dbi.backups_to_keep(Cfg()) == 5
+    assert dbi.backups_to_keep(Cfg({dbi.BACKUPS_KEEP_KEY: 3})) == 3
+    assert dbi.backups_to_keep(Cfg({dbi.BACKUPS_KEEP_KEY: 0})) == 1
+    assert dbi.backups_to_keep(Cfg({dbi.BACKUPS_KEEP_KEY: 999})) == 50
+    assert dbi.backups_to_keep(Cfg({dbi.BACKUPS_KEEP_KEY: "junk"})) == 5

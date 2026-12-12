@@ -202,11 +202,9 @@ def test_trigger_library_scan_fans_out_in_all_libraries_mode():
 def test_is_library_scanning_returns_true_when_any_section_refreshing():
     """Pin: in all-libraries mode, is_library_scanning returns True
     if any music section has refreshing=True."""
-    section_a = MagicMock(type='artist', title='A', refreshing=False)
-    section_b = MagicMock(type='artist', title='B', refreshing=True)  # actively scanning
-    server = MagicMock()
-    server.library.sections.return_value = [section_a, section_b]
-    server.activities.return_value = []
+    from tests.media_server.plex_xml_fakes import XmlServer, sections_xml
+    server = XmlServer({'/library/sections': sections_xml(
+        [('1', 'artist', 'A', '0'), ('2', 'artist', 'B', '1')])})   # B actively scanning (#2507: read live)
     client = _make_client(server=server, all_libraries_mode=True, music_library=None)
     client.ensure_connection = lambda: True
 

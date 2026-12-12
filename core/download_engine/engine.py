@@ -195,7 +195,8 @@ class DownloadEngine:
         list and need the ladder, not just the ambient context.
 
         ``wanted_track`` (``{title, artist}``) is the one song a request wants.
-        Torrent uses it to download only that song from an album torrent.
+        Torrent uses it to download only that song from an album torrent,
+        Lidarr to hand over that song from the album it imported.
         """
         canonical = self._resolve_canonical(username) if username else None
         source_name = canonical or default_source
@@ -220,6 +221,9 @@ class DownloadEngine:
                     username, filename, file_size,
                     quality_profile_id=quality_profile_id,
                 )
+            if source_name == "lidarr" and wanted_track:
+                return await plugin.download(
+                    username, filename, file_size, wanted_track=wanted_track)
             return await plugin.download(username, filename, file_size)
 
     def _source_lock(self, source_name: str) -> threading.RLock:

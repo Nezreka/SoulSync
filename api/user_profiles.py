@@ -1210,7 +1210,14 @@ def set_profile_password_endpoint(profile_id):
                 session['profile_epoch'] = epoch
             if int(profile_id) != int(current_pid):
                 _audit('password_set', profile_id, (database.get_profile(profile_id) or {}).get('name'))
-        return jsonify({'success': bool(ok), 'has_password': database.profile_has_password(profile_id)})
+        has = database.profile_password_state(profile_id)
+        if ok and bool(password) and has is not True:
+            # the write said yes and the row says otherwise (or couldn't be
+            # read): say so here, not one step later as "set a password
+            # first" (#2607)
+            return jsonify({'success': False, 'has_password': bool(has),
+                            'error': "The password didn't save. Try again in a moment."}), 503
+        return jsonify({'success': bool(ok), 'has_password': bool(has)})
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
 

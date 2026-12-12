@@ -998,8 +998,9 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
             _download_kwargs = {}
             if track_info.get('quality_profile_id') is not None:
                 _download_kwargs['quality_profile_id'] = track_info['quality_profile_id']
-            if username == 'torrent':
-                # one song from an album torrent downloads just that song
+            if username in ('torrent', 'lidarr'):
+                # one song from an album torrent downloads just that song, and
+                # one song from a Lidarr album is that song, not track 1
                 _wanted_title = str(track_info.get('name') or '').strip()
                 if _wanted_title:
                     _artists = track_info.get('artists') or []

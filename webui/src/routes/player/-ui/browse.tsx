@@ -37,7 +37,7 @@ import {
   studioCollectionsQuery,
   videoCatalogQuery,
 } from '../-player.api';
-import { extraCard, ownedByTmdb } from './detail';
+import { extraCard, ownedByTmdb, ownedId, type OwnedTitles } from './detail';
 import { Art, Empty, Tabs, styles as s } from './kit';
 import { StyledRow, usePageRows } from './page-rows';
 
@@ -96,7 +96,7 @@ function TmdbRail({
 }: {
   title: string;
   items: ExtraTitle[] | undefined;
-  owned: Map<number, number>;
+  owned: OwnedTitles;
   kind: 'movie' | 'show';
   style?: RowStyle;
 }) {
@@ -115,7 +115,7 @@ function CuratedRail({
 }: {
   listKey: string;
   title: string;
-  owned: Map<number, number>;
+  owned: OwnedTitles;
   kind: 'movie' | 'show';
   style?: RowStyle;
 }) {
@@ -279,7 +279,7 @@ export function VideoForYou({
     const seenOwned = new Set<number>();
     const seenAdd = new Set<number>();
     for (const t of matching) {
-      const libId = t.library_id ?? owned.get(t.tmdb_id);
+      const libId = ownedId(owned, t);
       if (libId) {
         if (seenOwned.has(libId)) continue;
         seenOwned.add(libId);

@@ -18,6 +18,7 @@
  * provider's icon and disconnect when connected, else the connect button.
  */
 
+import { confirmThenGo } from '@/platform/step-up';
 import { appURL } from '@/platform/url-base';
 
 import { OIDC_CONNECT_URL, openMyAccountsModal } from './my-accounts';
@@ -216,7 +217,9 @@ export async function renderOidcAdmin(
       enabled = false;
     }
     if (enabled) {
-      go(appURL(OIDC_CONNECT_URL));
+      // the connect route wants a fresh confirm: ask for it here, a page
+      // navigation isn't covered by the fetch wrapper's step-up (#2539)
+      await confirmThenGo(appURL(OIDC_CONNECT_URL), go);
       return;
     }
     box.querySelector('.security-oidc-admin-note')?.remove();

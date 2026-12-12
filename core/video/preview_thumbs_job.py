@@ -28,7 +28,11 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 
+from core.background_work.live_counts import CAUGHT_UP
+from database.video_database import FILE_LIBRARY_SQL
 from utils.logging_config import get_logger
+
+from core.background_work.proc import Cancelled
 
 from . import preview_thumbs as PT
 
@@ -93,7 +97,10 @@ class ThumbsJob:
         self._offset = 0
         self._top = 0
         self.stats = {"made": 0, "failed": 0, "skipped": 0, "bytes": 0, "started": time.time()}
-        self._counts: Optional[tuple] = None  # (when, counts, fallback bytes)
+        # (counts by status, fallback bytes): the live strip reads the last
+        # ones and never waits on the count
+        from core.background_work.live_counts import LiveCounts
+        self._counts = LiveCounts(self._count_now, "video-thumbnails")
         self._unreachable: Dict[tuple, float] = {}  # (name, size) -> when it couldn't be reached
         self._miss_streak = 0
         self._fail_streak = 0
@@ -221,12 +228,20 @@ class ThumbsJob:
             return False
         return self._clock() - float(state.get("updated_at") or 0) >= RETRY_AFTER_S
 
+    def still_wanted(self, row: Dict[str, Any]) -> bool:
+        """the video being made still wants thumbnails: the job is on and not
+        stopping, and its library (or youtube) wasn't switched off since it
+        started. asked while ffmpeg runs, so a switch-off ends it (#2533)"""
+        if self._stop.is_set() or not self.enabled():
+            return False
+        return self.mode_for(row, self._library_modes()) != "off"
+
     # ── the queue ──
     def _rows(self, conn, offset: int) -> List[Dict[str, Any]]:
         return [dict(r) for r in conn.execute(
-            """SELECT f.id, f.relative_path, f.size_bytes, f.runtime_seconds, f.dynamic_range, f.added_at,
+            f"""SELECT f.id, f.relative_path, f.size_bytes, f.runtime_seconds, f.dynamic_range, f.added_at,
                       f.movie_id, f.episode_id, f.video_id,
-                      COALESCE(m.video_library_id, s.video_library_id) AS library_id
+                      {FILE_LIBRARY_SQL} AS library_id
                  FROM media_files f
                  LEFT JOIN movies m ON m.id = f.movie_id
                  LEFT JOIN episodes e ON e.id = f.episode_id
@@ -253,9 +268,9 @@ class ThumbsJob:
             return None
         name = os.path.basename(local)
         for r in conn.execute(
-                """SELECT f.id, f.relative_path, f.size_bytes, f.runtime_seconds, f.dynamic_range, f.added_at,
+                f"""SELECT f.id, f.relative_path, f.size_bytes, f.runtime_seconds, f.dynamic_range, f.added_at,
                           f.movie_id, f.episode_id, f.video_id,
-                          COALESCE(m.video_library_id, s.video_library_id) AS library_id
+                          {FILE_LIBRARY_SQL} AS library_id
                      FROM media_files f
                      LEFT JOIN movies m ON m.id = f.movie_id
                      LEFT JOIN episodes e ON e.id = f.episode_id
@@ -343,7 +358,7 @@ class ThumbsJob:
             return False
         row = self.next_item()
         if row is None:
-            self.waiting = "all caught up"
+            self.waiting = CAUGHT_UP
             return False
         self.waiting = None
         name = os.path.basename(str(row["relative_path"]).replace("\\", "/")).lower()
@@ -372,11 +387,16 @@ class ThumbsJob:
                 self.stats["skipped"] += 1
                 return True
             made = (self._make or PT.generate)(local, dest, duration_s=row.get("runtime_seconds"),
-                                               hdr=bool(row.get("dynamic_range")))
+                                               hdr=bool(row.get("dynamic_range")),
+                                               keep_going=lambda: self.still_wanted(row))
             self._record(name, size, "done", location=where, nbytes=made.get("bytes", 0))
             self.stats["made"] += 1
             self.stats["bytes"] += int(made.get("bytes", 0))
             self._miss_streak = self._fail_streak = 0
+        except Cancelled:  # switched off mid video (#2533): not a failure, nothing recorded
+            logger.info("preview thumbnails for %s stopped: switched off", os.path.basename(local))
+            self.stats["cancelled"] = self.stats.get("cancelled", 0) + 1
+            return True
         except InterruptedError:  # the server is stopping: not the file's fault
             self._rest("the server is stopping", REST_S)
             return False
@@ -404,8 +424,11 @@ class ThumbsJob:
         self._sleep(120)
         while not self._stop.is_set():
             try:
-                if self.paused or not self.enabled():
-                    self.waiting = "paused" if self.paused else "switched off"
+                from core.video import background_gate
+                gated = background_gate.paused()
+                if self.paused or not self.enabled() or gated:
+                    # gated: nobody uses video and an admin paused it (#2523)
+                    self.waiting = "paused" if (self.paused or gated) else "switched off"
                     self._sleep(30)
                     continue
                 if self.step():
@@ -416,23 +439,28 @@ class ThumbsJob:
                 self._sleep(60)
         self.running = False
 
-    def status(self, max_age: float = 0) -> Dict[str, Any]:
+    def _count_now(self) -> tuple:
+        with self.db._get_connection() as conn:
+            counts = {r[0]: (int(r[1]), int(r[2] or 0)) for r in conn.execute(
+                "SELECT status, COUNT(*), SUM(bytes) FROM video_preview_thumbs GROUP BY status")}
+        return counts, self.fallback_used()
+
+    def status(self, max_age: float = 0, counts: bool = True) -> Dict[str, Any]:
         """``max_age``: counts this many seconds old will do (the live strip
         asks every few seconds)"""
-        c = self._counts
-        if c is not None and max_age > 0 and time.monotonic() - c[0] < max_age:
-            counts, fallback = c[1], c[2]
-        else:
-            with self.db._get_connection() as conn:
-                counts = {r[0]: (int(r[1]), int(r[2] or 0)) for r in conn.execute(
-                    "SELECT status, COUNT(*), SUM(bytes) FROM video_preview_thumbs GROUP BY status")}
-            fallback = self.fallback_used()
-            self._counts = (time.monotonic(), counts, fallback)
+        got = self._counts.get(max_age) if counts else None
         elapsed = max(1.0, time.time() - self.stats["started"])
+        if got is None:
+            # still being counted (the live strip's first ask): no numbers yet
+            done = done_bytes = failed = skipped = fallback = None
+        else:
+            counts, fallback = got
+            done, done_bytes = counts.get("done", (0, 0))
+            failed, skipped = counts.get("failed", (0, 0))[0], counts.get("skipped", (0, 0))[0]
         return {"enabled": self.enabled(), "running": self.running, "paused": self.paused,
                 "waiting": self.waiting, "current": self.current,
-                "done": counts.get("done", (0, 0))[0], "bytes": counts.get("done", (0, 0))[1],
-                "failed": counts.get("failed", (0, 0))[0], "skipped": counts.get("skipped", (0, 0))[0],
+                "done": done, "bytes": done_bytes,
+                "failed": failed, "skipped": skipped,
                 "fallback_bytes": fallback, "location": PT.location(),
                 "per_hour": round(self.stats["made"] / elapsed * 3600, 1), "session": dict(self.stats)}
 

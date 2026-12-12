@@ -363,7 +363,9 @@ def test_a_failed_validation_leaves_the_album_unchanged_and_says_why(library, tm
     assert "Song Two" in outcome.reason
     assert _rows(library) == before_rows and _disk(library) == before_disk
     from core.downloads.atomic_album_publish import STAGING_DIRNAME
-    assert os.listdir(os.path.join(library.root, STAGING_DIRNAME)) == []
+    from core.downloads.atomic_album_publish import STAGING_IGNORE_FILES
+    # nothing left of the attempt; only the media servers' ignore files stay
+    assert sorted(os.listdir(os.path.join(library.root, STAGING_DIRNAME))) == sorted(STAGING_IGNORE_FILES)
     [attempt] = au.recent_attempts(library.db)
     assert attempt["outcome"] == au.OUTCOME_NO_RELEASE and "Song Two" in attempt["reason"]
 

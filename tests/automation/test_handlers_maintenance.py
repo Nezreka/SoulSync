@@ -196,6 +196,48 @@ class TestDatabaseUpdate:
         assert state['last_progress_at'] > old_epoch
 
 
+    def test_a_beating_scan_with_no_artist_done_is_not_stalled(self, monkeypatch):
+        """a Navidrome album census reads 250k albums before the first artist
+        is processed: 85 minutes with the counts still, beating all along.
+        The handler's watchdog failed it as stalled after 30 minutes."""
+        import types
+        import core.automation.handlers.database_update as module
+
+        clock = {'now': 1_000_000.0}
+        state = {'status': 'idle'}
+        executor = _StubExecutor()
+
+        def fake_sleep(seconds):
+            clock['now'] += seconds
+            if state.get('status') == 'running':
+                state['last_progress_at'] = clock['now']  # the scan's heartbeat
+                if clock['now'] - 1_000_000.0 > 85 * 60:
+                    state['status'] = 'finished'
+
+        monkeypatch.setattr(module, 'time', types.SimpleNamespace(
+            time=lambda: clock['now'], sleep=fake_sleep))
+        deps = _build_deps(get_db_update_state=lambda: state, db_update_executor=executor)
+        result = auto_start_database_update({'_automation_id': 'auto-census'}, deps)
+        assert result['status'] == 'completed'
+
+    def test_a_silent_scan_is_still_stalled(self, monkeypatch):
+        import types
+        import core.automation.handlers.database_update as module
+
+        clock = {'now': 1_000_000.0}
+        state = {'status': 'idle'}
+
+        def fake_sleep(seconds):
+            clock['now'] += seconds
+
+        monkeypatch.setattr(module, 'time', types.SimpleNamespace(
+            time=lambda: clock['now'], sleep=fake_sleep))
+        deps = _build_deps(get_db_update_state=lambda: state, db_update_executor=_StubExecutor())
+        result = auto_start_database_update({'_automation_id': 'auto-silent'}, deps)
+        assert result == {'status': 'error', 'reason': 'Stalled (no progress)',
+                          '_manages_own_progress': True}
+
+
 class TestDeepScan:
     def test_already_running_returns_skipped(self):
         state = {'status': 'running'}

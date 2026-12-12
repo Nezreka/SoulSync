@@ -19,10 +19,47 @@ from utils.logging_config import get_logger
 logger = get_logger("player.music")
 
 
+_LOSSLESS_FORMATS = frozenset({"flac", "alac", "wav", "aiff", "aif", "ape", "wv", "dsf", "dff", "pcm"})
+
+
+def _audio_info(
+    fmt: Optional[str],
+    bitrate: Optional[int],
+    sample_rate: Optional[int],
+    bit_depth: Optional[int],
+    size_bytes: Optional[int],
+    quality_tier: Optional[str],
+) -> dict:
+    """Compact audio technical spec surfaced on /api/player/playable/track/<id>
+    for Now Playing's quality chip and Stats for Nerds."""
+    clean_fmt = (str(fmt or "").strip().lstrip(".").upper()) or None
+    br_kbps = None
+    if bitrate:
+        try:
+            raw_br = int(bitrate)
+            br_kbps = round(raw_br / 1000) if raw_br > 10_000 else raw_br
+        except (TypeError, ValueError):
+            br_kbps = None
+    lossless = bool(
+        quality_tier == "lossless"
+        or (clean_fmt and clean_fmt.lower() in _LOSSLESS_FORMATS)
+    )
+    return {
+        "format": clean_fmt,
+        "bitrate_kbps": br_kbps,
+        "sample_rate": int(sample_rate) if sample_rate else None,
+        "bit_depth": int(bit_depth) if bit_depth else None,
+        "size_bytes": int(size_bytes) if size_bytes else None,
+        "quality_tier": quality_tier or ("lossless" if lossless else None),
+        "lossless": lossless,
+    }
+
+
 def _track_files(conn, track_id: int):
     """the track's imported files, best first (lossless, then bitrate)"""
     return conn.execute("""
-        SELECT f.path, f.format, f.bitrate, t.duration, f.id
+        SELECT f.path, f.format, f.bitrate, t.duration, f.id,
+               f.sample_rate, f.bit_depth, f.size, f.quality_tier
         FROM lib2_tracks t JOIN lib2_track_files f ON f.track_id = t.id
         WHERE t.id = ? AND COALESCE(f.import_status, 'imported') = 'imported'
         ORDER BY CASE WHEN f.quality_tier = 'lossless' THEN 0 ELSE 1 END,
@@ -95,16 +132,33 @@ def locate(item_id: str) -> Source:
         if not files:
             raise Refused(404, "no_file", "That track has no file.")
         duration = (files[0][3] or 0) / 1000 or None
-        for stored, _fmt, _bitrate, _, file_id in files:
+        for stored, fmt, bitrate, _, file_id, sample_rate, bit_depth, size_bytes, quality_tier in files:
             local = _on_disk(stored)
             if local:
                 # the file's id stays server side: its loudness is looked up by it
-                return Source("file", audio_mime(local), path=local, duration=duration,
-                              private={"file_id": file_id, "track_id": track_id})
+                return Source(
+                    "file",
+                    audio_mime(local),
+                    path=local,
+                    duration=duration,
+                    extra={
+                        "audio": _audio_info(fmt, bitrate, sample_rate, bit_depth, size_bytes, quality_tier)
+                    },
+                    private={"file_id": file_id, "track_id": track_id},
+                )
         url = _server_stream(conn, track_id)
     if url:
         from core.settings import config_manager
-        return Source("relay", audio_mime(files[0][0]), url=url, duration=duration,
-                      extra={"via": config_manager.get_active_media_server()},
-                      private={"file_id": files[0][4], "track_id": track_id})
+        _, fmt0, br0, _, fid0, sr0, bd0, sz0, qt0 = files[0]
+        return Source(
+            "relay",
+            audio_mime(files[0][0]),
+            url=url,
+            duration=duration,
+            extra={
+                "via": config_manager.get_active_media_server(),
+                "audio": _audio_info(fmt0, br0, sr0, bd0, sz0, qt0),
+            },
+            private={"file_id": fid0, "track_id": track_id},
+        )
     raise Refused(404, "no_file", "SoulSync can't reach that track's file.")

@@ -156,6 +156,16 @@ describe('AdlClientsTab', () => {
     expect(container.textContent).not.toMatch(/↓ [\d.]+ MB\/s/);
   });
 
+  it('an empty client keeps the dot between its name and the summary', async () => {
+    mockAll({ slskd: { ...SLSKD_OK, items: [] } });
+    const { container } = render(<AdlClientsTab />);
+    await waitFor(() =>
+      expect(container.querySelector('.dlc-strip-line')?.textContent).toBe(
+        'slskd · Nothing in the list',
+      ),
+    );
+  });
+
   it('switching pills swaps the list', async () => {
     mockAll();
     const { container } = render(<AdlClientsTab />);

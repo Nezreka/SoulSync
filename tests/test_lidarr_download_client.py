@@ -24,6 +24,7 @@ client boundary so we don't need a live Lidarr instance.
 
 from __future__ import annotations
 
+import asyncio
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -295,3 +296,81 @@ def test_get_metadata_profile_id_falls_back_for_non_list(client) -> None:
     with patch.object(client, '_api_get', return_value={'totalCount': 0}):
         result = client._get_metadata_profile_id()
     assert result == 1
+
+
+# ---------------------------------------------------------------------------
+# One song from an album result (album/lookup lists no tracks)
+# ---------------------------------------------------------------------------
+
+
+def _run_download(client, tmp_path: Path, display: str, wanted_track=None) -> dict:
+    """Download ``display`` from an album Lidarr already imported, and return
+    the finished download. Track 1 is 'Intro', track 2 'Ci mancherà'."""
+    files = {}
+    for file_id, name in ((1, '01 - Intro.flac'), (2, '02 - Ci mancherà.flac')):
+        path = tmp_path / 'library' / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(name.encode())
+        files[file_id] = {'id': file_id, 'path': str(path)}
+
+    def _api_get_stub(endpoint, params=None):
+        if endpoint == 'album/lookup':
+            return [{'foreignAlbumId': 'rg'}]
+        if endpoint == 'track':
+            return [{'title': 'Intro', 'trackFileId': 1},
+                    {'title': 'Ci mancherà', 'trackFileId': 2}]
+        if endpoint == 'trackfile':
+            return list(files.values())
+        if endpoint.startswith('trackfile/'):
+            return files[int(endpoint.split('/')[1])]
+        return None
+
+    class _InlineThread:
+        def __init__(self, target, args, **_kwargs):
+            self._run = lambda: target(*args)
+
+        def start(self):
+            self._run()
+
+    client._cleanup = False
+    with patch.object(client, 'is_configured', return_value=True), \
+            patch.object(client, '_api_get', side_effect=_api_get_stub), \
+            patch.object(client, '_ensure_album_searched', return_value=(100, None)), \
+            patch.object(client, '_wait_for_album', return_value='complete'), \
+            patch('core.lidarr_download_client.threading.Thread', _InlineThread):
+        download_id = asyncio.run(client.download('lidarr', f'rg||{display}', wanted_track=wanted_track))
+    return client.active_downloads[download_id]
+
+
+def test_album_result_hands_over_the_requested_song(client, tmp_path: Path) -> None:
+    """The result names only the album; it used to hand over track 1."""
+    done = _run_download(client, tmp_path, 'Gazebo Penguins - Legna',
+                         {'title': "Ci manchera'", 'artist': 'Gazebo Penguins'})
+    assert done['state'] == 'Completed, Succeeded'
+    assert os.path.basename(done['file_path']) == '02 - Ci mancherà.flac'
+    assert [p.name for p in client.download_path.iterdir()] == ['02 - Ci mancherà.flac']
+
+
+def test_requested_song_missing_from_the_album_fails(client, tmp_path: Path) -> None:
+    done = _run_download(client, tmp_path, 'Gazebo Penguins - Penguinvasion!',
+                         {'title': '300 Lire', 'artist': 'Gazebo Penguins'})
+    assert done['state'] == 'Errored'
+    assert '300 Lire' in done['error']
+    assert done['file_path'] is None
+    assert list(client.download_path.iterdir()) == []
+
+
+@pytest.mark.parametrize('display', ['Artist - Album', 'Artist - Album - Part Two'])
+def test_album_dispatch_still_copies_the_album(client, tmp_path: Path, display) -> None:
+    """No song requested, also when the album's own name has a ' - '."""
+    done = _run_download(client, tmp_path, display)
+    assert done['state'] == 'Completed, Succeeded'
+    assert os.path.basename(done['file_path']) == '01 - Intro.flac'
+    assert len(list(client.download_path.iterdir())) == 2
+
+
+def test_normalize_for_match_folds_accents_but_not_kana() -> None:
+    norm = LidarrDownloadClient._normalize_for_match
+    assert norm("Ci manchera'") == norm('Ci mancherà')
+    assert norm('верёвка') == norm('веревка')
+    assert norm('が') != norm('か')

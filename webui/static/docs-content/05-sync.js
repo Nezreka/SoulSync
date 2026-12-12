@@ -233,6 +233,7 @@ On Plex, an admin also gets **Tag in Plex**: it adds a mood (the playlist's name
 **Open editor** is also on a mirrored playlist and on its card in the source tab it came from. For a playlist that hasn't synced yet there is no server playlist to edit, so the editor shows each song next to the library track it will sync as instead. Swap any of them for another version you have (the extended mix over the radio edit), pick one for a song it didn't find, or mark one as *not this one* so the sync downloads it. Your picks are used when you sync.
 
 - **Your playlist's order goes to the server**: drag songs in one of **My Playlists**, or sort it (Title, Artist, **Shuffled** and the rest) and press **Save as playlist order**, then sync. In Reconcile mode the server playlist is put in that order too, songs added on the server stay at the end. A mirrored playlist does the same with its source's order, so a Spotify playlist that gets re-ordered comes out in the new order on the server after its next sync
+- **A playlist remembers how you sorted it**: the sort you picked comes back the next time you open that playlist (in this browser), and a status filter like **needs attention** stays on while you work through it in this tab
 - **Adopt into My Playlists**: a playlist made on the server instead of in SoulSync offers to be adopted. It becomes one of your playlists under the same name, each track stays paired with the server track it came from (so a sync never drops one it can't match), and syncing it updates that same server playlist
 - Smart playlists, and any playlist the server won't let you edit, are never offered for adoption. The server builds those, so they stay as they are
 - On Jellyfin, a playlist SoulSync makes is private to the account it syncs as. To share one with everyone, open it in Jellyfin and turn on public there: later syncs update it in place and leave that alone. Playlists older versions made are public; change them the same way if you want them private
@@ -254,6 +255,14 @@ One of **My Playlists** can be shared with other profiles on this server. Open i
 ## Don't count plays from this playlist
 
 A switch in any playlist's **Settings** (yours or mirrored). Songs you play from that playlist in SoulSync's player stay out of your listening history, so they never reach your stats, Daily Mixes, recommendations, blends or Last.fm and ListenBrainz scrobbles. Good for a sleep playlist or the kids' songs. It works like a **Private session**, only for the one playlist, and it counts for everyone the playlist is shared with. Plays from a music app or the phone and TV app still count, because those don't say which playlist they came from
+
+## Suggested songs
+
+Open **Add songs** on one of your playlists and, before you search, **Suggested for this playlist** lists songs by its artists and the artists like them (hover the heading to see which ones it went by). Songs you own say **In your library**; the rest are ones SoulSync already found for Discover, so nothing is fetched while you look. A song the playlist already has never shows. Add one with one tap, like any other
+
+## Keep changes made in your music apps
+
+A switch in one of your own playlists' **Settings**, under Syncing. Normally SoulSync writes the server playlist and nothing comes back, so a song you add in a Navidrome, Plex or Jellyfin app is taken off again by the next sync. With this on, each sync reads the server playlist first: songs added there join the playlist in SoulSync, and songs removed there come off. Songs you added in SoulSync that haven't synced yet are left alone, and a song the server only renamed or re-scanned isn't treated as removed. Mirrored playlists follow their source, so they don't have it
 
 ## Cover art
 
@@ -287,6 +296,19 @@ Some playlists change on their own: a weekly chart, a discovery mix, a Beatport 
 - Personalized playlists (Daily Mixes, Hidden Gems, Time Machine and the rest) synced by the **Personalized playlist pipeline** automation: tick **Rotating** in that automation, and each playlist it syncs cleans up after itself the same way. One you imported into your mirrored playlists uses its own Settings switch instead
 - A song still in one of your personalized playlists is kept by it, rotating or not, so the cleaner's retention window never removes a song a mix is still playing you
 - Use **Reconcile** or **Replace** sync mode with Rotating. **Append only** keeps every song in the server playlist, and a song in a server playlist is kept while curation signals are on
+
+## Arrange a mirror yourself
+
+A mirror normally is its source: every refresh puts it back in the source's order. Turn on **Arrange it yourself** in a mirrored playlist's **Settings** and it becomes yours to curate, while it still brings in what the source adds.
+
+- **Add songs** works like it does on your own playlists: search your library and every source, or **Can't find it? Add it by name** for a song nobody has yet. A song added by name waits as a placeholder: it is matched like any other song when it turns up, and sent to the wishlist by the usual sync
+- Drag songs into any order. Your songs (marked **Yours**) and your order stay through every refresh
+- A song the source adds goes in after the song before it in the source, and after anything you put right behind that one
+- Remove a song the source still lists and it stays gone
+- **Keep songs the source drops**: a song that leaves the source, or goes missing from its catalogue, stays (marked **Kept**) until you remove it
+- Your server playlist follows this order after every sync, whatever the sync mode, and in place: it keeps its identity and artwork (Replace keeps the playlist too), and a song matched late lands in its spot, not at the end
+- Songs you add only on the server: with **Append only** they stay, right after the song they followed there. Reconcile and Replace take them off as usual
+- Turning it off hands the playlist back to its source on the next refresh: your songs go, the source's order comes back, and the songs you removed are forgotten
 
 ## Bootlegs, edits and unofficial remixes
 

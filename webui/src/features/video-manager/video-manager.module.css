@@ -55,6 +55,41 @@
   color: var(--text-1);
 }
 
+/* ── sort (#2469) ────────────────────────────────────────────────────────── */
+.sortMenu {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 2px 2px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--elev-a05);
+}
+
+.sortLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-a60);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sortSelect {
+  height: 30px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  color: var(--text-1);
+  font: inherit;
+  cursor: pointer;
+}
+
+.sortSelect:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 /* ── needs a look ────────────────────────────────────────────────────────── */
 .needsRow {
   display: flex;
@@ -535,6 +570,70 @@
 .cardPicked .cardCheck,
 .grid[data-selecting] .cardCheck {
   opacity: 1;
+}
+
+/* Play / Resume in soulsync's player (#2525): over the poster's middle, on
+   hover or keyboard focus, always on touch. the poster still opens the page */
+.cardPlay {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  /* a margin percent is of the card's width: 75% is the 2:3 poster's middle */
+  margin-top: calc(75% - 26px);
+  padding: 0;
+  border: 1px solid var(--line-a32);
+  border-radius: var(--radius-circle);
+  background: rgba(var(--accent-rgb), 0.92);
+  color: var(--text-1);
+  box-shadow: 0 10px 28px var(--shadow-a55);
+  cursor: pointer;
+  opacity: 0;
+  transform: translateX(-50%) scale(0.7);
+  transition:
+    opacity var(--dur-fast) ease,
+    transform var(--dur-fast) ease;
+}
+
+.cardPlay svg {
+  width: 20px;
+  height: 20px;
+  margin-left: 3px;
+}
+
+.cardPlayResume::after {
+  position: absolute;
+  inset: -4px;
+  border: 2px solid rgba(var(--accent-rgb), 0.55);
+  border-radius: inherit;
+  content: '';
+}
+
+.card:hover .cardPlay,
+.card:focus-within .cardPlay {
+  opacity: 1;
+  transform: translateX(-50%) scale(1);
+}
+
+.cardPlay:focus-visible {
+  outline: 2px solid var(--text-1);
+  outline-offset: 3px;
+}
+
+@media (hover: none) {
+  .cardPlay {
+    opacity: 0.95;
+    transform: translateX(-50%) scale(0.85);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cardPlay {
+    transition: none;
+  }
 }
 
 .cardBody {
@@ -1203,6 +1302,26 @@
 .menu[data-align='right'] {
   right: 0;
   left: auto;
+}
+
+/* a phone: the bar wraps, so a menu anchored to its button ran off the
+   screen's edge. it opens across the bar instead, and the bar sits above
+   the floating buttons (#2569) */
+@media (max-width: 700px) {
+  .bar {
+    bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .menuWrap {
+    position: static;
+  }
+
+  .menu,
+  .menu[data-align='right'] {
+    right: 8px;
+    left: 8px;
+    min-width: 0;
+  }
 }
 
 .menuItem {

@@ -272,6 +272,13 @@ def is_internal_transfer_dir(path: str, transfer_folder: str) -> bool:
         owned = os.path.join(base, name)
         if target == owned or target.startswith(owned + os.sep):
             return True
+    # an album mid-move between music libraries (core/library_rules.py): the
+    # copy being filled and the old folder being cleared, at any depth. both
+    # hold files that also exist elsewhere: a duplicate finder would delete one
+    if target.startswith(base + os.sep):
+        for part in os.path.relpath(target, base).split(os.sep):
+            if part.lower().endswith(('.soulsync-moving', '.soulsync-old')):
+                return True
     return False
 
 
@@ -496,6 +503,10 @@ class JobContext:
     playlist_membership: Optional[Callable[[], Dict[str, List[str]]]] = None
     # the job's outside services (RepairJob.outage_services)
     outage_services: tuple = ()
+    # an unscoped run of a job in core.library2.album_changes.CHANGED_ONLY_JOBS:
+    # the albums changed since the job last judged them (an AlbumChanges), so
+    # its chunks skip the rest. None: every album, as before
+    album_changes: Any = None
 
     def check_stop(self) -> bool:
         """Return True if the worker should stop."""
