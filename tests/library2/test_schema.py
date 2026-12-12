@@ -27,6 +27,7 @@ _EXPECTED_TABLES = {
     # third #1062 review: P2C-1 settled album homes, and the run-once markers
     # (P2C-5) the schema now keeps itself
     "lib2_home_settled_files", "lib2_upgrade_repairs",
+    "lib2_startup_passes",  # schema._pass_ran_recently
     "lib2_provider_attempts", "lib2_media_server_mappings", "lib2_library_roots",
     # Cached artist counts used only as the artist list's ORDER BY key.
     "lib2_artist_rollup",

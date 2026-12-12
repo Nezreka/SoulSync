@@ -40,6 +40,33 @@ from core.library2.locks import DDL as _LOCK_DDL
 logger = get_logger("database.library2_schema")
 
 
+# a start-up pass that reads the whole library runs at most this often
+RECORDING_HOME_EVERY_S = 24 * 3600
+
+
+def _pass_ran_recently(conn, name: str, every_s: float) -> bool:
+    """the pass finished less than ``every_s`` ago (lib2_startup_passes);
+    False when that can't be read, so the pass runs as before"""
+    import time
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS lib2_startup_passes"
+                     " (name TEXT PRIMARY KEY, done_at REAL NOT NULL)")
+        row = conn.execute("SELECT done_at FROM lib2_startup_passes WHERE name=?",
+                           (name,)).fetchone()
+        return bool(row) and time.time() - float(row[0]) < every_s
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _pass_done(conn, name: str) -> None:
+    import time
+    try:
+        conn.execute("INSERT OR REPLACE INTO lib2_startup_passes (name, done_at) VALUES (?, ?)",
+                     (name, time.time()))
+    except Exception:  # noqa: BLE001 - it simply runs again next start
+        pass
+
+
 # --- Artists -----------------------------------------------------------------
 # One row per artist. ``monitored`` / ``monitor_new_items`` are user config;
 # everything else is metadata. ``external_ids`` is a JSON object keyed by source
@@ -1975,13 +2002,20 @@ def run_library_v2_backfills(connection: Any, *, commit: bool = False,
         # album. Runs after the edition backfill on purpose — it needs the
         # recordings that pass has just materialized.
         try:
-            from core.library2.recording_links import prefer_album_home
-            moved = prefer_album_home(connection)
-            stats["recording_home"] = moved
-            if moved.get("rehomed"):
-                logger.info("Re-homed %d file(s) onto the album that owns the song",
-                            moved["rehomed"])
-            _commit()
+            # a whole-library join: seconds on a small library, 10+ minutes on
+            # 1.2M files, paid again on every restart. once a day is enough
+            # for a pass that only settles which release owns a song
+            if _pass_ran_recently(connection, "recording_home", RECORDING_HOME_EVERY_S):
+                stats["recording_home"] = {"skipped": 1}
+            else:
+                from core.library2.recording_links import prefer_album_home
+                moved = prefer_album_home(connection)
+                stats["recording_home"] = moved
+                if moved.get("rehomed"):
+                    logger.info("Re-homed %d file(s) onto the album that owns the song",
+                                moved["rehomed"])
+                _pass_done(connection, "recording_home")
+                _commit()
         except Exception as e:  # noqa: BLE001
             logger.error("recording-home pass failed (will retry next start): %s", e)
 
