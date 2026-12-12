@@ -410,3 +410,22 @@ def test_a_files_pick_is_judged_on_the_files_and_folder_only(tmp_path, monkeypat
     assert res['success'] is True
     assert details['found_artwork_url'] is None and details['db_missing'] is True
     assert db.image_url() is None
+
+
+def test_a_found_link_that_no_longer_loads_is_not_stored(tmp_path, monkeypatch):
+    """#2624: the #2383 heal cleared a dead cover link, then this finding's
+    scan-time link (the same dead one) was written straight back, and the
+    two undid each other on every Fix All"""
+    album = _album(tmp_path)
+    db = _DB(tmp_path / 'm.db', image_url=None)
+    db.add_file(1, album / '01.mp3', False)
+    _tiles(monkeypatch)  # nothing loads, the found link included
+    dead = 'https://coverartarchive.org/release/dead/front-1200'
+    from core.library2 import artwork
+    # the #2383 heal saw it answer 404
+    monkeypatch.setattr(artwork, '_gone_urls', {dead})
+    details = dict(DUA_LIPA, db_missing=True, library_has_cover=False, artwork_source='caa',
+                   found_artwork_url=dead, _fix_action='album')
+    res = _worker(db)._fix_missing_cover_art('album', 'lib2:1', None, details)
+    assert res['success'] is False and 'no longer loads' in res['error']
+    assert db.image_url() is None

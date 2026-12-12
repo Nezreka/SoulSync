@@ -702,6 +702,23 @@ def _tag_now_matches(tags, key, wanted) -> bool:
         return False
 
 
+def _agrees_with_library_now(conn, file, tags, key) -> bool:
+    """the file's tag agrees with what the library holds NOW for this row
+    (or the library holds nothing for it any more). a finding keeps the
+    library value from the day it was scanned: once the library changed or
+    lost it, the file could never match that and the finding never closed
+    (#2624)"""
+    track_id = file.get('track_id') if hasattr(file, 'get') else None
+    if not track_id:
+        return False
+    try:
+        from core.library2.retag import stored_differences
+        return key not in stored_differences(conn, int(track_id), tags, [key])
+    except Exception as exc:  # noqa: BLE001 - unverified stays unverified
+        logging.getLogger(__name__).debug("current library value for %s not compared: %s", key, exc)
+        return False
+
+
 def _no_cover_to_give(conn, file) -> bool:
     """the file's album has no stored picture and no cover picked by hand,
     so a re-tag has no cover to embed or write next to it"""
@@ -747,7 +764,8 @@ def finding_verified(conn, finding, files):
                     # finding that only wrote them could never close: 1,536
                     # of one library's 1,749. they are confirmed the direct
                     # way, by what is in the file now.
-                    if not _tag_now_matches(tags, k, _diff_rows(details)[k].get('db_value')):
+                    if not _tag_now_matches(tags, k, _diff_rows(details)[k].get('db_value')) \
+                            and not _agrees_with_library_now(conn, file, tags, k):
                         return False
                     continue
                 if state == 'missing' and k in ('cover', 'artwork_sidecar') and _no_cover_to_give(conn, file):

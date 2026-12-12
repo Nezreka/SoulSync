@@ -4046,6 +4046,12 @@ class RepairWorker:
 
         except Exception as e:
             logger.error("Error fixing finding %s: %s", finding_id, e, exc_info=True)
+            # keep the reason on the row, or the UI shows a finding that
+            # won't fix and no reason why (#2624)
+            try:
+                self._set_finding_error(finding_id, str(e))
+            except Exception as set_err:  # noqa: BLE001
+                logger.debug("finding %s error not saved: %s", finding_id, set_err)
             return {'success': False, 'error': str(e)}
         finally:
             if conn:
@@ -4354,8 +4360,11 @@ class RepairWorker:
         called the re-identify helpers directly — with signatures they do not
         have, so it could only fail. Nothing sends that action; it is not
         carried over."""
+        # skipped by design: a Fix All can never do these, so it doesn't count
+        # them as failed on every run (#2624)
         return {
             'success': False,
+            'skipped_by_design': True,
             'error': 'Please use the Re-identify button to select the target album release.',
         }
 
@@ -5497,6 +5506,12 @@ class RepairWorker:
                                          {'album_name': reference.get('album_title'), 'album_image_url': reference.get('thumb_url')})
                 from core.library2.scan import rescan_files
                 rescan_files(self.db, file_ids=[validation['file_id']])
+        except retag.FileOwnershipChanged as exc:
+            # the file belongs to another track now: this finding can never
+            # apply. retire it, the next scan files one for the file's
+            # current track if it still needs one (#2624)
+            logger.info("Library re-tag finding for %s is stale: %s", entity_id, exc)
+            return {'success': False, 'stale': True, 'error': str(exc)}
         except Exception as exc:  # noqa: BLE001 - surface as a fix failure
             logger.error("Library re-tag apply failed for %s: %s",
                          entity_id, exc, exc_info=True)
@@ -6258,10 +6273,20 @@ class RepairWorker:
         # that only had to reach the folder said "No artwork URL found"
         picked, cover_bytes = (self._cover_for_apply(native_album_id, wanted, artwork_url)
                                if native_album_id is not None else (None, None))
-        if cover_bytes is None and not artwork_url:
+        # a found link that answered 404/410 (the #2383 heal marks it, and
+        # so does the read just above) is no cover: storing it put the dead
+        # link back right after the heal cleared it, and the two undid each
+        # other on every Fix All (#2624)
+        from core.library2.artwork import _gone_urls
+        found_gone = bool(artwork_url) and artwork_url in _gone_urls
+        if cover_bytes is None and (not artwork_url or found_gone):
             # 'both' but no album art — report the artist outcome if that ran.
             if artist_result is not None:
                 return artist_result
+            if found_gone and not wanted:
+                return {'success': False, 'error': (
+                    'The cover a source had when this was found no longer loads, and there is '
+                    'no other cover to copy. Use Change cover to pick one')}
             if wanted:
                 return {'success': False, 'error': (
                     f"{_COVER_PICK_WORDS[wanted].capitalize()} could not be read any more. "
@@ -7323,7 +7348,12 @@ class RepairWorker:
             from core.repair_jobs.album_tag_consistency import split_catalogue_state
             conn = self.db._get_connection()
             try:
-                if split_catalogue_state(conn, details.get('album_ids') or []) != details.get('split_catalogue_state'):
+                try:
+                    state = split_catalogue_state(conn, details.get('album_ids') or [])
+                except ValueError as exc:
+                    # an album of the split is gone: nothing left to repair (#2624)
+                    return {'success': False, 'stale': True, 'error': str(exc)}
+                if state != details.get('split_catalogue_state'):
                     return {'success': False, 'retryable': True, 'error': 'Reviewed releases changed; rerun Album Tag Consistency'}
             finally:
                 conn.close()
