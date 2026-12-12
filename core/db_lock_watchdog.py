@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import sqlite3
 import sys
+import re
 import threading
 import time
 import traceback
@@ -210,6 +211,16 @@ def _innermost_app_frame(thread_name: str) -> str:
     return "no SoulSync frame"
 
 
+_TEMP_WRITE = re.compile(r"^\s*(CREATE\s+TEMP(ORARY)?\s|DROP\s+TABLE\s+(IF\s+EXISTS\s+)?temp\.|"
+                         r"(INSERT(\s+OR\s+\w+)?\s+INTO|DELETE\s+FROM|UPDATE)\s+temp\.)", re.I)
+
+
+def _temp_only_start(holder: Dict[str, Any]) -> bool:
+    """the transaction was begun by a write to a TEMP table"""
+    return bool(holder.get("in_transaction", True) and holder.get("began_with")
+                and _TEMP_WRITE.match(str(holder["began_with"])))
+
+
 def summarize_holder() -> str:
     """One line: the oldest open transaction, its thread and where it is."""
     try:
@@ -220,7 +231,10 @@ def summarize_holder() -> str:
     if not holders:
         return ("Write lock holder: not on a pooled connection (a dedicated "
                 "connection or another process has the file)")
-    oldest = holders[0]
+    # a transaction begun by a TEMP table write holds no lock on the database:
+    # named as the holder, it hid the one that did (a progress count building
+    # temp tables was blamed for 4-minute holds it never had)
+    oldest = next((h for h in holders if not _temp_only_start(h)), holders[0])
     if oldest.get("waiting"):
         # no pooled transaction has got past its first statement: that one is
         # waiting for the lock, or is the write holding it (#2579)
