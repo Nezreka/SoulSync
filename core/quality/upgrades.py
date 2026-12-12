@@ -297,8 +297,9 @@ def _native_finding_is_current(database, finding, details: dict, profile_id: int
             if profile.get('upgrade_policy') not in UNTIL_CUTOFF_POLICIES:
                 return False
             # the whole-album upgrade owns this track: never one track alone
-            from core.library2.album_upgrade import upgrades_whole_albums
-            if upgrades_whole_albums(profile):
+            from core.library2.album_upgrade import whole_album_upgrade
+            album = conn.execute('SELECT album_id FROM lib2_tracks WHERE id = ?', (tid,)).fetchone()
+            if whole_album_upgrade(conn, album[0] if album else None, profile):
                 return False
             observed, _measured = probe_profile_file(file)
             return quality_issue(observed, profile) == 'below_cutoff'

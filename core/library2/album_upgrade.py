@@ -76,6 +76,28 @@ def upgrades_whole_albums(profile: Optional[Dict[str, Any]]) -> bool:
     return bool(value)
 
 
+def is_single_release(conn, album_id: Any) -> bool:
+    """a single, or any release of one song, is upgraded one track at a time
+    even under a whole-album profile (#2654): its songs come back from a
+    search as loose tracks, never as an album folder, so the album upgrade
+    could only ever turn it down"""
+    if album_id is None:
+        return False
+    row = conn.execute(
+        "SELECT LOWER(COALESCE(al.album_type, '')) AS kind, "
+        "(SELECT COUNT(*) FROM lib2_tracks t WHERE t.album_id = al.id AND t.canonical_track_id IS NULL) AS n "
+        "FROM lib2_albums al WHERE al.id = ?", (int(album_id),)).fetchone()
+    if row is None:
+        return False
+    return row[0] == "single" or int(row[1] or 0) <= 1
+
+
+def whole_album_upgrade(conn, album_id: Any, profile: Optional[Dict[str, Any]]) -> bool:
+    """does the whole-album upgrade own this album's tracks: the profile asks
+    for whole albums and the release is more than a single"""
+    return upgrades_whole_albums(profile) and not is_single_release(conn, album_id)
+
+
 # ── the album as the library has it ──────────────────────────────────────────
 
 @dataclass
@@ -1299,5 +1321,6 @@ __all__ = [
     "check_complete", "inventory", "load_album_unit", "pending_album_ids",
     "plan_swap", "queue_album_upgrades", "recent_attempts", "record_attempt",
     "recover_interrupted_swaps", "run_album_upgrades", "swap_album",
-    "upgrade_album", "upgrades_whole_albums", "validate_files",
+    "upgrade_album", "upgrades_whole_albums", "validate_files", "is_single_release",
+    "whole_album_upgrade",
 ]
