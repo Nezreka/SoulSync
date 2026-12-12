@@ -113,9 +113,10 @@ def requested_books(profile_id, db=None) -> list:
     return [str(r.get("item_key") or "") for r in rows]
 
 
-def file_book_request(profile_id, book: Mapping[str, Any], narrator_mode: str, db=None):
+def file_book_request(profile_id, book: Mapping[str, Any], narrator_mode: str, db=None, source: str = ""):
     """file one book ask. (request id, None) or (None, "already") when the
-    same book is already waiting, (None, "failed") when it couldn't be saved."""
+    same book is already waiting, (None, "failed") when it couldn't be saved.
+    source: where it was asked when not in soulsync ("readmeabook", #2637)."""
     db = _music_db(db)
     asin = str(book.get("asin") or "")
     me = db.get_profile(int(profile_id)) or {}
@@ -126,7 +127,7 @@ def file_book_request(profile_id, book: Mapping[str, Any], narrator_mode: str, d
         profile_id=int(profile_id), requester_name=me.get("name") or "", kind=AUDIOBOOK, item_key=asin,
         title=str(book.get("title") or asin), subtitle=author or None,
         image_url=str(book.get("cover_url") or book.get("cover_url_large") or "") or None,
-        payload={"book": dict(book), "narrator_mode": narrator_mode})
+        payload={"book": dict(book), "narrator_mode": narrator_mode, **({"source": source} if source else {})})
     if rid:
         return rid, None
     return None, ("already" if asin in requested_books(profile_id, db) else "failed")
@@ -169,6 +170,12 @@ def start_approved(req: Mapping[str, Any]) -> Optional[str]:
         except Exception as exc:  # noqa: BLE001
             logger.warning("approved book %s couldn't reach the wishlist: %s", book.get("asin"), exc)
             return "Couldn't add the book to their wishlist"
+        # searched now, not at the next wishlist pass (#2641)
+        try:
+            from core.requests.book_search import search_approved
+            search_approved(book.get("asin"), owner)
+        except Exception:  # noqa: BLE001 - the pass still gets it
+            logger.debug("approved book search couldn't start", exc_info=True)
         return None
     if req.get("kind") == PODCAST:
         if not payload.get("enclosure_url"):

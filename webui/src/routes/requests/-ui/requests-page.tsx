@@ -774,7 +774,14 @@ function RequestRow({
   const [showTracks, setShowTracks] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
+  const go = useNavigate();
   const kind = itemKind(item);
+  // a book links to its own page from the request (#2635)
+  const bookAsin =
+    (item.source === 'media-pending' || item.source === 'media-history') &&
+    item.media.kind === 'audiobook'
+      ? item.media.item_key
+      : '';
   const image = itemImage(item);
   const tracks = itemTracks(item);
   const pending = item.status === 'pending';
@@ -888,6 +895,12 @@ function RequestRow({
               Approve
             </Button>
           ) : null}
+          {/* held for a pick: the way there is on the card, not only in the menu (#2634, #2635) */}
+          {item.status === 'awaiting_selection' && onGoPick ? (
+            <Button variant="primary" size="sm" disabled={busy} onClick={onGoPick}>
+              Pick a release
+            </Button>
+          ) : null}
           <Menu.Root>
             <Menu.Trigger className={styles.more} aria-label={`More for ${itemTitle(item)}`}>
               ⋯
@@ -908,9 +921,14 @@ function RequestRow({
                       {alternate.label}
                     </Menu.Item>
                   ) : null}
-                  {item.status === 'awaiting_selection' && onGoPick ? (
-                    <Menu.Item className={styles.menuItem} onClick={onGoPick}>
-                      Pick a release
+                  {bookAsin ? (
+                    <Menu.Item
+                      className={styles.menuItem}
+                      onClick={() =>
+                        void go({ to: '/audiobooks/$asin', params: { asin: bookAsin } })
+                      }
+                    >
+                      View audiobook
                     </Menu.Item>
                   ) : null}
                   {answer ? (

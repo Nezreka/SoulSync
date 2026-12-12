@@ -1971,3 +1971,12 @@ def _fresh_upgradable_counts():
     forget_upgradable_counts()
     yield
     forget_upgradable_counts()
+
+
+@pytest.fixture(autouse=True)
+def _no_approved_audiobook_search(monkeypatch):
+    """an approved book is searched right away while the audiobook wishlist
+    automation is on (#2641). no test reaches a real indexer through it; the
+    ones about it switch it back on with their own fakes"""
+    from core.requests import book_search
+    monkeypatch.setattr(book_search, "_drain_on", lambda: False)
