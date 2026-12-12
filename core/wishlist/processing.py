@@ -1190,6 +1190,12 @@ def remove_tracks_already_in_library(
 _DEFAULT_OWNED_SWEEP_SECONDS = 60.0
 _DEFAULT_OWNED_SWEEP_MAX_ROWS = 5000
 _DEFAULT_OWNED_RECHECK_HOURS = 24.0
+# a batch's own owned checks stop after this long: the rest stay in the
+# wishlist for the next cycles, and the batch downloads what it checked
+_DEFAULT_BATCH_OWNED_CHECK_SECONDS = 300.0
+# kept rows are stamped in groups this size as the batch goes, so a restart
+# keeps what was checked
+_OWNED_STAMP_EVERY = 50
 
 
 def owned_sweep_limits() -> tuple[float, int, float]:
@@ -1206,6 +1212,46 @@ def owned_sweep_limits() -> tuple[float, int, float]:
     return (_num('wishlist.owned_sweep_seconds', _DEFAULT_OWNED_SWEEP_SECONDS, float),
             _num('wishlist.owned_sweep_max_rows', _DEFAULT_OWNED_SWEEP_MAX_ROWS, int),
             _num('wishlist.owned_recheck_hours', _DEFAULT_OWNED_RECHECK_HOURS, float) * 3600.0)
+
+
+_DEFAULT_MAX_TRACKS_PER_CYCLE = 300
+
+
+def max_tracks_per_cycle() -> int:
+    """how many tracks one automatic wishlist cycle takes
+    (``wishlist.max_tracks_per_cycle``, 0 = no cap)"""
+    try:
+        from core.settings import config_manager
+        value = int(config_manager.get('wishlist.max_tracks_per_cycle',
+                                       _DEFAULT_MAX_TRACKS_PER_CYCLE))
+        return max(0, value)
+    except Exception:  # noqa: BLE001 - garbage config falls back to the default
+        return _DEFAULT_MAX_TRACKS_PER_CYCLE
+
+
+def cap_cycle_tracks(tracks: list, cap: int) -> list:
+    """the ``cap`` least-tried tracks (ties keep their order); all of them
+    when ``cap`` is 0 or they fit"""
+    if not cap or len(tracks) <= cap:
+        return tracks
+    def _tries(track):
+        try:
+            return int(track.get('retry_count') or 0)
+        except (TypeError, ValueError, AttributeError):
+            return 0
+    return sorted(tracks, key=_tries)[:cap]
+
+
+def batch_owned_check_seconds() -> float:
+    """how long one wishlist batch spends on its own owned checks
+    (``wishlist.batch_owned_check_seconds``)"""
+    try:
+        from core.settings import config_manager
+        value = float(config_manager.get('wishlist.batch_owned_check_seconds',
+                                         _DEFAULT_BATCH_OWNED_CHECK_SECONDS))
+        return value if value > 0 else _DEFAULT_BATCH_OWNED_CHECK_SECONDS
+    except Exception:  # noqa: BLE001 - garbage config falls back to the default
+        return _DEFAULT_BATCH_OWNED_CHECK_SECONDS
 
 
 def _owned_check_cutoff(recheck_after_s: float) -> str:
@@ -1276,7 +1322,8 @@ class BatchOwnedChecker:
 
     def __init__(self, music_database, profile_id: int, tracks: list, active_server: str, *,
                  recheck_after_s: float | None = None, logger=logger,
-                 log_prefix: str = "[Wishlist Batch]"):
+                 log_prefix: str = "[Wishlist Batch]", budget_s: float | None = None,
+                 clock=None):
         from core.library import manual_library_match as _mlm
         self._mlm = _mlm
         self.db = music_database
@@ -1295,6 +1342,34 @@ class BatchOwnedChecker:
         self._kept: list = []
         self.checked = 0
         self.owned = 0
+        # None: no budget (the callers that check a whole list at once)
+        self._budget_s = budget_s
+        self._clock = clock or time.monotonic
+        self._started: float | None = None
+        self.deferred = 0
+
+    def _needs_check(self, track) -> bool:
+        from core.library2.upgrade_attempts import is_upgrade_wish
+        if not isinstance(track, dict):
+            return False
+        stamp = self._stamps.get(track.get('wishlist_id'))
+        if stamp and str(stamp) >= self._cutoff:
+            return False
+        return not is_upgrade_wish(track.get('source_info'))
+
+    def should_defer(self, track) -> bool:
+        """this track still needs its check and the batch's time for checks
+        is spent: leave it in the wishlist for a later cycle. checked one by
+        one at 3-6 s each on a busy library, a cycle of 6,800 tracks spent
+        hours checking before its first download (dec 11)"""
+        if self._budget_s is None or self._started is None:
+            return False
+        if self._clock() - self._started < self._budget_s:
+            return False
+        if not self._needs_check(track):
+            return False
+        self.deferred += 1
+        return True
 
     def check(self, track) -> tuple[bool, Any]:
         """``(owned, library track or None)``. owned tracks lose their
@@ -1309,6 +1384,8 @@ class BatchOwnedChecker:
         if is_upgrade_wish(track.get('source_info')):
             return False, None
         self.checked += 1
+        if self._started is None:
+            self._started = self._clock()
         found: list = []
         token = set_library_scope(library_scope_for_profile(self.profile_id))
         try:
@@ -1322,6 +1399,9 @@ class BatchOwnedChecker:
             return True, (found[0] if found else None)
         if outcome == 'kept' and track.get('wishlist_id') is not None:
             self._kept.append(track['wishlist_id'])
+            if len(self._kept) >= _OWNED_STAMP_EVERY:
+                _stamp_owned_checked(self.db, self._kept, self.logger)
+                self._kept = []
         return False, None
 
     def finish(self) -> None:
@@ -1330,6 +1410,9 @@ class BatchOwnedChecker:
         if self.checked:
             self.logger.info(f"{self.log_prefix} Checked {self.checked} track(s) against the library "
                              f"before download, {self.owned} already owned")
+        if self.deferred:
+            self.logger.info(f"{self.log_prefix} {self.deferred} track(s) left in the wishlist for a "
+                             f"later cycle: this batch's time for library checks is spent")
 
 
 def check_batch_tracks_owned(music_database, profile_id: int, tracks: list, active_server: str,
@@ -2089,6 +2172,18 @@ def process_wishlist_automatically(
 
                 # Use filtered tracks for processing — stamp original index
                 wishlist_tracks = filtered_tracks
+
+                # one cycle takes at most this many tracks, the least tried
+                # first: the other category's turn only comes when this
+                # cycle's batch is done, and a singles cycle of 6,861 tracks
+                # (mostly ones that failed before) kept the albums from
+                # downloading for days at ~80 attempts an hour (dec 11). the
+                # rest stay in the wishlist for the next turn of this category
+                if not scoped:
+                    wishlist_tracks = cap_cycle_tracks(wishlist_tracks, max_tracks_per_cycle())
+                    if len(wishlist_tracks) < len(filtered_tracks):
+                        logger.info(f"[Auto-Wishlist] {current_cycle}: taking the {len(wishlist_tracks)} "
+                                    f"least-tried of {len(filtered_tracks)} tracks this cycle")
 
                 # A manual run is the user saying "the source is back, try
                 # again". Selection already ignored backoff for these, but the

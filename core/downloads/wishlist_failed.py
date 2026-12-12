@@ -130,10 +130,12 @@ def add_failed_tracks_to_wishlist(batch, permanently_failed_tracks, wishlist_ser
             # attempt 1; a duplicate-skip (track already wishlisted,
             # i.e. it failed again this cycle) accumulates. This is
             # what feeds the failing badge + retry backoff.
-            _record_failed_attempt(
-                wishlist_service, track_data,
-                failed_track_info.get('failure_reason', ''),
-                owner_profile_id)
+            # a wishlist batch already counted it when the task failed
+            if not failed_track_info.get('attempt_stamped'):
+                _record_failed_attempt(
+                    wishlist_service, track_data,
+                    failed_track_info.get('failure_reason', ''),
+                    owner_profile_id)
 
             if success:
                 wishlist_added_count += 1
@@ -170,6 +172,8 @@ def add_failed_tracks_to_wishlist(batch, permanently_failed_tracks, wishlist_ser
         skipped_names = []
         for failed_track_info in capped_tracks:
             skipped_names.append(str(failed_track_info.get('track_name', 'Unknown Track')))
+            if failed_track_info.get('attempt_stamped'):
+                continue
             try:
                 _record_failed_attempt(
                     wishlist_service,
