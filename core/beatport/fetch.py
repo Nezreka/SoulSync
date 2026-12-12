@@ -62,8 +62,18 @@ def fetch_next_data(url: str, scraper: Any = None, use_cache: bool = True) -> Op
         return None
     status = getattr(response, 'status_code', 0) or 0
     if status >= 400:
-        # loud on purpose: a 403 here is cloudflare, and the fix is flaresolverr
-        logger.warning("beatport returned %s for %s (cloudflare? set up flaresolverr)", status, url)
+        # loud on purpose: a 403 here is cloudflare. with no solver the fix is
+        # flaresolverr; with one, say what it answered instead (#2629)
+        try:
+            from beatport_unified_scraper import last_block
+            solver_error = str(last_block.get('solver_error') or '') if last_block.get('solver') else None
+        except Exception:   # noqa: BLE001 - the hint is a bonus
+            solver_error = None
+        if solver_error is None:
+            logger.warning("beatport returned %s for %s (cloudflare? set up flaresolverr)", status, url)
+        else:
+            logger.warning("beatport returned %s for %s, flaresolverr did not get past it: %s",
+                           status, url, solver_error or "page still blocked")
         return None
     data = extract_next_data(getattr(response, 'text', None) or getattr(response, 'content', b''))
     if data is None:

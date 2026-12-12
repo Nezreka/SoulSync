@@ -56,6 +56,10 @@ def _beatport_log(message: str):
 # requests until it goes stale. without flaresolverr every fetch behaves
 # exactly as it always has - the 403 surfaces to the caller unchanged.
 CF_BLOCK_STATUSES = (403, 503)
+_SOLVER_SESSION = 'soulsync-beatport'
+# the scraper's own logger is silent unless SOULSYNC_BEATPORT_SCRAPER_LOGS is
+# set; solver trouble always shows, so a dead session is not blamed on setup
+_solver_logger = get_logger("beatport.flaresolverr")
 
 # the last time beatport turned us away (#2608): what it answered and whether a
 # solver was tried, so the page can say "beatport is blocking you, set up
@@ -236,12 +240,9 @@ class BeatportUnifiedScraper:
                 if retry.status_code not in CF_BLOCK_STATUSES:
                     last_block.clear()
                     return retry
-            try:
-                client = FlareSolverrClient(solver, timeout=45, session_id='soulsync-beatport')
-                status, html, _final = client.request('GET', url)
-            except Exception as e:
-                _beatport_log(f"FlareSolverr fallback failed for {url}: {e}")
-                _note_block(response.status_code, solver, str(e))
+            status, html, client, err = self._solve(solver, url)
+            if err is not None:
+                _note_block(response.status_code, solver, err)
                 return response
             if not html or status >= 400 or not status:
                 _note_block(status or response.status_code, solver)
@@ -252,6 +253,42 @@ class BeatportUnifiedScraper:
                                       'ua': client.last_user_agent})
                 self._apply_clearance(client.last_cookies, client.last_user_agent)
             return _SolvedResponse(status, html, url)
+
+    def _solve(self, solver, url):
+        """one solve through beatport's flaresolverr session. a failure (an
+        error, or a page that still blocks) destroys the session and tries once
+        more on a fresh one: a crashed chrome tab poisons the session for good,
+        and nothing else ever recreates it (#2629). a timeout is not retried,
+        it would only wait the same 45s again.
+
+        returns (status, html, client, error) with error None on an answer.
+        """
+        status, html, client, err = 0, '', None, None
+        for attempt in (1, 2):
+            try:
+                client = FlareSolverrClient(solver, timeout=45, session_id=_SOLVER_SESSION)
+                status, html, _final = client.request('GET', url)
+                err = None
+                if html and status and status < 400:
+                    return status, html, client, None
+                reason = f"page still blocked (HTTP {status})"
+            except Exception as e:   # noqa: BLE001 - any solver failure falls back to the block
+                err = str(e) or type(e).__name__
+                reason = err
+            if attempt == 2 or 'timeout' in reason.lower():
+                break
+            _solver_logger.warning(
+                "flaresolverr could not open %s (%s), starting a fresh session and retrying",
+                url, reason)
+            close = getattr(client, 'close', None)
+            if close is not None:
+                try:
+                    close()
+                except Exception as e:   # noqa: BLE001 - a failed destroy still retries
+                    _solver_logger.debug("flaresolverr session destroy failed: %s", e)
+        if err is not None:
+            _solver_logger.warning("flaresolverr failed for %s: %s", url, err)
+        return status, html, client, err
 
     def _json_list(self, ref, limit=None, list_name='', genre_name=''):
         """a list read from the page json (core.beatport). None means the page

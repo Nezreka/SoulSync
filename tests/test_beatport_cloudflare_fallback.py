@@ -220,3 +220,77 @@ def test_a_failed_beatport_answer_carries_the_block_reason(monkeypatch):
     body = client.get("/api/beatport/_probe_fail").get_json()
     assert body["blocked"] is True and "FlareSolverr" in body["error"]
     assert client.get("/api/beatport/_probe_ok").get_json() == {"success": True, "charts": []}
+
+
+# #2629: a crashed chrome tab poisons the fixed session id for good. a failed
+# solve destroys the session and tries once more on a fresh one.
+
+class _CrashedThenFresh(_SolvingClient):
+    calls = 0
+    closed = 0
+
+    def request(self, method, url, data=None):
+        type(self).calls += 1
+        if type(self).closed == 0:
+            raise RuntimeError("Error solving the challenge. Message: tab crashed")
+        return super().request(method, url, data)
+
+    def close(self):
+        type(self).closed += 1
+
+
+def test_a_crashed_session_is_destroyed_and_retried(monkeypatch):
+    _CrashedThenFresh.calls = 0
+    _CrashedThenFresh.closed = 0
+    s = _scraper(monkeypatch, [_FakeResponse(403)], client=_CrashedThenFresh)
+    r = s._get("https://beatport.com/x")
+    assert isinstance(r, bus._SolvedResponse) and r.status_code == 200
+    assert (_CrashedThenFresh.calls, _CrashedThenFresh.closed) == (2, 1)
+    assert _CrashedThenFresh.last_session_id == "soulsync-beatport"
+
+
+def test_a_solved_page_that_still_blocks_gets_a_fresh_session_once(monkeypatch):
+    class _Blocked(_SolvingClient):
+        calls = 0
+        closed = 0
+
+        def request(self, method, url, data=None):
+            type(self).calls += 1
+            return 403, "<html>denied</html>", url
+
+        def close(self):
+            type(self).closed += 1
+
+    s = _scraper(monkeypatch, [_FakeResponse(403)], client=_Blocked)
+    assert s._get("https://beatport.com/x").status_code == 403
+    assert (_Blocked.calls, _Blocked.closed) == (2, 1)   # one retry, never a loop
+
+
+def test_a_timeout_is_not_retried(monkeypatch):
+    class _Slow(_SolvingClient):
+        calls = 0
+
+        def request(self, method, url, data=None):
+            type(self).calls += 1
+            raise RuntimeError("Error solving the challenge. Timeout after 45.0 seconds.")
+
+        def close(self):
+            raise AssertionError("a timeout must not destroy the session")
+
+    s = _scraper(monkeypatch, [_FakeResponse(403)], client=_Slow)
+    assert s._get("https://beatport.com/x").status_code == 403
+    assert _Slow.calls == 1
+
+
+def test_the_fetch_warning_names_the_solver_error(monkeypatch, caplog):
+    from core.beatport import fetch
+    monkeypatch.setattr(bus, "last_block", {"at": 1.0, "status": 403, "solver": "http://flare:8191",
+                                            "solver_error": "tab crashed"})
+    seen = []
+    monkeypatch.setattr(fetch.logger, "warning", lambda msg, *a: seen.append(msg % a))
+
+    class _S:
+        def _get(self, url, timeout=None):
+            return _FakeResponse(403)
+    assert fetch.fetch_next_data("https://beatport.com/q", scraper=_S(), use_cache=False) is None
+    assert seen and "tab crashed" in seen[0] and "set up flaresolverr" not in seen[0]
