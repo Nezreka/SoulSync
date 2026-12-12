@@ -132,6 +132,24 @@ def _remember(conn, request_id: str, asin: str, profile_id: Optional[int], outco
     conn.commit()
 
 
+def _legacy_ids(conn) -> set:
+    """requests handled before the asker was kept (#2633)"""
+    return {r[0] for r in conn.execute(
+        "SELECT request_id FROM readmeabook_requests WHERE rmab_user_id IS NULL").fetchall()}
+
+
+def _backfill_asker(conn, legacy: set, rid: str, user: Dict[str, str]) -> None:
+    """stamp who asked on an older row, so its asker's counts and the move
+    button see it. only fills a blank, never changes one"""
+    if rid not in legacy or not user.get("id"):
+        return
+    conn.execute("UPDATE readmeabook_requests SET rmab_user_id = ?, rmab_user_name = COALESCE(rmab_user_name, ?) "
+                 "WHERE request_id = ? AND rmab_user_id IS NULL",
+                 (user["id"], user.get("username") or None, rid))
+    conn.commit()
+    legacy.discard(rid)
+
+
 def _note_user(conn, instance: str, user: Dict[str, str]) -> None:
     """remember a ReadMeABook user the card can map, by their own id"""
     uid = user.get("id") or ""
@@ -230,7 +248,8 @@ def eligible(req: Dict[str, Any], cfg: Dict[str, Any], now: Optional[float] = No
 # ------------------------------------------------------------------- poll
 
 def poll_once(db, config, *, remote=None, audiobook_db=None, book_lookup: Optional[Callable] = None,
-              mode_of: Optional[Callable] = None, file_request: Optional[Callable] = None) -> Dict[str, Any]:
+              mode_of: Optional[Callable] = None, file_request: Optional[Callable] = None,
+              search_soon: Optional[Callable] = None) -> Dict[str, Any]:
     """read ReadMeABook once and file what's new. the keyword arguments are
     seams for tests. returns {"taken": [...], "held": int, "skipped": int, "error": str|None}"""
     from core.readmeabook.client import ReadMeABook, ReadMeABookError, request_book, request_user
@@ -246,12 +265,16 @@ def poll_once(db, config, *, remote=None, audiobook_db=None, book_lookup: Option
     if audiobook_db is None:
         from core.audiobook_database import get_audiobook_db
         audiobook_db = get_audiobook_db()
+        if search_soon is None:
+            from core.requests.book_search import search_approved
+            search_soon = search_approved
     if mode_of is None:
         from core.permissions import owner_mode
         mode_of = lambda pid: owner_mode(pid, "books.get", db=db)  # noqa: E731
     if file_request is None:
         from core.requests.media import file_book_request
-        file_request = lambda pid, book: file_book_request(pid, book, "exact", db=db)  # noqa: E731
+        file_request = lambda pid, book: file_book_request(pid, book, "exact", db=db,  # noqa: E731
+                                                          source="readmeabook")
     if book_lookup is None:
         book_lookup = _audible_book
     instance = instance_of(cfg)
@@ -260,8 +283,11 @@ def poll_once(db, config, *, remote=None, audiobook_db=None, book_lookup: Option
     conn = db._get_connection()
     try:
         ensure_tables(conn)
+        legacy = _legacy_ids(conn)
         for req in remote.requests():
             rid = str(req.get("id") or "").strip()
+            if rid in legacy:
+                _backfill_asker(conn, legacy, rid, request_user(req))
             if not rid or _seen(conn, rid):
                 out["skipped"] += 1
                 continue
@@ -296,7 +322,7 @@ def poll_once(db, config, *, remote=None, audiobook_db=None, book_lookup: Option
             book = {**book, **{k: v for k, v in full.items() if v}}
             if not book.get("title"):
                 book["title"] = asin
-            outcome, made = _file(pid, book, mode_of, audiobook_db, file_request)
+            outcome, made = _file(pid, book, mode_of, audiobook_db, file_request, search_soon)
             _remember(conn, rid, asin, pid, outcome,
                       "" if outcome != "refused" else "that profile can't get audiobooks", book["title"],
                       user, made)
@@ -313,11 +339,14 @@ def poll_once(db, config, *, remote=None, audiobook_db=None, book_lookup: Option
     return out
 
 
-def _file(pid: int, book: Dict[str, Any], mode_of, audiobook_db, file_request) -> Tuple[str, Optional[bool]]:
+def _file(pid: int, book: Dict[str, Any], mode_of, audiobook_db, file_request,
+          search_soon: Optional[Callable] = None) -> Tuple[str, Optional[bool]]:
     """(outcome, whether a wishlist row was made) under that profile's own rules"""
     mode = mode_of(pid)
     if mode == "download":
         made = bool(audiobook_db.add_to_wishlist(book, profile_id=pid))
+        if made and search_soon is not None:
+            search_soon(book.get("asin"), pid)      # not at the next wishlist pass (#2641)
         return "wishlisted", made
     if mode == "ask":
         rid_local, why = file_request(pid, book)
@@ -359,6 +388,7 @@ def preview(db, config, *, remote=None, audiobook_db=None) -> Dict[str, Any]:
     conn = db._get_connection()
     try:
         ensure_tables(conn)
+        legacy = _legacy_ids(conn)
         for req in remote.requests():
             out["total"] += 1
             st = str(req.get("status") or "").lower() or "unknown"
@@ -366,6 +396,7 @@ def preview(db, config, *, remote=None, audiobook_db=None) -> Dict[str, Any]:
             rid = str(req.get("id") or "").strip()
             user = request_user(req)
             _note_user(conn, instance, user)
+            _backfill_asker(conn, legacy, rid, user)
             row = _row(conn, rid) if rid else None
             if row is not None and row["outcome"] != HELD:
                 out["handled"] += 1
@@ -439,6 +470,18 @@ def users(db, config) -> List[Dict[str, Any]]:
         filed = {r["rmab_user_id"]: r["n"] for r in conn.execute(
             "SELECT rmab_user_id, COUNT(*) AS n FROM readmeabook_requests WHERE outcome != ? "
             "GROUP BY rmab_user_id", (HELD,)).fetchall()}
+        # filed under some other profile than the one they're mapped to now:
+        # what "move earlier requests" would look at (#2633)
+        movable: Dict[str, int] = {}
+        for r in conn.execute(
+                "SELECT q.rmab_user_id AS uid, COUNT(*) AS n FROM readmeabook_requests q "
+                "JOIN readmeabook_users u ON u.instance = ? AND u.rmab_user_id = q.rmab_user_id "
+                "WHERE u.profile_id IS NOT NULL AND q.outcome IN ('wishlisted', 'requested', 'refused') "
+                "AND (q.profile_id IS NULL OR q.profile_id != u.profile_id) GROUP BY q.rmab_user_id",
+                (instance,)).fetchall():
+            movable[r["uid"]] = r["n"]
+        unknown = conn.execute("SELECT COUNT(*) FROM readmeabook_requests WHERE rmab_user_id IS NULL "
+                               "AND outcome IN ('wishlisted', 'requested', 'refused')").fetchone()[0]
         rows = conn.execute("SELECT rmab_user_id, name, profile_id FROM readmeabook_users "
                             "WHERE instance = ? ORDER BY LOWER(name)", (instance,)).fetchall()
         out = []
@@ -447,7 +490,10 @@ def users(db, config) -> List[Dict[str, Any]]:
             pid, how = resolve(db, user, conn, instance)
             out.append({"rmab_user_id": r["rmab_user_id"], "name": r["name"] or "",
                         "mapped_profile_id": r["profile_id"], "profile_id": pid, "matched_by": how,
-                        "held": held.get(r["rmab_user_id"], 0), "filed": filed.get(r["rmab_user_id"], 0)})
+                        "held": held.get(r["rmab_user_id"], 0), "filed": filed.get(r["rmab_user_id"], 0),
+                        "movable": movable.get(r["rmab_user_id"], 0),
+                        # older rows nobody knows the asker of yet: the move reads ReadMeABook for them
+                        "unattributed": unknown})
         return out
     finally:
         conn.close()
@@ -508,7 +554,8 @@ def reconcile(db, config, rmab_user_id: str, *, apply: bool = False, audiobook_d
         mode_of = lambda pid: owner_mode(pid, "books.get", db=db)  # noqa: E731
     if file_request is None:
         from core.requests.media import file_book_request
-        file_request = lambda pid, book: file_book_request(pid, book, "exact", db=db)  # noqa: E731
+        file_request = lambda pid, book: file_book_request(pid, book, "exact", db=db,  # noqa: E731
+                                                          source="readmeabook")
 
     conn = db._get_connection()
     try:
