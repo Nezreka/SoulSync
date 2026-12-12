@@ -115,7 +115,12 @@ function VoBlock({ id, children }: { id?: string; children: ReactNode }) {
     return () => el.removeEventListener('change', left);
   }, []);
   return (
-    <div id={id} ref={block} aria-busy={status === 'idle' ? undefined : busy ? 'true' : 'false'}>
+    <div
+      id={id}
+      ref={block}
+      className={s.stack}
+      aria-busy={status === 'idle' ? undefined : busy ? 'true' : 'false'}
+    >
       {busy ? (
         <p className={s.loadNote} role="status">
           {status === 'loading' ? (
