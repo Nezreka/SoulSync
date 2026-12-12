@@ -83,7 +83,7 @@ _checked_out: "weakref.WeakSet[PooledConnection]" = weakref.WeakSet()
 
 # plain counters for diagnostics and tests; not locked on purpose, approximate is fine
 stats = {"hits": 0, "misses": 0, "discarded": 0, "kept_by_cursor": 0, "overflow_closed": 0,
-         "deferred": 0, "gate_reused": 0}
+         "deferred": 0, "gate_reused": 0, "gc_collected": 0, "reclaimed": 0}
 
 # how many new connections may be set up at once, across every file. a slow
 # opener (a locked file, a stuck mount) must not stall everyone else, so a
@@ -188,6 +188,11 @@ def _statement_starts(cur: sqlite3.Cursor, sql: Any, started: float) -> Any:
         if not in_tx:
             object.__setattr__(proxy, "_tx_since", None)
         object.__setattr__(proxy, "_running", (started, sql))
+        # the thread using it now: a connection handed to a worker belongs to
+        # the worker, and reclaim_abandoned only frees one whose user is gone
+        user = threading.current_thread()
+        if proxy._owner_thread() is not user:
+            object.__setattr__(proxy, "_owner_thread", weakref.ref(user))
     except Exception:  # noqa: BLE001 - bookkeeping never breaks a query
         return None
     return proxy
@@ -256,7 +261,7 @@ class _TimedCursor(sqlite3.Cursor):
 class PooledConnection:
     """What ``_get_connection`` returns. Looks like a sqlite3.Connection to callers."""
 
-    __slots__ = ("_slot", "_path", "_cursors", "_released", "_owner", "_since",
+    __slots__ = ("_slot", "_path", "_cursors", "_released", "_owner", "_owner_thread", "_since",
                  "_tx_since", "_tx_sql", "_running", "_in_tx", "__weakref__")
 
     def __init__(self, slot: _Slot, path: str):
@@ -265,6 +270,9 @@ class PooledConnection:
         object.__setattr__(self, "_cursors", [])
         object.__setattr__(self, "_released", False)
         object.__setattr__(self, "_owner", threading.current_thread().name)
+        # the thread itself, weakly, then whichever thread last ran a statement
+        # on it: a transaction whose thread has ended is never finished (#2626)
+        object.__setattr__(self, "_owner_thread", weakref.ref(threading.current_thread()))
         object.__setattr__(self, "_since", time.monotonic())
         # set by _TimedCursor: when the open transaction began and the
         # statement that began it, and the statement running right now
@@ -601,6 +609,69 @@ def open_transactions(min_age: float = 0.0) -> List[dict]:
         found.append(entry)
     # the ones that hold something first, oldest first; the waiters after
     return sorted(found, key=lambda h: (bool(h.get("waiting")), -h["age_s"]))
+
+
+def _owner_alive(proxy: "PooledConnection") -> bool:
+    try:
+        thread = proxy._owner_thread()
+    except Exception:  # noqa: BLE001 - unknown counts as alive: never reclaim on a guess
+        return True
+    return thread is not None and thread.is_alive()
+
+
+ABANDONED_MIN_AGE = 60.0
+
+
+def reclaim_abandoned(min_age: float = ABANDONED_MIN_AGE, *, collect: bool = True) -> List[dict]:
+    """Free the write lock from transactions nobody can finish (#2626).
+
+    Two ways a pooled connection keeps a transaction with no one left to end it:
+
+    - its proxy is cyclic garbage (a caught exception's traceback holds the
+      frame that held ``conn``). Its finalizer rolls back, but only when the
+      garbage collector gets to it, and on a big heap a full collection can be
+      hours away. ``gc.collect()`` runs it now.
+    - the thread that last used it has ended without closing it.
+
+    Only the second is rolled back here, and only when that thread is gone,
+    nothing is running on the connection, and the transaction is at least
+    ``min_age`` old. The proxy is closed as it is reclaimed, so any later use
+    raises like a closed connection instead of losing writes quietly. A live
+    thread's transaction is never touched, however long it is open.
+
+    Returns what was reclaimed (thread, age, first statement) for the log."""
+    if collect:
+        import gc
+        stats["gc_collected"] += gc.collect()
+        _drain_deferred()
+    now = time.monotonic()
+    reclaimed: List[dict] = []
+    for proxy in list(_checked_out):
+        try:
+            if proxy._released or not proxy._in_tx or proxy._running is not None:
+                continue
+            if _owner_alive(proxy):
+                continue
+            since = proxy._tx_since if proxy._tx_since is not None else proxy._since
+            age = now - since
+            if age < min_age:
+                continue
+            entry = {"thread": proxy._owner, "age_s": round(age, 1),
+                     "path": os.path.basename(proxy._path), "began_with": proxy._tx_sql}
+            object.__setattr__(proxy, "_released", True)
+            object.__setattr__(proxy, "_in_tx", False)
+            raw = proxy._slot.raw
+            try:
+                raw.rollback()
+            except sqlite3.Error:
+                _close_quietly(raw)
+            else:
+                _return_slot(proxy._slot, proxy._path)
+            stats["reclaimed"] += 1
+            reclaimed.append(entry)
+        except Exception:  # noqa: BLE001, S112 - one odd proxy must not stop the rest
+            continue
+    return reclaimed
 
 
 def discard(path: Any) -> None:
