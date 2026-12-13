@@ -353,10 +353,15 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
 
             <div className={styles.heroBody}>
               <div className={styles.eyebrow}>
-                <span className={styles.sysPill} style={{ gap: 6 }}>
+                <Link
+                  to="/games/$system"
+                  params={{ system: data.system }}
+                  className={styles.sysPill}
+                  style={{ gap: 6, textDecoration: 'none' }}
+                >
                   <ConsoleLogo code={data.system} size={16} />
                   {data.system_label}
-                </span>
+                </Link>
                 {state ? (
                   <Badge
                     tone={

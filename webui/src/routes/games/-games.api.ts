@@ -11,6 +11,7 @@ import type {
   GamesBiosChecklist,
   GamesChatMessage,
   GamesClientCapability,
+  GamesConsoleHub,
   GamesCoreItem,
   GamesDashboard,
   GamesDetail,
@@ -133,6 +134,13 @@ export function fetchGameDetail(gameId: number): Promise<GamesDetail> {
 export function fetchGameTitleDetail(system: string, titleId: string): Promise<GamesTitleDetail> {
   return readJson<GamesTitleDetail>(
     apiClient.get(`games/title/${encodeURIComponent(system)}/${encodeURIComponent(titleId)}`),
+  );
+}
+
+export function fetchGameConsoleHub(system: string, limit = 36): Promise<GamesConsoleHub> {
+  const qs = new URLSearchParams({ limit: String(limit) });
+  return readJson<GamesConsoleHub>(
+    apiClient.get(`games/console/${encodeURIComponent(system)}?${qs}`),
   );
 }
 

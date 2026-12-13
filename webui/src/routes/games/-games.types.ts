@@ -720,3 +720,37 @@ export interface GamesTitleDetail {
   roms: GamesRom[];
   metadata: GamesMetadata | null;
 }
+
+export interface GamesConsoleHub {
+  console: {
+    code: string;
+    spec_code: string;
+    name: string;
+    short_name: string;
+    manufacturer: string;
+    release_year: number | null;
+    generation: string;
+    media_type: string;
+    tagline: string;
+    dat_source: string;
+    allows_set_extraction: boolean;
+    extensions: string[];
+  };
+  stats: {
+    catalog_games: number;
+    owned_games: number;
+    partial_games: number;
+    roms: number;
+    completeness: number;
+    wishlisted_count: number;
+    dat_loaded: boolean;
+  };
+  owned_items: GamesLibraryItem[];
+  catalog_items: GamesLibraryItem[];
+  games: GamesIgdbSearchHit[];
+  genres: Array<{ name: string; count: number }>;
+  igdb_configured: boolean;
+  igdb_error: string | null;
+  cores: GamesCoreItem[];
+  bios: GamesBiosSystem;
+}

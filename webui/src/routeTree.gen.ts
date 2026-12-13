@@ -75,6 +75,7 @@ import { Route as PlayerMoviesIndexRouteImport } from './routes/player/movies/in
 import { Route as PlayerCollectionsIndexRouteImport } from './routes/player/collections.index'
 import { Route as PlayerAudiobooksIndexRouteImport } from './routes/player/audiobooks/index'
 import { Route as GamesLibraryIndexRouteImport } from './routes/games/library/index'
+import { Route as GamesSystemIndexRouteImport } from './routes/games/$system.index'
 import { Route as PlayerYoutubeChannelIdRouteImport } from './routes/player/youtube/$channelId'
 import { Route as PlayerTvShowIdRouteImport } from './routes/player/tv/$showId'
 import { Route as PlayerSharesShareIdRouteImport } from './routes/player/shares.$shareId'
@@ -435,6 +436,11 @@ const GamesLibraryIndexRoute = GamesLibraryIndexRouteImport.update({
   path: '/library/',
   getParentRoute: () => GamesRouteRoute,
 } as any)
+const GamesSystemIndexRoute = GamesSystemIndexRouteImport.update({
+  id: '/$system/',
+  path: '/$system/',
+  getParentRoute: () => GamesRouteRoute,
+} as any)
 const PlayerYoutubeChannelIdRoute = PlayerYoutubeChannelIdRouteImport.update({
   id: '/youtube/$channelId',
   path: '/youtube/$channelId',
@@ -663,6 +669,7 @@ export interface FileRoutesByFullPath {
   '/player/shares/$shareId': typeof PlayerSharesShareIdRoute
   '/player/tv/$showId': typeof PlayerTvShowIdRoute
   '/player/youtube/$channelId': typeof PlayerYoutubeChannelIdRoute
+  '/games/$system/': typeof GamesSystemIndexRoute
   '/games/library/': typeof GamesLibraryIndexRoute
   '/player/audiobooks/': typeof PlayerAudiobooksIndexRoute
   '/player/collections/': typeof PlayerCollectionsIndexRoute
@@ -755,6 +762,7 @@ export interface FileRoutesByTo {
   '/player/shares/$shareId': typeof PlayerSharesShareIdRoute
   '/player/tv/$showId': typeof PlayerTvShowIdRoute
   '/player/youtube/$channelId': typeof PlayerYoutubeChannelIdRoute
+  '/games/$system': typeof GamesSystemIndexRoute
   '/games/library': typeof GamesLibraryIndexRoute
   '/player/audiobooks': typeof PlayerAudiobooksIndexRoute
   '/player/collections': typeof PlayerCollectionsIndexRoute
@@ -853,6 +861,7 @@ export interface FileRoutesById {
   '/player/shares/$shareId': typeof PlayerSharesShareIdRoute
   '/player/tv/$showId': typeof PlayerTvShowIdRoute
   '/player/youtube/$channelId': typeof PlayerYoutubeChannelIdRoute
+  '/games/$system/': typeof GamesSystemIndexRoute
   '/games/library/': typeof GamesLibraryIndexRoute
   '/player/audiobooks/': typeof PlayerAudiobooksIndexRoute
   '/player/collections/': typeof PlayerCollectionsIndexRoute
@@ -952,6 +961,7 @@ export interface FileRouteTypes {
     | '/player/shares/$shareId'
     | '/player/tv/$showId'
     | '/player/youtube/$channelId'
+    | '/games/$system/'
     | '/games/library/'
     | '/player/audiobooks/'
     | '/player/collections/'
@@ -1044,6 +1054,7 @@ export interface FileRouteTypes {
     | '/player/shares/$shareId'
     | '/player/tv/$showId'
     | '/player/youtube/$channelId'
+    | '/games/$system'
     | '/games/library'
     | '/player/audiobooks'
     | '/player/collections'
@@ -1141,6 +1152,7 @@ export interface FileRouteTypes {
     | '/player/shares/$shareId'
     | '/player/tv/$showId'
     | '/player/youtube/$channelId'
+    | '/games/$system/'
     | '/games/library/'
     | '/player/audiobooks/'
     | '/player/collections/'
@@ -1660,6 +1672,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof GamesLibraryIndexRouteImport
       parentRoute: typeof GamesRouteRoute
     }
+    '/games/$system/': {
+      id: '/games/$system/'
+      path: '/$system'
+      fullPath: '/games/$system/'
+      preLoaderRoute: typeof GamesSystemIndexRouteImport
+      parentRoute: typeof GamesRouteRoute
+    }
     '/player/youtube/$channelId': {
       id: '/player/youtube/$channelId'
       path: '/youtube/$channelId'
@@ -1900,6 +1919,7 @@ interface GamesRouteRouteChildren {
   GamesLibraryGameIdRoute: typeof GamesLibraryGameIdRoute
   GamesPlaySessionIdRoute: typeof GamesPlaySessionIdRoute
   GamesWatchSessionIdRoute: typeof GamesWatchSessionIdRoute
+  GamesSystemIndexRoute: typeof GamesSystemIndexRoute
   GamesLibraryIndexRoute: typeof GamesLibraryIndexRoute
 }
 
@@ -1915,6 +1935,7 @@ const GamesRouteRouteChildren: GamesRouteRouteChildren = {
   GamesLibraryGameIdRoute: GamesLibraryGameIdRoute,
   GamesPlaySessionIdRoute: GamesPlaySessionIdRoute,
   GamesWatchSessionIdRoute: GamesWatchSessionIdRoute,
+  GamesSystemIndexRoute: GamesSystemIndexRoute,
   GamesLibraryIndexRoute: GamesLibraryIndexRoute,
 }
 

@@ -577,3 +577,52 @@ def test_title_detail_route_supports_catalog_and_igdb_ids(client, tmp_path, monk
     assert igdb_data["boxart_url"] == "https://images.igdb.com/igdb/image/upload/t_cover_big/sm.jpg"
     assert igdb_data["backdrop_url"] == "https://images.igdb.com/igdb/image/upload/t_1080p/sm_bg.jpg"
     assert c.get("/api/games/title/snes/igdb-999999").status_code == 404
+
+
+def test_console_hub_route(client, tmp_path, monkeypatch):
+    c, lib = client
+    _complete_setup(c, tmp_path)
+
+    class _FakeIgdb:
+        enabled = True
+
+        def browse_platform(self, platform_id: int, *, limit: int = 36):
+            return [
+                {
+                    "igdb_id": 1001,
+                    "name": "Chrono Trigger",
+                    "slug": "chrono-trigger",
+                    "summary": "Time-traveling RPG classic.",
+                    "genres": ["Role-playing (RPG)", "Adventure"],
+                    "release_date": "1995-03-11",
+                    "developer": "Square",
+                    "publisher": "Square",
+                    "rating": 97.4,
+                    "age_rating": "E",
+                    "max_players_offline": 1,
+                    "max_players_online": None,
+                    "coop": False,
+                    "splitscreen": False,
+                    "cover_url": "https://images.igdb.com/igdb/image/upload/t_cover_big/ct.jpg",
+                    "systems": [{"code": "snes", "label": "SNES"}],
+                }
+            ]
+
+    monkeypatch.setattr(lib.enrichment, "igdb_client", _FakeIgdb(), raising=False)
+    res = c.get("/api/games/console/snes")
+    assert res.status_code == 200
+    data = res.get_json()
+    assert data["console"]["code"] == "snes"
+    assert data["console"]["manufacturer"] == "Nintendo"
+    assert data["console"]["release_year"] == 1990
+    assert data["stats"]["catalog_games"] == 3
+    assert len(data["games"]) == 1
+    assert data["games"][0]["name"] == "Chrono Trigger"
+    assert data["genres"][0]["name"] == "Adventure" or data["genres"][0]["count"] == 1
+    assert any(core["core_id"] == "bsnes" for core in data["cores"])
+    assert data["bios"]["status"] == "not_required"
+
+    # Alias handling (gc -> gamecube, ps1 -> psx) and 404 for unknown
+    assert c.get("/api/games/console/gc").get_json()["console"]["code"] == "gamecube"
+    assert c.get("/api/games/console/ps1").get_json()["console"]["code"] == "psx"
+    assert c.get("/api/games/console/unknown_xyz").status_code == 404

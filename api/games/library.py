@@ -321,6 +321,60 @@ def register_routes(bp):
             ]
         return jsonify(data)
 
+    @bp.route("/console/<system>", methods=["GET"])
+    @signed_in
+    def games_console_hub(system: str):
+        from . import (
+            art_url,
+            current_games_rating_cap,
+            game_rating_allowed,
+            games_access_gate,
+            get_games_library,
+            setup_gate,
+        )
+
+        denied = games_access_gate()
+        if denied is not None:
+            return denied
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        limit = max(1, min(48, _int_arg("limit", 36)))
+        try:
+            hub = library.console_hub(system, limit=limit)
+        except Exception:
+            logger.exception("games console hub failed for %r", system)
+            return jsonify({"error": "console lookup failed"}), 500
+        if hub is None:
+            return jsonify({"error": f"unknown console: {system}"}), 404
+
+        cap = current_games_rating_cap()
+        if cap is not None:
+            hub["games"] = [
+                g for g in hub["games"] if game_rating_allowed(g.get("age_rating"), cap)
+            ]
+            hub["owned_items"] = [
+                it for it in hub["owned_items"] if game_rating_allowed(it.get("age_rating"), cap)
+            ]
+            hub["catalog_items"] = [
+                it for it in hub["catalog_items"] if game_rating_allowed(it.get("age_rating"), cap)
+            ]
+            genre_counts: dict[str, int] = {}
+            for g in hub["games"]:
+                for genre in g.get("genres") or []:
+                    genre_counts[genre] = genre_counts.get(genre, 0) + 1
+            hub["genres"] = [
+                {"name": name, "count": cnt}
+                for name, cnt in sorted(genre_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+            ]
+
+        for item in hub["owned_items"]:
+            item["boxart_url"] = art_url(item.pop("boxart_path", None))
+        for item in hub["catalog_items"]:
+            item["boxart_url"] = art_url(item.pop("boxart_path", None))
+        return jsonify(hub)
+
     @bp.route("/search/grab", methods=["POST"])
     @signed_in
     def games_search_grab():

@@ -483,65 +483,80 @@
 
 .consoleGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  gap: 14px;
 }
 
 .consoleTile {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 13px;
-  min-height: 76px;
-  padding: 13px 15px;
+  justify-content: center;
+  min-height: 92px;
+  padding: 14px 20px;
   border: 1px solid var(--line-a08);
   border-radius: var(--radius-card);
-  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.14), var(--elev-a04) 72%);
+  background:
+    radial-gradient(
+      120% 100% at 50% 0%,
+      rgba(var(--console-rgb, var(--accent-rgb)), 0.14) 0%,
+      transparent 72%
+    ),
+    rgb(var(--c18-rgb));
   color: var(--text-1);
-  text-align: left;
+  text-decoration: none;
+  overflow: hidden;
   cursor: pointer;
   transition:
     transform var(--dur-fast) ease,
     border-color var(--dur-fast) ease,
-    background var(--dur-fast) ease;
+    background var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease;
 }
 
-.consoleTile:hover {
+.consoleTile::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    85% 95% at 50% 50%,
+    rgba(var(--console-rgb, var(--accent-rgb)), 0.22) 0%,
+    transparent 74%
+  );
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) ease;
+}
+
+.consoleTile:hover,
+.consoleTile:focus-visible {
   transform: translateY(-2px);
-  border-color: rgba(var(--accent-rgb), 0.45);
-  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.24), var(--elev-a06) 72%);
+  border-color: rgba(var(--console-rgb, var(--accent-rgb)), 0.55);
+  box-shadow: 0 12px 28px -12px rgba(var(--console-rgb, var(--accent-rgb)), 0.45);
 }
 
-.consoleLogoWrap {
-  flex-shrink: 0;
-  width: 46px;
-  height: 46px;
-  border-radius: var(--radius-md);
-  background: var(--elev-a06);
-  border: 1px solid var(--line-a08);
-  display: grid;
-  place-items: center;
+.consoleTile:hover::after,
+.consoleTile:focus-visible::after {
+  opacity: 1;
 }
 
-.consoleTileText {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
+.consoleTile:active {
+  transform: translateY(0) scale(0.985);
 }
 
-.consoleTileName {
-  font-size: 13.5px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.consoleWordmark {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 176px;
+  height: 52px;
+  display: block;
+  transition: transform var(--dur-fast) ease;
 }
 
-.consoleTileSub {
-  font-size: 11.5px;
-  color: var(--text-secondary);
+.consoleTile:hover .consoleWordmark,
+.consoleTile:focus-visible .consoleWordmark {
+  transform: scale(1.04);
 }
 
 /* ── results poster grid ────────────────────────────────────────────────── */
@@ -885,12 +900,94 @@
   color: var(--text-secondary);
 }
 
+@media (hover: none) {
+  .coverAction {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 720px) {
+  .searchBox {
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    gap: 8px;
+  }
+
+  .input {
+    min-width: calc(100% - 64px);
+    font-size: 16px;
+  }
+
+  .systemSelect {
+    flex: 1;
+    min-width: 0;
+    height: 38px;
+  }
+
+  .searchSubmit {
+    height: 38px;
+    padding: 0 16px;
+  }
+
+  .spotlight {
+    grid-template-columns: 88px minmax(0, 1fr);
+    gap: 14px;
+    padding: 14px;
+  }
+
+  .spotlightCover {
+    width: 88px;
+  }
+
+  .spotlightTitle {
+    font-size: 18px;
+  }
+
+  .spotlightActions {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .servedBy {
+    margin-left: 0;
+    width: 100%;
+  }
+}
+
 @media (max-width: 640px) {
+  .consoleGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .consoleTile {
+    min-height: 76px;
+    padding: 10px 12px;
+  }
+
+  .consoleWordmark {
+    max-width: 148px;
+    height: 44px;
+  }
+
+  .grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .card {
+    padding: 8px;
+  }
+
   .modalHero {
     grid-template-columns: 1fr;
   }
 
   .fileRow {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    padding: 12px;
   }
 }

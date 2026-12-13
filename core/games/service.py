@@ -13,6 +13,7 @@ are thin adapters over this layer.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from core.games import dat as dat_module
 from core.games.acquisition import GamesAcquisition
@@ -250,7 +251,17 @@ class GamesLibrary:
         """Top-rated classic titles for one console via IGDB, merged with local DAT status."""
         from core.games.igdb import PLATFORM_IDS, PLATFORM_LABELS
 
-        code = (system or "").strip().lower()
+        raw = (system or "").strip().lower()
+        alias_to_igdb = {
+            "gc": "gamecube",
+            "gcn": "gamecube",
+            "dc": "dreamcast",
+            "ps1": "psx",
+            "md": "genesis",
+            "megadrive": "genesis",
+            "tg16": "pce",
+        }
+        code = alias_to_igdb.get(raw, raw)
         platform_id = PLATFORM_IDS.get(code)
         if platform_id is None:
             return {
@@ -286,6 +297,309 @@ class GamesLibrary:
             "results": self._hydrate_igdb_hits(raw_hits, preferred_system=code),
             "configured": True,
             "error": None,
+        }
+
+    def console_hub(self, system: str, *, limit: int = 36) -> dict | None:
+        """Best-in-class console hub payload for ``/games/<system>``."""
+        from core.games.bios import check_system_bios
+        from core.games.igdb import PLATFORM_IDS, PLATFORM_LABELS
+        from core.games.systems import get_system_spec
+
+        console_profiles: dict[str, dict[str, Any]] = {
+            "snes": {
+                "short_name": "Super Nintendo",
+                "name": "Super Nintendo Entertainment System",
+                "manufacturer": "Nintendo",
+                "release_year": 1990,
+                "generation": "4th Gen · 16-bit",
+                "media_type": "Cartridge",
+                "tagline": "Mode 7, pixel-art mastery, and the golden age of 16-bit RPGs and platformers.",
+            },
+            "nes": {
+                "short_name": "NES",
+                "name": "Nintendo Entertainment System",
+                "manufacturer": "Nintendo",
+                "release_year": 1983,
+                "generation": "3rd Gen · 8-bit",
+                "media_type": "Cartridge",
+                "tagline": "The 8-bit legend that defined home console gaming and iconic franchises.",
+            },
+            "n64": {
+                "short_name": "Nintendo 64",
+                "name": "Nintendo 64",
+                "manufacturer": "Nintendo",
+                "release_year": 1996,
+                "generation": "5th Gen · 64-bit",
+                "media_type": "Cartridge",
+                "tagline": "3D camera revolutions, analog control, and four-player couch multiplayer.",
+            },
+            "gba": {
+                "short_name": "Game Boy Advance",
+                "name": "Game Boy Advance",
+                "manufacturer": "Nintendo",
+                "release_year": 2001,
+                "generation": "6th Gen · 32-bit Handheld",
+                "media_type": "Cartridge",
+                "tagline": "Pocket-sized 32-bit powerhouse packed with tactical RPGs and crisp 2D classics.",
+            },
+            "gbc": {
+                "short_name": "Game Boy Color",
+                "name": "Game Boy Color",
+                "manufacturer": "Nintendo",
+                "release_year": 1998,
+                "generation": "5th Gen · 8-bit Handheld",
+                "media_type": "Cartridge",
+                "tagline": "Vibrant 8-bit color adventures built for anywhere play.",
+            },
+            "gb": {
+                "short_name": "Game Boy",
+                "name": "Game Boy",
+                "manufacturer": "Nintendo",
+                "release_year": 1989,
+                "generation": "4th Gen · 8-bit Handheld",
+                "media_type": "Cartridge",
+                "tagline": "The iconic monochrome handheld that brought Tetris, Pokémon, and Zelda everywhere.",
+            },
+            "nds": {
+                "short_name": "Nintendo DS",
+                "name": "Nintendo DS",
+                "manufacturer": "Nintendo",
+                "release_year": 2004,
+                "generation": "7th Gen · Dual-Screen Handheld",
+                "media_type": "Cartridge",
+                "tagline": "Dual screens, touch innovation, and one of the deepest handheld libraries ever made.",
+            },
+            "gamecube": {
+                "short_name": "GameCube",
+                "name": "Nintendo GameCube",
+                "manufacturer": "Nintendo",
+                "release_year": 2001,
+                "generation": "6th Gen · 128-bit",
+                "media_type": "Optical Mini-DVD",
+                "tagline": "Compact cube delivering timeless first-party polish and four-port multiplayer.",
+            },
+            "genesis": {
+                "short_name": "Sega Genesis",
+                "name": "Sega Genesis / Mega Drive",
+                "manufacturer": "SEGA",
+                "release_year": 1988,
+                "generation": "4th Gen · 16-bit",
+                "media_type": "Cartridge",
+                "tagline": "Blast processing, FM synth soundtracks, arcade ports, and high-speed action.",
+            },
+            "dreamcast": {
+                "short_name": "Dreamcast",
+                "name": "Sega Dreamcast",
+                "manufacturer": "SEGA",
+                "release_year": 1998,
+                "generation": "6th Gen · 128-bit",
+                "media_type": "GD-ROM Optical Disc",
+                "tagline": "Ahead-of-its-time arcade-perfect 3D, online pioneering, and bold cult classics.",
+            },
+            "saturn": {
+                "short_name": "Sega Saturn",
+                "name": "Sega Saturn",
+                "manufacturer": "SEGA",
+                "release_year": 1994,
+                "generation": "5th Gen · 32-bit",
+                "media_type": "CD-ROM Optical Disc",
+                "tagline": "2D fighter and shmup royalty with beloved Japanese exclusives and Sega arcade magic.",
+            },
+            "psx": {
+                "short_name": "PlayStation",
+                "name": "Sony PlayStation",
+                "manufacturer": "Sony",
+                "release_year": 1994,
+                "generation": "5th Gen · 32-bit",
+                "media_type": "CD-ROM Optical Disc",
+                "tagline": "Cinematic 3D worlds, sweeping multi-disc JRPGs, and genre-defining survival horror.",
+            },
+            "ps2": {
+                "short_name": "PlayStation 2",
+                "name": "Sony PlayStation 2",
+                "manufacturer": "Sony",
+                "release_year": 2000,
+                "generation": "6th Gen · 128-bit",
+                "media_type": "DVD-ROM Optical Disc",
+                "tagline": "The best-selling console in history with an unmatched library across every genre.",
+            },
+            "psp": {
+                "short_name": "PSP",
+                "name": "Sony PlayStation Portable",
+                "manufacturer": "Sony",
+                "release_year": 2004,
+                "generation": "7th Gen · Handheld",
+                "media_type": "UMD Optical Disc",
+                "tagline": "Console-grade widescreen 3D gaming, JRPGs, and fighters in your pocket.",
+            },
+            "sms": {
+                "short_name": "Master System",
+                "name": "Sega Master System",
+                "manufacturer": "SEGA",
+                "release_year": 1985,
+                "generation": "3rd Gen · 8-bit",
+                "media_type": "Cartridge",
+                "tagline": "Crisp 8-bit color graphics and classic Sega arcade conversions.",
+            },
+            "gg": {
+                "short_name": "Game Gear",
+                "name": "Sega Game Gear",
+                "manufacturer": "SEGA",
+                "release_year": 1990,
+                "generation": "4th Gen · 8-bit Handheld",
+                "media_type": "Cartridge",
+                "tagline": "Backlit full-color portable gaming from the 16-bit era.",
+            },
+            "segacd": {
+                "short_name": "Sega CD",
+                "name": "Sega CD / Mega-CD",
+                "manufacturer": "SEGA",
+                "release_year": 1991,
+                "generation": "4th Gen · 16-bit Add-on",
+                "media_type": "CD-ROM Optical Disc",
+                "tagline": "CD-quality Red Book audio, scaling hardware, and unforgettable RPGs.",
+            },
+            "pce": {
+                "short_name": "TurboGrafx-16",
+                "name": "TurboGrafx-16 / PC Engine",
+                "manufacturer": "NEC / Hudson Soft",
+                "release_year": 1987,
+                "generation": "4th Gen · 16-bit",
+                "media_type": "HuCard / CD-ROM",
+                "tagline": "Shoot-'em-up heaven with compact HuCards and pioneering CD-ROM classics.",
+            },
+            "atari2600": {
+                "short_name": "Atari 2600",
+                "name": "Atari 2600",
+                "manufacturer": "Atari",
+                "release_year": 1977,
+                "generation": "2nd Gen · 8-bit",
+                "media_type": "Cartridge",
+                "tagline": "The woodgrain pioneer that brought arcade gaming into living rooms worldwide.",
+            },
+            "neogeo": {
+                "short_name": "Neo Geo",
+                "name": "SNK Neo Geo AES / MVS",
+                "manufacturer": "SNK",
+                "release_year": 1990,
+                "generation": "4th Gen · 24-bit Arcade",
+                "media_type": "Cartridge",
+                "tagline": "Uncompromised arcade hardware at home — home to Metal Slug and King of Fighters.",
+            },
+        }
+
+        raw = (system or "").strip().lower()
+        alias_to_canonical = {
+            "gc": "gamecube",
+            "gcn": "gamecube",
+            "dc": "dreamcast",
+            "ps1": "psx",
+            "md": "genesis",
+            "megadrive": "genesis",
+            "tg16": "pce",
+        }
+        canonical_to_spec = {
+            "gamecube": "gc",
+            "dreamcast": "dc",
+        }
+
+        canonical = alias_to_canonical.get(raw, raw)
+        spec_code = canonical_to_spec.get(canonical, canonical)
+        spec = get_system_spec(spec_code) or get_system_spec(canonical)
+
+        if canonical not in console_profiles and spec is None and canonical not in PLATFORM_IDS:
+            return None
+
+        profile = console_profiles.get(canonical, {})
+        # Find local DB system row (might be stored under canonical or spec_code)
+        db_sys_code = None
+        db_sys_id = None
+        for candidate_code in dict.fromkeys([canonical, spec_code, raw]):
+            sid = self.db.system_id_for_code(candidate_code)
+            if sid is not None:
+                db_sys_id = sid
+                db_sys_code = candidate_code
+                break
+
+        stats = {
+            "catalog_games": 0,
+            "owned_games": 0,
+            "partial_games": 0,
+            "roms": 0,
+            "completeness": 0.0,
+            "wishlisted_count": 0,
+            "dat_loaded": db_sys_id is not None,
+        }
+        owned_items: list[dict[str, Any]] = []
+        catalog_items: list[dict[str, Any]] = []
+
+        if db_sys_id is not None and db_sys_code is not None:
+            counts = self.db.catalog_counts(db_sys_id)
+            s_stats = self.db.system_stats(db_sys_id)
+            games_total = int(s_stats["games"])
+            owned_total = int(s_stats["owned_games"])
+            with self.db.connect() as conn:
+                wish_row = conn.execute(
+                    "SELECT COUNT(*) AS c FROM game_wishlist w "
+                    "JOIN games g ON g.id = w.game_id WHERE g.system_id = ?",
+                    (db_sys_id,),
+                ).fetchone()
+            stats = {
+                "catalog_games": games_total,
+                "owned_games": owned_total,
+                "partial_games": int(s_stats["partial_games"]),
+                "roms": int(counts["roms"]),
+                "completeness": round(owned_total / games_total, 4) if games_total else 0.0,
+                "wishlisted_count": int(wish_row["c"]) if wish_row else 0,
+                "dat_loaded": games_total > 0,
+            }
+            owned_page = self.library_page(system=db_sys_code, owned=True, page=1, per_page=16)
+            owned_items = owned_page["items"]
+            cat_page = self.library_page(system=db_sys_code, page=1, per_page=24)
+            catalog_items = cat_page["items"]
+
+        browse = self.browse_console(canonical, limit=limit)
+        igdb_games = browse.get("results") or []
+
+        genre_counts: dict[str, int] = {}
+        for g in igdb_games:
+            for genre in g.get("genres") or []:
+                genre_counts[genre] = genre_counts.get(genre, 0) + 1
+        genres = [
+            {"name": name, "count": cnt}
+            for name, cnt in sorted(genre_counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+
+        cores = self.cores.list_cores(system=spec_code)
+        if not cores and canonical != spec_code:
+            cores = self.cores.list_cores(system=canonical)
+
+        bios = check_system_bios(spec_code, self.settings.bios_folder)
+
+        return {
+            "console": {
+                "code": canonical,
+                "spec_code": spec.code if spec else spec_code,
+                "name": profile.get("name") or (spec.name if spec else PLATFORM_LABELS.get(canonical, canonical.upper())),
+                "short_name": profile.get("short_name") or PLATFORM_LABELS.get(canonical, canonical.upper()),
+                "manufacturer": profile.get("manufacturer") or "Retro",
+                "release_year": profile.get("release_year"),
+                "generation": profile.get("generation") or ("Optical Disc" if (spec and spec.is_disc) else "Cartridge"),
+                "media_type": profile.get("media_type") or ("Optical Disc" if (spec and spec.is_disc) else "Cartridge"),
+                "tagline": profile.get("tagline") or "",
+                "dat_source": spec.dat_source if spec else "no-intro",
+                "allows_set_extraction": bool(spec.allows_set_extraction) if spec else True,
+                "extensions": list(spec.extensions) if spec else [],
+            },
+            "stats": stats,
+            "owned_items": owned_items,
+            "catalog_items": catalog_items,
+            "games": igdb_games,
+            "genres": genres,
+            "igdb_configured": bool(browse.get("configured")),
+            "igdb_error": browse.get("error"),
+            "cores": cores,
+            "bios": bios,
         }
 
     def search_files(

@@ -13,8 +13,10 @@
  *     Download Hierarchy priority, with live Grab buttons on accepted releases
  */
 
+import type { CSSProperties } from 'react';
+
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { Button } from '@/components/form/form';
@@ -30,7 +32,6 @@ import type {
 
 import {
   addGameToWishlist,
-  browseGamesConsole,
   fetchGamesDashboard,
   grabGameFile,
   searchGamesCatalog,
@@ -38,7 +39,7 @@ import {
   wishlistGameTitle,
 } from '../-games.api';
 import { formatBytes, ownedLabel } from '../-games.format';
-import { ConsoleLogo } from './console-logos';
+import { CONSOLE_BRAND_RGB, ConsoleWordmark } from './console-logos';
 import styles from './games-search.module.css';
 
 type SearchMode = 'catalog' | 'files';
@@ -388,7 +389,6 @@ export function GamesSearchPage() {
   const [mode, setMode] = useState<SearchMode>('catalog');
   const [input, setInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
-  const [browseSystem, setBrowseSystem] = useState<string | null>(null);
   const [system, setSystem] = useState('');
   const [catalogFilter, setCatalogFilter] = useState<CatalogFilter>('all');
   const [sortBy, setSortBy] = useState<SortKey>('relevance');
@@ -446,7 +446,6 @@ export function GamesSearchPage() {
       setDebouncedQuery('');
       return;
     }
-    setBrowseSystem(null);
     const timer = window.setTimeout(() => {
       setDebouncedQuery(trimmed);
     }, 300);
@@ -462,12 +461,6 @@ export function GamesSearchPage() {
     queryKey: ['games', 'search', debouncedQuery, system],
     queryFn: () => searchGamesCatalog(debouncedQuery, system || undefined, { includeIgdb: true }),
     enabled: mode === 'catalog' && debouncedQuery.length > 0,
-  });
-
-  const consoleBrowse = useQuery({
-    queryKey: ['games', 'browse', browseSystem],
-    queryFn: () => browseGamesConsole(browseSystem as string, 24),
-    enabled: mode === 'catalog' && !debouncedQuery && Boolean(browseSystem),
   });
 
   const fileSearchMut = useMutation({
@@ -538,10 +531,6 @@ export function GamesSearchPage() {
   });
 
   const unifiedItems: UnifiedCardItem[] = useMemo(() => {
-    if (!debouncedQuery && browseSystem) {
-      return (consoleBrowse.data?.results ?? []).map(hydrateIgdbCard);
-    }
-
     const localHits = catalogSearch.data?.results ?? [];
     const igdbHits = catalogSearch.data?.igdb_results ?? [];
     const matchedCatalogIds = new Set<number>();
@@ -595,7 +584,7 @@ export function GamesSearchPage() {
     }
 
     return out;
-  }, [debouncedQuery, browseSystem, consoleBrowse.data, catalogSearch.data]);
+  }, [catalogSearch.data]);
 
   const filterCounts = useMemo(
     () => ({
@@ -662,8 +651,7 @@ export function GamesSearchPage() {
   }, [dashboard.data]);
 
   const openTitlePage = (item: UnifiedCardItem) => {
-    const targetSystem =
-      item.systemCode || item.systems[0]?.code || browseSystem || system || 'retro';
+    const targetSystem = item.systemCode || item.systems[0]?.code || system || 'retro';
     if (item.catalogGameId != null) {
       void navigate({
         to: '/games/$system/$titleId',
@@ -682,7 +670,6 @@ export function GamesSearchPage() {
     const trimmed = input.trim();
     if (!trimmed) return;
     recordRecent(trimmed);
-    setBrowseSystem(null);
     if (mode === 'catalog') {
       setDebouncedQuery(trimmed);
       setCatalogFilter('all');
@@ -699,7 +686,6 @@ export function GamesSearchPage() {
   };
 
   const triggerQuery = (term: string, sysCode?: string) => {
-    setBrowseSystem(null);
     setInput(term);
     if (sysCode !== undefined) setSystem(sysCode);
     setCatalogFilter('all');
@@ -707,27 +693,11 @@ export function GamesSearchPage() {
     setDebouncedQuery(term);
   };
 
-  const openConsoleBrowse = (sysCode: string) => {
-    setInput('');
-    setDebouncedQuery('');
-    setSystem(sysCode);
-    setBrowseSystem(sysCode);
-    setCatalogFilter('all');
-    setSortBy('rating');
-  };
-
-  const activeBrowseMeta = browseSystem
-    ? SUPPORTED_SYSTEMS.find((s) => s.code === browseSystem)
-    : null;
-  const showingResults = Boolean(debouncedQuery || browseSystem);
-  const resultsPending = debouncedQuery ? catalogSearch.isPending : consoleBrowse.isPending;
-  const resultsError = debouncedQuery ? catalogSearch.error : consoleBrowse.error;
-  const isResultsError = debouncedQuery ? catalogSearch.isError : consoleBrowse.isError;
-  const servedBy = debouncedQuery
-    ? (catalogSearch.data?.served_by ?? []).join(' · ')
-    : browseSystem
-      ? 'IGDB Top Rated'
-      : '';
+  const showingResults = Boolean(debouncedQuery);
+  const resultsPending = catalogSearch.isPending;
+  const resultsError = catalogSearch.error;
+  const isResultsError = catalogSearch.isError;
+  const servedBy = (catalogSearch.data?.served_by ?? []).join(' · ');
   const fileCandidates: GamesFileSearchCandidate[] = fileSearchMut.data?.candidates ?? [];
 
   // Spotlight the #1 match on text searches (when sorting by relevance with >=2 hits)
@@ -788,7 +758,7 @@ export function GamesSearchPage() {
             }
             aria-label="Search games"
           />
-          {input || browseSystem ? (
+          {input ? (
             <button
               type="button"
               className={styles.clear}
@@ -796,7 +766,6 @@ export function GamesSearchPage() {
               onClick={() => {
                 setInput('');
                 setDebouncedQuery('');
-                setBrowseSystem(null);
               }}
             >
               ×
@@ -805,13 +774,7 @@ export function GamesSearchPage() {
           <select
             className={styles.systemSelect}
             value={system}
-            onChange={(e) => {
-              const next = e.target.value;
-              setSystem(next);
-              if (browseSystem) {
-                setBrowseSystem(next || null);
-              }
-            }}
+            onChange={(e) => setSystem(e.target.value)}
             aria-label="System"
           >
             {mode === 'catalog' ? <option value="">All systems</option> : null}
@@ -1009,20 +972,21 @@ export function GamesSearchPage() {
               </div>
               <div className={styles.consoleGrid}>
                 {SUPPORTED_SYSTEMS.slice(0, 14).map((sys) => (
-                  <button
+                  <Link
                     key={sys.code}
-                    type="button"
+                    to="/games/$system"
+                    params={{ system: sys.code }}
                     className={styles.consoleTile}
-                    onClick={() => openConsoleBrowse(sys.code)}
+                    style={
+                      {
+                        '--console-rgb': CONSOLE_BRAND_RGB[sys.code] ?? '139, 92, 246',
+                      } as CSSProperties
+                    }
+                    aria-label={sys.label}
+                    title={sys.label}
                   >
-                    <span className={styles.consoleLogoWrap}>
-                      <ConsoleLogo code={sys.code} size={36} />
-                    </span>
-                    <span className={styles.consoleTileText}>
-                      <span className={styles.consoleTileName}>{sys.label}</span>
-                      <span className={styles.consoleTileSub}>{sys.era}</span>
-                    </span>
-                  </button>
+                    <ConsoleWordmark code={sys.code} className={styles.consoleWordmark} />
+                  </Link>
                 ))}
               </div>
             </section>
@@ -1039,34 +1003,6 @@ export function GamesSearchPage() {
           </Notice>
         ) : (
           <>
-            {activeBrowseMeta ? (
-              <div className={styles.browseBanner}>
-                <div className={styles.browseBannerMain}>
-                  <span className={styles.consoleLogoWrap}>
-                    <ConsoleLogo code={activeBrowseMeta.code} size={36} />
-                  </span>
-                  <div>
-                    <h2 className={styles.browseBannerTitle}>
-                      Top {activeBrowseMeta.label} Classics
-                    </h2>
-                    <p className={styles.browseBannerSub}>
-                      Highest-rated {activeBrowseMeta.era.toLowerCase()} titles from IGDB — click
-                      any title to open its dedicated page.
-                    </p>
-                  </div>
-                </div>
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    setBrowseSystem(null);
-                    setSystem('');
-                  }}
-                >
-                  ← All consoles
-                </Button>
-              </div>
-            ) : null}
-
             {catalogSearch.data?.igdb_error ? (
               <Notice tone="warning">
                 IGDB search unavailable ({catalogSearch.data.igdb_error}) — showing local DAT

@@ -753,4 +753,109 @@ describe('games routes', () => {
     );
     expect(screen.getByRole('button', { name: 'Request control' })).toBeInTheDocument();
   });
+
+  it('renders pure console logo links on Search and opens the dedicated Console Hub page', async () => {
+    mockReadyApis();
+    vi.spyOn(gamesApi, 'fetchGameConsoleHub').mockResolvedValue({
+      console: {
+        code: 'snes',
+        spec_code: 'snes',
+        name: 'Super Nintendo Entertainment System',
+        short_name: 'Super Nintendo',
+        manufacturer: 'Nintendo',
+        release_year: 1990,
+        generation: '4th Gen · 16-bit',
+        media_type: 'Cartridge',
+        tagline: 'Mode 7 and 16-bit RPG mastery.',
+        dat_source: 'no-intro',
+        allows_set_extraction: true,
+        extensions: ['.sfc', '.smc'],
+      },
+      stats: {
+        catalog_games: 3,
+        owned_games: 1,
+        partial_games: 0,
+        roms: 4,
+        completeness: 0.3333,
+        wishlisted_count: 1,
+        dat_loaded: true,
+      },
+      owned_items: [],
+      catalog_items: [],
+      games: [
+        {
+          igdb_id: 1001,
+          name: 'Chrono Trigger',
+          slug: 'chrono-trigger',
+          summary: 'Time-traveling RPG classic.',
+          genres: ['Role-playing (RPG)'],
+          release_date: '1995-03-11',
+          developer: 'Square',
+          publisher: 'Square',
+          rating: 97,
+          age_rating: 'E',
+          max_players_offline: 1,
+          max_players_online: null,
+          coop: false,
+          splitscreen: false,
+          cover_url: null,
+          systems: [{ code: 'snes', label: 'SNES' }],
+          catalog_game_id: 1,
+          catalog_system: 'snes',
+          owned: false,
+          roms_owned: 0,
+          roms_total: 1,
+          wishlisted: false,
+          wishlist_id: null,
+        },
+      ],
+      genres: [{ name: 'Role-playing (RPG)', count: 1 }],
+      igdb_configured: true,
+      igdb_error: null,
+      cores: [
+        {
+          core_id: 'bsnes',
+          display_name: 'bsnes (Accurate SNES)',
+          systems: ['snes'],
+          tier: 'tier1',
+          license: 'GPL-3.0',
+          osi_approved: true,
+          arch_floor: 'any',
+          arch_supported: true,
+          supports_run_ahead: true,
+          default_run_ahead_frames: 2,
+          notes: '',
+          status: 'missing',
+          version_hash: null,
+          serialization_verified: false,
+          installed_at: null,
+        },
+      ],
+      bios: {
+        system: 'snes',
+        system_name: 'Super Nintendo Entertainment System',
+        subfolder: null,
+        status: 'not_required',
+        ready: true,
+        files: [],
+      },
+    });
+
+    const { unmount } = renderGamesRoute(['/games/search']);
+    await waitFor(() => {
+      expect(screen.getByRole('link', { name: 'Super Nintendo' })).toBeInTheDocument();
+    });
+    expect(screen.getByRole('link', { name: 'Super Nintendo' }).getAttribute('href')).toBe(
+      '/games/snes',
+    );
+    unmount();
+
+    renderGamesRoute(['/games/snes']);
+    await waitFor(() => {
+      expect(screen.getByText('Mode 7 and 16-bit RPG mastery.')).toBeInTheDocument();
+    });
+    expect(screen.getByText('Chrono Trigger')).toBeInTheDocument();
+    expect(screen.getByText('bsnes (Accurate SNES)')).toBeInTheDocument();
+    expect(screen.getByText('33%')).toBeInTheDocument();
+  });
 });

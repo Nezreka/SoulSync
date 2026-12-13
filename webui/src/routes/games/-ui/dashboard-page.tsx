@@ -458,54 +458,58 @@ function GamesLibraryStrip({
             >
               {MORE_ICON}
             </button>
-            {menuOpen ? (
-              <div className="library-status-menu" role="menu">
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    void navigate({ to: '/games/import' });
-                  }}
-                >
-                  Import ROMs
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={enrichMut.isPending}
-                  onClick={() => {
-                    setMenuOpen(false);
-                    enrichMut.mutate();
-                  }}
-                >
-                  {enrichMut.isPending ? 'Enriching catalog…' : 'Enrich catalog'}
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    void navigate({ to: '/games/tools' });
-                  }}
-                >
-                  Tools &amp; BIOS checklist
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    void navigate({
-                      to: '/settings',
-                      search: { media: 'games', tab: 'connections', view: 'games' },
-                    });
-                  }}
-                >
-                  Games settings
-                </button>
-              </div>
-            ) : null}
+            <div className="library-status-menu" role="menu" hidden={!menuOpen}>
+              <button
+                type="button"
+                role="menuitem"
+                className="library-status-menu-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  void navigate({ to: '/games/import' });
+                }}
+              >
+                Import ROMs
+                <span className="library-status-menu-hint">DAT hash-verify folder</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="library-status-menu-item"
+                disabled={enrichMut.isPending}
+                onClick={() => {
+                  setMenuOpen(false);
+                  enrichMut.mutate();
+                }}
+              >
+                {enrichMut.isPending ? 'Enriching catalog…' : 'Enrich catalog'}
+                <span className="library-status-menu-hint">IGDB &amp; ScreenScraper</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="library-status-menu-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  void navigate({ to: '/games/tools' });
+                }}
+              >
+                Tools &amp; BIOS checklist
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="library-status-menu-item"
+                onClick={() => {
+                  setMenuOpen(false);
+                  void navigate({
+                    to: '/settings',
+                    search: { media: 'games', tab: 'connections', view: 'games' },
+                  });
+                }}
+              >
+                Games settings
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -766,8 +770,8 @@ export function GamesDashboardPage() {
                   <Link
                     key={system.code}
                     className={styles.systemTile}
-                    to="/games/library"
-                    search={{ system: system.code }}
+                    to="/games/$system"
+                    params={{ system: system.code }}
                   >
                     <div className={styles.systemHead}>
                       <h4 className={styles.systemName}>{system.name}</h4>
