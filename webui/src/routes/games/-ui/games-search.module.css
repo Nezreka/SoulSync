@@ -237,6 +237,155 @@
   color: var(--text-secondary);
 }
 
+.sortSelect {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-pill);
+  background: var(--elev-a04);
+  color: var(--fg-a80);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* ── top-result spotlight & console browse banner ───────────────────────── */
+
+.spotlight {
+  position: relative;
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr) auto;
+  gap: 20px;
+  align-items: center;
+  padding: 18px 22px;
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-card);
+  background: rgb(var(--c18-rgb));
+  overflow: hidden;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast) ease,
+    transform var(--dur-fast) ease;
+}
+
+.spotlight:hover {
+  border-color: rgba(var(--accent-rgb), 0.5);
+  transform: translateY(-1px);
+}
+
+.spotlightBg {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  opacity: 0.18;
+  filter: blur(18px) saturate(1.2);
+  transform: scale(1.1);
+  pointer-events: none;
+}
+
+.spotlightCover {
+  position: relative;
+  z-index: 1;
+  width: 120px;
+  aspect-ratio: 3 / 4;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--gsp-raised);
+  border: 1px solid var(--line-a12);
+  box-shadow: 0 14px 32px var(--shadow-a55);
+  display: grid;
+  place-items: center;
+}
+
+.spotlightCover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.spotlightBody {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+}
+
+.spotlightEyebrow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent-light-ink);
+}
+
+.spotlightTitle {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--text-1);
+}
+
+.spotlightSummary {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--fg-a75);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.spotlightActions {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.browseBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 16px 20px;
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-card);
+  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.16), var(--elev-a035) 65%);
+}
+
+.browseBannerMain {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.browseBannerTitle {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+}
+
+.browseBannerSub {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
 /* ── idle state: recents + console tiles + quick queries ────────────────── */
 
 .idleStack {

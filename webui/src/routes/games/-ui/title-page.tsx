@@ -27,16 +27,17 @@ import type { GamesFileSearchCandidate } from '../-games.types';
 
 import {
   addGameToWishlist,
-  addGamesWatch,
   backupGameSave,
   enrichGame,
   fetchGameSaves,
   fetchGameTitleDetail,
+  grabGameFile,
   removeGamesWishlistItem,
   restoreGameBackup,
   searchGamesFiles,
   searchGamesWishlistItem,
   startGameSession,
+  wishlistGameTitle,
 } from '../-games.api';
 import { formatBytes, initialsFor, ownedLabel, ownedState } from '../-games.format';
 import { ConsoleLogo } from './console-logos';
@@ -57,8 +58,13 @@ function yearOf(dateStr: string | null | undefined): string | null {
 export function GameTitlePage({ system, titleId }: { system: string; titleId: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [lightboxIdx, setLightboxIdx] = useState<number | null>(null);
+  const [trailerId, setTrailerId] = useState<string | null>(null);
   const [filesOpen, setFilesOpen] = useState(false);
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'torrent' | 'usenet' | 'soulseek'>(
+    'all',
+  );
+  const [grabbingRef, setGrabbingRef] = useState<string | null>(null);
 
   const detail = useQuery({
     queryKey: ['games', 'title', system, titleId],
@@ -125,19 +131,55 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
     },
   });
 
-  const watchMut = useMutation({
-    mutationFn: () =>
-      addGamesWatch({
-        kind: 'franchise',
-        target: data?.name || '',
-        system: data?.system !== 'retro' ? data?.system : undefined,
-        auto_wishlist: true,
+  const wishlistIgdbMut = useMutation({
+    mutationFn: (searchNow: boolean) =>
+      wishlistGameTitle({
+        name: data?.name || '',
+        system: data?.system || system,
+        igdb_id: data?.igdb_id ?? null,
+        search_now: searchNow,
       }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['games', 'watchlist'] });
-      window.showToast?.('Added to Games Watchlist.', 'success');
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      if (res.mode === 'watchlist') {
+        window.showToast?.(
+          'Added to Games Watchlist — will auto-wishlist once this console DAT matches.',
+          'success',
+        );
+      } else {
+        window.showToast?.(
+          res.search?.outcome === 'grabbed'
+            ? 'Wishlisted and queued download.'
+            : 'Added to Games Wishlist.',
+          'success',
+        );
+      }
     },
-    onError: () => window.showToast?.('Could not add to watchlist.', 'error'),
+    onError: () => window.showToast?.('Could not wishlist this title.', 'error'),
+  });
+
+  const grabMut = useMutation({
+    mutationFn: (cand: GamesFileSearchCandidate) => {
+      setGrabbingRef(cand.ref_key);
+      return grabGameFile({
+        ref_key: cand.ref_key,
+        system: data?.system && data.system !== 'retro' ? data.system : 'snes',
+        title: data?.name || cand.release_title,
+        game_id: catalogId,
+      });
+    },
+    onSuccess: (res) => {
+      setGrabbingRef(null);
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      window.showToast?.(
+        res.reason || (res.outcome === 'grabbed' ? 'Download started.' : 'Grab failed.'),
+        res.outcome === 'grabbed' ? 'success' : 'error',
+      );
+    },
+    onError: (err) => {
+      setGrabbingRef(null);
+      window.showToast?.(err instanceof Error ? err.message : 'Grab failed.', 'error');
+    },
   });
 
   const enrichMut = useMutation({
@@ -422,16 +464,16 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                   disabled={filesMut.isPending}
                   onClick={handleOpenFilesSearch}
                 >
-                  {filesMut.isPending ? 'Searching releases…' : 'Search Files'}
+                  {filesMut.isPending ? 'Searching releases…' : 'Search & Grab Files'}
                 </Button>
 
                 {catalogId == null ? (
                   <Button
                     variant="secondary"
-                    disabled={watchMut.isPending}
-                    onClick={() => watchMut.mutate()}
+                    disabled={wishlistIgdbMut.isPending}
+                    onClick={() => wishlistIgdbMut.mutate(false)}
                   >
-                    {watchMut.isPending ? 'Adding…' : 'Follow on Watchlist'}
+                    {wishlistIgdbMut.isPending ? 'Adding…' : '+ Wishlist / Follow'}
                   </Button>
                 ) : (
                   <Button
@@ -442,6 +484,12 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                     {enrichMut.isPending ? 'Enriching…' : 'Re-enrich'}
                   </Button>
                 )}
+
+                {data.videos.length > 0 ? (
+                  <Button variant="ghost" onClick={() => setTrailerId(data.videos[0].youtube_id)}>
+                    ▶ Watch trailer
+                  </Button>
+                ) : null}
               </div>
 
               {data.systems.length > 1 && data.igdb_id != null ? (
@@ -498,49 +546,91 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
             ) : fileCandidates.length === 0 ? (
               <Notice tone="info">
                 No releases returned by Prowlarr or Soulseek for “{data.name}” on{' '}
-                {data.system_label}. Check your indexers and Soulseek connection in Settings →
-                Connections.
+                {data.system_label}. Check your indexers and source order in Settings → Downloads →
+                Sources → Games.
               </Notice>
             ) : (
-              <div className={styles.listCard}>
-                {fileCandidates.map((cand) => (
-                  <div key={`${cand.source}-${cand.ref_key}`} className={styles.listRow}>
-                    <Badge tone={cand.accepted ? 'success' : 'danger'}>
-                      {cand.source === 'soulseek'
-                        ? 'Soulseek'
-                        : cand.source === 'usenet'
-                          ? 'Usenet'
-                          : 'Torrent'}
-                    </Badge>
-                    <div className={styles.rowMain}>
-                      <div className={styles.rowTitle} title={cand.release_title}>
-                        {cand.release_title}
+              <>
+                <div className={styles.tagsRow}>
+                  {(['all', 'torrent', 'usenet', 'soulseek'] as const).map((src) => {
+                    const count =
+                      src === 'all'
+                        ? fileCandidates.length
+                        : fileCandidates.filter((c) => c.source === src).length;
+                    if (src !== 'all' && count === 0) return null;
+                    return (
+                      <button
+                        key={src}
+                        type="button"
+                        className={`${styles.consoleLink}${sourceFilter === src ? ` ${styles.consoleLinkActive}` : ''}`}
+                        onClick={() => setSourceFilter(src)}
+                      >
+                        {src === 'all'
+                          ? `All (${count})`
+                          : `${src === 'soulseek' ? 'Soulseek' : src === 'usenet' ? 'Usenet' : 'Torrent'} (${count})`}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className={styles.listCard}>
+                  {fileCandidates
+                    .filter((c) => sourceFilter === 'all' || c.source === sourceFilter)
+                    .map((cand) => (
+                      <div key={`${cand.source}-${cand.ref_key}`} className={styles.listRow}>
+                        <Badge tone={cand.accepted ? 'success' : 'danger'}>
+                          {cand.source === 'soulseek'
+                            ? 'Soulseek'
+                            : cand.source === 'usenet'
+                              ? 'Usenet'
+                              : 'Torrent'}
+                        </Badge>
+                        <div className={styles.rowMain}>
+                          <div className={styles.rowTitle} title={cand.release_title}>
+                            {cand.release_title}
+                          </div>
+                          <div className={styles.rowSub}>
+                            {cand.indexer_name ? <span>{cand.indexer_name}</span> : null}
+                            {cand.username ? <span>Peer: {cand.username}</span> : null}
+                            {cand.size_bytes > 0 ? (
+                              <span>{formatBytes(cand.size_bytes)}</span>
+                            ) : null}
+                            {cand.seeders > 0 ? <span>{cand.seeders} seeders</span> : null}
+                            {cand.region ? <span>{cand.region}</span> : null}
+                            {cand.format_hint ? (
+                              <span>{cand.format_hint.toUpperCase()}</span>
+                            ) : null}
+                            {cand.is_set_pack ? <span>Cartridge Set Pack</span> : null}
+                            {!cand.accepted && cand.reject_reason ? (
+                              <span>Rejected: {cand.reject_reason}</span>
+                            ) : null}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          {cand.accepted ? (
+                            <Button
+                              variant="primary"
+                              disabled={grabMut.isPending && grabbingRef === cand.ref_key}
+                              onClick={() => grabMut.mutate(cand)}
+                            >
+                              {grabMut.isPending && grabbingRef === cand.ref_key
+                                ? 'Grabbing…'
+                                : 'Grab'}
+                            </Button>
+                          ) : null}
+                          <Button
+                            variant="ghost"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(cand.release_title);
+                              window.showToast?.('Release title copied', 'success');
+                            }}
+                          >
+                            Copy
+                          </Button>
+                        </div>
                       </div>
-                      <div className={styles.rowSub}>
-                        {cand.indexer_name ? <span>{cand.indexer_name}</span> : null}
-                        {cand.username ? <span>Peer: {cand.username}</span> : null}
-                        {cand.size_bytes > 0 ? <span>{formatBytes(cand.size_bytes)}</span> : null}
-                        {cand.seeders > 0 ? <span>{cand.seeders} seeders</span> : null}
-                        {cand.region ? <span>{cand.region}</span> : null}
-                        {cand.format_hint ? <span>{cand.format_hint.toUpperCase()}</span> : null}
-                        {cand.is_set_pack ? <span>Cartridge Set Pack</span> : null}
-                        {!cand.accepted && cand.reject_reason ? (
-                          <span>Rejected: {cand.reject_reason}</span>
-                        ) : null}
-                      </div>
-                    </div>
-                    <Button
-                      variant="ghost"
-                      onClick={() => {
-                        void navigator.clipboard?.writeText(cand.release_title);
-                        window.showToast?.('Release title copied', 'success');
-                      }}
-                    >
-                      Copy
-                    </Button>
-                  </div>
-                ))}
-              </div>
+                    ))}
+                </div>
+              </>
             )}
           </section>
         ) : null}
@@ -631,13 +721,13 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
           <section className={styles.section}>
             <h2 className={styles.sectionTitle}>Screenshots &amp; Media</h2>
             <div className={styles.shotGrid}>
-              {galleryShots.map((shot) => (
+              {galleryShots.map((shot, idx) => (
                 <button
                   key={shot.url}
                   type="button"
                   className={styles.shotBtn}
-                  onClick={() => setLightboxUrl(shot.url)}
-                  aria-label={`View screenshot of ${data.name}`}
+                  onClick={() => setLightboxIdx(idx)}
+                  aria-label={`View screenshot ${idx + 1} of ${data.name}`}
                 >
                   <img src={shot.thumb} alt="" loading="lazy" />
                 </button>
@@ -757,18 +847,77 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
           </section>
         ) : null}
 
-        {/* Screenshot Lightbox */}
-        {lightboxUrl ? (
+        {/* Screenshot Lightbox with Prev/Next */}
+        {lightboxIdx != null && galleryShots[lightboxIdx] ? (
           <DialogFrame
             open
             onOpenChange={(open) => {
-              if (!open) setLightboxUrl(null);
+              if (!open) setLightboxIdx(null);
             }}
-            aria-label={`Screenshot of ${data.name}`}
+            aria-label={`Screenshot ${lightboxIdx + 1} of ${data.name}`}
           >
-            <DialogHeader title={data.name} />
+            <DialogHeader title={`${data.name} (${lightboxIdx + 1} / ${galleryShots.length})`} />
+            <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <img
+                className={styles.lightboxImg}
+                src={galleryShots[lightboxIdx].url}
+                alt={data.name}
+              />
+              {galleryShots.length > 1 ? (
+                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                  <Button
+                    variant="secondary"
+                    onClick={() =>
+                      setLightboxIdx((prev) =>
+                        prev == null ? 0 : (prev - 1 + galleryShots.length) % galleryShots.length,
+                      )
+                    }
+                  >
+                    ← Previous
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    onClick={() =>
+                      setLightboxIdx((prev) =>
+                        prev == null ? 0 : (prev + 1) % galleryShots.length,
+                      )
+                    }
+                  >
+                    Next →
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          </DialogFrame>
+        ) : null}
+
+        {/* Trailer Modal */}
+        {trailerId ? (
+          <DialogFrame
+            open
+            onOpenChange={(open) => {
+              if (!open) setTrailerId(null);
+            }}
+            aria-label={`Trailer for ${data.name}`}
+          >
+            <DialogHeader title={`${data.name} — Trailer`} />
             <div style={{ padding: 16 }}>
-              <img className={styles.lightboxImg} src={lightboxUrl} alt={data.name} />
+              <div style={{ position: 'relative', paddingBottom: '56.25%', height: 0 }}>
+                <iframe
+                  title={`${data.name} trailer`}
+                  src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(trailerId)}?autoplay=1`}
+                  style={{
+                    position: 'absolute',
+                    inset: 0,
+                    width: '100%',
+                    height: '100%',
+                    border: 0,
+                    borderRadius: 10,
+                  }}
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                />
+              </div>
             </div>
           </DialogFrame>
         ) : null}

@@ -292,3 +292,111 @@ def register_routes(bp):
             logger.exception("games file search failed for %r (%s)", q, system)
             return jsonify({"error": "file search failed"}), 500
         return jsonify(result)
+
+    @bp.route("/browse", methods=["GET"])
+    @signed_in
+    def games_browse_console():
+        from . import (
+            current_games_rating_cap,
+            game_rating_allowed,
+            games_access_gate,
+            get_games_library,
+            setup_gate,
+        )
+
+        denied = games_access_gate()
+        if denied is not None:
+            return denied
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        system = (request.args.get("system") or "snes").strip().lower()
+        limit = max(1, min(48, _int_arg("limit", 24)))
+        data = library.browse_console(system, limit=limit)
+        cap = current_games_rating_cap()
+        if cap is not None:
+            data["results"] = [
+                h for h in data["results"] if game_rating_allowed(h.get("age_rating"), cap)
+            ]
+        return jsonify(data)
+
+    @bp.route("/search/grab", methods=["POST"])
+    @signed_in
+    def games_search_grab():
+        from . import (
+            games_access_gate,
+            get_games_library,
+            json_object_body,
+            setup_gate,
+        )
+        from .downloads import public_download
+
+        denied = games_access_gate()
+        if denied is not None:
+            return denied
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        body, error = json_object_body()
+        if error is not None:
+            return error
+        ref_key = (body.get("ref_key") or "").strip()
+        if not ref_key:
+            return jsonify({"error": "ref_key is required"}), 400
+        system = (body.get("system") or "snes").strip().lower()
+        title = (body.get("title") or "").strip()
+        raw_gid = body.get("game_id")
+        game_id = int(raw_gid) if isinstance(raw_gid, int) or (isinstance(raw_gid, str) and raw_gid.isdigit()) else None
+        try:
+            res = library.grab_file_candidate(ref_key, system=system, title=title, game_id=game_id)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except Exception:
+            logger.exception("games direct grab failed for %r", ref_key)
+            return jsonify({"error": "grab failed"}), 500
+        if res.get("download"):
+            from core.games.download_monitor import ensure_started
+
+            ensure_started(wake=True)
+            res["download"] = public_download(res["download"])
+        return jsonify(res)
+
+    @bp.route("/title/wishlist", methods=["POST"])
+    @signed_in
+    def games_title_wishlist():
+        from . import (
+            games_access_gate,
+            get_games_library,
+            json_object_body,
+            setup_gate,
+        )
+
+        denied = games_access_gate()
+        if denied is not None:
+            return denied
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        body, error = json_object_body()
+        if error is not None:
+            return error
+        name = (body.get("name") or "").strip()
+        if not name:
+            return jsonify({"error": "name is required"}), 400
+        system = (body.get("system") or "retro").strip().lower()
+        raw_iid = body.get("igdb_id")
+        igdb_id = int(raw_iid) if isinstance(raw_iid, int) or (isinstance(raw_iid, str) and raw_iid.isdigit()) else None
+        try:
+            res = library.wishlist_title(
+                name=name,
+                system=system,
+                igdb_id=igdb_id,
+                search_now=bool(body.get("search_now")),
+            )
+        except Exception:
+            logger.exception("games title wishlist failed for %r", name)
+            return jsonify({"error": "could not wishlist title"}), 500
+        return jsonify(res)

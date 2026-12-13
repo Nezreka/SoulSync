@@ -32,6 +32,7 @@ import {
   type Tone,
 } from '../../ui';
 import s from '../../ui/settings.module.css';
+import { gamesSettingsStore } from '../games-settings';
 import { AudiobookCategoryFields } from '../library-audiobooks';
 import { type SourcesModel, audiobookActiveOf, fetchJson, sourcesModel } from '../sources-model';
 import { useVideoDownloads, videoDownloads } from '../video-downloads';
@@ -51,7 +52,7 @@ import {
 } from './download-routing-store';
 import { nameOf } from './words';
 
-type MediaFilter = 'all' | 'music' | 'audiobooks' | 'video';
+type MediaFilter = 'all' | 'music' | 'audiobooks' | 'video' | 'games';
 
 const VIDEO_SOURCES: Array<[string, string]> = [
   ['soulseek', 'Soulseek'],
@@ -168,6 +169,11 @@ export function LibraryDownloadsView({
   const settings = useSyncExternalStore(store.subscribe, () => store.getState().settings);
   const srcState = useSyncExternalStore(model.subscribe, model.getState);
   const { config: videoCfg } = useVideoDownloads();
+  const gamesSnap = useSyncExternalStore(
+    gamesSettingsStore.subscribe,
+    gamesSettingsStore.get,
+    gamesSettingsStore.get,
+  );
   const routing = useDownloadRouting(routingStore);
   const [filter, setFilter] = useState<MediaFilter>('all');
   const [draft, setDraft] = useState<ConfigDraft | null>(null);
@@ -183,15 +189,23 @@ export function LibraryDownloadsView({
     if (!active) return;
     void routingStore.loadRouting();
     void model.loadVideoChain();
+    void model.loadGamesChain();
+    if (!gamesSnap.loaded && !gamesSnap.loading) void gamesSettingsStore.load();
     const url = text(settings.prowlarr?.url).trim();
     if (url && routingStore.getState().indexersStatus === 'idle') {
       void routingStore.loadIndexers();
     }
-  }, [active, model, routingStore, settings.prowlarr?.url]);
+  }, [active, gamesSnap.loaded, gamesSnap.loading, model, routingStore, settings.prowlarr?.url]);
 
   const allShown = shownLibraries(routing.libraries);
   const visible =
-    filter === 'all' ? allShown : allShown.filter((lib) => mediaBucket(lib) === filter);
+    filter === 'games'
+      ? []
+      : filter === 'all'
+        ? allShown
+        : allShown.filter((lib) => mediaBucket(lib) === filter);
+  const showGamesCard = filter === 'all' || filter === 'games';
+  const totalShownCount = visible.length + (showGamesCard ? 1 : 0);
 
   const globalIds = parseIndexerIds(
     settings.prowlarr?.indexer_ids ?? routing.prowlarrGlobalIndexerIds,
@@ -335,13 +349,14 @@ export function LibraryDownloadsView({
             { value: 'music', label: 'Music' },
             { value: 'audiobooks', label: 'Audiobooks' },
             { value: 'video', label: 'Movies & TV' },
+            { value: 'games', label: 'Games' },
           ]}
           panel="library-downloads-list"
           onChange={(next) => setFilter(next as MediaFilter)}
         />
         <KindSay>
-          {visible.length} {visible.length === 1 ? 'library' : 'libraries'} shown. Every card reads
-          and writes the live library configuration.
+          {totalShownCount} {totalShownCount === 1 ? 'library' : 'libraries'} shown. Every card
+          reads and writes the live library configuration.
         </KindSay>
       </KindBar>
 
@@ -553,6 +568,123 @@ export function LibraryDownloadsView({
               </Card>
             );
           })}
+
+          {showGamesCard
+            ? (() => {
+                const gSetup = gamesSnap.setup;
+                const gAcq = gSetup?.acquisition;
+                const gSources = srcState.games ||
+                  gAcq?.acquisition_sources || ['torrent', 'usenet', 'soulseek'];
+                const gFolder = gSetup?.folders?.library_folder || '';
+                const gTClient = clientDisplayName(routing.clients, 'torrent', 'default');
+                const gUClient = clientDisplayName(routing.clients, 'usenet', 'default');
+                const gIndexerText = globalIds.length
+                  ? `Global allowlist (${globalIds.map(indexerName).join(', ')})`
+                  : 'All enabled Prowlarr indexers';
+                const gRatio = Number(gAcq?.seed_ratio_goal || 0);
+                const gHours = Number(gAcq?.seed_time_goal_hours || 0);
+                const gSeedText =
+                  gRatio || gHours
+                    ? `Seed ${[gRatio ? `${gRatio}×` : '', gHours ? `${gHours}h` : ''].filter(Boolean).join(' / ')}`
+                    : 'Seed forever';
+                const gPolicyLine = [
+                  `Regions: ${gAcq?.region_preference_order || 'USA,World,Europe,Japan'}`,
+                  `Disc: ${(gAcq?.disc_format_preference || 'chd').toUpperCase()}`,
+                  gSeedText,
+                  'DAT hash-verified only',
+                ].join(' · ');
+
+                return (
+                  <Card key="games" id="libdl-card-games">
+                    <div className={s.dlLibHead} data-routing="games">
+                      <div className={s.dlLibTitleWrap}>
+                        <div className={s.dlLibTitleRow}>
+                          <span className={s.dlLibTitle}>Games Library</span>
+                          <Tag>Games</Tag>
+                          {gFolder ? (
+                            <span className={s.dlInheritTag}>Shared clients &amp; indexers</span>
+                          ) : (
+                            <StatusWords tone="warn">No library folder set</StatusWords>
+                          )}
+                        </div>
+                        {gFolder ? <div className={s.dlLibPath}>{gFolder}</div> : null}
+                      </div>
+                      <div className={s.dlLibActions}>
+                        <Btn
+                          small
+                          kind="ghost"
+                          icon="gear"
+                          aria-label="Configure Games download sources"
+                          onClick={() => nav.go('downloads', 'sources', { kind: 'games' })}
+                        >
+                          Sources
+                        </Btn>
+                        <Btn
+                          small
+                          kind="ghost"
+                          onClick={() => nav.go('library', 'folders', { kind: 'games' })}
+                        >
+                          Folders
+                        </Btn>
+                      </div>
+                    </div>
+
+                    <div className={s.dlEffGrid}>
+                      <EffCell
+                        label="Sources"
+                        value={gSources.length ? gSources.map(nameOf).join(' → ') : 'Not set'}
+                        badge="Games hierarchy"
+                        custom
+                      />
+                      <EffCell
+                        label="Torrent client"
+                        value={gTClient.name}
+                        badge="Default"
+                        custom={false}
+                      />
+                      <EffCell
+                        label="Usenet client"
+                        value={gUClient.name}
+                        badge="Default"
+                        custom={false}
+                      />
+                      <EffCell
+                        label="Permitted indexers"
+                        value={gIndexerText}
+                        badge="Global"
+                        custom={false}
+                      />
+                      <EffCell
+                        label="Search categories"
+                        value="1000 / 4050 (Console & PC Games)"
+                        badge="Standard"
+                        custom={false}
+                      />
+                      <EffCell
+                        label="Filing template"
+                        value={gAcq?.organization_template || '$system/$rom'}
+                        badge="DAT canonical"
+                        custom={false}
+                        mono
+                      />
+                    </div>
+
+                    <div className={s.dlLibPolicyBar}>
+                      <span>
+                        <strong>Policies:</strong> {gPolicyLine}
+                      </span>
+                      <Btn
+                        small
+                        kind="ghost"
+                        onClick={() => nav.go('downloads', 'policies', { kind: 'games' })}
+                      >
+                        Edit policies
+                      </Btn>
+                    </div>
+                  </Card>
+                );
+              })()
+            : null}
 
           {/* Always mounted in DOM so Settings Key Guard & Search find #audiobook-torrent-category
               and #audiobook-prowlarr-categories regardless of active filter */}

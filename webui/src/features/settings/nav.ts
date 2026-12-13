@@ -85,9 +85,7 @@ export const TABS: TabDef[] = [
       { key: 'libraries', label: 'Library Downloads' },
       { key: 'policies', label: 'Policies' },
       { key: 'filtering', label: 'Filtering', side: 'music' },
-      { key: 'games', label: 'Games' },
     ],
-    gamesDefault: 'games',
   },
   {
     key: 'quality',
@@ -223,6 +221,7 @@ const ALIASES: Record<string, { tab: TabKey; view?: string }> = {
 /** old pill keys inside a tab that moved (e.g. Downloads > Behaviour became Policies, #2415) */
 const VIEW_ALIASES: Record<string, string> = {
   'downloads/behaviour': 'policies',
+  'downloads/games': 'sources',
 };
 
 /** a tab key from anywhere (a button, an old caller, the address) as a place */

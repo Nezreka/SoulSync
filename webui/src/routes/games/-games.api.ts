@@ -84,6 +84,48 @@ export function searchGamesFiles(body: {
   return readJson<GamesFileSearchResponse>(apiClient.post('games/search/files', { json: body }));
 }
 
+export function browseGamesConsole(
+  system: string,
+  limit = 24,
+): Promise<{
+  system: string;
+  system_label: string;
+  results: import('./-games.types').GamesIgdbSearchHit[];
+  configured: boolean;
+  error: string | null;
+}> {
+  const qs = new URLSearchParams({ system, limit: String(limit) });
+  return readJson(apiClient.get(`games/browse?${qs}`));
+}
+
+export function grabGameFile(body: {
+  ref_key: string;
+  system: string;
+  title: string;
+  game_id?: number | null;
+}): Promise<{
+  outcome: string;
+  reason: string;
+  download: GamesDownloadItem | null;
+  client_ref?: string;
+}> {
+  return readJson(apiClient.post('games/search/grab', { json: body }));
+}
+
+export function wishlistGameTitle(body: {
+  name: string;
+  system: string;
+  igdb_id?: number | null;
+  search_now?: boolean;
+}): Promise<{
+  mode: 'wishlist' | 'watchlist';
+  item?: GamesWishlistItem;
+  watch?: GamesWatchItem;
+  search?: { outcome: string; reason?: string } | null;
+}> {
+  return readJson(apiClient.post('games/title/wishlist', { json: body }));
+}
+
 export function fetchGameDetail(gameId: number): Promise<GamesDetail> {
   return readJson<GamesDetail>(apiClient.get(`games/library/${gameId}`));
 }

@@ -23,6 +23,7 @@ import s from '../../ui/settings.module.css';
 import { aboutOf } from '../about';
 import { ViewPanel } from '../downloads/downloads-page';
 import {
+  GamesLibraryArtwork,
   GamesLibraryFolders,
   GamesLibraryImportAndRuntime,
   GamesLibraryNaming,
@@ -82,13 +83,17 @@ const PAGES: Record<string, Partial<Record<Media, { body: Part; say: string }>>>
     },
     games: {
       body: ({ open }) => <GamesLibraryNaming open={open} />,
-      say: 'Verified-only DAT naming and multi-disc .m3u playlists are automatic.',
+      say: 'Saves organization template and colon rules with Save naming settings.',
     },
   },
   tags: {
     music: { body: MusicTags, say: 'Saves with the page.' },
     audiobooks: { body: AudiobookTags, say: 'Saves with the page.' },
     video: { body: () => <VideoTags />, say: 'Saves at once.' },
+    games: {
+      body: ({ open }) => <GamesLibraryArtwork open={open} />,
+      say: 'IGDB metadata + ScreenScraper / Libretro / IGDB artwork waterfall.',
+    },
   },
   import: {
     music: { body: MusicImport, say: 'Saves with the page.' },

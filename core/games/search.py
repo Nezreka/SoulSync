@@ -259,6 +259,7 @@ def evaluate_and_rank_candidates(
     disc_format_preference: str = "chd",
     upgrade_reason: str | None = None,
     tried_refs: set[str] | None = None,
+    source_priority: list[str] | None = None,
 ) -> list[GameSearchCandidate]:
     """Filter and rank candidates across Prowlarr and Soulseek.
 
@@ -384,6 +385,13 @@ def evaluate_and_rank_candidates(
             score += 10.0
         elif cand.source == "soulseek":
             score += min(15.0, cand.peer_score)
+
+        # User download-source hierarchy priority (Settings -> Downloads -> Sources -> Games).
+        if source_priority:
+            prio = [s.lower() for s in source_priority]
+            if cand.source in prio:
+                idx = prio.index(cand.source)
+                score += (len(prio) - idx) * 18.0
 
         cand.accepted = True
         cand.reject_reason = None
@@ -663,6 +671,7 @@ def search_all_sources(
         disc_format_preference=disc_format_preference,
         upgrade_reason=upgrade_reason,
         tried_refs=tried_refs,
+        source_priority=active_sources,
     )
     accepted = [c for c in ranked if c.accepted]
     rejected = [c for c in ranked if not c.accepted]

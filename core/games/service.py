@@ -61,6 +61,7 @@ class GamesLibrary:
         self._cores: GamesCoreManager | None = None
         self._saves: GamesSaveManager | None = None
         self._sessions: GamesSessionManager | None = None
+        self._file_candidate_cache: dict[str, dict] = {}
 
     # ── credentials / setup ─────────────────────────────────────────────
     @property
@@ -124,35 +125,9 @@ class GamesLibrary:
             hit["wishlist_status"] = wish["status"] if wish else None
         return hits
 
-    def search_igdb(
-        self, query: str, system: str | None = None, *, limit: int = 24
-    ) -> dict:
-        """Live IGDB catalog search cross-referenced against the local DAT catalog.
-
-        Returns ``{"results": [...], "configured": bool, "error": str | None}``.
-        Each hit carries IGDB metadata (cover_url, summary, genres, rating,
-        age_rating, developer, publisher, release_date, coop, max_players_offline,
-        supported retro ``systems``) plus local ownership/wishlist flags when
-        a matching catalog row exists.
-        """
-        from core.games.igdb import PLATFORM_ID_TO_SYSTEM, PLATFORM_IDS, PLATFORM_LABELS
-
-        igdb = self.enrichment.igdb_client
-        if not igdb.enabled:
-            return {"results": [], "configured": False, "error": None}
-
-        platform_id = PLATFORM_IDS.get(system) if system else None
-        supported_ids = tuple(PLATFORM_IDS.values()) if platform_id is None else None
-        try:
-            raw_hits = igdb.search_games(
-                query,
-                platform_id=platform_id,
-                platform_ids=supported_ids,
-                limit=limit,
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("IGDB live search failed for %r: %s", query, exc)
-            return {"results": [], "configured": True, "error": str(exc)}
+    def _hydrate_igdb_hits(self, raw_hits: list[dict], *, preferred_system: str | None = None) -> list[dict]:
+        """Cross-reference raw IGDB hits against the local DAT catalog & wishlist."""
+        from core.games.igdb import PLATFORM_ID_TO_SYSTEM, PLATFORM_LABELS
 
         igdb_ids = [int(h["igdb_id"]) for h in raw_hits if h.get("igdb_id") is not None]
         local_by_igdb: dict[int, dict] = {}
@@ -169,7 +144,9 @@ class GamesLibrary:
                 ).fetchall()
             for row in rows:
                 iid = int(row["igdb_id"])
-                if iid not in local_by_igdb:
+                if iid not in local_by_igdb or (
+                    preferred_system and str(row["system"]).lower() == preferred_system.lower()
+                ):
                     local_by_igdb[iid] = {
                         "game_id": int(row["game_id"]),
                         "name": row["name"],
@@ -223,15 +200,93 @@ class GamesLibrary:
                 "cover_url": hit.get("cover_url"),
                 "systems": retro_systems,
                 "catalog_game_id": catalog_game_id,
-                "catalog_system": local["system"] if local else (retro_systems[0]["code"] if retro_systems else None),
+                "catalog_system": (
+                    local["system"]
+                    if local
+                    else (
+                        preferred_system
+                        if preferred_system and any(s["code"] == preferred_system for s in retro_systems)
+                        else (retro_systems[0]["code"] if retro_systems else None)
+                    )
+                ),
                 "owned": owned,
                 "roms_owned": roms_owned,
                 "roms_total": roms_total,
                 "wishlisted": wish is not None,
                 "wishlist_id": wish["wishlist_id"] if wish else None,
             })
+        return out
 
-        return {"results": out, "configured": True, "error": None}
+    def search_igdb(
+        self, query: str, system: str | None = None, *, limit: int = 24
+    ) -> dict:
+        """Live IGDB catalog search cross-referenced against the local DAT catalog."""
+        from core.games.igdb import PLATFORM_IDS
+
+        igdb = self.enrichment.igdb_client
+        if not igdb.enabled:
+            return {"results": [], "configured": False, "error": None}
+
+        platform_id = PLATFORM_IDS.get(system) if system else None
+        supported_ids = tuple(PLATFORM_IDS.values()) if platform_id is None else None
+        try:
+            raw_hits = igdb.search_games(
+                query,
+                platform_id=platform_id,
+                platform_ids=supported_ids,
+                limit=limit,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("IGDB live search failed for %r: %s", query, exc)
+            return {"results": [], "configured": True, "error": str(exc)}
+
+        return {
+            "results": self._hydrate_igdb_hits(raw_hits, preferred_system=system),
+            "configured": True,
+            "error": None,
+        }
+
+    def browse_console(self, system: str, *, limit: int = 24) -> dict:
+        """Top-rated classic titles for one console via IGDB, merged with local DAT status."""
+        from core.games.igdb import PLATFORM_IDS, PLATFORM_LABELS
+
+        code = (system or "").strip().lower()
+        platform_id = PLATFORM_IDS.get(code)
+        if platform_id is None:
+            return {
+                "system": code,
+                "system_label": code.upper(),
+                "results": [],
+                "configured": self.enrichment.igdb_client.enabled,
+                "error": f"unsupported console: {code}",
+            }
+        igdb = self.enrichment.igdb_client
+        if not igdb.enabled:
+            return {
+                "system": code,
+                "system_label": PLATFORM_LABELS.get(code, code.upper()),
+                "results": [],
+                "configured": False,
+                "error": None,
+            }
+        try:
+            raw_hits = igdb.browse_platform(platform_id, limit=limit)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("IGDB console browse failed for %s: %s", code, exc)
+            return {
+                "system": code,
+                "system_label": PLATFORM_LABELS.get(code, code.upper()),
+                "results": [],
+                "configured": True,
+                "error": str(exc),
+            }
+        return {
+            "system": code,
+            "system_label": PLATFORM_LABELS.get(code, code.upper()),
+            "results": self._hydrate_igdb_hits(raw_hits, preferred_system=code),
+            "configured": True,
+            "error": None,
+        }
 
     def search_files(
         self,
@@ -243,16 +298,31 @@ class GamesLibrary:
         """Direct file/release search across Prowlarr (Torrent/Usenet) and Soulseek."""
         from core.games.search import search_all_sources
 
-        wanted_sources = {s.strip().lower() for s in (sources or ["torrent", "usenet", "soulseek"]) if s}
-        candidates = search_all_sources(
-            query,
-            system,
+        configured_order = self.settings.acquisition_sources or ["torrent", "usenet", "soulseek"]
+        if sources:
+            allowed = {s.strip().lower() for s in sources if s}
+            wanted_sources = [s for s in configured_order if s in allowed]
+            for s in sources:
+                low = s.strip().lower()
+                if low and low not in wanted_sources:
+                    wanted_sources.append(low)
+        else:
+            wanted_sources = list(configured_order)
+
+        res = search_all_sources(
+            game_name=query,
+            system_code=system,
             region_preferences=self.settings.region_preference_list,
-            prefer_chd=self.settings.prefer_chd,
+            disc_format_preference=self.settings.disc_format_preference,
+            sources=wanted_sources,
         )
-        filtered = [c for c in candidates if c.source in wanted_sources]
-        public = [
-            {
+        candidates = res.get("candidates") or []
+        if len(self._file_candidate_cache) > 500:
+            self._file_candidate_cache.clear()
+        public = []
+        for c in candidates[:80]:
+            self._file_candidate_cache[c.ref_key] = c.to_dict()
+            public.append({
                 "source": c.source,
                 "release_title": c.release_title,
                 "ref_key": c.ref_key,
@@ -267,15 +337,130 @@ class GamesLibrary:
                 "score": round(float(c.score), 1),
                 "accepted": c.accepted,
                 "reject_reason": c.reject_reason,
-            }
-            for c in filtered[:80]
-        ]
+            })
         return {
             "query": query,
             "system": system,
-            "sources": sorted(wanted_sources),
+            "sources": wanted_sources,
             "candidates": public,
+            "errors": res.get("errors") or [],
         }
+
+    def grab_file_candidate(
+        self,
+        ref_key: str,
+        *,
+        system: str,
+        title: str,
+        game_id: int | None = None,
+    ) -> dict:
+        """Grab one candidate returned by ``search_files`` through the configured client."""
+        from core.games.acquisition import (
+            default_soulseek_grabber,
+            default_torrent_grabber,
+            default_usenet_grabber,
+        )
+        from core.games.search import GameSearchCandidate
+
+        raw = self._file_candidate_cache.get(ref_key)
+        if not raw:
+            raise ValueError("release candidate expired — run Search Files again")
+        cand = GameSearchCandidate.from_dict(raw)
+        if not cand.accepted:
+            raise ValueError(cand.reject_reason or "release was rejected by quality rules")
+
+        if cand.source == "torrent":
+            dispatch = default_torrent_grabber(cand)
+        elif cand.source == "usenet":
+            dispatch = default_usenet_grabber(cand)
+        elif cand.source == "soulseek":
+            dispatch = default_soulseek_grabber(cand)
+        else:
+            raise ValueError(f"unsupported download source: {cand.source}")
+
+        if not dispatch.get("ok"):
+            return {
+                "outcome": "failed",
+                "reason": dispatch.get("error") or "client rejected release",
+                "download": None,
+            }
+
+        download_row = None
+        if game_id is not None and self.db.get_game(game_id) is not None:
+            download_row = self.db.create_download({
+                "game_id": int(game_id),
+                "system_code": system,
+                "source": cand.source,
+                "release_title": cand.release_title,
+                "indexer_id": cand.indexer_id,
+                "indexer_name": cand.indexer_name,
+                "client_ref": dispatch.get("client_ref"),
+                "client_id": dispatch.get("client_id"),
+                "download_url": cand.download_url or cand.magnet_url,
+                "username": cand.username,
+                "filename": cand.filename,
+                "size_bytes": cand.size_bytes,
+                "is_set_pack": 1 if cand.is_set_pack else 0,
+                "status": "downloading",
+                "adopted": 1 if dispatch.get("adopted") else 0,
+            })
+        return {
+            "outcome": "grabbed",
+            "reason": f"Sent to {cand.source} client ({cand.release_title})",
+            "download": download_row,
+            "client_ref": dispatch.get("client_ref"),
+        }
+
+    def wishlist_title(
+        self,
+        *,
+        name: str,
+        system: str,
+        igdb_id: int | None = None,
+        search_now: bool = False,
+    ) -> dict:
+        """Wishlist a title by local catalog match, or auto-follow on Watchlist if DAT not loaded."""
+        sys_code = (system or "").strip().lower()
+        catalog_id: int | None = None
+
+        if igdb_id is not None:
+            with self.db.connect() as conn:
+                rows = conn.execute(
+                    "SELECT g.id, s.code AS system FROM game_metadata m "
+                    "JOIN games g ON g.id = m.game_id "
+                    "JOIN game_systems s ON s.id = g.system_id "
+                    "WHERE m.igdb_id = ?",
+                    (int(igdb_id),),
+                ).fetchall()
+            for r in rows:
+                if str(r["system"]).lower() == sys_code:
+                    catalog_id = int(r["id"])
+                    break
+            if catalog_id is None and rows:
+                catalog_id = int(rows[0]["id"])
+
+        if catalog_id is None and name:
+            hits = self.search_catalog(name, sys_code or None)
+            wanted_low = name.strip().casefold()
+            for h in hits:
+                if h["name"].strip().casefold().startswith(wanted_low):
+                    catalog_id = int(h["id"])
+                    break
+            if catalog_id is None and hits:
+                catalog_id = int(hits[0]["id"])
+
+        if catalog_id is not None:
+            item = self.add_wishlist_item(catalog_id)
+            search_res = self.search_wishlist_item(item["id"]) if search_now else None
+            return {"mode": "wishlist", "item": item, "search": search_res}
+
+        watch = self.watchlist.add_watch(
+            kind="series",
+            target=name.strip(),
+            system_code=sys_code if sys_code and sys_code != "retro" else None,
+            auto_wishlist=True,
+        )
+        return {"mode": "watchlist", "watch": watch}
 
     # ── P2 acquisition / wishlist / downloads ──────────────────────────
     @property

@@ -1,0 +1,470 @@
+/* Games Wishlist & Watchlist — mirrors Music & Video Wishlist/Watchlist grammar. */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-bottom: 64px;
+  min-width: 0;
+  color: var(--text-1);
+}
+
+/* ── KPI stat strip ─────────────────────────────────────────────────────── */
+
+.statsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+}
+
+.statTile {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 13px 16px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-lg);
+  background: var(--elev-a035);
+  text-align: left;
+  color: var(--text-1);
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast) ease,
+    background var(--dur-fast) ease;
+}
+
+.statTile:hover {
+  background: var(--elev-a06);
+  border-color: var(--line-a16);
+}
+
+.statTileActive {
+  border-color: rgba(var(--accent-rgb), 0.55);
+  background: rgba(var(--accent-rgb), 0.14);
+}
+
+.statNum {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.statLabel {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* ── command bar ────────────────────────────────────────────────────────── */
+
+.commandBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-control);
+  background: var(--elev-a04);
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-a60);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast),
+    color var(--dur-fast);
+}
+
+.pill:hover {
+  background: var(--elev-a06);
+  color: var(--text-1);
+}
+
+.pill[aria-pressed='true'] {
+  color: var(--text-1);
+  background: rgba(var(--accent-rgb), 0.22);
+  box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.35);
+}
+
+.pillCount {
+  font-size: 11px;
+  color: var(--fg-a60);
+  font-variant-numeric: tabular-nums;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.searchInput,
+.select {
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-md);
+  background: rgb(var(--c20-rgb));
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13px;
+}
+
+.searchInput {
+  min-width: 200px;
+}
+
+.viewSwitch {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-md);
+  background: var(--elev-a04);
+}
+
+.viewBtn {
+  height: 28px;
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-a60);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.viewBtn[aria-pressed='true'] {
+  background: var(--elev-a12);
+  color: var(--text-1);
+}
+
+/* ── poster grid view (Wishlist) ────────────────────────────────────────── */
+
+.posterGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 16px;
+}
+
+.posterCard {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 10px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-card);
+  background: var(--elev-a035);
+  transition:
+    transform var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    background var(--dur-fast) ease;
+}
+
+.posterCard:hover {
+  transform: translateY(-2px);
+  border-color: var(--line-a16);
+  background: var(--elev-a06);
+}
+
+.posterArt {
+  position: relative;
+  aspect-ratio: 3 / 4;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: rgb(var(--c24-rgb));
+  display: grid;
+  place-items: center;
+  text-decoration: none;
+}
+
+.posterArt img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.posterPh {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--fg-a45);
+}
+
+.posterTop {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: 8px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.posterTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-1);
+  text-decoration: none;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.posterTitle:hover {
+  text-decoration: underline;
+}
+
+.posterMeta {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.posterActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+/* ── dense list view (Wishlist) ─────────────────────────────────────────── */
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-card);
+  background: var(--elev-a035);
+  overflow: hidden;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line-a06);
+}
+
+.row:last-child {
+  border-bottom: none;
+}
+
+.row:hover {
+  background: var(--elev-a04);
+}
+
+.thumb {
+  width: 48px;
+  aspect-ratio: 3 / 4;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: rgb(var(--c24-rgb));
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.rowMain {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rowTitleLine {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.rowTitle {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-1);
+  text-decoration: none;
+}
+
+.rowTitle:hover {
+  text-decoration: underline;
+}
+
+.rowMeta {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.rowNote {
+  margin: 0;
+  font-size: 12px;
+  color: var(--fg-a75);
+}
+
+.rowActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ── watchlist add deck & cards ─────────────────────────────────────────── */
+
+.addDeck {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-card);
+  background: var(--elev-a035);
+}
+
+.addDeckRow {
+  display: grid;
+  grid-template-columns: minmax(150px, 200px) minmax(0, 1fr) minmax(150px, 200px) auto;
+  gap: 10px;
+  align-items: center;
+}
+
+.quickChips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.quickChip {
+  padding: 4px 10px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-pill);
+  background: var(--elev-a04);
+  color: var(--fg-a80);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.quickChip:hover {
+  background: var(--elev-a10);
+  color: var(--text-1);
+}
+
+.watchGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 12px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.watchCard {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-card);
+  background: var(--elev-a035);
+  transition:
+    border-color var(--dur-fast),
+    background var(--dur-fast);
+}
+
+.watchCard:hover {
+  background: var(--elev-a06);
+  border-color: var(--line-a14);
+}
+
+.watchIcon {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  background: var(--elev-a06);
+  border: 1px solid var(--line-a08);
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+}
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 44px 24px;
+  text-align: center;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-card);
+  background: var(--elev-a035);
+}
+
+.emptyTitle {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.emptySub {
+  margin: 0;
+  max-width: 440px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 780px) {
+  .addDeckRow {
+    grid-template-columns: 1fr;
+  }
+
+  .row {
+    grid-template-columns: 44px minmax(0, 1fr);
+  }
+}

@@ -14,6 +14,7 @@ import type { SettingsStore } from '../../settings-store';
 import { nav } from '../../nav';
 import { Btn, Card, KindBar, KindSay, Note, Row, Segmented, Tag } from '../../ui';
 import s from '../../ui/settings.module.css';
+import { GamesDownloadPolicies, gamesSettingsStore } from '../games-settings';
 import {
   AudiobookSeedingPolicies,
   AudiobookUsenetPolicy,
@@ -25,15 +26,17 @@ import { useVideoDownloads, videoDownloads } from '../video-downloads';
 import { VideoSeedingGoals, VideoUsenetBlocks } from '../video-source-blocks';
 import { MusicBehaviour, VideoBehaviour } from './behaviour-view';
 
-export type PolicyScope = 'shared' | 'music' | 'video' | 'audiobooks';
+export type PolicyScope = 'shared' | 'music' | 'video' | 'audiobooks' | 'games';
 
 const SCOPE_HINT: Record<PolicyScope, string> = {
-  shared: 'Shared torrent safety rules and a quick comparison of Music, Video, and Audiobooks.',
+  shared:
+    'Shared torrent safety rules and a quick comparison of Music, Video, Audiobooks, and Games.',
   music: 'How music downloads run, retry, seed, and clean up. Saves with the page.',
   video:
     'How movie and TV downloads fail over, seed (with per-indexer rules), and clean up. Saves at once.',
   audiobooks:
     'Seeding, retention, and post-import cleanup rules for Audiobooks. Saves with the page.',
+  games: 'Seeding, cartridge-set cleanup, and DAT hash-verification policies for Games.',
 };
 
 function formatSeedGoal(ratio: unknown, hours: unknown, mode: unknown): string {
@@ -65,10 +68,18 @@ export function PoliciesView({
 }) {
   const settings = useSyncExternalStore(store.subscribe, () => store.getState().settings);
   const { config: videoCfg } = useVideoDownloads();
+  const gamesSnap = useSyncExternalStore(
+    gamesSettingsStore.subscribe,
+    gamesSettingsStore.get,
+    gamesSettingsStore.get,
+  );
 
   useEffect(() => {
     void videoDownloads.load();
-  }, []);
+    if (!gamesSnap.loaded && !gamesSnap.loading) void gamesSettingsStore.load();
+  }, [gamesSnap.loaded, gamesSnap.loading]);
+
+  const gamesAcq = gamesSnap.setup?.acquisition;
 
   const tc = (settings.torrent_client || {}) as Record<string, unknown>;
   const uc = (settings.usenet_client || {}) as Record<string, unknown>;
@@ -121,6 +132,20 @@ export function PoliciesView({
       cleanup: formatUsenetCleanup(ab.usenet_remove_completed),
       retries: `Stage short books (${abTol}% / ${abStaging}d)`,
     },
+    {
+      key: 'games',
+      label: 'Games',
+      seeding: formatSeedGoal(
+        gamesAcq?.seed_ratio_goal,
+        gamesAcq?.seed_time_goal_hours,
+        'soulsync',
+      ),
+      cleanup:
+        gamesAcq?.auto_clear_extracted_sets === false
+          ? 'Keep set archive'
+          : 'Clear set after extract',
+      retries: 'DAT hash-verify & auto-retry',
+    },
   ];
 
   return (
@@ -135,6 +160,7 @@ export function PoliciesView({
             { value: 'music', label: 'Music' },
             { value: 'video', label: 'Video' },
             { value: 'audiobooks', label: 'Audiobooks' },
+            { value: 'games', label: 'Games' },
           ]}
           panel={(value) => `stg-behaviour-${value}`}
           onChange={(next) => onScopeChange(next as PolicyScope)}
@@ -283,6 +309,11 @@ export function PoliciesView({
             </Row>
           </Card>
         </div>
+      </div>
+
+      {/* Games policies */}
+      <div id="stg-behaviour-games" role="tabpanel" aria-label="Games" hidden={scope !== 'games'}>
+        <GamesDownloadPolicies open={scope === 'games'} />
       </div>
     </>
   );

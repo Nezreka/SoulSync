@@ -522,6 +522,46 @@ class IGDBClient:
             )
         ]
 
+    def browse_platform(self, platform_id: int, *, limit: int = 24) -> list[dict]:
+        """Top-rated classic titles for one IGDB platform id."""
+        if not self.enabled:
+            raise NotConfiguredError("IGDB credentials are not configured")
+        clamped = max(1, min(48, int(limit)))
+        pid = int(platform_id)
+        for min_votes in (15, 0):
+            votes_clause = f" & total_rating_count >= {min_votes}" if min_votes > 0 else ""
+            body = (
+                f"fields {_FIELDS}; "
+                f"where platforms = ({pid}){votes_clause} & version_parent = null & cover != null; "
+                f"sort total_rating desc; limit {clamped};"
+            )
+            rows: list[dict] = []
+            for attempt in range(2):
+                response = self._request(
+                    "POST",
+                    API_URL,
+                    data=body.encode("utf-8"),
+                    headers={
+                        "Client-ID": self.client_id or "",
+                        "Authorization": f"Bearer {self._access_token()}",
+                        "Accept": "application/json",
+                    },
+                )
+                if response.status_code == 401 and attempt == 0:
+                    self._token = None
+                    self._token_expires_at = 0.0
+                    continue
+                if response.status_code != 200:
+                    raise HttpError(
+                        f"IGDB browse answered HTTP {response.status_code}",
+                        response.status_code,
+                    )
+                rows = [row for row in (response.json() or []) if isinstance(row, dict)]
+                break
+            if len(rows) >= 6 or min_votes == 0:
+                return [_parse_game(row) for row in rows]
+        return []
+
     def get_game(self, igdb_id: int) -> dict | None:
         """Full IGDB detail record for one IGDB game id, or None if missing."""
         if not self.enabled:

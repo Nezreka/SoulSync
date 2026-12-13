@@ -16,7 +16,18 @@ import type { GamesBiosSystem, GamesCoreItem, GamesSetup } from '@/routes/games/
 import { appURL } from '@/platform/url-base';
 
 import { nav } from '../nav';
-import { Btn, Card, Note, NumberField, PathField, Row, Switch, Tag, TextField } from '../ui';
+import {
+  Btn,
+  Card,
+  Note,
+  NumberField,
+  PathField,
+  Row,
+  Select,
+  Switch,
+  Tag,
+  TextField,
+} from '../ui';
 import s from '../ui/settings.module.css';
 
 interface GamesSettingsSnapshot {
@@ -417,64 +428,138 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
 
 /* ── Downloads > Games ───────────────────────────────────────────────────── */
 
-export function GamesDownloadsView({ open }: { open: boolean }) {
-  useGamesSettings(open);
+export function GamesDownloadPolicies({ open }: { open: boolean }) {
+  const snap = useGamesSettings(open);
+  const acq = snap.setup?.acquisition;
+
+  const [seedRatio, setSeedRatio] = useState(0);
+  const [seedHours, setSeedHours] = useState(0);
+  const [seedRemoveData, setSeedRemoveData] = useState(true);
+  const [autoClearSets, setAutoClearSets] = useState(true);
+
+  useEffect(() => {
+    if (acq) {
+      setSeedRatio(Number(acq.seed_ratio_goal ?? 0));
+      setSeedHours(Number(acq.seed_time_goal_hours ?? 0));
+      setSeedRemoveData(acq.seed_remove_data !== false);
+      setAutoClearSets(acq.auto_clear_extracted_sets !== false);
+    }
+  }, [
+    acq?.seed_ratio_goal,
+    acq?.seed_time_goal_hours,
+    acq?.seed_remove_data,
+    acq?.auto_clear_extracted_sets,
+  ]);
+
   if (!open) return null;
+
   return (
-    <div className={s.cards} data-games-settings="downloads">
+    <div className={s.cards} data-games-settings="policies">
       <Card
-        title="Shared download infrastructure"
-        hint="Games shares the exact same Prowlarr indexers, torrent/usenet clients and Soulseek source configured on the other pills."
+        title="Games torrent seeding and cartridge-set cleanup"
+        hint="Controls when completed ROM and full-set torrents are released from your client (verified library copies are never touched)."
       >
+        <div className={s.cardPad}>
+          <Note info>
+            <strong>Private tracker friendly:</strong> Leaving ratio and hours at <strong>0</strong>{' '}
+            keeps game torrents seeding indefinitely so private trackers&apos; ratio and hit-and-run
+            rules are always respected.
+          </Note>
+        </div>
         <Row
-          label="Prowlarr indexers"
-          help="Torrent and usenet searches for cartridge sets and single-title disc releases."
+          label="Seed ratio goal"
+          htmlFor="games-seed-ratio"
+          help="Release the torrent once it reaches this upload ratio. 0 = seed forever."
+          field
         >
-          <Btn small onClick={() => nav.go('downloads', 'indexers')}>
-            Open Indexers
-          </Btn>
+          <NumberField
+            id="games-seed-ratio"
+            min={0}
+            step={0.1}
+            value={seedRatio}
+            onChange={(e) => setSeedRatio(Math.max(0, Number(e.target.value) || 0))}
+          />
         </Row>
         <Row
-          label="Torrent and usenet clients"
-          help="qBittorrent, Transmission, SABnzbd and NZBGet handle Games grabs and seeding goals."
+          label="Seed time goal (hours)"
+          htmlFor="games-seed-hours"
+          help="Release the torrent after seeding for this many hours. 0 = no time limit."
+          field
         >
-          <Btn small onClick={() => nav.go('downloads', 'clients')}>
-            Open Clients
-          </Btn>
+          <NumberField
+            id="games-seed-hours"
+            min={0}
+            step={1}
+            value={seedHours}
+            onChange={(e) => setSeedHours(Math.max(0, Number(e.target.value) || 0))}
+          />
         </Row>
         <Row
-          label="Soulseek (slskd)"
-          help="Soulseek grabs enter the same DAT hash-verification gate as torrent and usenet."
+          label="Remove torrent data on release"
+          htmlFor="games-seed-remove-data"
+          help="Delete the client's staging copy once seeding goals are met (your verified ROM in the Games library folder is preserved)."
         >
-          <Btn small onClick={() => nav.go('downloads', 'sources')}>
-            Open Sources
-          </Btn>
+          <Switch
+            id="games-seed-remove-data"
+            checked={seedRemoveData}
+            onChange={(e) => setSeedRemoveData(e.target.checked)}
+          />
+        </Row>
+        <Row
+          label="Auto-clear extracted cartridge sets"
+          htmlFor="games-auto-clear-sets"
+          help="After extracting only the wanted title(s) from a No-Intro cartridge full set, clean up unwanted files once seeding rules allow."
+        >
+          <Switch
+            id="games-auto-clear-sets"
+            checked={autoClearSets}
+            onChange={(e) => setAutoClearSets(e.target.checked)}
+          />
         </Row>
       </Card>
 
       <Card
-        title="Games acquisition rules"
-        hint="Settled acquisition invariants enforced automatically on every wishlist grab."
+        title="DAT verification & acquisition invariants"
+        hint="Enforced automatically on every wishlist grab and manual release grab."
       >
         <Row
           label="DAT hash verification gate"
-          help="Every acquired ROM is hashed against No-Intro / Redump before filing. Failed hashes auto-retry another source."
+          help="Every acquired ROM is hashed against No-Intro / Redump before filing. Failed hashes auto-retry the next source in your Download Hierarchy."
         >
           <Tag accent>Always on</Tag>
         </Row>
         <Row
           label="Cartridge sets vs disc systems"
-          help="Cartridge systems extract only wishlisted titles from full sets; disc systems (PS1 / PS2 / GameCube) search single titles only."
+          help="Cartridge systems extract only wanted titles from full sets; disc systems (PS1 / PS2 / GameCube) search single titles only."
         >
           <Tag>Automatic by system</Tag>
         </Row>
         <Row
-          label="Preferred disc format"
-          help="CHD is preferred over ISO / BIN-CUE and triggers automatic upgrade checks on monitored wishlist items."
+          label="Download source order"
+          help="Priority across Torrent, Usenet and Soulseek is configured in Downloads → Sources → Games."
         >
-          <Tag accent>CHD preferred</Tag>
+          <Btn small kind="ghost" onClick={() => nav.go('downloads', 'sources', { kind: 'games' })}>
+            Open Sources
+          </Btn>
         </Row>
       </Card>
+
+      <div>
+        <Btn
+          kind="primary"
+          busy={snap.saving}
+          onClick={() =>
+            void gamesSettingsStore.save({
+              seed_ratio_goal: seedRatio,
+              seed_time_goal_hours: seedHours,
+              seed_remove_data: seedRemoveData,
+              auto_clear_extracted_sets: autoClearSets,
+            })
+          }
+        >
+          Save Games policies
+        </Btn>
+      </div>
     </div>
   );
 }
@@ -484,20 +569,68 @@ export function GamesDownloadsView({ open }: { open: boolean }) {
 export function GamesQualityView({ open }: { open: boolean }) {
   const snap = useGamesSettings(open);
   const play = snap.setup?.play;
+  const acq = snap.setup?.acquisition;
+
+  const [regionOrder, setRegionOrder] = useState('USA,World,Europe,Japan');
+  const [discFormat, setDiscFormat] = useState('chd');
   const [maxSessions, setMaxSessions] = useState(2);
   const [runAhead, setRunAhead] = useState(true);
 
   useEffect(() => {
+    if (acq) {
+      setRegionOrder(acq.region_preference_order || 'USA,World,Europe,Japan');
+      setDiscFormat(acq.disc_format_preference || 'chd');
+    }
     if (play) {
       setMaxSessions(play.max_concurrent_sessions ?? 2);
       setRunAhead(play.default_run_ahead_tier1 ?? true);
     }
-  }, [play?.max_concurrent_sessions, play?.default_run_ahead_tier1]);
+  }, [
+    acq?.region_preference_order,
+    acq?.disc_format_preference,
+    play?.max_concurrent_sessions,
+    play?.default_run_ahead_tier1,
+  ]);
 
   if (!open) return null;
 
   return (
     <div className={s.cards} data-games-settings="quality">
+      <Card
+        title="Release preference & upgrades"
+        hint="Controls which region dumps and disc image formats SoulSync prefers when ranking candidates and upgrading."
+      >
+        <Row
+          label="Region preference order"
+          htmlFor="games-region-order"
+          help="Comma-separated priority used for wishlist ranking and 1G1R deduplication (e.g. USA,World,Europe,Japan)."
+          field
+        >
+          <TextField
+            id="games-region-order"
+            value={regionOrder}
+            onChange={(e) => setRegionOrder(e.target.value)}
+            placeholder="USA,World,Europe,Japan"
+          />
+        </Row>
+        <Row
+          label="Preferred disc format"
+          htmlFor="games-disc-format"
+          help="CHD is lossless compressed (~40–60% smaller than ISO/BIN-CUE) and triggers automatic upgrade checks on monitored disc titles."
+          field
+        >
+          <Select
+            id="games-disc-format"
+            value={discFormat}
+            onChange={(e) => setDiscFormat(e.target.value)}
+            options={[
+              { value: 'chd', label: 'CHD (lossless compressed — recommended)' },
+              { value: 'iso', label: 'ISO / BIN-CUE (uncompressed)' },
+            ]}
+          />
+        </Row>
+      </Card>
+
       <Card
         title="Server-hosted play & latency"
         hint="Controls live server CPU budget and Tier 1 latency compensation."
@@ -541,12 +674,14 @@ export function GamesQualityView({ open }: { open: boolean }) {
           busy={snap.saving}
           onClick={() =>
             void gamesSettingsStore.save({
+              region_preference_order: regionOrder.trim() || 'USA,World,Europe,Japan',
+              disc_format_preference: discFormat,
               max_concurrent_sessions: maxSessions,
               default_run_ahead_tier1: runAhead,
             })
           }
         >
-          Save play settings
+          Save Games quality settings
         </Btn>
       </div>
     </div>
@@ -675,13 +810,59 @@ export function GamesLibraryFolders({ open = false }: { open?: boolean }) {
 }
 
 export function GamesLibraryNaming({ open = false }: { open?: boolean }) {
+  const snap = useGamesSettings(open);
+  const acq = snap.setup?.acquisition;
+
+  const [template, setTemplate] = useState('$system/$rom');
+  const [colonRule, setColonRule] = useState('delete');
+
+  useEffect(() => {
+    if (acq) {
+      setTemplate(acq.organization_template || '$system/$rom');
+      setColonRule(acq.colon_replacement || 'delete');
+    }
+  }, [acq?.organization_template, acq?.colon_replacement]);
+
   if (!open) return null;
+
   return (
     <div className={s.cards} data-games-settings="library-naming">
       <Card
-        title="Canonical DAT naming & multi-disc playlists"
-        hint="Verified ROMs are organized into per-system folders using canonical DAT names."
+        title="Folder template & canonical DAT naming"
+        hint="Verified ROMs are renamed and organized using $-tokens inside your Games library folder."
       >
+        <Row
+          label="Organization template"
+          htmlFor="games-org-template"
+          help="Supports $system, $system_name, $game, $title, $region, $revision and $rom (default: $system/$rom)."
+          field
+        >
+          <TextField
+            id="games-org-template"
+            value={template}
+            onChange={(e) => setTemplate(e.target.value)}
+            placeholder="$system/$rom"
+          />
+        </Row>
+        <Row
+          label="Colon replacement"
+          htmlFor="games-colon-rule"
+          help="How colons in game titles (e.g. Zelda: A Link to the Past) are sanitized for cross-platform filesystems."
+          field
+        >
+          <Select
+            id="games-colon-rule"
+            value={colonRule}
+            onChange={(e) => setColonRule(e.target.value)}
+            options={[
+              { value: 'delete', label: 'Delete colon' },
+              { value: 'space', label: 'Replace with space' },
+              { value: 'dash', label: 'Replace with dash (-)' },
+              { value: 'space_dash', label: 'Replace with space-dash ( - )' },
+              { value: 'underscore', label: 'Replace with underscore (_)' },
+            ]}
+          />
+        </Row>
         <Row
           label="Verified-only canonical names"
           help="Unverified dumps, hacks, bad dumps and fan translations are classified and never filed under canonical DAT names."
@@ -693,6 +874,63 @@ export function GamesLibraryNaming({ open = false }: { open?: boolean }) {
           help="SoulSync automatically writes a unified .m3u playlist for every multi-disc game so memory-card saves stay shared across disc swaps."
         >
           <Tag accent>Automatic</Tag>
+        </Row>
+      </Card>
+      <div>
+        <Btn
+          kind="primary"
+          busy={snap.saving}
+          onClick={() =>
+            void gamesSettingsStore.save({
+              organization_template: template.trim() || '$system/$rom',
+              colon_replacement: colonRule,
+            })
+          }
+        >
+          Save naming settings
+        </Btn>
+      </div>
+    </div>
+  );
+}
+
+export function GamesLibraryArtwork({ open = false }: { open?: boolean }) {
+  const snap = useGamesSettings(open);
+  const cfg = snap.setup?.configured;
+  if (!open) return null;
+  return (
+    <div className={s.cards} data-games-settings="library-tags">
+      <Card
+        title="Games metadata & artwork waterfall"
+        hint="Every verified catalog title is enriched automatically in priority order and cached locally."
+      >
+        <Row
+          label="Metadata provider (IGDB)"
+          help="Provides summaries, storylines, genres, ratings, ESRB/PEGI age ratings, screenshots, trailers and co-op player counts."
+        >
+          <Tag accent={Boolean(cfg?.igdb)}>{cfg?.igdb ? 'Connected' : 'Required'}</Tag>
+        </Row>
+        <Row
+          label="Primary artwork (ScreenScraper)"
+          help="Matched by exact ROM SHA-1/MD5/CRC32 hash for boxart, 3D covers, wheels, screenshots and title screens."
+        >
+          <Tag accent={Boolean(cfg?.screenscraper)}>
+            {cfg?.screenscraper ? 'Connected' : 'Required'}
+          </Tag>
+        </Row>
+        <Row
+          label="Artwork fallbacks"
+          help="Falls back to Libretro thumbnail packs and IGDB covers automatically whenever ScreenScraper has no asset."
+        >
+          <Tag>ScreenScraper → Libretro → IGDB</Tag>
+        </Row>
+        <Row
+          label="Manage credentials"
+          help="Update Twitch IGDB or ScreenScraper credentials in Connections → Games."
+        >
+          <Btn small kind="ghost" onClick={() => nav.go('connections', 'games')}>
+            Open Connections
+          </Btn>
         </Row>
       </Card>
     </div>

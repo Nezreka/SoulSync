@@ -1,14 +1,16 @@
 /**
  * Games Search page (/games/search).
  *
- * Parity with Music (/search) and Video search:
+ * Best-in-class parity with Music (/search) and Video search:
  *   - Header row with Catalog | Files ModeTabs switcher
  *   - Hero search bar with live debounced search, clear ×, and System picker
- *   - Idle state: Recent searches chips, Browse by Console tiles, Quick discovery pills
- *   - Catalog mode: queries BOTH local DAT catalog and live IGDB metadata,
- *     with FilterPills (All, In Catalog, IGDB, Owned, Missing, Wishlisted, Co-op),
- *     3:4 boxart poster cards, hover quick-actions, and rich IGDB detail modal
- *   - Files mode: searches Prowlarr (Torrent / Usenet) and Soulseek directly
+ *   - Idle state: Recent searches chips, Quick Discover pills, Browse by Console
+ *     logo tiles (opens real top-rated IGDB classics per console!)
+ *   - Catalog results: Top-Result Spotlight hero card + FilterPills with live
+ *     counts + Sort dropdown + 3:4 boxart poster grid with console badges,
+ *     ratings, one-click wishlist/follow, and direct navigation to /games/$system/$titleId
+ *   - Files mode: searches Prowlarr (Torrent/Usenet) & Soulseek using your
+ *     Download Hierarchy priority, with live Grab buttons on accepted releases
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -28,9 +30,12 @@ import type {
 
 import {
   addGameToWishlist,
+  browseGamesConsole,
   fetchGamesDashboard,
+  grabGameFile,
   searchGamesCatalog,
   searchGamesFiles,
+  wishlistGameTitle,
 } from '../-games.api';
 import { formatBytes, ownedLabel } from '../-games.format';
 import { ConsoleLogo } from './console-logos';
@@ -38,6 +43,7 @@ import styles from './games-search.module.css';
 
 type SearchMode = 'catalog' | 'files';
 type CatalogFilter = 'all' | 'catalog' | 'igdb' | 'owned' | 'missing' | 'wishlisted' | 'coop';
+type SortKey = 'relevance' | 'rating' | 'newest' | 'oldest' | 'title';
 
 const SUPPORTED_SYSTEMS: Array<{ code: string; label: string; era: string }> = [
   { code: 'snes', label: 'Super Nintendo', era: '16-bit Cartridge' },
@@ -76,10 +82,12 @@ interface UnifiedCardItem {
   key: string;
   source: 'catalog' | 'igdb';
   name: string;
+  summary: string | null;
   coverUrl: string | null;
   systemLabel: string;
   systemCode: string | null;
   systems: Array<{ code: string; label: string }>;
+  releaseDate: string | null;
   releaseYear: string | null;
   developer: string | null;
   genres: string[];
@@ -268,7 +276,7 @@ function PosterCard({
       ? `${item.name} is on your wishlist`
       : item.catalogGameId != null
         ? `Wishlist & grab ${item.name}`
-        : `Inspect ${item.name}`;
+        : `Wishlist / follow ${item.name}`;
 
   return (
     <div
@@ -347,6 +355,32 @@ function PosterCard({
   );
 }
 
+function hydrateIgdbCard(hit: GamesIgdbSearchHit): UnifiedCardItem {
+  return {
+    key: `igdb-${hit.igdb_id}`,
+    source: 'igdb',
+    name: hit.name,
+    summary: hit.summary,
+    coverUrl: hit.cover_url,
+    systemLabel: hit.systems[0]?.label || 'Retro',
+    systemCode: hit.catalog_system,
+    systems: hit.systems,
+    releaseDate: hit.release_date,
+    releaseYear: yearOf(hit.release_date),
+    developer: hit.developer,
+    genres: hit.genres,
+    rating: hit.rating,
+    ageRating: hit.age_rating,
+    coop: hit.coop,
+    owned: hit.owned,
+    romsOwned: hit.roms_owned,
+    romsTotal: hit.roms_total,
+    wishlisted: hit.wishlisted,
+    catalogGameId: hit.catalog_game_id,
+    igdbHit: hit,
+  };
+}
+
 export function GamesSearchPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -354,13 +388,17 @@ export function GamesSearchPage() {
   const [mode, setMode] = useState<SearchMode>('catalog');
   const [input, setInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [browseSystem, setBrowseSystem] = useState<string | null>(null);
   const [system, setSystem] = useState('');
   const [catalogFilter, setCatalogFilter] = useState<CatalogFilter>('all');
+  const [sortBy, setSortBy] = useState<SortKey>('relevance');
   const [fileSources, setFileSources] = useState<Record<string, boolean>>({
     torrent: true,
     usenet: true,
     soulseek: true,
   });
+  const [grabbingRef, setGrabbingRef] = useState<string | null>(null);
+
   const [recents, setRecents] = useState<string[]>(() => {
     try {
       const raw = window.localStorage?.getItem(RECENT_KEY);
@@ -401,7 +439,6 @@ export function GamesSearchPage() {
     [recents, persistRecents],
   );
 
-  // Debounce catalog searches for instant live results (mirrors Music Search)
   useEffect(() => {
     if (mode !== 'catalog') return;
     const trimmed = input.trim();
@@ -409,6 +446,7 @@ export function GamesSearchPage() {
       setDebouncedQuery('');
       return;
     }
+    setBrowseSystem(null);
     const timer = window.setTimeout(() => {
       setDebouncedQuery(trimmed);
     }, 300);
@@ -426,21 +464,70 @@ export function GamesSearchPage() {
     enabled: mode === 'catalog' && debouncedQuery.length > 0,
   });
 
+  const consoleBrowse = useQuery({
+    queryKey: ['games', 'browse', browseSystem],
+    queryFn: () => browseGamesConsole(browseSystem as string, 24),
+    enabled: mode === 'catalog' && !debouncedQuery && Boolean(browseSystem),
+  });
+
   const fileSearchMut = useMutation({
     mutationFn: (vars: { query: string; system: string; sources: string[] }) =>
       searchGamesFiles(vars),
   });
 
-  const wishlistMut = useMutation({
-    mutationFn: (gameId: number) => addGameToWishlist({ game_id: gameId, search_now: true }),
+  const grabMut = useMutation({
+    mutationFn: (cand: GamesFileSearchCandidate) => {
+      setGrabbingRef(cand.ref_key);
+      return grabGameFile({
+        ref_key: cand.ref_key,
+        system: fileSearchMut.data?.system || system || 'snes',
+        title: fileSearchMut.data?.query || cand.release_title,
+      });
+    },
     onSuccess: (res) => {
+      setGrabbingRef(null);
       void queryClient.invalidateQueries({ queryKey: ['games'] });
       window.showToast?.(
-        res.search?.outcome === 'grabbed'
-          ? 'Added to wishlist & started download.'
-          : 'Added to Games Wishlist.',
-        'success',
+        res.reason || (res.outcome === 'grabbed' ? 'Download started.' : 'Could not grab release.'),
+        res.outcome === 'grabbed' ? 'success' : 'error',
       );
+    },
+    onError: (err) => {
+      setGrabbingRef(null);
+      window.showToast?.(err instanceof Error ? err.message : 'Grab failed.', 'error');
+    },
+  });
+
+  const wishlistMut = useMutation({
+    mutationFn: (item: UnifiedCardItem) => {
+      if (item.catalogGameId != null) {
+        return addGameToWishlist({ game_id: item.catalogGameId, search_now: true }).then((r) => ({
+          mode: 'wishlist' as const,
+          search: r.search,
+        }));
+      }
+      return wishlistGameTitle({
+        name: item.name,
+        system: item.systemCode || item.systems[0]?.code || system || 'retro',
+        igdb_id: item.igdbHit?.igdb_id ?? null,
+        search_now: true,
+      });
+    },
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      if (res.mode === 'watchlist') {
+        window.showToast?.(
+          'Added to Games Watchlist (will auto-wishlist once this system DAT matches).',
+          'success',
+        );
+      } else {
+        window.showToast?.(
+          res.search?.outcome === 'grabbed'
+            ? 'Added to wishlist & started download.'
+            : 'Added to Games Wishlist.',
+          'success',
+        );
+      }
     },
     onError: (err) => {
       window.showToast?.(
@@ -450,8 +537,11 @@ export function GamesSearchPage() {
     },
   });
 
-  // Merge DAT catalog hits + IGDB live hits without duplicating matched titles
   const unifiedItems: UnifiedCardItem[] = useMemo(() => {
+    if (!debouncedQuery && browseSystem) {
+      return (consoleBrowse.data?.results ?? []).map(hydrateIgdbCard);
+    }
+
     const localHits = catalogSearch.data?.results ?? [];
     const igdbHits = catalogSearch.data?.igdb_results ?? [];
     const matchedCatalogIds = new Set<number>();
@@ -463,10 +553,12 @@ export function GamesSearchPage() {
         key: `cat-${hit.id}`,
         source: 'catalog',
         name: hit.name,
+        summary: null,
         coverUrl: hit.boxart_url ? appURL(hit.boxart_url) : null,
         systemLabel: hit.system.toUpperCase(),
         systemCode: hit.system,
         systems: [{ code: hit.system, label: hit.system.toUpperCase() }],
+        releaseDate: null,
         releaseYear: null,
         developer: hit.region || null,
         genres: [],
@@ -484,11 +576,12 @@ export function GamesSearchPage() {
 
     for (const hit of igdbHits) {
       if (hit.catalog_game_id != null && matchedCatalogIds.has(hit.catalog_game_id)) {
-        // Upgrade the existing catalog card with IGDB cover/rating/metadata if missing
         const existing = out.find((c) => c.catalogGameId === hit.catalog_game_id);
         if (existing) {
           if (!existing.coverUrl && hit.cover_url) existing.coverUrl = hit.cover_url;
+          existing.summary = hit.summary;
           existing.rating = hit.rating;
+          existing.releaseDate = hit.release_date;
           existing.releaseYear = yearOf(hit.release_date);
           existing.developer = hit.developer;
           existing.genres = hit.genres;
@@ -498,34 +591,14 @@ export function GamesSearchPage() {
         }
         continue;
       }
-      out.push({
-        key: `igdb-${hit.igdb_id}`,
-        source: 'igdb',
-        name: hit.name,
-        coverUrl: hit.cover_url,
-        systemLabel: hit.systems[0]?.label || 'Retro',
-        systemCode: hit.catalog_system,
-        systems: hit.systems,
-        releaseYear: yearOf(hit.release_date),
-        developer: hit.developer,
-        genres: hit.genres,
-        rating: hit.rating,
-        ageRating: hit.age_rating,
-        coop: hit.coop,
-        owned: hit.owned,
-        romsOwned: hit.roms_owned,
-        romsTotal: hit.roms_total,
-        wishlisted: hit.wishlisted,
-        catalogGameId: hit.catalog_game_id,
-        igdbHit: hit,
-      });
+      out.push(hydrateIgdbCard(hit));
     }
 
     return out;
-  }, [catalogSearch.data]);
+  }, [debouncedQuery, browseSystem, consoleBrowse.data, catalogSearch.data]);
 
-  const filterCounts = useMemo(() => {
-    return {
+  const filterCounts = useMemo(
+    () => ({
       all: unifiedItems.length,
       catalog: unifiedItems.filter((i) => i.source === 'catalog' || i.catalogGameId != null).length,
       igdb: unifiedItems.filter((i) => i.source === 'igdb').length,
@@ -533,27 +606,47 @@ export function GamesSearchPage() {
       missing: unifiedItems.filter((i) => !i.owned).length,
       wishlisted: unifiedItems.filter((i) => i.wishlisted).length,
       coop: unifiedItems.filter((i) => i.coop).length,
-    };
-  }, [unifiedItems]);
+    }),
+    [unifiedItems],
+  );
 
   const visibleItems = useMemo(() => {
+    let list = unifiedItems;
     switch (catalogFilter) {
       case 'catalog':
-        return unifiedItems.filter((i) => i.source === 'catalog' || i.catalogGameId != null);
+        list = list.filter((i) => i.source === 'catalog' || i.catalogGameId != null);
+        break;
       case 'igdb':
-        return unifiedItems.filter((i) => i.source === 'igdb');
+        list = list.filter((i) => i.source === 'igdb');
+        break;
       case 'owned':
-        return unifiedItems.filter((i) => i.owned);
+        list = list.filter((i) => i.owned);
+        break;
       case 'missing':
-        return unifiedItems.filter((i) => !i.owned);
+        list = list.filter((i) => !i.owned);
+        break;
       case 'wishlisted':
-        return unifiedItems.filter((i) => i.wishlisted);
+        list = list.filter((i) => i.wishlisted);
+        break;
       case 'coop':
-        return unifiedItems.filter((i) => i.coop);
+        list = list.filter((i) => i.coop);
+        break;
       default:
-        return unifiedItems;
+        break;
     }
-  }, [unifiedItems, catalogFilter]);
+    if (sortBy === 'relevance') return list;
+    const copy = [...list];
+    if (sortBy === 'rating') {
+      copy.sort((a, b) => (b.rating ?? -1) - (a.rating ?? -1));
+    } else if (sortBy === 'newest') {
+      copy.sort((a, b) => (b.releaseDate ?? '').localeCompare(a.releaseDate ?? ''));
+    } else if (sortBy === 'oldest') {
+      copy.sort((a, b) => (a.releaseDate ?? '9999').localeCompare(b.releaseDate ?? '9999'));
+    } else if (sortBy === 'title') {
+      copy.sort((a, b) => a.name.localeCompare(b.name));
+    }
+    return copy;
+  }, [unifiedItems, catalogFilter, sortBy]);
 
   const systemOptions = useMemo(() => {
     const installed = dashboard.data?.systems ?? [];
@@ -568,11 +661,28 @@ export function GamesSearchPage() {
     return SUPPORTED_SYSTEMS.map((s) => ({ code: s.code, label: s.label }));
   }, [dashboard.data]);
 
+  const openTitlePage = (item: UnifiedCardItem) => {
+    const targetSystem =
+      item.systemCode || item.systems[0]?.code || browseSystem || system || 'retro';
+    if (item.catalogGameId != null) {
+      void navigate({
+        to: '/games/$system/$titleId',
+        params: { system: targetSystem, titleId: String(item.catalogGameId) },
+      });
+    } else if (item.igdbHit) {
+      void navigate({
+        to: '/games/$system/$titleId',
+        params: { system: targetSystem, titleId: `igdb-${item.igdbHit.igdb_id}` },
+      });
+    }
+  };
+
   const runSearch = (e?: React.FormEvent) => {
     e?.preventDefault();
     const trimmed = input.trim();
     if (!trimmed) return;
     recordRecent(trimmed);
+    setBrowseSystem(null);
     if (mode === 'catalog') {
       setDebouncedQuery(trimmed);
       setCatalogFilter('all');
@@ -589,6 +699,7 @@ export function GamesSearchPage() {
   };
 
   const triggerQuery = (term: string, sysCode?: string) => {
+    setBrowseSystem(null);
     setInput(term);
     if (sysCode !== undefined) setSystem(sysCode);
     setCatalogFilter('all');
@@ -596,8 +707,35 @@ export function GamesSearchPage() {
     setDebouncedQuery(term);
   };
 
-  const servedBy = (catalogSearch.data?.served_by ?? []).join(' · ');
+  const openConsoleBrowse = (sysCode: string) => {
+    setInput('');
+    setDebouncedQuery('');
+    setSystem(sysCode);
+    setBrowseSystem(sysCode);
+    setCatalogFilter('all');
+    setSortBy('rating');
+  };
+
+  const activeBrowseMeta = browseSystem
+    ? SUPPORTED_SYSTEMS.find((s) => s.code === browseSystem)
+    : null;
+  const showingResults = Boolean(debouncedQuery || browseSystem);
+  const resultsPending = debouncedQuery ? catalogSearch.isPending : consoleBrowse.isPending;
+  const resultsError = debouncedQuery ? catalogSearch.error : consoleBrowse.error;
+  const isResultsError = debouncedQuery ? catalogSearch.isError : consoleBrowse.isError;
+  const servedBy = debouncedQuery
+    ? (catalogSearch.data?.served_by ?? []).join(' · ')
+    : browseSystem
+      ? 'IGDB Top Rated'
+      : '';
   const fileCandidates: GamesFileSearchCandidate[] = fileSearchMut.data?.candidates ?? [];
+
+  // Spotlight the #1 match on text searches (when sorting by relevance with >=2 hits)
+  const spotlightItem =
+    debouncedQuery && catalogFilter === 'all' && sortBy === 'relevance' && visibleItems.length > 0
+      ? visibleItems[0]
+      : null;
+  const gridItems = spotlightItem ? visibleItems.slice(1) : visibleItems;
 
   return (
     <PageFrame id="games-search-page">
@@ -608,7 +746,7 @@ export function GamesSearchPage() {
             <p className={styles.sub}>
               {mode === 'catalog'
                 ? 'Search your No-Intro / Redump DAT catalog and live IGDB metadata.'
-                : 'Search Prowlarr (Torrent / Usenet) and Soulseek directly for ROMs and disc images.'}
+                : 'Search Prowlarr (Torrent / Usenet) and Soulseek directly in your Download Hierarchy order.'}
             </p>
           </div>
 
@@ -650,7 +788,7 @@ export function GamesSearchPage() {
             }
             aria-label="Search games"
           />
-          {input ? (
+          {input || browseSystem ? (
             <button
               type="button"
               className={styles.clear}
@@ -658,6 +796,7 @@ export function GamesSearchPage() {
               onClick={() => {
                 setInput('');
                 setDebouncedQuery('');
+                setBrowseSystem(null);
               }}
             >
               ×
@@ -666,7 +805,13 @@ export function GamesSearchPage() {
           <select
             className={styles.systemSelect}
             value={system}
-            onChange={(e) => setSystem(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              setSystem(next);
+              if (browseSystem) {
+                setBrowseSystem(next || null);
+              }
+            }}
             aria-label="System"
           >
             {mode === 'catalog' ? <option value="">All systems</option> : null}
@@ -708,7 +853,7 @@ export function GamesSearchPage() {
                 </label>
               ))}
               <span className={styles.servedBy}>
-                Every grabbed ROM is DAT hash-verified before filing.
+                Ranked by Settings → Downloads → Sources → Games
               </span>
             </div>
 
@@ -728,8 +873,8 @@ export function GamesSearchPage() {
                   <h2 className={styles.emptyTitle}>No releases found</h2>
                   <p className={styles.emptySub}>
                     No Prowlarr or Soulseek matches for “{fileSearchMut.data.query}” on{' '}
-                    {fileSearchMut.data.system.toUpperCase()}. Check your Prowlarr indexers or
-                    Soulseek connection in Settings → Connections.
+                    {fileSearchMut.data.system.toUpperCase()}. Check your indexers and source
+                    priority in Settings → Downloads → Sources → Games.
                   </p>
                 </div>
               ) : (
@@ -765,15 +910,28 @@ export function GamesSearchPage() {
                         {cand.seeders > 0 ? <span>· {cand.seeders} seeders</span> : null}
                         <span className={styles.mono}>· score {cand.score}</span>
                       </div>
-                      <Button
-                        variant="ghost"
-                        onClick={() => {
-                          void navigator.clipboard?.writeText(cand.release_title);
-                          window.showToast?.('Release title copied', 'success');
-                        }}
-                      >
-                        Copy
-                      </Button>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        {cand.accepted ? (
+                          <Button
+                            variant="primary"
+                            disabled={grabMut.isPending && grabbingRef === cand.ref_key}
+                            onClick={() => grabMut.mutate(cand)}
+                          >
+                            {grabMut.isPending && grabbingRef === cand.ref_key
+                              ? 'Grabbing…'
+                              : 'Grab'}
+                          </Button>
+                        ) : null}
+                        <Button
+                          variant="ghost"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(cand.release_title);
+                            window.showToast?.('Release title copied', 'success');
+                          }}
+                        >
+                          Copy
+                        </Button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -783,13 +941,12 @@ export function GamesSearchPage() {
                 <h2 className={styles.emptyTitle}>Direct file search</h2>
                 <p className={styles.emptySub}>
                   Enter a game title and pick a system above to query Prowlarr (Torrent / Usenet)
-                  and Soulseek directly. Cartridge systems include No-Intro full-set packs; disc
-                  systems search single titles only.
+                  and Soulseek directly and grab verified releases.
                 </p>
               </div>
             )}
           </>
-        ) : !debouncedQuery ? (
+        ) : !showingResults ? (
           <div className={styles.idleStack}>
             {recents.length > 0 ? (
               <section>
@@ -851,12 +1008,12 @@ export function GamesSearchPage() {
                 <h2 className={styles.sectionTitle}>Browse by console</h2>
               </div>
               <div className={styles.consoleGrid}>
-                {SUPPORTED_SYSTEMS.slice(0, 12).map((sys) => (
+                {SUPPORTED_SYSTEMS.slice(0, 14).map((sys) => (
                   <button
                     key={sys.code}
                     type="button"
                     className={styles.consoleTile}
-                    onClick={() => triggerQuery(sys.label, sys.code)}
+                    onClick={() => openConsoleBrowse(sys.code)}
                   >
                     <span className={styles.consoleLogoWrap}>
                       <ConsoleLogo code={sys.code} size={36} />
@@ -870,20 +1027,46 @@ export function GamesSearchPage() {
               </div>
             </section>
           </div>
-        ) : catalogSearch.isPending ? (
+        ) : resultsPending ? (
           <div className={styles.grid}>
             {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
               <Skeleton key={i} style={{ height: 270, borderRadius: 12 }} />
             ))}
           </div>
-        ) : catalogSearch.isError ? (
+        ) : isResultsError ? (
           <Notice tone="danger">
-            {catalogSearch.error instanceof Error
-              ? catalogSearch.error.message
-              : 'Search request failed.'}
+            {resultsError instanceof Error ? resultsError.message : 'Search request failed.'}
           </Notice>
         ) : (
           <>
+            {activeBrowseMeta ? (
+              <div className={styles.browseBanner}>
+                <div className={styles.browseBannerMain}>
+                  <span className={styles.consoleLogoWrap}>
+                    <ConsoleLogo code={activeBrowseMeta.code} size={36} />
+                  </span>
+                  <div>
+                    <h2 className={styles.browseBannerTitle}>
+                      Top {activeBrowseMeta.label} Classics
+                    </h2>
+                    <p className={styles.browseBannerSub}>
+                      Highest-rated {activeBrowseMeta.era.toLowerCase()} titles from IGDB — click
+                      any title to open its dedicated page.
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setBrowseSystem(null);
+                    setSystem('');
+                  }}
+                >
+                  ← All consoles
+                </Button>
+              </div>
+            ) : null}
+
             {catalogSearch.data?.igdb_error ? (
               <Notice tone="warning">
                 IGDB search unavailable ({catalogSearch.data.igdb_error}) — showing local DAT
@@ -916,58 +1099,128 @@ export function GamesSearchPage() {
                     <span className={styles.pillCount}>{count}</span>
                   </button>
                 ))}
+              <select
+                className={styles.sortSelect}
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as SortKey)}
+                aria-label="Sort results"
+              >
+                <option value="relevance">Sort: Relevance</option>
+                <option value="rating">Sort: Top rated</option>
+                <option value="newest">Sort: Newest</option>
+                <option value="oldest">Sort: Oldest</option>
+                <option value="title">Sort: A–Z</option>
+              </select>
               {servedBy ? <span className={styles.servedBy}>from {servedBy}</span> : null}
             </div>
 
             {visibleItems.length === 0 ? (
               <div className={styles.empty}>
-                <h2 className={styles.emptyTitle}>No games matched “{debouncedQuery}”</h2>
+                <h2 className={styles.emptyTitle}>
+                  {debouncedQuery
+                    ? `No games matched “${debouncedQuery}”`
+                    : 'No titles returned for this console'}
+                </h2>
                 <p className={styles.emptySub}>
-                  Try broadening your system filter, checking spelling, or switching to{' '}
-                  <strong>Files</strong> mode to search Prowlarr and Soulseek directly.
+                  Try broadening your system filter or switching to <strong>Files</strong> mode to
+                  search Prowlarr and Soulseek directly.
                 </p>
               </div>
             ) : (
-              <div className={styles.grid}>
-                {visibleItems.map((item) => {
-                  const targetSystem =
-                    item.systemCode || item.systems[0]?.code || system || 'retro';
-                  const openTitlePage = () => {
-                    if (item.catalogGameId != null) {
-                      void navigate({
-                        to: '/games/$system/$titleId',
-                        params: {
-                          system: targetSystem,
-                          titleId: String(item.catalogGameId),
-                        },
-                      });
-                    } else if (item.igdbHit) {
-                      void navigate({
-                        to: '/games/$system/$titleId',
-                        params: {
-                          system: targetSystem,
-                          titleId: `igdb-${item.igdbHit.igdb_id}`,
-                        },
-                      });
-                    }
-                  };
-                  return (
-                    <PosterCard
-                      key={item.key}
-                      item={item}
-                      actionBusy={wishlistMut.isPending}
-                      onOpen={openTitlePage}
-                      onQuickAction={() => {
-                        if (item.catalogGameId != null && !item.owned && !item.wishlisted) {
-                          wishlistMut.mutate(item.catalogGameId);
-                        } else {
-                          openTitlePage();
-                        }
-                      }}
-                    />
-                  );
-                })}
-              </div>
+              <>
+                {spotlightItem ? (
+                  <div
+                    className={styles.spotlight}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => openTitlePage(spotlightItem)}
+                    onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget) return;
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        openTitlePage(spotlightItem);
+                      }
+                    }}
+                  >
+                    {spotlightItem.coverUrl ? (
+                      <div
+                        className={styles.spotlightBg}
+                        style={{ backgroundImage: `url('${spotlightItem.coverUrl}')` }}
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                    <div className={styles.spotlightCover}>
+                      {spotlightItem.coverUrl ? (
+                        <img src={spotlightItem.coverUrl} alt="" />
+                      ) : (
+                        <div className={styles.posterPh}>{initials(spotlightItem.name)}</div>
+                      )}
+                    </div>
+                    <div className={styles.spotlightBody}>
+                      <div className={styles.spotlightEyebrow}>
+                        <span>Top result</span>
+                        {spotlightItem.rating != null ? (
+                          <span>★ {Math.round(spotlightItem.rating)}</span>
+                        ) : null}
+                        {spotlightItem.releaseYear ? (
+                          <span>{spotlightItem.releaseYear}</span>
+                        ) : null}
+                        {spotlightItem.developer ? <span>{spotlightItem.developer}</span> : null}
+                      </div>
+                      <h2 className={styles.spotlightTitle}>{spotlightItem.name}</h2>
+                      {spotlightItem.summary ? (
+                        <p className={styles.spotlightSummary}>{spotlightItem.summary}</p>
+                      ) : null}
+                      <div className={styles.cardTags}>
+                        {spotlightItem.systems.slice(0, 5).map((s) => (
+                          <span key={s.code} className={styles.miniTag}>
+                            {s.label}
+                          </span>
+                        ))}
+                        {spotlightItem.genres.slice(0, 3).map((g) => (
+                          <span key={g} className={styles.miniTag}>
+                            {g}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                    <div className={styles.spotlightActions} onClick={(e) => e.stopPropagation()}>
+                      <Button variant="primary" onClick={() => openTitlePage(spotlightItem)}>
+                        Open page
+                      </Button>
+                      {!spotlightItem.owned && !spotlightItem.wishlisted ? (
+                        <Button
+                          variant="secondary"
+                          disabled={wishlistMut.isPending}
+                          onClick={() => wishlistMut.mutate(spotlightItem)}
+                        >
+                          {spotlightItem.catalogGameId != null ? '+ Wishlist' : 'Follow / Wishlist'}
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+
+                {gridItems.length > 0 ? (
+                  <div className={styles.grid}>
+                    {gridItems.map((item) => (
+                      <PosterCard
+                        key={item.key}
+                        item={item}
+                        actionBusy={wishlistMut.isPending}
+                        onOpen={() => openTitlePage(item)}
+                        onQuickAction={() => {
+                          if (!item.owned && !item.wishlisted) {
+                            wishlistMut.mutate(item);
+                          } else {
+                            openTitlePage(item);
+                          }
+                        }}
+                      />
+                    ))}
+                  </div>
+                ) : null}
+              </>
             )}
           </>
         )}
