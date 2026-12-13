@@ -6151,6 +6151,12 @@ class VideoDatabase:
         return re.split(r"[\\/]", str(path or ""))[-1]
 
     @staticmethod
+    def _folder_name(path) -> str:
+        """the folder a file sits in, by name, whichever separator"""
+        parts = [p for p in re.split(r"[\\/]", str(path or "")) if p]
+        return parts[-2].casefold() if len(parts) > 1 else ""
+
+    @staticmethod
     def _file_probe(conn, path, size_bytes):
         """the probe recorded for this file (by name + size), or None"""
         name = VideoDatabase._file_name(path)
@@ -7030,13 +7036,25 @@ class VideoDatabase:
         for f in files:
             if not isinstance(f, dict):
                 continue
-            name, size = VideoDatabase._file_name(f.get("relative_path") or f.get("path")), f.get("size_bytes")
-            if not name or not size or size < _SAME_FILE_MIN_BYTES:
+            where = f.get("relative_path") or f.get("path")
+            name, size = VideoDatabase._file_name(where), f.get("size_bytes")
+            if not name or (size and size < _SAME_FILE_MIN_BYTES):
                 continue
-            for r in conn.execute(
+            if size:
+                found = conn.execute(
                     "SELECT m.id, f.relative_path FROM media_files f JOIN movies m ON m.id = f.movie_id "
                     "WHERE f.size_bytes=? AND m.server_id LIKE 'ss:%' AND m.server_source IN (?, 'soulsync') "
-                    "ORDER BY m.id", (size, server_source)).fetchall():
+                    "ORDER BY m.id", (size, server_source)).fetchall()
+            else:
+                # a file the server found before reading its size (#2661): the
+                # same name in a folder of the same name, at least 10 MB on our side
+                folder = VideoDatabase._folder_name(where)
+                found = [r for r in conn.execute(
+                    "SELECT m.id, f.relative_path FROM media_files f JOIN movies m ON m.id = f.movie_id "
+                    "WHERE f.size_bytes >= ? AND m.server_id LIKE 'ss:%' AND m.server_source IN (?, 'soulsync') "
+                    "ORDER BY m.id", (_SAME_FILE_MIN_BYTES, server_source)).fetchall()
+                    if folder and VideoDatabase._folder_name(r["relative_path"]) == folder]
+            for r in found:
                 if VideoDatabase._file_name(r["relative_path"]) == name:
                     conn.execute("UPDATE movies SET server_source=?, server_id=? WHERE id=?",
                                  (server_source, sid, r["id"]))
@@ -11915,21 +11933,38 @@ class VideoDatabase:
                 drop.update(i for i in ids if i != keep)
             # soulsync's row next to the server's, same file by name and size
             ours = conn.execute(
-                "SELECT m.id, f.relative_path, f.size_bytes FROM movies m JOIN media_files f ON f.movie_id=m.id "
+                "SELECT m.id, m.tmdb_id, f.relative_path, f.size_bytes FROM movies m "
+                "JOIN media_files f ON f.movie_id=m.id "
                 "WHERE m.server_id LIKE 'ss:%' AND m.server_source IN (?, 'soulsync') AND f.size_bytes >= ?",
                 (server_source, _SAME_FILE_MIN_BYTES)).fetchall()
             files: dict = {}
+            tmdb_of: dict = {}
             for r in ours:
-                files.setdefault(r["id"], set()).add((self._file_name(r["relative_path"]), r["size_bytes"]))
+                files.setdefault(r["id"], set()).add(
+                    (self._file_name(r["relative_path"]), r["size_bytes"], self._folder_name(r["relative_path"])))
+                tmdb_of[r["id"]] = r["tmdb_id"]
             for mid, mine in files.items():
                 if mid in drop:
                     continue
                 twins = None
-                for name, size in mine:
-                    holders = {x["movie_id"] for x in conn.execute(
-                        "SELECT f.movie_id, f.relative_path FROM media_files f JOIN movies m ON m.id=f.movie_id "
-                        "WHERE f.size_bytes=? AND m.server_source=? AND m.server_id NOT LIKE 'ss:%'",
-                        (size, server_source)) if self._file_name(x["relative_path"]) == name}
+                for name, size, folder in mine:
+                    # the same file: its name and size. a file the server has
+                    # only just found has no size yet (plex reads it later):
+                    # then its name, in a folder of the same name or under the
+                    # same movie, is the file (#2661)
+                    holders = set()
+                    for x in conn.execute(
+                            "SELECT f.movie_id, f.relative_path, f.size_bytes, m.tmdb_id FROM media_files f "
+                            "JOIN movies m ON m.id=f.movie_id "
+                            "WHERE (f.size_bytes=? OR f.size_bytes IS NULL OR f.size_bytes=0) "
+                            "AND m.server_source=? AND m.server_id NOT LIKE 'ss:%'",
+                            (size, server_source)):
+                        if self._file_name(x["relative_path"]) != name:
+                            continue
+                        if x["size_bytes"] == size or (
+                                self._folder_name(x["relative_path"]) == folder
+                                or (x["tmdb_id"] is not None and x["tmdb_id"] == tmdb_of.get(mid))):
+                            holders.add(x["movie_id"])
                     twins = holders if twins is None else twins & holders
                 if twins:
                     drop.add(mid)

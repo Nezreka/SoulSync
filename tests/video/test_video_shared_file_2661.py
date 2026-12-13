@@ -39,3 +39,39 @@ def test_a_different_file_of_the_same_title_is_kept(tmp_path):
                         file={"relative_path": "/media/Movies/Wicked/Wicked WEBDL-1080p.mp4",
                               "size_bytes": 5_000_000_000})
     assert db.movies_sharing_a_file("plex") == []
+
+
+def test_a_file_plex_has_not_sized_yet_is_still_the_same_file(tmp_path):
+    db = VideoDatabase(database_path=str(tmp_path / "v.db"))
+    db.upsert_movie("plex", {"server_id": "123", "title": "Wicked", "year": 2025, "tmdb_id": 967941, "files": [
+        {"relative_path": r"D:\Movies 4K\Wicked\Wicked Remux-2160p.mkv", "size_bytes": 60_000_000_000},
+        # plex lists the new file before it has read its size
+        {"relative_path": r"D:\Media\Movies\Wicked For Good (2025) [1080p]\Wicked WEBDL-1080p.mp4",
+         "size_bytes": None}]})
+    with db.connect() as c:
+        c.execute("UPDATE movies SET video_library_id=2")
+        c.commit()
+    ours = db.own_landed_movie(
+        "plex", owned_id="ss:movie:abc", tmdb_id=967941, title="Wicked", year=2025, library_id=1,
+        file={"relative_path": "/media/Movies/Wicked For Good (2025) [1080p]/Wicked WEBDL-1080p.mp4",
+              "size_bytes": 5_000_000_000})
+    assert db.movies_sharing_a_file("plex") == [ours]
+
+
+def test_a_sizeless_file_of_another_movie_with_the_same_name_is_not_taken(tmp_path):
+    db = VideoDatabase(database_path=str(tmp_path / "v.db"))
+    db.upsert_movie("plex", {"server_id": "7", "title": "Other", "year": 2001, "tmdb_id": 1, "files": [
+        {"relative_path": r"D:\Movies\Other (2001)\movie.mp4", "size_bytes": None}]})
+    db.own_landed_movie("plex", owned_id="ss:movie:x", tmdb_id=2, title="Mine", year=2020, library_id=1,
+                        file={"relative_path": "/media/Movies/Mine (2020)/movie.mp4", "size_bytes": 5_000_000_000})
+    assert db.movies_sharing_a_file("plex") == []
+
+
+def test_a_scan_takes_over_our_row_by_a_sizeless_file(tmp_path):
+    db = VideoDatabase(database_path=str(tmp_path / "v.db"))
+    ours = db.own_landed_movie("plex", owned_id="ss:movie:abc", tmdb_id=None, title="Wicked", year=2025,
+                               file={"relative_path": "/media/Movies/Wicked (2025)/Wicked WEBDL-1080p.mp4",
+                                     "size_bytes": 5_000_000_000})
+    mid = db.upsert_movie("plex", {"server_id": "555", "title": "Wicked", "year": 2025, "files": [
+        {"relative_path": r"D:\Media\Movies\Wicked (2025)\Wicked WEBDL-1080p.mp4", "size_bytes": None}]})
+    assert mid == ours
