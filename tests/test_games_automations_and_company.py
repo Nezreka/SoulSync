@@ -397,5 +397,92 @@ game (
     assert lib.db.wishlist_counts()["total"] == 1
 
 
+def test_get_modal_direct_grab_tracks_download_verifies_and_files(tmp_path):
+    """Get Modal -> Choose release -> Grab creates a game_downloads row, verifies against DAT, and files."""
+    import hashlib
+    import zlib
+
+    from core.games import download_monitor
+    from core.games.search import GameSearchCandidate
+
+    rom_bytes = b"GET_MODAL_VERIFIED_ROM" * 16
+    crc = f"{zlib.crc32(rom_bytes) & 0xFFFFFFFF:08X}"
+    md5 = hashlib.md5(rom_bytes).hexdigest().upper()
+    sha1 = hashlib.sha1(rom_bytes).hexdigest().upper()
+
+    cmp_dat = f'''clrmamepro (
+\tname "Nintendo - Super Nintendo Entertainment System"
+)
+
+game (
+\tname "Super Metroid (USA)"
+\trom ( name "Super Metroid (USA).sfc" size {len(rom_bytes)} crc {crc} md5 {md5} sha1 {sha1} )
+)
+'''
+
+    class _FakeResp:
+        status_code = 200
+        text = cmp_dat
+
+    class _FakeHttp:
+        def get(self, url, timeout=25.0):
+            return _FakeResp()
+
+    lib = GamesLibrary(str(tmp_path / "games_library.db"), http=_FakeHttp())
+    lib_dir = tmp_path / "library"
+    dat_dir = tmp_path / "dats"
+    dl_dir = tmp_path / "downloaded"
+    lib_dir.mkdir()
+    dl_dir.mkdir()
+    downloaded_file = dl_dir / "Super Metroid (USA).sfc"
+    downloaded_file.write_bytes(rom_bytes)
+
+    lib.settings.update({
+        "igdb_client_id": "cid",
+        "igdb_client_secret": "csec",
+        "screenscraper_user": "user",
+        "screenscraper_password": "pw",
+        "library_folder": str(lib_dir),
+        "dat_folder": str(dat_dir),
+    })
+
+    # 1. Monitor _default_tick calls setup_state() cleanly (regression check)
+    with patch("api.games.get_games_library", return_value=lib):
+        tick = download_monitor._default_tick()
+        assert tick["active"] == 0
+
+    # 2. Simulate Get Modal Choose release -> Grab on an IGDB title (game_id=None)
+    cand = GameSearchCandidate(
+        source="torrent",
+        release_title="Super Metroid (USA).sfc",
+        ref_key="torrent:super-metroid-1",
+        download_url="magnet:?xt=urn:btih:abc123",
+        size_bytes=len(rom_bytes),
+        accepted=True,
+    )
+    lib._file_candidate_cache[cand.ref_key] = cand.to_dict()
+
+    with patch(
+        "core.games.acquisition.default_torrent_grabber",
+        return_value={"ok": True, "client_ref": "hash-abc123", "client_id": "qb"},
+    ):
+        grab = lib.grab_file_candidate(
+            cand.ref_key, system="snes", title="Super Metroid", game_id=None
+        )
+    assert grab["outcome"] == "grabbed"
+    assert grab["download"] is not None
+    dl_id = int(grab["download"]["id"])
+
+    # Still NOT in Library before verification
+    assert lib.library_page(owned=True)["total"] == 0
+
+    # 3. Verify and file completed download: auto-syncs DAT, matches stub -> DAT game, files ROM
+    verdict = lib.acquisition.verify_and_file_download(dl_id, downloaded_file)
+    assert verdict["outcome"] == "verified_and_filed"
+    assert lib.library_page(owned=True)["total"] == 1
+    assert lib.db.get_download(dl_id)["status"] == "completed"
+
+
+
 
 

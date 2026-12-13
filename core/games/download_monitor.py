@@ -31,7 +31,7 @@ def _default_tick() -> dict:
     from api.games import get_games_library
 
     lib = get_games_library()
-    if not lib.setup_status().get("ready"):
+    if not lib.setup_state().get("ready"):
         return {"active": 0}
     return lib.poll_downloads()
 

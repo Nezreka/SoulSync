@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -251,6 +252,13 @@ def default_path_resolver(reported_path: str | None, source: str, client_id: str
     return Path(reported_path)
 
 
+def _base_title_key(name: str | None) -> str:
+    """Normalize a game title for IGDB-stub -> DAT-entry matching (strip region/rev tags)."""
+    raw = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", str(name or ""))
+    raw = re.sub(r"[^a-z0-9]+", " ", raw.casefold()).strip()
+    return raw
+
+
 # ── Acquisition orchestrator ────────────────────────────────────────────────
 class GamesAcquisition:
     """Drives wishlist → search → grab → set extraction → DAT verify → file."""
@@ -271,6 +279,7 @@ class GamesAcquisition:
         soulseek_list_fn: Callable | None = None,
         path_resolver: Callable | None = None,
         slskd_download_dir: str | Path | None = None,
+        ensure_dat_fn: Callable[[str], dict] | None = None,
     ):
         self.db = db
         self.settings = settings
@@ -285,6 +294,7 @@ class GamesAcquisition:
         self._soulseek_list_fn = soulseek_list_fn or default_soulseek_list
         self._path_resolver = path_resolver or default_path_resolver
         self._slskd_download_dir = Path(slskd_download_dir) if slskd_download_dir else None
+        self._ensure_dat_fn = ensure_dat_fn
 
     # ── Upgrade & region helpers ────────────────────────────────────────
     def upgrade_reason_for_game(
@@ -649,6 +659,15 @@ class GamesAcquisition:
         system_code = str(dl["system_code"])
         game_id = int(dl["game_id"])
 
+        # Auto-sync the system's DAT catalog if it has not been ingested yet.
+        if self._ensure_dat_fn is not None:
+            sid_check = self.db.system_id_for_code(system_code)
+            if sid_check is None or self.db.catalog_counts(sid_check)["roms"] == 0:
+                try:
+                    self._ensure_dat_fn(system_code)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Auto-DAT sync before download verification failed for %s: %s", system_code, exc)
+
         # ── Path A: Cartridge Full-Set Extraction ───────────────────────
         if dl.get("is_set_pack"):
             if not allows_set_extraction(system_code):
@@ -771,6 +790,24 @@ class GamesAcquisition:
             r for r in scan_results
             if r.status == STATUS_VERIFIED and r.game_id == game_id
         ]
+        # If the download targeted a 0-ROM IGDB wishlist/Get-modal stub (e.g.
+        # "Chrono Trigger"), accept a DAT-verified ROM whose canonical base title
+        # matches (e.g. "Chrono Trigger (USA)") while still rejecting wrong games.
+        if not matched and not self.db.roms_for_game(game_id):
+            target_game = self.db.get_game(game_id)
+            target_key = _base_title_key((target_game or {}).get("name"))
+            if target_key:
+                matched = [
+                    r for r in scan_results
+                    if r.status == STATUS_VERIFIED and _base_title_key(r.game_name) == target_key
+                ]
+                if matched and matched[0].game_id is not None:
+                    stub_game_id = game_id
+                    game_id = int(matched[0].game_id)
+                    self.db.update_download(download_id, {"game_id": game_id})
+                    stub_wish = self.db.get_wishlist_for_game(stub_game_id)
+                    if stub_wish is not None:
+                        self.db.update_wishlist_item(stub_wish["id"], {"status": "fulfilled"})
 
         if not matched:
             if scan_results:

@@ -26594,6 +26594,13 @@ try:
 except Exception:
     logger.warning("could not start the video download monitor at boot", exc_info=True)
 
+# Resume games downloads at boot (mirrors video download monitor).
+try:
+    from core.games.download_monitor import ensure_started as _ensure_games_download_monitor
+    _ensure_games_download_monitor(wake=False)
+except Exception:
+    logger.warning("could not start the games download monitor at boot", exc_info=True)
+
 # the video import folder's automatic pass (#2129). it checks its own setting
 # every pass, so it costs a sleep when the folder isn't set up.
 try:

@@ -702,11 +702,61 @@ class GamesLibrary:
                 "download": None,
             }
 
-        download_row = None
+        from core.games.systems import get_system_spec
+
+        spec = get_system_spec(system)
+        canonical_system = spec.code if spec is not None else (system or "snes").strip().lower()
+
+        resolved_game_id: int | None = None
         if game_id is not None and self.db.get_game(game_id) is not None:
+            resolved_game_id = int(game_id)
+        elif title.strip():
+            # Ensure a tracking row exists so direct Get-modal grabs for IGDB titles
+            # ALWAYS land in game_downloads, show on Downloads -> Games, and get
+            # polled, DAT hash-verified, and filed automatically.
+            clean_title = title.strip()
+            hits = self.search_catalog(clean_title, canonical_system)
+            low = clean_title.casefold()
+            for h in hits:
+                if h["name"].strip().casefold().startswith(low):
+                    resolved_game_id = int(h["id"])
+                    break
+            if resolved_game_id is None:
+                from core.games.igdb import PLATFORM_LABELS
+
+                sys_name = (
+                    spec.name
+                    if spec
+                    else PLATFORM_LABELS.get(canonical_system, canonical_system.upper())
+                )
+                sys_id = self.db.upsert_system(
+                    canonical_system,
+                    sys_name,
+                    dat_source=dat_source_for(canonical_system),
+                )
+                with self.db.connect() as conn:
+                    existing = conn.execute(
+                        "SELECT id FROM games WHERE system_id = ? AND name = ?",
+                        (sys_id, clean_title),
+                    ).fetchone()
+                    if existing is not None:
+                        resolved_game_id = int(existing["id"])
+                    else:
+                        cur = conn.execute(
+                            "INSERT INTO games (system_id, name, catalog_source) "
+                            "VALUES (?, ?, 'wishlist')",
+                            (sys_id, clean_title),
+                        )
+                        resolved_game_id = int(cur.lastrowid)
+                        conn.commit()
+
+        download_row = None
+        if resolved_game_id is not None:
+            wish = self.db.get_wishlist_for_game(resolved_game_id)
             download_row = self.db.create_download({
-                "game_id": int(game_id),
-                "system_code": system,
+                "wishlist_id": wish["id"] if wish else None,
+                "game_id": resolved_game_id,
+                "system_code": canonical_system,
                 "source": cand.source,
                 "release_title": cand.release_title,
                 "indexer_id": cand.indexer_id,
@@ -719,8 +769,11 @@ class GamesLibrary:
                 "size_bytes": cand.size_bytes,
                 "is_set_pack": 1 if cand.is_set_pack else 0,
                 "status": "downloading",
+                "tried_refs_json": json.dumps([cand.ref_key]),
                 "adopted": 1 if dispatch.get("adopted") else 0,
             })
+            if wish is not None:
+                self.db.update_wishlist_item(wish["id"], {"status": "downloading"})
         return {
             "outcome": "grabbed",
             "reason": f"Sent to {cand.source} client ({cand.release_title})",
@@ -1176,7 +1229,11 @@ class GamesLibrary:
     def acquisition(self) -> GamesAcquisition:
         """The acquisition engine (wishlist -> Prowlarr/Soulseek -> DAT verify -> file)."""
         if self._acquisition is None:
-            self._acquisition = GamesAcquisition(self.db, self.settings)
+            self._acquisition = GamesAcquisition(
+                self.db,
+                self.settings,
+                ensure_dat_fn=self.ensure_system_dat,
+            )
         return self._acquisition
 
     def list_wishlist(
