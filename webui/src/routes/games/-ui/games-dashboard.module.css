@@ -1,0 +1,482 @@
+/* Games dashboard pieces inside the shared #dashboard-page.dash-room shell.
+   Everything else (hero sweep, greeting, numbers, library console strip, orb
+   stage, board grid, card headers, tiles, rails, footer) comes straight from
+   dashboard-premier.css so Music, Video and Games read as one product. */
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ── system completeness grid inside the Systems board card ─────────────── */
+.systemsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
+  gap: 10px;
+}
+
+.systemTile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 13px 14px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-card);
+  background: var(--elev-a03);
+  color: inherit;
+  text-decoration: none;
+  transition:
+    border-color var(--dur-quick) ease,
+    background var(--dur-quick) ease,
+    transform var(--dur-quick) ease;
+}
+
+.systemTile:hover {
+  border-color: rgba(var(--accent-rgb), 0.45);
+  background: var(--elev-a06);
+  transform: translateY(-2px);
+}
+
+.systemHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.systemName {
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-bright);
+  font-size: 13.5px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.systemPct {
+  flex: none;
+  color: var(--accent-light-ink);
+  font-size: 13px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar {
+  height: 5px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--elev-a10);
+}
+
+.barFill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: rgb(var(--accent-rgb));
+  transition: width var(--dur-base) ease;
+}
+
+.systemMeta {
+  margin: 0;
+  color: var(--fg-a55);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.emptyNote {
+  margin: 0;
+  color: var(--fg-a55);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* ── BIOS alert banner in room-top ──────────────────────────────────────── */
+.biosAlert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 13px 18px;
+  border: 1px solid rgba(var(--warn-rgb), 0.38);
+  border-radius: var(--radius-lg);
+  background: rgba(var(--warn-rgb), 0.08);
+  color: var(--text-bright);
+  font-size: 13px;
+}
+
+.biosAlertLink {
+  padding: 6px 14px;
+  border: 1px solid rgba(var(--warn-rgb), 0.5);
+  border-radius: var(--radius-pill);
+  color: var(--text-bright);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.biosAlertLink:hover {
+  background: rgba(var(--warn-rgb), 0.16);
+}
+
+/* ── count tiles on the right of row 1 (matching video-rail CountTiles) ─── */
+.tiles {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+}
+
+.tile {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-card);
+  background: var(--elev-a03);
+  color: inherit;
+  text-align: left;
+  text-decoration: none;
+  white-space: normal;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-quick) ease,
+    background var(--dur-quick) ease,
+    transform var(--dur-quick) ease;
+}
+
+.tile:hover {
+  border-color: rgba(var(--accent-rgb), 0.45);
+  background: var(--elev-a06);
+  transform: translateY(-1px);
+}
+
+.tileLead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.tileSub {
+  color: var(--fg-a55);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: normal;
+}
+
+/* ── compact import row inside the Import board card ────────────────────── */
+.importDesc {
+  margin: 0;
+  color: var(--fg-a55);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.importControls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.importInput {
+  flex: 1 1 200px;
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--line-a12);
+  border-radius: var(--radius-control);
+  background: var(--well-a35);
+  color: var(--text-bright);
+  font-size: 13px;
+}
+
+.importSelect {
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--line-a12);
+  border-radius: var(--radius-control);
+  background: var(--well-a35);
+  color: var(--text-bright);
+  font-size: 13px;
+}
+
+.importBtn {
+  height: 38px;
+  padding: 0 18px;
+  border: 1px solid rgba(var(--accent-rgb), 0.55);
+  border-radius: var(--radius-pill);
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--text-bright);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background var(--dur-quick) ease,
+    border-color var(--dur-quick) ease;
+}
+
+.importBtn:hover:not(:disabled) {
+  background: rgba(var(--accent-rgb), 0.3);
+  border-color: rgba(var(--accent-rgb), 0.85);
+}
+
+.importBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* ── downloads & server load metrics card ───────────────────────────────── */
+.statRows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.statRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-a07);
+  border-radius: var(--radius-md);
+  background: var(--elev-a02);
+  font-size: 12.5px;
+  color: var(--fg-a70);
+}
+
+.statRow b {
+  color: var(--text-bright);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── watching now cards in room-top rail ────────────────────────────────── */
+.liveGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.liveCard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 15px;
+  border: 1px solid rgba(var(--accent-rgb), 0.32);
+  border-radius: var(--radius-card);
+  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.12), var(--elev-a03));
+}
+
+.liveTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-bright);
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.liveMeta {
+  margin-top: 3px;
+  color: var(--fg-a55);
+  font-size: 12px;
+}
+
+.liveActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.pillBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 13px;
+  border: 1px solid rgba(var(--accent-rgb), 0.5);
+  border-radius: var(--radius-pill);
+  background: rgba(var(--accent-rgb), 0.18);
+  color: var(--text-bright);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.pillBtn:hover {
+  background: rgba(var(--accent-rgb), 0.32);
+}
+
+.pillBtnGhost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 12px;
+  border: 1px solid var(--line-a14);
+  border-radius: var(--radius-pill);
+  background: var(--elev-a04);
+  color: var(--text-bright);
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.pillBtnGhost:hover {
+  background: var(--elev-a09);
+}
+
+/* ── recently imported horizontal rail (matching music/video rails) ─────── */
+.recentRail {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.recentCard {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 13px 14px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-card);
+  background: var(--elev-a03);
+  color: inherit;
+  text-decoration: none;
+  transition:
+    border-color var(--dur-quick) ease,
+    background var(--dur-quick) ease,
+    transform var(--dur-quick) ease;
+}
+
+.recentCard:hover {
+  border-color: rgba(var(--accent-rgb), 0.45);
+  background: var(--elev-a06);
+  transform: translateY(-2px);
+}
+
+.recentName {
+  overflow: hidden;
+  color: var(--text-bright);
+  font-size: 13.5px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recentRom {
+  overflow: hidden;
+  color: var(--fg-a55);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recentTag {
+  align-self: flex-start;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-light-ink);
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* ── Manage Workers dialog (identical role to Music & Video worker modal) ─ */
+.modalBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: var(--black-a70);
+  backdrop-filter: blur(8px);
+}
+
+.modalCard {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 540px;
+  padding: 22px;
+  border: 1px solid var(--line-a14);
+  border-radius: var(--radius-xl);
+  background: var(--surface-elevated);
+  box-shadow: 0 24px 60px var(--black-a60);
+}
+
+.modalHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.modalTitle {
+  margin: 0;
+  color: var(--text-bright);
+  font-size: 17px;
+  font-weight: 750;
+}
+
+.modalSub {
+  margin: 4px 0 0;
+  color: var(--fg-a55);
+  font-size: 12.5px;
+}
+
+.workerRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-card);
+  background: var(--elev-a03);
+}
+
+.workerName {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-bright);
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.workerMeta {
+  margin-top: 3px;
+  color: var(--fg-a55);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.modalFoot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 6px;
+  border-top: 1px solid var(--line-a08);
+}

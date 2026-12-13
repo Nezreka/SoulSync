@@ -304,6 +304,10 @@ class GamesLibrary:
         totals["completeness"] = (
             round(totals["owned_games"] / totals["games"], 4) if totals["games"] else 0.0
         )
+        owned_systems = {s["code"] for s in systems if s["owned_games"] > 0}
+        bios_warnings = [
+            w for w in self.bios_checklist()["warnings"] if w["system"] in owned_systems
+        ]
         return {
             "systems": systems,
             "totals": totals,
@@ -312,7 +316,7 @@ class GamesLibrary:
             "downloads": self.db.download_counts(),
             "watching_now": self.sessions.list_sessions(active_only=True),
             "continue_playing": self.saves.continue_playing_games(profile_id=1),
-            "bios_warnings": self.bios_checklist()["warnings"],
+            "bios_warnings": bios_warnings,
             "server_load": self.sessions.server_load_summary(),
         }
 

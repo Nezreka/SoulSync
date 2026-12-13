@@ -151,6 +151,15 @@ def test_games_api_enforces_games_access_and_max_rating(tmp_path, monkeypatch):
     admin_res = client.get("/api/games/library").get_json()
     assert admin_res["total"] == 3
 
+    # 4. Enrichment workers endpoint reports only IGDB & ScreenScraper and toggles pause/resume
+    workers = client.get("/api/games/enrichment/status-all").get_json()["services"]
+    assert set(workers) == {"igdb", "screenscraper"}
+    assert workers["igdb"]["enabled"] is True and workers["igdb"]["paused"] is False
+    paused = client.post("/api/games/enrichment/igdb/pause").get_json()["services"]
+    assert paused["igdb"]["paused"] is True
+    resumed = client.post("/api/games/enrichment/igdb/resume").get_json()["services"]
+    assert resumed["igdb"]["paused"] is False
+
 
 def test_games_is_last_in_ui_features_more_and_onboarding_checklist():
     more_ids = [f["id"] for f in uf.FEATURES if f["group"] == "more"]

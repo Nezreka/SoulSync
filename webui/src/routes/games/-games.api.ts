@@ -96,6 +96,37 @@ export async function enrichGamesCatalog(system?: string): Promise<{
   return readJson(apiClient.post('games/enrich', { json: system ? { system } : {} }));
 }
 
+export interface GamesWorkerState {
+  service: 'igdb' | 'screenscraper';
+  enabled: boolean;
+  running: boolean;
+  paused: boolean;
+  idle: boolean;
+  current_item: { type?: string; name?: string } | null;
+  progress: { games?: { matched: number; total: number } };
+  stats: { matched: number; not_found: number; errors: number };
+}
+
+export interface GamesWorkersPayload {
+  services: {
+    igdb: GamesWorkerState;
+    screenscraper: GamesWorkerState;
+  };
+}
+
+export async function fetchGamesWorkers(): Promise<GamesWorkersPayload> {
+  return readJson<GamesWorkersPayload>(apiClient.get('games/enrichment/status-all'));
+}
+
+export async function runGamesWorkerAction(
+  service: 'igdb' | 'screenscraper',
+  action: 'pause' | 'resume' | 'run',
+): Promise<GamesWorkersPayload> {
+  return readJson<GamesWorkersPayload>(
+    apiClient.post(`games/enrichment/${service}/${action}`, { json: {} }),
+  );
+}
+
 export interface GamesWishlistParams {
   system?: string;
   status?: string;

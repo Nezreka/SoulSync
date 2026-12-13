@@ -17,12 +17,71 @@ a 400, not a 500 from a .get() on a list.
 
 from __future__ import annotations
 
+import threading
+
 from flask import jsonify
 
 from core.profile_context import admin_only
 from utils.logging_config import get_logger
 
 logger = get_logger("games_api.actions")
+
+_VALID_WORKERS = ("igdb", "screenscraper")
+_worker_lock = threading.Lock()
+_worker_running: dict[str, bool] = {"igdb": False, "screenscraper": False}
+
+
+def _worker_status_payload(library) -> dict:
+    """Status snapshot for the Games enrichment workers (IGDB + ScreenScraper).
+
+    Mirrors Video's /api/video/enrichment/status-all shape so the dashboard
+    orbs, tooltips, pause/resume clicks, and Manage Workers modal behave
+    identically across Music, Video, and Games.
+    """
+    settings = library.settings
+    with library.db.connect() as conn:
+        total_games = int(conn.execute("SELECT COUNT(*) FROM games").fetchone()[0])
+        igdb_matched = int(
+            conn.execute("SELECT COUNT(*) FROM game_metadata WHERE igdb_id IS NOT NULL").fetchone()[0]
+        )
+        igdb_no_match = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM game_metadata WHERE enrichment_state = 'no_match'"
+            ).fetchone()[0]
+        )
+        igdb_errors = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM game_metadata WHERE enrichment_state = 'failed'"
+            ).fetchone()[0]
+        )
+        ss_matched = int(
+            conn.execute(
+                "SELECT COUNT(DISTINCT game_id) FROM game_art WHERE source = 'screenscraper'"
+            ).fetchone()[0]
+        )
+
+    def _entry(svc: str, enabled: bool, matched: int, not_found: int, errors: int) -> dict:
+        paused = library.db.get_setting(f"worker_paused_{svc}", "0") == "1"
+        with _worker_lock:
+            running = bool(_worker_running.get(svc, False))
+        complete = bool(enabled and not running and not paused and total_games > 0 and matched >= total_games)
+        return {
+            "service": svc,
+            "enabled": enabled,
+            "running": running,
+            "paused": paused,
+            "idle": complete,
+            "current_item": None,
+            "progress": {"games": {"matched": matched, "total": total_games}},
+            "stats": {"matched": matched, "not_found": not_found, "errors": errors},
+        }
+
+    return {
+        "services": {
+            "igdb": _entry("igdb", bool(settings.igdb_configured), igdb_matched, igdb_no_match, igdb_errors),
+            "screenscraper": _entry("screenscraper", bool(settings.screenscraper_configured), ss_matched, 0, 0),
+        }
+    }
 
 
 def register_routes(bp):
@@ -81,3 +140,43 @@ def register_routes(bp):
             logger.exception("games enrichment failed for game %s", game_id)
             return jsonify({"error": "enrichment failed"}), 500
         return jsonify(outcome)
+
+    @bp.route("/enrichment/status-all", methods=["GET"])
+    @admin_only
+    def games_enrichment_status_all():
+        from . import get_games_library
+
+        return jsonify(_worker_status_payload(get_games_library()))
+
+    @bp.route("/enrichment/<svc>/<action>", methods=["POST"])
+    @admin_only
+    def games_enrichment_worker_action(svc: str, action: str):
+        from . import get_games_library
+
+        if svc not in _VALID_WORKERS:
+            return jsonify({"error": f"unknown games enrichment worker: {svc}"}), 404
+        if action not in ("pause", "resume", "run"):
+            return jsonify({"error": f"unknown action: {action}"}), 400
+        library = get_games_library()
+        if action == "pause":
+            library.db.set_setting(f"worker_paused_{svc}", "1")
+        elif action == "resume":
+            library.db.set_setting(f"worker_paused_{svc}", "0")
+        elif action == "run":
+            library.db.set_setting(f"worker_paused_{svc}", "0")
+            with _worker_lock:
+                already = _worker_running.get(svc, False)
+                if not already:
+                    _worker_running[svc] = True
+            if not already:
+                def _run():
+                    try:
+                        library.enrich_catalog()
+                    except Exception:  # noqa: BLE001
+                        logger.exception("games background enrichment failed for %s", svc)
+                    finally:
+                        with _worker_lock:
+                            _worker_running[svc] = False
+
+                threading.Thread(target=_run, daemon=True, name=f"games-enrich-{svc}").start()
+        return jsonify(_worker_status_payload(library))

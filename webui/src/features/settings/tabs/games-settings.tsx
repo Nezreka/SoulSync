@@ -613,20 +613,30 @@ export function GamesLibraryFolders({ open = false }: { open?: boolean }) {
             placeholder="/app/games/bios"
           />
         </Row>
-        <Row label="Cores folder" htmlFor="games-cores-folder" wide>
+        <Row
+          label="Cores folder"
+          htmlFor="games-cores-folder"
+          help="Optional — SoulSync stores downloaded cores in config/games_cores automatically unless you override it here."
+          wide
+        >
           <PathField
             id="games-cores-folder"
             value={coresDir}
             onChange={setCoresDir}
-            placeholder="/app/config/games_cores"
+            placeholder="Automatic (config/games_cores)"
           />
         </Row>
-        <Row label="Saves & states folder" htmlFor="games-saves-folder" wide>
+        <Row
+          label="Saves & states folder"
+          htmlFor="games-saves-folder"
+          help="Optional — SoulSync stores per-profile SRAM and save states in config/games_saves automatically unless you override it here."
+          wide
+        >
           <PathField
             id="games-saves-folder"
             value={savesDir}
             onChange={setSavesDir}
-            placeholder="/app/config/games_saves"
+            placeholder="Automatic (config/games_saves)"
           />
         </Row>
         <Row

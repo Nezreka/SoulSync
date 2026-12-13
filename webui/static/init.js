@@ -216,8 +216,9 @@ function applyWorkerOrbsSetting(enabled) {
             window.workerOrbs.setPage('_disabled');
         }
     }
-    // the video orbs read the same flag and decide for themselves
+    // the video and games orbs read the same flag and decide for themselves
     if (window.videoWorkerOrbs) window.videoWorkerOrbs.refresh();
+    if (window.gamesWorkerOrbs) window.gamesWorkerOrbs.refresh();
 }
 
 // (initAccentColorListeners lived here. The Appearance tab is React now and
@@ -316,6 +317,7 @@ function applyMaxPerformance(enabled) {
         }
     }
     if (window.videoWorkerOrbs) window.videoWorkerOrbs.refresh();
+    if (window.gamesWorkerOrbs) window.gamesWorkerOrbs.refresh();
     _syncMaxPerfDependentToggles(enabled);
 }
 

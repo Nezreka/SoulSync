@@ -1582,7 +1582,8 @@ body.max-performance #dashboard-page.dash-room .room-backdrop {
     margin: 0;
 }
 #dashboard-page.dash-room .room-board > .weekly-digest,
-#dashboard-page.dash-room .room-board > [data-card='sync'] {
+#dashboard-page.dash-room .room-board > [data-card='sync'],
+#dashboard-page.dash-room .room-board > [data-card='systems'] {
     grid-column: span 7;
 }
 /* the video dashboard's board: its week leads the first row, and its count
@@ -2810,6 +2811,8 @@ body.max-performance #dashboard-page.dash-room .dash-tile-sub::before {
     #dashboard-page.dash-room .room-board > *,
     #dashboard-page.dash-room .room-board > .weekly-digest,
     #dashboard-page.dash-room .room-board > [data-card='sync'],
+    #dashboard-page.dash-room .room-board > [data-card='systems'],
+    #dashboard-page.dash-room .room-board > [data-card='week'],
     #dashboard-page.dash-room .room-board > :only-child,
     #dashboard-page.dash-room .room-board > :last-child:nth-child(odd) {
         grid-column: auto;
