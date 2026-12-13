@@ -414,12 +414,48 @@ class _Run:
 
     def _prime(self) -> bytes:
         buf = bytearray()
-        while len(buf) < PRIME_BYTES:
-            chunk = self.proc.stdout.read(CHUNK)
-            if not chunk:
-                break
-            buf += chunk
+        stop = self._watch_gpu_decode(buf)
+        try:
+            while len(buf) < PRIME_BYTES:
+                chunk = self.proc.stdout.read(CHUNK)
+                if not chunk:
+                    break
+                buf += chunk
+        finally:
+            stop.set()
         return bytes(buf)
+
+    def _watch_gpu_decode(self, buf: bytearray):
+        """a GPU decode the GPU can't do doesn't end: ffmpeg says so for
+        every frame and writes nothing, and this read waited forever (Dec 13
+        2026, AV1 on a GTX 1080). while nothing has come out, the run is
+        stopped when ffmpeg says the GPU refused or after a stall, and the
+        CPU retry (_fall_back) takes over"""
+        import threading
+        stop = threading.Event()
+        job = self.job
+        if not job or not job.hw_decode or not job.cpu_cmd:
+            return stop
+        from core.player import hwaccel
+        proc, began = self.proc, time.monotonic()
+
+        def watch():
+            while not stop.wait(1.0):
+                if buf or proc.poll() is not None:
+                    return
+                stalled = time.monotonic() - began >= hwaccel.DECODE_STALL_SECONDS
+                refused = self.err_file is not None and hwaccel.decode_refused(_err_tail(self.err_file))
+                if stalled or refused:
+                    logger.info("the GPU isn't decoding this stream (%s): retrying on the CPU",
+                                "it said it can't" if refused else "no output")
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+                    return
+
+        threading.Thread(target=watch, name="gpu-decode-watch", daemon=True).start()
+        return stop
 
     def _failed(self) -> bool:
         try:

@@ -683,11 +683,35 @@ def write_podcast_episode_sidecars(
 # Video Remux for TV Media Servers (Plex / Jellyfin / Emby)
 # ---------------------------------------------------------------------------
 
+def real_binary(path: Optional[str]) -> Optional[str]:
+    """the program a launcher shim starts, else ``path`` itself.
+
+    scoop (Windows) puts ``shims\\ffmpeg.exe`` on PATH: a small program that
+    starts the real ffmpeg as its child. stopping a conversion killed the shim
+    and the real ffmpeg kept running, hours later, holding a GPU slot and the
+    file (Dec 13 2026). the shim names its target in ``ffmpeg.shim``"""
+    if not path:
+        return path
+    try:
+        shim = Path(path).with_suffix(".shim")
+        if not shim.is_file():
+            return path
+        for line in shim.read_text(encoding="utf-8", errors="replace").splitlines():
+            key, _, value = line.partition("=")
+            if key.strip().lower() == "path":
+                target = value.strip().strip('"')
+                if target and Path(target).is_file():
+                    return target
+    except OSError:
+        pass
+    return path
+
+
 def find_ffmpeg_binary() -> Optional[str]:
     """Locate the ffmpeg executable on PATH or in standard tools directories."""
     which_bin = shutil.which("ffmpeg") or shutil.which("ffmpeg.exe")
     if which_bin:
-        return which_bin
+        return real_binary(which_bin)
 
     cwd = Path.cwd()
     candidates = [
