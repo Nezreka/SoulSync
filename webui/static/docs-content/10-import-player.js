@@ -460,6 +460,8 @@ Open **Player → Settings → Live TV** to add a tuner or playlist:
 
 **Shared tuners**: when several people watch the same channel, SoulSync relays one shared HLS stream instead of taking a second tuner. When the last viewer leaves, the tuner is released automatically.
 
+**In the guide**: live channels have their own **Live TV** rows on the same timeline as SoulSync's channels, with their real listings: Earlier and Later, the find box, Favorites and On Now all reach them. Pick what's airing to watch it; a later program shows in the panel above. **Show** beside the filters picks every channel, Live TV only or SoulSync channels only, remembered on that screen. An admin can hide a whole source from the guide under Live TV settings (playlists, antenna tuners, SoulSync's channels, channels people made); it stays set up.
+
 **Guide data**: under the sources, **Guide data** shows each guide feed's last and next refresh, its last error (with any password or token taken out), how many programs it holds and how far the listings run. Feeds refresh on their own every 12 hours; pick another interval there, or **Refresh now**. A feed published in the wrong time zone gets a **Time shift** in half hours, applied at once. Each channel says how it found its listings (its guide id, \`tvg-id\`, number or name) with what's on now and next; tick **Only channels without listings** to see what didn't match and type or pick its guide id from the feed's ids. A guide id you set is kept across refreshes.
 `
         },

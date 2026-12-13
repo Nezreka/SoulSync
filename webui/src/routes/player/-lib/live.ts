@@ -311,3 +311,28 @@ export async function setLiveRefreshHours(
 ): Promise<{ success: boolean; refresh_hours: number }> {
   return readJson(apiClient.put('live/settings', { json: { refresh_hours: hours } }));
 }
+
+// ── which channel sources the guide shows (#2673) ──────────────────────────
+
+export interface GuideSources {
+  /** imported M3U / IPTV channels */
+  iptv: boolean;
+  /** antenna tuners (HDHomeRun) */
+  ota: boolean;
+  /** the channels SoulSync makes from the library */
+  generated: boolean;
+  /** channels people made (Make a channel) */
+  custom: boolean;
+}
+
+export async function fetchGuideSources(): Promise<GuideSources> {
+  const res = await readJson<{ sources?: GuideSources }>(apiClient.get('live/guide-sources'));
+  return res.sources ?? { iptv: true, ota: true, generated: true, custom: true };
+}
+
+export async function saveGuideSources(patch: Partial<GuideSources>): Promise<GuideSources> {
+  const res = await readJson<{ sources: GuideSources }>(
+    apiClient.put('live/guide-sources', { json: patch }),
+  );
+  return res.sources;
+}

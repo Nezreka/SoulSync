@@ -127,3 +127,27 @@ def test_routes_shift_a_source_and_set_the_interval(tmp_path, monkeypatch):
     assert c.put("/api/live/settings", json={"refresh_hours": 0}).status_code == 400
     body = c.get("/api/live/epg-health").get_json()
     assert body["sources"][0]["offset_minutes"] == 90 and body["refresh_hours"] == 6.0
+
+
+def test_guide_sources_default_on_and_an_admin_hides_one(tmp_path, monkeypatch):
+    """#2673: which channel sources the guide shows"""
+    from flask import Flask
+
+    import api.live as live_api
+    db = _db(tmp_path)
+    monkeypatch.setattr(live_api, "_db", lambda: db)
+    app = Flask(__name__)
+    app.register_blueprint(live_api.create_live_blueprint())
+
+    @app.before_request
+    def _admin():
+        from flask import g
+        g.profile_id = 1
+        g.is_admin = True
+
+    c = app.test_client()
+    assert c.get("/api/live/guide-sources").get_json()["sources"] == {
+        "iptv": True, "ota": True, "generated": True, "custom": True}
+    r = c.put("/api/live/guide-sources", json={"generated": False, "nonsense": False})
+    assert r.get_json()["sources"] == {"iptv": True, "ota": True, "generated": False, "custom": True}
+    assert c.get("/api/live/guide-sources").get_json()["sources"]["generated"] is False

@@ -148,6 +148,39 @@ def live_settings():
     return jsonify({"success": True, "refresh_hours": health.refresh_hours(db)})
 
 
+GUIDE_SOURCES_KEY = "guide_sources"
+GUIDE_SOURCE_NAMES = ("iptv", "ota", "generated", "custom")
+
+
+def _guide_sources(db) -> dict:
+    """which channel sources the guide shows (#2673): imported iptv (m3u),
+    antenna tuners (hdhomerun), the channels soulsync makes from the library,
+    and the ones people made. all on until an admin hides one; hiding keeps
+    the source set up"""
+    saved = store.get_setting(db, GUIDE_SOURCES_KEY, {}) or {}
+    return {k: bool(saved.get(k, True)) for k in GUIDE_SOURCE_NAMES}
+
+
+@bp.route("/api/live/guide-sources", methods=["GET"])
+@device_playback
+@requires_any(*VIEWER_SECTIONS)
+def live_guide_sources():
+    return jsonify({"success": True, "sources": _guide_sources(_db())})
+
+
+@bp.route("/api/live/guide-sources", methods=["PUT"])
+@admin_only
+def live_guide_sources_save():
+    body = request.get_json(silent=True) or {}
+    db = _db()
+    now = _guide_sources(db)
+    for k in GUIDE_SOURCE_NAMES:
+        if k in body:
+            now[k] = bool(body[k])
+    store.set_setting(db, GUIDE_SOURCES_KEY, now)
+    return jsonify({"success": True, "sources": now})
+
+
 @bp.route("/api/live/hdhomerun/discover", methods=["POST"])
 @admin_only
 def live_hdhomerun_discover():

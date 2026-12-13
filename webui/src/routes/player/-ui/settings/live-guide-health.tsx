@@ -10,6 +10,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import {
   fetchEpgHealth,
+  fetchGuideSources,
+  saveGuideSources,
+  type GuideSources,
   refreshLiveSource,
   setLiveRefreshHours,
   setLiveSourceOffset,
@@ -51,6 +54,13 @@ export function LiveGuideHealth({ version }: { version: number }) {
   const [busy, setBusy] = useState(false);
   const [onlyUnmatched, setOnlyUnmatched] = useState(true);
   const [find, setFind] = useState('');
+  const [sources, setSources] = useState<GuideSources | null>(null);
+
+  useEffect(() => {
+    void fetchGuideSources()
+      .then(setSources)
+      .catch(() => setSources(null));
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -154,6 +164,39 @@ export function LiveGuideHealth({ version }: { version: number }) {
           channel finds its listings by its guide id, then its tvg-id, number or name.
         </p>
         {error ? <p className={p.liveError}>{error}</p> : null}
+        {sources ? (
+          <div className={p.liveItemText}>
+            <span className={p.liveItemName}>In the guide</span>
+            <span className={p.liveItemMeta}>
+              Hide a source and its channels leave the guide for everyone; it stays set up here.
+            </span>
+            <div className={p.buttons}>
+              {(
+                [
+                  ['iptv', 'Playlists (M3U)'],
+                  ['ota', 'Antenna tuners'],
+                  ['generated', "SoulSync's channels"],
+                  ['custom', 'Channels people made'],
+                ] as [keyof GuideSources, string][]
+              ).map(([key, label]) => (
+                <label key={key} className={p.liveItemMeta}>
+                  <input
+                    type="checkbox"
+                    checked={sources[key]}
+                    disabled={busy}
+                    onChange={(e) =>
+                      void run(async () =>
+                        setSources(await saveGuideSources({ [key]: e.target.checked })),
+                      )
+                    }
+                    data-nav
+                  />{' '}
+                  {label}
+                </label>
+              ))}
+            </div>
+          </div>
+        ) : null}
 
         {guideSources.length ? (
           <div className={p.liveList}>

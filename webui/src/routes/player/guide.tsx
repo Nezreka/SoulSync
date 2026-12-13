@@ -34,7 +34,14 @@ import {
 } from './-lib/guide';
 import { guideScheduleOptions, sharedCommercials } from './-lib/guide-schedule';
 import { albumArtwork } from './-lib/images';
-import { fetchLiveChannels, fetchLivePrograms, type LiveChannel } from './-lib/live';
+import {
+  fetchGuideSources,
+  fetchLiveChannels,
+  fetchLivePrograms,
+  type GuideSources,
+  type LiveChannel,
+} from './-lib/live';
+import { liveChannelToGuideChannel, liveSchedule } from './-lib/live-guide';
 import { premieresFor } from './-lib/premieres';
 import {
   hashSeed,
@@ -127,6 +134,10 @@ function useMusicPool(enabled: boolean) {
     [songs.data],
   );
 }
+
+/** what a viewer picked to see in the guide (#2673), kept on this screen */
+type SourceView = 'all' | 'live' | 'soulsync';
+const SOURCE_VIEW_KEY = 'ss-guide-sources';
 
 function useFavorites() {
   const queryClient = useQueryClient();
@@ -404,9 +415,6 @@ function GuidePage() {
   );
 
   const { from, to } = guideWindow(now, offset);
-  // the live channels follow the guide's time (#2670): what airs at the
-  // start of the window when it is moved off now
-  const liveAt = (offset === 0 ? now : Math.max(now, from)) / 1000;
   // a schedule only changes when the window or the half hour does
   const halfHour = Math.floor(now / 1_800_000);
   const schedules = useMemo(() => {
@@ -426,20 +434,67 @@ function GuidePage() {
     return map;
   }, [channels, from, to, halfHour]);
 
+  // live tv on the same timeline (#2672): each channel's real airings, keyed
+  // like any channel. what the admin lets the guide show, and what this
+  // viewer picked: everything, live tv only, or soulsync's channels (#2673)
+  const sourcesQ = useQuery({
+    queryKey: ['player', 'live-guide-sources'],
+    queryFn: fetchGuideSources,
+    staleTime: 60_000,
+    retry: false,
+    enabled: (liveChannelsQuery.data?.length ?? 0) > 0,
+  });
+  const allowed: GuideSources = sourcesQ.data ?? {
+    iptv: true,
+    ota: true,
+    generated: true,
+    custom: true,
+  };
+  const [sourceView, setSourceViewState] = useState<SourceView>(() => {
+    try {
+      const v = window.localStorage.getItem(SOURCE_VIEW_KEY);
+      return v === 'live' || v === 'soulsync' ? v : 'all';
+    } catch {
+      return 'all';
+    }
+  });
+  const setSourceView = (v: SourceView) => {
+    setSourceViewState(v);
+    try {
+      window.localStorage.setItem(SOURCE_VIEW_KEY, v);
+    } catch {
+      /* private mode: it opens on everything */
+    }
+  };
+  const liveGuide = useMemo(() => {
+    const programs = liveProgramsQuery.data ?? {};
+    return (liveChannelsQuery.data ?? [])
+      .filter((ch) => (ch.source_kind === 'hdhomerun' ? allowed.ota : allowed.iptv))
+      .map((ch) => {
+        const progs = programs[ch.id] ?? programs[ch.effective_epg_id] ?? [];
+        const channel = liveChannelToGuideChannel(ch, progs);
+        return { channel, schedule: liveSchedule(channel, progs) };
+      });
+  }, [liveChannelsQuery.data, liveProgramsQuery.data, allowed.ota, allowed.iptv]);
+  const allSchedules = useMemo(() => {
+    if (!liveGuide.length) return schedules;
+    const map = new Map(schedules);
+    for (const l of liveGuide) map.set(l.channel.id, l.schedule);
+    return map;
+  }, [schedules, liveGuide]);
+  const hasLive = liveGuide.length > 0;
+  const showLive = hasLive && sourceView !== 'soulsync';
+  const showOwn = !hasLive || sourceView !== 'live';
+  const ownAllowed = (c: Channel) =>
+    c.kind === 'rule' || c.kind === 'server' ? allowed.custom : allowed.generated;
+
   const [find, setFind] = useState('');
-  const shown = channels.filter(
+  const shown = (showOwn ? channels.filter(ownAllowed) : []).filter(
     (c) => matchesFilter(c, filter, favorites.set) && channelMatches(c, find),
   );
-  // the find box reaches the live channels too, by name or number (#2670)
-  const liveShown = (liveChannelsQuery.data ?? []).filter((ch) => {
-    const q = find.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      String(ch.display_name ?? '')
-        .toLowerCase()
-        .includes(q) || String(ch.guide_number ?? '').toLowerCase() === q
-    );
-  });
+  const liveRows = (showLive ? liveGuide.map((l) => l.channel) : []).filter(
+    (c) => matchesFilter(c, filter, favorites.set) && channelMatches(c, find),
+  );
   const groups = [
     ...(filter === 'all' && favorites.list.length
       ? [
@@ -447,11 +502,16 @@ function GuidePage() {
             kind: 'favorites',
             label: 'Favorites',
             channels: favorites.list
-              .map((id) => channels.find((c) => c.id === id))
+              .map(
+                (id) =>
+                  (showOwn ? channels.filter(ownAllowed) : []).find((c) => c.id === id) ??
+                  (showLive ? liveGuide.find((l) => l.channel.id === id)?.channel : undefined),
+              )
               .filter((c): c is Channel => !!c && channelMatches(c, find)),
           },
         ]
       : []),
+    { kind: 'live', label: 'Live TV', channels: liveRows },
     ...CHANNEL_GROUPS.map((group) => ({
       kind: group.kind as string,
       label: group.label,
@@ -497,6 +557,46 @@ function GuidePage() {
     };
   }, [view, making]);
 
+  // a live channel's program: what airs now opens the live player; a later
+  // one shows in the panel above, the way a hovered program does (#2672)
+  const watchLive = (liveId: string, at: number = Date.now()) => {
+    const ch = liveChannelsQuery.data?.find((c) => c.id === liveId);
+    if (!ch) return;
+    const progs =
+      liveProgramsQuery.data?.[ch.id] ?? liveProgramsQuery.data?.[ch.effective_epg_id] ?? [];
+    const airing = progs.find(
+      (p) =>
+        p.start_ts * 1000 <= at &&
+        p.end_ts * 1000 > at &&
+        !(p as { placeholder?: boolean }).placeholder,
+    );
+    setWatchingLive({
+      channel: ch,
+      title: airing?.title,
+      startTs: airing?.start_ts,
+      endTs: airing?.end_ts,
+    });
+  };
+  const pickProgram = (next: Picked, at?: HTMLElement) => {
+    const liveId = next.channel.liveChannelId;
+    if (!liveId) {
+      setPicked(next, at);
+      return;
+    }
+    const t = Date.now();
+    if (next.program.start <= t && next.program.end > t) watchLive(liveId, t);
+    else setPreview(next);
+  };
+  // a live channel tuned from its row or On Now (playback/tuner sends it here)
+  useEffect(() => {
+    const onWatch = (e: Event) => {
+      const id = (e as CustomEvent<{ id?: string }>).detail?.id;
+      if (id) watchLive(id);
+    };
+    document.addEventListener('soulsync:live-watch', onWatch);
+    return () => document.removeEventListener('soulsync:live-watch', onWatch);
+  });
+
   // the made channel the panel shows, when it is one: changed or removed from there
   const pickedMade = picked
     ? madeList.find((m) => `made-${m.id}` === picked.channel.id)
@@ -506,14 +606,14 @@ function GuidePage() {
   const firstChannel = groups[0]?.channels[0];
   const firstOn = useMemo<Picked | null>(() => {
     if (!firstChannel) return null;
-    const programs = schedules.get(firstChannel.id) ?? [];
+    const programs = allSchedules.get(firstChannel.id) ?? [];
     const program = programs.find((p) => p.start <= now && p.end > now);
     if (!program) return null;
     const block = firstChannel.music
       ? mergeIntoBlocks(programs).find((b) => b.start <= now && b.end > now)
       : undefined;
     return { channel: firstChannel, program, block };
-  }, [firstChannel, schedules, now]);
+  }, [firstChannel, allSchedules, now]);
 
   // the music channels take a library pass the first time; the guide doesn't wait for them
   const loading = catalog.isLoading || playlists.isLoading;
@@ -558,6 +658,21 @@ function GuidePage() {
             aria-label="Find a channel by name or number"
           />
         </label>
+        {hasLive && (allowed.generated || allowed.custom) ? (
+          <label className={s.guideSources}>
+            Show
+            <select
+              aria-label="Which channels the guide shows"
+              value={sourceView}
+              onChange={(e) => setSourceView(e.target.value as SourceView)}
+              data-nav
+            >
+              <option value="all">Every channel</option>
+              <option value="live">Live TV only</option>
+              <option value="soulsync">SoulSync channels only</option>
+            </select>
+          </label>
+        ) : null}
         <div className={s.chips} role="tablist" aria-label="Channels">
           {(
             [
@@ -681,7 +796,7 @@ function GuidePage() {
           <GuideStrip
             picked={(preview ?? firstOn)!}
             now={now}
-            onOpen={(at) => setPicked((preview ?? firstOn)!, at)}
+            onOpen={(at) => pickProgram((preview ?? firstOn)!, at)}
           />
         ) : null}
 
@@ -689,7 +804,7 @@ function GuidePage() {
           <GuidePop anchor={pickedAt} onClose={() => setPicked(null)}>
             <GuideDetail
               picked={picked}
-              schedules={schedules}
+              schedules={allSchedules}
               now={now}
               favorite={favorites.set.has(picked.channel.id)}
               onFavorite={favorites.toggle}
@@ -735,125 +850,11 @@ function GuidePage() {
           </Empty>
         ) : null}
 
-        {liveChannelsQuery.data?.length && filter !== 'all' ? (
+        {hasLive && (filter === 'music' || filter === 'kids') ? (
           <div className={s.guideNote} role="status">
-            Live TV channels show under All.
+            Live TV channels aren&apos;t in Music or Kids. They show under All, Favorites and Movies
+            &amp; TV.
           </div>
-        ) : null}
-        {liveShown.length && filter === 'all' ? (
-          <section
-            aria-label="Live TV channels"
-            style={{
-              marginBottom: 18,
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 8,
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span
-                style={{
-                  background: '#dc2626',
-                  color: '#fff',
-                  fontSize: 10,
-                  fontWeight: 700,
-                  letterSpacing: '0.06em',
-                  padding: '2px 7px',
-                  borderRadius: 999,
-                }}
-              >
-                LIVE TV
-              </span>
-              <span style={{ fontSize: 13, opacity: 0.78 }}>
-                {liveShown.length} {liveShown.length === 1 ? 'channel' : 'channels'} from your tuner
-                and playlists
-                {offset !== 0 ? ` · showing ${clockAt(liveAt * 1000)}` : ''}
-              </span>
-            </div>
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
-                gap: 10,
-              }}
-            >
-              {liveShown.map((ch) => {
-                // the server keys programs by the live channel's id (#2669)
-                const progs =
-                  liveProgramsQuery.data?.[ch.id] ??
-                  liveProgramsQuery.data?.[ch.effective_epg_id] ??
-                  [];
-                const airing = progs.find((p) => p.start_ts <= liveAt && p.end_ts > liveAt);
-                const noGuide = !airing || /no guide data/i.test(String(airing.description ?? ''));
-                return (
-                  <button
-                    key={ch.id}
-                    type="button"
-                    onClick={() =>
-                      setWatchingLive({
-                        channel: ch,
-                        title: noGuide ? undefined : airing?.title,
-                        startTs: noGuide ? undefined : airing?.start_ts,
-                        endTs: noGuide ? undefined : airing?.end_ts,
-                      })
-                    }
-                    style={{
-                      textAlign: 'left',
-                      padding: '10px 12px',
-                      borderRadius: 10,
-                      border: '1px solid rgba(255,255,255,0.1)',
-                      background: 'rgba(255,255,255,0.04)',
-                      color: 'inherit',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 4,
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
-                      {ch.guide_number ? (
-                        <span style={{ opacity: 0.65, fontVariantNumeric: 'tabular-nums' }}>
-                          {ch.guide_number}
-                        </span>
-                      ) : null}
-                      <strong
-                        style={{
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {ch.display_name}
-                      </strong>
-                    </div>
-                    <span
-                      style={{
-                        fontSize: 12,
-                        opacity: 0.75,
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
-                      {noGuide ? (
-                        <span title="This channel didn't match your XMLTV guide by its tvg-id, number or name. Set its guide id under Live TV.">
-                          No guide data
-                        </span>
-                      ) : (
-                        <>
-                          {airing.title}
-                          <span style={{ opacity: 0.7 }}>
-                            {' '}
-                            · {clockAt(airing.start_ts * 1000)}–{clockAt(airing.end_ts * 1000)}
-                          </span>
-                        </>
-                      )}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
         ) : null}
 
         {watchingLive ? (
@@ -869,14 +870,14 @@ function GuidePage() {
         {groups.length && view === 'grid' ? (
           <GuideGrid
             groups={groups}
-            schedules={schedules}
+            schedules={allSchedules}
             from={from}
             to={to}
             now={now}
             pxPerMinute={PX_PER_MINUTE}
             favorites={favorites.set}
             onFavorite={favorites.toggle}
-            onPick={setPicked}
+            onPick={pickProgram}
             onPreview={hoverPreview}
             label={`Guide, ${GUIDE_WINDOW_HOURS} hours from ${new Date(from).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`}
           />
@@ -887,18 +888,14 @@ function GuidePage() {
             channels={[
               ...new Map(groups.flatMap((g) => g.channels).map((c) => [c.id, c])).values(),
             ]}
-            schedules={schedules}
+            schedules={allSchedules}
             now={now}
             favorites={favorites.set}
             onFavorite={favorites.toggle}
-            onPick={setPicked}
+            onPick={pickProgram}
           />
         ) : null}
       </div>
     </>
   );
-}
-
-function clockAt(ms: number): string {
-  return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }

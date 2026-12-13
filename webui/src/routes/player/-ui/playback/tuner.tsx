@@ -158,6 +158,14 @@ export function tuneNumber(n: number): boolean {
 
 /** tune a channel in live; false: nothing on it right now */
 export function tuneIn(channel: Channel): boolean {
+  // a live tv channel streams from its tuner or playlist: the guide opens
+  // its player (#2672), there is no library item to play
+  if (channel.liveChannelId) {
+    document.dispatchEvent(
+      new CustomEvent('soulsync:live-watch', { detail: { id: channel.liveChannelId } }),
+    );
+    return true;
+  }
   const t = tuneAt(channel, Date.now());
   if (!t) return false;
   play(t);
