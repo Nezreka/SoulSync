@@ -121,6 +121,13 @@ class GamesEnrichment:
                 key[2], key[3], dev_id=key[4], dev_password=key[5], http=self._http
             )
 
+    @property
+    def igdb_client(self) -> IGDBClient:
+        """Current IGDB client (rebuilt automatically if settings changed)."""
+        self._refresh_clients()
+        assert self._igdb is not None
+        return self._igdb
+
     # ── one game ────────────────────────────────────────────────────────
     def enrich_game(self, game_id: int) -> dict:
         """Run one enrichment attempt for a catalog game.

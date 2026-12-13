@@ -384,3 +384,133 @@ def test_enrich_routes_use_the_service(client) -> None:
     assert counts == {"attempted": 3, "enriched": 1, "no_match": 2, "failed": 0}
     assert lib._enrichment.calls == [("game", game_id), ("catalog", None, True)]
     assert c.post("/api/games/enrich/99999").status_code == 404
+
+
+def test_import_scan_preview_is_read_only_and_requires_system(client, tmp_path) -> None:
+    c, lib = client
+    source = tmp_path / "staging"
+    source.mkdir()
+    rom_path = source / "alpha.sfc"
+    rom_path.write_bytes(rom_bytes_for("Alpha Quest (USA)"))
+    (source / "mystery.sfc").write_bytes(b"unknown-bytes")
+    c.post("/api/games/settings", json={"library_folder": str(tmp_path / "library")})
+
+    # Explicit system required on scan too.
+    assert c.post("/api/games/import/scan", json={"folder": str(source)}).status_code == 400
+
+    res = c.post("/api/games/import/scan", json={"folder": str(source), "system": "snes"})
+    assert res.status_code == 200
+    preview = res.get_json()
+    assert preview["counts"]["verified"] == 1
+    assert preview["counts"]["unknown"] == 1
+    assert preview["counts"]["total"] == 2
+    # Dry-run: game is still NOT owned and no files were filed.
+    game_id = lib.search_catalog("Alpha")[0]["id"]
+    assert lib.game_is_owned(game_id) is False
+    assert rom_path.exists()
+
+
+def test_import_unverified_list_and_delete(client, tmp_path) -> None:
+    c, lib = client
+    game_id = lib.search_catalog("Alpha")[0]["id"]
+    secret_path = str(tmp_path / "private_dir" / "loose_alpha.sfc")
+    with lib.db.connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO game_unverified_files (game_id, path, classification, size, sha1) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (game_id, secret_path, "bad_dump", 4096, "deadbeef"),
+        )
+        item_id = int(cur.lastrowid)
+        conn.commit()
+
+    listing = c.get("/api/games/import/unverified").get_json()
+    assert listing["count"] == 1
+    assert listing["items"][0]["filename"] == "loose_alpha.sfc"
+    assert "path" not in listing["items"][0]
+    assert "private_dir" not in str(listing)
+
+    deleted = c.delete(f"/api/games/import/unverified/{item_id}")
+    assert deleted.status_code == 200
+    assert c.get("/api/games/import/unverified").get_json()["count"] == 0
+
+
+def test_search_include_igdb_and_files(client, tmp_path, monkeypatch) -> None:
+    c, lib = client
+    _complete_setup(c, tmp_path)
+    monkeypatch.setattr(
+        lib,
+        "search_igdb",
+        lambda q, system=None, limit=24: {
+            "results": [
+                {
+                    "igdb_id": 42,
+                    "name": "Chrono Trigger",
+                    "slug": "chrono-trigger",
+                    "summary": "Classic RPG",
+                    "genres": ["Role-playing (RPG)"],
+                    "release_date": "1995-03-11",
+                    "developer": "Square",
+                    "publisher": "Square",
+                    "rating": 95.0,
+                    "age_rating": "E10+",
+                    "max_players_offline": 1,
+                    "max_players_online": None,
+                    "coop": False,
+                    "splitscreen": False,
+                    "cover_url": "https://images.igdb.com/igdb/image/upload/t_cover_big/ct.jpg",
+                    "systems": [{"code": "snes", "label": "SNES"}],
+                    "catalog_game_id": None,
+                    "catalog_system": "snes",
+                    "owned": False,
+                    "roms_owned": 0,
+                    "roms_total": 0,
+                    "wishlisted": False,
+                    "wishlist_id": None,
+                }
+            ],
+            "configured": True,
+            "error": None,
+        },
+    )
+    res = c.get("/api/games/search?q=chrono&include_igdb=1")
+    assert res.status_code == 200
+    data = res.get_json()
+    assert len(data["igdb_results"]) == 1
+    assert data["igdb_results"][0]["name"] == "Chrono Trigger"
+    assert "IGDB" in data["served_by"]
+
+    monkeypatch.setattr(
+        lib,
+        "search_files",
+        lambda q, system="snes", sources=None: {
+            "query": q,
+            "system": system,
+            "sources": sources or ["torrent", "usenet", "soulseek"],
+            "candidates": [
+                {
+                    "source": "soulseek",
+                    "release_title": "Chrono Trigger (USA).sfc",
+                    "ref_key": "peer:ct",
+                    "size_bytes": 4194304,
+                    "indexer_name": None,
+                    "username": "retropeer",
+                    "filename": "Chrono Trigger (USA).sfc",
+                    "seeders": 0,
+                    "is_set_pack": False,
+                    "region": "USA",
+                    "format_hint": "sfc",
+                    "score": 88.5,
+                    "accepted": True,
+                    "reject_reason": None,
+                }
+            ],
+        },
+    )
+    fres = c.post(
+        "/api/games/search/files",
+        json={"query": "Chrono Trigger", "system": "snes", "sources": ["soulseek"]},
+    )
+    assert fres.status_code == 200
+    fdata = fres.get_json()
+    assert fdata["candidates"][0]["source"] == "soulseek"
+    assert fdata["candidates"][0]["accepted"] is True

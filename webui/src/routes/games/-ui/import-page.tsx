@@ -1,173 +1,661 @@
 /**
- * Games Import page (/games/import): mirrors Music's /import and Video's
- * /video-import as its own dedicated page instead of living on the dashboard.
+ * Games Import page (/games/import).
  *
- * Scans a user-supplied folder against ONE explicit system's DAT catalog (no
- * auto-detection) and files only hash-verified dumps into the Games library.
+ * Parity with Music (/import) and Video Import:
+ *   - PageHeader with Refresh + Settings gear link to Settings → Library → Folders → Games
+ *   - Status strip showing library folder readiness, DAT catalog counts, and unverified queue
+ *   - Staging & Dry-Run Hash Scan toolbar: explicit System selector (no fake auto-detect),
+ *     Preview scan (read-only DAT checksum verification), and Import verified primary button
+ *   - Filterable file verdict inbox (All, Verified, Already owned, Skipped / Unverified, Failed)
+ *   - Needs Attention queue backed by game_unverified_files with Wishlist & Dismiss actions
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 
+import { Button } from '@/components/form/form';
 import { PageFrame, PageHeader } from '@/components/page-header';
-import { Badge } from '@/components/primitives';
+import { Badge, Notice, Skeleton } from '@/components/primitives';
 
-import type { GamesImportReport } from '../-games.types';
+import type {
+  GamesImportReport,
+  GamesImportScanItem,
+  GamesImportScanPreview,
+} from '../-games.types';
 
-import { fetchGamesSetup, importGamesFolder } from '../-games.api';
-import styles from './games.module.css';
+import {
+  addGameToWishlist,
+  deleteGamesUnverifiedFile,
+  fetchGamesDashboard,
+  fetchGamesSetup,
+  fetchGamesUnverifiedFiles,
+  importGamesFolder,
+  scanGamesImportFolder,
+} from '../-games.api';
+import { formatBytes } from '../-games.format';
+import styles from './games-import.module.css';
+
+type InboxFilter = 'all' | 'verified' | 'already_owned' | 'skipped' | 'failed';
+
+const DEFAULT_SYSTEMS: Array<{ code: string; name: string }> = [
+  { code: 'snes', name: 'Super Nintendo' },
+  { code: 'nes', name: 'Nintendo Entertainment System' },
+  { code: 'n64', name: 'Nintendo 64' },
+  { code: 'gba', name: 'Game Boy Advance' },
+  { code: 'gbc', name: 'Game Boy Color' },
+  { code: 'gb', name: 'Game Boy' },
+  { code: 'nds', name: 'Nintendo DS' },
+  { code: 'gamecube', name: 'Nintendo GameCube' },
+  { code: 'genesis', name: 'Sega Genesis / Mega Drive' },
+  { code: 'dreamcast', name: 'Sega Dreamcast' },
+  { code: 'saturn', name: 'Sega Saturn' },
+  { code: 'segacd', name: 'Sega CD' },
+  { code: 'psx', name: 'Sony PlayStation' },
+  { code: 'ps2', name: 'Sony PlayStation 2' },
+  { code: 'psp', name: 'PlayStation Portable' },
+];
+
+function RefreshIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <polyline points="23 4 23 10 17 10" />
+      <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+    </svg>
+  );
+}
+
+function GearIcon() {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    </svg>
+  );
+}
+
+function FolderIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+    </svg>
+  );
+}
+
+function scanStatusBadge(status: GamesImportScanItem['status']): {
+  label: string;
+  tone: 'success' | 'warning' | 'danger' | 'neutral';
+} {
+  switch (status) {
+    case 'verified':
+      return { label: 'Verified match', tone: 'success' };
+    case 'already_owned':
+      return { label: 'Already owned', tone: 'neutral' };
+    case 'bad_dump':
+      return { label: 'Bad dump', tone: 'danger' };
+    case 'hack':
+      return { label: 'ROM hack', tone: 'warning' };
+    case 'translation':
+      return { label: 'Translation', tone: 'warning' };
+    case 'trained':
+      return { label: 'Trained', tone: 'warning' };
+    default:
+      return { label: 'Unknown hash', tone: 'danger' };
+  }
+}
 
 export function GamesImportPage() {
   const queryClient = useQueryClient();
-  const setup = useQuery({ queryKey: ['games', 'setup'], queryFn: fetchGamesSetup });
   const [folder, setFolder] = useState('');
-  // An import matches against ONE system's DAT — there is no auto-detection —
-  // so the picker always names a system outright, starting at SNES.
   const [system, setSystem] = useState('snes');
-  const [lastReport, setLastReport] = useState<GamesImportReport | null>(null);
+  const [filter, setFilter] = useState<InboxFilter>('all');
+  const [scanPreview, setScanPreview] = useState<GamesImportScanPreview | null>(null);
+  const [importReport, setImportReport] = useState<GamesImportReport | null>(null);
 
-  const systems = setup.data?.dat.systems ?? [];
-  const systemOptions = systems.some((entry) => entry.code === 'snes')
-    ? systems
-    : [{ code: 'snes', name: 'SNES' }, ...systems];
+  const setup = useQuery({
+    queryKey: ['games', 'setup'],
+    queryFn: fetchGamesSetup,
+  });
 
-  const run = useMutation({
-    mutationFn: () => importGamesFolder(folder.trim(), system),
-    onSuccess: (report) => {
-      setLastReport(report);
-      void queryClient.invalidateQueries({ queryKey: ['games'] });
+  const dashboard = useQuery({
+    queryKey: ['games', 'dashboard'],
+    queryFn: fetchGamesDashboard,
+  });
+
+  const unverified = useQuery({
+    queryKey: ['games', 'import', 'unverified'],
+    queryFn: () => fetchGamesUnverifiedFiles(),
+  });
+
+  const scanMut = useMutation({
+    mutationFn: () => scanGamesImportFolder(folder.trim(), system),
+    onSuccess: (preview) => {
+      setScanPreview(preview);
+      setImportReport(null);
+      setFilter('all');
       window.showToast?.(
-        `Import finished: ${report.counts.imported} filed, ${report.counts.already_present} already present, ${report.counts.skipped + report.counts.failed} skipped.`,
-        'success',
-      );
-    },
-    onError: (error) => {
-      window.showToast?.(
-        error instanceof Error ? error.message : 'The import could not run.',
-        'error',
+        `Scanned ${preview.counts.total} file(s): ${preview.counts.verified} ready to file.`,
+        'info',
       );
     },
   });
 
-  const libraryFolder = setup.data?.folders.library_folder;
+  const importMut = useMutation({
+    mutationFn: () => importGamesFolder(folder.trim(), system),
+    onSuccess: (report) => {
+      setImportReport(report);
+      setScanPreview(null);
+      setFilter('all');
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      window.showToast?.(
+        `Imported ${report.counts.imported} verified ROM(s).`,
+        report.counts.imported > 0 ? 'success' : 'info',
+      );
+    },
+  });
+
+  const dismissUnverifiedMut = useMutation({
+    mutationFn: (id: number) => deleteGamesUnverifiedFile(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['games', 'import', 'unverified'] });
+      window.showToast?.('Dismissed unverified entry.', 'info');
+    },
+  });
+
+  const wishlistFromUnverifiedMut = useMutation({
+    mutationFn: (gameId: number) => addGameToWishlist({ game_id: gameId, search_now: false }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['games', 'wishlist'] });
+      window.showToast?.('Added game to Wishlist to find a verified DAT copy.', 'success');
+    },
+  });
+
+  const systemOptions = useMemo(() => {
+    const installed = dashboard.data?.systems ?? [];
+    const merged = new Map<string, string>();
+    for (const s of installed) merged.set(s.code, s.name);
+    for (const s of DEFAULT_SYSTEMS) {
+      if (!merged.has(s.code)) merged.set(s.code, s.name);
+    }
+    return Array.from(merged.entries()).map(([code, name]) => ({ code, name }));
+  }, [dashboard.data]);
+
+  const filteredScanItems = useMemo(() => {
+    const items = scanPreview?.items ?? [];
+    if (filter === 'all') return items;
+    if (filter === 'verified') return items.filter((i) => i.status === 'verified');
+    if (filter === 'already_owned') return items.filter((i) => i.status === 'already_owned');
+    if (filter === 'skipped') {
+      return items.filter((i) => i.status !== 'verified' && i.status !== 'already_owned');
+    }
+    return [];
+  }, [scanPreview, filter]);
+
+  const reportRows = useMemo(() => {
+    if (!importReport) return [];
+    const out: Array<{
+      key: string;
+      bucket: 'verified' | 'already_owned' | 'skipped' | 'failed';
+      badgeLabel: string;
+      tone: 'success' | 'neutral' | 'warning' | 'danger';
+      title: string;
+      sub: string;
+    }> = [];
+    for (const row of importReport.imported) {
+      out.push({
+        key: `imp-${row.filed_as}`,
+        bucket: 'verified',
+        badgeLabel: 'Filed & verified',
+        tone: 'success',
+        title: row.filed_as.split(/[/\\]/).pop() || row.filed_as,
+        sub: `From ${row.source.split(/[/\\]/).pop() || row.source}`,
+      });
+    }
+    for (const dest of importReport.already_present) {
+      out.push({
+        key: `own-${dest}`,
+        bucket: 'already_owned',
+        badgeLabel: 'Already owned',
+        tone: 'neutral',
+        title: dest.split(/[/\\]/).pop() || dest,
+        sub: 'Already verified in your library',
+      });
+    }
+    for (const skip of importReport.skipped) {
+      out.push({
+        key: `skip-${skip.source}-${skip.entry}`,
+        bucket: 'skipped',
+        badgeLabel: skip.status.replace(/_/g, ' '),
+        tone: skip.status === 'bad_dump' || skip.status === 'unknown' ? 'danger' : 'warning',
+        title: skip.entry || skip.source.split(/[/\\]/).pop() || skip.source,
+        sub: skip.reason,
+      });
+    }
+    for (const fail of importReport.failed) {
+      out.push({
+        key: `fail-${fail.source}-${fail.entry}`,
+        bucket: 'failed',
+        badgeLabel: 'Failed',
+        tone: 'danger',
+        title: fail.entry || fail.source.split(/[/\\]/).pop() || fail.source,
+        sub: fail.error || fail.reason,
+      });
+    }
+    return out;
+  }, [importReport]);
+
+  const visibleReportRows = useMemo(() => {
+    if (filter === 'all') return reportRows;
+    return reportRows.filter((r) => r.bucket === filter);
+  }, [reportRows, filter]);
+
+  const libraryReady = Boolean(setup.data?.folders.library_folder);
+  const unverifiedItems = unverified.data?.items ?? [];
+  const totalSystems = dashboard.data?.systems.length ?? 0;
+  const totalCatalogGames = dashboard.data?.totals.games ?? 0;
+  const busy = scanMut.isPending || importMut.isPending;
+
+  const skippedScanCount = scanPreview
+    ? scanPreview.counts.bad_dump +
+      scanPreview.counts.hack +
+      scanPreview.counts.translation +
+      scanPreview.counts.trained +
+      scanPreview.counts.unknown
+    : 0;
 
   return (
-    <PageFrame>
+    <PageFrame id="games-import-page">
       <PageHeader
         title="Import"
-        subtitle="Hash-verify ROM files against the DAT catalog and file exact matches into your Games library."
-      />
-      <div className={styles.page}>
-        {setup.data && !libraryFolder ? (
-          <div className={styles.warningBanner}>
-            No Games library folder is configured yet.{' '}
+        subtitle="Hash-verify ROM folders against No-Intro & Redump DAT catalogs before filing into your library."
+        actions={
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              type="button"
+              className={styles.iconButton}
+              title="Refresh import status"
+              aria-label="Refresh"
+              onClick={() => {
+                void queryClient.invalidateQueries({ queryKey: ['games'] });
+              }}
+            >
+              <RefreshIcon />
+            </button>
             <Link
               to="/settings"
-              search={{ media: 'games', tab: 'library', view: 'folders', kind: 'games' }}
+              search={{ media: 'games', tab: 'library', view: 'games' }}
+              className={styles.iconButton}
+              title="Games folder settings"
+              aria-label="Games import settings"
             >
-              Set Games library folder
+              <GearIcon />
             </Link>
           </div>
-        ) : null}
+        }
+      />
 
-        <section className={styles.fieldGroup}>
-          <h3 className={styles.fieldGroupTitle}>Import ROMs from folder</h3>
-          <p className={styles.fieldGroupSub}>
-            Point at a folder of ROM files and pick the system they belong to. Every file is hashed
-            and matched against that system&apos;s DAT — bad dumps, hacks, and unverified files are
-            never filed as verified copies.
-          </p>
-          <div className={styles.controls}>
-            <input
-              className={styles.searchInput}
-              type="text"
-              value={folder}
-              onChange={(event) => setFolder(event.target.value)}
-              placeholder="/path/to/roms"
-              aria-label="Folder to import from"
-            />
-            <select
-              className={styles.select}
-              value={system}
-              onChange={(event) => setSystem(event.target.value)}
-              aria-label="System"
-            >
-              {systemOptions.map((entry) => (
-                <option key={entry.code} value={entry.code}>
-                  {entry.name}
-                </option>
-              ))}
-            </select>
-            <button
-              className={styles.button}
-              type="button"
-              disabled={!folder.trim() || run.isPending}
-              onClick={() => run.mutate()}
-            >
-              {run.isPending ? 'Importing…' : 'Import'}
-            </button>
+      <div className={styles.stack}>
+        <div className={styles.strip}>
+          <span className={styles.stripPath}>
+            <FolderIcon />
+            {libraryReady ? (
+              <span>Games library folder configured and ready for verified filing.</span>
+            ) : (
+              <span>
+                No Games library folder set yet —{' '}
+                <Link to="/settings" search={{ media: 'games', tab: 'library', view: 'games' }}>
+                  configure it in Settings
+                </Link>{' '}
+                before importing.
+              </span>
+            )}
+          </span>
+          <span className={styles.stripStat}>
+            <strong>{totalCatalogGames.toLocaleString()}</strong> DAT titles across{' '}
+            <strong>{totalSystems}</strong> system{totalSystems === 1 ? '' : 's'}
+          </span>
+          <span className={styles.stripStat}>
+            <strong>{unverifiedItems.length}</strong> unverified in queue
+          </span>
+        </div>
+
+        <section className={styles.panel}>
+          <div className={styles.panelHead}>
+            <h2 className={styles.panelTitle}>Scan &amp; verify a ROM folder</h2>
+            <p className={styles.panelSub}>
+              Pick the exact console system — SoulSync hashes every ROM against that system&apos;s
+              DAT and files only exact verified matches.
+            </p>
           </div>
-        </section>
 
-        {lastReport ? (
-          <section className={styles.fieldGroup} aria-label="Import results">
-            <h3 className={styles.fieldGroupTitle}>Last import result</h3>
-            <div className={styles.summaryStats}>
-              <span>
-                Filed: <b>{lastReport.counts.imported}</b>
-              </span>
-              <span>
-                Already owned: <b>{lastReport.counts.already_present}</b>
-              </span>
-              <span>
-                Skipped: <b>{lastReport.counts.skipped}</b>
-              </span>
-              <span>
-                Failed: <b>{lastReport.counts.failed}</b>
-              </span>
+          <form
+            className={styles.formRow}
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!folder.trim()) return;
+              importMut.mutate();
+            }}
+          >
+            <div className={styles.field}>
+              <label className={styles.fieldLabel} htmlFor="games-import-folder">
+                ROM folder path
+              </label>
+              <input
+                id="games-import-folder"
+                className={styles.input}
+                type="text"
+                value={folder}
+                onChange={(e) => setFolder(e.target.value)}
+                placeholder="/path/to/roms"
+                aria-label="Folder to import from"
+              />
             </div>
 
-            {lastReport.imported.length > 0 ? (
-              <ul className={styles.recentList}>
-                {lastReport.imported.map((item, idx) => (
-                  <li key={`${item.filed_as}-${idx}`} className={styles.recentRow}>
-                    <span className={styles.recentGame}>{item.filed_as}</span>
-                    <span className={styles.recentMeta}>
-                      {item.source} · <Badge tone="success">Verified</Badge>
-                    </span>
-                  </li>
+            <div className={styles.field}>
+              <label className={styles.fieldLabel} htmlFor="games-import-system">
+                System
+              </label>
+              <select
+                id="games-import-system"
+                className={styles.select}
+                value={system}
+                onChange={(e) => setSystem(e.target.value)}
+                aria-label="System"
+              >
+                {systemOptions.map((s) => (
+                  <option key={s.code} value={s.code}>
+                    {s.name} ({s.code.toUpperCase()})
+                  </option>
                 ))}
-              </ul>
-            ) : null}
+              </select>
+            </div>
 
-            {lastReport.skipped.length > 0 ? (
-              <ul className={styles.recentList}>
-                {lastReport.skipped.map((item, idx) => (
-                  <li key={`${item.entry}-${idx}`} className={styles.recentRow}>
-                    <span className={styles.recentGame}>{item.entry || item.source}</span>
-                    <span className={styles.recentMeta}>
-                      {item.reason} · <Badge tone="warning">{item.status}</Badge>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={!folder.trim() || busy}
+              onClick={() => scanMut.mutate()}
+            >
+              {scanMut.isPending ? 'Scanning…' : 'Preview scan'}
+            </Button>
 
-            {lastReport.failed.length > 0 ? (
-              <ul className={styles.recentList}>
-                {lastReport.failed.map((item, idx) => (
-                  <li key={`${item.entry}-${idx}`} className={styles.recentRow}>
-                    <span className={styles.recentGame}>{item.entry || item.source}</span>
-                    <span className={styles.recentMeta}>
-                      {item.error} · <Badge tone="danger">Failed</Badge>
-                    </span>
-                  </li>
+            <Button type="submit" variant="primary" disabled={!folder.trim() || busy}>
+              {importMut.isPending ? 'Importing…' : 'Import'}
+            </Button>
+          </form>
+
+          {scanMut.isError ? (
+            <Notice tone="danger">
+              {scanMut.error instanceof Error ? scanMut.error.message : 'Folder scan failed.'}
+            </Notice>
+          ) : null}
+
+          {importMut.isError ? (
+            <Notice tone="danger">
+              {importMut.error instanceof Error ? importMut.error.message : 'ROM import failed.'}
+            </Notice>
+          ) : null}
+        </section>
+
+        {scanMut.isPending || importMut.isPending ? (
+          <Skeleton style={{ height: 180, borderRadius: 12 }} />
+        ) : null}
+
+        {scanPreview ? (
+          <section className={styles.stack}>
+            <div className={styles.statsRow}>
+              <div className={styles.statCard}>
+                <span className={styles.statValue}>{scanPreview.counts.verified}</span>
+                <span className={styles.statLabel}>Verified ready to file</span>
+              </div>
+              <div className={styles.statCard}>
+                <span className={styles.statValue}>{scanPreview.counts.already_owned}</span>
+                <span className={styles.statLabel}>Already owned</span>
+              </div>
+              <div className={styles.statCard}>
+                <span className={styles.statValue}>{skippedScanCount}</span>
+                <span className={styles.statLabel}>Held back (unverified)</span>
+              </div>
+              <div className={styles.statCard}>
+                <span className={styles.statValue}>{scanPreview.counts.total}</span>
+                <span className={styles.statLabel}>Total ROM entries scanned</span>
+              </div>
+            </div>
+
+            <div className={styles.toolbar}>
+              <div className={styles.pills} role="group" aria-label="Filter scan preview">
+                {(
+                  [
+                    ['all', 'All', scanPreview.counts.total],
+                    ['verified', 'Verified', scanPreview.counts.verified],
+                    ['already_owned', 'Already owned', scanPreview.counts.already_owned],
+                    ['skipped', 'Held back', skippedScanCount],
+                  ] as Array<[InboxFilter, string, number]>
+                ).map(([key, label, count]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={styles.pill}
+                    aria-pressed={filter === key}
+                    onClick={() => setFilter(key)}
+                  >
+                    {label}
+                    <span className={styles.pillCount}>{count}</span>
+                  </button>
                 ))}
-              </ul>
+              </div>
+              {scanPreview.counts.verified > 0 ? (
+                <Button
+                  variant="primary"
+                  disabled={importMut.isPending || !libraryReady}
+                  onClick={() => importMut.mutate()}
+                >
+                  File {scanPreview.counts.verified} verified ROM
+                  {scanPreview.counts.verified === 1 ? '' : 's'}
+                </Button>
+              ) : null}
+            </div>
+
+            {filteredScanItems.length === 0 ? (
+              <div className={styles.empty}>
+                <h3 className={styles.emptyTitle}>Nothing in this filter</h3>
+                <p className={styles.emptySub}>
+                  Switch filters above to inspect other scanned ROM entries.
+                </p>
+              </div>
+            ) : (
+              <div className={styles.list}>
+                {filteredScanItems.map((item, idx) => {
+                  const badge = scanStatusBadge(item.status);
+                  return (
+                    <div key={`${item.filename}-${item.entry}-${idx}`} className={styles.row}>
+                      <Badge tone={badge.tone}>{badge.label}</Badge>
+                      <div className={styles.rowMain}>
+                        <div className={styles.rowTitle}>
+                          {item.game_id != null && item.game_name ? (
+                            <Link
+                              to="/games/library/$gameId"
+                              params={{ gameId: String(item.game_id) }}
+                              style={{ color: 'inherit', textDecoration: 'none' }}
+                            >
+                              {item.game_name}
+                            </Link>
+                          ) : (
+                            item.entry || item.filename
+                          )}
+                          {item.region ? <Badge tone="neutral">{item.region}</Badge> : null}
+                          {item.header_stripped ? (
+                            <Badge tone="neutral">512B header stripped</Badge>
+                          ) : null}
+                        </div>
+                        <div className={styles.rowSub}>
+                          <span>File: {item.entry || item.filename}</span>
+                          {item.size ? <span>· {formatBytes(item.size)}</span> : null}
+                          <span>· {item.reason}</span>
+                        </div>
+                      </div>
+                      <div className={styles.rowActions}>
+                        {item.sha1 ? (
+                          <span className={styles.mono} title={`SHA-1: ${item.sha1}`}>
+                            SHA1 {item.sha1.slice(0, 10)}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        ) : null}
+
+        {importReport ? (
+          <section className={styles.stack}>
+            <Notice tone={importReport.counts.failed > 0 ? 'warning' : 'success'}>
+              Imported <strong>{importReport.counts.imported}</strong> verified ROM(s) ·{' '}
+              <strong>{importReport.counts.already_present}</strong> already owned ·{' '}
+              <strong>{importReport.counts.skipped}</strong> skipped (unverified)
+              {importReport.counts.failed > 0 ? (
+                <>
+                  {' '}
+                  · <strong>{importReport.counts.failed}</strong> failed
+                </>
+              ) : null}
+              .
+            </Notice>
+
+            <div className={styles.toolbar}>
+              <div className={styles.pills} role="group" aria-label="Filter import report">
+                {(
+                  [
+                    ['all', 'All', reportRows.length],
+                    ['verified', 'Filed', importReport.counts.imported],
+                    ['already_owned', 'Already owned', importReport.counts.already_present],
+                    ['skipped', 'Skipped', importReport.counts.skipped],
+                    ['failed', 'Failed', importReport.counts.failed],
+                  ] as Array<[InboxFilter, string, number]>
+                ).map(([key, label, count]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={styles.pill}
+                    aria-pressed={filter === key}
+                    onClick={() => setFilter(key)}
+                  >
+                    {label}
+                    <span className={styles.pillCount}>{count}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {visibleReportRows.length > 0 ? (
+              <div className={styles.list}>
+                {visibleReportRows.map((row) => (
+                  <div key={row.key} className={styles.row}>
+                    <Badge tone={row.tone}>{row.badgeLabel}</Badge>
+                    <div className={styles.rowMain}>
+                      <div className={styles.rowTitle}>{row.title}</div>
+                      <div className={styles.rowSub}>{row.sub}</div>
+                    </div>
+                    <div className={styles.rowActions} />
+                  </div>
+                ))}
+              </div>
             ) : null}
           </section>
         ) : null}
+
+        <section className={styles.stack}>
+          <div className={styles.panelHead}>
+            <h2 className={styles.panelTitle}>Needs attention · Unverified ROMs</h2>
+            <p className={styles.panelSub}>
+              Loose or hash-mismatched files are tracked here separately — they never count as owned
+              until replaced by a DAT-verified dump.
+            </p>
+          </div>
+
+          {unverified.isPending ? (
+            <Skeleton style={{ height: 100, borderRadius: 12 }} />
+          ) : unverifiedItems.length === 0 ? (
+            <div className={styles.empty}>
+              <h3 className={styles.emptyTitle}>Import inbox is clean</h3>
+              <p className={styles.emptySub}>
+                No loose or unverified ROM files need attention. Point the scanner above at any ROM
+                folder to preview DAT hashes before filing.
+              </p>
+            </div>
+          ) : (
+            <div className={styles.list}>
+              {unverifiedItems.map((item) => (
+                <div key={item.id} className={styles.row}>
+                  <Badge tone="warning">{item.system.toUpperCase()}</Badge>
+                  <div className={styles.rowMain}>
+                    <div className={styles.rowTitle}>
+                      {item.filename || item.game_name || 'Unverified ROM'}
+                      {item.game_name ? <Badge tone="neutral">{item.game_name}</Badge> : null}
+                    </div>
+                    <div className={styles.rowSub}>
+                      {item.size ? <span>{formatBytes(item.size)}</span> : null}
+                      {item.sha1 ? (
+                        <span className={styles.mono}>SHA1 {item.sha1.slice(0, 10)}</span>
+                      ) : null}
+                      {item.reason ? <span>· {item.reason}</span> : null}
+                    </div>
+                  </div>
+                  <div className={styles.rowActions}>
+                    {item.game_id != null ? (
+                      <Button
+                        variant="secondary"
+                        disabled={wishlistFromUnverifiedMut.isPending}
+                        onClick={() => wishlistFromUnverifiedMut.mutate(item.game_id as number)}
+                      >
+                        Wishlist verified
+                      </Button>
+                    ) : null}
+                    <Button
+                      variant="ghost"
+                      disabled={dismissUnverifiedMut.isPending}
+                      onClick={() => dismissUnverifiedMut.mutate(item.id)}
+                    >
+                      Dismiss
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
     </PageFrame>
   );

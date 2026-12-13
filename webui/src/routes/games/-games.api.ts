@@ -17,15 +17,18 @@ import type {
   GamesDownloadItem,
   GamesDownloadsResponse,
   GamesEnrichOutcome,
+  GamesFileSearchResponse,
   GamesImportReport,
-  GamesLibraryItem,
+  GamesImportScanPreview,
   GamesLibraryPage,
   GamesLrps2Spike,
   GamesSavesResponse,
+  GamesSearchResponse,
   GamesSession,
   GamesSessionStartResponse,
   GamesSettingsBody,
   GamesSetup,
+  GamesUnverifiedFileItem,
   GamesWatchItem,
   GamesWishlistItem,
   GamesWishlistResponse,
@@ -64,10 +67,20 @@ export function fetchGamesLibrary(params: GamesLibraryParams): Promise<GamesLibr
 export function searchGamesCatalog(
   q: string,
   system?: string,
-): Promise<{ results: GamesLibraryItem[]; query: string }> {
+  options?: { includeIgdb?: boolean },
+): Promise<GamesSearchResponse> {
   const search = new URLSearchParams({ q });
   if (system) search.set('system', system);
-  return readJson(apiClient.get(`games/search?${search}`));
+  if (options?.includeIgdb) search.set('include_igdb', '1');
+  return readJson<GamesSearchResponse>(apiClient.get(`games/search?${search}`));
+}
+
+export function searchGamesFiles(body: {
+  query: string;
+  system: string;
+  sources?: string[];
+}): Promise<GamesFileSearchResponse> {
+  return readJson<GamesFileSearchResponse>(apiClient.post('games/search/files', { json: body }));
 }
 
 export function fetchGameDetail(gameId: number): Promise<GamesDetail> {
@@ -81,6 +94,26 @@ export async function importGamesFolder(
   return readJson<GamesImportReport>(
     apiClient.post('games/import', { json: { folder, ...(system ? { system } : {}) } }),
   );
+}
+
+export async function scanGamesImportFolder(
+  folder: string,
+  system: string,
+): Promise<GamesImportScanPreview> {
+  return readJson<GamesImportScanPreview>(
+    apiClient.post('games/import/scan', { json: { folder, system } }),
+  );
+}
+
+export function fetchGamesUnverifiedFiles(
+  system?: string,
+): Promise<{ items: GamesUnverifiedFileItem[]; count: number }> {
+  const qs = system ? `?system=${encodeURIComponent(system)}` : '';
+  return readJson(apiClient.get(`games/import/unverified${qs}`));
+}
+
+export function deleteGamesUnverifiedFile(id: number): Promise<{ deleted: boolean; id: number }> {
+  return readJson(apiClient.delete(`games/import/unverified/${id}`));
 }
 
 export async function enrichGame(gameId: number): Promise<GamesEnrichOutcome> {

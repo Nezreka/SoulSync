@@ -124,6 +124,159 @@ class GamesLibrary:
             hit["wishlist_status"] = wish["status"] if wish else None
         return hits
 
+    def search_igdb(
+        self, query: str, system: str | None = None, *, limit: int = 24
+    ) -> dict:
+        """Live IGDB catalog search cross-referenced against the local DAT catalog.
+
+        Returns ``{"results": [...], "configured": bool, "error": str | None}``.
+        Each hit carries IGDB metadata (cover_url, summary, genres, rating,
+        age_rating, developer, publisher, release_date, coop, max_players_offline,
+        supported retro ``systems``) plus local ownership/wishlist flags when
+        a matching catalog row exists.
+        """
+        from core.games.igdb import PLATFORM_ID_TO_SYSTEM, PLATFORM_IDS, PLATFORM_LABELS
+
+        igdb = self.enrichment.igdb_client
+        if not igdb.enabled:
+            return {"results": [], "configured": False, "error": None}
+
+        platform_id = PLATFORM_IDS.get(system) if system else None
+        supported_ids = tuple(PLATFORM_IDS.values()) if platform_id is None else None
+        try:
+            raw_hits = igdb.search_games(
+                query,
+                platform_id=platform_id,
+                platform_ids=supported_ids,
+                limit=limit,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("IGDB live search failed for %r: %s", query, exc)
+            return {"results": [], "configured": True, "error": str(exc)}
+
+        igdb_ids = [int(h["igdb_id"]) for h in raw_hits if h.get("igdb_id") is not None]
+        local_by_igdb: dict[int, dict] = {}
+        if igdb_ids:
+            placeholders = ", ".join("?" for _ in igdb_ids)
+            with self.db.connect() as conn:
+                rows = conn.execute(
+                    "SELECT m.igdb_id, g.id AS game_id, g.name, s.code AS system "
+                    "FROM game_metadata m "
+                    "JOIN games g ON g.id = m.game_id "
+                    "JOIN game_systems s ON s.id = g.system_id "
+                    f"WHERE m.igdb_id IN ({placeholders})",
+                    igdb_ids,
+                ).fetchall()
+            for row in rows:
+                iid = int(row["igdb_id"])
+                if iid not in local_by_igdb:
+                    local_by_igdb[iid] = {
+                        "game_id": int(row["game_id"]),
+                        "name": row["name"],
+                        "system": row["system"],
+                    }
+
+        matched_ids = [v["game_id"] for v in local_by_igdb.values()]
+        wish_map = self.db.wishlist_map_for_games(matched_ids) if matched_ids else {}
+
+        out: list[dict] = []
+        for hit in raw_hits:
+            iid = hit.get("igdb_id")
+            if iid is None or not hit.get("name"):
+                continue
+            retro_systems: list[dict] = []
+            seen_sys: set[str] = set()
+            for pid in hit.get("platforms") or []:
+                code = PLATFORM_ID_TO_SYSTEM.get(pid)
+                if code and code not in seen_sys:
+                    seen_sys.add(code)
+                    retro_systems.append({"code": code, "label": PLATFORM_LABELS.get(code, code.upper())})
+
+            local = local_by_igdb.get(int(iid))
+            catalog_game_id = local["game_id"] if local else None
+            owned = False
+            roms_owned = 0
+            roms_total = 0
+            if catalog_game_id is not None:
+                detail = self.game_detail(catalog_game_id)
+                if detail is not None:
+                    owned = bool(detail.get("owned"))
+                    roms_owned = int(detail.get("roms_owned") or 0)
+                    roms_total = int(detail.get("roms_total") or 0)
+            wish = wish_map.get(catalog_game_id) if catalog_game_id is not None else None
+
+            out.append({
+                "igdb_id": int(iid),
+                "name": hit["name"],
+                "slug": hit.get("slug"),
+                "summary": hit.get("summary"),
+                "genres": hit.get("genres") or [],
+                "release_date": hit.get("release_date"),
+                "developer": hit.get("developer"),
+                "publisher": hit.get("publisher"),
+                "rating": round(float(hit["rating"]), 1) if hit.get("rating") is not None else None,
+                "age_rating": hit.get("age_rating"),
+                "max_players_offline": hit.get("max_players_offline"),
+                "max_players_online": hit.get("max_players_online"),
+                "coop": bool(hit.get("coop")),
+                "splitscreen": bool(hit.get("splitscreen")),
+                "cover_url": hit.get("cover_url"),
+                "systems": retro_systems,
+                "catalog_game_id": catalog_game_id,
+                "catalog_system": local["system"] if local else (retro_systems[0]["code"] if retro_systems else None),
+                "owned": owned,
+                "roms_owned": roms_owned,
+                "roms_total": roms_total,
+                "wishlisted": wish is not None,
+                "wishlist_id": wish["wishlist_id"] if wish else None,
+            })
+
+        return {"results": out, "configured": True, "error": None}
+
+    def search_files(
+        self,
+        query: str,
+        *,
+        system: str = "snes",
+        sources: list[str] | None = None,
+    ) -> dict:
+        """Direct file/release search across Prowlarr (Torrent/Usenet) and Soulseek."""
+        from core.games.search import search_all_sources
+
+        wanted_sources = {s.strip().lower() for s in (sources or ["torrent", "usenet", "soulseek"]) if s}
+        candidates = search_all_sources(
+            query,
+            system,
+            region_preferences=self.settings.region_preference_list,
+            prefer_chd=self.settings.prefer_chd,
+        )
+        filtered = [c for c in candidates if c.source in wanted_sources]
+        public = [
+            {
+                "source": c.source,
+                "release_title": c.release_title,
+                "ref_key": c.ref_key,
+                "size_bytes": c.size_bytes,
+                "indexer_name": c.indexer_name,
+                "username": c.username,
+                "filename": Path(c.filename).name if c.filename else None,
+                "seeders": c.seeders,
+                "is_set_pack": c.is_set_pack,
+                "region": c.region,
+                "format_hint": c.format_hint,
+                "score": round(float(c.score), 1),
+                "accepted": c.accepted,
+                "reject_reason": c.reject_reason,
+            }
+            for c in filtered[:80]
+        ]
+        return {
+            "query": query,
+            "system": system,
+            "sources": sorted(wanted_sources),
+            "candidates": public,
+        }
+
     # ── P2 acquisition / wishlist / downloads ──────────────────────────
     @property
     def acquisition(self) -> GamesAcquisition:
@@ -450,6 +603,95 @@ class GamesLibrary:
                 "failed": len(report.failed),
             },
         }
+
+    def preview_import(self, source_folder: str | Path, system: str = "snes") -> dict:
+        """Read-only dry-run hash scan of a ROM folder before filing anything.
+
+        Hashes every ROM/zip entry in ``source_folder`` against ``system``'s
+        DAT catalog without copying, moving, or writing a single file.
+        """
+        source = Path(source_folder)
+        if not source.is_dir():
+            raise ValueError(f"import folder is not a directory: {source_folder}")
+        results = scan_folder(self.db, source, system)
+        items: list[dict] = []
+        counts = {
+            "total": len(results),
+            "verified": 0,
+            "already_owned": 0,
+            "bad_dump": 0,
+            "hack": 0,
+            "translation": 0,
+            "trained": 0,
+            "unknown": 0,
+        }
+        for res in results:
+            already_owned = False
+            if res.status == "verified" and res.rom_id is not None:
+                already_owned = self.db.owned_file_for_rom(res.rom_id) is not None
+            effective_status = "already_owned" if already_owned else res.status
+            if effective_status in counts:
+                counts[effective_status] += 1
+            items.append({
+                "filename": res.path.name,
+                "entry": res.entry_name,
+                "status": effective_status,
+                "raw_status": res.status,
+                "reason": res.reason,
+                "game_id": res.game_id,
+                "game_name": res.game_name,
+                "rom_name": res.rom_name,
+                "region": res.region,
+                "revision": res.revision,
+                "header_stripped": bool(res.header_stripped),
+                "size": res.hashes.size if res.hashes else None,
+                "sha1": res.hashes.sha1 if res.hashes else None,
+                "crc32": res.hashes.crc32 if res.hashes else None,
+            })
+        return {
+            "system": system,
+            "library_folder_configured": bool(self.settings.library_folder),
+            "counts": counts,
+            "items": items,
+        }
+
+    def list_unverified_files(self, *, system: str | None = None) -> list[dict]:
+        """List loose/unverified ROM files (never exposing absolute server paths)."""
+        sql = (
+            "SELECT u.id, u.game_id, u.path, u.classification, u.size, u.sha1, u.discovered_at, "
+            "s.code AS system, s.name AS system_name, g.name AS game_name "
+            "FROM game_unverified_files u "
+            "JOIN games g ON g.id = u.game_id "
+            "JOIN game_systems s ON s.id = g.system_id"
+        )
+        params: list = []
+        if system:
+            sql += " WHERE s.code = ?"
+            params.append(system)
+        sql += " ORDER BY u.discovered_at DESC, u.id DESC LIMIT 200"
+        with self.db.connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [
+            {
+                "id": int(r["id"]),
+                "game_id": int(r["game_id"]) if r["game_id"] is not None else None,
+                "game_name": r["game_name"],
+                "system": r["system"],
+                "system_name": r["system_name"],
+                "filename": Path(str(r["path"] or "")).name or None,
+                "size": r["size"],
+                "sha1": r["sha1"],
+                "reason": r["classification"],
+                "added_at": r["discovered_at"],
+            }
+            for r in rows
+        ]
+
+    def delete_unverified_file(self, item_id: int) -> bool:
+        with self.db.connect() as conn:
+            cur = conn.execute("DELETE FROM game_unverified_files WHERE id = ?", (int(item_id),))
+            conn.commit()
+            return cur.rowcount > 0
 
     def ingest_dat(self, dat_path: str | Path, system: str | None = None) -> dict:
         """Parse a DAT file and replace that system's catalog with it.

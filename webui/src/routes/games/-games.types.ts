@@ -550,3 +550,115 @@ export interface GamesEnrichOutcome {
   errors: string[];
   notes: string[];
 }
+
+export interface GamesIgdbSearchHit {
+  igdb_id: number;
+  name: string;
+  slug: string | null;
+  summary: string | null;
+  genres: string[];
+  release_date: string | null;
+  developer: string | null;
+  publisher: string | null;
+  rating: number | null;
+  age_rating: string | null;
+  max_players_offline: number | null;
+  max_players_online: number | null;
+  coop: boolean;
+  splitscreen: boolean;
+  cover_url: string | null;
+  systems: Array<{ code: string; label: string }>;
+  catalog_game_id: number | null;
+  catalog_system: string | null;
+  owned: boolean;
+  roms_owned: number;
+  roms_total: number;
+  wishlisted: boolean;
+  wishlist_id: number | null;
+}
+
+export interface GamesSearchResponse {
+  results: GamesLibraryItem[];
+  igdb_results?: GamesIgdbSearchHit[];
+  igdb_configured?: boolean;
+  igdb_error?: string | null;
+  served_by?: string[];
+  query: string;
+}
+
+export interface GamesFileSearchCandidate {
+  source: string;
+  release_title: string;
+  ref_key: string;
+  size_bytes: number;
+  indexer_name: string | null;
+  username: string | null;
+  filename: string | null;
+  seeders: number;
+  is_set_pack: boolean;
+  region: string | null;
+  format_hint: string | null;
+  score: number;
+  accepted: boolean;
+  reject_reason: string | null;
+}
+
+export interface GamesFileSearchResponse {
+  query: string;
+  system: string;
+  sources: string[];
+  candidates: GamesFileSearchCandidate[];
+}
+
+export interface GamesImportScanItem {
+  filename: string;
+  entry: string;
+  status:
+    | 'verified'
+    | 'already_owned'
+    | 'bad_dump'
+    | 'hack'
+    | 'translation'
+    | 'trained'
+    | 'unknown';
+  raw_status: string;
+  reason: string;
+  game_id: number | null;
+  game_name: string | null;
+  rom_name: string | null;
+  region: string | null;
+  revision: string | null;
+  header_stripped: boolean;
+  size: number | null;
+  sha1: string | null;
+  crc32: string | null;
+}
+
+export interface GamesImportScanPreview {
+  system: string;
+  library_folder_configured: boolean;
+  counts: {
+    total: number;
+    verified: number;
+    already_owned: number;
+    bad_dump: number;
+    hack: number;
+    translation: number;
+    trained: number;
+    unknown: number;
+  };
+  items: GamesImportScanItem[];
+}
+
+export interface GamesUnverifiedFileItem {
+  id: number;
+  game_id: number | null;
+  game_name: string | null;
+  system: string;
+  system_name: string;
+  filename: string | null;
+  size: number | null;
+  sha1: string | null;
+  reason: string | null;
+  added_at: string | null;
+}

@@ -175,10 +175,19 @@ def register_routes(bp):
         if gate is not None:
             return gate
         q = (request.args.get("q") or "").strip()
+        include_igdb = (request.args.get("include_igdb") or "").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+        )
         if not q:
-            return jsonify({"results": [], "query": ""})
+            empty_payload: dict = {"results": [], "query": ""}
+            if include_igdb:
+                empty_payload["igdb_results"] = []
+            return jsonify(empty_payload)
+        system = request.args.get("system") or None
         try:
-            results = library.search_catalog(q, request.args.get("system") or None)
+            results = library.search_catalog(q, system)
         except Exception:
             logger.exception("games catalog search failed for %r", q)
             return jsonify({"error": "catalog search failed"}), 500
@@ -187,4 +196,62 @@ def register_routes(bp):
             results = [h for h in results if game_rating_allowed(h.get("age_rating"), cap)]
         for hit in results:
             hit["boxart_url"] = art_url(hit.pop("boxart_path", None))
-        return jsonify({"results": results, "query": q})
+        payload: dict = {"results": results, "query": q}
+        if include_igdb:
+            try:
+                igdb_out = library.search_igdb(q, system)
+            except Exception as exc:
+                logger.exception("games IGDB search failed for %r", q)
+                igdb_out = {"results": [], "configured": True, "error": str(exc)}
+            igdb_hits = igdb_out["results"]
+            if cap is not None:
+                igdb_hits = [
+                    h for h in igdb_hits if game_rating_allowed(h.get("age_rating"), cap)
+                ]
+            payload["igdb_results"] = igdb_hits
+            payload["igdb_configured"] = igdb_out["configured"]
+            payload["igdb_error"] = igdb_out["error"]
+            served: list[str] = []
+            if results:
+                served.append("DAT Catalog")
+            if igdb_out["configured"]:
+                served.append("IGDB")
+            payload["served_by"] = served
+        return jsonify(payload)
+
+    @bp.route("/search/files", methods=["POST"])
+    @signed_in
+    def games_search_files():
+        from . import (
+            games_access_gate,
+            get_games_library,
+            json_object_body,
+            setup_gate,
+        )
+
+        denied = games_access_gate()
+        if denied is not None:
+            return denied
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        body, error = json_object_body()
+        if error is not None:
+            return error
+        q = (body.get("query") or body.get("q") or "").strip()
+        if not q:
+            return jsonify({"error": "query is required"}), 400
+        system = (body.get("system") or "snes").strip().lower()
+        raw_sources = body.get("sources")
+        sources = (
+            [str(s).strip().lower() for s in raw_sources if isinstance(s, str)]
+            if isinstance(raw_sources, list)
+            else None
+        )
+        try:
+            result = library.search_files(q, system=system, sources=sources)
+        except Exception:
+            logger.exception("games file search failed for %r (%s)", q, system)
+            return jsonify({"error": "file search failed"}), 500
+        return jsonify(result)

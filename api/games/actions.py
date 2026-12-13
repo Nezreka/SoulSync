@@ -110,6 +110,52 @@ def register_routes(bp):
             return jsonify({"error": "import failed"}), 500
         return jsonify(report)
 
+    @bp.route("/import/scan", methods=["POST"])
+    @admin_only
+    def games_import_scan():
+        from . import get_games_library, json_object_body
+
+        body, error = json_object_body()
+        if error is not None:
+            return error
+        folder = (body.get("folder") or "").strip()
+        if not folder:
+            return jsonify({"error": "a folder to scan is required"}), 400
+        system = (body.get("system") or "").strip()
+        if not system:
+            return jsonify({
+                "error": "a system is required — pick the system these roms belong to"
+            }), 400
+        try:
+            preview = get_games_library().preview_import(folder, system)
+        except ValueError as err:
+            return jsonify({"error": str(err)}), 400
+        except Exception:
+            logger.exception("games import scan failed for %r", folder)
+            return jsonify({"error": "scan failed"}), 500
+        return jsonify(preview)
+
+    @bp.route("/import/unverified", methods=["GET"])
+    @admin_only
+    def games_import_unverified_list():
+        from flask import request
+
+        from . import get_games_library
+
+        system = (request.args.get("system") or "").strip() or None
+        items = get_games_library().list_unverified_files(system=system)
+        return jsonify({"items": items, "count": len(items)})
+
+    @bp.route("/import/unverified/<int:item_id>", methods=["DELETE"])
+    @admin_only
+    def games_import_unverified_delete(item_id: int):
+        from . import get_games_library
+
+        deleted = get_games_library().delete_unverified_file(item_id)
+        if not deleted:
+            return jsonify({"error": "unverified file not found"}), 404
+        return jsonify({"deleted": True, "id": item_id})
+
     @bp.route("/enrich", methods=["POST"])
     @admin_only
     def games_enrich_catalog():

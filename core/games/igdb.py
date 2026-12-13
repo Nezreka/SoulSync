@@ -48,14 +48,51 @@ _MAX_RETRIES = 2
 # the source's own list belong here; an unmapped system falls back to
 # name-only matching rather than guessing an id.
 PLATFORM_IDS = {
-    "snes": 19,     # Super Nintendo Entertainment System
-    "nes": 18,      # Nintendo Entertainment System
-    "gb": 33,       # Game Boy
-    "gbc": 22,      # Game Boy Color
-    "gba": 24,      # Game Boy Advance
-    "n64": 4,       # Nintendo 64
-    "genesis": 29,  # Sega Mega Drive / Genesis
-    "psx": 7,       # PlayStation
+    "snes": 19,       # Super Nintendo Entertainment System
+    "nes": 18,        # Nintendo Entertainment System
+    "gb": 33,         # Game Boy
+    "gbc": 22,        # Game Boy Color
+    "gba": 24,        # Game Boy Advance
+    "n64": 4,         # Nintendo 64
+    "nds": 20,        # Nintendo DS
+    "gamecube": 21,   # Nintendo GameCube
+    "genesis": 29,    # Sega Mega Drive / Genesis
+    "sms": 64,        # Sega Master System
+    "gg": 35,         # Sega Game Gear
+    "segacd": 78,     # Sega CD
+    "saturn": 32,     # Sega Saturn
+    "dreamcast": 23,  # Sega Dreamcast
+    "psx": 7,         # PlayStation
+    "ps2": 8,         # PlayStation 2
+    "psp": 38,        # PlayStation Portable
+    "pce": 86,        # TurboGrafx-16 / PC Engine
+    "atari2600": 59,  # Atari 2600
+    "neogeo": 80,     # Neo Geo AES
+}
+
+PLATFORM_ID_TO_SYSTEM: dict[int, str] = {pid: code for code, pid in PLATFORM_IDS.items()}
+
+PLATFORM_LABELS: dict[str, str] = {
+    "snes": "SNES",
+    "nes": "NES",
+    "gb": "Game Boy",
+    "gbc": "GBC",
+    "gba": "GBA",
+    "n64": "N64",
+    "nds": "DS",
+    "gamecube": "GameCube",
+    "genesis": "Genesis",
+    "sms": "Master System",
+    "gg": "Game Gear",
+    "segacd": "Sega CD",
+    "saturn": "Saturn",
+    "dreamcast": "Dreamcast",
+    "psx": "PS1",
+    "ps2": "PS2",
+    "psp": "PSP",
+    "pce": "PC Engine",
+    "atari2600": "Atari 2600",
+    "neogeo": "Neo Geo",
 }
 
 _FIELDS = (
@@ -297,10 +334,25 @@ class IGDBClient:
         logger.debug("IGDB access token acquired (expires in %ss)", payload.get("expires_in"))
         return self._token
 
-    def _api_search(self, title: str) -> list[dict]:
+    def _api_search(
+        self,
+        title: str,
+        *,
+        platform_id: int | None = None,
+        platform_ids: tuple[int, ...] | None = None,
+        limit: int = 25,
+    ) -> list[dict]:
         """Raw candidate list for a title search (one re-auth on a 401)."""
         query = title.replace("\\", "\\\\").replace('"', '\\"')
-        body = f'search "{query}"; fields {_FIELDS}; limit 25;'
+        clamped = max(1, min(50, int(limit)))
+        if platform_id is not None:
+            where = f" where platforms = ({int(platform_id)});"
+        elif platform_ids:
+            ids_csv = ",".join(str(int(pid)) for pid in platform_ids)
+            where = f" where platforms = ({ids_csv}) & version_parent = null;"
+        else:
+            where = ""
+        body = f'search "{query}"; fields {_FIELDS};{where} limit {clamped};'
         for attempt in range(2):
             response = self._request(
                 "POST",
@@ -326,11 +378,26 @@ class IGDBClient:
         raise AuthError("IGDB rejected a freshly issued token")  # pragma: no cover
 
     # ── public surface ──────────────────────────────────────────────────
-    def search_games(self, title: str) -> list[dict]:
+    def search_games(
+        self,
+        title: str,
+        *,
+        platform_id: int | None = None,
+        platform_ids: tuple[int, ...] | None = None,
+        limit: int = 25,
+    ) -> list[dict]:
         """Parsed candidates for a title, best-effort order as IGDB ranks."""
         if not self.enabled:
             raise NotConfiguredError("IGDB credentials are not configured")
-        return [_parse_game(row) for row in self._api_search(title)]
+        return [
+            _parse_game(row)
+            for row in self._api_search(
+                title,
+                platform_id=platform_id,
+                platform_ids=platform_ids,
+                limit=limit,
+            )
+        ]
 
     def match_game(self, title: str, system: str | None = None) -> dict | None:
         """The one IGDB game a catalog title means, or None.
