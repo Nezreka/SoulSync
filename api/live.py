@@ -92,6 +92,123 @@ def live_sources_refresh(source_id):
     return jsonify({"success": bool(res.get("ok")), **res}), code
 
 
+@bp.before_request
+def _start_live_background():
+    # the guide refresh and the idle relay reaper run from the first live
+    # tv request on (#2675)
+    from core.player.live import scheduler
+    scheduler.ensure_started(_db)
+
+
+@bp.route("/api/live/sources/<source_id>", methods=["PATCH"])
+@admin_only
+def live_source_update(source_id):
+    """body {offset_minutes}: shift a guide source's times, for a feed
+    published in the wrong time zone (#2675). its listings are read again
+    so the shift shows at once"""
+    body = request.get_json(silent=True) or {}
+    if "offset_minutes" not in body:
+        return jsonify({"success": False, "error": "Nothing to change."}), 400
+    try:
+        offset = int(body.get("offset_minutes") or 0)
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "offset_minutes must be whole minutes"}), 400
+    if abs(offset) > 24 * 60:
+        return jsonify({"success": False, "error": "The offset can be at most a day either way."}), 400
+    src = store.set_source_meta(_db(), source_id, offset_minutes=offset)
+    if not src:
+        return jsonify({"success": False, "error": "Source not found."}), 404
+    result = None
+    if src["kind"] in ("xmltv", "hdhomerun"):
+        result = refresh.refresh_source(_db(), source_id)
+    return jsonify({"success": True, "source": src, "result": result})
+
+
+@bp.route("/api/live/epg-health", methods=["GET"])
+@admin_only
+def live_epg_health():
+    from core.player.live import health
+    return jsonify({"success": True, **health.epg_health(_db())})
+
+
+@bp.route("/api/live/settings", methods=["GET", "PUT"])
+@admin_only
+def live_settings():
+    from core.player import hwaccel
+    from core.player.live import health, playback_settings
+    db = _db()
+    if request.method == "PUT":
+        body = request.get_json(silent=True) or {}
+        if "refresh_hours" in body:
+            try:
+                hours = float(body.get("refresh_hours"))
+            except (TypeError, ValueError):
+                return jsonify({"success": False, "error": "refresh_hours must be a number"}), 400
+            if not 1 <= hours <= 168:
+                return jsonify({"success": False, "error": "Pick between 1 hour and a week."}), 400
+            store.set_setting(db, health.REFRESH_KEY, hours)
+        if isinstance(body.get("playback"), dict):
+            # live tv's own playback settings (#2674); a cache folder that
+            # can't be written is refused, never saved
+            try:
+                playback_settings.save(db, body["playback"])
+            except ValueError as exc:
+                return jsonify({"success": False, "error": str(exc)}), 400
+    playback = playback_settings.load(db)
+    try:
+        gpu = (hwaccel.chosen() or hwaccel.CPU).label
+    except Exception:  # noqa: BLE001 - a label
+        gpu = "CPU"
+    return jsonify({"success": True, "refresh_hours": health.refresh_hours(db),
+                    "playback": playback, "converting_with": gpu,
+                    "default_cache_dir": relay.default_cache_root()})
+
+
+@bp.route("/api/live/sessions/<channel_id>/diagnostics", methods=["GET"])
+@device_playback
+@requires_any(*VIEWER_SECTIONS)
+def live_diagnostics(channel_id):
+    """the relay's side of a stream (#2674): mode, codecs, bitrate, segment
+    age, timeshift. the browser adds its own buffer and dropped frames"""
+    info = relay.get_supervisor().diagnostics(channel_id)
+    if not info:
+        return jsonify({"success": False, "error": "Channel session not running."}), 404
+    return jsonify({"success": True, "diagnostics": info})
+
+
+GUIDE_SOURCES_KEY = "guide_sources"
+GUIDE_SOURCE_NAMES = ("iptv", "ota", "generated", "custom")
+
+
+def _guide_sources(db) -> dict:
+    """which channel sources the guide shows (#2673): imported iptv (m3u),
+    antenna tuners (hdhomerun), the channels soulsync makes from the library,
+    and the ones people made. all on until an admin hides one; hiding keeps
+    the source set up"""
+    saved = store.get_setting(db, GUIDE_SOURCES_KEY, {}) or {}
+    return {k: bool(saved.get(k, True)) for k in GUIDE_SOURCE_NAMES}
+
+
+@bp.route("/api/live/guide-sources", methods=["GET"])
+@device_playback
+@requires_any(*VIEWER_SECTIONS)
+def live_guide_sources():
+    return jsonify({"success": True, "sources": _guide_sources(_db())})
+
+
+@bp.route("/api/live/guide-sources", methods=["PUT"])
+@admin_only
+def live_guide_sources_save():
+    body = request.get_json(silent=True) or {}
+    db = _db()
+    now = _guide_sources(db)
+    for k in GUIDE_SOURCE_NAMES:
+        if k in body:
+            now[k] = bool(body[k])
+    store.set_setting(db, GUIDE_SOURCES_KEY, now)
+    return jsonify({"success": True, "sources": now})
+
+
 @bp.route("/api/live/hdhomerun/discover", methods=["POST"])
 @admin_only
 def live_hdhomerun_discover():
@@ -153,12 +270,35 @@ def live_tune(channel_id):
     ch = store.get_channel(_db(), channel_id)
     if not ch or not ch.get("enabled"):
         return jsonify({"success": False, "error": "Channel not available."}), 404
+    sup = relay.get_supervisor()
     try:
-        session = relay.get_supervisor().join(ch, _viewer_id())
+        session = sup.join(ch, _viewer_id())
     except relay.TunerBusyError as exc:
         return jsonify({"success": False, "error": "tuner_busy",
                         "message": str(exc), "holders": exc.holders}), 503
+    except Exception:   # noqa: BLE001 - a json answer the player can show, never an html page (#2668)
+        logger.exception("live tune of %s failed", channel_id)
+        return jsonify({"success": False, "error": "relay_failed",
+                        "message": "The channel couldn't start on the server. The log has the details."}), 500
+    # the first playlist, before the player asks for it (#2666): a cold
+    # start takes a few seconds, and a source that refuses ends the relay
+    state = sup.wait_ready(channel_id, timeout=_tune_wait())
+    if state["failed"]:
+        return jsonify({"success": False, "error": "stream_failed", "message": state["message"]}), 502
+    from core.player.live import playback_settings
+    session = dict(session, ready=state["ready"],
+                   client_buffer_seconds=playback_settings.current()["client_buffer_seconds"])
     return jsonify({"success": True, "session": session, "channel": ch})
+
+
+def _tune_wait() -> float:
+    if os.environ.get("SOULSYNC_LIVE_TUNE_WAIT"):
+        try:
+            return float(os.environ["SOULSYNC_LIVE_TUNE_WAIT"])
+        except ValueError:
+            pass
+    from core.player.live import playback_settings
+    return float(playback_settings.current()["startup_timeout_seconds"])
 
 
 @bp.route("/api/live/leave/<channel_id>", methods=["POST"])

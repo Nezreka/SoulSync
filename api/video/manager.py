@@ -194,29 +194,13 @@ def register_routes(bp):
         if kind not in ("movie", "show") or not ids:
             return jsonify({"success": False, "error": "kind and ids are required"}), 400
         db = get_video_db()
-        changes, total, conforming, unreachable = [], 0, 0, 0
-        finder = file_ops.Locator(db)             # each folder is read once
-        for item_id in ids:
-            file_ids = bulk_ops._title_file_ids(db, kind, item_id)
-            rows = db.library_file_rows(file_ids)
-            for file_id in file_ids:
-                total += 1
-                try:
-                    plan = (file_ops.rename_plan(db, file_id, row=rows[file_id], finder=finder)
-                            if file_id in rows else {"error": "gone"}) or {}
-                except Exception:   # noqa: BLE001 - one unreadable file never ends the preview
-                    plan = {"error": "could not be read"}
-                if plan.get("error"):
-                    unreachable += 1
-                elif plan.get("conforms"):
-                    conforming += 1
-                elif len(changes) < _PREVIEW_FILES:
-                    changes.append({"file_id": file_id, "current": plan.get("current"),
-                                    "expected": plan.get("expected")})
-        to_rename = total - conforming - unreachable
-        return jsonify({"success": True, "files": total, "to_rename": to_rename,
-                        "already_named": conforming, "unreachable": unreachable,
-                        "changes": changes, "more": max(0, to_rename - len(changes))})
+        # only the files in the library the page is filtered to (#2660):
+        # another library's copy of the same title is left alone
+        lib = request.args.get("video_library")
+        lib = int(lib) if str(lib or "").isdigit() and int(lib) > 0 else None
+        file_ids = [f for item_id in ids for f in bulk_ops._title_file_ids(db, kind, item_id)]
+        out = file_ops.rename_preview(db, file_ids, library_id=lib, limit=_PREVIEW_FILES)
+        return jsonify({"success": True, **out})
 
     @bp.route("/manager/delete-preview", methods=["GET"])
     def video_manager_delete_preview():
@@ -285,20 +269,25 @@ def register_routes(bp):
             library_id = 0
         db = get_video_db()
         folder = (request.args.get("folder") or "").strip() or None
-        files = size = copy = skipped = held = 0
+        # one copy of one title (#2656)
+        file_ids = [int(x) for x in str(request.args.get("file_ids") or "").split(",") if x.strip().isdigit()]
+        files = size = copy = skipped = held = links = 0
+        profile = None
         sample, error, why = [], None, {}
         for item_id in _ids():
             # by_hand: one title moved from its own page, which a padlock allows
             if request.args.get("by_hand") != "1" and db.is_hands_off(kind, item_id):
                 held += 1
                 continue
-            plan = bulk_ops.move_plan(db, kind, item_id, library_id, folder)
+            plan = bulk_ops.move_plan(db, kind, item_id, library_id, folder, file_ids or None)
             if plan.get("error"):
                 error = plan["error"]
                 break
             files += plan["files"]
             size += plan["size_bytes"]
             copy += plan["copy_bytes"]
+            links += plan.get("links_broken") or 0
+            profile = plan.get("profile") or profile
             skipped += len(plan["skipped"])
             for skip in plan["skipped"]:
                 why[skip["reason"]] = why.get(skip["reason"], 0) + 1
@@ -319,7 +308,8 @@ def register_routes(bp):
                         "skipped": skipped, "held": held, "free_bytes": free,
                         # the commonest reason a file stays put, to say it plainly
                         "skipped_why": max(why, key=why.get) if why else None,
-                        "enough_room": free is None or free > copy, "moves": sample})
+                        "enough_room": free is None or free > copy, "moves": sample,
+                        "links_broken": links, "profile": profile})
 
     # ── history and undo ────────────────────────────────────────────────────
 

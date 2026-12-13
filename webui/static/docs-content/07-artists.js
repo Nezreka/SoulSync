@@ -89,7 +89,9 @@ The system automation runs every 30 minutes, picking up wishlist items and attem
 
 ## Manual processing
 
-Use the **Process Wishlist** automation action to trigger processing on demand, with options for all items, albums only, or singles only.
+Use the **Process Wishlist** automation action to trigger processing on demand, with options for all items, albums only, or singles only. **All** alternates between albums and singles run by run; **Albums** or **Singles** takes only that category on every run and leaves the alternation alone.
+
+**Settings → Downloads → Behaviour → Wishlist → Scheduled runs retry** picks which release types a scheduled run searches for: **Everything** (the default), **My Watchlist rules** (the release types set as Watchlist defaults), or **Pick** (albums, EPs, singles, compilations, live albums, live tracks on other releases, remixes, acoustic versions, instrumentals). A Process Wishlist action can choose its own under **Release types**. A track a run leaves out stays on the wishlist: it isn't searched and no failed try is counted. A run you start yourself takes everything. A release whose size isn't known is never left out for its type, only for its titles.
 
 ## What's stuck, and why
 

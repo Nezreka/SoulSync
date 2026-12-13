@@ -414,6 +414,66 @@ def test_a_scheduled_run_keeps_its_old_cadence(_wishlist_singles):
     assert {r['retry_count'] for r in db.get_wishlist_tracks()} == {4}
 
 
+def test_an_albums_action_never_runs_singles_or_moves_the_cycle(_wishlist_singles):
+    """#2686: a Process Wishlist action set to Albums ran singles whenever the
+    shared cycle sat there. Albums means albums, every run"""
+    from core.wishlist.processing import process_wishlist_automatically
+    from core.wishlist.state import get_wishlist_cycle, set_wishlist_cycle
+
+    db = _wishlist_singles
+    set_wishlist_cycle(lambda: db, 'singles')       # the shared cycle on singles
+    batches: dict = {}
+    process_wishlist_automatically(_auto_runtime(db, batches), automation_id='auto-1',
+                                   category='albums')
+    assert batches == {}                            # only singles wished: nothing to do
+    assert get_wishlist_cycle(lambda: db) == 'singles'   # and the cycle is untouched
+
+
+def test_a_singles_action_runs_singles_whatever_the_cycle_says(_wishlist_singles):
+    from core.wishlist.processing import process_wishlist_automatically
+    from core.wishlist.state import get_wishlist_cycle
+
+    db = _wishlist_singles                           # the shared cycle on albums
+    batches: dict = {}
+    process_wishlist_automatically(_auto_runtime(db, batches), automation_id='auto-1',
+                                   category='singles', apply_backoff=False)
+    assert batches, "a singles action ran nothing while singles were wished"
+    assert all(b.get('toggle_wishlist_cycle') is False for b in batches.values())
+    assert get_wishlist_cycle(lambda: db) == 'albums'
+
+
+def test_a_scheduled_run_leaves_out_release_types_it_is_told_to(_wishlist_singles, monkeypatch):
+    """#2685: singles left out by the release rules are not searched, and
+    stay wished with their retry count as it was"""
+    from core.wishlist.processing import process_wishlist_automatically
+
+    db = _wishlist_singles
+    batches: dict = {}
+    import core.wishlist.release_filter as rf
+    monkeypatch.setattr(rf, "rules_for", lambda cfg, override=None: (
+        {k: (k != 'include_singles') for k in rf.RULE_KEYS}))
+    before = {r['retry_count'] for r in db.get_wishlist_tracks()}
+    process_wishlist_automatically(_auto_runtime(db, batches), automation_id='auto-1',
+                                   category='singles', apply_backoff=False, release_filter='custom')
+    assert batches == {}
+    assert {r['retry_count'] for r in db.get_wishlist_tracks()} == before
+    assert db.get_wishlist_tracks()       # still wished
+
+
+def test_the_handler_hands_the_action_its_category():
+    from core.automation.handlers.process_wishlist import auto_process_wishlist
+    seen = {}
+
+    class _Deps:
+        def process_wishlist_automatically(self, **kw):
+            seen.update(kw)
+
+    auto_process_wishlist({'category': 'albums', '_automation_id': 7}, _Deps())
+    assert seen == {'automation_id': 7, 'category': 'albums'}
+    auto_process_wishlist({'_automation_id': 7}, _Deps())
+    assert seen['category'] == 'all'
+
+
 # ── one bad afternoon is not a week of waiting (TheHomeGuy) ─────────────────
 
 def _row(db):

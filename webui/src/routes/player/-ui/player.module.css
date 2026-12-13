@@ -4734,6 +4734,24 @@ a.crewRow:hover {
   --pl-card-wide: calc(var(--u) * 22 * var(--pl-card-scale));
 }
 
+/* the guide's source pick (#2673): every channel, live tv or soulsync's own */
+.guideSources {
+  display: inline-flex;
+  gap: calc(var(--u) * 0.5);
+  align-items: center;
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.85);
+}
+
+.guideSources select {
+  padding: calc(var(--u) * 0.3) calc(var(--u) * 0.6);
+  border: 1px solid var(--pl-line);
+  border-radius: var(--radius-pill);
+  background: var(--pl-panel);
+  color: var(--pl-text);
+  font: inherit;
+}
+
 .guideNote {
   margin: 0 0 calc(var(--u) * 0.8);
   color: var(--pl-text-3);

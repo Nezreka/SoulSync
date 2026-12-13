@@ -394,7 +394,8 @@ TRIGGERS: list[dict] = [
 
 ACTIONS: list[dict] = [
     {"type": "process_wishlist", "label": "Process Wishlist", "icon": "list", "description": "Retry failed downloads from wishlist", "available": True,
-     "config_fields": [{"key": "category", "type": "select", "label": "Category", "options": [{"value": "all", "label": "All"}, {"value": "albums", "label": "Albums"}, {"value": "singles", "label": "Singles"}], "default": "all"}]},
+     "config_fields": [{"key": "category", "type": "select", "label": "Category", "options": [{"value": "all", "label": "All"}, {"value": "albums", "label": "Albums"}, {"value": "singles", "label": "Singles"}], "default": "all"},
+                       {"key": "release_types", "type": "select", "label": "Release types", "options": [{"value": "default", "label": "As set in Settings"}, {"value": "all", "label": "Everything"}, {"value": "watchlist", "label": "My Watchlist rules"}, {"value": "custom", "label": "My Wishlist rules"}], "default": "default"}]},
     {"type": "scan_watchlist", "label": "Scan Watchlist", "icon": "eye", "description": "Check watched artists AND followed labels for new releases", "available": True},
     {"type": "scan_watchlist_podcasts", "label": "Scan Watchlist Podcasts", "icon": "mic", "description": "Check watchlisted podcasts for new episodes and prune expired", "available": True},
     {"type": "audiobook_scan_library", "label": "Scan Audiobook Library", "icon": "headphones",

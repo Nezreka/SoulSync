@@ -66,3 +66,55 @@ def test_it_reports_only_after_a_full_minute_and_then_waits(monkeypatch):
     held[0].close()
     assert not rw.check(1500, state, said.append)          # a thread is free again
     assert len(said) == 1
+
+
+# ── #2630: the api is turned away before the last threads are taken ──────────
+
+def _busy(monkeypatch, threads="8", hold=6):
+    monkeypatch.setenv("SOULSYNC_REQUEST_THREADS", threads)
+    held_app = rw.track_requests(lambda env, start: _Closable([b""]))
+    return [_call(held_app, "/api/slow") for _ in range(hold)]
+
+
+def _status(app, path):
+    seen = {}
+    body = app({"PATH_INFO": path, "QUERY_STRING": "", "REQUEST_METHOD": "GET"},
+               lambda status, headers: seen.update(status=status, headers=dict(headers)))
+    return seen.get("status"), seen.get("headers") or {}, body
+
+
+def test_an_api_call_is_turned_away_once_only_the_reserve_is_left(monkeypatch):
+    held = _busy(monkeypatch)                       # 6 of 8 taken, reserve is 2
+    app = rw.track_requests(lambda env, start: start("200 OK", []) or [b"ok"])
+    status, headers, body = _status(app, "/api/library/artists")
+    assert status.startswith("503") and headers["Retry-After"] == "5"
+    assert b'"busy"' in b"".join(body)
+    assert len(rw.snapshot()) == 6                  # it never took a thread
+    for h in held:
+        h.close()
+
+
+def test_pages_and_the_healthcheck_still_get_the_reserve(monkeypatch):
+    held = _busy(monkeypatch)
+    app = rw.track_requests(lambda env, start: start("200 OK", []) or [b"ok"])
+    for path in ("/", "/static/app.js", "/api/startup-status"):
+        assert _status(app, path)[0] == "200 OK", path
+    for h in held:
+        h.close()
+
+
+def test_below_the_line_nothing_is_turned_away(monkeypatch):
+    held = _busy(monkeypatch, hold=5)
+    app = rw.track_requests(lambda env, start: start("200 OK", []) or [b"ok"])
+    assert _status(app, "/api/library/artists")[0] == "200 OK"
+    for h in held:
+        h.close()
+
+
+def test_the_reserve_grows_with_the_pool(monkeypatch):
+    monkeypatch.setenv("SOULSYNC_REQUEST_THREADS", "32")
+    assert rw.reserve() == 4
+    monkeypatch.setenv("SOULSYNC_REQUEST_THREADS", "4")
+    assert rw.reserve() == 1
+    monkeypatch.setenv("SOULSYNC_REQUEST_THREADS", "2")
+    assert rw.reserve() == 0 and not rw.should_shed("/api/x", 1)

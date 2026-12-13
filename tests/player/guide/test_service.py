@@ -1,0 +1,110 @@
+"""The schedule the TV and phone apps fetch (GET /api/player/guide/schedule):
+its inputs gathered by the routes the web page reads, the build cached and
+refreshed in the background, windows paged by channel."""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+from core.player.guide import service
+
+HERE = Path(__file__).parent
+
+
+@pytest.fixture()
+def src():
+    return json.loads((HERE / "fixture.json").read_text(encoding="utf-8"))
+
+
+def _fetch_from(inputs, calls=None):
+    """the routes, answering with the fixture's pieces"""
+    wire = dict(inputs["catalog_wire"], clock=inputs["clock"])
+    routes = {
+        "/api/player/video-catalog?guide=1": wire,
+        "/api/player/playlists": {"yours": [{"id": p["id"], "name": p["name"], "track_count": len(p["songs"])}
+                                            for p in inputs["playlists"]]},
+        "/api/player/collections": {"collections": inputs["collections"]},
+        "/api/player/commercials/config?guide=1": inputs["commercials"],
+        "/api/player/guide/premieres": {"premieres": inputs["premieres"]},
+        "/api/player/guide/lineup": {"entries": inputs["lineup"]},
+        "/api/player/guide/channels": {"server": [m for m in inputs["made_list"] if m["scope"] == "server"],
+                                       "mine": [m for m in inputs["made_list"] if m["scope"] == "mine"]},
+        "/api/player/music-channels": {"channels": inputs["music_channels"]},
+        "/api/library/v2/songs?limit=1": {"pagination": {"total_count": len(inputs["music_pool"])}},
+    }
+    for p in inputs["playlists"]:
+        routes[f"/api/player/playlists/{p['id']}"] = {"playlist": {"songs": p["songs"]}}
+    for sid, show in inputs["shows"].items():
+        routes[f"/api/video/detail/show/{sid}"] = show
+    for pid, titles in inputs["people"].items():
+        routes[f"/api/player/guide/people/{pid}"] = titles
+
+    def fetch(path):
+        if calls is not None:
+            calls.append(path)
+        if path.startswith("/api/library/v2/songs?limit=300"):
+            return {"songs": inputs["music_pool"]}
+        return routes.get(path)
+    return fetch
+
+
+def test_the_inputs_come_from_the_routes_the_page_reads(src):
+    got = service.gather_inputs(_fetch_from(src["inputs"]))
+    assert got["lineup"] == src["inputs"]["lineup"]          # 'entries', not 'lineup'
+    assert [p["id"] for p in got["playlists"]] == [101]      # three songs or more make a channel
+    assert set(got["people"]) == {77}
+    assert got["music_pool"] == src["inputs"]["music_pool"]
+
+
+def test_a_window_is_compact_and_pages_by_channel(src):
+    built = service.build(src["inputs"], src["now"])
+    whole = service.window(built, src["from"], src["to"])
+    page = service.window(built, src["from"], src["to"], offset=5, limit=10)
+    assert whole["total"] == len(whole["channels"]) == page["total"]
+    assert [c["id"] for c in page["channels"]] == [c["id"] for c in whole["channels"][5:15]]
+    row = next(c for c in whole["channels"] if c["id"] == "type-movies")["programs"][0]
+    assert len(row) == len(whole["fields"])
+    start, end, kind, item_id, detail_id = row[:5]
+    assert end > start and kind in ("movie", "commercial") and item_id
+    # seconds after base_s: small, exact as a 32-bit float on a Roku
+    assert int(whole["base_s"]) == src["from"] // 1000
+    assert -86400 < start < 86400 and abs(end) < 2 * 86400
+    tv = next(c for c in whole["channels"] if c["id"] == "type-tv")
+    assert tv["name"] == "Television"                        # the lineup's own name
+    assert not any(c["id"] == "pick-late" for c in whole["channels"])   # hidden
+
+
+def test_a_window_of_some_channels(src):
+    built = service.build(src["inputs"], src["now"])
+    picked = service.window(built, src["from"], src["to"], only={"kids", "type-tv"})
+    assert {c["id"] for c in picked["channels"]} == {"kids", "type-tv"}
+
+
+def test_the_first_build_answers_building_then_the_guide(src, monkeypatch):
+    service.reset()
+    slow = _fetch_from(src["inputs"])
+
+    def fetch(path):
+        time.sleep(0.05)
+        return slow(path)
+    assert service.guide_for("p1", fetch, wait=0.0) is None          # still being made
+    built = service.guide_for("p1", fetch, wait=30.0)
+    assert built is not None and built["channels"]
+    # inside five minutes: the same build, no inputs read again
+    calls = []
+    assert service.guide_for("p1", _fetch_from(src["inputs"], calls)) is built
+    assert calls == []
+    service.reset()
+
+
+def test_a_failed_build_leaves_the_apps_to_schedule_themselves(monkeypatch):
+    service.reset()
+
+    def broken(path):
+        raise RuntimeError("down")
+    assert service.guide_for("p2", broken, wait=5.0) is None
+    service.reset()

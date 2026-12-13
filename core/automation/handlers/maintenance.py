@@ -144,7 +144,7 @@ def _backup_db_at(db_path: str, deps: AutomationDeps, automation_id) -> Dict[str
     # counted in backups: the glob this used also matched each backup's -wal,
     # -shm and .meta.json, so "keep 5" kept one
     from core.db_integrity import backups_to_keep
-    rotate_backups(db_path, backups_to_keep())
+    rotate_backups(db_path, backups_to_keep(), verified=backup_path)
     deps.update_progress(
         automation_id,
         log_line=f'Backup created: {size_mb}MB ({os.path.basename(backup_path)})',

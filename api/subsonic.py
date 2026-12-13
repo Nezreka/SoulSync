@@ -2384,7 +2384,26 @@ def _stream_row(ctx) -> Dict[str, Any]:
     rows = ctx.lib.song_rows([tid])
     if not rows:
         raise R.not_found("Song")
-    return rows[0]
+    return _better_copy_row(ctx, tid) or rows[0]
+
+
+def _better_copy_row(ctx, tid: int) -> Optional[Dict[str, Any]]:
+    """the same recording on another release in better quality (#2679): its
+    file, under the song asked for (plays and scrobbles stay that song's)"""
+    try:
+        from core.connect.may_play import may_play_track
+        from core.library2.best_copy import better_twin
+        from database.music_database import get_database
+        twin = better_twin(ctx.conn, get_database(), tid,
+                           lambda other: may_play_track(ctx.conn, other, scope=ctx.scope,
+                                                        hide_explicit=ctx.hide_explicit))
+        if twin is None:
+            return None
+        found = ctx.lib.song_rows([twin])
+        return {**found[0], "id": tid} if found else None
+    except Exception:  # noqa: BLE001 - the song asked for still plays
+        logger.exception("subsonic: couldn't look for a better copy of %s", tid)
+        return None
 
 
 def _bridged(ctx, row) -> Optional[Response]:

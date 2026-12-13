@@ -262,6 +262,19 @@ SoulSync watches your music library folders: the Music Library Folder, each prof
 Each folder has its own choice: **Automatic**, **Live**, **On a timer** or **Off**. **Check network shares every** sets the timer. The switch at the top turns watching off everywhere.
 
 A library with more folders than Linux lets one program watch live (\`fs.inotify.max_user_watches\`) is checked on a timer instead, and its row says so. Raise that limit on the host to watch it live. Live watching uses the \`watchdog\` package, which the Docker image includes; without it every folder is checked on a timer.
+
+## Play the best copy of a song
+
+**Settings → Library → Folders → Best copy**, off until you turn it on. A song you have twice, say as a 128 kbps MP3 on a compilation and as a FLAC on the album, plays the FLAC: in the web player, the /player app, the TV and phone apps, music apps over Subsonic, and on playlists SoulSync sends to your media server. Both files and both albums stay as they are; nothing is moved, deleted, retagged or downloaded.
+
+It only swaps when it is sure the two are the same recording, so it can miss an upgrade but never plays the wrong song. All of these must hold:
+
+- they share a MusicBrainz recording id, or an ISRC that no MusicBrainz id in the group contradicts (providers reuse ISRCs, so the code alone is not enough);
+- the same artist, and the same title once version words are put aside;
+- the same version words: a live take, remix, radio edit, remaster, mono, clean or explicit version is never swapped for another;
+- both lengths are known and within two seconds of each other.
+
+Better means lossless over lossy, then bit depth, sample rate and bitrate. A file you picked by hand as a song's primary copy keeps playing. A copy your profile can't play is never picked. A playlist on your media server only changes when the better copy is already in the same server library; otherwise it keeps the copy that works. The groups are rebuilt in the background every six hours while the switch is on.
 `
         },
         {

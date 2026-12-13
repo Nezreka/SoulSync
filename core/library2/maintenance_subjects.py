@@ -16,7 +16,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 from core.library.path_resolver import is_deleted_quarantine_path
 from core.library2.provider_ids import source_ids_from_values
 from core.library2.metadata_context import (
-    album_metadata_context, track_metadata_contexts, validate_metadata_purpose,
+    album_metadata_context, prefetch_album_rows, track_metadata_contexts, validate_metadata_purpose,
 )
 
 
@@ -508,6 +508,9 @@ def active_album_subjects(
               ORDER BY al.id"""
         ).fetchall()
         subjects: List[Dict[str, Any]] = []
+        # the album, artist and edition rows of the whole range in a few
+        # queries, not three per album (prefetch_album_rows)
+        prefetched = prefetch_album_rows(conn, [row["album_id"] for row in rows])
         for row in rows:
             subject = dict(row)
             subject["album_source_ids"] = source_ids_from_values(
@@ -524,7 +527,8 @@ def active_album_subjects(
             subject["track_source_ids"] = {}
             for key in dict.fromkeys(("provider_lookup", purpose)):
                 subject[f"{key}_metadata"] = album_metadata_context(
-                    conn, subject["album_id"], purpose=key) or {}
+                    conn, subject["album_id"], purpose=key,
+                    prefetched=prefetched.get(int(subject["album_id"]))) or {}
             selected = subject[f"{purpose}_metadata"]
             for field in ("title", "album_title", "artist_name", "artist_id",
                           "album_source_ids", "artist_source_ids", "edition_id",

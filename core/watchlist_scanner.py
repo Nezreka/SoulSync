@@ -2654,10 +2654,14 @@ class WatchlistScanner:
             try:
                 new_id = match_fn(artist.artist_name)
                 if new_id:
-                    update_fn(artist.id, new_id)
-                    setattr(artist, id_attr, new_id)
-                    matched_count += 1
-                    logger.info(f"Matched '{artist.artist_name}' to {provider}: {new_id}")
+                    # False: the id was not stored (another watchlist artist
+                    # of the profile has it), so it is not counted as matched
+                    if update_fn(artist.id, new_id) is False:
+                        unmatched_names.append(artist.artist_name)
+                    else:
+                        setattr(artist, id_attr, new_id)
+                        matched_count += 1
+                        logger.info(f"Matched '{artist.artist_name}' to {provider}: {new_id}")
                 else:
                     unmatched_names.append(artist.artist_name)
 

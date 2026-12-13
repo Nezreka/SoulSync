@@ -130,7 +130,16 @@ export function GuidePop({
 }
 
 /** one line above the guide: the program the pointer or focus rests on */
-export function GuideStrip({ picked, now }: { picked: Picked; now: number }) {
+export function GuideStrip({
+  picked,
+  now,
+  onOpen,
+}: {
+  picked: Picked;
+  now: number;
+  /** the strip opens what it shows, like picking it in the grid (#2670) */
+  onOpen?: (at: HTMLElement) => void;
+}) {
   const { channel, program, block } = picked;
   const start = block?.start ?? program.start;
   const end = block?.end ?? program.end;
@@ -143,6 +152,20 @@ export function GuideStrip({ picked, now }: { picked: Picked; now: number }) {
       className={p.strip}
       aria-live="polite"
       data-premiere={program.premiere ? 'true' : undefined}
+      role={onOpen ? 'button' : undefined}
+      tabIndex={onOpen ? 0 : undefined}
+      style={onOpen ? { cursor: 'pointer' } : undefined}
+      onClick={onOpen ? (e) => onOpen(e.currentTarget) : undefined}
+      onKeyDown={
+        onOpen
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onOpen(e.currentTarget);
+              }
+            }
+          : undefined
+      }
     >
       <span className={p.stripArt}>
         <Art src={(block ? airing : program).art} alt="" />

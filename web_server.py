@@ -2241,6 +2241,27 @@ def _download_pool_size():
     return max(3, min(wanted, 16))
 
 
+def _post_processing_pool_size():
+    """Worker threads for post-processing a finished download.
+
+    A task counts as active while it is post-processed, so this pool caps how
+    many downloads a batch can have going. With a fixed 3 workers and the
+    setting at 8, a big wishlist ran with 5-8 tasks sitting in
+    ``post_processing`` and new downloads waiting for their slots: the
+    transfers (one source, a few seconds each) were never the limit.
+
+    Post-processing is mostly waiting on lookups (MusicBrainz, Genius,
+    AcoustID), so it grows with the setting, at half of it: the fingerprint
+    is CPU work, and the lookups share rate limits. Floor of 3 (the old
+    size), ceiling of 8. Built at import, like the download pool.
+    """
+    try:
+        wanted = int(config_manager.get('download_source.max_concurrent', 3) or 3)
+    except (TypeError, ValueError):
+        wanted = 3
+    return max(3, min((wanted + 1) // 2, 8))
+
+
 missing_download_executor = ThreadPoolExecutor(max_workers=_download_pool_size(), thread_name_prefix="MissingTrackWorker")
 
 # Dedicated pool for per-album bundle downloads (#740). An album-bundle batch
@@ -2270,9 +2291,8 @@ scoped_search_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="S
 # The task is marked 'post_processing' the moment the transfer ends, so it read
 # "Processing" for all 52s AND counted as active, which stops its batch
 # starting the next song — "stuck on processing, blocks other downloads".
-# Still 3 workers: that is what post-processing could already reach on the
-# shared pool, so this decouples the queue without raising concurrency.
-post_processing_executor = ThreadPoolExecutor(max_workers=3, thread_name_prefix="PostProcessWorker")
+# Sized from the concurrent downloads setting (_post_processing_pool_size).
+post_processing_executor = ThreadPoolExecutor(max_workers=_post_processing_pool_size(), thread_name_prefix="PostProcessWorker")
 
 # Parallelizes the per-file metadata-lookup + post-processing in
 # /api/import/singles/process. Single-file work is dominated by
@@ -12042,6 +12062,16 @@ def library_play_track():
             return jsonify({"success": False, "error": "file_path is required"}), 400
 
         file_path = data['file_path']
+        better_copy = None
+        if data.get('lib2_track_id'):
+            # the same recording on another release in better quality (#2679)
+            try:
+                from core.player.sources.music import better_copy_file
+                better_copy = better_copy_file(data.get('lib2_track_id'))
+            except Exception as e:  # noqa: BLE001 - the song asked for still plays
+                logger.debug("better copy lookup failed: %s", e)
+            if better_copy:
+                file_path = better_copy.pop('path')
 
         # Resolve server-side paths (e.g. /mnt/musicBackup/...) to local transfer path
         resolved = _resolve_library_file_path(file_path)
@@ -12100,7 +12130,8 @@ def library_play_track():
                 _CONTENT_GUARD_VOUCHED: stream_url or file_path,
             })
 
-        return jsonify({"success": True, "message": "Library track ready for playback"})
+        return jsonify({"success": True, "message": "Library track ready for playback",
+                        **({"better_copy": better_copy} if better_copy else {})})
 
     except Exception as e:
         logger.error(f"Error playing library track: {e}")
@@ -16642,6 +16673,8 @@ def _process_wishlist_automatically(
     apply_backoff=None,
     track_ids=None,
     profile_ids=None,
+    category=None,
+    release_filter=None,
 ):
     """Main automatic processing logic that runs in background thread."""
     from core.wishlist_service import get_wishlist_service
@@ -16690,6 +16723,8 @@ def _process_wishlist_automatically(
         apply_backoff=apply_backoff,
         track_ids=track_ids,
         profile_ids=profile_ids,
+        category=category,
+        release_filter=release_filter,
     )
 
 
@@ -28327,4 +28362,9 @@ if _DIRECT_RUN:
     logger.info(f"Open your browser and navigate to http://{display_host}:{web_run_port}")
     logger.info("Tip: For production, use gunicorn -c gunicorn.conf.py wsgi:application")
     start_runtime_services()
+    # the dev server starts a thread per request with no limit: count them and
+    # shed api calls past this many (#2630), as gunicorn's fixed pool does
+    os.environ.setdefault("SOULSYNC_REQUEST_THREADS", "48")
+    from core.request_watchdog import track_requests
+    app.wsgi_app = track_requests(app.wsgi_app)
     socketio.run(app, host=web_run_host, port=web_run_port, debug=False, allow_unsafe_werkzeug=True)

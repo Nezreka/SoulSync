@@ -338,6 +338,21 @@ describe('SoulSync Discovery (sync-soulsync-discovery.js)', () => {
 });
 
 describe('resolveLbMirrorTarget (10975-11004) — direct', () => {
+  it('two playlists with one title keep their own mirrors (#2291)', () => {
+    const series = { matched: true, series_id: 'lb_weekly_exploration_u', canonical_name: 'X' };
+    const t = 'Weekly Exploration for u, week of 2026-11-09 Mon';
+    const first = resolveLbMirrorTarget('mbid-1', t, 'u', series, 1);
+    const second = resolveLbMirrorTarget('mbid-2', t, 'u', series, 2);
+    expect(first.sourcePlaylistId).toBe('mbid-1');
+    expect(second.sourcePlaylistId).toBe('mbid-2');
+    expect(first.name).toBe(t);
+    expect(second.name).toBe(`${t} (2)`);
+    // alone, it still rolls with its series
+    expect(resolveLbMirrorTarget('mbid-1', t, 'u', series).sourcePlaylistId).toBe(
+      'lb_weekly_exploration_u',
+    );
+  });
+
   it('routes a Last.fm Radio PREFIX to lastfm, and only the prefix', () => {
     expect(resolveLbMirrorTarget('m', 'Last.fm Radio: Boards of Canada', undefined).source).toBe(
       'lastfm',

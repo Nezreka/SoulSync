@@ -288,7 +288,9 @@ export function deviceLabel(
     ? 'Plex'
     : /^jellyfin\b/i.test(product)
       ? 'Jellyfin'
-      : product;
+      : /^soulsync\b/i.test(product) || product.toLowerCase() === 'player'
+        ? 'SoulSync'
+        : product;
   return `${app} on ${where}`;
 }
 
@@ -357,6 +359,13 @@ export function splitReason(text: string): [string, string] {
 }
 
 /** what the person shows on the card's who line */
+// each media server's own mark (the same files the settings tiles use)
+export const SERVER_LOGOS: Record<string, string> = {
+  plex: '/static/img/brands/plex.png',
+  jellyfin: '/static/img/brands/jellyfin.png',
+  soulsync: '/static/soulsync-mark.png',
+};
+
 export function whoLine(s: Session, multiServer = false): string[] {
   const bits = [deviceLabel(s.player), whereLabel(s.connection.remote, s.connection.location)];
   // with both servers set, which one this stream is on

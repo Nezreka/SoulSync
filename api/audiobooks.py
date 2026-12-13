@@ -175,6 +175,49 @@ def _profile() -> int:
     return acting_profile_id(request)
 
 
+def _profile_names() -> Dict[int, str]:
+    """{profile id: name}, for the admin's everyone view"""
+    try:
+        from core.media_accounts import profile_names
+        return profile_names()[0]
+    except Exception:  # noqa: BLE001 - the books show without names then
+        logger.debug("profile names for the audiobook wishlist failed", exc_info=True)
+        return {}
+
+
+# what someone else's interest in a book is, in the order one wins over another
+_HOUSEHOLD_RANK = {"awaiting_selection": 0, "pending": 1, "grabbed": 2, "searching": 3, "wanted": 4,
+                   "failed": 5}
+
+
+def _household(db, me: int) -> Dict[str, Dict[str, Any]]:
+    """for an admin (#2636): the books another profile already asked for or
+    wants, so a book page says so instead of offering a second acquisition.
+    {asin: {state, profile_id, name}}. a book in the library is the library's"""
+    found: list = []
+    try:
+        from core.requests.media import open_book_requests
+        found += open_book_requests()
+    except Exception:  # noqa: BLE001 - the wishlists still say
+        logger.debug("open book requests unreadable", exc_info=True)
+    try:
+        found += [{"asin": r["asin"], "profile_id": int(r.get("profile_id") or 0), "status": r.get("status")}
+                  for r in db.get_wishlist(None) if r.get("status") in _HOUSEHOLD_RANK]
+    except Exception:  # noqa: BLE001
+        logger.debug("household wishlists unreadable", exc_info=True)
+    names = _profile_names()
+    out: Dict[str, Dict[str, Any]] = {}
+    for f in found:
+        if not f["asin"] or f["profile_id"] == int(me):
+            continue
+        rank = _HOUSEHOLD_RANK.get(str(f["status"]), 9)
+        have = out.get(f["asin"])
+        if have is None or rank < _HOUSEHOLD_RANK.get(have["state"], 9):
+            out[f["asin"]] = {"state": f["status"], "profile_id": f["profile_id"],
+                              "name": names.get(f["profile_id"], "")}
+    return out
+
+
 def _download_denied():
     """A 403 when this profile may not download, otherwise ``None``.
 
@@ -646,11 +689,26 @@ def create_audiobooks_blueprint() -> Blueprint:
         a hundred round trips to answer what one already answers.
         """
         db = get_audiobook_db()
+        # an admin's view of every profile's books (#2640): who wants each, and
+        # the same actions on their behalf (?profile_id= on each call)
+        from .helpers import may_name_profile
+        can_all = bool(may_name_profile(request))
+        everyone = can_all and request.args.get("everyone") in ("1", "true", "yes")
+        whose = None if everyone else _profile()
+        items = db.get_wishlist(whose)
+        if everyone:
+            names = _profile_names()
+            for item in items:
+                item["profile_name"] = names.get(int(item.get("profile_id") or 0), "")
         payload = {
             "success": True,
-            "items": db.get_wishlist(_profile()),
-            "counts": db.wishlist_counts(_profile()),
+            "items": items,
+            "counts": db.wishlist_counts(whose),
+            "everyone": everyone,
+            "can_see_everyone": can_all,
         }
+        if can_all:
+            payload["household"] = _household(db, _profile())
         # books this profile asked an admin for (#2188), so they read Requested
         if _asks_first():
             from core.profile_context import get_current_profile_id

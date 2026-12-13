@@ -518,7 +518,9 @@ def record_download_provenance(context: Dict[str, Any],
         acquired_quality_json, retention_json = _retention_provenance_json(context)
 
         db = get_database()
+        from core.imports.paths import import_profile_id
         download_row_id = db.record_track_download(
+            profile_id=import_profile_id(context),
             file_path=file_path,
             source_service=source_service,
             source_username=username,

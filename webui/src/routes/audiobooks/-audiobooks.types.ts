@@ -180,6 +180,9 @@ export interface AudiobookWishlistEntry {
   last_attempt_at: number;
   last_error: string;
   added_at: number;
+  /** whose wish it is; named in an admin's everyone view (#2640) */
+  profile_id?: number;
+  profile_name?: string;
 }
 
 export interface AudiobookWishlistCounts {

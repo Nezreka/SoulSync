@@ -257,8 +257,8 @@ def track_wishlist_payload(conn, track_id: int) -> Optional[Dict[str, Any]]:
             # a profile that upgrades whole albums never fetches one track of
             # an album it already has: the album upgrade does the whole
             # release, or nothing (no fallback to single tracks)
-            from core.library2.album_upgrade import upgrades_whole_albums
-            if should_queue and upgrades_whole_albums(profile_info):
+            from core.library2.album_upgrade import whole_album_upgrade
+            if should_queue and whole_album_upgrade(conn, t["album_id"], profile_info):
                 should_queue = False
                 quality_evaluation = "album_upgrade"
         except Exception as e:  # noqa: BLE001
@@ -546,8 +546,19 @@ def upgrade_candidate_track_ids(conn, *, profile_id: int = 1,
                            {owner_clause(library, column="f.owner_profile_id")}){tail}""",
             scope_params,
         ).fetchall()
-    from core.library2.album_upgrade import upgrades_whole_albums
+    from core.library2.album_upgrade import is_single_release, upgrades_whole_albums
     from core.library2.manual_skips import active_skip_paths
+    singles: Dict[int, bool] = {}
+
+    def _whole(row, profile) -> bool:
+        if not upgrades_whole_albums(profile):
+            return False
+        aid = row["album_id"]
+        if aid is None:
+            return True
+        if int(aid) not in singles:
+            singles[int(aid)] = is_single_release(conn, aid)
+        return not singles[int(aid)]
     from core.library2.quality_eval import is_upgrade_policy
     protected = active_skip_paths(
         conn, ("quality", "bit_depth"), profile_id=profile_id
@@ -624,7 +635,8 @@ def upgrade_candidate_track_ids(conn, *, profile_id: int = 1,
                 continue
             if not is_upgrade_policy(profile.get("upgrade_policy")):
                 continue
-            if whole_albums is not None and upgrades_whole_albums(profile) != whole_albums:
+            # a single goes the per-track way under a whole-album profile (#2654)
+            if whole_albums is not None and _whole(row, profile) != whole_albums:
                 continue
             # Same verdict the payload reaches, from the stored quality columns:
             # a file that already meets its cutoff is no candidate (unknown is).

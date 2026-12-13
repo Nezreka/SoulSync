@@ -160,6 +160,16 @@ def _declared_query(plays) -> str:
     ])
 
 
+# h264 and hevc in every spelling core.video.direct_play._norm keeps
+TS_VIDEO = frozenset({"h264", "avc", "avc1", "x264", "hevc", "h265", "x265"})
+
+
+def _mark_ts_segments():
+    """this request is answered in mpeg-ts segments (core/player/hls_cast)"""
+    from flask import g
+    g.ts_segments = True
+
+
 def _plan_for(source, quality: str, audio: int = 0, burn=None, delay_ms: int = 0, copyable=None):
     """the plan for this source. a picked audio track other than the first,
     or a subtitle to burn in, reads the file's tracks for the right codec.
@@ -176,6 +186,12 @@ def _plan_for(source, quality: str, audio: int = 0, burn=None, delay_ms: int = 0
         plays = _declared_plays()
         if plays is not None:
             copyable = (plays[1], plays[2])
+            from flask import g
+            if getattr(g, "ts_segments", False):
+                # mpeg-ts segments carry h264 and hevc; an av1 or vp9
+                # picture copied into them is a stream a roku can't play,
+                # whatever it decodes from a file
+                copyable = (plays[1] & TS_VIDEO, plays[2])
     info = source.private
     audio_codec = info.get("audio_codec")
     if audio or burn is not None:
@@ -614,6 +630,8 @@ def stream(item_type, item_id):
     except Exception:  # noqa: BLE001
         logger.exception("stream failed for %s %s", item_type, item_id)
         return jsonify({"success": False, "error": "failed"}), 500
+    if item_type in VIDEO_TYPES and source.mode == "file":
+        _note_served(None, item_type, item_id)
     return _send_source(item_type, source)
 
 
@@ -1097,6 +1115,8 @@ def token_stream(item_type, item_id):
     stopped = _admin_stopped(item_type, item_id)
     if stopped:
         return stopped
+    if item_type in VIDEO_TYPES and source.mode == "file":
+        _note_served(pid, item_type, item_id)
     return _send_source(item_type, source)
 
 
@@ -1118,6 +1138,18 @@ def transcode(item_type, item_id):
     except Refused as e:
         return _refused(e)
     return _send_transcode(item_type, item_id, source)
+
+
+def _note_served(pid, item_type, item_id, *, plan=None, quality="original"):
+    """what went out, for Server Activity (core/player/served)"""
+    try:
+        from core.player import served
+        if pid is None:
+            from core.profile_context import get_current_profile_id
+            pid = get_current_profile_id()
+        served.note(pid, item_type, item_id, plan=plan, quality=quality)
+    except Exception:  # noqa: BLE001 - bookkeeping never stops a stream
+        logger.debug("served note failed", exc_info=True)
 
 
 def _send_transcode(item_type, item_id, source):
@@ -1143,6 +1175,9 @@ def _send_transcode(item_type, item_id, source):
                   _int_arg("delay") or 0)
     origin = source.path if source.mode == "file" else source.url
     job = T.build(ffmpeg, origin, p, start, T.encoder(ffmpeg), T.has_filter(ffmpeg, "zscale"))
+    from flask import g
+    _note_served(getattr(g, "served_pid", None), item_type, item_id, plan=p,
+                 quality=request.args.get("q") or "original")
     try:
         body = T.stream(job, owner=_screen())
     except T.Busy:
@@ -1218,6 +1253,8 @@ def token_transcode(item_type, item_id):
     stopped = _admin_stopped(item_type, item_id)
     if stopped:
         return stopped
+    from flask import g
+    g.served_pid = _pid  # the token's profile, for Server Activity
     return _send_transcode(item_type, item_id, source)
 
 
@@ -1266,6 +1303,7 @@ def token_transcode_hls(item_type, item_id):
     stopped = _admin_stopped(item_type, item_id)
     if stopped:
         return stopped
+    _mark_ts_segments()
     refused = _four_k_refused(source, *_hls_picks())
     if refused is not None:
         return refused
@@ -1302,6 +1340,7 @@ def token_transcode_hls_segment(item_type, item_id, seg_idx):
         return jsonify({"success": False, "error": "no_ffmpeg",
                         "message": "SoulSync can't find ffmpeg, so it can't convert this file."}), 503
     quality, audio, burn, delay = _hls_picks()
+    _mark_ts_segments()
     refused = _four_k_refused(source, quality, audio, burn, delay)
     if refused is not None:
         return refused
@@ -1312,6 +1351,7 @@ def token_transcode_hls_segment(item_type, item_id, seg_idx):
     H.close_others(prefix, key)
     data = H.get_segment_bytes(session_key=key, seg_idx=seg_idx, ffmpeg=ffmpeg, source_origin=origin,
                                plan=p, enc=T.encoder(ffmpeg), can_tonemap=T.has_filter(ffmpeg, "zscale"))
+    _note_served(pid, item_type, item_id, plan=p, quality=quality)
     if not data:
         return jsonify({"success": False, "error": "segment_unavailable"}), 504
     resp = make_response(data, 200)

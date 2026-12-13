@@ -991,6 +991,17 @@ def _is_lock_error(error) -> bool:
     """sqlite says "database is locked" or "database table is locked"."""
     return isinstance(error, sqlite3.OperationalError) and "locked" in str(error).lower()
 
+
+def _findings_put_back():
+    """the file -> finding map reads the pending count only now and then;
+    a finding put back to pending must be seen at once"""
+    try:
+        from core.library2.validation import forget_pending_count
+        forget_pending_count()
+    except Exception:  # noqa: BLE001, S110 - the map counts again within 30 s anyway
+        pass
+
+
 class RepairWorker:
     """Multi-job background maintenance worker.
 
@@ -1639,21 +1650,27 @@ class RepairWorker:
             conn = self.db._get_connection()
             try:
                 marks = ','.join('?' for _ in NATIVE_SUBJECT_FINDING_TYPES)
-                cursor = conn.execute(
-                    f"DELETE FROM repair_findings WHERE status = 'pending' "
-                    f"AND finding_type IN ({marks}) "
+                legacy_subject = (
+                    f"status = 'pending' AND finding_type IN ({marks}) "
                     f"AND entity_id IS NOT NULL AND entity_id <> '' "
-                    f"AND entity_id NOT LIKE 'lib2:%'",
-                    tuple(sorted(NATIVE_SUBJECT_FINDING_TYPES)),
-                )
-                pruned = cursor.rowcount
+                    f"AND entity_id NOT LIKE 'lib2:%'")
                 # Track Number Repair's old folder scan named files, not
                 # tracks; its findings wrote tags and renamed files itself.
                 # The healer raises them again against the track
-                pruned += conn.execute(
-                    "DELETE FROM repair_findings WHERE status = 'pending' "
-                    "AND finding_type = 'track_number_mismatch' "
-                    "AND COALESCE(entity_id, '') = ''").rowcount
+                file_subject = ("status = 'pending' AND finding_type = 'track_number_mismatch' "
+                                "AND COALESCE(entity_id, '') = ''")
+                types = tuple(sorted(NATIVE_SUBJECT_FINDING_TYPES))
+                pruned = 0
+                # look with a plain read first: a DELETE takes the write lock
+                # before it searches, and on a large findings table that search
+                # ran at every startup with the lock held (79 s once, behind the
+                # startup writers) to delete nothing
+                for where, params in ((legacy_subject, types), (file_subject, ())):
+                    if conn.execute(f"SELECT 1 FROM repair_findings WHERE {where} LIMIT 1",
+                                    params).fetchone() is None:
+                        continue
+                    pruned += conn.execute(f"DELETE FROM repair_findings WHERE {where}",
+                                           params).rowcount
                 if pruned:
                     logger.info(
                         "Pruned %d pending findings whose subject predates "
@@ -2600,16 +2617,21 @@ class RepairWorker:
             # and mtime change on every in-place tag write, so with them a
             # ReplayGain, lyrics or BPM pass on the same file brought every
             # dismissed finding back. the size/mtime form is still accepted
-            # below for rows dismissed before this
+            # below for rows dismissed before this. the device number is left
+            # out (#2677): zfs and other per-mount filesystems hand the same
+            # dataset a new one on every mount, which brought every dismissal
+            # back after a reboot. the path is already the lookup key
             legacy_payloads = []
             file_identity = None
             if file_path and os.path.isfile(file_path):
                 try:
                     stat = os.stat(file_path)
-                    file_identity = {"ino": stat.st_ino, "dev": stat.st_dev}
+                    file_identity = {"ino": stat.st_ino}
                     # rows dismissed under the earlier fingerprints still match
                     legacy_payloads.append({**full_payload, "_file_stat": {
                         "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}})
+                    legacy_payloads.append({**full_payload, "_file_stat": {
+                        "ino": stat.st_ino, "dev": stat.st_dev}})
                     legacy_payloads.append({**full_payload, "_file_stat": dict(file_identity)})
                     fingerprint_payload["_file_stat"] = dict(file_identity)
                 except OSError:
@@ -2646,11 +2668,23 @@ class RepairWorker:
                     for side in (mine, theirs):
                         side.pop('library_v2', None)
                         side.pop('library_owner_id', None)
-                if old.get('_file_identity') is not None:
-                    theirs["_file_stat"] = old['_file_identity']
+                old_identity = old.get('_file_identity')
+                if isinstance(old_identity, dict):
+                    # a row stored with the device number is judged on the
+                    # inode alone, so a remount does not undo it (#2677)
+                    theirs["_file_stat"] = {"ino": old_identity.get("ino")}
                     if file_identity is not None:
                         mine["_file_stat"] = dict(file_identity)
                 return _fingerprint(mine) == _fingerprint(theirs)
+
+            def _dismissal_holds(row) -> bool:
+                try:
+                    details = json.loads(row[3] or "{}")
+                except (TypeError, ValueError):
+                    details = {}
+                fingerprint = details.get("_dedup_fingerprint")
+                return (not fingerprint or fingerprint in same_fingerprints
+                        or _same_problem(details))
 
             # A file finding is keyed by its concrete path, not merely by its
             # parent track: multiple active files for one track are independent
@@ -2691,7 +2725,30 @@ class RepairWorker:
                                          WHEN 'dismissed' THEN 1 ELSE 2 END,
                              id DESC
                 """, (job_id, finding_type, *subject_params))
-            for previous in cursor.fetchall():
+            previous_rows = cursor.fetchall()
+
+            def _identity(row) -> dict:
+                try:
+                    found = json.loads(row[3] or "{}").get("_file_identity")
+                except (TypeError, ValueError, AttributeError):
+                    return {}
+                return found if isinstance(found, dict) else {}
+
+            def _refiled_by_a_remount(pending, rows) -> bool:
+                """the pending row is a dismissed one filed again only because
+                the device number moved: same inode, same problem"""
+                mine = _identity(pending)
+                if "dev" not in mine:
+                    return False
+                for row in rows:
+                    theirs = _identity(row)
+                    if (row[1] == "dismissed" and "dev" in theirs
+                            and theirs.get("ino") == mine.get("ino")
+                            and theirs.get("dev") != mine.get("dev")
+                            and _dismissal_holds(row)):
+                        return True
+                return False
+            for previous in previous_rows:
                 # Some lightweight tests deliberately use sqlite's default
                 # tuple rows; production connections use sqlite.Row. Keep the
                 # lifecycle boundary valid for both connection shapes.
@@ -2699,10 +2756,16 @@ class RepairWorker:
                 existing_status = previous[1]
                 resolved_at = previous[2]
                 if existing_status == "pending":
-                    cursor.execute("""
+                    # a pending row filed again beside a dismissal of the same
+                    # problem (a remount before #2677 did this) goes back to
+                    # dismissed instead of waiting for a second dismissal
+                    refiled = (not supersede and file_path is not None
+                               and _refiled_by_a_remount(previous, previous_rows))
+                    cursor.execute(f"""
                         UPDATE repair_findings
                         SET severity=?, title=?, description=?, details_json=?,
                             last_error=NULL, updated_at=CURRENT_TIMESTAMP
+                            {", status='dismissed', resolved_at=CURRENT_TIMESTAMP" if refiled else ""}
                         WHERE id=?
                     """, (
                         severity, title, description,
@@ -2727,9 +2790,7 @@ class RepairWorker:
                     # historical meaning of a permanent dismissal. Once both
                     # sides are fingerprinted, only the exact dismissed
                     # snapshot is suppressed; a new file/target may surface.
-                    if (not old_fingerprint
-                            or old_fingerprint in same_fingerprints
-                            or _same_problem(old_details)):
+                    if _dismissal_holds(previous):
                         return False
                     continue
                 # A replaced file or changed target is new information and may
@@ -3512,6 +3573,7 @@ class RepairWorker:
                 (json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'kept': sorted(set(kept)),
                              'cover_left': cover_left}), finding_id))
             conn.commit()
+            _findings_put_back()
         finally:
             if conn:
                 conn.close()
@@ -3544,6 +3606,7 @@ class RepairWorker:
                 WHERE id = ? AND status IN ('resolved', 'dismissed')
             """, (finding_id,))
             conn.commit()
+            _findings_put_back()
             return cursor.rowcount > 0
         except Exception as e:
             logger.error("Error reopening finding %s: %s", finding_id, e)
@@ -3592,6 +3655,7 @@ class RepairWorker:
                 query += f" AND {library}"
             cursor.execute(query, params)
             conn.commit()
+            _findings_put_back()
             count = cursor.rowcount
             logger.info("Reopened %d dismissed findings (job_id=%s, finding_type=%s)",
                         count, job_id, finding_type)

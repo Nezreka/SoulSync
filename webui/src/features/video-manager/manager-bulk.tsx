@@ -8,16 +8,19 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { DialogBody, DialogFooter, DialogFrame, DialogHeader } from '@/components/dialog';
+import { SETTINGS_ENTRIES, landSetting } from '@/features/settings/search-entries';
 
 import type { BulkAction, BulkStatus, Facets, Side, TitleKind, Undoable, ViewMode } from './types';
 
 import {
   type CollectionRef,
   type DeletePreview,
+  type RenameChange,
   type RenamePreview,
   fetchBulkStatus,
   fetchCollections,
   fetchDeletePreview,
+  fetchFilesRenamePreview,
   fetchRenamePreview,
   startBulk,
 } from './api';
@@ -146,6 +149,8 @@ export function BulkBar({
   view,
   ids,
   facets,
+  videoLibrary = '',
+  libraryName = '',
   onClear,
   onDone,
 }: {
@@ -153,6 +158,10 @@ export function BulkBar({
   view: ViewMode;
   ids: number[];
   facets: Facets | null;
+  /** the library filter the page has on: a rename keeps to its files (#2660) */
+  videoLibrary?: string;
+  /** its name, said beside the count so what a bulk action touches is plain (#2655) */
+  libraryName?: string;
   onClear: () => void;
   /** a run that moved files hands back what Undo would reverse */
   onDone: (undoable?: Undoable) => void;
@@ -213,8 +222,10 @@ export function BulkBar({
     [follow, ids, kind, onDone],
   );
 
-  /** the files view acts on files themselves */
-  const runFiles = async (action: 'rename' | 'delete') => {
+  /** the files view acts on files themselves; a rename names the files it
+   *  keeps from the preview */
+  const runFiles = async (action: 'rename' | 'delete', fileIds: number[] = ids) => {
+    setAsk(null);
     if (action === 'delete') {
       const yes = await window.showConfirmDialog?.({
         title: `Delete ${plural(ids.length, 'file', 'files')}`,
@@ -229,7 +240,7 @@ export function BulkBar({
       const response = await fetch('/api/video/files/bulk', {
         method: 'POST',
         headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action, file_ids: ids, kind }),
+        body: JSON.stringify({ action, file_ids: fileIds, kind }),
       });
       const data = (await response.json()) as {
         success?: boolean;
@@ -272,6 +283,7 @@ export function BulkBar({
           <>
             <span className={s.barCount}>
               <b>{ids.length.toLocaleString()}</b> selected
+              {libraryName ? ` in ${libraryName}` : ''}
             </span>
             <div className={s.barActions}>
               {files ? (
@@ -279,7 +291,7 @@ export function BulkBar({
                   <button
                     type="button"
                     className={s.barBtn}
-                    onClick={() => void runFiles('rename')}
+                    onClick={() => setAsk({ kind: 'rename' })}
                   >
                     Rename to template
                   </button>
@@ -412,8 +424,13 @@ export function BulkBar({
         <RenameDialog
           kind={kind}
           ids={ids}
+          files={files}
+          videoLibrary={videoLibrary}
           onClose={() => setAsk(null)}
-          onRun={() => void run('rename')}
+          onRunTitles={() =>
+            void run('rename', videoLibrary ? { video_library: Number(videoLibrary) } : {})
+          }
+          onRunFiles={(fileIds) => void runFiles('rename', fileIds)}
         />
       ) : null}
       {ask?.kind === 'delete' ? (
@@ -490,7 +507,11 @@ export function BulkBar({
           ids={ids}
           onClose={() => setAsk(null)}
           onRun={(target) =>
-            void run('move', { library_id: target.libraryId, folder: target.folder })
+            void run('move', {
+              library_id: target.libraryId,
+              folder: target.folder,
+              adopt_profile: Boolean(target.adoptProfile),
+            })
           }
         />
       ) : null}
@@ -529,22 +550,48 @@ function Frame({
   );
 }
 
+const CHANGE_WORDS: Record<NonNullable<RenameChange['change']>, string> = {
+  none: '',
+  folder: 'Folder',
+  name: 'File name',
+  both: 'Folder and file name',
+  case: 'Letter case',
+};
+
+function openLibraryTemplates() {
+  const entry = SETTINGS_ENTRIES.find((e) => e.label === 'Video library folders');
+  if (entry) void landSetting(entry, 'video');
+}
+
+/** what a rename does before anything moves: the paths under the library
+ *  folder side by side, what part of each changes, and which to leave (#2660) */
 function RenameDialog({
   kind,
   ids,
+  files,
+  videoLibrary,
   onClose,
-  onRun,
+  onRunTitles,
+  onRunFiles,
 }: {
   kind: TitleKind;
   ids: number[];
+  /** ids are files (the files view), not titles */
+  files: boolean;
+  videoLibrary: string;
   onClose: () => void;
-  onRun: () => void;
+  onRunTitles: () => void;
+  onRunFiles: (fileIds: number[]) => void;
 }) {
   const [plan, setPlan] = useState<RenamePreview | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [left, setLeft] = useState<Set<number>>(() => new Set());
   useEffect(() => {
     let live = true;
-    fetchRenamePreview(kind, ids)
+    (files
+      ? fetchFilesRenamePreview(ids, videoLibrary)
+      : fetchRenamePreview(kind, ids, videoLibrary)
+    )
       .then((p) => live && setPlan(p))
       .catch((e: Error) => live && setError(e.message));
     return () => {
@@ -552,9 +599,27 @@ function RenameDialog({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kind]);
+  const changes = plan?.changes ?? [];
+  // every change is listed: each can be left out. a longer list renames all
+  const complete = Boolean(plan) && !plan?.more;
+  const chosen = changes.filter((c) => !c.collision && !left.has(c.file_id));
+  const collisions = changes.filter((c) => c.collision).length;
+  const count = complete ? chosen.length : (plan?.to_rename ?? 0) - collisions;
+  const go = () => {
+    if (complete && (files || left.size || collisions)) onRunFiles(chosen.map((c) => c.file_id));
+    else if (files) onRunFiles(ids);
+    else onRunTitles();
+  };
+  const toggle = (id: number, keep: boolean) =>
+    setLeft((prev) => {
+      const next = new Set(prev);
+      if (keep) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   return (
     <Frame
-      title="Rename to your template"
+      title={plan?.library ? `Rename files in ${plan.library.name}` : 'Rename to your template'}
       onClose={onClose}
       footer={
         <>
@@ -564,31 +629,40 @@ function RenameDialog({
           <button
             type="button"
             className="pgf-btn pgf-btn--main"
-            disabled={!plan || plan.to_rename === 0}
-            onClick={onRun}
+            disabled={!plan || count <= 0}
+            onClick={go}
           >
-            {plan && plan.to_rename
-              ? `Rename ${plural(plan.to_rename, 'file', 'files')}`
-              : 'Rename'}
+            {plan && count > 0 ? `Rename ${plural(count, 'file', 'files')}` : 'Rename'}
           </button>
         </>
       }
     >
       {error ? <p className={s.dialogNote}>{error}</p> : null}
       {!plan && !error ? <p className={s.dialogNote}>Reading the files…</p> : null}
+      {plan?.library ? (
+        <p className={s.dialogNote}>
+          Only files in <b>{plan.library.name}</b>, named by{' '}
+          {plan.library.inherited ? 'the template in Settings > Naming' : 'its own template'}:{' '}
+          <code className={s.renameTemplate}>{plan.library.template}</code>{' '}
+          <button type="button" className={s.linkBtn} onClick={openLibraryTemplates}>
+            Edit
+          </button>
+        </p>
+      ) : null}
       {plan ? (
         <>
           <p className={s.dialogNote}>
             {plan.to_rename ? (
               <>
                 <b>{plural(plan.to_rename, 'file', 'files')}</b> of {plan.files.toLocaleString()}{' '}
-                will be renamed and moved to where your naming template puts them.
+                will be renamed and moved to where your naming template puts them. Subtitles and
+                sidecars go with them, and a move on the same drive keeps hardlinks.
               </>
             ) : (
               <>Every file is already named by your template.</>
             )}
             {plan.already_named ? (
-              <> {plural(plan.already_named, 'is', 'are')} already right.</>
+              <> {plural(plan.already_named, 'is', 'are')} already right and stay as they are.</>
             ) : null}
             {plan.unreachable ? (
               <>
@@ -597,19 +671,54 @@ function RenameDialog({
                 be skipped.
               </>
             ) : null}
+            {plan.other_library ? (
+              <>
+                {' '}
+                {plural(plan.other_library, 'copy', 'copies')} in other libraries{' '}
+                {plan.other_library === 1 ? 'is' : 'are'} left alone.
+              </>
+            ) : null}
           </p>
-          {plan.changes.length ? (
+          {collisions ? (
+            <p className={s.dialogWarn}>
+              {plural(collisions, 'file', 'files')} would land where another file already is. Those
+              are skipped, never overwritten.
+            </p>
+          ) : null}
+          {changes.length ? (
             <ul className={s.changes}>
-              {plan.changes.map((change) => (
-                <li key={change.file_id}>
-                  <span className={s.changeFrom}>{change.current}</span>
-                  <span className={s.changeTo}>{change.expected}</span>
+              {changes.map((change) => (
+                <li key={change.file_id} className={s.renameRow}>
+                  {complete && !change.collision ? (
+                    <label className={s.check}>
+                      <input
+                        type="checkbox"
+                        checked={!left.has(change.file_id)}
+                        aria-label={`Rename ${change.current_rel ?? change.current}`}
+                        onChange={(e) => toggle(change.file_id, e.target.checked)}
+                      />
+                      <span />
+                    </label>
+                  ) : null}
+                  <span className={s.renamePaths}>
+                    {change.change && change.change !== 'none' ? (
+                      <span className={s.renameWhat}>
+                        {change.collision
+                          ? 'Skipped: a file is already there'
+                          : CHANGE_WORDS[change.change]}
+                      </span>
+                    ) : null}
+                    <span className={s.changeFrom}>{change.current_rel ?? change.current}</span>
+                    <span className={s.changeTo}>{change.expected_rel ?? change.expected}</span>
+                  </span>
                 </li>
               ))}
             </ul>
           ) : null}
           {plan.more ? (
-            <p className={s.dialogNote}>And {plan.more.toLocaleString()} more.</p>
+            <p className={s.dialogNote}>
+              And {plan.more.toLocaleString()} more. All of them are renamed.
+            </p>
           ) : null}
         </>
       ) : null}

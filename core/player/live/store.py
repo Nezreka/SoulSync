@@ -20,6 +20,7 @@ from typing import Any, Dict, Iterable, List, Optional
 SOURCES = "live_sources"
 CHANNELS = "live_channels"
 PROGRAMS = "live_programs"
+SETTINGS = "live_settings"
 
 SOURCE_KINDS = ("hdhomerun", "m3u", "xmltv")
 
@@ -91,6 +92,8 @@ def ensure_schema(db: Any) -> None:
             )""")
         conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{PROGRAMS}_chan_time "
                      f"ON {PROGRAMS} (epg_channel_id, start_ts, end_ts)")
+        # live tv's own few settings: the guide refresh interval (#2675)
+        conn.execute(f"CREATE TABLE IF NOT EXISTS {SETTINGS} (key TEXT PRIMARY KEY, value TEXT)")
         conn.commit()
     _ready.add(key)
 
@@ -201,6 +204,50 @@ def update_source_status(
     with db._get_connection() as conn:
         conn.execute(f"UPDATE {SOURCES} SET {', '.join(sets)} WHERE id = ?", params)
         conn.commit()
+
+
+def get_setting(db: Any, key: str, default: Any = None) -> Any:
+    ensure_schema(db)
+    with db._get_connection() as conn:
+        row = conn.execute(f"SELECT value FROM {SETTINGS} WHERE key = ?", (key,)).fetchone()
+    if not row:
+        return default
+    try:
+        return json.loads(row[0])
+    except (TypeError, ValueError):
+        return default
+
+
+def set_setting(db: Any, key: str, value: Any) -> None:
+    ensure_schema(db)
+    with db._get_connection() as conn:
+        conn.execute(f"INSERT INTO {SETTINGS} (key, value) VALUES (?, ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, json.dumps(value)))
+        conn.commit()
+
+
+def set_source_meta(db: Any, source_id: str, **values: Any) -> Optional[Dict[str, Any]]:
+    """merge keys into a source's meta (its guide time offset, #2675)"""
+    src = get_source(db, source_id)
+    if not src:
+        return None
+    meta = dict(src.get("meta") or {})
+    meta.update(values)
+    with db._get_connection() as conn:
+        conn.execute(f"UPDATE {SOURCES} SET meta_json = ?, updated_at = ? WHERE id = ?",
+                     (json.dumps(meta), time.time(), source_id))
+        conn.commit()
+    return get_source(db, source_id)
+
+
+def source_offset_seconds(db: Any, source_id: str) -> float:
+    """the minutes an xmltv source's times are shifted by, in seconds: a
+    feed published in the wrong time zone (#2675)"""
+    src = get_source(db, source_id) or {}
+    try:
+        return float((src.get("meta") or {}).get("offset_minutes") or 0) * 60.0
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def delete_source(db: Any, source_id: str) -> bool:
@@ -332,10 +379,11 @@ def replace_programs(db: Any, source_id: str, programs: Iterable[Dict[str, Any]]
     """Replace a source's EPG programs and purge expired entries (>6h old)."""
     ensure_schema(db)
     cutoff = time.time() - 6 * 3600
+    shift = source_offset_seconds(db, source_id)
     batch = []
     for p in programs:
-        end_ts = float(p.get("end_ts") or 0)
-        start_ts = float(p.get("start_ts") or 0)
+        end_ts = float(p.get("end_ts") or 0) + shift
+        start_ts = float(p.get("start_ts") or 0) + shift
         if end_ts <= cutoff or end_ts <= start_ts:
             continue
         cid = str(p.get("epg_channel_id") or "").strip()

@@ -78,7 +78,14 @@ def _same_snapshot(stored_json: Any, snapshot: Dict[str, Any]) -> bool:
     except (TypeError, ValueError):
         return False
     # through json both ways: tuples, int keys and the like compare as stored
-    return same_validation(stored, json.loads(json.dumps(snapshot, sort_keys=True)))
+    fresh = json.loads(json.dumps(snapshot, sort_keys=True))
+    # which job read the file last is not what the file says: a retag over a
+    # library cached by the precache rewrote ~98% of its rows (and took the
+    # write lock for each) with nothing changed but this name
+    for value in (stored, fresh):
+        if isinstance(value, dict) and isinstance(value.get('_validation'), dict):
+            value['_validation'] = {k: v for k, v in value['_validation'].items() if k != 'source'}
+    return same_validation(stored, fresh)
 
 
 def _same_list(stored_json: Any, value: Any) -> bool:

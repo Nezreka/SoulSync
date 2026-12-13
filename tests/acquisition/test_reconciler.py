@@ -403,3 +403,59 @@ def test_a_non_ascii_capital_name_is_found_by_the_name_search(conn, tmp_path, mo
     _windows_normcase(monkeypatch)
 
     assert reconciler._path_is_indexed(str(final), reconciler._IndexedPaths(conn))
+
+
+def test_a_write_committed_between_its_reads_and_its_writes_does_not_fail_it(tmp_path, monkeypatch):
+    """each decision read its grab and request inside a deferred SAVEPOINT
+    transaction and then wrote; another writer committing in between made
+    the first write fail at once with "database is locked" (a stale WAL
+    snapshot does not wait on busy_timeout). The decision now takes the
+    write lock before it reads."""
+    import sqlite3
+
+    import core.acquisition.reconciler as rec
+    path = str(tmp_path / "acq.db")
+    conn = row_conn(path)
+    conn.execute("PRAGMA journal_mode=WAL")
+    ensure_acquisition_schema(conn)
+    conn.execute("CREATE TABLE lib2_track_files(id INTEGER PRIMARY KEY, track_id INTEGER, "
+                 "path TEXT, file_state TEXT)")
+    conn.execute("CREATE TABLE other_writes(v)")
+    conn.commit()
+    request = _grab(conn, updated_at="2020-01-01 00:00:00")
+    other = sqlite3.connect(path, timeout=0)
+    real_get_grab = rec.get_grab
+
+    def get_grab_then_someone_writes(c, download_id):
+        grab = real_get_grab(c, download_id)
+        try:  # another thread's write lands between the reads and the writes
+            other.execute("INSERT INTO other_writes VALUES (1)")
+            other.commit()
+        except sqlite3.OperationalError:
+            other.rollback()  # the decision holds the write lock: it waits its turn
+        return grab
+
+    monkeypatch.setattr(rec, "get_grab", get_grab_then_someone_writes)
+    report = reconcile_persistent_grabs(
+        conn, dry_run=False, now=2_000_000_000, evidence_ttl_seconds=3600)
+    conn.commit()
+    assert report.applied == 1
+    assert get_request(conn, request.id).status == "failed"
+    other.close()
+    conn.close()
+
+
+def test_inside_a_callers_transaction_the_savepoint_is_kept(conn):
+    """a caller that holds its own transaction keeps the old per-decision
+    savepoint: nothing is committed behind its back"""
+    request = _grab(conn, updated_at="2020-01-01 00:00:00")
+    conn.execute("UPDATE acquisition_requests SET trigger=trigger WHERE id=?", (request.id,))
+    assert conn.in_transaction
+    statements = []
+    conn.set_trace_callback(statements.append)
+    reconcile_persistent_grabs(conn, dry_run=False, now=2_000_000_000, evidence_ttl_seconds=3600)
+    conn.set_trace_callback(None)
+    assert any(s.startswith("SAVEPOINT persistent_reconcile_") for s in statements)
+    assert not any(s.startswith(("BEGIN IMMEDIATE", "COMMIT")) for s in statements)
+    conn.rollback()
+    assert get_request(conn, request.id).status == "grabbing"

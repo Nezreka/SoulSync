@@ -237,6 +237,12 @@
     "key_rejected": false,
     "message": ""
   },
+  "/api/library/best-copy": {
+    "enabled": false,
+    "recordings": 0,
+    "success": true,
+    "tracks": 0
+  },
   "/api/library/folder-watch": {
     "enabled": true,
     "last_change": null,

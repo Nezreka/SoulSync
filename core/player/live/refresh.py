@@ -51,9 +51,11 @@ def refresh_source(db: Any, source_id: str, *, http_get=None) -> Dict[str, Any]:
 
         raise store.LiveStoreError(f"Unsupported source kind: {kind}")
     except Exception as exc:  # noqa: BLE001
-        store.update_source_status(db, source_id, last_error=str(exc))
-        logger.warning("live source refresh failed (%s): %s", source_id, exc)
-        return {"ok": False, "error": str(exc)}
+        from .health import sanitize
+        said = sanitize(str(exc)) or "The source could not be read."
+        store.update_source_status(db, source_id, last_error=said)
+        logger.warning("live source refresh failed (%s): %s", source_id, said)
+        return {"ok": False, "error": said}
 
 
 def refresh_due_sources(

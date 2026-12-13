@@ -165,6 +165,13 @@ class LibraryRetagJob(RepairJob):
                 context, scoped_file_subjects(context, everything), everything)
 
     def scan(self, context: JobContext) -> JobResult:
+        # every file's stored path is resolved to disk: the root it maps to
+        # is remembered for the run (library2.paths.remembered_roots)
+        from core.library2.paths import remembered_roots
+        with remembered_roots():
+            return self._scan(context)
+
+    def _scan(self, context: JobContext) -> JobResult:
         from core.library2 import retag
 
         result = JobResult()

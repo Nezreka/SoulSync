@@ -278,3 +278,32 @@ def test_cancel_all_forgets_the_ids_it_removed():
     _rig(c, transfers=_transfers())
     assert asyncio.run(c.cancel_all_downloads()) is True
     assert c._own_downloads['peerA'] == set()
+
+
+def test_a_username_with_a_hash_or_space_is_escaped_in_the_delete():
+    """a peer named 'dj#1' cut the path at the '#' (a fragment): slskd got
+    DELETE transfers/downloads/dj, a GET-only route, answered 405, and the
+    same finished transfers failed to clear after every batch"""
+    c = _client()
+    c._own_downloads = {'dj#1 x': {'own-9'}}
+    calls = _rig(c, transfers=[{'username': 'dj#1 x', 'directories': [{'files': [
+        {'id': 'own-9', 'filename': 'd\\song.flac', 'state': 'Completed, Succeeded'}]}]}])
+    with _scope('own'):
+        assert asyncio.run(c.clear_all_completed_downloads()) is True
+    assert _deletes(calls) == ['transfers/downloads/dj%231%20x/own-9?remove=true']
+
+
+def test_signal_and_cancel_escape_the_username_too():
+    c = _client()
+    calls = _rig(c)
+    asyncio.run(c.signal_download_completion('id-1', 'dj#1', remove=True))
+    assert _deletes(calls) == ['transfers/downloads/dj%231/id-1?remove=true']
+
+
+def test_browsing_a_folder_escapes_the_username():
+    """the browse call built the same path raw: a peer named 'dj#1' was
+    asked for as 'dj' and the folder never listed (#2639 follow-up)"""
+    c = _client()
+    calls = _rig(c)
+    asyncio.run(c.browse_user_directory('dj#1 x', 'Music\\Album'))
+    assert calls[0] == ('POST', 'users/dj%231%20x/directory')

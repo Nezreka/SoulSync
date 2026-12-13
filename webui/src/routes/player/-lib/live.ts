@@ -74,6 +74,9 @@ export interface LiveTuneResult {
     channel_name: string;
     viewers: number;
     playlist_url: string;
+    ready?: boolean;
+    /** how far the browser reads ahead, from the playback settings (#2674) */
+    client_buffer_seconds?: number;
   };
   channel?: LiveChannel;
 }
@@ -239,4 +242,155 @@ export async function deleteDvrRecording(
       searchParams: deleteFiles ? { delete_files: '1' } : {},
     }),
   );
+}
+
+// ── guide data health (#2675) ────────────────────────────────────────────
+
+export interface EpgProgramSlot {
+  title: string;
+  start_ts: number;
+  end_ts: number;
+}
+
+export interface EpgSourceHealth {
+  id: string;
+  kind: LiveSourceKind;
+  name: string;
+  enabled: boolean;
+  channel_count: number;
+  last_refresh_at: number | null;
+  next_refresh_at: number | null;
+  last_error: string | null;
+  programs: number;
+  epg_channels: number;
+  coverage_start: number | null;
+  coverage_end: number | null;
+  offset_minutes: number;
+}
+
+export interface EpgChannelHealth {
+  id: string;
+  source_id: string;
+  guide_number: string | null;
+  display_name: string;
+  tvg_id: string | null;
+  epg_id: string | null;
+  /** how it found its listings: 'guide id' | 'tvg-id' | 'number' | 'name'; null: none */
+  matched_by: string | null;
+  matched_epg: string | null;
+  programs: number;
+  until: number | null;
+  now: EpgProgramSlot | null;
+  next: EpgProgramSlot | null;
+}
+
+export interface EpgHealth {
+  success: boolean;
+  sources: EpgSourceHealth[];
+  channels: EpgChannelHealth[];
+  refresh_hours: number;
+  counts: { matched: number; unmatched: number };
+  /** every guide id the listings hold, for picking one by hand */
+  guide_ids: string[];
+}
+
+export async function fetchEpgHealth(): Promise<EpgHealth> {
+  return readJson(apiClient.get('live/epg-health'));
+}
+
+export async function setLiveSourceOffset(
+  id: string,
+  offsetMinutes: number,
+): Promise<{ success: boolean; error?: string }> {
+  return readJson(
+    apiClient.patch(`live/sources/${encodeURIComponent(id)}`, {
+      json: { offset_minutes: offsetMinutes },
+    }),
+  );
+}
+
+export async function setLiveRefreshHours(
+  hours: number,
+): Promise<{ success: boolean; refresh_hours: number }> {
+  return readJson(apiClient.put('live/settings', { json: { refresh_hours: hours } }));
+}
+
+// ── which channel sources the guide shows (#2673) ──────────────────────────
+
+export interface GuideSources {
+  /** imported M3U / IPTV channels */
+  iptv: boolean;
+  /** antenna tuners (HDHomeRun) */
+  ota: boolean;
+  /** the channels SoulSync makes from the library */
+  generated: boolean;
+  /** channels people made (Make a channel) */
+  custom: boolean;
+}
+
+export async function fetchGuideSources(): Promise<GuideSources> {
+  const res = await readJson<{ sources?: GuideSources }>(apiClient.get('live/guide-sources'));
+  return res.sources ?? { iptv: true, ota: true, generated: true, custom: true };
+}
+
+export async function saveGuideSources(patch: Partial<GuideSources>): Promise<GuideSources> {
+  const res = await readJson<{ sources: GuideSources }>(
+    apiClient.put('live/guide-sources', { json: patch }),
+  );
+  return res.sources;
+}
+
+// ── live tv playback settings and stream diagnostics (#2674) ─────────────
+
+export interface LivePlayback {
+  video: 'auto' | 'copy' | 'transcode';
+  encoder: 'inherit' | 'cpu';
+  segment_seconds: number;
+  timeshift_minutes: number;
+  client_buffer_seconds: number;
+  max_streams: number;
+  startup_timeout_seconds: number;
+  reconnect: boolean;
+  cache_dir: string;
+}
+
+export interface LiveSettings {
+  success: boolean;
+  refresh_hours: number;
+  playback: LivePlayback;
+  /** what Converting uses, so "inherit" can say what it means */
+  converting_with: string;
+  default_cache_dir: string;
+  error?: string;
+}
+
+export async function fetchLiveSettings(): Promise<LiveSettings> {
+  return readJson(apiClient.get('live/settings'));
+}
+
+export async function saveLivePlayback(patch: Partial<LivePlayback>): Promise<LiveSettings> {
+  return readJson(apiClient.put('live/settings', { json: { playback: patch } }));
+}
+
+export interface LiveDiagnostics {
+  running: boolean;
+  exit_code: number | null;
+  mode: string | null;
+  transcode: boolean;
+  encoder: string | null;
+  segment_seconds: number | null;
+  segments: number;
+  newest_segment_age: number | null;
+  bitrate_kbps: number | null;
+  viewers: number;
+  timeshift_seconds: number;
+  timeshift_max_seconds: number;
+  source: { video: string | null; audio: string | null; errors: string[] };
+}
+
+export async function fetchLiveDiagnostics(channelId: string): Promise<LiveDiagnostics | null> {
+  const res = await readJson<{ success?: boolean; diagnostics?: LiveDiagnostics }>(
+    apiClient.get(`live/sessions/${encodeURIComponent(channelId)}/diagnostics`),
+  ).catch(() => null);
+  return res?.diagnostics ?? null;
 }

@@ -529,3 +529,41 @@ def test_a_file_out_of_reach_keeps_the_whole_album_as_it_is(library, tmp_path):
     outcome = _run(library, _fetcher(tmp_path))
     assert outcome.outcome == au.OUTCOME_SKIPPED and "not reachable" in outcome.reason
     assert _rows(library)[0][2] == "mp3"
+
+
+# ── #2654: a single upgrades one track at a time even under whole albums ──────
+
+def _make_single(library, kind="single"):
+    """the album becomes a one-track release (a single)"""
+    with library.db._get_connection() as conn:
+        conn.execute("UPDATE lib2_albums SET album_type=? WHERE id=?", (kind, library.album))
+        conn.execute("DELETE FROM lib2_tracks WHERE id IN (?, ?)", tuple(library.tracks[1:]))
+        conn.commit()
+
+
+def test_a_single_goes_the_per_track_way_under_a_whole_album_profile(library):
+    from core.library2.wishlist_mirror import track_wishlist_payload, upgrade_candidate_track_ids
+    _make_single(library)
+    with library.db._get_connection() as conn:
+        assert au.is_single_release(conn, library.album)
+        payload = track_wishlist_payload(conn, library.tracks[0])
+        per_track = upgrade_candidate_track_ids(conn, profile_id=1, definite_only=True,
+                                                whole_albums=False)
+        whole = upgrade_candidate_track_ids(conn, profile_id=1, definite_only=True, whole_albums=True)
+        assert au.pending_album_ids(conn, profile_id=1) == []
+    assert payload["_should_queue"] is True
+    assert per_track == [library.tracks[0]] and whole == []
+
+
+def test_a_one_track_release_counts_as_a_single_whatever_its_type(library):
+    _make_single(library, kind="album")
+    with library.db._get_connection() as conn:
+        assert au.is_single_release(conn, library.album)
+
+
+def test_a_real_album_still_upgrades_whole(library):
+    from core.library2.wishlist_mirror import track_wishlist_payload
+    with library.db._get_connection() as conn:
+        assert not au.is_single_release(conn, library.album)
+        assert track_wishlist_payload(conn, library.tracks[0])["_should_queue"] is False
+        assert au.pending_album_ids(conn, profile_id=1) == [library.album]

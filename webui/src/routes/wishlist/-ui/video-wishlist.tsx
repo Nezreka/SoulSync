@@ -44,6 +44,7 @@ import {
 } from '../-video.use-actions';
 import { artistHue, orbSizeClass } from '../-wishlist.helpers';
 import { NebulaOrb, NebulaPoster, NebulaStage, NebulaZone } from './nebula-parts';
+import { VideoDestinationsDialog } from './video-destinations';
 import { VideoMovieSheet, VideoShowSheet, openVideoDetail } from './video-sheets';
 import { WishlistExportDialog } from './wishlist-export';
 
@@ -102,6 +103,7 @@ export function VideoWishlist({
 
   const [sort, setSort] = useState<VideoSort>('added');
   const [exporting, setExporting] = useState(false);
+  const [routing, setRouting] = useState(false);
   // #2029: only what files into one video library; offered once the tab's
   // kind has two
   const [libraryPick, setLibraryPick] = useState<{ media: VideoMedia; id: number } | null>(null);
@@ -379,6 +381,16 @@ export function VideoWishlist({
             </select>
           </label>
         ) : null}
+        {tabLibraries.length > 1 && !everyone ? (
+          <button
+            type="button"
+            className="wlp-btn"
+            title="See which library each wanted title goes to, and move many at once"
+            onClick={() => setRouting(true)}
+          >
+            Libraries…
+          </button>
+        ) : null}
         <label className="wlp-sort">
           Sort
           <select
@@ -555,6 +567,12 @@ export function VideoWishlist({
           ) : null}
         </>
       )}
+      {routing && media !== 'youtube' ? (
+        <VideoDestinationsDialog
+          kind={media === 'movies' ? 'movie' : 'show'}
+          onClose={() => setRouting(false)}
+        />
+      ) : null}
       {exporting ? (
         <WishlistExportDialog
           side="video"

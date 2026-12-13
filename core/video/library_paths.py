@@ -106,6 +106,13 @@ def _named_quality(name: str) -> str:
     return bare[-1] if bare else ""
 
 
+def is_display_badge(value: Any) -> bool:
+    """the search page's quality badge ('1080p · WEBRIP · X264'), which an
+    import used to store as the file's quality (#2659). it labels a release,
+    it is never a quality tag a name carries."""
+    return "·" in str(value or "")
+
+
 def file_quality(stored: Any, path: Any) -> str:
     """The quality a re-namer should render for an owned file: the stored value
     when there is one, else the quality tag the file's own name carries, else
@@ -113,7 +120,7 @@ def file_quality(stored: Any, path: Any) -> str:
     a quality, so without this every rename pass rendered '$quality' empty and
     proposed stripping a quality tag the file already carried. '' when neither
     says."""
-    if stored:
+    if stored and not is_display_badge(stored):
         return str(stored)
     name = os.path.splitext(os.path.basename(str(path or "")))[0]
     named = _named_quality(name)

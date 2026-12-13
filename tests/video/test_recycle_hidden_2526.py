@@ -175,7 +175,8 @@ def test_in_soulsync_folder(path, want):
 
 def test_a_show_is_ours_only_when_every_episode_is_in_the_bin():
     def show(*paths):
-        return {"server_id": "s", "title": "Ss Recycle", "seasons": [{"season_number": 1, "episodes": [
+        # judged by its paths here (the title alone is #2643's test)
+        return {"server_id": "s", "title": "Some Show", "seasons": [{"season_number": 1, "episodes": [
             {"episode_number": i, "file": {"relative_path": p}} for i, p in enumerate(paths, 1)]}]}
     assert recycle.item_in_soulsync_folder(show("/tv/ss_recycle/a.mkv", "/tv/ss_recycle/b.mkv"))
     assert not recycle.item_in_soulsync_folder(show("/tv/ss_recycle/a.mkv", "/tv/Real/b.mkv"))
@@ -307,3 +308,29 @@ def test_a_bin_copy_row_of_a_kept_title_is_forgotten_and_the_real_one_stays(db, 
 def test_strip_leaves_a_clean_item_alone():
     item = {"server_id": "m", "title": "A", "file": {"relative_path": "/m/A/A.mkv"}}
     assert recycle.strip_soulsync_files(item) == item
+
+
+# ── #2643: plex's "ss recycle" show, files paths that don't name the bin ──────
+
+@pytest.mark.parametrize("title,want", [
+    ("ss recycle", True), ("Ss Recycle", True), ("ss_recycle", True), (".ss_recycle", True),
+    ("SS Quarantine", True), ("Recycle", False), ("The Recycle Man", False), ("", False), (None, False),
+])
+def test_a_title_named_after_the_bin(title, want):
+    assert recycle.is_soulsync_folder_title(title) is want
+
+
+def test_a_scan_skips_the_bin_show_whatever_its_paths_say(db, monkeypatch):
+    shows = [_show("s1", "Real Show", "/tv/Real Show/S01E01.mkv"),
+             _show("s2", "ss recycle", "Jujutsu Kaisen/S01E01.mkv")]
+    VideoLibraryScanner(db).scan_sync(lambda: _Source(shows))
+    assert {r[0] for r in db._get_connection().execute("SELECT title FROM shows")} == {"Real Show"}
+
+
+def test_a_bin_show_left_from_before_is_forgotten_after_a_scan(db):
+    db.upsert_show_tree("plex", _show("s2", "ss recycle", "Jujutsu Kaisen/S01E01.mkv"))
+    db.upsert_show_tree("plex", _show("s1", "Real Show", "/tv/Real Show/S01E01.mkv"))
+    found = db.titles_in_soulsync_folders()
+    assert len(found["show"]) == 1
+    db.drop_title_rows("show", found["show"])
+    assert {r[0] for r in db._get_connection().execute("SELECT title FROM shows")} == {"Real Show"}

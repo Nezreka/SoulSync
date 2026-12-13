@@ -635,6 +635,10 @@ interface RmabUser {
   matched_by: string;
   held: number;
   filed: number;
+  /** filed under another profile than the one they're mapped to (#2633) */
+  movable?: number;
+  /** older requests whose asker isn't known yet; the move reads ReadMeABook for them */
+  unattributed?: number;
 }
 
 interface RmabMove {
@@ -658,6 +662,7 @@ const RMAB_OUTCOME: Record<string, string> = {
   refused: "that profile can't get audiobooks",
   no_asin: 'no Audible ASIN',
   failed: "couldn't be saved",
+  cancelled: 'cancelled in ReadMeABook',
 };
 
 /** ReadMeABook (#2592): audiobook requests made there, picked up and filled
@@ -943,11 +948,6 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
         />
       </Row>
       <Row sub off={!on} label="Check the connection" htmlFor="rmab-test-btn">
-        {said ? (
-          <StatusWords id="rmab-test-status" tone={said.tone} live>
-            {said.text}
-          </StatusWords>
-        ) : null}
         <Btn
           id="rmab-test-btn"
           small
@@ -958,6 +958,14 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
           Test
         </Btn>
       </Row>
+      {said ? (
+        // a long answer gets its own full-width line, never squeezed beside the button (#2632)
+        <Row sub stack off={!on} label="Last test">
+          <StatusWords id="rmab-test-status" tone={said.tone} className={s.stWrap} live>
+            {said.text}
+          </StatusWords>
+        </Row>
+      ) : null}
       {on && people.length
         ? people.map((person) => (
             <Row
@@ -971,6 +979,9 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
                   ? RMAB_MATCHED[person.matched_by] || person.matched_by
                   : 'not matched to a profile',
                 person.held ? `${person.held} held` : '',
+                person.mapped_profile_id && person.movable
+                  ? `${person.movable} filed under another profile`
+                  : '',
               ]
                 .filter(Boolean)
                 .join(', ')}
@@ -994,7 +1005,7 @@ function ReadMeABookCard({ store }: { store: SettingsStore }) {
                   </option>
                 ))}
               </Select>
-              {person.mapped_profile_id && person.filed ? (
+              {person.mapped_profile_id && (person.movable || person.unattributed) ? (
                 <Btn small onClick={() => void moveEarlier(person)}>
                   Move earlier requests
                 </Btn>

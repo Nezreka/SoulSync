@@ -102,6 +102,16 @@ def _annotate_live_state(db, kind, items):
         logger.exception("wishlist live-state annotation failed")
 
 
+def _wanted_again(db, kind: str, tmdb_id) -> None:
+    """someone wished a title on the not-interested list (deleting a title
+    puts it there): they want it now, so it comes off and shows in Discover
+    again (#2645)"""
+    try:
+        db.remove_ignored(kind, int(tmdb_id))
+    except Exception:  # noqa: BLE001 - the wish is what matters
+        logger.debug("clearing not-interested for %s %s failed", kind, tmdb_id, exc_info=True)
+
+
 def _everyone() -> bool:
     """?everyone=1 from someone who may see every profile's requests (#2517):
     the wishlist of the whole server, each title once. anyone else asking for
@@ -271,6 +281,49 @@ def register_routes(bp):
         except Exception:
             logger.exception("Failed to list video wishlist")
             return jsonify({"success": False, "error": "Failed to load wishlist"}), 500
+
+    @bp.route("/wishlist/destinations", methods=["GET"])
+    def video_wishlist_destinations():
+        """?kind=movie|show: each wanted title with the library it files into
+        and why, and each library's folder, categories and profile (#2657)"""
+        from . import get_video_db
+        from core.video.wishlist_destinations import destinations
+        kind = "show" if request.args.get("kind") in ("show", "tv") else "movie"
+        try:
+            whose = None if _everyone() else _profile()
+            return jsonify({"success": True, **destinations(get_video_db(), kind, profile_id=whose)})
+        except Exception:
+            logger.exception("Failed to read wishlist destinations")
+            return jsonify({"success": False, "error": "Couldn't work out the libraries"}), 500
+
+    @bp.route("/wishlist/destinations", methods=["POST"])
+    def video_wishlist_reassign():
+        """body {kind, tmdb_ids, library_id (0 = automatic), adopt_profile}:
+        file many wanted titles into a library at once (#2657). an admin's:
+        a title's library is the household's"""
+        from . import access, get_video_db
+        from core.video.wishlist_destinations import reassign
+        if not access.is_admin():
+            return jsonify({"success": False, "error": "Only an admin picks a title's library."}), 403
+        body = request.get_json(silent=True) or {}
+        kind = "show" if body.get("kind") in ("show", "tv") else "movie"
+        ids = body.get("tmdb_ids")
+        if not isinstance(ids, list) or not ids or len(ids) > 1000 \
+                or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+            return jsonify({"success": False, "error": "tmdb_ids must be a list of 1 to 1000 ids"}), 400
+        try:
+            lib = int(body.get("library_id") or 0)
+        except (TypeError, ValueError):
+            return jsonify({"success": False, "error": "library_id must be a number"}), 400
+        try:
+            out = reassign(get_video_db(), kind, ids, lib or None,
+                           adopt_profile=bool(body.get("adopt_profile")))
+        except LookupError as e:
+            return jsonify({"success": False, "error": str(e)}), 404
+        except Exception:
+            logger.exception("Failed to reassign wishlist libraries")
+            return jsonify({"success": False, "error": "Couldn't change the libraries"}), 500
+        return jsonify({"success": True, **out})
 
     @bp.route("/wishlist/export", methods=["GET"])
     def video_wishlist_export():
@@ -486,6 +539,8 @@ def register_routes(bp):
                     poster_url=movie.get("poster_url") or None,
                     library_id=movie.get("library_id") or None, server_source=srv,
                     profile_id=_profile())
+                if ok:
+                    _wanted_again(db, "movie", movie["tmdb_id"])
                 if ok and held.get("quality") is not None:
                     db.set_wishlist_quality_for_tmdb(int(movie["tmdb_id"]), held["quality"],
                                                      profile_id=_profile())
@@ -501,6 +556,7 @@ def register_routes(bp):
                     library_id=show.get("library_id") or None, server_source=srv,
                     profile_id=_profile())
                 if n > 0:
+                    _wanted_again(db, "show", show["tmdb_id"])
                     # a show not in any library yet: store its type (TMDB's
                     # suggestion) so its episodes are filed in the right folder
                     from core.video.anime_hint import note_show_wanted

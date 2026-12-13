@@ -318,6 +318,8 @@ class VideoEnrichmentEngine:
         except Exception:
             logger.exception("refresh_show_art: match failed for show %s", show_id)
             return {"ok": False, "reason": "match_error"}
+        if result and result.get("gone_id"):
+            return self._gone("show", show_id, result)
         if not result or not result.get("id"):
             return {"ok": False, "reason": "no_match"}
         # Backfills season posters + show metadata gaps (never clobbers).
@@ -361,6 +363,13 @@ class VideoEnrichmentEngine:
                 except Exception:   # noqa: BLE001
                     logger.debug("tvdb episode backfill failed (show %s S%s)", show_id, sn, exc_info=True)
 
+    def _gone(self, kind, item_id, result) -> dict:
+        """the row's TMDB id has no page any more (#2662): flag it for review,
+        keep its id and art, and say so to the caller"""
+        self.db.enrichment_apply("tmdb", kind, item_id, matched=False, review=True)
+        return {"ok": False, "reason": "TMDB no longer has this title",
+                "gone_id": result.get("gone_id"), "alt_id": result.get("alt_id")}
+
     def refresh_movie_art(self, movie_id, *, with_ratings: bool = True,
                           fresh: bool = False) -> dict:
         """On-demand (lazy) backfill of a movie's cast / genres / backdrop / ratings
@@ -382,6 +391,8 @@ class VideoEnrichmentEngine:
         except Exception:
             logger.exception("refresh_movie_art: match failed for movie %s", movie_id)
             return {"ok": False, "reason": "match_error"}
+        if result and result.get("gone_id"):
+            return self._gone("movie", movie_id, result)
         if not result or not result.get("id"):
             return {"ok": False, "reason": "no_match"}
         self.db.enrichment_apply("tmdb", "movie", movie_id, matched=True,
@@ -533,7 +544,9 @@ class VideoEnrichmentEngine:
             except Exception:
                 logger.exception("video search failed for %r", query)
                 return []
-        return self._stamp_owned(results)
+        # a title you typed is found even when it's on the not-interested list
+        # (deleting a title puts it there): it says so instead of vanishing (#2645)
+        return self._stamp_owned(results, drop_ignored=False)
 
     def trending(self, window="week", kind=None) -> list:
         """Trending titles, annotated owned/not. ``window='day'`` is the real-time
@@ -571,7 +584,7 @@ class VideoEnrichmentEngine:
         coll["items"] = self._stamp_owned(items)
         return coll
 
-    def _stamp_owned(self, items):
+    def _stamp_owned(self, items, drop_ignored: bool = True):
         """Annotate each movie/show with its library_id for the active server —
         stamped fresh (not cached with ownership) so 'In Library' tracks scans.
         Batched: one query per kind for the whole list, not one per item."""
@@ -593,9 +606,13 @@ class VideoEnrichmentEngine:
             ignored = self.db.ignored_keys()
         except Exception:
             ignored = None
-        if ignored:
+        if ignored and drop_ignored:
             items = [r for r in (items or [])
                      if f"{r.get('kind')}:{r.get('tmdb_id')}" not in ignored]
+        elif ignored:
+            for r in items or []:
+                if f"{r.get('kind')}:{r.get('tmdb_id')}" in ignored:
+                    r["not_interested"] = True
         return items
 
     def discover_curated(self, key, page=1) -> list:

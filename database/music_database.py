@@ -1015,6 +1015,39 @@ def mirror_was_dismissed(cursor, source, source_playlist_id, profile_id) -> bool
 _MUSIC_REQUEST_SCHEMA_READY: set = set()
 _WISHLIST_COLUMNS: dict = {}
 
+
+def _path_tail(path, parts: int = 3) -> tuple:
+    bits = [b for b in str(path or "").replace("\\", "/").split("/") if b]
+    return tuple(b.casefold() for b in bits[-parts:])
+
+
+def _mapped_to_a_gone_copy(conn, track_id, server_source) -> bool:
+    """the server mapping names a copy of this track whose file is gone while
+    another copy is live. a server keeps listing a deleted file until its
+    trash is emptied and an incremental scan never moves the mapping back, so
+    a playlist sent to the server named the deleted copy (#2678): the
+    mapping is not used, and the sync finds the live copy instead"""
+    try:
+        mapped = conn.execute(
+            "SELECT server_path FROM lib2_media_server_mappings WHERE entity_type='track'"
+            " AND entity_id=? AND server_source=? AND TRIM(COALESCE(server_path,''))<>''",
+            (track_id, server_source)).fetchall()
+        if not mapped:
+            return False
+        files = conn.execute("SELECT path, file_state FROM lib2_track_files WHERE track_id=?",
+                             (track_id,)).fetchall()
+    except Exception:
+        return False
+    # the server mounts the library elsewhere, so paths compare by their end:
+    # the mapping is stale when it is no live copy (artist/album/file) and
+    # its file name is one of the gone copies
+    live = {_path_tail(f[0]) for f in files if str(f[1] or "") == "active"}
+    gone_names = {_path_tail(f[0], 1) for f in files if str(f[1] or "") != "active"}
+    if not live or not gone_names:
+        return False
+    return all(_path_tail(m[0]) not in live and _path_tail(m[0], 1) in gone_names
+               for m in mapped)
+
 class MusicDatabase:
     """SQLite database manager for SoulSync music library data"""
     
@@ -4281,6 +4314,12 @@ class MusicDatabase:
             cursor.execute("PRAGMA table_info(track_downloads)")
             if 'track_id_kind' not in {c[1] for c in cursor.fetchall()}:
                 cursor.execute("ALTER TABLE track_downloads ADD COLUMN track_id_kind TEXT")
+            # the profile a download was for: a personal library on the
+            # shared pool counts what its profile asked for (#2652)
+            cursor.execute("PRAGMA table_info(track_downloads)")
+            if 'profile_id' not in {c[1] for c in cursor.fetchall()}:
+                cursor.execute("ALTER TABLE track_downloads ADD COLUMN profile_id INTEGER")
+                cursor.execute("CREATE INDEX IF NOT EXISTS idx_td_profile ON track_downloads (profile_id)")
 
             # Migration: Add audio detail columns to track_downloads
             cursor.execute("PRAGMA table_info(track_downloads)")
@@ -10157,6 +10196,8 @@ class MusicDatabase:
         try:
             with self._get_connection() as conn:
                 if server_source:
+                    if _mapped_to_a_gone_copy(conn, track_id, server_source):
+                        return None
                     row = conn.execute(
                         "SELECT server_id FROM lib2_media_server_mappings "
                         "WHERE entity_type='track' AND entity_id=? AND server_source=? "
@@ -20906,6 +20947,15 @@ class MusicDatabase:
                 logger.info(f"Updated Spotify ID for watchlist artist {watchlist_id}: {spotify_id}")
                 return cursor.rowcount > 0
 
+        except sqlite3.IntegrityError:
+            # another watchlist artist of this profile already has that id:
+            # the same artist added twice under a differently cased name.
+            # nothing is wrong with the database, so no error is logged
+            logger.info(
+                "Watchlist artist %s left without Spotify ID %s: another "
+                "watchlist artist of the profile already has it",
+                watchlist_id, spotify_id)
+            return False
         except Exception as e:
             logger.error(f"Error updating watchlist Spotify ID: {e}")
             return False
@@ -20926,6 +20976,15 @@ class MusicDatabase:
                 logger.info(f"Updated iTunes ID for watchlist artist {watchlist_id}: {itunes_id}")
                 return cursor.rowcount > 0
 
+        except sqlite3.IntegrityError:
+            # another watchlist artist of this profile already has that id:
+            # the same artist added twice under a differently cased name.
+            # nothing is wrong with the database, so no error is logged
+            logger.info(
+                "Watchlist artist %s left without iTunes ID %s: another "
+                "watchlist artist of the profile already has it",
+                watchlist_id, itunes_id)
+            return False
         except Exception as e:
             logger.error(f"Error updating watchlist iTunes ID: {e}")
             return False
@@ -24430,7 +24489,8 @@ class MusicDatabase:
                                isrc: Optional[str] = None,
                                acquired_quality_json: Optional[str] = None,
                                retention_json: Optional[str] = None,
-                               link_by_basename: bool = True) -> Optional[int]:
+                               link_by_basename: bool = True,
+                               profile_id: Optional[int] = None) -> Optional[int]:
         """Record a download with full source provenance. Returns the record ID.
 
         External-ID kwargs (spotify_track_id et al.) capture the metadata-
@@ -24451,6 +24511,10 @@ class MusicDatabase:
                 if linked is not None:
                     track_id = str(linked)
 
+            # a table made before #2652 (or by another path) gets the profile
+            # column here, so the download is never lost over it
+            if 'profile_id' not in {c[1] for c in cursor.execute("PRAGMA table_info(track_downloads)")}:
+                cursor.execute("ALTER TABLE track_downloads ADD COLUMN profile_id INTEGER")
             cursor.execute("""
                 INSERT INTO track_downloads
                 (track_id, file_path, source_service, source_username, source_filename,
@@ -24459,8 +24523,8 @@ class MusicDatabase:
                  spotify_track_id, itunes_track_id, deezer_track_id, tidal_track_id,
                  qobuz_track_id, musicbrainz_recording_id, recording_disambiguation,
                  audiodb_id, soul_id, isrc,
-                 acquired_quality_json, retention_json, track_id_kind)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 acquired_quality_json, retention_json, track_id_kind, profile_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (track_id, file_path, source_service, source_username, source_filename,
                   source_size, audio_quality, track_title, track_artist, track_album, status,
                   bit_depth, sample_rate, bitrate,
@@ -24469,7 +24533,7 @@ class MusicDatabase:
                   audiodb_id, soul_id, isrc,
                   acquired_quality_json, retention_json,
                   # a catalogue track: the path lookup above, or the caller's
-                  'lib2' if track_id else None))
+                  'lib2' if track_id else None, profile_id))
             conn.commit()
             return cursor.lastrowid
         except Exception as e:

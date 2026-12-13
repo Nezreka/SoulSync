@@ -104,7 +104,7 @@ class TestProcessWishlist:
     def test_success_returns_completed_status(self):
         called: List[Any] = []
 
-        def stub(automation_id=None):
+        def stub(automation_id=None, category=None):
             called.append(automation_id)
 
         deps = _build_deps(process_wishlist_automatically=stub)
@@ -115,7 +115,7 @@ class TestProcessWishlist:
     def test_passes_none_when_no_automation_id(self):
         called: List[Any] = []
 
-        def stub(automation_id=None):
+        def stub(automation_id=None, category=None):
             called.append(automation_id)
 
         deps = _build_deps(process_wishlist_automatically=stub)
