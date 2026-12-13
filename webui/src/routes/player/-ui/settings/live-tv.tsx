@@ -20,6 +20,7 @@ import {
   type LiveSourceKind,
 } from '../../-lib/live';
 import { LiveGuideHealth } from './live-guide-health';
+import { LivePlaybackSettings } from './live-playback-settings';
 import p from './settings.module.css';
 
 const KIND_LABEL: Record<LiveSourceKind, string> = {
@@ -324,6 +325,7 @@ export function LiveTvSection() {
       </div>
 
       {sources.length > 0 ? <LiveGuideHealth version={version} /> : null}
+      {sources.length > 0 ? <LivePlaybackSettings /> : null}
 
       {channels.length > 0 ? (
         <div className={p.card}>

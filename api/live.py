@@ -134,18 +134,46 @@ def live_epg_health():
 @bp.route("/api/live/settings", methods=["GET", "PUT"])
 @admin_only
 def live_settings():
-    from core.player.live import health
+    from core.player import hwaccel
+    from core.player.live import health, playback_settings
     db = _db()
     if request.method == "PUT":
         body = request.get_json(silent=True) or {}
-        try:
-            hours = float(body.get("refresh_hours"))
-        except (TypeError, ValueError):
-            return jsonify({"success": False, "error": "refresh_hours must be a number"}), 400
-        if not 1 <= hours <= 168:
-            return jsonify({"success": False, "error": "Pick between 1 hour and a week."}), 400
-        store.set_setting(db, health.REFRESH_KEY, hours)
-    return jsonify({"success": True, "refresh_hours": health.refresh_hours(db)})
+        if "refresh_hours" in body:
+            try:
+                hours = float(body.get("refresh_hours"))
+            except (TypeError, ValueError):
+                return jsonify({"success": False, "error": "refresh_hours must be a number"}), 400
+            if not 1 <= hours <= 168:
+                return jsonify({"success": False, "error": "Pick between 1 hour and a week."}), 400
+            store.set_setting(db, health.REFRESH_KEY, hours)
+        if isinstance(body.get("playback"), dict):
+            # live tv's own playback settings (#2674); a cache folder that
+            # can't be written is refused, never saved
+            try:
+                playback_settings.save(db, body["playback"])
+            except ValueError as exc:
+                return jsonify({"success": False, "error": str(exc)}), 400
+    playback = playback_settings.load(db)
+    try:
+        gpu = (hwaccel.chosen() or hwaccel.CPU).label
+    except Exception:  # noqa: BLE001 - a label
+        gpu = "CPU"
+    return jsonify({"success": True, "refresh_hours": health.refresh_hours(db),
+                    "playback": playback, "converting_with": gpu,
+                    "default_cache_dir": relay.default_cache_root()})
+
+
+@bp.route("/api/live/sessions/<channel_id>/diagnostics", methods=["GET"])
+@device_playback
+@requires_any(*VIEWER_SECTIONS)
+def live_diagnostics(channel_id):
+    """the relay's side of a stream (#2674): mode, codecs, bitrate, segment
+    age, timeshift. the browser adds its own buffer and dropped frames"""
+    info = relay.get_supervisor().diagnostics(channel_id)
+    if not info:
+        return jsonify({"success": False, "error": "Channel session not running."}), 404
+    return jsonify({"success": True, "diagnostics": info})
 
 
 GUIDE_SOURCES_KEY = "guide_sources"
@@ -257,15 +285,20 @@ def live_tune(channel_id):
     state = sup.wait_ready(channel_id, timeout=_tune_wait())
     if state["failed"]:
         return jsonify({"success": False, "error": "stream_failed", "message": state["message"]}), 502
-    session = dict(session, ready=state["ready"])
+    from core.player.live import playback_settings
+    session = dict(session, ready=state["ready"],
+                   client_buffer_seconds=playback_settings.current()["client_buffer_seconds"])
     return jsonify({"success": True, "session": session, "channel": ch})
 
 
 def _tune_wait() -> float:
-    try:
-        return float(os.environ.get("SOULSYNC_LIVE_TUNE_WAIT", "15"))
-    except ValueError:
-        return 15.0
+    if os.environ.get("SOULSYNC_LIVE_TUNE_WAIT"):
+        try:
+            return float(os.environ["SOULSYNC_LIVE_TUNE_WAIT"])
+        except ValueError:
+            pass
+    from core.player.live import playback_settings
+    return float(playback_settings.current()["startup_timeout_seconds"])
 
 
 @bp.route("/api/live/leave/<channel_id>", methods=["POST"])

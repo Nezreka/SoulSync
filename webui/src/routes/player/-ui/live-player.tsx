@@ -10,11 +10,13 @@ import { useEffect, useRef, useState } from 'react';
 import { appURL } from '@/platform/url-base';
 
 import {
+  fetchLiveDiagnostics,
   heartbeatLiveChannel,
   leaveLiveChannel,
   scheduleDvrRecording,
   tuneLiveChannel,
   type LiveChannel,
+  type LiveDiagnostics,
 } from '../-lib/live';
 
 export function LivePlayerModal({
@@ -39,6 +41,26 @@ export function LivePlayerModal({
 
   // a retry runs the tune again from the error panel (#2668)
   const [attempt, setAttempt] = useState(0);
+  // the stream's numbers, the relay's and the browser's, kept apart (#2674)
+  const [statsOpen, setStatsOpen] = useState(false);
+  const [relayStats, setRelayStats] = useState<LiveDiagnostics | null>(null);
+  const [clientStats, setClientStats] = useState<ClientStats | null>(null);
+  const hlsRef = useRef<HlsLike | null>(null);
+  useEffect(() => {
+    if (!statsOpen) return;
+    let live = true;
+    const tick = () => {
+      void fetchLiveDiagnostics(channel.id).then((d) => live && setRelayStats(d));
+      const v = videoRef.current;
+      if (v) setClientStats(readClientStats(v, hlsRef.current));
+    };
+    tick();
+    const t = window.setInterval(tick, 3000);
+    return () => {
+      live = false;
+      window.clearInterval(t);
+    };
+  }, [statsOpen, channel.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -65,7 +87,8 @@ export function LivePlayerModal({
             setStatus('error');
             setError(text);
           };
-          hlsInstance = await attachLive(video, src, fail);
+          hlsInstance = await attachLive(video, src, fail, res.session.client_buffer_seconds);
+          hlsRef.current = hlsInstance as HlsLike | null;
           if (cancelled) {
             hlsInstance?.destroy();
             return;
@@ -173,6 +196,14 @@ export function LivePlayerModal({
           <button
             type="button"
             className="dlc-btn"
+            aria-pressed={statsOpen}
+            onClick={() => setStatsOpen((o) => !o)}
+          >
+            Stats
+          </button>
+          <button
+            type="button"
+            className="dlc-btn"
             disabled={recState === 'saving' || recState === 'done'}
             onClick={() => void recordNow()}
           >
@@ -182,6 +213,8 @@ export function LivePlayerModal({
             Close
           </button>
         </div>
+
+        {statsOpen ? <StatsPanel relay={relayStats} client={clientStats} /> : null}
 
         <div
           style={{
@@ -268,6 +301,8 @@ export function liveErrorText(raw: string | null | undefined): string {
 }
 
 type HlsLike = {
+  latency?: number;
+  bandwidthEstimate?: number;
   loadSource: (u: string) => void;
   attachMedia: (el: HTMLVideoElement) => void;
   startLoad: () => void;
@@ -291,6 +326,7 @@ async function attachLive(
   video: HTMLVideoElement,
   src: string,
   fail: (text: string) => void,
+  bufferSeconds = 30,
 ): Promise<{ destroy: () => void } | null> {
   let Hls: (typeof import('hls.js'))['default'] | null = null;
   try {
@@ -302,7 +338,7 @@ async function attachLive(
     const hls = new Hls({
       liveSyncDurationCount: 3,
       liveMaxLatencyDurationCount: 10,
-      maxBufferLength: 30,
+      maxBufferLength: Math.max(5, bufferSeconds),
       backBufferLength: 90,
       manifestLoadingMaxRetry: 12,
       manifestLoadingRetryDelay: 1000,
@@ -333,4 +369,117 @@ async function attachLive(
   }
   fail('This browser can’t play live TV. Try a current Chrome, Firefox, Edge or Safari.');
   return null;
+}
+
+interface ClientStats {
+  /** seconds read ahead of what plays */
+  bufferAhead: number;
+  /** seconds behind the live edge */
+  behindLive: number | null;
+  dropped: number;
+  frames: number;
+  /** what hls.js measures the link at, kbps */
+  linkKbps: number | null;
+}
+
+function readClientStats(v: HTMLVideoElement, hls: HlsLike | null): ClientStats {
+  let ahead = 0;
+  for (let i = 0; i < v.buffered.length; i++) {
+    if (v.buffered.start(i) <= v.currentTime && v.buffered.end(i) >= v.currentTime) {
+      ahead = v.buffered.end(i) - v.currentTime;
+    }
+  }
+  const q = typeof v.getVideoPlaybackQuality === 'function' ? v.getVideoPlaybackQuality() : null;
+  const edge = v.seekable.length ? v.seekable.end(v.seekable.length - 1) - v.currentTime : null;
+  return {
+    bufferAhead: ahead,
+    behindLive: hls?.latency ?? edge,
+    dropped: q?.droppedVideoFrames ?? 0,
+    frames: q?.totalVideoFrames ?? 0,
+    linkKbps: hls?.bandwidthEstimate ? Math.round(hls.bandwidthEstimate / 1000) : null,
+  };
+}
+
+/** the stream's numbers (#2674): the relay's on the server, this browser's,
+ *  and timeshift, each under its own heading so one isn't read as another */
+function StatsPanel({
+  relay,
+  client,
+}: {
+  relay: LiveDiagnostics | null;
+  client: ClientStats | null;
+}) {
+  const row = (k: string, v: string) => (
+    <div key={k} style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+      <span style={{ opacity: 0.7 }}>{k}</span>
+      <span style={{ textAlign: 'right' }}>{v}</span>
+    </div>
+  );
+  const box = {
+    flex: '1 1 240px',
+    display: 'flex',
+    flexDirection: 'column' as const,
+    gap: 4,
+    padding: '10px 12px',
+    borderRadius: 10,
+    background: 'rgba(255,255,255,0.05)',
+    fontSize: 12.5,
+  };
+  return (
+    <div
+      role="region"
+      aria-label="Stream stats"
+      style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}
+    >
+      <div style={box}>
+        <strong>Relay on the server</strong>
+        {relay ? (
+          <>
+            {row('Status', relay.running ? 'running' : `stopped (${relay.exit_code ?? '?'})`)}
+            {row(
+              'Mode',
+              relay.transcode ? `converting with ${relay.encoder ?? 'CPU'}` : 'direct (remux)',
+            )}
+            {row('Source video', relay.source.video ?? 'not reported yet')}
+            {row('Source audio', relay.source.audio ?? 'not reported yet')}
+            {row('Bitrate', relay.bitrate_kbps != null ? `${relay.bitrate_kbps} kbps` : '…')}
+            {row(
+              'Newest segment',
+              relay.newest_segment_age != null ? `${relay.newest_segment_age}s ago` : '…',
+            )}
+            {relay.source.errors.length
+              ? row('Last problem', relay.source.errors.at(-1) ?? '')
+              : null}
+          </>
+        ) : (
+          row('Status', 'not reached')
+        )}
+      </div>
+      <div style={box}>
+        <strong>This browser</strong>
+        {client ? (
+          <>
+            {row('Buffered ahead', `${client.bufferAhead.toFixed(1)}s`)}
+            {row(
+              'Behind live',
+              client.behindLive != null ? `${client.behindLive.toFixed(1)}s` : '…',
+            )}
+            {row('Dropped frames', `${client.dropped} of ${client.frames}`)}
+            {row('Link', client.linkKbps != null ? `${client.linkKbps} kbps` : '…')}
+          </>
+        ) : (
+          row('Buffered ahead', '…')
+        )}
+      </div>
+      <div style={box}>
+        <strong>Timeshift</strong>
+        {relay
+          ? row(
+              'Can rewind',
+              `${Math.floor(relay.timeshift_seconds / 60)}m of ${Math.floor(relay.timeshift_max_seconds / 60)}m`,
+            )
+          : row('Can rewind', '…')}
+      </div>
+    </div>
+  );
 }

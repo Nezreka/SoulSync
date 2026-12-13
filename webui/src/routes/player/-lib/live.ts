@@ -74,6 +74,9 @@ export interface LiveTuneResult {
     channel_name: string;
     viewers: number;
     playlist_url: string;
+    ready?: boolean;
+    /** how far the browser reads ahead, from the playback settings (#2674) */
+    client_buffer_seconds?: number;
   };
   channel?: LiveChannel;
 }
@@ -335,4 +338,59 @@ export async function saveGuideSources(patch: Partial<GuideSources>): Promise<Gu
     apiClient.put('live/guide-sources', { json: patch }),
   );
   return res.sources;
+}
+
+// ── live tv playback settings and stream diagnostics (#2674) ─────────────
+
+export interface LivePlayback {
+  video: 'auto' | 'copy' | 'transcode';
+  encoder: 'inherit' | 'cpu';
+  segment_seconds: number;
+  timeshift_minutes: number;
+  client_buffer_seconds: number;
+  max_streams: number;
+  startup_timeout_seconds: number;
+  reconnect: boolean;
+  cache_dir: string;
+}
+
+export interface LiveSettings {
+  success: boolean;
+  refresh_hours: number;
+  playback: LivePlayback;
+  /** what Converting uses, so "inherit" can say what it means */
+  converting_with: string;
+  default_cache_dir: string;
+  error?: string;
+}
+
+export async function fetchLiveSettings(): Promise<LiveSettings> {
+  return readJson(apiClient.get('live/settings'));
+}
+
+export async function saveLivePlayback(patch: Partial<LivePlayback>): Promise<LiveSettings> {
+  return readJson(apiClient.put('live/settings', { json: { playback: patch } }));
+}
+
+export interface LiveDiagnostics {
+  running: boolean;
+  exit_code: number | null;
+  mode: string | null;
+  transcode: boolean;
+  encoder: string | null;
+  segment_seconds: number | null;
+  segments: number;
+  newest_segment_age: number | null;
+  bitrate_kbps: number | null;
+  viewers: number;
+  timeshift_seconds: number;
+  timeshift_max_seconds: number;
+  source: { video: string | null; audio: string | null; errors: string[] };
+}
+
+export async function fetchLiveDiagnostics(channelId: string): Promise<LiveDiagnostics | null> {
+  const res = await readJson<{ success?: boolean; diagnostics?: LiveDiagnostics }>(
+    apiClient.get(`live/sessions/${encodeURIComponent(channelId)}/diagnostics`),
+  ).catch(() => null);
+  return res?.diagnostics ?? null;
 }
