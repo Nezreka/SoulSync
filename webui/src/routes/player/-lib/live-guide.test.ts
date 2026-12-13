@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { tuneIn } from '../-ui/playback/tuner';
-
 import type { LiveChannel, LiveProgram } from './live';
+
+import { tuneIn } from '../-ui/playback/tuner';
 import { NO_GUIDE_DATA, liveChannelToGuideChannel, liveSchedule } from './live-guide';
 
 const CH: LiveChannel = {

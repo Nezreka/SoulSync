@@ -320,6 +320,32 @@ export const BellIcon = () => (
   </Icon>
 );
 
+/** the screensaver: a crescent moon with a star */
+export const MoonIcon = () => (
+  <Icon>
+    <path d="M20 13.5A8 8 0 1 1 10.5 4a6.5 6.5 0 0 0 9.5 9.5Z" />
+    <path d="M18.5 3.5 19 5l1.5.5L19 6l-.5 1.5L18 6l-1.5-.5L18 5Z" />
+  </Icon>
+);
+
+/** sound on: a speaker with waves */
+export const SoundIcon = () => (
+  <Icon>
+    <path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z" />
+    <path d="M15.5 9.5a4 4 0 0 1 0 5" />
+    <path d="M18 7a7.5 7.5 0 0 1 0 10" />
+  </Icon>
+);
+
+/** sound off: a speaker with a cross */
+export const SoundOffIcon = () => (
+  <Icon>
+    <path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z" />
+    <path d="m16 9.5 5 5" />
+    <path d="m21 9.5-5 5" />
+  </Icon>
+);
+
 /** send to someone: a paper plane */
 export const SendIcon = () => (
   <Icon>
