@@ -66,11 +66,16 @@ function SettingsRoutePage() {
   const search = Route.useSearch();
   const { media, tab, view, kind, open } = search;
   const navigate = Route.useNavigate();
-  // the address is where the page is: a link, Back and a reload all land
-  // here first, before the page opens
+  // Set the side attribute BEFORE reading nav.fromAddress so /settings?media=games
+  // lands directly on Games pills (Connections > Games) even on a cold reload.
   useLayoutEffect(() => {
+    if (media === 'games') {
+      document.body.setAttribute('data-side', 'games');
+      const w = window as Window & { _syncGamesNav?: (path?: string) => void };
+      w._syncGamesNav?.('/settings?media=games');
+    }
     nav.fromAddress({ tab, view, kind, open });
-  }, [tab, view, kind, open]);
+  }, [media, tab, view, kind, open]);
   // and the page moving (a tab, a pill, a sheet) is written back. a tab or a
   // pill is a new entry, so Back returns from it; the rest replaces
   useEffect(() => {
@@ -97,10 +102,6 @@ function SettingsRoutePage() {
       document.dispatchEvent(
         new CustomEvent('soulsync:video-page-shown', { detail: 'video-settings' }),
       );
-    } else if (media === 'games') {
-      document.body.setAttribute('data-side', 'games');
-      const w = window as Window & { _syncGamesNav?: (path?: string) => void };
-      w._syncGamesNav?.('/settings?media=games');
     }
   }, [media]);
   return <SettingsPage />;

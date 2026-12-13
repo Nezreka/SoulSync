@@ -1,16 +1,18 @@
 /**
  * The finish-setup state: until the required pieces exist (IGDB
- * credentials + a ScreenScraper account), the whole Games section is
- * this screen — a checklist of what's missing with the form to fix it
- * right underneath. DAT catalogs ship with SoulSync, so they always
+ * credentials + a ScreenScraper account), every Games page renders this
+ * checklist and points straight to SoulSync's shared Settings page
+ * (/settings?media=games&tab=connections&view=games) — never a separate
+ * duplicate settings page. DAT catalogs ship with SoulSync, so they always
  * read as done.
  */
+
+import { Link } from '@tanstack/react-router';
 
 import { PageFrame, PageHeader } from '@/components/page-header';
 
 import type { GamesSetup } from '../-games.types';
 
-import { GamesSettingsForm } from './games-settings-form';
 import styles from './games.module.css';
 
 function CheckRow({ done, label, sub }: { done: boolean; label: string; sub: string }) {
@@ -36,7 +38,25 @@ export function GamesSetupScreen({ setup }: { setup: GamesSetup }) {
     <PageFrame>
       <PageHeader
         title="Finish setting up Games"
-        subtitle="Games needs two free accounts before the library can fill in. Everything else is already here."
+        subtitle="Games needs two free accounts in Settings before the library can fill in. Everything else is already here."
+        actions={
+          <div className={styles.actionRow}>
+            <Link
+              className={styles.button}
+              to="/settings"
+              search={{ media: 'games', tab: 'connections', view: 'games' }}
+            >
+              Open Games Settings
+            </Link>
+            <Link
+              className={styles.buttonPlain}
+              to="/settings"
+              search={{ media: 'games', tab: 'library', view: 'folders', kind: 'games' }}
+            >
+              Configure folders &amp; cores
+            </Link>
+          </div>
+        }
       />
       <ul className={styles.checklist}>
         <CheckRow
@@ -45,7 +65,7 @@ export function GamesSetupScreen({ setup }: { setup: GamesSetup }) {
           sub={
             setup.configured.igdb
               ? 'Metadata source connected.'
-              : 'Add a Twitch developer app’s client ID and secret below.'
+              : 'Add your Twitch developer app client ID and secret in Settings → Connections → Games.'
           }
         />
         <CheckRow
@@ -54,7 +74,7 @@ export function GamesSetupScreen({ setup }: { setup: GamesSetup }) {
           sub={
             setup.configured.screenscraper
               ? 'Art source connected.'
-              : 'Add your ScreenScraper username and password below.'
+              : 'Add your ScreenScraper username and password in Settings → Connections → Games.'
           }
         />
         <CheckRow
@@ -72,11 +92,10 @@ export function GamesSetupScreen({ setup }: { setup: GamesSetup }) {
           sub={
             setup.folders.library_folder
               ? setup.folders.library_folder
-              : 'Set it below before importing — verified roms are filed there.'
+              : 'Set it in Settings → Library → Folders → Games before importing verified ROMs.'
           }
         />
       </ul>
-      <GamesSettingsForm setup={setup} />
     </PageFrame>
   );
 }

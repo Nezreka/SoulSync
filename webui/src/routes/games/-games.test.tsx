@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppRouterProvider, createAppRouter } from '@/app/router';
+import { GamesConnectionsView, gamesSettingsStore } from '@/features/settings/tabs/games-settings';
 import { createTestQueryClient } from '@/test/query-client';
 import { createShellBridge } from '@/test/shell-bridge';
 
@@ -100,9 +101,10 @@ describe('games routes', () => {
     expect(screen.getByText('ScreenScraper account')).toBeInTheDocument();
     // DATs are always available — the checklist says so
     expect(screen.getByText(/Included with SoulSync/)).toBeInTheDocument();
-    // the form to complete setup is right there, credentials write-only
-    expect(screen.getByText('Client secret')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Save games settings' })).toBeInTheDocument();
+    // Points straight into SoulSync's shared /settings page (no duplicate settings form)
+    const link = screen.getByRole('link', { name: 'Open Games Settings' });
+    expect(link.getAttribute('href')).toContain('/settings');
+    expect(link.getAttribute('href')).toContain('media=games');
   });
 
   it('renders the dashboard with per-system completeness and recent imports', async () => {
@@ -168,21 +170,29 @@ describe('games routes', () => {
   });
 
   it('saves a credential exactly as typed — whitespace and all', async () => {
-    vi.spyOn(gamesApi, 'fetchGamesSetup').mockResolvedValue(readySetup);
-    const saveSpy = vi.spyOn(gamesApi, 'saveGamesSettings').mockResolvedValue(readySetup);
+    gamesSettingsStore.reset();
+    const saveSpy = vi.spyOn(gamesSettingsStore, 'save').mockResolvedValue(true);
+    vi.spyOn(gamesSettingsStore, 'load').mockImplementation(async () => {
+      return;
+    });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify(readySetup), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
 
-    renderGamesRoute(['/games/settings']);
+    render(<GamesConnectionsView open />);
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Save games settings' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Save Games connections' })).toBeInTheDocument();
     });
     // L4: a password's surrounding whitespace can be significant; the
     // form must not trim it away on save.
-    fireEvent.change(
-      screen.getByLabelText((text) => text.startsWith('Client secret')),
-      { target: { value: '  padded secret  ' } },
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Save games settings' }));
+    fireEvent.change(screen.getByLabelText('Client secret'), {
+      target: { value: '  padded secret  ' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Games connections' }));
     await waitFor(() => {
       expect(saveSpy).toHaveBeenCalledWith(
         expect.objectContaining({ igdb_client_secret: '  padded secret  ' }),
@@ -191,17 +201,34 @@ describe('games routes', () => {
   });
 
   it('offers a clear action for a stored credential, and the save sends ""', async () => {
-    vi.spyOn(gamesApi, 'fetchGamesSetup').mockResolvedValue(readySetup);
-    const saveSpy = vi.spyOn(gamesApi, 'saveGamesSettings').mockResolvedValue(readySetup);
+    gamesSettingsStore.reset();
+    const saveSpy = vi.spyOn(gamesSettingsStore, 'save').mockResolvedValue(true);
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/games/setup')) {
+        return Promise.resolve(
+          new Response(JSON.stringify(readySetup), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ cores: [], systems: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
 
-    renderGamesRoute(['/games/settings']);
+    render(<GamesConnectionsView open />);
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Clear saved Client secret' })).toBeInTheDocument();
     });
     fireEvent.click(screen.getByRole('button', { name: 'Clear saved Client secret' }));
     expect(screen.getByText('Will be cleared on save')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Save games settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Games connections' }));
     await waitFor(() => {
       expect(saveSpy).toHaveBeenCalledWith(expect.objectContaining({ igdb_client_secret: '' }));
     });

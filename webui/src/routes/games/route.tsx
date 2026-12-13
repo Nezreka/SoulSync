@@ -1,7 +1,7 @@
 /**
- * The games section's frame: the page guard, the section nav, and
- * the finish-setup gate — until the required setup exists, every
- * games path renders the setup screen instead of the section.
+ * The games section's frame: the page guard, left-sidebar active sync, and
+ * the finish-setup gate — until the required setup exists, every games path
+ * renders the checklist pointing to SoulSync's shared /settings page.
  */
 
 import { useQuery } from '@tanstack/react-query';
@@ -13,7 +13,6 @@ import { Skeleton } from '@/components/primitives';
 import { guardPageAccess } from '@/platform/shell/route-guard';
 
 import { fetchGamesSetup } from './-games.api';
-import { GamesNav } from './-ui/games-nav';
 import { GamesSetupScreen } from './-ui/games-setup-screen';
 import styles from './-ui/games.module.css';
 
@@ -25,7 +24,11 @@ export const Route = createFileRoute('/games')({
 });
 
 function GamesRouteComponent() {
-  const setup = useQuery({ queryKey: ['games', 'setup'], queryFn: fetchGamesSetup });
+  const setup = useQuery({
+    queryKey: ['games', 'setup'],
+    queryFn: fetchGamesSetup,
+    refetchOnMount: 'always',
+  });
   const href = useRouterState({ select: (s) => s.location.href });
 
   useEffect(() => {
@@ -42,8 +45,6 @@ function GamesRouteComponent() {
   }
 
   if (!setup.data || !setup.data.ready) {
-    // a failed setup read reads as not-ready: the setup screen is the
-    // safe surface either way
     return setup.data ? (
       <GamesSetupScreen setup={setup.data} />
     ) : (
@@ -53,10 +54,5 @@ function GamesRouteComponent() {
     );
   }
 
-  return (
-    <>
-      <GamesNav />
-      <Outlet />
-    </>
-  );
+  return <Outlet />;
 }

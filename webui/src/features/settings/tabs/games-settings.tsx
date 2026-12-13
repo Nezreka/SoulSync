@@ -182,6 +182,7 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
   const [turnUrl, setTurnUrl] = useState('');
   const [turnUser, setTurnUser] = useState('');
   const [turnCred, setTurnCred] = useState('');
+  const [cleared, setCleared] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (setup?.play) {
@@ -192,18 +193,29 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
 
   if (!open) return null;
 
+  const markClear = (key: string) => setCleared((prev) => ({ ...prev, [key]: !prev[key] }));
+  const clearFlag = (key: string) => {
+    if (cleared[key]) setCleared((prev) => ({ ...prev, [key]: false }));
+  };
+
   const onSave = async () => {
     const payload: Record<string, unknown> = {
       turn_url: turnUrl.trim(),
       turn_username: turnUser.trim(),
     };
-    if (igdbId) payload.igdb_client_id = igdbId;
-    if (igdbSecret) payload.igdb_client_secret = igdbSecret;
-    if (ssUser) payload.screenscraper_user = ssUser;
-    if (ssPassword) payload.screenscraper_password = ssPassword;
-    if (ssDevId) payload.screenscraper_dev_id = ssDevId;
-    if (ssDevPass) payload.screenscraper_dev_password = ssDevPass;
-    if (turnCred) payload.turn_credential = turnCred;
+    const entries: Array<[string, string]> = [
+      ['igdb_client_id', igdbId],
+      ['igdb_client_secret', igdbSecret],
+      ['screenscraper_user', ssUser],
+      ['screenscraper_password', ssPassword],
+      ['screenscraper_dev_id', ssDevId],
+      ['screenscraper_dev_password', ssDevPass],
+      ['turn_credential', turnCred],
+    ];
+    for (const [k, v] of entries) {
+      if (v) payload[k] = v;
+      else if (cleared[k]) payload[k] = '';
+    }
     const ok = await gamesSettingsStore.save(payload);
     if (ok) {
       setIgdbId('');
@@ -213,6 +225,7 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
       setSsDevId('');
       setSsDevPass('');
       setTurnCred('');
+      setCleared({});
     }
   };
 
@@ -238,40 +251,74 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
           label="Client ID"
           htmlFor="games-igdb-client-id"
           help={
-            creds?.igdb_client_id
-              ? 'Stored on server — enter a new value to replace.'
-              : 'From dev.twitch.tv/console.'
+            cleared.igdb_client_id
+              ? 'Will be cleared on save'
+              : creds?.igdb_client_id
+                ? 'Stored on server — enter a new value to replace.'
+                : 'From dev.twitch.tv/console.'
           }
           field
         >
-          <TextField
-            id="games-igdb-client-id"
-            value={igdbId}
-            onChange={(e) => setIgdbId(e.target.value)}
-            placeholder={
-              creds?.igdb_client_id ? 'Saved — leave blank to keep' : 'Twitch app client ID'
-            }
-          />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <TextField
+              id="games-igdb-client-id"
+              value={igdbId}
+              onChange={(e) => {
+                clearFlag('igdb_client_id');
+                setIgdbId(e.target.value);
+              }}
+              placeholder={
+                creds?.igdb_client_id ? 'Saved — leave blank to keep' : 'Twitch app client ID'
+              }
+            />
+            {creds?.igdb_client_id ? (
+              <Btn
+                small
+                aria-label="Clear saved Client ID"
+                onClick={() => markClear('igdb_client_id')}
+              >
+                {cleared.igdb_client_id ? 'Keep' : 'Clear'}
+              </Btn>
+            ) : null}
+          </div>
         </Row>
         <Row
           label="Client secret"
           htmlFor="games-igdb-client-secret"
           help={
-            creds?.igdb_client_secret
-              ? 'Stored write-only — never sent back to the browser.'
-              : 'Generated on your Twitch app.'
+            cleared.igdb_client_secret
+              ? 'Will be cleared on save'
+              : creds?.igdb_client_secret
+                ? 'Stored write-only — never sent back to the browser.'
+                : 'Generated on your Twitch app.'
           }
           field
         >
-          <TextField
-            id="games-igdb-client-secret"
-            type="password"
-            value={igdbSecret}
-            onChange={(e) => setIgdbSecret(e.target.value)}
-            placeholder={
-              creds?.igdb_client_secret ? 'Saved — leave blank to keep' : 'Twitch app client secret'
-            }
-          />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <TextField
+              id="games-igdb-client-secret"
+              type="password"
+              value={igdbSecret}
+              onChange={(e) => {
+                clearFlag('igdb_client_secret');
+                setIgdbSecret(e.target.value);
+              }}
+              placeholder={
+                creds?.igdb_client_secret
+                  ? 'Saved — leave blank to keep'
+                  : 'Twitch app client secret'
+              }
+            />
+            {creds?.igdb_client_secret ? (
+              <Btn
+                small
+                aria-label="Clear saved Client secret"
+                onClick={() => markClear('igdb_client_secret')}
+              >
+                {cleared.igdb_client_secret ? 'Keep' : 'Clear'}
+              </Btn>
+            ) : null}
+          </div>
         </Row>
       </Card>
 
