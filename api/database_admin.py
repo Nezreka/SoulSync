@@ -1430,7 +1430,7 @@ def _backup_music_now(db_path, max_backups, DBIntegrityError, safe_backup, rotat
         logger.debug("backup meta sidecar write: %s", e)
     # Rolling cleanup, counted in backups (not in the files beside them), and
     # never dropping the most-recent verified-healthy one.
-    rotate_backups(db_path, max_backups)
+    rotate_backups(db_path, max_backups, verified=backup_path)
     # the player's and the audiobooks' databases ride along (core/backup_companions.py)
     from core.backup_companions import backup_companions
     also = backup_companions(timestamp, max_backups)

@@ -91,7 +91,7 @@ def create_now() -> Dict[str, Any]:
     # counted in backups, not in the -wal / -shm files beside them
     # the same number the scheduled backup keeps (#2587)
     from core.db_integrity import backups_to_keep
-    rotate_backups(db_path, backups_to_keep())
+    rotate_backups(db_path, backups_to_keep(), verified=dest)
     return {"ok": True, "name": os.path.basename(dest),
             "size_bytes": os.path.getsize(dest)}
 
