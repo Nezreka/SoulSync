@@ -11900,6 +11900,42 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    def movie_files_sharing_tmdb(self, server_source: str) -> list:
+        """[{movie_id, tmdb_id, relative_path}]: the files of this server's
+        owned movie rows that share a TMDB id with another of its owned rows,
+        what core/video/stale_copies.py checks after a scan (#2663)"""
+        conn = self._get_connection()
+        try:
+            return [dict(r) for r in conn.execute(
+                "SELECT m.id AS movie_id, m.tmdb_id, f.relative_path FROM movies m "
+                "JOIN media_files f ON f.movie_id=m.id "
+                "WHERE m.server_source=? AND m.has_file=1 AND m.tmdb_id IN ("
+                "  SELECT tmdb_id FROM movies WHERE server_source=? AND has_file=1 "
+                "  AND tmdb_id IS NOT NULL GROUP BY tmdb_id HAVING COUNT(*) > 1)",
+                (server_source, server_source))]
+        finally:
+            conn.close()
+
+    def forget_movie_files(self, movie_ids) -> int:
+        """the file rows of these movies go and each is marked fileless; the
+        movie rows stay, with their history (#2663). how many rows changed"""
+        ids = [int(i) for i in movie_ids or []]
+        if not ids:
+            return 0
+        conn = self._get_connection()
+        try:
+            n = 0
+            for at in range(0, len(ids), 500):
+                chunk = ids[at:at + 500]
+                ph = ",".join("?" * len(chunk))
+                conn.execute(f"DELETE FROM media_files WHERE movie_id IN ({ph})", chunk)
+                n += conn.execute(f"UPDATE movies SET has_file=0, updated_at=datetime('now') "
+                                  f"WHERE id IN ({ph}) AND has_file=1", chunk).rowcount
+            conn.commit()
+            return n
+        finally:
+            conn.close()
+
     def drop_files_in_soulsync_folders(self) -> int:
         """Forget the file rows that point into soulsync's own folders (a copy
         of a kept title the server indexed in the recycle bin, #2526). A movie

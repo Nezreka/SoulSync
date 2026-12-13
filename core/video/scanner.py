@@ -457,6 +457,13 @@ class VideoLibraryScanner:
                         logger.info("video scan: forgot %d movie row(s) holding a file another row has", n)
                 except Exception:   # noqa: BLE001 - never fails the scan itself
                     logger.debug("video scan: duplicate movie cleanup failed", exc_info=True)
+                # a copy the server still lists at a path its file moved away
+                # from (#2663): no copy at all, while the moved one is there
+                try:
+                    from core.video.stale_copies import forget_stale_movies
+                    forget_stale_movies(self.db, server)
+                except Exception:   # noqa: BLE001 - never fails the scan itself
+                    logger.debug("video scan: moved-away copy check failed", exc_info=True)
 
             # rows a media server made out of soulsync's own folders, from
             # before the bin was hidden: forgotten (rows only, the recycled
