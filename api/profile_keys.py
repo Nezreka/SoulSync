@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from flask import Blueprint, g, jsonify, request
 
-from core.permissions import self_only
+from core.permissions import own_or_admin, self_only
 from core.profile_context import admin_only, get_current_profile_id
 from core.security.step_up import recent_auth
 from utils.logging_config import get_logger
@@ -159,6 +159,7 @@ def set_proxy_user(profile_id):
 # ── a personal library on the shared pool (#2652) ─────────────────────────
 
 @bp.route("/api/profiles/<int:profile_id>/personal-library", methods=["GET"])
+@own_or_admin
 def get_personal_library(profile_id):
     """what a profile sees of the shared library: {mode, tracks, by_reason}.
     the profile itself or an admin. ?ids=1 adds its track ids and file
