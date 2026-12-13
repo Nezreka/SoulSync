@@ -102,6 +102,7 @@ def test_a_finding_put_back_rebuilds_the_map():
     _insert(conn, 1)
     assert "7" not in validation._json_file_links(conn)
     conn.execute("UPDATE repair_findings SET status='pending' WHERE id=1")
+    validation.forget_pending_count()  # what the repair worker's reopen paths call
     assert "7" in validation._json_file_links(conn)
 
 

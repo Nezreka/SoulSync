@@ -991,6 +991,17 @@ def _is_lock_error(error) -> bool:
     """sqlite says "database is locked" or "database table is locked"."""
     return isinstance(error, sqlite3.OperationalError) and "locked" in str(error).lower()
 
+
+def _findings_put_back():
+    """the file -> finding map reads the pending count only now and then;
+    a finding put back to pending must be seen at once"""
+    try:
+        from core.library2.validation import forget_pending_count
+        forget_pending_count()
+    except Exception:  # noqa: BLE001, S110 - the map counts again within 30 s anyway
+        pass
+
+
 class RepairWorker:
     """Multi-job background maintenance worker.
 
@@ -3562,6 +3573,7 @@ class RepairWorker:
                 (json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'kept': sorted(set(kept)),
                              'cover_left': cover_left}), finding_id))
             conn.commit()
+            _findings_put_back()
         finally:
             if conn:
                 conn.close()
@@ -3594,6 +3606,7 @@ class RepairWorker:
                 WHERE id = ? AND status IN ('resolved', 'dismissed')
             """, (finding_id,))
             conn.commit()
+            _findings_put_back()
             return cursor.rowcount > 0
         except Exception as e:
             logger.error("Error reopening finding %s: %s", finding_id, e)
@@ -3642,6 +3655,7 @@ class RepairWorker:
                 query += f" AND {library}"
             cursor.execute(query, params)
             conn.commit()
+            _findings_put_back()
             count = cursor.rowcount
             logger.info("Reopened %d dismissed findings (job_id=%s, finding_type=%s)",
                         count, job_id, finding_type)

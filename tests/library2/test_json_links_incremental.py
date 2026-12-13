@@ -54,6 +54,7 @@ def test_a_finding_put_back_still_rebuilds(conn, monkeypatch):
     reads = _count_full_reads(conn, monkeypatch)
     validation._json_file_links(conn)
     conn.execute("UPDATE repair_findings SET status='pending' WHERE id=2")
+    validation.forget_pending_count()  # what the repair worker's reopen paths call
     conn.commit()
     links = validation._json_file_links(conn)
     assert reads == [1, 2] and links['102'] == {2}
