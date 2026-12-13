@@ -72,12 +72,14 @@ describe('the tabs', () => {
       'Games',
     ]);
     expect(viewsFor(quality, 'games').map((v) => v.label)).toEqual([
-      'Games',
       'Music',
       'Audiobooks',
       'Movies and TV',
       'YouTube',
+      'Games',
     ]);
+    expect(viewsFor(tabDef('connections'), 'games').at(-1)?.key).toBe('games');
+    expect(viewsFor(tabDef('downloads'), 'games').at(-1)?.key).toBe('games');
     expect(resolveTab('quality')).toEqual({ tab: 'quality', view: 'music' });
     document.body.setAttribute('data-side', 'video');
     try {

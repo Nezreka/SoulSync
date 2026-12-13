@@ -46,8 +46,8 @@ export interface TabDef {
   views: ViewDef[];
   /** on the video side these pills come first, and the first is the default */
   videoFirst?: string[];
-  /** on the games side these pills come first, and the first is the default */
-  gamesFirst?: string[];
+  /** on the games side this pill is selected by default while staying in its list position */
+  gamesDefault?: string;
 }
 
 const ONE: ViewDef[] = [{ key: 'all', label: 'All' }];
@@ -66,11 +66,11 @@ export const TABS: TabDef[] = [
       // to lose a setting (#2403, #2406)
       { key: 'services', label: 'Servers and services' },
       { key: 'metasync', label: 'MetaSync' },
-      { key: 'games', label: 'Games' },
       { key: 'giveback', label: 'Give back' },
       { key: 'notifications', label: 'Notifications' },
+      { key: 'games', label: 'Games' },
     ],
-    gamesFirst: ['games'],
+    gamesDefault: 'games',
   },
   {
     key: 'downloads',
@@ -84,10 +84,10 @@ export const TABS: TabDef[] = [
       { key: 'indexers', label: 'Indexers' },
       { key: 'libraries', label: 'Library Downloads' },
       { key: 'policies', label: 'Policies' },
-      { key: 'games', label: 'Games' },
       { key: 'filtering', label: 'Filtering', side: 'music' },
+      { key: 'games', label: 'Games' },
     ],
-    gamesFirst: ['games'],
+    gamesDefault: 'games',
   },
   {
     key: 'quality',
@@ -103,7 +103,7 @@ export const TABS: TabDef[] = [
       { key: 'games', label: 'Games' },
     ],
     videoFirst: ['video', 'youtube'],
-    gamesFirst: ['games'],
+    gamesDefault: 'games',
   },
   {
     key: 'library',
@@ -186,9 +186,9 @@ const currentSide = (): SettingsSide => {
   return raw === 'video' ? 'video' : raw === 'games' ? 'games' : 'music';
 };
 
-/** a tab's pills in the order this side shows them: the active side's own first */
+/** a tab's pills in the order this side shows them (Games always stays last) */
 export function viewsFor(def: TabDef, side: SettingsSide): ViewDef[] {
-  const order = side === 'video' ? def.videoFirst : side === 'games' ? def.gamesFirst : undefined;
+  const order = side === 'video' ? def.videoFirst : undefined;
   if (!order) return def.views;
   const first = order
     .map((key) => def.views.find((v) => v.key === key))
@@ -234,9 +234,14 @@ export function resolveTab(key: unknown, view?: unknown): { tab: TabKey; view: s
   // a pill named outright wins over the one an old key implies
   const named = rawView && def.views.some((v) => v.key === rawView) ? rawView : null;
   const want = named ?? alias?.view ?? '';
+  const side = currentSide();
+  const defaultView =
+    side === 'games' && def.gamesDefault && def.views.some((v) => v.key === def.gamesDefault)
+      ? def.gamesDefault
+      : viewsFor(def, side)[0].key;
   return {
     tab: def.key,
-    view: def.views.some((v) => v.key === want) ? want : viewsFor(def, currentSide())[0].key,
+    view: def.views.some((v) => v.key === want) ? want : defaultView,
   };
 }
 

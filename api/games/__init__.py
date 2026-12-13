@@ -109,6 +109,60 @@ def setup_gate(library):
     }), 409
 
 
+def games_access_gate():
+    """None when the current profile may use Games, else a 403 refusal.
+
+    Admins always pass. Standalone unit tests that run without SoulSync's
+    central profile permission context on ``flask.g`` also pass so isolated
+    Games blueprint tests stay self-contained.
+    """
+    from flask import g, has_request_context, jsonify
+
+    if not has_request_context():
+        return None
+    if getattr(g, "is_admin", False):
+        return None
+    perms = getattr(g, "perms", None)
+    if isinstance(perms, dict) and perms.get("games.access") is False:
+        return jsonify({"error": "Games access is disabled for this profile.", "code": "games_denied"}), 403
+    return None
+
+
+def current_games_rating_cap() -> int | None:
+    """Maximum allowed age (int) for Games on the current request, or None.
+
+    Checks ``games.max_rating`` from SoulSync's central permission map first,
+    then falls back to the profile's ``max_rating`` via ``core.content_filter``.
+    Admins and unrestricted profiles get None.
+    """
+    from flask import g, has_request_context
+
+    if not has_request_context():
+        return None
+    if getattr(g, "is_admin", False):
+        return None
+    from core.content_filter import cap_age, current_restrictions
+
+    perms = getattr(g, "perms", None)
+    if isinstance(perms, dict) and "games.max_rating" in perms:
+        val = perms.get("games.max_rating")
+        if val == "follow":
+            val = perms.get("movies.max_rating")
+        if val in (None, "", "any"):
+            return None
+        return cap_age(str(val))
+    return current_restrictions().get("cap")
+
+
+def game_rating_allowed(age_rating: str | None, cap: int | None) -> bool:
+    """True when a game with ``age_rating`` may be shown/played under ``cap``."""
+    if cap is None:
+        return True
+    from core.content_filter import title_allowed
+
+    return title_allowed(age_rating, cap)
+
+
 def create_games_blueprint() -> Blueprint:
     """Build the isolated /api/games blueprint with all games sub-routes."""
     bp = Blueprint("games_api", __name__)

@@ -60,6 +60,7 @@ PLATFORM_IDS = {
 
 _FIELDS = (
     "name, slug, summary, rating, first_release_date, genres.name, "
+    "age_ratings.category, age_ratings.rating, "
     "alternative_names.name, cover.url, platforms, "
     "involved_companies.company.name, involved_companies.developer, "
     "involved_companies.publisher, "
@@ -69,6 +70,30 @@ _FIELDS = (
     "multiplayer_modes.campaigncoop, multiplayer_modes.splitscreen, "
     "multiplayer_modes.splitscreenonline"
 )
+
+
+_ESRB_CODES = {6: "RP", 7: "EC", 8: "E", 9: "E10+", 10: "T", 11: "M", 12: "AO"}
+_PEGI_CODES = {1: "PEGI 3", 2: "PEGI 7", 3: "PEGI 12", 4: "PEGI 16", 5: "PEGI 18"}
+
+
+def _parse_age_rating(raw: dict) -> str | None:
+    """Extract normalized ESRB (preferred) or PEGI age rating from IGDB payload."""
+    direct = raw.get("age_rating")
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()
+    entries = raw.get("age_ratings") or []
+    esrb = None
+    pegi = None
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        cat = entry.get("category")
+        code = entry.get("rating")
+        if cat == 1 and code in _ESRB_CODES and esrb is None:
+            esrb = _ESRB_CODES[code]
+        elif cat == 2 and code in _PEGI_CODES and pegi is None:
+            pegi = _PEGI_CODES[code]
+    return esrb or pegi
 
 
 def _slugify(title: str) -> str:
@@ -156,6 +181,7 @@ def _parse_game(raw: dict) -> dict:
         "developer": developer,
         "publisher": publisher,
         "rating": raw.get("rating"),
+        "age_rating": _parse_age_rating(raw),
         **_aggregate_modes(modes),
         "platforms": platforms,
         "cover_url": cover_url,

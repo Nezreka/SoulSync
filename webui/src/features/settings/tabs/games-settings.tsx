@@ -240,7 +240,7 @@ export function GamesConnectionsView({ open }: { open: boolean }) {
 
       <Card
         title="IGDB (Twitch)"
-        hint="Required metadata source for titles, descriptions, release dates, genres and co-op player counts."
+        hint="Required metadata source for titles, descriptions, release dates, genres and co-op player counts. When creating your Twitch app, pick Confidential and set OAuth Redirect URLs to https://localhost (SoulSync uses client-credentials auth and never redirects)."
         actions={
           <Tag accent={Boolean(setup?.configured.igdb)}>
             {setup?.configured.igdb ? 'Connected' : 'Required'}

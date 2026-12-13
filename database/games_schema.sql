@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS game_metadata (
     developer           TEXT,
     publisher           TEXT,
     rating              REAL,
+    age_rating          TEXT,
     max_players_offline INTEGER,
     max_players_online  INTEGER,
     coop                INTEGER,

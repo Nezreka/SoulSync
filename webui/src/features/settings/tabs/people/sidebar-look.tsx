@@ -15,6 +15,7 @@ import css from './people.module.css';
 /** whether a template lets its people use a part at all */
 export function featureUsable(feature: Feature, perms: PermMap, catalogue: Catalogue): boolean {
   if (feature.id === 'video') return perms['movies.access'] === true || perms['tv.access'] === true;
+  if (feature.id === 'games') return perms['games.access'] === true;
   if (feature.id === 'music_videos')
     return perms['music.access'] === true && perms['music.videos'] === true;
   const owners = new Map<string, string>();

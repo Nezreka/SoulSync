@@ -40,7 +40,8 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 # v3: P2 acquisition tables (game_wishlist, game_unverified_files,
 #     game_downloads, game_download_jobs).
 # v4: Watchlist + P3/P4 play, cores, saves, sessions, chat, controllers, permissions.
-SCHEMA_VERSION = 4
+# v5: game_metadata.age_rating (ESRB/PEGI content rating for per-profile filtering).
+SCHEMA_VERSION = 5
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
@@ -139,14 +140,13 @@ class GamesDatabase:
 
     @staticmethod
     def _run_data_migrations(conn: sqlite3.Connection, prev_version: int) -> None:
-        """One-time data fixes, gated on the PRAGMA user_version the DB
-        carried in (mirrors video_database.py's pattern).
-
-        Nothing gates yet: v1 → v2 was purely additive tables, which
-        the schema script's IF NOT EXISTS statements handle on their
-        own. A future change that must rewrite existing rows adds its
-        gate here, e.g. ``if prev_version < 3: ...``.
-        """
+        """One-time additive schema / data fixes, gated on PRAGMA user_version."""
+        cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(game_metadata)").fetchall()
+        }
+        if "age_rating" not in cols:
+            conn.execute("ALTER TABLE game_metadata ADD COLUMN age_rating TEXT")
         return None
 
     # ── catalog writes ──────────────────────────────────────────────────
@@ -373,7 +373,8 @@ class GamesDatabase:
             f"{_ROMS_TOTAL_SQL} AS rom_count, "
             f"{_ROMS_OWNED_SQL} AS roms_owned, "
             f"{_OWNED_SQL} AS owned, "
-            "COALESCE(m.enrichment_state, 'pending') AS enrichment_state "
+            "COALESCE(m.enrichment_state, 'pending') AS enrichment_state, "
+            "m.age_rating AS age_rating "
             "FROM games g JOIN game_systems s ON s.id = g.system_id "
             "LEFT JOIN game_metadata m ON m.game_id = g.id "
             "WHERE g.name LIKE ? ESCAPE '\\'"
@@ -1008,7 +1009,7 @@ _OWNED_SQL = (
 # Columns upsert_metadata may write (the game_id key itself excluded).
 _METADATA_COLUMNS = frozenset({
     "igdb_id", "name", "slug", "summary", "genres", "release_date",
-    "developer", "publisher", "rating", "max_players_offline",
+    "developer", "publisher", "rating", "age_rating", "max_players_offline",
     "max_players_online", "coop", "splitscreen", "cover_url",
     "enrichment_state", "enrichment_error", "enriched_at",
 })

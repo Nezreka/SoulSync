@@ -197,6 +197,7 @@ class GamesEnrichment:
             "developer": match["developer"],
             "publisher": match["publisher"],
             "rating": match["rating"],
+            "age_rating": match.get("age_rating"),
             "max_players_offline": match["max_players_offline"],
             "max_players_online": match["max_players_online"],
             "coop": int(bool(match["coop"])),

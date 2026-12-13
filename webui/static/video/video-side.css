@@ -47,6 +47,17 @@ body[data-side="games"] .side-toggle-thumb {
     transform: translateX(66.6667%);
 }
 
+/* When Customize SoulSync or profile access hides one of the three sides,
+   two buttons remain (75% active / 25% inactive): thumb widens to 75% and
+   slides 25/75 = 33.3333% for whichever second tab is visible. */
+.side-toggle[data-visible-sides="2"] .side-toggle-thumb {
+    width: calc((100% - 8px) * 0.75);
+}
+body[data-side="video"] .side-toggle[data-visible-sides="2"] .side-toggle-thumb,
+body[data-side="games"] .side-toggle[data-visible-sides="2"] .side-toggle-thumb {
+    transform: translateX(33.3333%);
+}
+
 .side-toggle-btn {
     position: relative;
     z-index: 1;
@@ -132,6 +143,13 @@ html[data-sidebar="collapsed"] body[data-side="video"] .side-toggle-thumb {
 }
 html[data-sidebar="collapsed"] body[data-side="games"] .side-toggle-thumb {
     transform: translateY(200%);
+}
+html[data-sidebar="collapsed"] .side-toggle[data-visible-sides="2"] .side-toggle-thumb {
+    height: calc((100% - 6px) / 2);
+}
+html[data-sidebar="collapsed"] body[data-side="video"] .side-toggle[data-visible-sides="2"] .side-toggle-thumb,
+html[data-sidebar="collapsed"] body[data-side="games"] .side-toggle[data-visible-sides="2"] .side-toggle-thumb {
+    transform: translateY(100%);
 }
 html[data-sidebar="collapsed"] .side-toggle-btn,
 html[data-sidebar="collapsed"] .side-toggle-btn.active {

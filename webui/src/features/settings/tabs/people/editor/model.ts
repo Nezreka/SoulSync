@@ -32,6 +32,13 @@ const TV_RATING_LABELS: Record<string, string> = {
   R: 'TV-MA',
   any: 'Any',
 };
+const GAME_RATING_LABELS: Record<string, string> = {
+  G: 'E',
+  PG: 'E10+',
+  'PG-13': 'T',
+  R: 'M',
+  any: 'Any',
+};
 
 /** the draft: what the admin has picked so far */
 export interface Draft {
@@ -192,16 +199,18 @@ export function resolve(model: Model, draft: Draft): Resolved {
   }
   const eff: PermMap = {};
   for (const r of model.stored) {
-    if (r.kind === 'choice' || r.id === 'tv.max_rating') continue;
+    if (r.kind === 'choice' || r.id === 'tv.max_rating' || r.id === 'games.max_rating') continue;
     eff[r.id] = clamp(r, raw[r.id], model.policy[r.id]);
   }
-  const tvRow = model.rowsById.get('tv.max_rating');
-  if (tvRow) {
-    let tvCeiling = model.policy['tv.max_rating'];
-    if (tvCeiling === FOLLOW) tvCeiling = model.policy['movies.max_rating'];
-    let tvRaw = raw['tv.max_rating'];
-    if (tvRaw === FOLLOW) tvRaw = eff['movies.max_rating'];
-    eff['tv.max_rating'] = clamp(tvRow, tvRaw, tvCeiling);
+  for (const followId of ['tv.max_rating', 'games.max_rating'] as const) {
+    const fRow = model.rowsById.get(followId);
+    if (fRow) {
+      let fCeiling = model.policy[followId];
+      if (fCeiling === FOLLOW) fCeiling = model.policy['movies.max_rating'];
+      let fRaw = raw[followId];
+      if (fRaw === FOLLOW) fRaw = eff['movies.max_rating'];
+      eff[followId] = clamp(fRow, fRaw, fCeiling);
+    }
   }
   for (const r of model.stored) {
     if (r.kind !== 'choice') continue;
@@ -344,9 +353,11 @@ export function countWords(c: Count | null | undefined): string {
 }
 
 export function ratingWord(row: CatalogueRow, v: Value, movies?: Value): string {
-  if (v === FOLLOW) return `Same as movies${movies ? ` (${TV_RATING_LABELS[str(movies)]})` : ''}`;
+  const labels = row.id.startsWith('games.') ? GAME_RATING_LABELS : TV_RATING_LABELS;
+  if (v === FOLLOW)
+    return `Same as movies${movies ? ` (${labels[str(movies)] ?? str(movies)})` : ''}`;
   if (v === 'any') return 'Any';
-  if (row.id.startsWith('tv.')) return TV_RATING_LABELS[str(v)] ?? str(v);
+  if (row.id.startsWith('tv.') || row.id.startsWith('games.')) return labels[str(v)] ?? str(v);
   return str(v);
 }
 

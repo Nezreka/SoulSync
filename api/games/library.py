@@ -68,19 +68,54 @@ def register_routes(bp):
     @bp.route("/library", methods=["GET"])
     @signed_in
     def games_library():
-        from . import art_url, get_games_library, setup_gate
+        from . import (
+            art_url,
+            current_games_rating_cap,
+            game_rating_allowed,
+            games_access_gate,
+            get_games_library,
+            setup_gate,
+        )
 
+        denied = games_access_gate()
+        if denied is not None:
+            return denied
         library = get_games_library()
         gate = setup_gate(library)
         if gate is not None:
             return gate
-        page = library.library_page(
-            query=(request.args.get("q") or "").strip(),
-            system=request.args.get("system") or None,
-            owned=_owned_arg(),
-            page=_int_arg("page", 1),
-            per_page=_int_arg("per_page", 48),
-        )
+        cap = current_games_rating_cap()
+        req_page = max(1, _int_arg("page", 1))
+        per_page = max(1, min(200, _int_arg("per_page", 48)))
+        if cap is None:
+            page = library.library_page(
+                query=(request.args.get("q") or "").strip(),
+                system=request.args.get("system") or None,
+                owned=_owned_arg(),
+                page=req_page,
+                per_page=per_page,
+            )
+        else:
+            all_page = library.library_page(
+                query=(request.args.get("q") or "").strip(),
+                system=request.args.get("system") or None,
+                owned=_owned_arg(),
+                page=1,
+                per_page=200,
+            )
+            allowed_items = [
+                it for it in all_page["items"] if game_rating_allowed(it.get("age_rating"), cap)
+            ]
+            total = len(allowed_items)
+            pages = (total + per_page - 1) // per_page if total else 0
+            start = (req_page - 1) * per_page
+            page = {
+                "items": allowed_items[start : start + per_page],
+                "total": total,
+                "page": req_page,
+                "per_page": per_page,
+                "pages": pages,
+            }
         for item in page["items"]:
             item["boxart_url"] = art_url(item.pop("boxart_path", None))
         return jsonify(page)
@@ -88,8 +123,18 @@ def register_routes(bp):
     @bp.route("/library/<int:game_id>", methods=["GET"])
     @signed_in
     def games_library_detail(game_id: int):
-        from . import art_url, get_games_library, setup_gate
+        from . import (
+            art_url,
+            current_games_rating_cap,
+            game_rating_allowed,
+            games_access_gate,
+            get_games_library,
+            setup_gate,
+        )
 
+        denied = games_access_gate()
+        if denied is not None:
+            return denied
         library = get_games_library()
         gate = setup_gate(library)
         if gate is not None:
@@ -97,6 +142,11 @@ def register_routes(bp):
         detail = library.game_detail(game_id)
         if detail is None:
             return jsonify({"error": "game not found"}), 404
+        cap = current_games_rating_cap()
+        if cap is not None:
+            age_rating = (detail.get("metadata") or {}).get("age_rating")
+            if not game_rating_allowed(age_rating, cap):
+                return jsonify({"error": "game not found"}), 404
         for art in detail["art"]:
             art["url"] = art_url(art.pop("local_path", None))
         for rom in detail["roms"]:
@@ -108,8 +158,18 @@ def register_routes(bp):
     @bp.route("/search", methods=["GET"])
     @signed_in
     def games_search():
-        from . import art_url, get_games_library, setup_gate
+        from . import (
+            art_url,
+            current_games_rating_cap,
+            game_rating_allowed,
+            games_access_gate,
+            get_games_library,
+            setup_gate,
+        )
 
+        denied = games_access_gate()
+        if denied is not None:
+            return denied
         library = get_games_library()
         gate = setup_gate(library)
         if gate is not None:
@@ -122,6 +182,9 @@ def register_routes(bp):
         except Exception:
             logger.exception("games catalog search failed for %r", q)
             return jsonify({"error": "catalog search failed"}), 500
+        cap = current_games_rating_cap()
+        if cap is not None:
+            results = [h for h in results if game_rating_allowed(h.get("age_rating"), cap)]
         for hit in results:
             hit["boxart_url"] = art_url(hit.pop("boxart_path", None))
         return jsonify({"results": results, "query": q})

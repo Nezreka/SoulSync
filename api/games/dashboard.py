@@ -26,9 +26,19 @@ def register_routes(bp):
     @bp.route("/dashboard", methods=["GET"])
     @signed_in
     def games_dashboard():
-        from . import art_url, get_games_library, setup_gate
+        from . import (
+            art_url,
+            current_games_rating_cap,
+            game_rating_allowed,
+            games_access_gate,
+            get_games_library,
+            setup_gate,
+        )
         from .sessions import public_session
 
+        denied = games_access_gate()
+        if denied is not None:
+            return denied
         library = get_games_library()
         gate = setup_gate(library)
         if gate is not None:
@@ -38,9 +48,28 @@ def register_routes(bp):
         except Exception:
             logger.exception("games dashboard failed")
             return jsonify({"error": "dashboard failed"}), 500
+        cap = current_games_rating_cap()
         for entry in payload["recently_imported"]:
             entry.pop("path", None)
-        payload["watching_now"] = [public_session(s) for s in payload.get("watching_now", [])]
+        if cap is not None:
+            def _allowed_game_id(gid) -> bool:
+                if gid is None:
+                    return False
+                meta = library.game_metadata(int(gid))
+                return game_rating_allowed((meta or {}).get("age_rating"), cap)
+
+            payload["watching_now"] = [
+                public_session(s)
+                for s in payload.get("watching_now", [])
+                if _allowed_game_id(s.get("game_id"))
+            ]
+            payload["continue_playing"] = [
+                item
+                for item in payload.get("continue_playing", [])
+                if _allowed_game_id(item.get("game_id"))
+            ]
+        else:
+            payload["watching_now"] = [public_session(s) for s in payload.get("watching_now", [])]
         for item in payload.get("continue_playing", []):
             item["boxart_url"] = art_url(item.pop("boxart_path", None))
         return jsonify(payload)

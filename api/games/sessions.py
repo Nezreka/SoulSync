@@ -57,8 +57,18 @@ def register_routes(bp):
     @bp.route("/sessions/start", methods=["POST"])
     @signed_in
     def games_session_start():
-        from . import get_games_library, json_object_body, setup_gate
+        from . import (
+            current_games_rating_cap,
+            game_rating_allowed,
+            games_access_gate,
+            get_games_library,
+            json_object_body,
+            setup_gate,
+        )
 
+        denied = games_access_gate()
+        if denied is not None:
+            return denied
         lib = get_games_library()
         gate = setup_gate(lib)
         if gate is not None:
@@ -70,6 +80,14 @@ def register_routes(bp):
             game_id = int(body.get("game_id"))
         except (TypeError, ValueError):
             return jsonify({"error": "a numeric game_id is required"}), 400
+        cap = current_games_rating_cap()
+        if cap is not None:
+            meta = lib.game_metadata(game_id)
+            if not game_rating_allowed((meta or {}).get("age_rating"), cap):
+                return jsonify({
+                    "error": "This game exceeds this profile's maximum age rating.",
+                    "code": "rating_restricted",
+                }), 403
         try:
             res = lib.sessions.start_session(
                 game_id,

@@ -129,26 +129,78 @@ class GamesSessionManager:
         self._hosts: dict[str, EmuHostHandle] = {}
 
     # ── Permissions (§8) ────────────────────────────────────────────────
+    def _central_permission_context(self, profile_id: int) -> dict[str, Any] | None:
+        """Read SoulSync's central per-profile permission context when available.
+
+        Returns None in standalone unit tests where no central profile row exists
+        for ``profile_id`` so isolated Games tests stay deterministic.
+        """
+        pid = int(profile_id)
+        try:
+            from flask import g, has_request_context
+
+            if has_request_context() and getattr(g, "profile_id", None) == pid:
+                perms = getattr(g, "perms", None)
+                if isinstance(perms, dict) or getattr(g, "is_admin", False):
+                    from core.permissions import make_context
+
+                    return make_context(
+                        pid,
+                        is_admin=bool(getattr(g, "is_admin", False)),
+                        perms=perms,
+                    )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("central request permission context unavailable: %s", exc)
+        try:
+            from core.permission_store import context_for
+            from database.music_database import get_database
+
+            mdb = get_database()
+            if mdb.get_profile(pid) is None:
+                return None
+            ctx = context_for(mdb, pid)
+            return ctx if isinstance(ctx, dict) else None
+        except Exception:  # noqa: BLE001
+            return None
+
     def get_permissions(self, profile_id: int) -> dict[str, Any]:
+        pid = int(profile_id)
         with self.db.connect() as conn:
             row = conn.execute(
-                "SELECT * FROM game_permissions WHERE profile_id = ?", (int(profile_id),)
+                "SELECT * FROM game_permissions WHERE profile_id = ?", (pid,)
             ).fetchone()
         if row is None:
-            return {
-                "profile_id": int(profile_id),
+            perms = {
+                "profile_id": pid,
+                "can_access": True,
                 "can_play": True,
                 "can_watch": True,
                 "can_request_control": True,
                 "can_join_coop": True,
             }
-        return {
-            "profile_id": int(row["profile_id"]),
-            "can_play": bool(row["can_play"]),
-            "can_watch": bool(row["can_watch"]),
-            "can_request_control": bool(row["can_request_control"]),
-            "can_join_coop": bool(row["can_join_coop"]),
-        }
+        else:
+            perms = {
+                "profile_id": int(row["profile_id"]),
+                "can_access": True,
+                "can_play": bool(row["can_play"]),
+                "can_watch": bool(row["can_watch"]),
+                "can_request_control": bool(row["can_request_control"]),
+                "can_join_coop": bool(row["can_join_coop"]),
+            }
+        ctx = self._central_permission_context(pid)
+        if ctx is not None:
+            from core.permissions import can
+
+            if not ctx.get("is_admin"):
+                can_access = can(ctx, "games.access")
+                perms["can_access"] = can_access
+                perms["can_play"] = bool(perms["can_play"] and can_access and can(ctx, "games.play"))
+                perms["can_watch"] = bool(perms["can_watch"] and can_access and can(ctx, "games.watch"))
+                perms["can_request_control"] = bool(
+                    perms["can_request_control"] and can_access and can(ctx, "games.handoff")
+                )
+                perms["can_join_coop"] = bool(perms["can_join_coop"] and can_access and can(ctx, "games.coop"))
+        return perms
 
     def set_permissions(self, profile_id: int, fields: dict[str, Any]) -> dict[str, Any]:
         cur = self.get_permissions(profile_id)
