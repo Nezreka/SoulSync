@@ -84,7 +84,7 @@ const PAGES: Record<string, Partial<Record<Media, { body: Part; say: string }>>>
     },
     games: {
       body: ({ open }) => <GamesLibraryNaming open={open} />,
-      say: 'Saves organization template and colon rules with Save naming settings.',
+      say: 'A template saves when you leave it; a pick saves at once.',
     },
   },
   tags: {

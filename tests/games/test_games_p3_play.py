@@ -97,10 +97,11 @@ def test_bios_smart_detection_root_alt_names_rom_signature_zip_and_upload(
     assert checklist["needs_organize"] is True
     assert any(u["filename"] == "readme.txt" for u in checklist["unrecognized_files"])
 
-    # Organize extracts/copies both into BIOS/PSX/scph5501.bin and BIOS/PS2/scph39001.bin
+    # Organize moves loose verified files (no leftover duplicate in root) and extracts from zips
     org = organize_bios_folder(library.settings)
     assert org["count"] == 2
     assert (bios_root / "PSX" / "scph5501.bin").is_file()
+    assert not (bios_root / "SCPH-1001_USA.BIN").exists()
     assert (bios_root / "PS2" / "scph39001.bin").is_file()
 
     # Staging copies the verified PS2 BIOS cleanly under canonical name

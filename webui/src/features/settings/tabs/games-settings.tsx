@@ -9,6 +9,8 @@
  * only when a Games settings view is actually open.
  */
 
+import type { CSSProperties } from 'react';
+
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 import type {
@@ -21,7 +23,7 @@ import type {
 
 import { appURL } from '@/platform/url-base';
 import { formatBytes } from '@/routes/games/-games.format';
-import { ConsoleLogo } from '@/routes/games/-ui/console-logos';
+import { CONSOLE_BRAND_RGB, ConsoleWordmark } from '@/routes/games/-ui/console-logos';
 import biosStyles from '@/routes/games/-ui/cores-bios.module.css';
 
 import { nav } from '../nav';
@@ -32,9 +34,11 @@ import {
   NumberField,
   PathField,
   Row,
+  SectionLabel,
   Select,
   Switch,
   Tag,
+  TemplateField,
   TextField,
 } from '../ui';
 import s from '../ui/settings.module.css';
@@ -967,87 +971,183 @@ export function GamesLibraryFolders({ open = false }: { open?: boolean }) {
   );
 }
 
+const GAME_TEMPLATE_PH = '$system/$rom';
+
+function applyGameColonRule(text: string, rule: string): string {
+  switch (rule) {
+    case 'space':
+      return text.replace(/:\s*/g, ' ');
+    case 'dash':
+      return text.replace(/:\s*/g, '- ');
+    case 'space_dash':
+      return text.replace(/:\s*/g, ' - ');
+    case 'underscore':
+      return text.replace(/:\s*/g, '_');
+    default:
+      return text.replace(/:/g, '');
+  }
+}
+
+function renderGameTemplatePreview(
+  tpl: string,
+  colonRule: string,
+  sample: {
+    system: string;
+    system_name: string;
+    game: string;
+    title: string;
+    region: string;
+    revision: string;
+    rom: string;
+  },
+): { folders: string[]; file: string } {
+  const raw = (tpl || '').trim() || GAME_TEMPLATE_PH;
+  const vars: Record<string, string> = {
+    $system_name: applyGameColonRule(sample.system_name, colonRule),
+    $system: sample.system,
+    $game: applyGameColonRule(sample.game, colonRule),
+    $title: applyGameColonRule(sample.title, colonRule),
+    $region: sample.region,
+    $revision: sample.revision,
+    $rom: applyGameColonRule(sample.rom, colonRule),
+  };
+  let out = raw;
+  for (const [k, v] of Object.entries(vars)) {
+    out = out.split(k).join(v);
+  }
+  const parts = out
+    .replace(/\\/g, '/')
+    .split('/')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return { folders: [sample.system], file: vars.$rom };
+  return { folders: parts.slice(0, -1), file: parts[parts.length - 1] };
+}
+
 export function GamesLibraryNaming({ open = false }: { open?: boolean }) {
   const snap = useGamesSettings(open);
   const acq = snap.setup?.acquisition;
 
-  const [template, setTemplate] = useState('$system/$rom');
+  const [template, setTemplate] = useState(GAME_TEMPLATE_PH);
   const [colonRule, setColonRule] = useState('delete');
 
   useEffect(() => {
     if (acq) {
-      setTemplate(acq.organization_template || '$system/$rom');
+      setTemplate(acq.organization_template || GAME_TEMPLATE_PH);
       setColonRule(acq.colon_replacement || 'delete');
     }
   }, [acq?.organization_template, acq?.colon_replacement]);
 
   if (!open) return null;
 
+  const commitTemplate = () => {
+    const next = template.trim() || GAME_TEMPLATE_PH;
+    if (next !== template) setTemplate(next);
+    if (next !== (acq?.organization_template || GAME_TEMPLATE_PH)) {
+      void gamesSettingsStore.save({ organization_template: next });
+    }
+  };
+
+  const changeColon = (next: string) => {
+    setColonRule(next);
+    void gamesSettingsStore.save({ colon_replacement: next });
+  };
+
+  const resetDefaults = () => {
+    setTemplate(GAME_TEMPLATE_PH);
+    setColonRule('delete');
+    void gamesSettingsStore.save({
+      organization_template: GAME_TEMPLATE_PH,
+      colon_replacement: 'delete',
+    });
+  };
+
+  const romPreview = renderGameTemplatePreview(template, colonRule, {
+    system: 'snes',
+    system_name: 'Super Nintendo',
+    game: 'Legend of Zelda: A Link to the Past (USA)',
+    title: 'Legend of Zelda: A Link to the Past',
+    region: 'USA',
+    revision: 'Rev 1',
+    rom: 'Legend of Zelda: A Link to the Past (USA).sfc',
+  });
+
+  const discPreview = renderGameTemplatePreview(template, colonRule, {
+    system: 'psx',
+    system_name: 'Sony PlayStation',
+    game: 'Final Fantasy VII (USA)',
+    title: 'Final Fantasy VII',
+    region: 'USA',
+    revision: 'Disc 1',
+    rom: 'Final Fantasy VII (USA) (Disc 1).chd',
+  });
+
   return (
     <div className={s.cards} data-games-settings="library-naming">
-      <Card
-        title="Folder template & canonical DAT naming"
-        hint="Verified ROMs are renamed and organized using $-tokens inside your Games library folder."
-      >
+      <SectionLabel
+        title="Path templates"
+        hint="Folders split on /, the last part is the file name"
+        action={
+          <Btn kind="ghost" small icon="undo" onClick={resetDefaults}>
+            Reset to defaults
+          </Btn>
+        }
+      />
+      <Card>
         <Row
-          label="Organization template"
+          stack
+          label="Game ROM path template"
           htmlFor="games-org-template"
-          help="Supports $system, $system_name, $game, $title, $region, $revision and $rom (default: $system/$rom)."
-          field
+          help="Filled in with Legend of Zelda: A Link to the Past (USA) as the example."
+          more="Variables: $system (snes), $system_name (Super Nintendo), $game, $title, $region (USA), $revision (Rev 1), $rom (canonical DAT filename with extension)."
         >
-          <TextField
-            id="games-org-template"
-            value={template}
-            onChange={(e) => setTemplate(e.target.value)}
-            placeholder="$system/$rom"
-          />
+          <div onBlur={commitTemplate}>
+            <TemplateField
+              id="games-org-template"
+              value={template}
+              onChange={setTemplate}
+              placeholder={GAME_TEMPLATE_PH}
+              preview={romPreview}
+            />
+          </div>
         </Row>
+
         <Row
-          label="Colon replacement"
+          label="Colons in titles"
           htmlFor="games-colon-rule"
-          help="How colons in game titles (e.g. Zelda: A Link to the Past) are sanitized for cross-platform filesystems."
-          field
+          help="File systems don't allow a colon, so it is replaced in game titles and folder names."
         >
           <Select
             id="games-colon-rule"
             value={colonRule}
-            onChange={(e) => setColonRule(e.target.value)}
+            onChange={(e) => changeColon(e.target.value)}
             options={[
-              { value: 'delete', label: 'Delete colon' },
-              { value: 'space', label: 'Replace with space' },
-              { value: 'dash', label: 'Replace with dash (-)' },
-              { value: 'space_dash', label: 'Replace with space-dash ( - )' },
-              { value: 'underscore', label: 'Replace with underscore (_)' },
+              { value: 'delete', label: 'Delete (Legend of Zelda A Link to the Past)' },
+              { value: 'space', label: 'Space (Legend of Zelda A Link to the Past)' },
+              {
+                value: 'space_dash',
+                label: 'Space dash space (Legend of Zelda - A Link to the Past)',
+              },
+              { value: 'dash', label: 'Dash (Legend of Zelda- A Link to the Past)' },
+              { value: 'underscore', label: 'Underscore (Legend of Zelda_A Link to the Past)' },
             ]}
           />
         </Row>
+
         <Row
-          label="Verified-only canonical names"
-          help="Unverified dumps, hacks, bad dumps and fan translations are classified and never filed under canonical DAT names."
+          label="Disc & multi-disc layout"
+          help={`Multi-disc games (e.g. ${discPreview.folders.join('/')}/${discPreview.file}) automatically get a unified .m3u playlist alongside their discs so memory-card saves stay shared.`}
+        >
+          <Tag accent>Automatic .m3u</Tag>
+        </Row>
+
+        <Row
+          label="Verified-only canonical DAT names"
+          help="Unverified dumps, hacks, bad dumps and fan translations are classified separately and never filed under canonical DAT names."
         >
           <Tag accent>Enforced</Tag>
         </Row>
-        <Row
-          label="Multi-disc .m3u playlists"
-          help="SoulSync automatically writes a unified .m3u playlist for every multi-disc game so memory-card saves stay shared across disc swaps."
-        >
-          <Tag accent>Automatic</Tag>
-        </Row>
       </Card>
-      <div>
-        <Btn
-          kind="primary"
-          busy={snap.saving}
-          onClick={() =>
-            void gamesSettingsStore.save({
-              organization_template: template.trim() || '$system/$rom',
-              colon_replacement: colonRule,
-            })
-          }
-        >
-          Save naming settings
-        </Btn>
-      </div>
     </div>
   );
 }
@@ -1284,75 +1384,83 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
           ) : null}
 
           <div className={biosStyles.biosGrid}>
-            {biosSystems.map((entry) => (
-              <div
-                key={entry.system}
-                className={`${biosStyles.biosCard} ${
-                  entry.ready
-                    ? biosStyles.biosCardReady
-                    : entry.status === 'present_but_wrong'
-                      ? biosStyles.biosCardWrong
-                      : ''
-                }`}
-              >
-                <div className={biosStyles.biosCardHead}>
-                  <div className={biosStyles.biosConsole}>
-                    <ConsoleLogo code={entry.system} size={26} />
-                    <div>
-                      <div className={biosStyles.biosName}>
-                        {entry.system_name || entry.system.toUpperCase()}
-                      </div>
-                      {entry.subfolder ? (
-                        <div className={biosStyles.biosSubfolder}>BIOS/{entry.subfolder}</div>
-                      ) : null}
+            {biosSystems.map((entry) => {
+              const rgb = CONSOLE_BRAND_RGB[entry.system] ?? '139, 92, 246';
+              return (
+                <div
+                  key={entry.system}
+                  className={`${biosStyles.biosCard} ${
+                    entry.ready
+                      ? biosStyles.biosCardReady
+                      : entry.status === 'present_but_wrong'
+                        ? biosStyles.biosCardWrong
+                        : ''
+                  }`}
+                  style={{ '--console-rgb': rgb } as CSSProperties}
+                >
+                  <div className={biosStyles.cardBanner}>
+                    <ConsoleWordmark code={entry.system} className={biosStyles.brandLogo} />
+                    <div className={biosStyles.bannerRight}>
+                      <Tag accent={entry.ready} danger={entry.status === 'present_but_wrong'}>
+                        {biosStatusLabel(entry.status)}
+                      </Tag>
                     </div>
                   </div>
-                  <Tag accent={entry.ready} danger={entry.status === 'present_but_wrong'}>
-                    {biosStatusLabel(entry.status)}
-                  </Tag>
-                </div>
 
-                <div className={biosStyles.biosFileList}>
-                  {entry.files.map((f) => (
-                    <div key={f.filename} className={biosStyles.biosFile}>
-                      <div className={biosStyles.biosFileTop}>
-                        <span className={biosStyles.biosFileName}>
-                          {f.filename} {!f.required ? '(optional)' : ''}
-                        </span>
-                        <Tag
-                          accent={f.status === 'verified'}
-                          danger={f.status === 'present_but_wrong'}
-                        >
-                          {biosStatusLabel(f.status)}
-                        </Tag>
-                      </div>
-                      <span className={biosStyles.biosFileDesc}>{f.description}</span>
-                      {f.status === 'verified' && f.matched_location ? (
-                        <span className={biosStyles.biosFileMatch}>
-                          Matched <code>{f.matched_location}</code>
-                        </span>
-                      ) : f.status === 'present_but_wrong' && f.actual_md5 ? (
-                        <span className={biosStyles.biosFileMatch}>
-                          Found <code>{f.matched_location}</code> (MD5 <code>{f.actual_md5}</code>)
-                        </span>
+                  <div className={biosStyles.cardBody}>
+                    <div className={biosStyles.biosMetaBar}>
+                      <span className={biosStyles.biosName}>
+                        {entry.system_name || entry.system.toUpperCase()}
+                      </span>
+                      {entry.subfolder ? (
+                        <span className={biosStyles.biosSubfolder}>BIOS/{entry.subfolder}</span>
                       ) : null}
-                      <div className={biosStyles.hashRow}>
-                        <button
-                          type="button"
-                          className={biosStyles.hashBtn}
-                          onClick={() => {
-                            void navigator.clipboard?.writeText(f.expected_md5);
-                            window.showToast?.('Expected MD5 copied', 'success');
-                          }}
-                        >
-                          MD5 {f.expected_md5}
-                        </button>
-                      </div>
                     </div>
-                  ))}
+
+                    <div className={biosStyles.biosFileList}>
+                      {entry.files.map((f) => (
+                        <div key={f.filename} className={biosStyles.biosFile}>
+                          <div className={biosStyles.biosFileTop}>
+                            <span className={biosStyles.biosFileName}>
+                              {f.filename} {!f.required ? '(optional)' : ''}
+                            </span>
+                            <Tag
+                              accent={f.status === 'verified'}
+                              danger={f.status === 'present_but_wrong'}
+                            >
+                              {biosStatusLabel(f.status)}
+                            </Tag>
+                          </div>
+                          <span className={biosStyles.biosFileDesc}>{f.description}</span>
+                          {f.status === 'verified' && f.matched_location ? (
+                            <span className={biosStyles.biosFileMatch}>
+                              Matched <code>{f.matched_location}</code>
+                            </span>
+                          ) : f.status === 'present_but_wrong' && f.actual_md5 ? (
+                            <span className={biosStyles.biosFileMatch}>
+                              Found <code>{f.matched_location}</code> (MD5{' '}
+                              <code>{f.actual_md5}</code>)
+                            </span>
+                          ) : null}
+                          <div className={biosStyles.hashRow}>
+                            <button
+                              type="button"
+                              className={biosStyles.hashBtn}
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(f.expected_md5);
+                                window.showToast?.('Expected MD5 copied', 'success');
+                              }}
+                            >
+                              MD5 {f.expected_md5}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {unrecognized.length > 0 ? (
@@ -1429,75 +1537,90 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                 )
                 .map((core) => {
                   const isInstalled = core.status !== 'missing';
+                  const primarySys = core.systems[0] || 'snes';
+                  const rgb = CONSOLE_BRAND_RGB[primarySys] ?? '139, 92, 246';
                   return (
                     <div
                       key={core.core_id}
                       className={`${biosStyles.coreCard} ${
                         isInstalled ? biosStyles.coreCardInstalled : ''
                       }`}
+                      style={{ '--console-rgb': rgb } as CSSProperties}
                     >
-                      <div className={biosStyles.coreCardHead}>
-                        <div className={biosStyles.coreIdentity}>
-                          <ConsoleLogo code={core.systems[0] || 'snes'} size={28} />
-                          <div className={biosStyles.coreTitleWrap}>
-                            <span className={biosStyles.coreName}>{core.display_name}</span>
-                            <span className={biosStyles.coreSystems}>
-                              {core.systems.map((sys) => sys.toUpperCase()).join(' · ')}
-                            </span>
+                      <div className={biosStyles.cardBanner}>
+                        <ConsoleWordmark code={primarySys} className={biosStyles.brandLogo} />
+                        <div className={biosStyles.bannerRight}>
+                          <Tag accent={core.status === 'installed'}>
+                            {core.status === 'installed'
+                              ? 'Installed'
+                              : core.status === 'update_available'
+                                ? 'Update'
+                                : 'Available'}
+                          </Tag>
+                        </div>
+                      </div>
+
+                      <div className={biosStyles.cardBody}>
+                        <div className={biosStyles.coreTitleBlock}>
+                          <h4 className={biosStyles.coreName}>{core.display_name}</h4>
+                          <div className={biosStyles.coreSystemsRow}>
+                            {core.systems.map((sys) => (
+                              <span key={sys} className={biosStyles.sysTag}>
+                                {sys.toUpperCase()}
+                              </span>
+                            ))}
                           </div>
                         </div>
-                        <Tag accent={core.status === 'installed'}>
-                          {core.status === 'installed'
-                            ? 'Installed'
-                            : core.status === 'update_available'
-                              ? 'Update'
-                              : 'Available'}
-                        </Tag>
-                      </div>
 
-                      <div className={biosStyles.coreChips}>
-                        <span className={biosStyles.coreChip}>{core.tier.toUpperCase()}</span>
-                        <span className={biosStyles.coreChip}>{core.license}</span>
-                        {core.supports_run_ahead ? (
-                          <span className={biosStyles.coreChip}>
-                            Run-Ahead ({core.default_run_ahead_frames}f)
-                          </span>
-                        ) : null}
-                        {core.arch_floor !== 'any' ? (
-                          <span className={biosStyles.coreChip}>{core.arch_floor} only</span>
-                        ) : null}
-                      </div>
+                        <div className={biosStyles.coreSpecs}>
+                          <span>{core.tier === 'tier1' ? 'Tier 1' : 'Tier 2'}</span>
+                          <span className={biosStyles.specDot}>·</span>
+                          <span>{core.license}</span>
+                          {core.supports_run_ahead ? (
+                            <>
+                              <span className={biosStyles.specDot}>·</span>
+                              <span>Run-Ahead ({core.default_run_ahead_frames}f)</span>
+                            </>
+                          ) : null}
+                          {core.arch_floor !== 'any' ? (
+                            <>
+                              <span className={biosStyles.specDot}>·</span>
+                              <span>{core.arch_floor} only</span>
+                            </>
+                          ) : null}
+                        </div>
 
-                      {core.notes ? <p className={biosStyles.coreNote}>{core.notes}</p> : null}
+                        {core.notes ? <p className={biosStyles.coreNote}>{core.notes}</p> : null}
 
-                      <div className={biosStyles.coreFooter}>
-                        {core.version_hash ? (
-                          <span className={biosStyles.mono}>
-                            sha256 {core.version_hash.slice(0, 10)}
-                          </span>
-                        ) : (
-                          <span className={biosStyles.mono}>libretro buildbot</span>
-                        )}
-                        <div className={biosStyles.coreActions}>
-                          <Btn
-                            small
-                            kind={isInstalled ? undefined : 'primary'}
-                            disabled={!core.arch_supported}
-                            busy={snap.installingCore === core.core_id}
-                            onClick={() => void gamesSettingsStore.installCore(core.core_id)}
-                          >
-                            {isInstalled ? 'Update' : 'Download'}
-                          </Btn>
-                          {isInstalled ? (
+                        <div className={biosStyles.coreFooter}>
+                          {core.version_hash ? (
+                            <span className={biosStyles.mono}>
+                              sha256 {core.version_hash.slice(0, 10)}
+                            </span>
+                          ) : (
+                            <span className={biosStyles.mono}>libretro buildbot</span>
+                          )}
+                          <div className={biosStyles.coreActions}>
                             <Btn
                               small
-                              kind="ghost"
-                              disabled={snap.installingCore === core.core_id}
-                              onClick={() => void gamesSettingsStore.removeCore(core.core_id)}
+                              kind={isInstalled ? undefined : 'primary'}
+                              disabled={!core.arch_supported}
+                              busy={snap.installingCore === core.core_id}
+                              onClick={() => void gamesSettingsStore.installCore(core.core_id)}
                             >
-                              Remove
+                              {isInstalled ? 'Update' : 'Download'}
                             </Btn>
-                          ) : null}
+                            {isInstalled ? (
+                              <Btn
+                                small
+                                kind="ghost"
+                                disabled={snap.installingCore === core.core_id}
+                                onClick={() => void gamesSettingsStore.removeCore(core.core_id)}
+                              >
+                                Remove
+                              </Btn>
+                            ) : null}
+                          </div>
                         </div>
                       </div>
                     </div>

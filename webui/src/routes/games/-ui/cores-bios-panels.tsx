@@ -5,6 +5,8 @@
  * drag-and-drop upload of user's own dumps, and unrecognized-file diagnostics).
  */
 
+import type { CSSProperties } from 'react';
+
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 
@@ -22,7 +24,7 @@ import {
   uploadGamesBiosFiles,
 } from '../-games.api';
 import { formatBytes } from '../-games.format';
-import { ConsoleLogo } from './console-logos';
+import { CONSOLE_BRAND_RGB, ConsoleWordmark } from './console-logos';
 import styles from './cores-bios.module.css';
 
 function biosTone(status: string): 'success' | 'warning' | 'danger' | 'neutral' {
@@ -265,73 +267,80 @@ export function GamesCoresAndBiosPanels() {
           ) : null}
 
           <div className={styles.biosGrid}>
-            {biosSystems.map((sys) => (
-              <div
-                key={sys.system}
-                className={`${styles.biosCard} ${
-                  sys.ready
-                    ? styles.biosCardReady
-                    : sys.status === 'present_but_wrong'
-                      ? styles.biosCardWrong
-                      : ''
-                }`}
-              >
-                <div className={styles.biosCardHead}>
-                  <div className={styles.biosConsole}>
-                    <ConsoleLogo code={sys.system} size={26} />
-                    <div>
-                      <div className={styles.biosName}>{sys.system_name}</div>
-                      {sys.subfolder ? (
-                        <div className={styles.biosSubfolder}>BIOS/{sys.subfolder}</div>
-                      ) : null}
+            {biosSystems.map((sys) => {
+              const rgb = CONSOLE_BRAND_RGB[sys.system] ?? '139, 92, 246';
+              return (
+                <div
+                  key={sys.system}
+                  className={`${styles.biosCard} ${
+                    sys.ready
+                      ? styles.biosCardReady
+                      : sys.status === 'present_but_wrong'
+                        ? styles.biosCardWrong
+                        : ''
+                  }`}
+                  style={{ '--console-rgb': rgb } as CSSProperties}
+                >
+                  <div className={styles.cardBanner}>
+                    <ConsoleWordmark code={sys.system} className={styles.brandLogo} />
+                    <div className={styles.bannerRight}>
+                      <Badge tone={biosTone(sys.status)}>{biosLabel(sys.status)}</Badge>
                     </div>
                   </div>
-                  <Badge tone={biosTone(sys.status)}>{biosLabel(sys.status)}</Badge>
-                </div>
 
-                <div className={styles.biosFileList}>
-                  {sys.files.map((f) => (
-                    <div key={f.filename} className={styles.biosFile}>
-                      <div className={styles.biosFileTop}>
-                        <span className={styles.biosFileName}>
-                          {f.filename} {!f.required ? '(optional)' : ''}
-                        </span>
-                        <Badge tone={biosTone(f.status)}>{biosLabel(f.status)}</Badge>
-                      </div>
-                      <span className={styles.biosFileDesc}>{f.description}</span>
-
-                      {f.status === 'verified' && f.matched_location ? (
-                        <span className={styles.biosFileMatch}>
-                          Matched <code>{f.matched_location}</code>
-                          {f.matched_by === 'rom_signature'
-                            ? ' (authentic retail ROM verified)'
-                            : ' (MD5 verified)'}
-                        </span>
-                      ) : f.status === 'present_but_wrong' && f.actual_md5 ? (
-                        <span className={styles.biosFileMatch}>
-                          Found <code>{f.matched_location}</code> with MD5{' '}
-                          <code>{f.actual_md5}</code> (did not match)
-                        </span>
+                  <div className={styles.cardBody}>
+                    <div className={styles.biosMetaBar}>
+                      <span className={styles.biosName}>{sys.system_name}</span>
+                      {sys.subfolder ? (
+                        <span className={styles.biosSubfolder}>BIOS/{sys.subfolder}</span>
                       ) : null}
-
-                      <div className={styles.hashRow}>
-                        <button
-                          type="button"
-                          className={styles.hashBtn}
-                          title="Copy expected MD5"
-                          onClick={() => {
-                            void navigator.clipboard?.writeText(f.expected_md5);
-                            window.showToast?.('Expected MD5 copied', 'success');
-                          }}
-                        >
-                          MD5 {f.expected_md5}
-                        </button>
-                      </div>
                     </div>
-                  ))}
+
+                    <div className={styles.biosFileList}>
+                      {sys.files.map((f) => (
+                        <div key={f.filename} className={styles.biosFile}>
+                          <div className={styles.biosFileTop}>
+                            <span className={styles.biosFileName}>
+                              {f.filename} {!f.required ? '(optional)' : ''}
+                            </span>
+                            <Badge tone={biosTone(f.status)}>{biosLabel(f.status)}</Badge>
+                          </div>
+                          <span className={styles.biosFileDesc}>{f.description}</span>
+
+                          {f.status === 'verified' && f.matched_location ? (
+                            <span className={styles.biosFileMatch}>
+                              Matched <code>{f.matched_location}</code>
+                              {f.matched_by === 'rom_signature'
+                                ? ' (authentic retail ROM verified)'
+                                : ' (MD5 verified)'}
+                            </span>
+                          ) : f.status === 'present_but_wrong' && f.actual_md5 ? (
+                            <span className={styles.biosFileMatch}>
+                              Found <code>{f.matched_location}</code> with MD5{' '}
+                              <code>{f.actual_md5}</code> (did not match)
+                            </span>
+                          ) : null}
+
+                          <div className={styles.hashRow}>
+                            <button
+                              type="button"
+                              className={styles.hashBtn}
+                              title="Copy expected MD5"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(f.expected_md5);
+                                window.showToast?.('Expected MD5 copied', 'success');
+                              }}
+                            >
+                              MD5 {f.expected_md5}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {unrecognized.length > 0 ? (
@@ -408,83 +417,100 @@ export function GamesCoresAndBiosPanels() {
               )
               .map((core) => {
                 const isInstalled = core.status !== 'missing';
+                const primarySys = core.systems[0] || 'snes';
+                const rgb = CONSOLE_BRAND_RGB[primarySys] ?? '139, 92, 246';
                 return (
                   <div
                     key={core.core_id}
                     className={`${styles.coreCard} ${isInstalled ? styles.coreCardInstalled : ''}`}
+                    style={{ '--console-rgb': rgb } as CSSProperties}
                   >
-                    <div className={styles.coreCardHead}>
-                      <div className={styles.coreIdentity}>
-                        <ConsoleLogo code={core.systems[0] || 'snes'} size={28} />
-                        <div className={styles.coreTitleWrap}>
-                          <span className={styles.coreName}>{core.display_name}</span>
-                          <span className={styles.coreSystems}>
-                            {core.systems.map((s) => s.toUpperCase()).join(' · ')}
-                          </span>
+                    <div className={styles.cardBanner}>
+                      <ConsoleWordmark code={primarySys} className={styles.brandLogo} />
+                      <div className={styles.bannerRight}>
+                        <Badge
+                          tone={
+                            core.status === 'installed'
+                              ? 'success'
+                              : core.status === 'update_available'
+                                ? 'warning'
+                                : 'neutral'
+                          }
+                        >
+                          {core.status === 'installed'
+                            ? 'Installed'
+                            : core.status === 'update_available'
+                              ? 'Update'
+                              : 'Available'}
+                        </Badge>
+                      </div>
+                    </div>
+
+                    <div className={styles.cardBody}>
+                      <div className={styles.coreTitleBlock}>
+                        <h4 className={styles.coreName}>{core.display_name}</h4>
+                        <div className={styles.coreSystemsRow}>
+                          {core.systems.map((sys) => (
+                            <span key={sys} className={styles.sysTag}>
+                              {sys.toUpperCase()}
+                            </span>
+                          ))}
                         </div>
                       </div>
-                      <Badge
-                        tone={
-                          core.status === 'installed'
-                            ? 'success'
-                            : core.status === 'update_available'
-                              ? 'warning'
-                              : 'neutral'
-                        }
-                      >
-                        {core.status === 'installed'
-                          ? 'Installed'
-                          : core.status === 'update_available'
-                            ? 'Update'
-                            : 'Available'}
-                      </Badge>
-                    </div>
 
-                    <div className={styles.coreChips}>
-                      <span className={styles.coreChip}>{core.tier.toUpperCase()}</span>
-                      <span className={styles.coreChip}>{core.license}</span>
-                      {core.supports_run_ahead ? (
-                        <span className={styles.coreChip}>
-                          Run-Ahead ({core.default_run_ahead_frames}f)
-                        </span>
-                      ) : null}
-                      {core.arch_floor !== 'any' ? (
-                        <span className={styles.coreChip}>{core.arch_floor} only</span>
-                      ) : null}
-                    </div>
-
-                    {core.notes ? <p className={styles.coreNote}>{core.notes}</p> : null}
-
-                    <div className={styles.coreFooter}>
-                      {core.version_hash ? (
-                        <span className={styles.mono}>sha256 {core.version_hash.slice(0, 10)}</span>
-                      ) : (
-                        <span className={styles.mono}>libretro buildbot</span>
-                      )}
-                      <div className={styles.coreActions}>
-                        <Button
-                          variant={isInstalled ? 'secondary' : 'primary'}
-                          disabled={
-                            !core.arch_supported ||
-                            (installMut.isPending && installingId === core.core_id)
-                          }
-                          onClick={() => installMut.mutate(core.core_id)}
-                        >
-                          {installMut.isPending && installingId === core.core_id
-                            ? 'Downloading…'
-                            : isInstalled
-                              ? 'Update'
-                              : 'Download'}
-                        </Button>
-                        {isInstalled ? (
-                          <Button
-                            variant="ghost"
-                            disabled={removeMut.isPending}
-                            onClick={() => removeMut.mutate(core.core_id)}
-                          >
-                            Remove
-                          </Button>
+                      <div className={styles.coreSpecs}>
+                        <span>{core.tier === 'tier1' ? 'Tier 1' : 'Tier 2'}</span>
+                        <span className={styles.specDot}>·</span>
+                        <span>{core.license}</span>
+                        {core.supports_run_ahead ? (
+                          <>
+                            <span className={styles.specDot}>·</span>
+                            <span>Run-Ahead ({core.default_run_ahead_frames}f)</span>
+                          </>
                         ) : null}
+                        {core.arch_floor !== 'any' ? (
+                          <>
+                            <span className={styles.specDot}>·</span>
+                            <span>{core.arch_floor} only</span>
+                          </>
+                        ) : null}
+                      </div>
+
+                      {core.notes ? <p className={styles.coreNote}>{core.notes}</p> : null}
+
+                      <div className={styles.coreFooter}>
+                        {core.version_hash ? (
+                          <span className={styles.mono}>
+                            sha256 {core.version_hash.slice(0, 10)}
+                          </span>
+                        ) : (
+                          <span className={styles.mono}>libretro buildbot</span>
+                        )}
+                        <div className={styles.coreActions}>
+                          <Button
+                            variant={isInstalled ? 'secondary' : 'primary'}
+                            disabled={
+                              !core.arch_supported ||
+                              (installMut.isPending && installingId === core.core_id)
+                            }
+                            onClick={() => installMut.mutate(core.core_id)}
+                          >
+                            {installMut.isPending && installingId === core.core_id
+                              ? 'Downloading…'
+                              : isInstalled
+                                ? 'Update'
+                                : 'Download'}
+                          </Button>
+                          {isInstalled ? (
+                            <Button
+                              variant="ghost"
+                              disabled={removeMut.isPending}
+                              onClick={() => removeMut.mutate(core.core_id)}
+                            >
+                              Remove
+                            </Button>
+                          ) : null}
+                        </div>
                       </div>
                     </div>
                   </div>

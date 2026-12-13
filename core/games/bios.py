@@ -653,6 +653,21 @@ def full_bios_checklist(settings: GamesSettings) -> dict[str, Any]:
             systems.append(res)
             all_matched.update(matched)
 
+        loose_verified_dupes: set[str] = set()
+        for e in entries:
+            if e.rel_path in all_matched or e.path is None:
+                continue
+            hit_sys = _MD5_INDEX.get(e.md5)
+            if hit_sys is not None:
+                sys_code, canonical = hit_sys
+            elif e.sony_match is not None:
+                sys_code, canonical, _ = e.sony_match
+            else:
+                continue
+            target_rel = f"{SYSTEM_BIOS_SPECS[sys_code].subfolder}/{canonical}"
+            if e.rel_path.lower() != target_rel.lower():
+                loose_verified_dupes.add(e.rel_path)
+
         unrecognized = [
             {
                 "filename": e.filename,
@@ -662,9 +677,9 @@ def full_bios_checklist(settings: GamesSettings) -> dict[str, Any]:
                 "in_zip": e.path is None,
             }
             for e in entries
-            if e.rel_path not in all_matched
+            if e.rel_path not in all_matched and e.rel_path not in loose_verified_dupes
         ][:50]
-        needs_organize = any(
+        needs_organize = bool(loose_verified_dupes) or any(
             f.get("needs_organize")
             for row in systems
             for f in row.get("files") or []
@@ -766,7 +781,11 @@ def upload_user_bios_files(
 
 
 def organize_bios_folder(settings: GamesSettings) -> dict[str, Any]:
-    """Copy/extract verified BIOS files found in root or .zips into ``BIOS/<SUBFOLDER>/<canonical>``."""
+    """Move verified loose BIOS files (and extract from .zips) into ``BIOS/<SUBFOLDER>/<canonical>``.
+
+    Loose source files are removed ONLY after the destination file exists on disk
+    and passes MD5 verification, so nothing is ever lost on SMB/network shares.
+    """
     bios_root_raw = settings.bios_folder
     if not bios_root_raw or not Path(bios_root_raw).is_dir():
         raise ValueError("BIOS folder is not configured or unreachable.")
@@ -791,19 +810,33 @@ def organize_bios_folder(settings: GamesSettings) -> dict[str, Any]:
         dest_dir.mkdir(parents=True, exist_ok=True)
         dest = (dest_dir / canonical).resolve()
         dest.relative_to(dest_dir)
-        if dest.is_file():
-            continue
+
         if e.path is not None:
-            shutil.copy2(e.path, dest)
+            if not dest.is_file():
+                shutil.copy2(e.path, dest)
+            # Verify destination integrity before removing the loose original
+            if dest.is_file() and _file_md5(dest) == e.md5:
+                if e.path.resolve() != dest:
+                    e.path.unlink(missing_ok=True)
+                organized.append({
+                    "source": e.rel_path,
+                    "saved_as": target_rel,
+                    "system": sys_code,
+                    "md5": e.md5,
+                    "action": "moved",
+                })
         elif e.zip_path is not None and e.zip_member is not None:
+            if dest.is_file():
+                continue
             with zipfile.ZipFile(e.zip_path, "r") as zf:
                 dest.write_bytes(zf.read(e.zip_member))
-        organized.append({
-            "source": e.rel_path,
-            "saved_as": target_rel,
-            "system": sys_code,
-            "md5": e.md5,
-        })
+            organized.append({
+                "source": e.rel_path,
+                "saved_as": target_rel,
+                "system": sys_code,
+                "md5": e.md5,
+                "action": "extracted",
+            })
 
     return {
         "organized": organized,

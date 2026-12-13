@@ -1,4 +1,6 @@
-/* Best-in-class Emulator Cores & BIOS Verification Manager (desktop & mobile). */
+/* Best-in-class Emulator Cores & BIOS Verification Manager (desktop & mobile).
+   Uses full-width console brand header strips so official vector logos read
+   crisply at a glance with subtle per-console ambient glow. */
 
 .stack {
   display: flex;
@@ -10,7 +12,7 @@
 .section {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   padding: 20px 22px;
   border: 1px solid var(--line-a08);
   border-radius: var(--radius-card);
@@ -120,44 +122,100 @@
   font-size: 12.5px;
 }
 
-/* ── per-console BIOS cards ─────────────────────────────────────────────── */
+/* ── shared brand-banner card shell (BIOS + Emulator Cores) ─────────────── */
 
 .biosGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  gap: 14px;
 }
 
-.biosCard {
+.coreGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+}
+
+.biosCard,
+.coreCard {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
   border: 1px solid var(--line-a08);
-  border-radius: var(--radius-lg);
-  background: var(--elev-a035);
+  border-radius: var(--radius-card);
+  background: rgb(var(--c16-rgb));
+  overflow: hidden;
+  transition:
+    border-color var(--dur-fast) ease,
+    transform var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease;
 }
 
-.biosCardReady {
-  border-color: rgba(var(--success-rgb), 0.35);
+.coreCard:hover,
+.biosCard:hover {
+  border-color: rgba(var(--console-rgb, var(--accent-rgb)), 0.42);
+  box-shadow: 0 10px 26px -16px rgba(var(--console-rgb, var(--accent-rgb)), 0.5);
+}
+
+.biosCardReady,
+.coreCardInstalled {
+  border-color: rgba(var(--success-rgb), 0.42);
 }
 
 .biosCardWrong {
-  border-color: rgba(var(--danger-rgb), 0.45);
+  border-color: rgba(var(--danger-rgb), 0.5);
 }
 
-.biosCardHead {
+.cardBanner {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 14px;
+  min-height: 68px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line-a07);
+  background:
+    radial-gradient(
+      95% 130% at 18% 50%,
+      rgba(var(--console-rgb, var(--accent-rgb)), 0.22) 0%,
+      transparent 72%
+    ),
+    rgb(var(--c20-rgb));
 }
 
-.biosConsole {
+.brandLogo {
+  height: 34px;
+  width: auto;
+  max-width: 196px;
+  object-fit: contain;
+  object-position: left center;
+  display: block;
+  filter: drop-shadow(0 2px 8px var(--shadow-a50));
+}
+
+.bannerRight {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.cardBody {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 15px 18px 16px;
+  flex: 1;
+}
+
+/* ── BIOS card internals ────────────────────────────────────────────────── */
+
+.biosMetaBar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-width: 0;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .biosName {
@@ -182,10 +240,10 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 9px 10px;
+  padding: 10px 12px;
   border-radius: var(--radius-md);
   border: 1px solid var(--line-a07);
-  background: rgb(var(--c14-rgb));
+  background: rgb(var(--c12-rgb));
 }
 
 .biosFileTop {
@@ -204,6 +262,7 @@
 
 .biosFileDesc {
   font-size: 11.5px;
+  line-height: 1.4;
   color: var(--text-secondary);
 }
 
@@ -277,98 +336,65 @@
 .mono {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
-  color: var(--fg-a70);
+  color: var(--fg-a65);
   overflow-wrap: anywhere;
 }
 
-/* ── emulator cores card grid (matches BIOS verification cards) ─────────── */
+/* ── emulator core card internals ───────────────────────────────────────── */
 
-.coreGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
-  gap: 12px;
-}
-
-.coreCard {
+.coreTitleBlock {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 14px 16px;
-  border: 1px solid var(--line-a08);
-  border-radius: var(--radius-lg);
-  background: var(--elev-a035);
-  transition:
-    border-color var(--dur-fast),
-    background var(--dur-fast);
-}
-
-.coreCard:hover {
-  border-color: var(--line-a14);
-  background: var(--elev-a04);
-}
-
-.coreCardInstalled {
-  border-color: rgba(var(--success-rgb), 0.35);
-}
-
-.coreCardHead {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.coreIdentity {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.coreTitleWrap {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
+  gap: 4px;
 }
 
 .coreName {
-  font-size: 13.5px;
-  font-weight: 700;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
   color: var(--text-1);
 }
 
-.coreSystems {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-secondary);
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-}
-
-.coreChips {
+.coreSystemsRow {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 5px;
 }
 
-.coreChip {
+.sysTag {
   display: inline-flex;
   align-items: center;
   padding: 2px 7px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--line-a08);
-  background: rgb(var(--c14-rgb));
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--fg-a75);
+  background: rgba(var(--console-rgb, var(--accent-rgb)), 0.14);
+  border: 1px solid rgba(var(--console-rgb, var(--accent-rgb)), 0.32);
+  color: var(--fg-a85);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.coreSpecs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.specDot {
+  color: var(--fg-a35);
 }
 
 .coreNote {
   margin: 0;
   font-size: 11.5px;
   line-height: 1.45;
-  color: var(--text-secondary);
+  color: var(--fg-a65);
 }
 
 .coreFooter {
@@ -376,9 +402,9 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
   margin-top: auto;
-  padding-top: 8px;
+  padding-top: 12px;
   border-top: 1px solid var(--line-a07);
 }
 
@@ -407,6 +433,15 @@
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
+  transition:
+    background var(--dur-fast),
+    border-color var(--dur-fast),
+    color var(--dur-fast);
+}
+
+.filterPill:hover {
+  background: var(--elev-a08);
+  color: var(--text-1);
 }
 
 .filterPill[aria-pressed='true'] {
@@ -423,6 +458,20 @@
   .biosGrid,
   .coreGrid {
     grid-template-columns: 1fr;
+  }
+
+  .cardBanner {
+    min-height: 60px;
+    padding: 12px 14px;
+  }
+
+  .brandLogo {
+    height: 30px;
+    max-width: 170px;
+  }
+
+  .cardBody {
+    padding: 13px 14px 14px;
   }
 
   .coreActions {
