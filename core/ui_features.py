@@ -95,8 +95,8 @@ FEATURES: List[Dict[str, Any]] = [
     {"id": "games", "label": "Games",
      "desc": "The whole games side: retro library, wishlist, downloads and server-hosted play.",
      "group": "more", "pages": [
-         "games-dashboard", "games-library", "games-wishlist",
-         "games-watchlist", "games-downloads", "games-tools", "games-settings"]},
+         "games-dashboard", "games-search", "games-library", "games-wishlist",
+         "games-watchlist", "games-downloads", "games-import", "games-tools", "games-settings"]},
     {"id": "automations", "label": "Automations",
      "desc": "Build your own schedules and triggers. The built-in jobs keep running either way.",
      "group": "advanced", "pages": ["automations", "video-automations"]},

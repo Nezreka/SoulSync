@@ -62,6 +62,8 @@ import { Route as GamesWishlistRouteImport } from './routes/games/wishlist'
 import { Route as GamesWatchlistRouteImport } from './routes/games/watchlist'
 import { Route as GamesToolsRouteImport } from './routes/games/tools'
 import { Route as GamesSettingsRouteImport } from './routes/games/settings'
+import { Route as GamesSearchRouteImport } from './routes/games/search'
+import { Route as GamesImportRouteImport } from './routes/games/import'
 import { Route as AudiobooksWishlistRouteImport } from './routes/audiobooks/wishlist'
 import { Route as AudiobooksLibraryRouteImport } from './routes/audiobooks/library'
 import { Route as AudiobooksAsinRouteImport } from './routes/audiobooks/$asin'
@@ -367,6 +369,16 @@ const GamesSettingsRoute = GamesSettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => GamesRouteRoute,
 } as any)
+const GamesSearchRoute = GamesSearchRouteImport.update({
+  id: '/search',
+  path: '/search',
+  getParentRoute: () => GamesRouteRoute,
+} as any)
+const GamesImportRoute = GamesImportRouteImport.update({
+  id: '/import',
+  path: '/import',
+  getParentRoute: () => GamesRouteRoute,
+} as any)
 const AudiobooksWishlistRoute = AudiobooksWishlistRouteImport.update({
   id: '/wishlist',
   path: '/wishlist',
@@ -601,6 +613,8 @@ export interface FileRoutesByFullPath {
   '/audiobooks/$asin': typeof AudiobooksAsinRoute
   '/audiobooks/library': typeof AudiobooksLibraryRoute
   '/audiobooks/wishlist': typeof AudiobooksWishlistRoute
+  '/games/import': typeof GamesImportRoute
+  '/games/search': typeof GamesSearchRoute
   '/games/settings': typeof GamesSettingsRoute
   '/games/tools': typeof GamesToolsRoute
   '/games/watchlist': typeof GamesWatchlistRoute
@@ -690,6 +704,8 @@ export interface FileRoutesByTo {
   '/audiobooks/$asin': typeof AudiobooksAsinRoute
   '/audiobooks/library': typeof AudiobooksLibraryRoute
   '/audiobooks/wishlist': typeof AudiobooksWishlistRoute
+  '/games/import': typeof GamesImportRoute
+  '/games/search': typeof GamesSearchRoute
   '/games/settings': typeof GamesSettingsRoute
   '/games/tools': typeof GamesToolsRoute
   '/games/watchlist': typeof GamesWatchlistRoute
@@ -785,6 +801,8 @@ export interface FileRoutesById {
   '/audiobooks/$asin': typeof AudiobooksAsinRoute
   '/audiobooks/library': typeof AudiobooksLibraryRoute
   '/audiobooks/wishlist': typeof AudiobooksWishlistRoute
+  '/games/import': typeof GamesImportRoute
+  '/games/search': typeof GamesSearchRoute
   '/games/settings': typeof GamesSettingsRoute
   '/games/tools': typeof GamesToolsRoute
   '/games/watchlist': typeof GamesWatchlistRoute
@@ -881,6 +899,8 @@ export interface FileRouteTypes {
     | '/audiobooks/$asin'
     | '/audiobooks/library'
     | '/audiobooks/wishlist'
+    | '/games/import'
+    | '/games/search'
     | '/games/settings'
     | '/games/tools'
     | '/games/watchlist'
@@ -970,6 +990,8 @@ export interface FileRouteTypes {
     | '/audiobooks/$asin'
     | '/audiobooks/library'
     | '/audiobooks/wishlist'
+    | '/games/import'
+    | '/games/search'
     | '/games/settings'
     | '/games/tools'
     | '/games/watchlist'
@@ -1064,6 +1086,8 @@ export interface FileRouteTypes {
     | '/audiobooks/$asin'
     | '/audiobooks/library'
     | '/audiobooks/wishlist'
+    | '/games/import'
+    | '/games/search'
     | '/games/settings'
     | '/games/tools'
     | '/games/watchlist'
@@ -1533,6 +1557,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof GamesSettingsRouteImport
       parentRoute: typeof GamesRouteRoute
     }
+    '/games/search': {
+      id: '/games/search'
+      path: '/search'
+      fullPath: '/games/search'
+      preLoaderRoute: typeof GamesSearchRouteImport
+      parentRoute: typeof GamesRouteRoute
+    }
+    '/games/import': {
+      id: '/games/import'
+      path: '/import'
+      fullPath: '/games/import'
+      preLoaderRoute: typeof GamesImportRouteImport
+      parentRoute: typeof GamesRouteRoute
+    }
     '/audiobooks/wishlist': {
       id: '/audiobooks/wishlist'
       path: '/wishlist'
@@ -1832,6 +1870,8 @@ const AudiobooksRouteRouteWithChildren = AudiobooksRouteRoute._addFileChildren(
 )
 
 interface GamesRouteRouteChildren {
+  GamesImportRoute: typeof GamesImportRoute
+  GamesSearchRoute: typeof GamesSearchRoute
   GamesSettingsRoute: typeof GamesSettingsRoute
   GamesToolsRoute: typeof GamesToolsRoute
   GamesWatchlistRoute: typeof GamesWatchlistRoute
@@ -1844,6 +1884,8 @@ interface GamesRouteRouteChildren {
 }
 
 const GamesRouteRouteChildren: GamesRouteRouteChildren = {
+  GamesImportRoute: GamesImportRoute,
+  GamesSearchRoute: GamesSearchRoute,
   GamesSettingsRoute: GamesSettingsRoute,
   GamesToolsRoute: GamesToolsRoute,
   GamesWatchlistRoute: GamesWatchlistRoute,

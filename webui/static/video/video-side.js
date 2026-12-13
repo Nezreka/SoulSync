@@ -616,6 +616,10 @@
             matched = '/active-downloads?media=games';
         } else if ((curPath === '/settings' && media === 'games') || curPath.indexOf('/games/settings') === 0) {
             matched = '/settings?media=games';
+        } else if (curPath.indexOf('/games/search') === 0) {
+            matched = '/games/search';
+        } else if (curPath.indexOf('/games/import') === 0) {
+            matched = '/games/import';
         } else if (curPath.indexOf('/games/library') === 0) {
             matched = '/games/library';
         } else if (curPath.indexOf('/games/wishlist') === 0) {

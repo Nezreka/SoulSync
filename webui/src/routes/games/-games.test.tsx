@@ -116,8 +116,7 @@ describe('games routes', () => {
       expect(screen.getByRole('heading', { name: 'Games' })).toBeInTheDocument();
       expect(screen.getByText('33%')).toBeInTheDocument();
     });
-    // the card and the import panel's system picker both name it
-    expect(screen.getAllByText('Super Nintendo').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('Super Nintendo')).toBeInTheDocument();
     expect(screen.getByText(/1 of 3 games owned/)).toBeInTheDocument();
     expect(screen.getByText(/1 partial/)).toBeInTheDocument();
     await waitFor(() => {
@@ -135,7 +134,7 @@ describe('games routes', () => {
     });
   });
 
-  it('the import panel names a system outright — no auto-detect — defaulting to SNES', async () => {
+  it('the dedicated import page names a system outright — no auto-detect — defaulting to SNES', async () => {
     mockReadyApis();
     const importSpy = vi.spyOn(gamesApi, 'importGamesFolder').mockResolvedValue({
       system: 'snes',
@@ -147,10 +146,10 @@ describe('games routes', () => {
       counts: { imported: 0, already_present: 0, skipped: 0, failed: 0 },
     });
 
-    renderGamesRoute();
+    renderGamesRoute(['/games/import']);
 
     await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Games' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Import' })).toBeInTheDocument();
     });
     const select = screen.getByLabelText('System') as HTMLSelectElement;
     // M3: the old "Auto-detect system" option promised detection that

@@ -29,6 +29,7 @@ import { formatBytes } from '@/routes/games/-games.format';
 import type { ActionMenuItem } from '../../artist-detail/-ui/action-menu';
 
 import { formatSpeed } from '../-adl.helpers';
+import { AdlClientsTab } from './adl-clients';
 import {
   DlHeader,
   type DlHeaderChip,
@@ -37,7 +38,7 @@ import {
   useReportActive,
 } from './dl-header';
 
-type GdlView = 'downloads' | 'set_extractions' | 'hash_verification';
+type GdlView = 'downloads' | 'set_extractions' | 'hash_verification' | 'clients';
 
 const ACTIVE_STATUSES = new Set(['queued', 'downloading', 'extracting', 'verifying']);
 const FAILED_STATUSES = new Set(['failed', 'cancelled']);
@@ -298,6 +299,7 @@ export function GamesDownloadsView() {
       label: 'Hash Verification',
       badge: counts?.verifications_failed || null,
     },
+    { value: 'clients', label: 'Clients' },
   ];
 
   const chips: DlHeaderChip[] = useMemo(() => {
@@ -349,6 +351,7 @@ export function GamesDownloadsView() {
         },
       ];
     }
+    if (view === 'clients') return [];
     return [
       { value: 'all', label: 'All', count: hashJobs.length },
       {
@@ -440,12 +443,16 @@ export function GamesDownloadsView() {
           />
 
           <div id="adl-list">
-            {query.isPending ? (
+            {view === 'clients' ? (
+              <AdlClientsTab />
+            ) : query.isPending ? (
               <Skeleton style={{ height: 140, borderRadius: 12 }} />
             ) : query.isError ? (
               <div className="dlc-empty">
                 Games downloads require Games setup to be finished first.{' '}
-                <Link to="/games/settings">Finish Games setup</Link>
+                <Link to="/settings" search={{ media: 'games', tab: 'connections', view: 'games' }}>
+                  Finish Games setup
+                </Link>
               </div>
             ) : view === 'downloads' ? (
               filteredDownloads.length === 0 ? (

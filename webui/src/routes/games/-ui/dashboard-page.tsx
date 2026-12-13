@@ -32,7 +32,6 @@ import {
   fetchGamesWatchlist,
   fetchGamesWorkers,
   type GamesWorkerState,
-  importGamesFolder,
   runGamesWorkerAction,
   startGameSession,
 } from '../-games.api';
@@ -415,7 +414,7 @@ function GamesLibraryStrip({
     ? 'Set a Games library folder in Settings to file verified ROMs'
     : total > 0
       ? `${owned.toLocaleString()} owned across ${sysCount} ${sysCount === 1 ? 'system' : 'systems'} · ${completenessPct(data?.totals.completeness ?? 0)} complete`
-      : 'DAT catalogs ready — import verified ROMs below';
+      : 'DAT catalogs ready — open Import to verify and file ROMs';
 
   return (
     <div className="dash-hero-library" data-card="library">
@@ -464,6 +463,16 @@ function GamesLibraryStrip({
                 <button
                   type="button"
                   role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void navigate({ to: '/games/import' });
+                  }}
+                >
+                  Import ROMs
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
                   disabled={enrichMut.isPending}
                   onClick={() => {
                     setMenuOpen(false);
@@ -501,80 +510,6 @@ function GamesLibraryStrip({
         </div>
       </div>
     </div>
-  );
-}
-
-function ImportCard({ setup }: { setup: GamesSetup | undefined }) {
-  const queryClient = useQueryClient();
-  const [folder, setFolder] = useState('');
-  // An import matches against ONE system's DAT — there is no auto-detection —
-  // so the picker always names a system outright, starting at SNES.
-  const [system, setSystem] = useState('snes');
-  const systems = setup?.dat.systems ?? [];
-  const systemOptions = systems.some((entry) => entry.code === 'snes')
-    ? systems
-    : [{ code: 'snes', name: 'SNES' }, ...systems];
-
-  const run = useMutation({
-    mutationFn: () => importGamesFolder(folder.trim(), system),
-    onSuccess: (report) => {
-      void queryClient.invalidateQueries({ queryKey: ['games'] });
-      window.showToast?.(
-        `Import finished: ${report.counts.imported} filed, ${report.counts.already_present} already present, ${report.counts.skipped + report.counts.failed} skipped.`,
-        'success',
-      );
-    },
-    onError: (error) => {
-      window.showToast?.(
-        error instanceof Error ? error.message : 'The import could not run.',
-        'error',
-      );
-    },
-  });
-
-  return (
-    <article className="dash-card dash-side-card" data-card="sync">
-      <header className="dash-side-head">
-        <h3 className="dash-side-title">Import ROMs</h3>
-        <Link className="dash-side-link" to="/games/tools">
-          Tools
-        </Link>
-      </header>
-      <p className={styles.importDesc}>
-        Point at a folder of ROM files. Each file is hashed and matched against the DAT catalog —
-        only exact, verified matches are filed into your library.
-      </p>
-      <div className={styles.importControls}>
-        <input
-          className={styles.importInput}
-          type="text"
-          value={folder}
-          onChange={(event) => setFolder(event.target.value)}
-          placeholder="/path/to/roms"
-          aria-label="Folder to import from"
-        />
-        <select
-          className={styles.importSelect}
-          value={system}
-          onChange={(event) => setSystem(event.target.value)}
-          aria-label="System"
-        >
-          {systemOptions.map((entry) => (
-            <option key={entry.code} value={entry.code}>
-              {entry.name}
-            </option>
-          ))}
-        </select>
-        <button
-          className={styles.importBtn}
-          type="button"
-          disabled={!folder.trim() || run.isPending}
-          onClick={() => run.mutate()}
-        >
-          {run.isPending ? 'Importing…' : 'Import'}
-        </button>
-      </div>
-    </article>
   );
 }
 
@@ -810,9 +745,13 @@ export function GamesDashboardPage() {
           <article className="dash-card dash-side-card" data-card="systems">
             <header className="dash-side-head">
               <h3 className="dash-side-title">Systems</h3>
-              <Link className="dash-side-link" to="/games/library">
+              <button
+                type="button"
+                className="dash-side-link"
+                onClick={() => void navigate({ to: '/games/library' })}
+              >
                 Library
-              </Link>
+              </button>
             </header>
             {dashboard.isPending ? (
               <Skeleton style={{ height: 140, borderRadius: 14 }} />
@@ -885,16 +824,19 @@ export function GamesDashboardPage() {
             </Link>
           </div>
 
-          {/* Row 2 Left (span 7): Import ROMs */}
-          <ImportCard setup={setup.data} />
-
-          {/* Row 2 Right (span 5): Downloads & Play capacity */}
+          {/* Row 2: Downloads & Play capacity */}
           <article className="dash-card dash-side-card" data-card="downloads">
             <header className="dash-side-head">
               <h3 className="dash-side-title">Downloads &amp; play</h3>
-              <Link className="dash-side-link" to="/active-downloads" search={{ media: 'games' }}>
+              <button
+                type="button"
+                className="dash-side-link"
+                onClick={() =>
+                  void navigate({ to: '/active-downloads', search: { media: 'games' } })
+                }
+              >
                 Downloads
-              </Link>
+              </button>
             </header>
             <div className={styles.statRows}>
               <div className={styles.statRow}>
@@ -938,9 +880,13 @@ export function GamesDashboardPage() {
                   The newest DAT-verified ROMs filed into your library.
                 </span>
               </div>
-              <Link className="dash-side-link" to="/games/library">
+              <button
+                type="button"
+                className="dash-side-link"
+                onClick={() => void navigate({ to: '/games/library' })}
+              >
                 View all
-              </Link>
+              </button>
             </div>
             <div className={styles.recentRail}>
               {data.recently_imported.map((entry) => (
