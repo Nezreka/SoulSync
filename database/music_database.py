@@ -20912,6 +20912,15 @@ class MusicDatabase:
                 logger.info(f"Updated Spotify ID for watchlist artist {watchlist_id}: {spotify_id}")
                 return cursor.rowcount > 0
 
+        except sqlite3.IntegrityError:
+            # another watchlist artist of this profile already has that id:
+            # the same artist added twice under a differently cased name.
+            # nothing is wrong with the database, so no error is logged
+            logger.info(
+                "Watchlist artist %s left without Spotify ID %s: another "
+                "watchlist artist of the profile already has it",
+                watchlist_id, spotify_id)
+            return False
         except Exception as e:
             logger.error(f"Error updating watchlist Spotify ID: {e}")
             return False
@@ -20932,6 +20941,15 @@ class MusicDatabase:
                 logger.info(f"Updated iTunes ID for watchlist artist {watchlist_id}: {itunes_id}")
                 return cursor.rowcount > 0
 
+        except sqlite3.IntegrityError:
+            # another watchlist artist of this profile already has that id:
+            # the same artist added twice under a differently cased name.
+            # nothing is wrong with the database, so no error is logged
+            logger.info(
+                "Watchlist artist %s left without iTunes ID %s: another "
+                "watchlist artist of the profile already has it",
+                watchlist_id, itunes_id)
+            return False
         except Exception as e:
             logger.error(f"Error updating watchlist iTunes ID: {e}")
             return False

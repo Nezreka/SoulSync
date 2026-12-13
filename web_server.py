@@ -2241,6 +2241,27 @@ def _download_pool_size():
     return max(3, min(wanted, 16))
 
 
+def _post_processing_pool_size():
+    """Worker threads for post-processing a finished download.
+
+    A task counts as active while it is post-processed, so this pool caps how
+    many downloads a batch can have going. With a fixed 3 workers and the
+    setting at 8, a big wishlist ran with 5-8 tasks sitting in
+    ``post_processing`` and new downloads waiting for their slots: the
+    transfers (one source, a few seconds each) were never the limit.
+
+    Post-processing is mostly waiting on lookups (MusicBrainz, Genius,
+    AcoustID), so it grows with the setting, at half of it: the fingerprint
+    is CPU work, and the lookups share rate limits. Floor of 3 (the old
+    size), ceiling of 8. Built at import, like the download pool.
+    """
+    try:
+        wanted = int(config_manager.get('download_source.max_concurrent', 3) or 3)
+    except (TypeError, ValueError):
+        wanted = 3
+    return max(3, min((wanted + 1) // 2, 8))
+
+
 missing_download_executor = ThreadPoolExecutor(max_workers=_download_pool_size(), thread_name_prefix="MissingTrackWorker")
 
 # Dedicated pool for per-album bundle downloads (#740). An album-bundle batch
@@ -2270,9 +2291,8 @@ scoped_search_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="S
 # The task is marked 'post_processing' the moment the transfer ends, so it read
 # "Processing" for all 52s AND counted as active, which stops its batch
 # starting the next song — "stuck on processing, blocks other downloads".
-# Still 3 workers: that is what post-processing could already reach on the
-# shared pool, so this decouples the queue without raising concurrency.
-post_processing_executor = ThreadPoolExecutor(max_workers=3, thread_name_prefix="PostProcessWorker")
+# Sized from the concurrent downloads setting (_post_processing_pool_size).
+post_processing_executor = ThreadPoolExecutor(max_workers=_post_processing_pool_size(), thread_name_prefix="PostProcessWorker")
 
 # Parallelizes the per-file metadata-lookup + post-processing in
 # /api/import/singles/process. Single-file work is dominated by
