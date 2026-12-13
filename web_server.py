@@ -12042,6 +12042,16 @@ def library_play_track():
             return jsonify({"success": False, "error": "file_path is required"}), 400
 
         file_path = data['file_path']
+        better_copy = None
+        if data.get('lib2_track_id'):
+            # the same recording on another release in better quality (#2679)
+            try:
+                from core.player.sources.music import better_copy_file
+                better_copy = better_copy_file(data.get('lib2_track_id'))
+            except Exception as e:  # noqa: BLE001 - the song asked for still plays
+                logger.debug("better copy lookup failed: %s", e)
+            if better_copy:
+                file_path = better_copy.pop('path')
 
         # Resolve server-side paths (e.g. /mnt/musicBackup/...) to local transfer path
         resolved = _resolve_library_file_path(file_path)
@@ -12100,7 +12110,8 @@ def library_play_track():
                 _CONTENT_GUARD_VOUCHED: stream_url or file_path,
             })
 
-        return jsonify({"success": True, "message": "Library track ready for playback"})
+        return jsonify({"success": True, "message": "Library track ready for playback",
+                        **({"better_copy": better_copy} if better_copy else {})})
 
     except Exception as e:
         logger.error(f"Error playing library track: {e}")

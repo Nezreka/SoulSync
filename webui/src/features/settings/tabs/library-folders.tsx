@@ -20,6 +20,7 @@ import type { SettingsStore } from '../settings-store';
 import { Btn, Card, NumberField, Row, SectionLabel, Segmented, Switch, TextField } from '../ui';
 import s from '../ui/settings.module.css';
 import { audiobooksPath } from './library-audiobooks';
+import { BestCopySection } from './library-best-copy';
 import {
   FolderRows,
   LibPath,
@@ -282,6 +283,8 @@ export function MusicFolders({ store }: { store: SettingsStore }) {
       </Card>
 
       <FolderWatchSection store={store} />
+
+      <BestCopySection />
 
       <SectionLabel title="Other folders" />
       <Card>

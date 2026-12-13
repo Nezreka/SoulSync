@@ -3872,6 +3872,24 @@
       "asked": "live",
       "shows": ["library.watch_root_modes./app/Transfer"]
     },
+    "#best-copy": {
+      "sel": "#best-copy",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "requests": [
+          {
+            "method": "PUT",
+            "url": "/api/library/best-copy",
+            "body": "{\"enabled\":true}"
+          }
+        ]
+      },
+      "asked": true
+    },
     "#staging-path": {
       "sel": "#staging-path",
       "kind": "text",
@@ -16262,7 +16280,7 @@
     "#stg-library-folders-music \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-library-folders-music",
-      "count": 7,
+      "count": 8,
       "sides": ["music", "video"],
       "scenario": "music"
     },

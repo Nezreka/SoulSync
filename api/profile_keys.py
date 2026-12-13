@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from flask import Blueprint, g, jsonify, request
 
-from core.permissions import own_or_admin, self_only
+from core.permissions import own_or_admin, self_only, signed_in
 from core.profile_context import admin_only, get_current_profile_id
 from core.security.step_up import recent_auth
 from utils.logging_config import get_logger
@@ -217,3 +217,37 @@ def rebuild_personal_library(profile_id):
     db = get_database()
     res = rebuild(db, int(profile_id))
     return jsonify({"success": True, **res, **summary(db, profile_id)})
+
+
+# ── play the best copy of a recording (#2679) ───────────────────────────────
+
+def _best_copy_body(db):
+    from core.library2.best_copy import load
+    out = {"success": True, **load(db)}
+    try:
+        with db._get_connection() as conn:
+            row = conn.execute("SELECT COUNT(DISTINCT group_key), COUNT(*) FROM lib2_recording_twins").fetchone()
+        out.update(recordings=int(row[0] or 0), tracks=int(row[1] or 0))
+    except Exception:  # noqa: BLE001 - not built yet
+        out.update(recordings=0, tracks=0)
+    return out
+
+
+@bp.route("/api/library/best-copy", methods=["GET"])
+@signed_in
+def get_best_copy():
+    """{enabled, recordings, tracks}: whether the best copy of a recording
+    plays, and how many recordings sit on more than one release"""
+    return jsonify(_best_copy_body(get_database()))
+
+
+@bp.route("/api/library/best-copy", methods=["PUT"])
+@admin_only
+def set_best_copy():
+    """{enabled}: turning it on builds the recording groups in the background"""
+    from core.library2.best_copy import save
+    body = request.get_json(silent=True) or {}
+    db = get_database()
+    save(db, {"enabled": body.get("enabled") is True})
+    return jsonify(_best_copy_body(db))
+
