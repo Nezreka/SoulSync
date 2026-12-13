@@ -831,6 +831,14 @@ export function MusicTagOptions({ store }: { store: SettingsStore }) {
 export function WishlistRules({ store }: { store: SettingsStore }) {
   const settings = useSettings(store);
   const wishlist = (settings.wishlist || {}) as Section;
+  const releaseMode = ['watchlist', 'custom'].includes(String(wishlist.auto_release_filter))
+    ? String(wishlist.auto_release_filter)
+    : 'all';
+  const rules = (
+    wishlist.auto_release_rules && typeof wishlist.auto_release_rules === 'object'
+      ? wishlist.auto_release_rules
+      : {}
+  ) as Record<string, boolean>;
   const ttl = useLoadedDraft(store, text(wishlist.ignore_ttl_days) || '30', (raw) => {
     const n = parseInt(raw, 10);
     store.set(
@@ -882,9 +890,68 @@ export function WishlistRules({ store }: { store: SettingsStore }) {
           onChange={(event) => ttl.onChange(event.target.value)}
         />
       </Row>
+      <Row
+        label="Scheduled runs retry"
+        htmlFor="wishlist-release-filter"
+        help="Which release types a scheduled Process Wishlist run searches for. Tracks it leaves out stay on the wishlist, aren't searched and don't count as failed tries; a run you start yourself takes everything."
+        more="A Process Wishlist action can pick its own in Automations. My Watchlist rules uses the release types set in Watchlist settings."
+      >
+        <Segmented
+          id="wishlist-release-filter"
+          label="Release types scheduled runs retry"
+          value={releaseMode}
+          options={[
+            { value: 'all', label: 'Everything' },
+            { value: 'watchlist', label: 'My Watchlist rules' },
+            { value: 'custom', label: 'Pick' },
+          ]}
+          onChange={(value) => store.set('wishlist', 'auto_release_filter', value)}
+        />
+      </Row>
+      {releaseMode === 'custom'
+        ? RELEASE_RULES.map(([key, label]) => (
+            <Row key={key} sub label={label} htmlFor={`wishlist-rule-${key}`}>
+              <Switch
+                id={`wishlist-rule-${key}`}
+                checked={rules[key] ?? RELEASE_RULE_DEFAULTS[key]}
+                onChange={(event) =>
+                  store.set('wishlist', 'auto_release_rules', {
+                    ...rules,
+                    [key]: event.target.checked,
+                  })
+                }
+              />
+            </Row>
+          ))
+        : null}
     </Card>
   );
 }
+
+// the release rules a scheduled wishlist run can follow (#2685), the same
+// names and fresh-install values as the Watchlist's (core/watchlist_defaults)
+const RELEASE_RULES: [string, string][] = [
+  ['include_albums', 'Albums'],
+  ['include_eps', 'EPs'],
+  ['include_singles', 'Singles'],
+  ['include_compilations', 'Compilations'],
+  ['include_live', 'Live albums'],
+  ['include_live_tracks', 'Live tracks on other releases'],
+  ['include_remixes', 'Remixes'],
+  ['include_acoustic', 'Acoustic versions'],
+  ['include_instrumentals', 'Instrumentals'],
+];
+const RELEASE_RULE_DEFAULTS: Record<string, boolean> = {
+  include_albums: true,
+  include_eps: true,
+  include_singles: true,
+  include_compilations: false,
+  include_live: false,
+  include_live_tracks: false,
+  include_remixes: false,
+  include_acoustic: false,
+  include_instrumentals: false,
+};
 
 // ── Import and files > Music: re-download what was deleted outside ──
 

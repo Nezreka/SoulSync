@@ -1915,6 +1915,7 @@ def process_wishlist_automatically(
     track_ids: Optional[Iterable[str]] = None,
     profile_ids: Optional[Iterable[int]] = None,
     category: Optional[str] = None,
+    release_filter: Optional[str] = None,
 ):
     """Run automatic Wishlist processing, optionally within an exact scope.
 
@@ -1922,6 +1923,10 @@ def process_wishlist_automatically(
     processes only that category on every run and leaves the shared
     albums/singles cycle alone; 'all' or unset keeps the alternating cycle
     (#2686).
+
+    ``release_filter`` overrides the Wishlist's release-type setting for this
+    run ('all', 'watchlist' or 'custom'; core/wishlist/release_filter). Only
+    a scheduled run is filtered: one you start yourself takes everything.
 
     ``track_ids`` is used by a single-playlist Pipeline run. In that mode the
     processor reads and dispatches only matching Wishlist rows, skips global
@@ -2162,6 +2167,18 @@ def process_wishlist_automatically(
                     filtered_tracks, _ = filter_wishlist_tracks_by_category(
                         wishlist_tracks, current_cycle
                     )
+                if not scoped and automation_id is not None:
+                    # the release types a scheduled run retries (#2685): the
+                    # rest stay wished, unsearched and uncounted
+                    from core.settings import config_manager as _cfg
+                    from core.wishlist import release_filter as _rf
+                    filtered_tracks, _left_out = _rf.split(
+                        filtered_tracks, _rf.rules_for(_cfg, release_filter))
+                    if _left_out:
+                        _said = ', '.join(f'{n} {why}' for why, n in sorted(_left_out.items()))
+                        logger.info(f"[Auto-Wishlist] Release types this run skips: {_said}")
+                        runtime.update_automation_progress(
+                            automation_id, log_line=f'Skipped by release type: {_said}', log_type='info')
 
                 logger.info(f"[Auto-Wishlist] Current cycle: {current_cycle}")
                 logger.info(f"[Auto-Wishlist] Filtered {len(filtered_tracks)}/{len(wishlist_tracks)} tracks for '{current_cycle}' category")

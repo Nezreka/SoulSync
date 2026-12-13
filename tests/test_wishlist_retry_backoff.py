@@ -442,6 +442,24 @@ def test_a_singles_action_runs_singles_whatever_the_cycle_says(_wishlist_singles
     assert get_wishlist_cycle(lambda: db) == 'albums'
 
 
+def test_a_scheduled_run_leaves_out_release_types_it_is_told_to(_wishlist_singles, monkeypatch):
+    """#2685: singles left out by the release rules are not searched, and
+    stay wished with their retry count as it was"""
+    from core.wishlist.processing import process_wishlist_automatically
+
+    db = _wishlist_singles
+    batches: dict = {}
+    import core.wishlist.release_filter as rf
+    monkeypatch.setattr(rf, "rules_for", lambda cfg, override=None: (
+        {k: (k != 'include_singles') for k in rf.RULE_KEYS}))
+    before = {r['retry_count'] for r in db.get_wishlist_tracks()}
+    process_wishlist_automatically(_auto_runtime(db, batches), automation_id='auto-1',
+                                   category='singles', apply_backoff=False, release_filter='custom')
+    assert batches == {}
+    assert {r['retry_count'] for r in db.get_wishlist_tracks()} == before
+    assert db.get_wishlist_tracks()       # still wished
+
+
 def test_the_handler_hands_the_action_its_category():
     from core.automation.handlers.process_wishlist import auto_process_wishlist
     seen = {}

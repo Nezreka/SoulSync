@@ -16654,6 +16654,7 @@ def _process_wishlist_automatically(
     track_ids=None,
     profile_ids=None,
     category=None,
+    release_filter=None,
 ):
     """Main automatic processing logic that runs in background thread."""
     from core.wishlist_service import get_wishlist_service
@@ -16703,6 +16704,7 @@ def _process_wishlist_automatically(
         track_ids=track_ids,
         profile_ids=profile_ids,
         category=category,
+        release_filter=release_filter,
     )
 
 

@@ -982,6 +982,23 @@
       "asked": "15",
       "shows": ["wishlist.ignore_ttl_days"]
     },
+    "#wishlist-release-filter": {
+      "sel": "#wishlist-release-filter",
+      "kind": "radiogroup",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "all",
+      "to": "watchlist",
+      "saves": {
+        "settings": {
+          "wishlist": {
+            "auto_release_filter": "watchlist"
+          }
+        }
+      },
+      "asked": "watchlist",
+      "shows": ["wishlist.auto_release_filter"]
+    },
     "#music-seed-ratio": {
       "sel": "#music-seed-ratio",
       "kind": "number",
@@ -15130,7 +15147,7 @@
     "#stg-behaviour-music \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-behaviour-music",
-      "count": 13,
+      "count": 14,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -15144,6 +15161,27 @@
     "#version-mismatch-min-count-row \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "version-mismatch-min-count-row",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#wishlist-release-filter \"Everything\"": {
+      "label": "Everything",
+      "anchor": "wishlist-release-filter",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#wishlist-release-filter \"My Watchlist rules\"": {
+      "label": "My Watchlist rules",
+      "anchor": "wishlist-release-filter",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#wishlist-release-filter \"Pick\"": {
+      "label": "Pick",
+      "anchor": "wishlist-release-filter",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"

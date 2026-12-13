@@ -1289,6 +1289,11 @@ class ConfigManager:
                 # source left nameless stay out either way. OFF by default —
                 # behavior is byte-for-byte today's.
                 "wing_it_guesses": False,
+                # which release types a scheduled Process Wishlist run retries
+                # (#2685): all, watchlist (its default rules) or custom
+                # (auto_release_rules). all is today's behaviour
+                "auto_release_filter": "all",
+                "auto_release_rules": {},
             },
             "scripts": {
                 "path": "./scripts",
