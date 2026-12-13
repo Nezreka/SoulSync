@@ -13,14 +13,18 @@ import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import quote
 
-from core.games.systems import system_code_for_dat_header
+from core.games.systems import GameSystemSpec, system_code_for_dat_header
 from utils.logging_config import get_logger
 
 logger = get_logger("games_dat")
 
 _PAREN_GROUP_RE = re.compile(r"\(([^)]*)\)")
 _REVISION_RE = re.compile(r"^Rev\s+(.+)$")
+_CMP_TOKEN_RE = re.compile(r'"((?:[^"\\]|\\.)*)"|([()])|([^\s()]+)')
+
+LIBRETRO_RAW_BASE = "https://raw.githubusercontent.com/libretro/libretro-database/master"
 
 
 @dataclass
@@ -101,14 +105,187 @@ def validate_rom_name(name: str) -> None:
         raise ValueError(f"DAT rom name is not a bare filename: {name!r}")
 
 
+def _tokenize_clrmamepro(text: str) -> list[str]:
+    tokens: list[str] = []
+    for m in _CMP_TOKEN_RE.finditer(text):
+        quoted, paren, bare = m.groups()
+        if quoted is not None:
+            tokens.append(quoted.replace('\\"', '"').replace("\\\\", "\\"))
+        elif paren is not None:
+            tokens.append(paren)
+        elif bare is not None:
+            tokens.append(bare)
+    return tokens
+
+
+def _parse_clrmamepro_block(tokens: list[str], idx: int) -> tuple[list[tuple[str, object]], int]:
+    """Parse key/value pairs inside a parenthesized ClrMamePro block starting after '('."""
+    items: list[tuple[str, object]] = []
+    n = len(tokens)
+    while idx < n:
+        tok = tokens[idx]
+        if tok == ")":
+            return items, idx + 1
+        key = tok.lower()
+        idx += 1
+        if idx >= n:
+            break
+        if tokens[idx] == "(":
+            sub, idx = _parse_clrmamepro_block(tokens, idx + 1)
+            items.append((key, sub))
+        elif tokens[idx] == ")":
+            continue
+        else:
+            items.append((key, tokens[idx]))
+            idx += 1
+    return items, idx
+
+
+def _parse_clrmamepro_dat(path: Path, raw_text: str) -> DatFile:
+    """Parse a ClrMamePro text DAT (No-Intro / Redump / libretro-database)."""
+    tokens = _tokenize_clrmamepro(raw_text)
+    idx = 0
+    n = len(tokens)
+    system_name = ""
+    games_by_name: dict[str, DatGame] = {}
+    roms_seen: dict[str, set[str]] = {}
+
+    while idx < n:
+        key = tokens[idx].lower()
+        idx += 1
+        if idx < n and tokens[idx] == "(":
+            block, idx = _parse_clrmamepro_block(tokens, idx + 1)
+        else:
+            continue
+
+        if key == "clrmamepro":
+            for bk, bv in block:
+                if bk == "name" and isinstance(bv, str) and bv.strip():
+                    system_name = bv.strip()
+                    break
+        elif key in ("game", "machine"):
+            gname = ""
+            rom_blocks: list[list[tuple[str, object]]] = []
+            for bk, bv in block:
+                if bk == "name" and isinstance(bv, str) and not gname:
+                    gname = bv.strip()
+                elif bk == "rom" and isinstance(bv, list):
+                    rom_blocks.append(bv)
+            if not gname or not rom_blocks:
+                continue
+
+            parsed_roms: list[DatRom] = []
+            for rb in rom_blocks:
+                fields: dict[str, str] = {}
+                for rk, rv in rb:
+                    if isinstance(rv, str) and rk not in fields:
+                        fields[rk] = rv
+                rom_name = (fields.get("name") or "").strip()
+                if not rom_name:
+                    continue
+                try:
+                    validate_rom_name(rom_name)
+                except ValueError:
+                    continue
+                size_raw = fields.get("size")
+                parsed_roms.append(DatRom(
+                    name=rom_name,
+                    size=int(size_raw) if size_raw and size_raw.strip().isdigit() else None,
+                    crc32=_hash_or_none(fields.get("crc") or fields.get("crc32")),
+                    md5=_hash_or_none(fields.get("md5")),
+                    sha1=_hash_or_none(fields.get("sha1")),
+                ))
+            if not parsed_roms:
+                continue
+
+            existing = games_by_name.get(gname)
+            if existing is None:
+                region, revision = parse_dat_name(gname)
+                existing = DatGame(name=gname, region=region, revision=revision, roms=[])
+                games_by_name[gname] = existing
+                roms_seen[gname] = set()
+            seen = roms_seen[gname]
+            for rom in parsed_roms:
+                if rom.name not in seen:
+                    seen.add(rom.name)
+                    existing.roms.append(rom)
+
+    if not system_name:
+        system_name = path.stem.strip()
+    if not system_name:
+        raise ValueError(f"{path}: not a DAT file (no header name)")
+    games = list(games_by_name.values())
+    if not games:
+        raise ValueError(f"{path}: DAT contains no games — refusing to ingest an empty catalog")
+    logger.info("Parsed ClrMamePro DAT %s: %s, %d games", path, system_name, len(games))
+    return DatFile(system_name=system_name, system_code=system_code_for(system_name), games=games)
+
+
+def libretro_dat_urls(spec: GameSystemSpec) -> list[str]:
+    """Candidate raw GitHub URLs in libretro-database for a system's official DAT."""
+    urls: list[str] = []
+    for header in spec.dat_headers:
+        encoded = quote(f"{header}.dat", safe="")
+        urls.append(f"{LIBRETRO_RAW_BASE}/metadat/{spec.dat_source}/{encoded}")
+        urls.append(f"{LIBRETRO_RAW_BASE}/dat/{encoded}")
+    return urls
+
+
+def download_system_dat(
+    spec: GameSystemSpec,
+    dest_dir: str | Path,
+    *,
+    http=None,
+    timeout: float = 25.0,
+) -> Path:
+    """Download one system's official No-Intro/Redump DAT from libretro-database."""
+    import requests as _requests
+
+    out_dir = Path(dest_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    target = out_dir / f"{spec.code}.dat"
+    last_error = "no DAT URL succeeded"
+
+    for url in libretro_dat_urls(spec):
+        try:
+            if http is not None:
+                resp = http.get(url, timeout=timeout)
+            else:
+                resp = _requests.get(url, timeout=timeout)
+            status = int(getattr(resp, "status_code", 0) or 0)
+            if status != 200:
+                last_error = f"HTTP {status} from {url}"
+                continue
+            text = resp.text if isinstance(getattr(resp, "text", None), str) else resp.content.decode("utf-8", errors="replace")
+            if "rom (" not in text and "<rom " not in text:
+                last_error = f"empty or unrecognized DAT from {url}"
+                continue
+            tmp = target.with_suffix(".dat.tmp")
+            tmp.write_text(text, encoding="utf-8")
+            tmp.replace(target)
+            logger.info("Downloaded %s DAT (%d bytes) from %s", spec.code, len(text), url)
+            return target
+        except Exception as exc:  # noqa: BLE001
+            last_error = f"{type(exc).__name__}: {exc}"
+            continue
+
+    raise RuntimeError(f"Could not download DAT for {spec.code}: {last_error}")
+
+
 def parse_dat(path: str | Path) -> DatFile:
-    """Parse one DAT XML file into a DatFile.
+    """Parse one DAT file (Logiqx XML or ClrMamePro text) into a DatFile.
 
     Raises ValueError on a file that is not a DAT (no header name, or a
     game with no roms) — a bad DAT must fail loudly at ingest, never
     half-load a catalog.
     """
-    tree = ET.parse(path)
+    dat_path = Path(path)
+    raw = dat_path.read_text(encoding="utf-8-sig", errors="replace")
+    stripped = raw.lstrip()
+    if stripped and not stripped.startswith("<"):
+        return _parse_clrmamepro_dat(dat_path, raw)
+
+    tree = ET.parse(dat_path)
     root = tree.getroot()
     header = root.find("header")
     system_name = ""

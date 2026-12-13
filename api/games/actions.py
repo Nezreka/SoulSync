@@ -141,6 +141,25 @@ def register_routes(bp):
             return jsonify({"error": "scan failed"}), 500
         return jsonify(preview)
 
+    @bp.route("/dats/sync", methods=["POST"])
+    @admin_only
+    def games_dats_sync():
+        from . import get_games_library, json_object_body
+
+        body, error = json_object_body()
+        if error is not None:
+            return error
+        system = (body.get("system") or "").strip() or None
+        force = bool(body.get("force", False))
+        try:
+            res = get_games_library().sync_dats(system=system, force=force)
+        except ValueError as err:
+            return jsonify({"error": str(err)}), 400
+        except Exception:
+            logger.exception("games DAT sync failed for %r", system)
+            return jsonify({"error": "DAT sync failed"}), 500
+        return jsonify(res)
+
     @bp.route("/import/unverified", methods=["GET"])
     @admin_only
     def games_import_unverified_list():

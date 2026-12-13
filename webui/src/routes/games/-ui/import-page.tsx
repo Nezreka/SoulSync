@@ -32,6 +32,7 @@ import {
   fetchGamesUnverifiedFiles,
   importGamesFolder,
   scanGamesImportFolder,
+  syncGamesDat,
 } from '../-games.api';
 import { formatBytes } from '../-games.format';
 import styles from './games-import.module.css';
@@ -200,6 +201,29 @@ export function GamesImportPage() {
     },
   });
 
+  const syncDatMut = useMutation({
+    mutationFn: (force: boolean) => syncGamesDat(system, force),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      const entry = res.systems[0];
+      window.showToast?.(
+        entry?.games
+          ? `${entry.system.toUpperCase()} DAT ready (${entry.games.toLocaleString()} titles).`
+          : `DAT catalog synced for ${system.toUpperCase()}.`,
+        'success',
+      );
+      if (activeFolder) {
+        scanMut.mutate({ folder: activeFolder, system });
+      }
+    },
+    onError: (err) => {
+      window.showToast?.(
+        err instanceof Error ? err.message : `Could not sync ${system.toUpperCase()} DAT catalog.`,
+        'error',
+      );
+    },
+  });
+
   const dismissUnverifiedMut = useMutation({
     mutationFn: (id: number) => deleteGamesUnverifiedFile(id),
     onSuccess: () => {
@@ -316,6 +340,15 @@ export function GamesImportPage() {
         subtitle="What is in your ROM import folder, verified against No-Intro & Redump DAT catalogs."
         actions={
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={syncDatMut.isPending}
+              title={`Download or refresh the No-Intro / Redump DAT catalog for ${system.toUpperCase()}`}
+              onClick={() => syncDatMut.mutate(true)}
+            >
+              {syncDatMut.isPending ? 'Syncing DAT…' : `Sync ${system.toUpperCase()} DAT`}
+            </Button>
             <button
               type="button"
               className={styles.iconButton}
@@ -474,13 +507,17 @@ export function GamesImportPage() {
             <Button
               type="button"
               variant="secondary"
-              disabled={!activeFolder || busy}
+              disabled={!activeFolder || busy || syncDatMut.isPending}
               onClick={() => scanMut.mutate({ folder: activeFolder, system })}
             >
               {scanMut.isPending ? 'Scanning…' : 'Preview scan'}
             </Button>
 
-            <Button type="submit" variant="primary" disabled={!activeFolder || busy}>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={!activeFolder || busy || syncDatMut.isPending}
+            >
               {importMut.isPending ? 'Importing…' : 'Import'}
             </Button>
           </form>

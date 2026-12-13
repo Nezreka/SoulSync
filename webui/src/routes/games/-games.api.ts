@@ -179,6 +179,19 @@ export async function scanGamesImportFolder(
   );
 }
 
+export async function syncGamesDat(
+  system?: string,
+  force = false,
+): Promise<{
+  systems: Array<{ system: string; synced: boolean; games?: number; roms?: number }>;
+  synced_count: number;
+  errors?: Array<{ system: string; error: string }>;
+}> {
+  return readJson(
+    apiClient.post('games/dats/sync', { json: { ...(system ? { system } : {}), force } }),
+  );
+}
+
 export function fetchGamesUnverifiedFiles(
   system?: string,
 ): Promise<{ items: GamesUnverifiedFileItem[]; count: number }> {

@@ -342,4 +342,60 @@ def test_games_import_folder_setting_and_default_scan_fallback(tmp_path):
             assert scan_resp.get_json()["counts"]["total"] == 0
 
 
+def test_clrmamepro_dat_auto_sync_on_import_preserves_wishlist(tmp_path):
+    """Scanning an un-ingested system auto-fetches its ClrMamePro DAT and preserves wishlist rows."""
+    import hashlib
+    import zlib
+
+    rom_bytes = b"CHRONO_TRIGGER_ROM_DATA" * 16
+    crc = f"{zlib.crc32(rom_bytes) & 0xFFFFFFFF:08X}"
+    md5 = hashlib.md5(rom_bytes).hexdigest().upper()
+    sha1 = hashlib.sha1(rom_bytes).hexdigest().upper()
+
+    cmp_dat = f'''clrmamepro (
+\tname "Nintendo - Super Nintendo Entertainment System"
+\tdescription "Nintendo - Super Nintendo Entertainment System"
+)
+
+game (
+\tname "Chrono Trigger (USA)"
+\tcomment "RPG classic"
+\trom ( name "Chrono Trigger (USA).sfc" size {len(rom_bytes)} crc {crc} md5 {md5} sha1 {sha1} )
+)
+'''
+
+    class _FakeResp:
+        status_code = 200
+        text = cmp_dat
+
+    class _FakeHttp:
+        def __init__(self):
+            self.urls: list[str] = []
+
+        def get(self, url, timeout=25.0):
+            self.urls.append(url)
+            return _FakeResp()
+
+    fake_http = _FakeHttp()
+    lib = GamesLibrary(str(tmp_path / "games_library.db"), http=fake_http)
+    dat_dir = tmp_path / "dats"
+    drop_dir = tmp_path / "import_drop"
+    drop_dir.mkdir()
+    (drop_dir / "chrono.sfc").write_bytes(rom_bytes)
+    lib.settings.update({"dat_folder": str(dat_dir), "import_folder": str(drop_dir)})
+
+    # Pre-existing wishlist stub must survive DAT sync
+    wish = lib.wishlist_title(name="Chrono Trigger (USA)", system="snes", igdb_id=1234)
+    assert wish["item"]["game_name"] == "Chrono Trigger (USA)"
+
+    # Preview scan auto-fetches & ingests SNES DAT without any manual setup
+    preview = lib.preview_import(drop_dir, "snes")
+    assert len(fake_http.urls) == 1
+    assert "Nintendo%20-%20Super%20Nintendo%20Entertainment%20System.dat" in fake_http.urls[0]
+    assert preview["counts"]["verified"] == 1
+    assert preview["items"][0]["game_name"] == "Chrono Trigger (USA)"
+    assert lib.db.wishlist_counts()["total"] == 1
+
+
+
 

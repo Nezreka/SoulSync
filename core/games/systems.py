@@ -255,10 +255,25 @@ _BY_HEADER: dict[str, GameSystemSpec] = {
 }
 
 
+_CODE_ALIASES: dict[str, str] = {
+    "gamecube": "gc",
+    "gcn": "gc",
+    "dreamcast": "dc",
+    "ps1": "psx",
+    "megadrive": "genesis",
+    "md": "genesis",
+    "tg16": "pce",
+    "sfc": "snes",
+    "fc": "nes",
+}
+
+
 def get_system_spec(code: str | None) -> GameSystemSpec | None:
     if not code:
         return None
-    return _BY_CODE.get(str(code).strip().lower())
+    norm = str(code).strip().lower()
+    norm = _CODE_ALIASES.get(norm, norm)
+    return _BY_CODE.get(norm)
 
 
 def is_system_excluded(code: str | None) -> bool:

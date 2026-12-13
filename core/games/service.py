@@ -13,6 +13,7 @@ are thin adapters over this layer.
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +43,7 @@ from database.games_database import GamesDatabase
 from utils.logging_config import get_logger
 
 logger = get_logger("games_service")
+_DAT_SYNC_LOCK = threading.Lock()
 
 
 class GamesLibrary:
@@ -1741,7 +1743,12 @@ class GamesLibrary:
         source = Path(source_folder)
         if not source.is_dir():
             raise ValueError(f"import folder is not a directory: {source_folder}")
-        report = import_folder(self.db, source, library_root, system)
+        from core.games.systems import get_system_spec
+
+        spec = get_system_spec(system)
+        canonical_system = spec.code if spec is not None else system
+        self.ensure_system_dat(canonical_system)
+        report = import_folder(self.db, source, library_root, canonical_system)
 
         def skipped_entry(result: ScanResult) -> dict:
             return {
@@ -1779,7 +1786,12 @@ class GamesLibrary:
         source = Path(source_folder)
         if not source.is_dir():
             raise ValueError(f"import folder is not a directory: {source_folder}")
-        results = scan_folder(self.db, source, system)
+        from core.games.systems import get_system_spec
+
+        spec = get_system_spec(system)
+        canonical_system = spec.code if spec is not None else system
+        self.ensure_system_dat(canonical_system)
+        results = scan_folder(self.db, source, canonical_system)
         items: list[dict] = []
         counts = {
             "total": len(results),
@@ -1893,6 +1905,140 @@ class GamesLibrary:
             dat_path, code, game_count, rom_count, watchlist_res["wishlisted_new"],
         )
         return {"system": code, "games": game_count, "roms": rom_count}
+
+    def _find_local_dat(self, spec) -> Path | None:
+        """Look for an existing .dat/.xml for ``spec`` in custom dat_folder or config/games_dats."""
+        candidates: list[Path] = []
+        if self.settings.dat_folder:
+            candidates.append(Path(self.settings.dat_folder))
+        candidates.append(Path("config/games_dats"))
+
+        wanted_stems = {spec.code.lower()} | {h.lower() for h in spec.dat_headers}
+        for root in candidates:
+            if not root.is_dir():
+                continue
+            direct = root / f"{spec.code}.dat"
+            if direct.is_file():
+                return direct
+            for ext in ("*.dat", "*.xml"):
+                for path in root.glob(ext):
+                    stem = path.stem.lower()
+                    if stem in wanted_stems or any(stem.startswith(h) for h in wanted_stems):
+                        return path
+        return None
+
+    def ensure_system_dat(self, system: str, *, force: bool = False) -> dict:
+        """Ensure a system's No-Intro/Redump DAT catalog is ingested.
+
+        DATs need zero user setup (docs/design-games.md §3): if a system has
+        no catalog rows yet, SoulSync checks the user's custom DAT folder and
+        local cache, then downloads the official DAT from libretro-database
+        and upserts it safely without touching existing wishlist/owned rows.
+        """
+        from core.games.systems import get_system_spec
+
+        spec = get_system_spec(system)
+        if spec is None:
+            return {"system": system, "synced": False, "already_ingested": False}
+
+        code = spec.code
+        existing_sid = self.db.system_id_for_code(code)
+        if existing_sid is not None and not force:
+            counts = self.db.catalog_counts(existing_sid)
+            if counts["roms"] > 0:
+                return {
+                    "system": code,
+                    "synced": False,
+                    "already_ingested": True,
+                    "games": counts["games"],
+                    "roms": counts["roms"],
+                }
+
+        with _DAT_SYNC_LOCK:
+            existing_sid = self.db.system_id_for_code(code)
+            if existing_sid is not None and not force:
+                counts = self.db.catalog_counts(existing_sid)
+                if counts["roms"] > 0:
+                    return {
+                        "system": code,
+                        "synced": False,
+                        "already_ingested": True,
+                        "games": counts["games"],
+                        "roms": counts["roms"],
+                    }
+
+            dat_path = None if force else self._find_local_dat(spec)
+            if dat_path is None:
+                cache_dir = (
+                    Path(self.settings.dat_folder)
+                    if self.settings.dat_folder
+                    else Path("config/games_dats")
+                )
+                try:
+                    dat_path = dat_module.download_system_dat(spec, cache_dir, http=self._http)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Auto-DAT fetch failed for %s: %s", code, exc)
+                    raise ValueError(
+                        f"Could not fetch DAT catalog for {spec.name} ({code}): {exc}"
+                    ) from exc
+
+            parsed = dat_module.parse_dat(dat_path)
+            system_id = self.db.upsert_system(code, spec.name, dat_source=spec.dat_source)
+            games = [
+                {
+                    "name": game.name,
+                    "region": game.region,
+                    "revision": game.revision,
+                    "roms": [
+                        {
+                            "name": rom.name,
+                            "size": rom.size,
+                            "crc32": rom.crc32,
+                            "md5": rom.md5,
+                            "sha1": rom.sha1,
+                        }
+                        for rom in game.roms
+                    ],
+                }
+                for game in parsed.games
+            ]
+            game_count, rom_count = self.db.sync_system_catalog(system_id, games)
+            try:
+                self.watchlist.scan_and_wishlist(system_code=code)
+            except Exception:  # noqa: BLE001
+                logger.debug("Post-DAT watchlist scan skipped for %s", code)
+            logger.info(
+                "Auto-synced DAT for %s (%s): %d games, %d roms",
+                code, dat_path.name, game_count, rom_count,
+            )
+            return {
+                "system": code,
+                "synced": True,
+                "already_ingested": False,
+                "games": game_count,
+                "roms": rom_count,
+            }
+
+    def sync_dats(self, *, system: str | None = None, force: bool = False) -> dict:
+        """Sync one system's DAT or all supported retro systems."""
+        from core.games.systems import SYSTEM_SPECS
+
+        if system:
+            res = self.ensure_system_dat(system, force=force)
+            return {"systems": [res], "synced_count": 1 if res.get("synced") else 0}
+
+        results = []
+        synced = 0
+        errors: list[dict] = []
+        for spec in SYSTEM_SPECS:
+            try:
+                r = self.ensure_system_dat(spec.code, force=force)
+                results.append(r)
+                if r.get("synced"):
+                    synced += 1
+            except Exception as exc:  # noqa: BLE001
+                errors.append({"system": spec.code, "error": str(exc)})
+        return {"systems": results, "synced_count": synced, "errors": errors}
 
     def scan(self, folder: str | Path, system: str = "snes") -> list[ScanResult]:
         """Identify/classify every ROM file under a folder."""

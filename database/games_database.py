@@ -233,6 +233,56 @@ class GamesDatabase:
             raise ValueError(f"DAT contains duplicate names: {error}") from error
         return len(games), rom_count
 
+    def sync_system_catalog(self, system_id: int, games: list[dict]) -> tuple[int, int]:
+        """Upsert a system's DAT catalog without deleting existing wishlist/owned rows.
+
+        Used when auto-syncing or updating official No-Intro/Redump DATs so
+        existing ``game_wishlist``, ``game_owned_files``, ``game_metadata``,
+        and ``game_art`` links are preserved, and any previously created
+        wishlist stub matching a DAT entry is promoted to ``catalog_source='dat'``.
+        """
+        if not games:
+            raise ValueError("refusing to sync a catalog with an empty DAT")
+        for game in games:
+            for rom in game.get("roms", []):
+                _require_bare_rom_name(rom["name"])
+        rom_count = 0
+        with self.connect() as conn:
+            for game in games:
+                conn.execute(
+                    "INSERT INTO games (system_id, name, region, revision, catalog_source) "
+                    "VALUES (?, ?, ?, ?, 'dat') "
+                    "ON CONFLICT(system_id, name) DO UPDATE SET "
+                    "region = COALESCE(excluded.region, games.region), "
+                    "revision = COALESCE(excluded.revision, games.revision), "
+                    "catalog_source = 'dat'",
+                    (system_id, game["name"], game.get("region"), game.get("revision")),
+                )
+                row = conn.execute(
+                    "SELECT id FROM games WHERE system_id = ? AND name = ?",
+                    (system_id, game["name"]),
+                ).fetchone()
+                game_id = int(row["id"])
+                for rom in game.get("roms", []):
+                    conn.execute(
+                        "INSERT INTO game_roms (game_id, name, size, crc32, md5, sha1) "
+                        "VALUES (?, ?, ?, ?, ?, ?) "
+                        "ON CONFLICT(game_id, name) DO UPDATE SET "
+                        "size = excluded.size, crc32 = excluded.crc32, "
+                        "md5 = excluded.md5, sha1 = excluded.sha1",
+                        (
+                            game_id,
+                            rom["name"],
+                            rom.get("size"),
+                            rom.get("crc32"),
+                            rom.get("md5"),
+                            rom.get("sha1"),
+                        ),
+                    )
+                    rom_count += 1
+            conn.commit()
+        return len(games), rom_count
+
     # ── catalog reads ───────────────────────────────────────────────────
     def find_rom(
         self,
