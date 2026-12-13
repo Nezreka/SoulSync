@@ -12,7 +12,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { Button } from '@/components/form/form';
 import { PageFrame } from '@/components/page-header';
@@ -52,6 +52,14 @@ export function GameCompanyPage({ name }: { name: string }) {
   const [sortBy, setSortBy] = useState<SortKey>('rating');
   const [getTarget, setGetTarget] = useState<GameGetTarget | null>(null);
   const [logoFailed, setLogoFailed] = useState(false);
+
+  // Reset per-studio UI state when navigating between parent/subsidiary studio pages
+  useEffect(() => {
+    setRoleFilter('all');
+    setConsoleFilter('all');
+    setOwnedOnly(false);
+    setLogoFailed(false);
+  }, [name]);
 
   const detail = useQuery({
     queryKey: ['games', 'company', name],
@@ -190,7 +198,17 @@ export function GameCompanyPage({ name }: { name: string }) {
 
               <div className={styles.heroBody}>
                 <div className={styles.eyebrow}>
-                  <Badge tone="neutral">Game Studio</Badge>
+                  <Badge tone="neutral">
+                    {data.stats.developed_count > 0 && data.stats.published_count > 0
+                      ? 'Developer & Publisher'
+                      : data.stats.developed_count > 0
+                        ? 'Game Developer'
+                        : data.stats.published_count > 0
+                          ? 'Game Publisher'
+                          : company.subsidiaries.length > 0
+                            ? 'Parent Company'
+                            : 'Game Studio'}
+                  </Badge>
                   {company.founded_year ? <span>Founded {company.founded_year}</span> : null}
                   {company.parent ? (
                     <Link
@@ -212,48 +230,62 @@ export function GameCompanyPage({ name }: { name: string }) {
                     <strong>{data.stats.total_games}</strong> retro title
                     {data.stats.total_games === 1 ? '' : 's'}
                   </span>
-                  <span>
-                    <strong>{data.stats.developed_count}</strong> developed
-                  </span>
-                  <span>
-                    <strong>{data.stats.published_count}</strong> published
-                  </span>
+                  {data.stats.developed_count > 0 ? (
+                    <span>
+                      <strong>{data.stats.developed_count}</strong> developed
+                    </span>
+                  ) : null}
+                  {data.stats.published_count > 0 ? (
+                    <span>
+                      <strong>{data.stats.published_count}</strong> published
+                    </span>
+                  ) : null}
                   <span>
                     <strong>{data.stats.owned_games}</strong> owned
                   </span>
                 </div>
 
                 <div className={styles.actions}>
-                  <Button
-                    variant={data.watchlist.developer_watched ? 'secondary' : 'primary'}
-                    disabled={toggleWatchMut.isPending}
-                    onClick={() =>
-                      toggleWatchMut.mutate({
-                        kind: 'developer',
-                        watchId: data.watchlist.developer_watch_id,
-                        target: company.name,
-                      })
-                    }
-                  >
-                    {data.watchlist.developer_watched
-                      ? '✓ Watchlisted as Developer'
-                      : '+ Watchlist Developer'}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    disabled={toggleWatchMut.isPending}
-                    onClick={() =>
-                      toggleWatchMut.mutate({
-                        kind: 'publisher',
-                        watchId: data.watchlist.publisher_watch_id,
-                        target: company.name,
-                      })
-                    }
-                  >
-                    {data.watchlist.publisher_watched
-                      ? '✓ Watchlisted as Publisher'
-                      : '+ Watchlist Publisher'}
-                  </Button>
+                  {data.stats.developed_count > 0 ||
+                  data.watchlist.developer_watched ||
+                  data.stats.published_count === 0 ? (
+                    <Button
+                      variant={data.watchlist.developer_watched ? 'secondary' : 'primary'}
+                      disabled={toggleWatchMut.isPending}
+                      onClick={() =>
+                        toggleWatchMut.mutate({
+                          kind: 'developer',
+                          watchId: data.watchlist.developer_watch_id,
+                          target: company.name,
+                        })
+                      }
+                    >
+                      {data.watchlist.developer_watched
+                        ? '✓ Watchlisted as Developer'
+                        : '+ Watchlist Developer'}
+                    </Button>
+                  ) : null}
+                  {data.stats.published_count > 0 || data.watchlist.publisher_watched ? (
+                    <Button
+                      variant={
+                        data.stats.developed_count === 0 && !data.watchlist.publisher_watched
+                          ? 'primary'
+                          : 'secondary'
+                      }
+                      disabled={toggleWatchMut.isPending}
+                      onClick={() =>
+                        toggleWatchMut.mutate({
+                          kind: 'publisher',
+                          watchId: data.watchlist.publisher_watch_id,
+                          target: company.name,
+                        })
+                      }
+                    >
+                      {data.watchlist.publisher_watched
+                        ? '✓ Watchlisted as Publisher'
+                        : '+ Watchlist Publisher'}
+                    </Button>
+                  ) : null}
                   {company.websites.slice(0, 1).map((w) => (
                     <a
                       key={w.url}
@@ -492,6 +524,18 @@ export function GameCompanyPage({ name }: { name: string }) {
                             <>
                               <span>·</span>
                               <span>{yr}</span>
+                            </>
+                          ) : null}
+                          {g.roles.length > 0 ? (
+                            <>
+                              <span>·</span>
+                              <span>
+                                {g.roles.includes('developer') && g.roles.includes('publisher')
+                                  ? 'Dev & Pub'
+                                  : g.roles.includes('developer')
+                                    ? 'Developed'
+                                    : 'Published'}
+                              </span>
                             </>
                           ) : null}
                         </span>
