@@ -1788,11 +1788,14 @@
     function loadAccess(force) {
         var pid = profileId();
         if (!force && accessCache.data && accessCache.pid === pid) return Promise.resolve(accessCache.data);
-        if (accessCache.inflight) return accessCache.inflight;
-        accessCache.inflight = fetch('/api/video/requests/options', { headers: { 'Accept': 'application/json' } })
+        // a forced load (the profile changed) never reuses an answer already on
+        // its way: that one was asked for whoever was signed in before, often
+        // nobody yet at boot. only the newest ask may keep its answer.
+        if (accessCache.inflight && !force) return accessCache.inflight;
+        var ask = fetch('/api/video/requests/options', { headers: { 'Accept': 'application/json' } })
             .then(function (r) { return r.ok ? r.json() : null; })
             .then(function (d) {
-                if (d && d.success) {
+                if (accessCache.inflight === ask && d && d.success) {
                     accessCache.data = { modes: d.modes || {}, moderator: !!d.moderator };
                     accessCache.pid = pid;
                     document.dispatchEvent(new CustomEvent('soulsync:video-access-ready'));
@@ -1800,8 +1803,13 @@
                 return accessCache.data;
             })
             .catch(function () { return accessCache.data; })
-            .then(function (v) { accessCache.inflight = null; return v; });
-        return accessCache.inflight;
+            .then(function (v) {
+                if (accessCache.inflight !== ask) return accessCache.inflight || accessCache.data;
+                accessCache.inflight = null;
+                return v;
+            });
+        accessCache.inflight = ask;
+        return ask;
     }
     function kindKey(kind) {
         return kind === 'movie' ? 'movie' : kind === 'youtube' ? 'youtube' : 'show';
