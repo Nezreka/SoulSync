@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = { kind: null as string | null, status: 'idle' };
 let videoOpenFlag = false;
@@ -11,8 +11,14 @@ vi.mock('../playback/use-player', () => ({
   useVideoOpen: () => [videoOpenFlag, () => {}],
 }));
 
-import { ScreensaverHost } from './screensaver';
+import { preloadScreensaver, ScreensaverHost } from './screensaver';
 import { closeScreensaver, openScreensaver } from './store';
+
+// the scene's code loads on demand (overlay.tsx): in before any test, so the
+// host renders it at once, as it does once it has loaded in the app
+beforeAll(async () => {
+  await preloadScreensaver();
+});
 
 beforeEach(() => {
   // jsdom has no matchMedia; the overlay asks it about reduced motion
