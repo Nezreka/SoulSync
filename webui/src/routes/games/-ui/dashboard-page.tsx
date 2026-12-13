@@ -5,13 +5,18 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 
 import { PageFrame, PageHeader } from '@/components/page-header';
-import { Skeleton } from '@/components/primitives';
+import { Badge, Skeleton } from '@/components/primitives';
 
-import { fetchGamesDashboard, fetchGamesSetup, importGamesFolder } from '../-games.api';
+import {
+  fetchGamesDashboard,
+  fetchGamesSetup,
+  importGamesFolder,
+  startGameSession,
+} from '../-games.api';
 import { completenessPct } from '../-games.format';
 import styles from './games.module.css';
 
@@ -87,8 +92,26 @@ function ImportPanel() {
 }
 
 export function GamesDashboardPage() {
+  const navigate = useNavigate();
   const dashboard = useQuery({ queryKey: ['games', 'dashboard'], queryFn: fetchGamesDashboard });
   const data = dashboard.data;
+
+  const resumeMut = useMutation({
+    mutationFn: (gameId: number) =>
+      startGameSession({ game_id: gameId, client_kind: 'desktop', instant_resume: true }),
+    onSuccess: (res) => {
+      if (res.toast) window.showToast?.(res.toast, 'info');
+      void navigate({ to: '/games/play/$sessionId', params: { sessionId: res.session.id } });
+    },
+    onError: (err) => {
+      window.showToast?.(
+        err instanceof Error
+          ? err.message
+          : 'Could not resume game — check Cores and BIOS in Settings.',
+        'error',
+      );
+    },
+  });
 
   return (
     <PageFrame>
@@ -134,7 +157,82 @@ export function GamesDashboardPage() {
           </div>
         )}
 
-        {data && (data.wishlist || data.downloads) ? (
+        {data && data.bios_warnings && data.bios_warnings.length > 0 ? (
+          <div className={styles.warningBanner}>
+            Missing or unverified BIOS for{' '}
+            <b>{data.bios_warnings.map((w) => w.system_name).join(', ')}</b>.{' '}
+            <Link to="/games/settings">Open BIOS checklist</Link>
+          </div>
+        ) : null}
+
+        {data && data.watching_now && data.watching_now.length > 0 ? (
+          <>
+            <h2 className={styles.sectionTitle}>Watching now</h2>
+            <ul className={styles.recentList}>
+              {data.watching_now.map((sess) => (
+                <li key={sess.id} className={styles.recentRow}>
+                  <span className={styles.recentGame}>
+                    {sess.game_name} · <Badge tone="success">{sess.state}</Badge>
+                  </span>
+                  <div className={styles.actionRow}>
+                    <span className={styles.recentMeta}>
+                      {sess.viewer_count} watching · CPU {sess.cpu_cost_pct}%
+                    </span>
+                    <Link
+                      className={styles.buttonPlain}
+                      to="/games/watch/$sessionId"
+                      params={{ sessionId: sess.id }}
+                    >
+                      Watch
+                    </Link>
+                    <Link
+                      className={styles.button}
+                      to="/games/play/$sessionId"
+                      params={{ sessionId: sess.id }}
+                    >
+                      Open
+                    </Link>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
+
+        {data && data.continue_playing && data.continue_playing.length > 0 ? (
+          <>
+            <h2 className={styles.sectionTitle}>Continue playing</h2>
+            <ul className={styles.recentList}>
+              {data.continue_playing.map((entry) => (
+                <li key={entry.game_id} className={styles.recentRow}>
+                  <Link
+                    className={styles.recentGame}
+                    to="/games/library/$gameId"
+                    params={{ gameId: String(entry.game_id) }}
+                  >
+                    {entry.game_name}
+                  </Link>
+                  <div className={styles.actionRow}>
+                    <span className={styles.recentMeta}>
+                      {entry.system.toUpperCase()}
+                      {entry.has_instant_resume ? ' · Instant Resume ready' : ' · Battery save'}
+                    </span>
+                    <button
+                      className={styles.button}
+                      type="button"
+                      disabled={resumeMut.isPending}
+                      onClick={() => resumeMut.mutate(entry.game_id)}
+                    >
+                      Continue
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
+
+        {data && (data.wishlist || data.downloads || data.server_load) ? (
           <div className={styles.summaryStrip}>
             <div className={styles.summaryStats}>
               {data.wishlist ? (
@@ -150,6 +248,13 @@ export function GamesDashboardPage() {
                   {data.downloads.verifications_failed
                     ? ` · ${data.downloads.verifications_failed} hash failed`
                     : ''}
+                </span>
+              ) : null}
+              {data.server_load ? (
+                <span>
+                  Sessions: <b>{data.server_load.active_sessions}</b>/
+                  {data.server_load.max_concurrent_sessions} · CPU{' '}
+                  <b>{data.server_load.cpu_load_pct}%</b>
                 </span>
               ) : null}
             </div>

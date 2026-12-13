@@ -1,0 +1,970 @@
+"""First-class Play Sessions, Handoff State Machine, Co-op & Social Play (§6, §7, §8).
+
+Every play session is a first-class server object from day one:
+- Concurrency governance (``max_concurrent_sessions``), BIOS verification gate,
+  user-downloaded core check, multi-disc ``.m3u`` launch, Instant Resume with
+  version-tagged save-state safety.
+- Watching Now live sessions feed + LL-HLS/fMP4 spectating (Opus→AAC transcode
+  activated lazily only while watchers > 0).
+- Explicit Handoff state machine:
+    ``HOST_DRIVING -> HELP_OPEN -> PREFLIGHT_LOCKED -> GUEST_DRIVING
+      -> HOST_DRIVING | PARKED``
+  with all 5 mandatory invariants (§8):
+    1. Zero-input transition frame on every driver change
+    2. Host reclaim threshold (digital button OR analog >50% held >120 ms)
+    3. Monotonic ``handoff_epoch`` fencing (stale packets dropped)
+    4. RAM-buffered async insurance state snapshot on handoff tick
+    5. 3-slot insurance ring buffer per session
+- Co-op slots P2–P4 gated on IGDB player-count / multiplayer metadata, with
+  Run-Ahead automatically disabled whenever >1 slot is bound.
+- Per-profile permissions (play, watch, request_control, join_coop), session
+  chat + quick actions, and per-profile controller profiles.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from core.games.bios import stage_verified_bios
+from core.games.clients import normalize_client_kind, require_play_capable
+from core.games.cores import GamesCoreManager
+from core.games.emu_host import EmuHostHandle, spawn_emu_host
+from core.games.organization import clean_game_title, maybe_write_multidisc_m3u, sanitize_component
+from core.games.saves import GamesSaveManager
+from core.games.settings import GamesSettings
+from core.games.systems import is_disc_system
+from database.games_database import GamesDatabase
+from utils.logging_config import get_logger
+
+logger = get_logger("games_sessions")
+
+# Handoff states (§8).
+HANDOFF_HOST_DRIVING = "HOST_DRIVING"
+HANDOFF_HELP_OPEN = "HELP_OPEN"
+HANDOFF_PREFLIGHT_LOCKED = "PREFLIGHT_LOCKED"
+HANDOFF_GUEST_DRIVING = "GUEST_DRIVING"
+HANDOFF_PARKED = "PARKED"
+
+# Preflight latency ceiling (ms) for interactive control (§8).
+MAX_INTERACTIVE_RTT_MS = 120.0
+# Host reclaim thresholds (§8 Invariant #2).
+ANALOG_AXIS_MAX = 32767
+ANALOG_RECLAIM_THRESHOLD = int(ANALOG_AXIS_MAX * 0.5)  # 50% deflection
+ANALOG_RECLAIM_HOLD_MS = 120
+# Guest idle thresholds (§8 step 5).
+IDLE_WARNING_SECONDS = 45.0
+IDLE_RETURN_SECONDS = 60.0
+
+QUICK_ACTIONS = (
+    {"id": "ask_help", "label": "Ask for help"},
+    {"id": "can_help", "label": "I can help"},
+    {"id": "gg", "label": "GG!"},
+    {"id": "nice", "label": "Nice move!"},
+)
+
+
+class ConcurrencyLimitError(RuntimeError):
+    """Raised when active play sessions have reached ``max_concurrent_sessions``."""
+
+
+class SessionPermissionError(PermissionError):
+    """Raised when a profile lacks permission for watch / handoff / co-op / play."""
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def evaluate_host_reclaim(
+    buttons_mask: int, axes: tuple[int, int, int, int] = (0, 0, 0, 0), axis_held_ms: int = 0
+) -> bool:
+    """§8 Invariant #2: any digital press OR analog axis >50% held >120 ms."""
+    if int(buttons_mask or 0) != 0:
+        return True
+    if int(axis_held_ms or 0) > ANALOG_RECLAIM_HOLD_MS:
+        return any(abs(int(a)) > ANALOG_RECLAIM_THRESHOLD for a in axes)
+    return False
+
+
+def grade_latency(rtt_ms: float) -> dict[str, Any]:
+    """Grade one participant's latency truthfully (never conflated with bandwidth, §6/§8)."""
+    rtt = max(0.0, float(rtt_ms))
+    if rtt <= 25.0:
+        return {"grade": "excellent", "playable": True, "rtt_ms": rtt, "reason": "LAN-class latency"}
+    if rtt <= 65.0:
+        return {"grade": "good", "playable": True, "rtt_ms": rtt, "reason": "Responsive for interactive play"}
+    if rtt <= MAX_INTERACTIVE_RTT_MS:
+        return {"grade": "fair", "playable": True, "rtt_ms": rtt, "reason": "Playable with slight input delay"}
+    return {
+        "grade": "watch_only",
+        "playable": False,
+        "rtt_ms": rtt,
+        "reason": f"Latency {rtt:.0f} ms exceeds {int(MAX_INTERACTIVE_RTT_MS)} ms limit — watch-only",
+    }
+
+
+class GamesSessionManager:
+    """Owns active sessions, emulator host handles, handoff FSM, co-op, chat & permissions."""
+
+    def __init__(
+        self,
+        db: GamesDatabase,
+        settings: GamesSettings,
+        cores: GamesCoreManager,
+        saves: GamesSaveManager,
+        *,
+        allow_native_host: bool = True,
+    ):
+        self.db = db
+        self.settings = settings
+        self.cores = cores
+        self.saves = saves
+        self._allow_native_host = allow_native_host
+        self._lock = threading.Lock()
+        self._hosts: dict[str, EmuHostHandle] = {}
+
+    # ── Permissions (§8) ────────────────────────────────────────────────
+    def get_permissions(self, profile_id: int) -> dict[str, Any]:
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM game_permissions WHERE profile_id = ?", (int(profile_id),)
+            ).fetchone()
+        if row is None:
+            return {
+                "profile_id": int(profile_id),
+                "can_play": True,
+                "can_watch": True,
+                "can_request_control": True,
+                "can_join_coop": True,
+            }
+        return {
+            "profile_id": int(row["profile_id"]),
+            "can_play": bool(row["can_play"]),
+            "can_watch": bool(row["can_watch"]),
+            "can_request_control": bool(row["can_request_control"]),
+            "can_join_coop": bool(row["can_join_coop"]),
+        }
+
+    def set_permissions(self, profile_id: int, fields: dict[str, Any]) -> dict[str, Any]:
+        cur = self.get_permissions(profile_id)
+        for key in ("can_play", "can_watch", "can_request_control", "can_join_coop"):
+            if key in fields:
+                cur[key] = bool(fields[key])
+        with self.db.connect() as conn:
+            conn.execute(
+                "INSERT INTO game_permissions "
+                "(profile_id, can_play, can_watch, can_request_control, can_join_coop, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP) "
+                "ON CONFLICT(profile_id) DO UPDATE SET "
+                "can_play = excluded.can_play, can_watch = excluded.can_watch, "
+                "can_request_control = excluded.can_request_control, "
+                "can_join_coop = excluded.can_join_coop, updated_at = CURRENT_TIMESTAMP",
+                (
+                    int(profile_id),
+                    1 if cur["can_play"] else 0,
+                    1 if cur["can_watch"] else 0,
+                    1 if cur["can_request_control"] else 0,
+                    1 if cur["can_join_coop"] else 0,
+                ),
+            )
+            conn.commit()
+        return cur
+
+    # ── Controller Profiles (§6) ────────────────────────────────────────
+    def list_controller_profiles(self, profile_id: int) -> list[dict[str, Any]]:
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM game_controller_profiles WHERE profile_id = ? ORDER BY system_code, name",
+                (int(profile_id),),
+            ).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["mapping"] = json.loads(d.pop("mapping_json") or "{}")
+            d["rumble_enabled"] = bool(d["rumble_enabled"])
+            out.append(d)
+        return out
+
+    def save_controller_profile(
+        self,
+        profile_id: int,
+        *,
+        name: str,
+        system_code: str = "default",
+        mapping: dict[str, Any] | None = None,
+        rumble_enabled: bool = True,
+    ) -> dict[str, Any]:
+        clean_name = str(name or "").strip()
+        if not clean_name:
+            raise ValueError("controller profile name is required")
+        sys_code = str(system_code or "default").strip().lower() or "default"
+        with self.db.connect() as conn:
+            conn.execute(
+                "INSERT INTO game_controller_profiles "
+                "(profile_id, system_code, name, mapping_json, rumble_enabled, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP) "
+                "ON CONFLICT(profile_id, system_code, name) DO UPDATE SET "
+                "mapping_json = excluded.mapping_json, "
+                "rumble_enabled = excluded.rumble_enabled, "
+                "updated_at = CURRENT_TIMESTAMP",
+                (int(profile_id), sys_code, clean_name, json.dumps(mapping or {}), 1 if rumble_enabled else 0),
+            )
+            row = conn.execute(
+                "SELECT * FROM game_controller_profiles "
+                "WHERE profile_id = ? AND system_code = ? AND name = ?",
+                (int(profile_id), sys_code, clean_name),
+            ).fetchone()
+            conn.commit()
+        d = dict(row)
+        d["mapping"] = json.loads(d.pop("mapping_json") or "{}")
+        d["rumble_enabled"] = bool(d["rumble_enabled"])
+        return d
+
+    # ── IGDB Multiplayer / Co-op Gate (§8) ──────────────────────────────
+    def max_coop_slots(self, game_id: int) -> int:
+        meta = self.db.get_metadata(game_id) or {}
+        offline = int(meta.get("max_players_offline") or 0)
+        coop = bool(meta.get("coop"))
+        split = bool(meta.get("splitscreen"))
+        if offline >= 2:
+            return min(4, offline)
+        if coop or split:
+            return 2
+        return 1
+
+    # ── Launch / Pause / Park / Resume / End (§6, §7, §8, §9) ───────────
+    def active_session_count(self) -> int:
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM game_sessions WHERE state IN ('playing', 'paused')"
+            ).fetchone()
+        return int(row["n"])
+
+    def _resolve_launch_target(self, game_id: int, system_code: str) -> tuple[str, int]:
+        owned = self.db.owned_files_for_game(game_id)
+        if not owned:
+            raise ValueError("Game is not owned yet — acquire or import verified ROMs before playing.")
+        disc_count = len(owned)
+        if disc_count >= 2 and is_disc_system(system_code):
+            # §9: always launch the unified .m3u for multi-disc games.
+            m3u = maybe_write_multidisc_m3u(self.db, game_id)
+            if m3u is not None:
+                return str(m3u), disc_count
+            first_parent = Path(owned[0]["path"]).parent
+            game = self.db.get_game(game_id) or {"name": f"game_{game_id}"}
+            m3u_name = f"{sanitize_component(clean_game_title(game['name']))}.m3u"
+            return str(first_parent / m3u_name), disc_count
+        return str(owned[0]["path"]), disc_count
+
+    def start_session(
+        self,
+        game_id: int,
+        *,
+        host_profile_id: int = 1,
+        client_kind: str = "desktop",
+        instant_resume: bool = True,
+    ) -> dict[str, Any]:
+        """Start (or Instant-Resume) a server-hosted play session."""
+        kind = require_play_capable(client_kind)
+        perms = self.get_permissions(host_profile_id)
+        if not perms["can_play"]:
+            raise SessionPermissionError("This profile does not have permission to start play sessions.")
+
+        game = self.db.get_game(game_id)
+        if game is None:
+            raise ValueError(f"game {game_id} not found")
+        system_code = str(game["system"])
+
+        # Concurrency governance (§6).
+        cap = self.settings.max_concurrent_sessions
+        running = self.active_session_count()
+        if running >= cap:
+            raise ConcurrencyLimitError(
+                f"Maximum concurrent sessions reached ({running}/{cap}). End or park an active session first."
+            )
+
+        # BIOS verification gate (§9) — blocks launch if required BIOS missing/wrong.
+        staging_dir = self.saves.saves_dir / "bios_staging" / system_code
+        stage_verified_bios(system_code, self.settings.bios_folder, staging_dir)
+
+        # Core installation check (§12) — zero bundled cores, routes to Settings if missing.
+        core_info = self.cores.resolve_core_for_game(game_id, system_code)
+        spec = core_info["spec"]
+        core_id = spec.core_id
+        version_hash = str(core_info["version_hash"])
+
+        launch_path, disc_count = self._resolve_launch_target(game_id, system_code)
+
+        # Run-Ahead frame count (per-game override -> Tier 1 default if enabled & verified).
+        override = core_info.get("override") or {}
+        if override.get("run_ahead_frames") is not None:
+            req_ra = int(override["run_ahead_frames"])
+        elif spec.tier == "tier1" and self.settings.default_run_ahead_tier1:
+            req_ra = spec.default_run_ahead_frames
+        else:
+            req_ra = 0
+
+        session_id = uuid.uuid4().hex
+        host = spawn_emu_host(
+            session_id=session_id,
+            system_code=system_code,
+            core_id=core_id,
+            core_path=core_info["installed_path"],
+            rom_launch_path=launch_path,
+            serialization_verified=core_info["serialization_verified"],
+            requested_run_ahead=req_ra,
+            allow_native=self._allow_native_host,
+        )
+
+        # Instant Resume (§6 + §7): check core version tag before loading state!
+        resume_toast: str | None = None
+        resumed_from: str = "cold_boot"
+        if instant_resume:
+            res = self.saves.latest_instant_resume(
+                host_profile_id,
+                game_id,
+                current_core_id=core_id,
+                current_core_version_hash=version_hash,
+            )
+            if res.get("loaded") and res.get("payload"):
+                host.load_state_bytes(res["payload"])
+                resumed_from = "instant_resume"
+            elif res.get("skipped_version_mismatch"):
+                resume_toast = res.get("toast")
+                resumed_from = "sram_after_core_update"
+            elif self.saves.read_sram(host_profile_id, game_id) is not None:
+                resumed_from = "sram"
+
+        slots = {
+            "1": {
+                "profile_id": int(host_profile_id),
+                "client_kind": kind,
+                "local": True,
+                "connected_at": _utc_now(),
+            }
+        }
+        cpu_est = 12.0 if spec.tier == "tier1" else 42.0
+        if host.effective_run_ahead > 0:
+            cpu_est += 6.0 * host.effective_run_ahead
+
+        with self._lock:
+            self._hosts[session_id] = host
+
+        with self.db.connect() as conn:
+            conn.execute(
+                "INSERT INTO game_sessions "
+                "(id, game_id, system_code, core_id, core_version_hash, host_profile_id, "
+                "host_client_kind, state, handoff_state, handoff_epoch, driver_profile_id, "
+                "active_disc_index, disc_count, run_ahead_active, cpu_cost_pct, gpu_encode_pct, "
+                "bitrate_kbps, slots_json, viewers_json, telemetry_json) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, 'playing', ?, 1, ?, 0, ?, ?, ?, ?, ?, ?, '[]', ?)",
+                (
+                    session_id,
+                    int(game_id),
+                    system_code,
+                    core_id,
+                    version_hash,
+                    int(host_profile_id),
+                    kind,
+                    HANDOFF_HOST_DRIVING,
+                    int(host_profile_id),
+                    disc_count,
+                    host.effective_run_ahead,
+                    cpu_est,
+                    8.0,
+                    18000,
+                    json.dumps(slots),
+                    json.dumps({"rtt_ms": 0.0, "decode_ms": 4.0, "jitter_ms": 0.5, "packet_loss_pct": 0.0}),
+                ),
+            )
+            conn.commit()
+
+        session = self.get_session(session_id)
+        return {
+            "session": session,
+            "resumed_from": resumed_from,
+            "toast": resume_toast,
+            "encode": host.encode_config(),
+            "ice_servers": self.settings.ice_servers(),
+            "webrtc": {
+                "signaling_mode": "p2p_connect_ssync",
+                "playout_delay_hint_s": 0.0,
+                "data_channel": {"label": "soulsync-input", "ordered": False, "maxRetransmits": 0},
+            },
+        }
+
+    def get_host(self, session_id: str) -> EmuHostHandle | None:
+        with self._lock:
+            return self._hosts.get(session_id)
+
+    def get_session(self, session_id: str) -> dict[str, Any] | None:
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT s.*, g.name AS game_name, sys.name AS system_name "
+                "FROM game_sessions s "
+                "JOIN games g ON g.id = s.game_id "
+                "JOIN game_systems sys ON sys.id = g.system_id "
+                "WHERE s.id = ?",
+                (session_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return self._format_session(dict(row))
+
+    def list_sessions(self, *, active_only: bool = True) -> list[dict[str, Any]]:
+        sql = (
+            "SELECT s.*, g.name AS game_name, sys.name AS system_name "
+            "FROM game_sessions s "
+            "JOIN games g ON g.id = s.game_id "
+            "JOIN game_systems sys ON sys.id = g.system_id "
+        )
+        if active_only:
+            sql += "WHERE s.state IN ('playing', 'paused') "
+        sql += "ORDER BY s.started_at DESC"
+        with self.db.connect() as conn:
+            rows = conn.execute(sql).fetchall()
+        return [self._format_session(dict(r)) for r in rows]
+
+    def _format_session(self, row: dict[str, Any]) -> dict[str, Any]:
+        host = self.get_host(row["id"])
+        slots = json.loads(row.pop("slots_json") or "{}")
+        viewers = json.loads(row.pop("viewers_json") or "[]")
+        telemetry = json.loads(row.pop("telemetry_json") or "{}")
+        max_slots = self.max_coop_slots(int(row["game_id"]))
+        boxart = self.db.art_for(int(row["game_id"]), "boxart")
+        return {
+            **row,
+            "slots": slots,
+            "viewers": viewers,
+            "viewer_count": len(viewers),
+            "telemetry": telemetry,
+            "max_players": max_slots,
+            "coop_available": max_slots >= 2,
+            "encode": host.encode_config() if host else None,
+            "hls_url": f"/api/games/sessions/{row['id']}/hls/index.m3u8",
+            "insurance_checkpoints": self.saves.list_insurance(row["id"]),
+            "boxart_path": boxart["local_path"] if boxart else None,
+        }
+
+    def pause_or_park(self, session_id: str, *, park: bool = False) -> dict[str, Any]:
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("session not found")
+        host = self.get_host(session_id)
+        if host is not None:
+            # Snapshot Instant Resume state on pause/park (§6).
+            payload = host.capture_state_bytes()
+            self.saves.save_state(
+                profile_id=int(sess["host_profile_id"]),
+                game_id=int(sess["game_id"]),
+                core_id=sess["core_id"],
+                core_version_hash=sess["core_version_hash"],
+                payload=payload,
+                kind="instant_resume",
+                slot=0,
+                session_id=session_id,
+                label="Instant Resume",
+            )
+            host.paused = True
+            if park:
+                host.stop()
+                with self._lock:
+                    self._hosts.pop(session_id, None)
+
+        new_state = "parked" if park else "paused"
+        new_handoff = HANDOFF_PARKED if park else sess["handoff_state"]
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE game_sessions SET state = ?, handoff_state = ?, last_activity_at = CURRENT_TIMESTAMP "
+                "WHERE id = ?",
+                (new_state, new_handoff, session_id),
+            )
+            conn.commit()
+        return self.get_session(session_id) or {}
+
+    def end_session(self, session_id: str, *, save_sram: bytes | None = None) -> dict[str, Any]:
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("session not found")
+        host = self.get_host(session_id)
+        if host is not None:
+            payload = host.capture_state_bytes()
+            self.saves.save_state(
+                profile_id=int(sess["host_profile_id"]),
+                game_id=int(sess["game_id"]),
+                core_id=sess["core_id"],
+                core_version_hash=sess["core_version_hash"],
+                payload=payload,
+                kind="instant_resume",
+                slot=0,
+                session_id=session_id,
+                label="Session End Resume",
+            )
+            host.stop()
+            with self._lock:
+                self._hosts.pop(session_id, None)
+        if save_sram is not None:
+            self.saves.write_sram(int(sess["host_profile_id"]), int(sess["game_id"]), save_sram)
+
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE game_sessions SET state = 'ended', ended_at = CURRENT_TIMESTAMP, "
+                "last_activity_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (session_id,),
+            )
+            conn.commit()
+        return self.get_session(session_id) or {}
+
+    def swap_disc(self, session_id: str, disc_index: int) -> dict[str, Any]:
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("session not found")
+        if disc_index < 0 or disc_index >= int(sess["disc_count"]):
+            raise ValueError(f"disc_index {disc_index} out of range (0..{int(sess['disc_count']) - 1})")
+        host = self.get_host(session_id)
+        if host is not None:
+            host.swap_disc(disc_index)
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE game_sessions SET active_disc_index = ?, last_activity_at = CURRENT_TIMESTAMP "
+                "WHERE id = ?",
+                (int(disc_index), session_id),
+            )
+            conn.commit()
+        return self.get_session(session_id) or {}
+
+    # ── Handoff State Machine (§8, all 5 mandatory invariants) ──────────
+    def _transition_handoff(
+        self,
+        session_id: str,
+        *,
+        new_handoff_state: str,
+        new_driver_profile_id: int | None = None,
+        preflight_profile_id: int | None = None,
+        bump_epoch: bool = False,
+        new_session_state: str | None = None,
+    ) -> dict[str, Any]:
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("session not found")
+        epoch = int(sess["handoff_epoch"]) + (1 if bump_epoch else 0)
+        driver = int(new_driver_profile_id) if new_driver_profile_id is not None else int(sess["driver_profile_id"])
+        if bump_epoch:
+            host = self.get_host(session_id)
+            if host is not None:
+                host.transition_driver(epoch)
+        with self.db.connect() as conn:
+            if new_session_state is not None:
+                conn.execute(
+                    "UPDATE game_sessions SET handoff_state = ?, handoff_epoch = ?, "
+                    "driver_profile_id = ?, preflight_profile_id = ?, state = ?, "
+                    "last_activity_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (new_handoff_state, epoch, driver, preflight_profile_id, new_session_state, session_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE game_sessions SET handoff_state = ?, handoff_epoch = ?, "
+                    "driver_profile_id = ?, preflight_profile_id = ?, "
+                    "last_activity_at = CURRENT_TIMESTAMP WHERE id = ?",
+                    (new_handoff_state, epoch, driver, preflight_profile_id, session_id),
+                )
+            conn.commit()
+        return self.get_session(session_id) or {}
+
+    def open_help(self, session_id: str, *, requester_profile_id: int) -> dict[str, Any]:
+        """HOST_DRIVING -> HELP_OPEN (host Ask for help or permitted watcher Request control)."""
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("session not found")
+        if int(requester_profile_id) != int(sess["host_profile_id"]):
+            perms = self.get_permissions(requester_profile_id)
+            if not perms["can_request_control"]:
+                raise SessionPermissionError("This profile is not permitted to request control.")
+        if sess["handoff_state"] != HANDOFF_HOST_DRIVING:
+            raise ValueError(f"cannot open help from state {sess['handoff_state']}")
+        updated = self._transition_handoff(
+            session_id,
+            new_handoff_state=HANDOFF_HELP_OPEN,
+            new_driver_profile_id=int(sess["host_profile_id"]),
+            preflight_profile_id=None,
+            bump_epoch=False,
+        )
+        self.post_chat(session_id, requester_profile_id, "Help requested", kind="quick_action")
+        return updated
+
+    def begin_preflight(
+        self, session_id: str, *, guest_profile_id: int, client_kind: str = "desktop"
+    ) -> dict[str, Any]:
+        """HELP_OPEN -> PREFLIGHT_LOCKED (first acceptor wins)."""
+        require_play_capable(client_kind)
+        perms = self.get_permissions(guest_profile_id)
+        if not perms["can_request_control"]:
+            raise SessionPermissionError("This profile is not permitted to take control.")
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("session not found")
+        if int(guest_profile_id) == int(sess["host_profile_id"]):
+            raise ValueError("host cannot accept their own help request")
+        if sess["handoff_state"] != HANDOFF_HELP_OPEN:
+            raise ValueError(f"handoff is not open for preflight (state={sess['handoff_state']})")
+        return self._transition_handoff(
+            session_id,
+            new_handoff_state=HANDOFF_PREFLIGHT_LOCKED,
+            preflight_profile_id=int(guest_profile_id),
+            bump_epoch=False,
+        )
+
+    def complete_preflight(
+        self,
+        session_id: str,
+        *,
+        guest_profile_id: int,
+        controller_confirmed: bool,
+        rtt_ms: float,
+    ) -> dict[str, Any]:
+        """PREFLIGHT_LOCKED -> GUEST_DRIVING (or back to HOST_DRIVING on failure)."""
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("session not found")
+        if sess["handoff_state"] != HANDOFF_PREFLIGHT_LOCKED:
+            raise ValueError(f"session is not in PREFLIGHT_LOCKED (state={sess['handoff_state']})")
+        if int(sess.get("preflight_profile_id") or 0) != int(guest_profile_id):
+            raise ValueError("another guest holds the preflight lock")
+
+        latency = grade_latency(rtt_ms)
+        if not controller_confirmed or not latency["playable"]:
+            reason = (
+                "Controller confirmation ('press A') was not completed"
+                if not controller_confirmed
+                else latency["reason"]
+            )
+            reverted = self._transition_handoff(
+                session_id,
+                new_handoff_state=HANDOFF_HOST_DRIVING,
+                new_driver_profile_id=int(sess["host_profile_id"]),
+                preflight_profile_id=None,
+                bump_epoch=False,
+            )
+            return {"accepted": False, "reason": reason, "latency": latency, "session": reverted}
+
+        # §8 Invariants #4 & #5: RAM-buffered insurance snapshot into 3-slot ring buffer.
+        host = self.get_host(session_id)
+        snapshot_bytes = host.capture_state_bytes() if host else b"state"
+        self.saves.snapshot_insurance_ram(
+            session_id=session_id,
+            profile_id=int(sess["host_profile_id"]),
+            game_id=int(sess["game_id"]),
+            core_id=sess["core_id"],
+            core_version_hash=sess["core_version_hash"],
+            payload=snapshot_bytes,
+            label=f"Before handoff to profile {guest_profile_id}",
+            async_flush=True,
+        )
+
+        # §8 Invariants #1 & #3: increment handoff_epoch + inject zero-input frame.
+        updated = self._transition_handoff(
+            session_id,
+            new_handoff_state=HANDOFF_GUEST_DRIVING,
+            new_driver_profile_id=int(guest_profile_id),
+            preflight_profile_id=None,
+            bump_epoch=True,
+        )
+        self.post_chat(
+            session_id,
+            guest_profile_id,
+            f"Control passed to profile {guest_profile_id} (insurance snapshot saved)",
+            kind="system",
+        )
+        return {"accepted": True, "latency": latency, "session": updated}
+
+    def process_input_packet(
+        self,
+        session_id: str,
+        *,
+        profile_id: int,
+        slot: int = 1,
+        buttons_mask: int = 0,
+        axes: tuple[int, int, int, int] = (0, 0, 0, 0),
+        axis_held_ms: int = 0,
+        seq: int = 1,
+        epoch: int = 1,
+    ) -> dict[str, Any]:
+        """Process one controller-state snapshot with reclaim + epoch fencing (§8)."""
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("session not found")
+
+        # Instant Host Reclaim while guest is driving (§8 Invariant #2).
+        if (
+            slot == 1
+            and sess["handoff_state"] == HANDOFF_GUEST_DRIVING
+            and int(profile_id) == int(sess["host_profile_id"])
+        ):
+            if evaluate_host_reclaim(buttons_mask, axes, axis_held_ms):
+                reclaimed = self._transition_handoff(
+                    session_id,
+                    new_handoff_state=HANDOFF_HOST_DRIVING,
+                    new_driver_profile_id=int(sess["host_profile_id"]),
+                    bump_epoch=True,
+                )
+                return {"accepted": True, "reclaimed": True, "session": reclaimed}
+            return {"accepted": False, "reclaimed": False, "reason": "below_reclaim_threshold"}
+
+        # Slot 1 driver check.
+        if slot == 1 and int(profile_id) != int(sess["driver_profile_id"]):
+            return {"accepted": False, "reason": "not_current_driver"}
+
+        host = self.get_host(session_id)
+        if host is None:
+            return {"accepted": False, "reason": "no_active_host"}
+        return host.apply_input(
+            slot=slot, buttons_mask=buttons_mask, axes=axes, seq=seq, epoch=epoch
+        )
+
+    def check_guest_idle(
+        self, session_id: str, *, idle_seconds: float, host_present: bool = True
+    ) -> dict[str, Any]:
+        """Enforce §8 step 5: warn at 45s, auto-return at 60s (or park if host gone)."""
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("session not found")
+        if sess["handoff_state"] != HANDOFF_GUEST_DRIVING:
+            return {"action": "none", "session": sess}
+        if idle_seconds >= IDLE_RETURN_SECONDS:
+            if host_present:
+                updated = self._transition_handoff(
+                    session_id,
+                    new_handoff_state=HANDOFF_HOST_DRIVING,
+                    new_driver_profile_id=int(sess["host_profile_id"]),
+                    bump_epoch=True,
+                )
+                return {"action": "returned_to_host", "session": updated}
+            parked = self.pause_or_park(session_id, park=True)
+            return {"action": "parked", "session": parked}
+        if idle_seconds >= IDLE_WARNING_SECONDS:
+            remaining = max(1, int(IDLE_RETURN_SECONDS - idle_seconds))
+            return {
+                "action": "warning",
+                "message": f"returning in {remaining} s — move to stay",
+                "session": sess,
+            }
+        return {"action": "none", "session": sess}
+
+    def guest_disconnect(self, session_id: str, *, guest_profile_id: int) -> dict[str, Any]:
+        """Guest disconnect returns control to host immediately with epoch bump + zero frame."""
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("session not found")
+        if sess["handoff_state"] == HANDOFF_GUEST_DRIVING and int(sess["driver_profile_id"]) == int(guest_profile_id):
+            return self._transition_handoff(
+                session_id,
+                new_handoff_state=HANDOFF_HOST_DRIVING,
+                new_driver_profile_id=int(sess["host_profile_id"]),
+                bump_epoch=True,
+            )
+        return sess
+
+    def restore_insurance(self, session_id: str, *, host_profile_id: int, index: int = 0) -> dict[str, Any]:
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("session not found")
+        if int(host_profile_id) != int(sess["host_profile_id"]):
+            raise SessionPermissionError("Only the session host can restore an insurance checkpoint.")
+        res = self.saves.restore_insurance(
+            session_id,
+            index=index,
+            current_core_id=sess["core_id"],
+            current_core_version_hash=sess["core_version_hash"],
+        )
+        if res.get("loaded") and res.get("payload"):
+            host = self.get_host(session_id)
+            if host is not None:
+                host.load_state_bytes(res["payload"])
+        return {k: v for k, v in res.items() if k != "payload"}
+
+    # ── Co-op Slots P2–P4 (§8) ──────────────────────────────────────────
+    def join_coop_slot(
+        self,
+        session_id: str,
+        *,
+        profile_id: int,
+        slot: int | None = None,
+        client_kind: str = "desktop",
+        local: bool = False,
+    ) -> dict[str, Any]:
+        kind = require_play_capable(client_kind)
+        if not local:
+            perms = self.get_permissions(profile_id)
+            if not perms["can_join_coop"]:
+                raise SessionPermissionError("This profile does not have permission to join co-op slots.")
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("session not found")
+        max_players = self.max_coop_slots(int(sess["game_id"]))
+        if max_players < 2:
+            raise ValueError("This game is single-player only (Watch / Handoff only; no co-op slots).")
+
+        slots = dict(sess["slots"])
+        chosen = slot
+        if chosen is None:
+            for candidate in range(2, max_players + 1):
+                if str(candidate) not in slots:
+                    chosen = candidate
+                    break
+        if chosen is None or chosen < 2 or chosen > max_players:
+            raise ValueError(f"No free co-op slot available (max {max_players} players).")
+        if str(chosen) in slots:
+            raise ValueError(f"Controller slot P{chosen} is already occupied.")
+
+        slots[str(chosen)] = {
+            "profile_id": int(profile_id),
+            "client_kind": kind,
+            "local": bool(local),
+            "connected_at": _utc_now(),
+        }
+        host = self.get_host(session_id)
+        ra_active = 0
+        if host is not None:
+            host.bind_slot(chosen)
+            # §6 Multi-slot rule: Run-Ahead auto-disabled when >1 slot is bound.
+            ra_active = host.effective_run_ahead
+
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE game_sessions SET slots_json = ?, run_ahead_active = ?, "
+                "last_activity_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (json.dumps(slots), ra_active, session_id),
+            )
+            conn.commit()
+        return {"slot": chosen, "session": self.get_session(session_id)}
+
+    def leave_coop_slot(
+        self, session_id: str, *, slot: int, actor_profile_id: int
+    ) -> dict[str, Any]:
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("session not found")
+        if slot == 1:
+            raise ValueError("Cannot unbind host slot P1 — end the session instead.")
+        slots = dict(sess["slots"])
+        occupant = slots.get(str(slot))
+        if occupant is None:
+            return sess
+        if int(actor_profile_id) not in (int(sess["host_profile_id"]), int(occupant["profile_id"])):
+            raise SessionPermissionError("Only the host or the slot occupant can leave this slot.")
+        slots.pop(str(slot), None)
+        host = self.get_host(session_id)
+        ra_active = 0
+        if host is not None:
+            host.unbind_slot(slot)
+            ra_active = host.effective_run_ahead
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE game_sessions SET slots_json = ?, run_ahead_active = ?, "
+                "last_activity_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (json.dumps(slots), ra_active, session_id),
+            )
+            conn.commit()
+        return self.get_session(session_id) or {}
+
+    # ── Spectating (Watching Now + LL-HLS) & Chat (§8, §10) ─────────────
+    def join_watcher(
+        self, session_id: str, *, profile_id: int, client_kind: str = "desktop"
+    ) -> dict[str, Any]:
+        perms = self.get_permissions(profile_id)
+        if not perms["can_watch"]:
+            raise SessionPermissionError("This profile does not have permission to watch sessions.")
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("session not found")
+        kind = normalize_client_kind(client_kind)
+        viewers = [v for v in sess["viewers"] if int(v["profile_id"]) != int(profile_id)]
+        viewers.append({"profile_id": int(profile_id), "client_kind": kind, "joined_at": _utc_now()})
+        host = self.get_host(session_id)
+        if host is not None:
+            host.set_watchers(len(viewers))
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE game_sessions SET viewers_json = ? WHERE id = ?",
+                (json.dumps(viewers), session_id),
+            )
+            conn.commit()
+        updated = self.get_session(session_id)
+        return {
+            "session": updated,
+            "hls_url": f"/api/games/sessions/{session_id}/hls/index.m3u8",
+            "can_request_control": perms["can_request_control"] and kind != "roku",
+            "can_join_coop": perms["can_join_coop"] and bool(updated and updated["coop_available"]) and kind != "roku",
+        }
+
+    def leave_watcher(self, session_id: str, *, profile_id: int) -> dict[str, Any]:
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("session not found")
+        viewers = [v for v in sess["viewers"] if int(v["profile_id"]) != int(profile_id)]
+        host = self.get_host(session_id)
+        if host is not None:
+            host.set_watchers(len(viewers))
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE game_sessions SET viewers_json = ? WHERE id = ?",
+                (json.dumps(viewers), session_id),
+            )
+            conn.commit()
+        return self.get_session(session_id) or {}
+
+    def post_chat(
+        self, session_id: str, profile_id: int, body: str, *, kind: str = "message"
+    ) -> dict[str, Any]:
+        text = str(body or "").strip()
+        if not text:
+            raise ValueError("chat message body cannot be empty")
+        with self.db.connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO game_session_chat (session_id, profile_id, kind, body) VALUES (?, ?, ?, ?)",
+                (session_id, int(profile_id), kind, text[:500]),
+            )
+            cid = int(cur.lastrowid)
+            row = conn.execute("SELECT * FROM game_session_chat WHERE id = ?", (cid,)).fetchone()
+            conn.commit()
+        return dict(row)
+
+    def list_chat(self, session_id: str, *, limit: int = 100) -> list[dict[str, Any]]:
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM game_session_chat WHERE session_id = ? ORDER BY id ASC LIMIT ?",
+                (session_id, int(limit)),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def update_telemetry(self, session_id: str, telemetry: dict[str, Any]) -> dict[str, Any]:
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("session not found")
+        merged = {**sess["telemetry"], **telemetry}
+        with self.db.connect() as conn:
+            conn.execute(
+                "UPDATE game_sessions SET telemetry_json = ?, last_activity_at = CURRENT_TIMESTAMP "
+                "WHERE id = ?",
+                (json.dumps(merged), session_id),
+            )
+            conn.commit()
+        return merged
+
+    def server_load_summary(self) -> dict[str, Any]:
+        """Dashboard server-load honesty card (§6, §12)."""
+        active = self.list_sessions(active_only=True)
+        cpu = round(sum(float(s.get("cpu_cost_pct") or 0.0) for s in active), 1)
+        gpu = round(sum(float(s.get("gpu_encode_pct") or 0.0) for s in active), 1)
+        return {
+            "active_sessions": len(active),
+            "max_concurrent_sessions": self.settings.max_concurrent_sessions,
+            "cpu_load_pct": min(100.0, cpu),
+            "gpu_encode_pct": min(100.0, gpu),
+            "note": "Emulation is CPU-bound (single-thread); server CPU sets concurrency ceiling.",
+        }

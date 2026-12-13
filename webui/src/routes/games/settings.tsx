@@ -11,7 +11,9 @@ import { PageFrame, PageHeader } from '@/components/page-header';
 import { Skeleton } from '@/components/primitives';
 
 import { fetchGamesSetup } from './-games.api';
+import { GamesCoresAndBiosPanels } from './-ui/cores-bios-panels';
 import { GamesSettingsForm } from './-ui/games-settings-form';
+import styles from './-ui/games.module.css';
 
 export const Route = createFileRoute('/games/settings')({
   component: GamesSettingsPage,
@@ -28,7 +30,10 @@ function GamesSettingsPage() {
       {setup.isPending || !setup.data ? (
         <Skeleton style={{ height: 320, borderRadius: 14 }} />
       ) : (
-        <GamesSettingsForm setup={setup.data} />
+        <div className={styles.page}>
+          <GamesSettingsForm setup={setup.data} />
+          <GamesCoresAndBiosPanels />
+        </div>
       )}
     </PageFrame>
   );

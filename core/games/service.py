@@ -17,11 +17,25 @@ from pathlib import Path
 from core.games import dat as dat_module
 from core.games.acquisition import GamesAcquisition
 from core.games.artcache import default_art_cache_dir
+from core.games.bios import full_bios_checklist
+from core.games.clients import all_client_capabilities, capabilities_for
+from core.games.cores import GamesCoreManager
 from core.games.enrichment import GamesEnrichment
 from core.games.importer import ImportReport, import_folder
+from core.games.lrps2_spike import run_lrps2_spike
+from core.games.saves import GamesSaveManager
 from core.games.scanner import ScanResult, scan_folder
+from core.games.sessions import GamesSessionManager
 from core.games.settings import GamesSettings
 from core.games.systems import dat_source_for
+from core.games.tools import (
+    audit_library,
+    compute_1g1r,
+    convert_game_to_chd,
+    find_duplicates,
+    migrate_frontend_library,
+)
+from core.games.watchlist import GamesWatchlist
 from database.games_database import GamesDatabase
 from utils.logging_config import get_logger
 
@@ -43,6 +57,10 @@ class GamesLibrary:
         self._http = http
         self._enrichment: GamesEnrichment | None = None
         self._acquisition: GamesAcquisition | None = None
+        self._watchlist: GamesWatchlist | None = None
+        self._cores: GamesCoreManager | None = None
+        self._saves: GamesSaveManager | None = None
+        self._sessions: GamesSessionManager | None = None
 
     # ── credentials / setup ─────────────────────────────────────────────
     @property
@@ -179,6 +197,71 @@ class GamesLibrary:
     def sweep_seeding(self) -> dict:
         return self.acquisition.sweep_seeding()
 
+    # ── Watchlist & Tools (§4) ──────────────────────────────────────────
+    @property
+    def watchlist(self) -> GamesWatchlist:
+        if self._watchlist is None:
+            self._watchlist = GamesWatchlist(self.db, self.acquisition)
+        return self._watchlist
+
+    def scan_watchlist(self, *, system: str | None = None) -> dict:
+        return self.watchlist.scan_and_wishlist(system_code=system)
+
+    def audit_library(self, *, system: str | None = None, verify_hashes: bool = False) -> dict:
+        return audit_library(self.db, system=system, verify_hashes=verify_hashes)
+
+    def collapse_1g1r(self, system: str, *, owned_only: bool = False) -> dict:
+        return compute_1g1r(
+            self.db,
+            system,
+            region_preferences=self.settings.region_preference_list,
+            owned_only=owned_only,
+        )
+
+    def find_duplicates(self, *, system: str | None = None) -> dict:
+        return find_duplicates(
+            self.db, system=system, region_preferences=self.settings.region_preference_list
+        )
+
+    def convert_to_chd(self, game_id: int) -> dict:
+        return convert_game_to_chd(self.db, game_id)
+
+    def migrate_frontend(self, xml_path: str | Path, system: str, frontend: str = "emulationstation") -> dict:
+        return migrate_frontend_library(
+            self.db, self.settings, xml_path=xml_path, system=system, frontend=frontend
+        )
+
+    # ── P3/P4: BIOS, Cores, Saves, Sessions, LRPS2 Spike & P5 Clients ──
+    @property
+    def cores(self) -> GamesCoreManager:
+        if self._cores is None:
+            self._cores = GamesCoreManager(self.db, self.settings, http=self._http)
+        return self._cores
+
+    @property
+    def saves(self) -> GamesSaveManager:
+        if self._saves is None:
+            self._saves = GamesSaveManager(self.db, self.settings)
+        return self._saves
+
+    @property
+    def sessions(self) -> GamesSessionManager:
+        if self._sessions is None:
+            self._sessions = GamesSessionManager(self.db, self.settings, self.cores, self.saves)
+        return self._sessions
+
+    def bios_checklist(self) -> dict:
+        return full_bios_checklist(self.settings)
+
+    def lrps2_spike(self) -> dict:
+        return run_lrps2_spike(self.cores)
+
+    def backup_all_saves(self, *, reason: str = "scheduled") -> dict:
+        return self.saves.backup_all_saves(reason=reason)
+
+    def client_capabilities(self, client_kind: str | None = None) -> dict | list[dict]:
+        return capabilities_for(client_kind) if client_kind else all_client_capabilities()
+
     def game_is_owned(self, game_id: int) -> bool:
         """True when the game's full rom set is filed in the library."""
         return self.db.game_is_owned(game_id)
@@ -227,6 +310,10 @@ class GamesLibrary:
             "recently_imported": self.db.recent_imports(limit=20),
             "wishlist": self.db.wishlist_counts(),
             "downloads": self.db.download_counts(),
+            "watching_now": self.sessions.list_sessions(active_only=True),
+            "continue_playing": self.saves.continue_playing_games(profile_id=1),
+            "bios_warnings": self.bios_checklist()["warnings"],
+            "server_load": self.sessions.server_load_summary(),
         }
 
     def library_page(
@@ -388,8 +475,10 @@ class GamesLibrary:
             for game in parsed.games
         ]
         game_count, rom_count = self.db.replace_system_catalog(system_id, games)
+        watchlist_res = self.watchlist.scan_and_wishlist(system_code=code)
         logger.info(
-            "Ingested DAT %s as %s: %d games, %d roms", dat_path, code, game_count, rom_count,
+            "Ingested DAT %s as %s: %d games, %d roms (watchlist new=%d)",
+            dat_path, code, game_count, rom_count, watchlist_res["wishlisted_new"],
         )
         return {"system": code, "games": game_count, "roms": rom_count}
 

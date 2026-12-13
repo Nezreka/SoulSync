@@ -6,7 +6,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 
 import { PageFrame, PageHeader } from '@/components/page-header';
 import { Badge, Skeleton } from '@/components/primitives';
@@ -14,10 +14,14 @@ import { appURL } from '@/platform/url-base';
 
 import {
   addGameToWishlist,
+  backupGameSave,
   enrichGame,
   fetchGameDetail,
+  fetchGameSaves,
   removeGamesWishlistItem,
+  restoreGameBackup,
   searchGamesWishlistItem,
+  startGameSession,
 } from '../-games.api';
 import {
   formatBytes,
@@ -30,12 +34,49 @@ import {
 import styles from './games.module.css';
 
 export function GameDetailPage({ gameId }: { gameId: number }) {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const detail = useQuery({
     queryKey: ['games', 'detail', gameId],
     queryFn: () => fetchGameDetail(gameId),
   });
+  const savesQuery = useQuery({
+    queryKey: ['games', 'saves', gameId],
+    queryFn: () => fetchGameSaves(gameId),
+    retry: false,
+  });
   const data = detail.data;
+
+  const playMut = useMutation({
+    mutationFn: () => startGameSession({ game_id: gameId, client_kind: 'desktop' }),
+    onSuccess: (res) => {
+      if (res.toast) window.showToast?.(res.toast, 'info');
+      void navigate({ to: '/games/play/$sessionId', params: { sessionId: res.session.id } });
+    },
+    onError: (err) => {
+      const msg = err instanceof Error ? err.message : 'Could not launch game.';
+      window.showToast?.(msg, 'error');
+      if (msg.toLowerCase().includes('settings')) {
+        void navigate({ to: '/games/settings' });
+      }
+    },
+  });
+
+  const backupMut = useMutation({
+    mutationFn: () => backupGameSave(gameId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['games', 'saves', gameId] });
+      window.showToast?.('SRAM save backed up.', 'success');
+    },
+  });
+
+  const restoreMut = useMutation({
+    mutationFn: (backupId: number) => restoreGameBackup(backupId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['games', 'saves', gameId] });
+      window.showToast?.('SRAM backup restored.', 'success');
+    },
+  });
 
   const enrich = useMutation({
     mutationFn: () => enrichGame(gameId),
@@ -150,6 +191,16 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
                   >
                     {ownedLabel(data)}
                   </Badge>
+                  {state === 'owned' || state === 'partial' ? (
+                    <button
+                      className={styles.button}
+                      type="button"
+                      disabled={playMut.isPending}
+                      onClick={() => playMut.mutate()}
+                    >
+                      {playMut.isPending ? 'Launching…' : 'Play'}
+                    </button>
+                  ) : null}
                   {data.upgrade_reason === 'iso_to_chd' ? (
                     <Badge tone="warning">CHD upgrade available</Badge>
                   ) : data.upgrade_reason === 'loose_to_verified' ? (
@@ -281,6 +332,64 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
             ))}
           </tbody>
         </table>
+
+        {savesQuery.data ? (
+          <>
+            <h2 className={styles.sectionTitle}>Saves &amp; states</h2>
+            <section className={styles.fieldGroup}>
+              <p className={styles.fieldGroupSub}>{savesQuery.data.note}</p>
+              <div className={styles.actionRow}>
+                <span className={styles.recentMeta}>
+                  Battery save (SRAM):{' '}
+                  {savesQuery.data.sram
+                    ? `${formatBytes(savesQuery.data.sram.size)} · updated ${savesQuery.data.sram.updated_at}`
+                    : 'None yet'}
+                </span>
+                {savesQuery.data.sram ? (
+                  <button
+                    className={styles.buttonPlain}
+                    type="button"
+                    onClick={() => backupMut.mutate()}
+                  >
+                    Back up SRAM
+                  </button>
+                ) : null}
+              </div>
+              {savesQuery.data.states.length > 0 ? (
+                <ul className={styles.recentList}>
+                  {savesQuery.data.states.map((st) => (
+                    <li key={st.id} className={styles.recentRow}>
+                      <span>
+                        {st.label || `${st.kind} slot ${st.slot}`} · {st.core_id}
+                      </span>
+                      <Badge tone={st.compatible ? 'success' : 'warning'}>
+                        {st.compatible ? 'Compatible' : 'Core updated (SRAM fallback)'}
+                      </Badge>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {savesQuery.data.backups.length > 0 ? (
+                <ul className={styles.recentList}>
+                  {savesQuery.data.backups.map((b) => (
+                    <li key={b.id} className={styles.recentRow}>
+                      <span className={styles.recentMeta}>
+                        Backup ({b.reason}) · {formatBytes(b.size)} · {b.created_at}
+                      </span>
+                      <button
+                        className={styles.buttonPlain}
+                        type="button"
+                        onClick={() => restoreMut.mutate(b.id)}
+                      >
+                        Restore
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </section>
+          </>
+        ) : null}
       </div>
     </PageFrame>
   );

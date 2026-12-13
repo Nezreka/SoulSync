@@ -16,6 +16,16 @@ export interface GamesAcquisitionSettings {
   auto_clear_extracted_sets: boolean;
 }
 
+export interface GamesPlaySettings {
+  cores_folder: string | null;
+  saves_folder: string | null;
+  max_concurrent_sessions: number;
+  default_run_ahead_tier1: boolean;
+  turn_url: string | null;
+  turn_username: string | null;
+  turn_credential_configured: boolean;
+}
+
 export interface GamesSetup {
   ready: boolean;
   /** human labels for the required pieces still missing */
@@ -35,6 +45,7 @@ export interface GamesSetup {
     dat_folder: string | null;
   };
   acquisition?: GamesAcquisitionSettings;
+  play?: GamesPlaySettings;
   dat: {
     available: boolean;
     systems: Array<{ code: string; name: string; games: number; roms: number }>;
@@ -61,6 +72,13 @@ export interface GamesSettingsBody {
   seed_time_goal_hours?: number;
   seed_remove_data?: boolean;
   auto_clear_extracted_sets?: boolean;
+  cores_folder?: string;
+  saves_folder?: string;
+  max_concurrent_sessions?: number;
+  default_run_ahead_tier1?: boolean;
+  turn_url?: string;
+  turn_username?: string;
+  turn_credential?: string;
 }
 
 export interface GamesSystemStat {
@@ -98,6 +116,15 @@ export interface GamesDashboard {
   recently_imported: GamesRecentImport[];
   wishlist?: GamesWishlistCounts;
   downloads?: GamesDownloadCounts;
+  watching_now?: GamesSession[];
+  continue_playing?: GamesContinuePlayingItem[];
+  bios_warnings?: Array<{
+    system: string;
+    system_name: string;
+    subfolder: string | null;
+    status: string;
+  }>;
+  server_load?: GamesServerLoad;
 }
 
 export interface GamesLibraryItem {
@@ -296,6 +323,213 @@ export interface GamesDownloadsResponse {
   downloads: GamesDownloadItem[];
   jobs: GamesDownloadJob[];
   counts: GamesDownloadCounts;
+}
+
+export interface GamesWatchItem {
+  id: number;
+  kind: string;
+  target: string;
+  system_code: string | null;
+  game_id: number | null;
+  region_preference: string | null;
+  auto_wishlist: boolean;
+  last_matched_at: string | null;
+  last_match_count: number;
+  created_at: string;
+}
+
+export interface GamesCoreItem {
+  core_id: string;
+  display_name: string;
+  systems: string[];
+  tier: string;
+  license: string;
+  osi_approved: boolean;
+  arch_floor: string;
+  arch_supported: boolean;
+  supports_run_ahead: boolean;
+  default_run_ahead_frames: number;
+  notes: string;
+  status: string;
+  version_hash: string | null;
+  serialization_verified: boolean;
+  installed_at: string | null;
+}
+
+export interface GamesBiosFile {
+  filename: string;
+  description: string;
+  expected_md5: string;
+  required: boolean;
+  status: string;
+  actual_md5: string | null;
+}
+
+export interface GamesBiosSystem {
+  system: string;
+  system_name: string;
+  subfolder: string | null;
+  status: string;
+  ready: boolean;
+  files: GamesBiosFile[];
+}
+
+export interface GamesBiosChecklist {
+  configured: boolean;
+  folder_reachable: boolean;
+  systems: GamesBiosSystem[];
+  warnings: Array<{
+    system: string;
+    system_name: string;
+    subfolder: string | null;
+    status: string;
+  }>;
+}
+
+export interface GamesLrps2Spike {
+  viable: boolean;
+  host_capable: boolean;
+  single_host_only: boolean;
+  checks: Array<{ id: string; label: string; passed: boolean; detail: string }>;
+  verdict: string;
+}
+
+export interface GamesClientCapability {
+  client_kind: string;
+  label: string;
+  play: boolean;
+  watch: boolean;
+  manage: boolean;
+  play_transport: string | null;
+  watch_transport: string;
+  input_methods: string[];
+  haptics: string | null;
+  tv_game_mode_hint: boolean;
+  exclusion_reason: string | null;
+}
+
+export interface GamesSaveRecord {
+  id: number;
+  profile_id: number;
+  game_id: number;
+  size: number;
+  sha256: string | null;
+  updated_at: string;
+}
+
+export interface GamesSaveStateRecord {
+  id: number;
+  profile_id: number;
+  game_id: number;
+  session_id: string | null;
+  kind: string;
+  slot: number;
+  core_id: string;
+  core_version_hash: string;
+  size: number;
+  label: string | null;
+  compatible: boolean;
+  created_at: string;
+}
+
+export interface GamesSaveBackupRecord {
+  id: number;
+  profile_id: number;
+  game_id: number;
+  size: number;
+  sha256: string | null;
+  reason: string;
+  created_at: string;
+}
+
+export interface GamesSavesResponse {
+  sram: GamesSaveRecord | null;
+  states: GamesSaveStateRecord[];
+  backups: GamesSaveBackupRecord[];
+  note: string;
+}
+
+export interface GamesContinuePlayingItem {
+  game_id: number;
+  game_name: string;
+  system: string;
+  last_played_at: string;
+  has_instant_resume: boolean;
+  has_sram: boolean;
+  boxart_url: string | null;
+}
+
+export interface GamesServerLoad {
+  active_sessions: number;
+  max_concurrent_sessions: number;
+  cpu_load_pct: number;
+  gpu_encode_pct: number;
+  note: string;
+}
+
+export interface GamesSession {
+  id: string;
+  game_id: number;
+  game_name: string;
+  system_code: string;
+  system_name: string;
+  core_id: string;
+  core_version_hash: string;
+  host_profile_id: number;
+  host_client_kind: string;
+  state: string;
+  handoff_state: string;
+  handoff_epoch: number;
+  driver_profile_id: number;
+  preflight_profile_id: number | null;
+  active_disc_index: number;
+  disc_count: number;
+  run_ahead_active: number;
+  cpu_cost_pct: number;
+  gpu_encode_pct: number;
+  bitrate_kbps: number;
+  slots: Record<
+    string,
+    { profile_id: number; client_kind: string; local: boolean; connected_at: string }
+  >;
+  viewers: Array<{ profile_id: number; client_kind: string; joined_at: string }>;
+  viewer_count: number;
+  telemetry: Record<string, number>;
+  max_players: number;
+  coop_available: boolean;
+  encode: Record<string, unknown> | null;
+  hls_url: string;
+  insurance_checkpoints: Array<{
+    index: number;
+    slot: number;
+    core_id: string;
+    label: string;
+    created_at: string;
+  }>;
+  boxart_url: string | null;
+  started_at: string;
+}
+
+export interface GamesSessionStartResponse {
+  session: GamesSession;
+  resumed_from: string;
+  toast: string | null;
+  encode: Record<string, unknown>;
+  ice_servers: Array<{ urls: string[]; username?: string; credential?: string }>;
+  webrtc: {
+    signaling_mode: string;
+    playout_delay_hint_s: number;
+    data_channel: { label: string; ordered: boolean; maxRetransmits: number };
+  };
+}
+
+export interface GamesChatMessage {
+  id: number;
+  session_id: string;
+  profile_id: number;
+  kind: string;
+  body: string;
+  created_at: string;
 }
 
 export interface GamesImportReport {

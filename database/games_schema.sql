@@ -214,3 +214,149 @@ CREATE TABLE IF NOT EXISTS game_download_jobs (
 CREATE INDEX IF NOT EXISTS idx_game_download_jobs_type ON game_download_jobs (job_type);
 CREATE INDEX IF NOT EXISTS idx_game_download_jobs_download ON game_download_jobs (download_id);
 CREATE INDEX IF NOT EXISTS idx_game_download_jobs_created ON game_download_jobs (created_at);
+
+-- P3/P4 + Watchlist additions (all CREATE TABLE IF NOT EXISTS, purely additive
+-- over v3): game_watchlist (series/dev/publisher, scene translations/hacks,
+-- DAT-update watches), game_cores (user-downloaded libretro cores + version
+-- hashes), game_overrides (per-game core & Run-Ahead), game_saves (durable
+-- SRAM), game_save_states (version-tagged states, Instant Resume, insurance
+-- ring buffer), game_save_backups, game_sessions (first-class sessions +
+-- handoff state machine + co-op slots), game_session_chat,
+-- game_controller_profiles, and game_permissions.
+
+CREATE TABLE IF NOT EXISTS game_watchlist (
+    id               INTEGER PRIMARY KEY,
+    kind             TEXT NOT NULL,
+    target           TEXT NOT NULL,
+    system_code      TEXT NOT NULL DEFAULT '',
+    game_id          INTEGER REFERENCES games(id) ON DELETE CASCADE,
+    region_preference TEXT,
+    auto_wishlist    INTEGER NOT NULL DEFAULT 1,
+    last_matched_at  TEXT,
+    last_match_count INTEGER NOT NULL DEFAULT 0,
+    created_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (kind, target, system_code)
+);
+
+CREATE TABLE IF NOT EXISTS game_cores (
+    id                     INTEGER PRIMARY KEY,
+    core_id                TEXT NOT NULL UNIQUE,
+    system_code            TEXT NOT NULL,
+    installed_path         TEXT,
+    version_hash           TEXT,
+    remote_version         TEXT,
+    update_available       INTEGER NOT NULL DEFAULT 0,
+    serialization_verified INTEGER NOT NULL DEFAULT 0,
+    installed_at           TEXT,
+    updated_at             TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS game_overrides (
+    game_id                   INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
+    core_id                   TEXT,
+    run_ahead_frames          INTEGER,
+    run_ahead_second_instance INTEGER NOT NULL DEFAULT 0,
+    crt_shader                TEXT NOT NULL DEFAULT 'integer',
+    updated_at                TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS game_saves (
+    id         INTEGER PRIMARY KEY,
+    profile_id INTEGER NOT NULL DEFAULT 1,
+    game_id    INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    sram_path  TEXT NOT NULL,
+    size       INTEGER NOT NULL DEFAULT 0,
+    sha256     TEXT,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (profile_id, game_id)
+);
+
+CREATE TABLE IF NOT EXISTS game_save_states (
+    id                INTEGER PRIMARY KEY,
+    profile_id        INTEGER NOT NULL DEFAULT 1,
+    game_id           INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    session_id        TEXT,
+    kind              TEXT NOT NULL,
+    slot              INTEGER NOT NULL DEFAULT 0,
+    core_id           TEXT NOT NULL,
+    core_version_hash TEXT NOT NULL,
+    state_path        TEXT NOT NULL,
+    size              INTEGER NOT NULL DEFAULT 0,
+    label             TEXT,
+    created_at        TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_game_save_states_lookup
+    ON game_save_states (profile_id, game_id, kind, slot);
+
+CREATE TABLE IF NOT EXISTS game_save_backups (
+    id          INTEGER PRIMARY KEY,
+    profile_id  INTEGER NOT NULL DEFAULT 1,
+    game_id     INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    backup_path TEXT NOT NULL,
+    size        INTEGER NOT NULL DEFAULT 0,
+    sha256      TEXT,
+    reason      TEXT NOT NULL DEFAULT 'scheduled',
+    created_at  TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS game_sessions (
+    id                   TEXT PRIMARY KEY,
+    game_id              INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    system_code          TEXT NOT NULL,
+    core_id              TEXT NOT NULL,
+    core_version_hash    TEXT NOT NULL,
+    host_profile_id      INTEGER NOT NULL DEFAULT 1,
+    host_client_kind     TEXT NOT NULL DEFAULT 'desktop',
+    state                TEXT NOT NULL DEFAULT 'playing',
+    handoff_state        TEXT NOT NULL DEFAULT 'HOST_DRIVING',
+    handoff_epoch        INTEGER NOT NULL DEFAULT 1,
+    driver_profile_id    INTEGER NOT NULL DEFAULT 1,
+    preflight_profile_id INTEGER,
+    active_disc_index    INTEGER NOT NULL DEFAULT 0,
+    disc_count           INTEGER NOT NULL DEFAULT 1,
+    run_ahead_active     INTEGER NOT NULL DEFAULT 0,
+    cpu_cost_pct         REAL NOT NULL DEFAULT 0.0,
+    gpu_encode_pct       REAL NOT NULL DEFAULT 0.0,
+    bitrate_kbps         INTEGER NOT NULL DEFAULT 0,
+    slots_json           TEXT NOT NULL DEFAULT '{}',
+    viewers_json         TEXT NOT NULL DEFAULT '[]',
+    telemetry_json       TEXT NOT NULL DEFAULT '{}',
+    started_at           TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_activity_at     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    ended_at             TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_game_sessions_state ON game_sessions (state);
+CREATE INDEX IF NOT EXISTS idx_game_sessions_host ON game_sessions (host_profile_id, state);
+
+CREATE TABLE IF NOT EXISTS game_session_chat (
+    id         INTEGER PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES game_sessions(id) ON DELETE CASCADE,
+    profile_id INTEGER NOT NULL,
+    kind       TEXT NOT NULL DEFAULT 'message',
+    body       TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_game_session_chat_session ON game_session_chat (session_id, id);
+
+CREATE TABLE IF NOT EXISTS game_controller_profiles (
+    id             INTEGER PRIMARY KEY,
+    profile_id     INTEGER NOT NULL DEFAULT 1,
+    system_code    TEXT NOT NULL DEFAULT 'default',
+    name           TEXT NOT NULL,
+    mapping_json   TEXT NOT NULL,
+    rumble_enabled INTEGER NOT NULL DEFAULT 1,
+    updated_at     TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (profile_id, system_code, name)
+);
+
+CREATE TABLE IF NOT EXISTS game_permissions (
+    profile_id          INTEGER PRIMARY KEY,
+    can_play            INTEGER NOT NULL DEFAULT 1,
+    can_watch           INTEGER NOT NULL DEFAULT 1,
+    can_request_control INTEGER NOT NULL DEFAULT 1,
+    can_join_coop       INTEGER NOT NULL DEFAULT 1,
+    updated_at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

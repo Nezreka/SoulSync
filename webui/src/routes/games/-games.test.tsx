@@ -505,4 +505,226 @@ describe('games routes', () => {
       expect(addSpy).toHaveBeenCalledWith({ game_id: 3, search_now: false });
     });
   });
+
+  it('renders the watchlist page with watches and scan action', async () => {
+    mockReadyApis();
+    vi.spyOn(gamesApi, 'fetchGamesWatchlist').mockResolvedValue({
+      items: [
+        {
+          id: 1,
+          kind: 'series',
+          target: 'Chrono',
+          system_code: 'snes',
+          game_id: null,
+          region_preference: 'USA',
+          auto_wishlist: true,
+          last_matched_at: null,
+          last_match_count: 2,
+          created_at: '2026-12-12T10:00:00Z',
+        },
+      ],
+    });
+    renderGamesRoute(['/games/watchlist']);
+    await waitFor(
+      () => {
+        expect(screen.getByRole('heading', { name: 'Watchlist' })).toBeInTheDocument();
+      },
+      { timeout: 5000 },
+    );
+    expect(await screen.findByText('Chrono')).toBeInTheDocument();
+  });
+
+  it('renders the tools page with library audit, LRPS2 spike, and client capability matrix', async () => {
+    mockReadyApis();
+    vi.spyOn(gamesApi, 'fetchGamesAudit').mockResolvedValue({
+      systems: [
+        {
+          code: 'snes',
+          name: 'Super Nintendo',
+          total_games: 3,
+          owned_games: 1,
+          partial_games: 0,
+          missing_games: 2,
+        },
+      ],
+      hash_drift: [],
+      missing_on_disk: [],
+      healthy: true,
+    });
+    vi.spyOn(gamesApi, 'fetchGamesDuplicates').mockResolvedValue({
+      groups: [],
+      duplicate_count: 0,
+    });
+    vi.spyOn(gamesApi, 'fetchGames1G1R').mockResolvedValue({
+      system: 'snes',
+      total_input: 3,
+      kept_count: 2,
+      collapsed_count: 1,
+      kept: [],
+      collapsed: [],
+    });
+    vi.spyOn(gamesApi, 'fetchGamesLrps2Spike').mockResolvedValue({
+      viable: false,
+      host_capable: false,
+      single_host_only: true,
+      checks: [{ id: 'arch', label: 'x86-64', passed: true, detail: 'x86_64' }],
+      verdict: 'PS2 deferred on this host',
+    });
+    vi.spyOn(gamesApi, 'fetchGamesClients').mockResolvedValue({
+      clients: [
+        {
+          client_kind: 'desktop',
+          label: 'Desktop Player (Web)',
+          play: true,
+          watch: true,
+          manage: true,
+          play_transport: 'webrtc',
+          watch_transport: 'll-hls',
+          input_methods: ['gamepad_api'],
+          haptics: 'vibrationActuator',
+          tv_game_mode_hint: false,
+          exclusion_reason: null,
+        },
+        {
+          client_kind: 'roku',
+          label: 'Roku',
+          play: false,
+          watch: true,
+          manage: true,
+          play_transport: null,
+          watch_transport: 'hls',
+          input_methods: [],
+          haptics: null,
+          tv_game_mode_hint: false,
+          exclusion_reason: 'Watch and manage only',
+        },
+      ],
+    });
+
+    renderGamesRoute(['/games/tools']);
+    await waitFor(
+      () => {
+        expect(screen.getByRole('heading', { name: 'Tools' })).toBeInTheDocument();
+      },
+      { timeout: 5000 },
+    );
+    expect(await screen.findByText('Client capability matrix')).toBeInTheDocument();
+    expect(screen.getByText('Roku')).toBeInTheDocument();
+  });
+
+  it('renders the desktop play page with telemetry HUD and IGDB-gated co-op', async () => {
+    mockReadyApis();
+    vi.spyOn(gamesApi, 'fetchGameSession').mockResolvedValue({
+      session: {
+        id: 'sess-1',
+        game_id: 1,
+        game_name: 'Chrono Trigger (USA)',
+        system_code: 'snes',
+        system_name: 'Super Nintendo',
+        core_id: 'bsnes',
+        core_version_hash: 'abc',
+        host_profile_id: 1,
+        host_client_kind: 'desktop',
+        state: 'playing',
+        handoff_state: 'HOST_DRIVING',
+        handoff_epoch: 1,
+        driver_profile_id: 1,
+        preflight_profile_id: null,
+        active_disc_index: 0,
+        disc_count: 1,
+        run_ahead_active: 2,
+        cpu_cost_pct: 24,
+        gpu_encode_pct: 8,
+        bitrate_kbps: 18000,
+        slots: { '1': { profile_id: 1, client_kind: 'desktop', local: true, connected_at: '' } },
+        viewers: [],
+        viewer_count: 0,
+        telemetry: { rtt_ms: 6, decode_ms: 4, jitter_ms: 0.5, packet_loss_pct: 0 },
+        max_players: 2,
+        coop_available: true,
+        encode: null,
+        hls_url: '/api/games/sessions/sess-1/hls/index.m3u8',
+        insurance_checkpoints: [],
+        boxart_url: null,
+        started_at: '2026-12-12T10:00:00Z',
+      },
+      quick_actions: [{ id: 'ask_help', label: 'Ask for help' }],
+    });
+    vi.spyOn(gamesApi, 'fetchGameChat').mockResolvedValue({
+      messages: [],
+      quick_actions: [{ id: 'ask_help', label: 'Ask for help' }],
+    });
+
+    renderGamesRoute(['/games/play/sess-1']);
+    await waitFor(
+      () => {
+        expect(screen.getByRole('heading', { name: 'Chrono Trigger (USA)' })).toBeInTheDocument();
+      },
+      { timeout: 5000 },
+    );
+    expect(document.querySelector('[data-games-telemetry-hud]')).not.toBeNull();
+    expect(screen.getByText('Up to 2P co-op')).toBeInTheDocument();
+  });
+
+  it('renders the spectator watch page with HLS feed and handoff/co-op controls', async () => {
+    mockReadyApis();
+    const watchSession = {
+      id: 'sess-1',
+      game_id: 1,
+      game_name: 'Chrono Trigger (USA)',
+      system_code: 'snes',
+      system_name: 'Super Nintendo',
+      core_id: 'bsnes',
+      core_version_hash: 'abc',
+      host_profile_id: 1,
+      host_client_kind: 'desktop',
+      state: 'playing',
+      handoff_state: 'HOST_DRIVING',
+      handoff_epoch: 1,
+      driver_profile_id: 1,
+      preflight_profile_id: null,
+      active_disc_index: 0,
+      disc_count: 1,
+      run_ahead_active: 2,
+      cpu_cost_pct: 24,
+      gpu_encode_pct: 8,
+      bitrate_kbps: 18000,
+      slots: { '1': { profile_id: 1, client_kind: 'desktop', local: true, connected_at: '' } },
+      viewers: [],
+      viewer_count: 1,
+      telemetry: { rtt_ms: 6, decode_ms: 4, jitter_ms: 0.5, packet_loss_pct: 0 },
+      max_players: 2,
+      coop_available: true,
+      encode: null,
+      hls_url: '/api/games/sessions/sess-1/hls/index.m3u8',
+      insurance_checkpoints: [],
+      boxart_url: null,
+      started_at: '2026-12-12T10:00:00Z',
+    };
+    vi.spyOn(gamesApi, 'joinGameWatch').mockResolvedValue({
+      session: watchSession,
+      hls_url: '/api/games/sessions/sess-1/hls/index.m3u8',
+      can_request_control: true,
+      can_join_coop: true,
+    });
+    vi.spyOn(gamesApi, 'fetchGameSession').mockResolvedValue({
+      session: watchSession,
+      quick_actions: [{ id: 'ask_help', label: 'Ask for help' }],
+    });
+    vi.spyOn(gamesApi, 'fetchGameChat').mockResolvedValue({
+      messages: [],
+      quick_actions: [{ id: 'ask_help', label: 'Ask for help' }],
+    });
+
+    renderGamesRoute(['/games/watch/sess-1']);
+    await waitFor(
+      () => {
+        expect(
+          screen.getByRole('heading', { name: 'Watching: Chrono Trigger (USA)' }),
+        ).toBeInTheDocument();
+      },
+      { timeout: 5000 },
+    );
+    expect(screen.getByRole('button', { name: 'Request control' })).toBeInTheDocument();
+  });
 });

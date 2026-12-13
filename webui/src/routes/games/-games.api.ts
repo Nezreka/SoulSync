@@ -8,6 +8,10 @@
 import { apiClient, readJson } from '@/app/api-client';
 
 import type {
+  GamesBiosChecklist,
+  GamesChatMessage,
+  GamesClientCapability,
+  GamesCoreItem,
   GamesDashboard,
   GamesDetail,
   GamesDownloadItem,
@@ -16,8 +20,13 @@ import type {
   GamesImportReport,
   GamesLibraryItem,
   GamesLibraryPage,
+  GamesLrps2Spike,
+  GamesSavesResponse,
+  GamesSession,
+  GamesSessionStartResponse,
   GamesSettingsBody,
   GamesSetup,
+  GamesWatchItem,
   GamesWishlistItem,
   GamesWishlistResponse,
 } from './-games.types';
@@ -204,4 +213,261 @@ export async function sweepGamesSeeding(): Promise<{
   seeding: number;
 }> {
   return readJson(apiClient.post('games/downloads/seeding/sweep', { json: {} }));
+}
+
+// ── Watchlist & Tools (§4) ────────────────────────────────────────────────
+
+export function fetchGamesWatchlist(): Promise<{ items: GamesWatchItem[] }> {
+  return readJson(apiClient.get('games/watchlist'));
+}
+
+export async function addGamesWatch(body: {
+  kind: string;
+  target: string;
+  system?: string;
+  region_preference?: string;
+  auto_wishlist?: boolean;
+}): Promise<{ item: GamesWatchItem }> {
+  return readJson(apiClient.post('games/watchlist', { json: body }));
+}
+
+export async function removeGamesWatch(watchId: number): Promise<{ removed: boolean }> {
+  return readJson(apiClient.delete(`games/watchlist/${watchId}`));
+}
+
+export async function scanGamesWatchlist(): Promise<{
+  watches_checked: number;
+  matches_found: number;
+  wishlisted_new: number;
+}> {
+  return readJson(apiClient.post('games/watchlist/scan', { json: {} }));
+}
+
+export function fetchGamesAudit(verify = false): Promise<{
+  systems: Array<{
+    code: string;
+    name: string;
+    total_games: number;
+    owned_games: number;
+    partial_games: number;
+    missing_games: number;
+  }>;
+  hash_drift: Array<{ game_name: string; rom_name: string; system: string }>;
+  missing_on_disk: Array<{ game_name: string; rom_name: string; system: string }>;
+  healthy: boolean;
+}> {
+  return readJson(apiClient.get(verify ? 'games/tools/audit?verify=1' : 'games/tools/audit'));
+}
+
+export function fetchGames1G1R(system: string): Promise<{
+  system: string;
+  total_input: number;
+  kept_count: number;
+  collapsed_count: number;
+  kept: Array<{ id: number; name: string; region: string | null; owned: boolean }>;
+  collapsed: Array<{ id: number; name: string; superseded_by: string }>;
+}> {
+  return readJson(apiClient.get(`games/tools/1g1r?system=${encodeURIComponent(system)}`));
+}
+
+export function fetchGamesDuplicates(): Promise<{
+  groups: Array<{
+    system: string;
+    recommended_keep: string;
+    duplicates: Array<{ id: number; name: string }>;
+  }>;
+  duplicate_count: number;
+}> {
+  return readJson(apiClient.get('games/tools/duplicates'));
+}
+
+export async function migrateGamesFrontend(body: {
+  xml_path: string;
+  system: string;
+  frontend: string;
+}): Promise<{
+  frontend: string;
+  entries_parsed: number;
+  folders_scanned: number;
+  counts: { imported: number; already_present: number; skipped: number; failed: number };
+}> {
+  return readJson(apiClient.post('games/tools/migrate', { json: body }));
+}
+
+// ── Cores, BIOS, LRPS2 Spike, Saves & Clients (§7, §9, §10, §12) ──────────
+
+export function fetchGamesCores(): Promise<{ cores: GamesCoreItem[] }> {
+  return readJson(apiClient.get('games/cores'));
+}
+
+export async function installGamesCore(coreId: string): Promise<{ core: GamesCoreItem }> {
+  return readJson(
+    apiClient.post(`games/cores/${encodeURIComponent(coreId)}/install`, { json: {} }),
+  );
+}
+
+export async function removeGamesCore(coreId: string): Promise<{ removed: boolean }> {
+  return readJson(apiClient.delete(`games/cores/${encodeURIComponent(coreId)}`));
+}
+
+export function fetchGamesBios(): Promise<GamesBiosChecklist> {
+  return readJson(apiClient.get('games/bios'));
+}
+
+export function fetchGamesLrps2Spike(): Promise<GamesLrps2Spike> {
+  return readJson(apiClient.get('games/lrps2-spike'));
+}
+
+export function fetchGamesClients(): Promise<{ clients: GamesClientCapability[] }> {
+  return readJson(apiClient.get('games/clients'));
+}
+
+export function fetchGameSaves(gameId: number): Promise<GamesSavesResponse> {
+  return readJson(apiClient.get(`games/saves/${gameId}`));
+}
+
+export async function backupGameSave(gameId: number): Promise<{ backup: { id: number } }> {
+  return readJson(apiClient.post(`games/saves/${gameId}/backup`, { json: {} }));
+}
+
+export async function restoreGameBackup(backupId: number): Promise<{ sram: { id: number } }> {
+  return readJson(apiClient.post(`games/saves/backups/${backupId}/restore`, { json: {} }));
+}
+
+export async function saveGameOverride(
+  gameId: number,
+  body: { core_id?: string | null; run_ahead_frames?: number | null; crt_shader?: string },
+): Promise<{ override: Record<string, unknown> }> {
+  return readJson(apiClient.post(`games/overrides/${gameId}`, { json: body }));
+}
+
+// ── Play Sessions, Handoff, Co-op & Spectating (§6, §8) ───────────────────
+
+export async function startGameSession(body: {
+  game_id: number;
+  client_kind?: string;
+  instant_resume?: boolean;
+}): Promise<GamesSessionStartResponse> {
+  return readJson(apiClient.post('games/sessions/start', { json: body }));
+}
+
+export function fetchGameSession(sessionId: string): Promise<{
+  session: GamesSession;
+  quick_actions: Array<{ id: string; label: string }>;
+}> {
+  return readJson(apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}`));
+}
+
+export async function pauseGameSession(sessionId: string): Promise<{ session: GamesSession }> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/pause`, { json: {} }),
+  );
+}
+
+export async function parkGameSession(sessionId: string): Promise<{ session: GamesSession }> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/park`, { json: {} }),
+  );
+}
+
+export async function endGameSession(sessionId: string): Promise<{ session: GamesSession }> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/end`, { json: {} }),
+  );
+}
+
+export async function swapGameDisc(
+  sessionId: string,
+  discIndex: number,
+): Promise<{ session: GamesSession }> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/disc`, {
+      json: { disc_index: discIndex },
+    }),
+  );
+}
+
+export async function saveGameSessionState(
+  sessionId: string,
+  slot = 0,
+): Promise<{ state: { id: number; slot: number } }> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/save-state`, {
+      json: { slot, label: `Slot ${slot}` },
+    }),
+  );
+}
+
+export async function openGameHelp(sessionId: string): Promise<{ session: GamesSession }> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/help`, { json: {} }),
+  );
+}
+
+export async function restoreGameInsurance(
+  sessionId: string,
+  index = 0,
+): Promise<{ loaded: boolean; toast?: string; error?: string }> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/insurance/restore`, {
+      json: { index },
+    }),
+  );
+}
+
+export async function joinGameWatch(
+  sessionId: string,
+  clientKind = 'desktop',
+): Promise<{
+  session: GamesSession;
+  hls_url: string;
+  can_request_control: boolean;
+  can_join_coop: boolean;
+}> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/watch/join`, {
+      json: { client_kind: clientKind },
+    }),
+  );
+}
+
+export async function joinGameCoop(
+  sessionId: string,
+  slot?: number,
+): Promise<{ slot: number; session: GamesSession }> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/coop/join`, {
+      json: slot !== undefined ? { slot } : {},
+    }),
+  );
+}
+
+export async function leaveGameCoop(
+  sessionId: string,
+  slot: number,
+): Promise<{ session: GamesSession }> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/coop/leave`, {
+      json: { slot },
+    }),
+  );
+}
+
+export function fetchGameChat(sessionId: string): Promise<{
+  messages: GamesChatMessage[];
+  quick_actions: Array<{ id: string; label: string }>;
+}> {
+  return readJson(apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}/chat`));
+}
+
+export async function postGameChat(
+  sessionId: string,
+  body: string,
+  kind = 'message',
+): Promise<{ message: GamesChatMessage }> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/chat`, {
+      json: { body, kind },
+    }),
+  );
 }

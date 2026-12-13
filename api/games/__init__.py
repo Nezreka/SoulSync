@@ -115,10 +115,15 @@ def create_games_blueprint() -> Blueprint:
 
     from .actions import register_routes as reg_actions
     from .art import register_routes as reg_art
+    from .cores import register_routes as reg_cores
     from .dashboard import register_routes as reg_dashboard
     from .downloads import register_routes as reg_downloads
     from .library import register_routes as reg_library
+    from .saves import register_routes as reg_saves
+    from .sessions import register_routes as reg_sessions
     from .setup import register_routes as reg_setup
+    from .tools import register_routes as reg_tools
+    from .watchlist import register_routes as reg_watchlist
     from .wishlist import register_routes as reg_wishlist
 
     reg_setup(bp)
@@ -128,4 +133,9 @@ def create_games_blueprint() -> Blueprint:
     reg_actions(bp)
     reg_wishlist(bp)
     reg_downloads(bp)
+    reg_watchlist(bp)
+    reg_tools(bp)
+    reg_cores(bp)
+    reg_saves(bp)
+    reg_sessions(bp)
     return bp

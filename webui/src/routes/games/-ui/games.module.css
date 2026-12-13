@@ -591,3 +591,118 @@
 .summaryStats b {
   color: var(--text-1);
 }
+
+/* ── play, spectate, cores, bios, tools ─────────────────────────── */
+
+.playerLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 960px) {
+  .playerLayout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.viewportWrap {
+  position: relative;
+  overflow: hidden;
+  background: var(--elev-a05);
+  border: 1px solid var(--elev-a10);
+  border-radius: var(--radius-card);
+  aspect-ratio: 16 / 9;
+}
+
+.viewportVideo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.viewportPlaceholder {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 24px;
+  color: var(--text-2);
+  text-align: center;
+}
+
+.hudOverlay {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  color: var(--text-1);
+  font-size: 12px;
+  background: var(--surface-panel);
+  border: 1px solid var(--elev-a12);
+  border-radius: var(--radius-control);
+}
+
+.driverBanner {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  padding: 6px 12px;
+  color: var(--text-1);
+  font-size: 12.5px;
+  font-weight: 700;
+  background: var(--surface-panel);
+  border: 1px solid var(--elev-a12);
+  border-radius: var(--radius-pill);
+}
+
+.sidePanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.panelCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: var(--elev-a03);
+  border: 1px solid var(--elev-a08);
+  border-radius: var(--radius-card);
+}
+
+.chatList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  font-size: 13px;
+}
+
+.chatRow {
+  padding: 6px 8px;
+  background: var(--elev-a04);
+  border-radius: var(--radius-control);
+}
+
+.warningBanner {
+  padding: 10px 14px;
+  color: var(--warning);
+  font-size: 13px;
+  background: var(--elev-a04);
+  border: 1px solid var(--elev-a10);
+  border-radius: var(--radius-card);
+}

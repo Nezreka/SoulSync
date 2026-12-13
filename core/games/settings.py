@@ -48,11 +48,21 @@ KEY_SEED_REMOVE_DATA = "seed_remove_data"
 KEY_SEED_OVERRIDES = "seed_overrides"
 KEY_AUTO_CLEAR_EXTRACTED_SETS = "auto_clear_extracted_sets"
 
+# P3/P4 play, cores, saves, concurrency & optional user-supplied TURN (§6, §12).
+KEY_CORES_FOLDER = "cores_folder"
+KEY_SAVES_FOLDER = "saves_folder"
+KEY_MAX_CONCURRENT_SESSIONS = "max_concurrent_sessions"
+KEY_DEFAULT_RUN_AHEAD = "default_run_ahead_tier1"
+KEY_TURN_URL = "turn_url"
+KEY_TURN_USERNAME = "turn_username"
+KEY_TURN_CREDENTIAL = "turn_credential"
+
 DEFAULT_REGION_PREFERENCE = "USA,World,Europe,Japan"
 DEFAULT_ORGANIZATION_TEMPLATE = "$system/$rom"
 DEFAULT_COLON_REPLACEMENT = "delete"
 DEFAULT_DISC_FORMAT_PREFERENCE = "chd"
 DEFAULT_ACQUISITION_SOURCES = "torrent,usenet,soulseek"
+DEFAULT_MAX_CONCURRENT_SESSIONS = 2
 VALID_ACQUISITION_SOURCES = ("torrent", "usenet", "soulseek")
 VALID_DISC_FORMATS = ("chd", "iso")
 
@@ -67,6 +77,7 @@ _CREDENTIAL_FIELDS = frozenset({
     "screenscraper_password",
     "screenscraper_dev_id",
     "screenscraper_dev_password",
+    "turn_credential",
 })
 
 # API field name → game_settings key, for every field the settings
@@ -93,6 +104,13 @@ _API_FIELDS = {
     "seed_remove_data": KEY_SEED_REMOVE_DATA,
     "seed_overrides": KEY_SEED_OVERRIDES,
     "auto_clear_extracted_sets": KEY_AUTO_CLEAR_EXTRACTED_SETS,
+    "cores_folder": KEY_CORES_FOLDER,
+    "saves_folder": KEY_SAVES_FOLDER,
+    "max_concurrent_sessions": KEY_MAX_CONCURRENT_SESSIONS,
+    "default_run_ahead_tier1": KEY_DEFAULT_RUN_AHEAD,
+    "turn_url": KEY_TURN_URL,
+    "turn_username": KEY_TURN_USERNAME,
+    "turn_credential": KEY_TURN_CREDENTIAL,
 }
 
 
@@ -204,6 +222,66 @@ class GamesSettings:
             "bios_folder": self.bios_folder,
             "dat_folder": self.dat_folder,
         }
+
+    # ── P3/P4 play, cores, saves & optional TURN settings ───────────────
+    @property
+    def cores_folder(self) -> str | None:
+        return self._get(KEY_CORES_FOLDER)
+
+    @property
+    def saves_folder(self) -> str | None:
+        return self._get(KEY_SAVES_FOLDER)
+
+    @property
+    def max_concurrent_sessions(self) -> int:
+        raw = self._get(KEY_MAX_CONCURRENT_SESSIONS)
+        try:
+            return max(1, min(16, int(float(raw or DEFAULT_MAX_CONCURRENT_SESSIONS))))
+        except (TypeError, ValueError):
+            return DEFAULT_MAX_CONCURRENT_SESSIONS
+
+    @property
+    def default_run_ahead_tier1(self) -> bool:
+        raw = self._get(KEY_DEFAULT_RUN_AHEAD)
+        if raw is None:
+            return True
+        return raw.strip().lower() not in ("0", "false", "no", "off")
+
+    @property
+    def turn_url(self) -> str | None:
+        return self._get(KEY_TURN_URL)
+
+    @property
+    def turn_username(self) -> str | None:
+        return self._get(KEY_TURN_USERNAME)
+
+    @property
+    def turn_credential(self) -> str | None:
+        return self._get(KEY_TURN_CREDENTIAL)
+
+    def play_settings(self) -> dict:
+        """Non-secret P3/P4 play settings (TURN credential stays write-only)."""
+        return {
+            "cores_folder": self.cores_folder,
+            "saves_folder": self.saves_folder,
+            "max_concurrent_sessions": self.max_concurrent_sessions,
+            "default_run_ahead_tier1": self.default_run_ahead_tier1,
+            "turn_url": self.turn_url,
+            "turn_username": self.turn_username,
+            "turn_credential_configured": bool(self.turn_credential),
+        }
+
+    def ice_servers(self) -> list[dict]:
+        """WebRTC ICE servers: P2P STUN default + optional user-supplied TURN (§12)."""
+        servers: list[dict] = [{"urls": ["stun:stun.l.google.com:19302"]}]
+        if self.turn_url:
+            entry: dict = {"urls": [self.turn_url]}
+            if self.turn_username:
+                entry["username"] = self.turn_username
+            if self.turn_credential:
+                entry["credential"] = self.turn_credential
+            servers.append(entry)
+        return servers
 
     # ── P2 acquisition & organization settings ─────────────────────────
     @property
@@ -367,11 +445,16 @@ def _normalize_setting_value(field: str, raw) -> str:
     """Normalise one settings field for storage in ``game_settings``."""
     if field in _CREDENTIAL_FIELDS:
         return "" if raw is None else str(raw)
-    if field in ("seed_remove_data", "auto_clear_extracted_sets"):
+    if field in ("seed_remove_data", "auto_clear_extracted_sets", "default_run_ahead_tier1"):
         if isinstance(raw, bool):
             return "true" if raw else "false"
         s = str(raw or "").strip().lower()
         return "false" if s in ("0", "false", "no", "off") else "true"
+    if field == "max_concurrent_sessions":
+        try:
+            return str(max(1, min(16, int(float(raw or DEFAULT_MAX_CONCURRENT_SESSIONS)))))
+        except (TypeError, ValueError):
+            return str(DEFAULT_MAX_CONCURRENT_SESSIONS)
     if field == "acquisition_sources":
         if isinstance(raw, (list, tuple)):
             parts = [str(x).strip().lower() for x in raw]

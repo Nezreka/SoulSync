@@ -108,7 +108,8 @@ type CredentialFieldKey =
   | 'screenscraper_user'
   | 'screenscraper_password'
   | 'screenscraper_dev_id'
-  | 'screenscraper_dev_password';
+  | 'screenscraper_dev_password'
+  | 'turn_credential';
 
 export function GamesSettingsForm({ setup }: { setup: GamesSetup }) {
   const queryClient = useQueryClient();
@@ -131,6 +132,14 @@ export function GamesSettingsForm({ setup }: { setup: GamesSetup }) {
   const [seedHours, setSeedHours] = useState(String(acq?.seed_time_goal_hours ?? 0));
   const [seedRemoveData, setSeedRemoveData] = useState(acq?.seed_remove_data ?? true);
   const [autoClearSets, setAutoClearSets] = useState(acq?.auto_clear_extracted_sets ?? true);
+  const play = setup.play;
+  const [coresFolder, setCoresFolder] = useState(play?.cores_folder ?? '');
+  const [savesFolder, setSavesFolder] = useState(play?.saves_folder ?? '');
+  const [maxSessions, setMaxSessions] = useState(String(play?.max_concurrent_sessions ?? 2));
+  const [defaultRunAhead, setDefaultRunAhead] = useState(play?.default_run_ahead_tier1 ?? true);
+  const [turnUrl, setTurnUrl] = useState(play?.turn_url ?? '');
+  const [turnUser, setTurnUser] = useState(play?.turn_username ?? '');
+  const [turnCred, setTurnCred] = useState('');
   // credential fields the user marked for removal; the save sends ""
   const [cleared, setCleared] = useState<ReadonlySet<CredentialFieldKey>>(new Set());
 
@@ -160,6 +169,7 @@ export function GamesSettingsForm({ setup }: { setup: GamesSetup }) {
       setSsPassword('');
       setSsDevId('');
       setSsDevPassword('');
+      setTurnCred('');
       setCleared(new Set());
       window.showToast?.(
         next.ready ? 'Games settings saved. Setup is complete.' : 'Games settings saved.',
@@ -183,6 +193,12 @@ export function GamesSettingsForm({ setup }: { setup: GamesSetup }) {
       seed_time_goal_hours: Number(seedHours) || 0,
       seed_remove_data: seedRemoveData,
       auto_clear_extracted_sets: autoClearSets,
+      cores_folder: coresFolder,
+      saves_folder: savesFolder,
+      max_concurrent_sessions: Number(maxSessions) || 2,
+      default_run_ahead_tier1: defaultRunAhead,
+      turn_url: turnUrl,
+      turn_username: turnUser,
     };
     // Only the credentials the user typed into ride along, exactly as
     // typed — never trimmed (whitespace can be part of a password).
@@ -198,6 +214,7 @@ export function GamesSettingsForm({ setup }: { setup: GamesSetup }) {
     credential('screenscraper_password', ssPassword);
     credential('screenscraper_dev_id', ssDevId);
     credential('screenscraper_dev_password', ssDevPassword);
+    credential('turn_credential', turnCred);
     save.mutate(body);
   };
 
@@ -382,6 +399,75 @@ export function GamesSettingsForm({ setup }: { setup: GamesSetup }) {
           />
           <span>Clear extracted cartridge full sets when no seeding goal applies</span>
         </label>
+      </section>
+
+      <section className={styles.fieldGroup}>
+        <h3 className={styles.fieldGroupTitle}>Server-hosted play &amp; optional TURN</h3>
+        <p className={styles.fieldGroupSub}>
+          Emulation runs on the server and streams to clients over WebRTC. Direct P2P is the
+          default; supply your own coturn server below only if you need relay fallback behind
+          symmetric NATs.
+        </p>
+        <div className={styles.controls}>
+          <label className={styles.field}>
+            <span className={styles.fieldLabel}>Max concurrent sessions</span>
+            <input
+              className={styles.fieldInput}
+              type="number"
+              min="1"
+              max="16"
+              value={maxSessions}
+              onChange={(event) => setMaxSessions(event.target.value)}
+            />
+          </label>
+          <FolderField
+            label="Emulator cores folder (optional)"
+            help="Persistent volume for user-downloaded libretro cores (default config/cores)."
+            value={coresFolder}
+            onChange={setCoresFolder}
+          />
+          <FolderField
+            label="Saves &amp; states folder (optional)"
+            help="Server-side SRAM, version-tagged save states, and backups."
+            value={savesFolder}
+            onChange={setSavesFolder}
+          />
+        </div>
+        <label className={styles.checkboxRow}>
+          <input
+            type="checkbox"
+            checked={defaultRunAhead}
+            onChange={(event) => setDefaultRunAhead(event.target.checked)}
+          />
+          <span>Enable Tier 1 Run-Ahead by default (auto-disabled during multi-slot co-op)</span>
+        </label>
+        <label className={styles.field}>
+          <span className={styles.fieldLabel}>TURN server URL (optional)</span>
+          <input
+            className={styles.fieldInput}
+            type="text"
+            value={turnUrl}
+            onChange={(event) => setTurnUrl(event.target.value)}
+            placeholder="turn:coturn.example.com:3478"
+          />
+        </label>
+        <label className={styles.field}>
+          <span className={styles.fieldLabel}>TURN username (optional)</span>
+          <input
+            className={styles.fieldInput}
+            type="text"
+            value={turnUser}
+            onChange={(event) => setTurnUser(event.target.value)}
+          />
+        </label>
+        <CredentialField
+          label="TURN credential (optional)"
+          configured={Boolean(play?.turn_credential_configured)}
+          value={turnCred}
+          onChange={typeInto(setTurnCred, 'turn_credential')}
+          cleared={cleared.has('turn_credential')}
+          onClear={() => markCleared('turn_credential')}
+        />
       </section>
 
       <button className={styles.button} type="submit" disabled={save.isPending}>

@@ -39,7 +39,8 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 # v2: P1a tables (game_settings, game_owned_files, game_metadata, game_art).
 # v3: P2 acquisition tables (game_wishlist, game_unverified_files,
 #     game_downloads, game_download_jobs).
-SCHEMA_VERSION = 3
+# v4: Watchlist + P3/P4 play, cores, saves, sessions, chat, controllers, permissions.
+SCHEMA_VERSION = 4
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()

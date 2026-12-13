@@ -26,7 +26,8 @@ def register_routes(bp):
     @bp.route("/dashboard", methods=["GET"])
     @signed_in
     def games_dashboard():
-        from . import get_games_library, setup_gate
+        from . import art_url, get_games_library, setup_gate
+        from .sessions import public_session
 
         library = get_games_library()
         gate = setup_gate(library)
@@ -39,4 +40,7 @@ def register_routes(bp):
             return jsonify({"error": "dashboard failed"}), 500
         for entry in payload["recently_imported"]:
             entry.pop("path", None)
+        payload["watching_now"] = [public_session(s) for s in payload.get("watching_now", [])]
+        for item in payload.get("continue_playing", []):
+            item["boxart_url"] = art_url(item.pop("boxart_path", None))
         return jsonify(payload)

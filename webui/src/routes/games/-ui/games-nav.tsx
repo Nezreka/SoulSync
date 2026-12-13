@@ -6,10 +6,12 @@ const LINKS = [
   { to: '/games', label: 'Dashboard', exact: true },
   { to: '/games/library', label: 'Library', exact: false },
   { to: '/games/wishlist', label: 'Wishlist', exact: false },
+  { to: '/games/watchlist', label: 'Watchlist', exact: false },
+  { to: '/games/tools', label: 'Tools', exact: false },
   { to: '/games/settings', label: 'Settings', exact: false },
 ] as const;
 
-/** The games section's own sub-navigation (dashboard / library / wishlist / settings). */
+/** The games section's own sub-navigation (dashboard / library / wishlist / watchlist / tools / settings). */
 export function GamesNav() {
   return (
     <nav className={styles.nav} aria-label="Games">
