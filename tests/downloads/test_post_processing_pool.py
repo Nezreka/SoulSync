@@ -207,3 +207,39 @@ def test_the_new_pool_is_shut_down_with_the_others():
     process never exits — the reason that list exists."""
     src = _source('web_server.py')
     assert '(post_processing_executor, "post processing executor"),' in src
+
+
+# ── the pool grows with the concurrent downloads setting ───────────────────
+#
+# A task counts as active while it is post-processed. With a fixed 3 workers
+# and the setting at 8, a big wishlist ran with 5-8 tasks in post_processing
+# and new downloads waiting for those slots, while the transfers themselves
+# took seconds.
+
+@pytest.fixture
+def pp_pool_size(monkeypatch):
+    import web_server
+
+    def _with(value):
+        monkeypatch.setattr(web_server, 'config_manager', type('C', (), {
+            'get': staticmethod(lambda key, default=None:
+                                value if key == 'download_source.max_concurrent' else default),
+        })())
+        return web_server._post_processing_pool_size()
+    return _with
+
+
+@pytest.mark.parametrize("setting,expected", [
+    (1, 3), (3, 3), (6, 3),      # never below the old fixed size
+    (8, 4), (10, 5),             # half the setting: lookups share rate limits
+    (40, 8),                     # a hand-edited config can't spawn dozens
+    ("junk", 3), (None, 3),
+])
+def test_the_post_processing_pool_follows_the_setting(pp_pool_size, setting, expected):
+    assert pp_pool_size(setting) == expected
+
+
+def test_the_post_processing_pool_is_built_from_it():
+    with open('web_server.py', encoding='utf-8') as handle:
+        src = handle.read()
+    assert 'ThreadPoolExecutor(max_workers=_post_processing_pool_size()' in src
