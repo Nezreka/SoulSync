@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import copy
 import json
+import pickle
 import re
 import threading
 import time
@@ -292,7 +292,9 @@ def _shared_read(kind: str, profile_id: int, read: Any) -> list:
             hit = _stats_cache.get(key)
             if (hit and print_ is not None and hit[1] == print_
                     and time.monotonic() - hit[0] < _STATS_TTL_S):
-                return copy.deepcopy(hit[2])
+                snapshot = hit[2]
+                break
+            snapshot = None
             waiting = _stats_inflight.get(key)
             if waiting is None:
                 mine = _stats_inflight[key] = threading.Event()
@@ -300,11 +302,22 @@ def _shared_read(kind: str, profile_id: int, read: Any) -> list:
         # someone is reading it now: wait for theirs. a reader that failed
         # leaves no cache, so the loop reads it itself
         waiting.wait(timeout=120)
+    if snapshot is not None:
+        # each caller gets its own copy. the rows are kept pickled: one
+        # C-level load per caller, where a deepcopy of a 20k-row wishlist in
+        # and out of the cache took seconds of every request (#2649)
+        return pickle.loads(snapshot)
     try:
         tracks = read(service)
         with _stats_lock:
+            frozen = None
             if print_ is not None:
-                _stats_cache[key] = (time.monotonic(), print_, copy.deepcopy(tracks))
+                try:
+                    frozen = pickle.dumps(tracks, protocol=pickle.HIGHEST_PROTOCOL)
+                except Exception:  # noqa: BLE001 - rows that won't pickle are read fresh
+                    frozen = None
+            if frozen is not None:
+                _stats_cache[key] = (time.monotonic(), print_, frozen)
             else:
                 _stats_cache.pop(key, None)
         return tracks
@@ -444,13 +457,23 @@ def _needs_image_fix(url: str | None) -> bool:
     media-server URL by `normalize_image_url`."""
     if not url or not isinstance(url, str):
         return False
-    if is_soulsync_image_url(url):
+    # only a url with /api/ in it can be one of soulsync's own; a wishlist
+    # holds tens of thousands of cdn urls, each parsed twice before (#2649)
+    if '/api/' in url and is_soulsync_image_url(url):
         return False
     if url.startswith('/') and not url.startswith('//'):
         return True
     if url.startswith('http://') or url.startswith('https://'):
-        return is_internal_image_host(url)
+        scheme, _, rest = url.partition('://')
+        host = rest.split('/', 1)[0].split('?', 1)[0].split('#', 1)[0]
+        return _host_is_internal(scheme + '://' + host)
     return False
+
+
+@functools.lru_cache(maxsize=4096)
+def _host_is_internal(origin: str) -> bool:
+    """is_internal_image_host for one scheme://host, asked once per host"""
+    return is_internal_image_host(origin + '/')
 
 
 # How many bind parameters one lookup may use. SQLite's compiled-in limit is
