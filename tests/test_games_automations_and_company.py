@@ -181,3 +181,140 @@ def test_games_automations_blocks_and_company_routes(tmp_path):
             assert comp["watchlist"]["publisher_watched"] is False
             assert comp["stats"]["total_games"] == 1
             assert comp["games"][0]["catalog_game_id"] == games[0]["id"]
+
+
+def test_watchlist_global_and_per_item_scan_controls(tmp_path):
+    lib = _make_library(tmp_path)
+    app = Flask(__name__)
+    app.secret_key = "test"
+    app.register_blueprint(create_games_blueprint(), url_prefix="/api/games")
+
+    # Add a prototype + translation + second region copy into SNES catalog
+    sys_id = lib.db.system_id_for_code("snes")
+    with lib.db.connect() as conn:
+        for title, region in [
+            ("Chrono Trigger (Europe)", "Europe"),
+            ("Chrono Trigger (Japan) [T+Eng]", "Japan"),
+            ("Chrono Trigger (USA) (Proto)", "USA"),
+        ]:
+            cur = conn.execute(
+                "INSERT INTO games (system_id, name, region) VALUES (?, ?, ?)",
+                (sys_id, title, region),
+            )
+            conn.execute(
+                "INSERT INTO game_metadata (game_id, name, developer, publisher, rating, enrichment_state) "
+                "VALUES (?, ?, 'Square', 'Square', 92.0, 'complete')",
+                (cur.lastrowid, title),
+            )
+        ct_row = conn.execute(
+            "SELECT id FROM games WHERE name = 'Chrono Trigger (USA)'"
+        ).fetchone()
+        assert ct_row is not None
+        conn.execute(
+            "INSERT OR REPLACE INTO game_metadata "
+            "(game_id, name, developer, publisher, rating, enrichment_state) "
+            "VALUES (?, 'Chrono Trigger (USA)', 'Square', 'Square', 95.0, 'complete')",
+            (int(ct_row["id"]),),
+        )
+        conn.commit()
+
+    with patch("api.games.get_games_library", return_value=lib):
+        with app.test_client() as client:
+            # 1. Global defaults: retail only, 1G1R
+            cfg_resp = client.get("/api/games/watchlist/config")
+            assert cfg_resp.status_code == 200
+            cfg = cfg_resp.get_json()
+            assert cfg["include_retail"] is True
+            assert cfg["include_translations"] is False
+            assert cfg["edition_preference"] == "one_1g1r"
+
+            # 2. Validation rejects saving with zero release types enabled
+            bad_resp = client.put(
+                "/api/games/watchlist/config",
+                json={"include_retail": False},
+            )
+            assert bad_resp.status_code == 400
+
+            # 3. Add a developer watch with custom per-item rules (retail + translations + all regions)
+            add_resp = client.post(
+                "/api/games/watchlist",
+                json={"kind": "developer", "target": "Square"},
+            )
+            assert add_resp.status_code == 201
+            watch_id = add_resp.get_json()["item"]["id"]
+
+            patch_resp = client.patch(
+                f"/api/games/watchlist/{watch_id}",
+                json={
+                    "config": {
+                        "include_retail": True,
+                        "include_translations": True,
+                        "include_prototypes": False,
+                        "edition_preference": "all_regions",
+                        "exclude_terms": "Europe",
+                        "scan_igdb_catalog": False,
+                        "auto_wishlist": False,
+                    }
+                },
+            )
+            assert patch_resp.status_code == 200
+            patched = patch_resp.get_json()["item"]
+            assert patched["has_custom_config"] is True
+
+            # Scan just this watch: Chrono Trigger (USA) + [T+Eng] match; Europe excluded; Proto excluded
+            scan_resp = client.post(f"/api/games/watchlist/{watch_id}/scan", json={})
+            assert scan_resp.status_code == 200
+            scan_data = scan_resp.get_json()
+            assert scan_data["watches_checked"] == 1
+            assert scan_data["matches_found"] == 2
+            assert scan_data["wishlisted_new"] == 0  # auto_wishlist=False
+
+            # 4. Global Override ignores per-item config -> 1G1R retail only = 1 match
+            ov_resp = client.put(
+                "/api/games/watchlist/config",
+                json={
+                    "global_override_enabled": True,
+                    "include_retail": True,
+                    "include_translations": False,
+                    "edition_preference": "one_1g1r",
+                    "scan_igdb_catalog": False,
+                    "auto_wishlist": False,
+                },
+            )
+            assert ov_resp.status_code == 200
+            assert ov_resp.get_json()["custom_watch_count"] == 1
+
+            scan2 = client.post(f"/api/games/watchlist/{watch_id}/scan", json={}).get_json()
+            assert scan2["matches_found"] == 1
+
+            # 5. Reset custom watches clears per-item config_json
+            reset_resp = client.post("/api/games/watchlist/config/reset", json={})
+            assert reset_resp.status_code == 200
+            assert reset_resp.get_json()["reset_count"] == 1
+            assert reset_resp.get_json()["global_config"]["custom_watch_count"] == 0
+
+
+def test_wishlist_title_does_not_pollute_library_or_dashboard(tmp_path):
+    """Adding an unowned IGDB game to Wishlist must NEVER make it appear in Library."""
+    lib = GamesLibrary(str(tmp_path / "games_library.db"))
+    res = lib.wishlist_title(
+        name="Grand Theft Auto: San Andreas",
+        system="ps2",
+        igdb_id=732,
+        cover_url="https://images.igdb.com/igdb/image/upload/t_cover_big/co1234.jpg",
+    )
+    assert res["mode"] == "wishlist"
+    assert res["item"]["game_name"] == "Grand Theft Auto: San Andreas"
+    assert res["item"]["cover_url"] == "https://images.igdb.com/igdb/image/upload/t_cover_big/co1234.jpg"
+
+    # Must NOT appear in Library (all, owned, or missing) or inflate Dashboard stats
+    assert lib.library_page(owned=None)["total"] == 0
+    assert lib.library_page(owned=True)["total"] == 0
+    assert lib.library_page(owned=False)["total"] == 0
+    dash = lib.dashboard()
+    assert dash["totals"]["games"] == 0
+    assert dash["totals"]["owned_games"] == 0
+    assert dash["systems"] == []
+    assert dash["wishlist"]["total"] == 1
+
+

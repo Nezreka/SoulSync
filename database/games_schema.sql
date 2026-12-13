@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS games (
     name TEXT NOT NULL,
     region TEXT,
     revision TEXT,
+    catalog_source TEXT NOT NULL DEFAULT 'dat',
     UNIQUE (system_id, name)
 );
 
@@ -233,6 +234,7 @@ CREATE TABLE IF NOT EXISTS game_watchlist (
     game_id          INTEGER REFERENCES games(id) ON DELETE CASCADE,
     region_preference TEXT,
     auto_wishlist    INTEGER NOT NULL DEFAULT 1,
+    config_json      TEXT,
     last_matched_at  TEXT,
     last_match_count INTEGER NOT NULL DEFAULT 0,
     created_at       TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,

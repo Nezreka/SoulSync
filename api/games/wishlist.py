@@ -28,11 +28,16 @@ def _public_wishlist_item(item: dict) -> dict:
     return {
         "id": item.get("id"),
         "game_id": item.get("game_id"),
+        "igdb_id": item.get("igdb_id"),
         "game_name": item.get("game_name"),
         "system": item.get("system"),
         "system_name": item.get("system_name"),
         "region": item.get("region"),
         "revision": item.get("revision"),
+        "developer": item.get("developer"),
+        "publisher": item.get("publisher"),
+        "release_date": item.get("release_date"),
+        "rating": item.get("rating"),
         "region_preference": item.get("region_preference"),
         "effective_regions": item.get("effective_regions") or [],
         "monitored": bool(item.get("monitored")),
@@ -48,7 +53,7 @@ def _public_wishlist_item(item: dict) -> dict:
         "last_result": item.get("last_result"),
         "added_at": item.get("added_at"),
         "updated_at": item.get("updated_at"),
-        "boxart_url": art_url(item.get("boxart_path")),
+        "boxart_url": art_url(item.get("boxart_path")) or item.get("cover_url"),
     }
 
 
@@ -206,3 +211,39 @@ def register_routes(bp):
 
             ensure_started(wake=True)
         return jsonify(summary)
+
+    @bp.route("/wishlist/cleanup", methods=["POST"])
+    @admin_only
+    def games_wishlist_cleanup():
+        from . import get_games_library, json_object_body, setup_gate
+
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        body, error = json_object_body()
+        if error is not None:
+            return error
+        summary = library.cleanup_wishlist(
+            system=body.get("system") or None,
+            remove_not_found=bool(body.get("remove_not_found", False)),
+            max_not_found_days=int(body.get("max_not_found_days") or 30),
+        )
+        return jsonify(summary)
+
+    @bp.route("/wishlist/clear", methods=["DELETE"])
+    @admin_only
+    def games_wishlist_clear():
+        from . import get_games_library, setup_gate
+
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        sys_code = (request.args.get("system") or "").strip().lower() or None
+        items = library.list_wishlist(system=sys_code)
+        removed = 0
+        for item in items:
+            if library.remove_wishlist_item(int(item["id"])):
+                removed += 1
+        return jsonify({"removed": removed})

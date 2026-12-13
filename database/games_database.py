@@ -41,7 +41,9 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 #     game_downloads, game_download_jobs).
 # v4: Watchlist + P3/P4 play, cores, saves, sessions, chat, controllers, permissions.
 # v5: game_metadata.age_rating (ESRB/PEGI content rating for per-profile filtering).
-SCHEMA_VERSION = 5
+# v6: game_watchlist.config_json (per-item watchlist scan rule overrides).
+# v7: games.catalog_source ('dat' vs 'wishlist' so wishlist-only IGDB stubs never appear in Library).
+SCHEMA_VERSION = 7
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
@@ -147,6 +149,27 @@ class GamesDatabase:
         }
         if "age_rating" not in cols:
             conn.execute("ALTER TABLE game_metadata ADD COLUMN age_rating TEXT")
+        wl_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(game_watchlist)").fetchall()
+        }
+        if "config_json" not in wl_cols:
+            conn.execute("ALTER TABLE game_watchlist ADD COLUMN config_json TEXT")
+        game_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(games)").fetchall()
+        }
+        if "catalog_source" not in game_cols:
+            conn.execute(
+                "ALTER TABLE games ADD COLUMN catalog_source TEXT NOT NULL DEFAULT 'dat'"
+            )
+            # Backfill any previously created 0-ROM wishlist tracking stubs so they
+            # stop appearing as unowned Library entries.
+            conn.execute(
+                "UPDATE games SET catalog_source = 'wishlist' "
+                "WHERE id NOT IN (SELECT DISTINCT game_id FROM game_roms) "
+                "AND id IN (SELECT game_id FROM game_wishlist)"
+            )
         return None
 
     # ── catalog writes ──────────────────────────────────────────────────
@@ -278,11 +301,13 @@ class GamesDatabase:
     def catalog_counts(self, system_id: int) -> dict:
         with self.connect() as conn:
             games = conn.execute(
-                "SELECT COUNT(*) AS n FROM games WHERE system_id = ?", (system_id,)
+                "SELECT COUNT(*) AS n FROM games "
+                "WHERE system_id = ? AND COALESCE(catalog_source, 'dat') != 'wishlist'",
+                (system_id,),
             ).fetchone()["n"]
             roms = conn.execute(
                 "SELECT COUNT(*) AS n FROM game_roms r JOIN games g ON g.id = r.game_id "
-                "WHERE g.system_id = ?",
+                "WHERE g.system_id = ? AND COALESCE(g.catalog_source, 'dat') != 'wishlist'",
                 (system_id,),
             ).fetchone()["n"]
         return {"games": int(games), "roms": int(roms)}
@@ -377,7 +402,9 @@ class GamesDatabase:
             "m.age_rating AS age_rating "
             "FROM games g JOIN game_systems s ON s.id = g.system_id "
             "LEFT JOIN game_metadata m ON m.game_id = g.id "
-            "WHERE g.name LIKE ? ESCAPE '\\'"
+            "WHERE g.name LIKE ? ESCAPE '\\' "
+            "AND (COALESCE(g.catalog_source, 'dat') != 'wishlist' OR "
+            f"{_OWNED_SQL} = 1)"
         )
         params: list = [f"%{_escape_like(query)}%"]
         if system_id is not None:
@@ -408,7 +435,9 @@ class GamesDatabase:
         sql = (
             "SELECT COUNT(*) AS n FROM games g "
             "JOIN game_systems s ON s.id = g.system_id "
-            "WHERE g.name LIKE ? ESCAPE '\\'"
+            "WHERE g.name LIKE ? ESCAPE '\\' "
+            "AND (COALESCE(g.catalog_source, 'dat') != 'wishlist' OR "
+            f"{_OWNED_SQL} = 1)"
         )
         params: list = [f"%{_escape_like(query)}%"]
         if system_id is not None:
@@ -434,7 +463,9 @@ class GamesDatabase:
             f"COALESCE(SUM({_OWNED_SQL}), 0) AS owned_games, "
             f"COALESCE(SUM(CASE WHEN {_ROMS_OWNED_SQL} > 0 AND {_OWNED_SQL} = 0 "
             "THEN 1 ELSE 0 END), 0) AS partial_games "
-            "FROM games g WHERE g.system_id = ?"
+            "FROM games g WHERE g.system_id = ? "
+            "AND (COALESCE(g.catalog_source, 'dat') != 'wishlist' OR "
+            f"{_OWNED_SQL} = 1)"
         )
         with self.connect() as conn:
             row = conn.execute(sql, (system_id,)).fetchone()
@@ -1041,13 +1072,16 @@ _WISHLIST_SELECT_SQL = (
     "w.status, w.last_searched_at, w.last_result, w.added_at, w.updated_at, "
     "g.name AS game_name, g.region AS region, g.revision AS revision, "
     "g.system_id AS system_id, s.code AS system, s.name AS system_name, "
+    "m.igdb_id AS igdb_id, m.cover_url AS cover_url, m.developer AS developer, "
+    "m.publisher AS publisher, m.release_date AS release_date, m.rating AS rating, "
     f"{_ROMS_TOTAL_SQL} AS roms_total, "
     f"{_ROMS_OWNED_SQL} AS roms_owned, "
     f"{_OWNED_SQL} AS owned, "
     "(SELECT COUNT(*) FROM game_unverified_files u WHERE u.game_id = g.id) AS unverified_count "
     "FROM game_wishlist w "
     "JOIN games g ON g.id = w.game_id "
-    "JOIN game_systems s ON s.id = g.system_id"
+    "JOIN game_systems s ON s.id = g.system_id "
+    "LEFT JOIN game_metadata m ON m.game_id = g.id"
 )
 
 _DOWNLOAD_SELECT_SQL = (

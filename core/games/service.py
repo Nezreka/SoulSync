@@ -732,11 +732,12 @@ class GamesLibrary:
         name: str,
         system: str,
         igdb_id: int | None = None,
+        cover_url: str | None = None,
         search_now: bool = False,
         region_preference: str | None = None,
         upgrade_policy: str = "verified_and_chd",
     ) -> dict:
-        """Add a game to the Games Wishlist, creating a tracked game entry if no DAT row exists yet."""
+        """Add a game to the Games Wishlist, creating a wishlist-only tracking row if no DAT row exists yet."""
         from core.games.igdb import PLATFORM_LABELS
         from core.games.systems import get_system_spec
 
@@ -771,9 +772,18 @@ class GamesLibrary:
             if catalog_id is None and hits:
                 catalog_id = int(hits[0]["id"])
 
+        igdb_meta: dict | None = None
+        if igdb_id is not None and not cover_url and self.enrichment.igdb_client.enabled:
+            try:
+                igdb_meta = self.enrichment.igdb_client.get_game(int(igdb_id))
+            except Exception:
+                igdb_meta = None
+
+        resolved_cover = (cover_url or "").strip() or (igdb_meta or {}).get("cover_url") or None
+
         if catalog_id is None and name.strip():
-            # Create an unverified-catalog game row (0 DAT roms -> owned stays False)
-            # so clicking + Wishlist ALWAYS puts the game on the Wishlist.
+            # Create a wishlist-only placeholder row (catalog_source='wishlist', 0 DAT roms)
+            # so wishlisting an IGDB title NEVER makes it appear in the user's Library.
             spec_alias = {"gamecube": "gc", "dreamcast": "dc"}.get(sys_code, sys_code)
             spec = get_system_spec(spec_alias) or get_system_spec(sys_code)
             sys_name = spec.name if spec else PLATFORM_LABELS.get(sys_code, sys_code.upper())
@@ -790,16 +800,43 @@ class GamesLibrary:
                     catalog_id = int(existing["id"])
                 else:
                     cur = conn.execute(
-                        "INSERT INTO games (system_id, name) VALUES (?, ?)",
+                        "INSERT INTO games (system_id, name, catalog_source) VALUES (?, ?, 'wishlist')",
                         (system_id, clean_name),
                     )
                     catalog_id = int(cur.lastrowid)
-                if igdb_id is not None:
+                if igdb_id is not None or resolved_cover:
                     conn.execute(
-                        "INSERT OR IGNORE INTO game_metadata "
-                        "(game_id, igdb_id, name, enrichment_state) VALUES (?, ?, ?, 'pending')",
-                        (catalog_id, int(igdb_id), clean_name),
+                        "INSERT INTO game_metadata "
+                        "(game_id, igdb_id, name, cover_url, developer, publisher, release_date, rating, enrichment_state) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending') "
+                        "ON CONFLICT(game_id) DO UPDATE SET "
+                        "igdb_id = COALESCE(game_metadata.igdb_id, excluded.igdb_id), "
+                        "cover_url = COALESCE(game_metadata.cover_url, excluded.cover_url), "
+                        "developer = COALESCE(game_metadata.developer, excluded.developer), "
+                        "publisher = COALESCE(game_metadata.publisher, excluded.publisher), "
+                        "release_date = COALESCE(game_metadata.release_date, excluded.release_date), "
+                        "rating = COALESCE(game_metadata.rating, excluded.rating)",
+                        (
+                            catalog_id,
+                            int(igdb_id) if igdb_id is not None else None,
+                            clean_name,
+                            resolved_cover,
+                            (igdb_meta or {}).get("developer"),
+                            (igdb_meta or {}).get("publisher"),
+                            (igdb_meta or {}).get("release_date"),
+                            (igdb_meta or {}).get("rating"),
+                        ),
                     )
+                conn.commit()
+        elif catalog_id is not None and resolved_cover:
+            with self.db.connect() as conn:
+                conn.execute(
+                    "INSERT INTO game_metadata (game_id, igdb_id, name, cover_url, enrichment_state) "
+                    "VALUES (?, ?, ?, ?, 'pending') "
+                    "ON CONFLICT(game_id) DO UPDATE SET "
+                    "cover_url = COALESCE(game_metadata.cover_url, excluded.cover_url)",
+                    (catalog_id, int(igdb_id) if igdb_id is not None else None, name.strip(), resolved_cover),
+                )
                 conn.commit()
 
         assert catalog_id is not None
@@ -1314,6 +1351,9 @@ class GamesLibrary:
             counts = self.db.catalog_counts(system["id"])
             stats = self.db.system_stats(system["id"])
             games = stats["games"]
+            if games == 0 and stats["owned_games"] == 0 and counts["roms"] == 0:
+                # Skip systems that exist only to anchor wishlist-only IGDB stubs.
+                continue
             systems.append({
                 "code": system["code"],
                 "name": system["name"],

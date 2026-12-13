@@ -453,6 +453,7 @@ def register_routes(bp):
                 name=name,
                 system=system,
                 igdb_id=igdb_id,
+                cover_url=body.get("cover_url") or None,
                 search_now=bool(body.get("search_now")),
                 region_preference=body.get("region_preference") or None,
                 upgrade_policy=str(body.get("upgrade_policy") or "verified_and_chd"),

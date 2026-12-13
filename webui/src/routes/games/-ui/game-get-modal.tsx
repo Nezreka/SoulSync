@@ -200,6 +200,7 @@ export function GameGetModal({
         name: target.title,
         system: sysCode,
         igdb_id: target.igdbId ?? null,
+        cover_url: target.coverUrl ?? null,
         region_preference: regionPref || undefined,
         upgrade_policy: upgradePolicy,
       });

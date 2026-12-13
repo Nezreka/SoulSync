@@ -221,11 +221,16 @@ export interface GamesDetail extends GamesLibraryItem {
 export interface GamesWishlistItem {
   id: number;
   game_id: number;
+  igdb_id?: number | null;
   game_name: string;
   system: string;
   system_name: string;
   region: string | null;
   revision: string | null;
+  developer?: string | null;
+  publisher?: string | null;
+  release_date?: string | null;
+  rating?: number | null;
   region_preference: string | null;
   effective_regions: string[];
   monitored: boolean;
@@ -325,6 +330,30 @@ export interface GamesDownloadsResponse {
   counts: GamesDownloadCounts;
 }
 
+export interface GamesWatchRuleConfig {
+  include_retail: boolean;
+  include_translations: boolean;
+  include_hacks: boolean;
+  include_homebrew: boolean;
+  include_prototypes: boolean;
+  include_demos: boolean;
+  include_revisions: boolean;
+  include_unlicensed: boolean;
+  edition_preference: 'one_1g1r' | 'all_regions';
+  systems: string[];
+  region_preference: string;
+  min_rating: number;
+  exclude_terms: string;
+  scan_igdb_catalog: boolean;
+  auto_wishlist: boolean;
+  upgrade_policy: 'verified_and_chd' | 'verified_only' | 'none';
+}
+
+export interface GamesWatchGlobalConfig extends GamesWatchRuleConfig {
+  global_override_enabled: boolean;
+  custom_watch_count: number;
+}
+
 export interface GamesWatchItem {
   id: number;
   kind: string;
@@ -333,6 +362,8 @@ export interface GamesWatchItem {
   game_id: number | null;
   region_preference: string | null;
   auto_wishlist: boolean;
+  config: GamesWatchRuleConfig | null;
+  has_custom_config: boolean;
   last_matched_at: string | null;
   last_match_count: number;
   created_at: string;

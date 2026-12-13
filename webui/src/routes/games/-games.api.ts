@@ -33,7 +33,9 @@ import type {
   GamesSetup,
   GamesTitleDetail,
   GamesUnverifiedFileItem,
+  GamesWatchGlobalConfig,
   GamesWatchItem,
+  GamesWatchRuleConfig,
   GamesWishlistItem,
   GamesWishlistResponse,
 } from './-games.types';
@@ -119,6 +121,7 @@ export function wishlistGameTitle(body: {
   name: string;
   system: string;
   igdb_id?: number | null;
+  cover_url?: string | null;
   search_now?: boolean;
   region_preference?: string;
   upgrade_policy?: string;
@@ -292,6 +295,26 @@ export async function searchAllGamesWishlist(system?: string): Promise<{
   return readJson(apiClient.post('games/wishlist/search-all', { json: system ? { system } : {} }));
 }
 
+export async function cleanupGamesWishlist(
+  body: {
+    system?: string;
+    remove_not_found?: boolean;
+    max_not_found_days?: number;
+  } = {},
+): Promise<{
+  checked: number;
+  removed_owned: number;
+  removed_stale: number;
+  remaining: number;
+}> {
+  return readJson(apiClient.post('games/wishlist/cleanup', { json: body }));
+}
+
+export async function clearGamesWishlist(system?: string): Promise<{ removed: number }> {
+  const qs = system ? `?system=${encodeURIComponent(system)}` : '';
+  return readJson(apiClient.delete(`games/wishlist/clear${qs}`));
+}
+
 export function fetchGamesDownloads(
   params: {
     status?: string;
@@ -352,7 +375,10 @@ export async function sweepGamesSeeding(): Promise<{
 
 // ── Watchlist & Tools (§4) ────────────────────────────────────────────────
 
-export function fetchGamesWatchlist(): Promise<{ items: GamesWatchItem[] }> {
+export function fetchGamesWatchlist(): Promise<{
+  items: GamesWatchItem[];
+  global_config?: GamesWatchGlobalConfig;
+}> {
   return readJson(apiClient.get('games/watchlist'));
 }
 
@@ -362,8 +388,22 @@ export async function addGamesWatch(body: {
   system?: string;
   region_preference?: string;
   auto_wishlist?: boolean;
+  config?: Partial<GamesWatchRuleConfig>;
 }): Promise<{ item: GamesWatchItem }> {
   return readJson(apiClient.post('games/watchlist', { json: body }));
+}
+
+export async function updateGamesWatch(
+  watchId: number,
+  body: {
+    auto_wishlist?: boolean;
+    region_preference?: string;
+    system_code?: string;
+    use_global_defaults?: boolean;
+    config?: Partial<GamesWatchRuleConfig> | null;
+  },
+): Promise<{ item: GamesWatchItem }> {
+  return readJson(apiClient.patch(`games/watchlist/${watchId}`, { json: body }));
 }
 
 export async function removeGamesWatch(watchId: number): Promise<{ removed: boolean }> {
@@ -376,6 +416,31 @@ export async function scanGamesWatchlist(): Promise<{
   wishlisted_new: number;
 }> {
   return readJson(apiClient.post('games/watchlist/scan', { json: {} }));
+}
+
+export async function scanSingleGamesWatch(watchId: number): Promise<{
+  watches_checked: number;
+  matches_found: number;
+  wishlisted_new: number;
+}> {
+  return readJson(apiClient.post(`games/watchlist/${watchId}/scan`, { json: {} }));
+}
+
+export function fetchGamesWatchlistConfig(): Promise<GamesWatchGlobalConfig> {
+  return readJson<GamesWatchGlobalConfig>(apiClient.get('games/watchlist/config'));
+}
+
+export async function saveGamesWatchlistConfig(
+  body: Partial<GamesWatchGlobalConfig>,
+): Promise<GamesWatchGlobalConfig> {
+  return readJson<GamesWatchGlobalConfig>(apiClient.put('games/watchlist/config', { json: body }));
+}
+
+export async function resetGamesWatchlistDefaults(): Promise<{
+  reset_count: number;
+  global_config: GamesWatchGlobalConfig;
+}> {
+  return readJson(apiClient.post('games/watchlist/config/reset', { json: {} }));
 }
 
 export function fetchGamesAudit(verify = false): Promise<{

@@ -56,7 +56,7 @@ function GameCard({ item }: { item: GamesLibraryItem }) {
 export function GamesLibraryPage() {
   const [q, setQ] = useState('');
   const [system, setSystem] = useState('');
-  const [owned, setOwned] = useState<OwnedFilter>('all');
+  const [owned, setOwned] = useState<OwnedFilter>('owned');
   const [page, setPage] = useState(1);
 
   const dashboard = useQuery({ queryKey: ['games', 'dashboard'], queryFn: fetchGamesDashboard });
@@ -82,7 +82,11 @@ export function GamesLibraryPage() {
           searching
             ? `${items.length} catalog match${items.length === 1 ? '' : 'es'}`
             : library.data
-              ? `${library.data.total.toLocaleString()} games in the catalog`
+              ? owned === 'owned'
+                ? `${library.data.total.toLocaleString()} owned ${library.data.total === 1 ? 'game' : 'games'} in your library`
+                : owned === 'missing'
+                  ? `${library.data.total.toLocaleString()} missing ${library.data.total === 1 ? 'game' : 'games'} in the DAT catalog`
+                  : `${library.data.total.toLocaleString()} games in the catalog`
               : undefined
         }
       />
@@ -124,8 +128,8 @@ export function GamesLibraryPage() {
               setPage(1);
             }}
             pills={[
-              { id: 'all', label: 'All' },
               { id: 'owned', label: 'Owned' },
+              { id: 'all', label: 'All' },
               { id: 'missing', label: 'Missing' },
             ]}
           />
@@ -139,7 +143,11 @@ export function GamesLibraryPage() {
           </div>
         ) : items.length === 0 ? (
           <p className={styles.empty}>
-            {searching ? 'No catalog games match that search.' : 'No games match these filters.'}
+            {searching
+              ? 'No catalog games match that search.'
+              : owned === 'owned'
+                ? 'No owned games imported yet. Import verified ROMs on the Import page or check your Wishlist for queued downloads.'
+                : 'No games match these filters.'}
           </p>
         ) : (
           <div className={styles.grid}>
