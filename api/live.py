@@ -153,12 +153,30 @@ def live_tune(channel_id):
     ch = store.get_channel(_db(), channel_id)
     if not ch or not ch.get("enabled"):
         return jsonify({"success": False, "error": "Channel not available."}), 404
+    sup = relay.get_supervisor()
     try:
-        session = relay.get_supervisor().join(ch, _viewer_id())
+        session = sup.join(ch, _viewer_id())
     except relay.TunerBusyError as exc:
         return jsonify({"success": False, "error": "tuner_busy",
                         "message": str(exc), "holders": exc.holders}), 503
+    except Exception:   # noqa: BLE001 - a json answer the player can show, never an html page (#2668)
+        logger.exception("live tune of %s failed", channel_id)
+        return jsonify({"success": False, "error": "relay_failed",
+                        "message": "The channel couldn't start on the server. The log has the details."}), 500
+    # the first playlist, before the player asks for it (#2666): a cold
+    # start takes a few seconds, and a source that refuses ends the relay
+    state = sup.wait_ready(channel_id, timeout=_tune_wait())
+    if state["failed"]:
+        return jsonify({"success": False, "error": "stream_failed", "message": state["message"]}), 502
+    session = dict(session, ready=state["ready"])
     return jsonify({"success": True, "session": session, "channel": ch})
+
+
+def _tune_wait() -> float:
+    try:
+        return float(os.environ.get("SOULSYNC_LIVE_TUNE_WAIT", "15"))
+    except ValueError:
+        return 15.0
 
 
 @bp.route("/api/live/leave/<channel_id>", methods=["POST"])

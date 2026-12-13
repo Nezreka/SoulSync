@@ -37,6 +37,9 @@ export function LivePlayerModal({
   const [bufferS, setBufferS] = useState(0);
   const [recState, setRecState] = useState<'idle' | 'saving' | 'done' | 'error'>('idle');
 
+  // a retry runs the tune again from the error panel (#2668)
+  const [attempt, setAttempt] = useState(0);
+
   useEffect(() => {
     let cancelled = false;
     let hbTimer: number | undefined;
@@ -50,37 +53,22 @@ export function LivePlayerModal({
         if (cancelled) return;
         if (!res.success || !res.session?.playlist_url) {
           setStatus('error');
-          setError(res.message || res.error || 'Could not tune channel.');
+          setError(liveErrorText(res.message || res.error));
           return;
         }
         setViewers(res.session.viewers ?? 1);
         const src = appURL(res.session.playlist_url);
         const video = videoRef.current;
         if (video) {
-          const HlsCtor = (
-            window as Window & {
-              Hls?: {
-                isSupported: () => boolean;
-                new (opts?: Record<string, unknown>): {
-                  loadSource: (u: string) => void;
-                  attachMedia: (el: HTMLVideoElement) => void;
-                  destroy: () => void;
-                };
-              };
-            }
-          ).Hls;
-          if (video.canPlayType('application/vnd.apple.mpegurl')) {
-            video.src = src;
-            void video.play().catch(() => {});
-          } else if (HlsCtor?.isSupported()) {
-            const hls = new HlsCtor({ liveSyncDurationCount: 3 });
-            hls.loadSource(src);
-            hls.attachMedia(video);
-            hlsInstance = hls;
-            void video.play().catch(() => {});
-          } else {
-            video.src = src;
-            void video.play().catch(() => {});
+          const fail = (text: string) => {
+            if (cancelled) return;
+            setStatus('error');
+            setError(text);
+          };
+          hlsInstance = await attachLive(video, src, fail);
+          if (cancelled) {
+            hlsInstance?.destroy();
+            return;
           }
         }
         setStatus('playing');
@@ -99,7 +87,7 @@ export function LivePlayerModal({
       } catch (err) {
         if (!cancelled) {
           setStatus('error');
-          setError(err instanceof Error ? err.message : 'Could not tune channel.');
+          setError(liveErrorText(err instanceof Error ? err.message : ''));
         }
       }
     }
@@ -111,7 +99,7 @@ export function LivePlayerModal({
       hlsInstance?.destroy();
       void leaveLiveChannel(channel.id);
     };
-  }, [channel.id]);
+  }, [channel.id, attempt]);
 
   const jumpToLive = () => {
     const v = videoRef.current;
@@ -174,8 +162,10 @@ export function LivePlayerModal({
             <span style={{ opacity: 0.78, fontSize: 14 }}>{programTitle}</span>
           ) : null}
           <span style={{ marginLeft: 'auto', fontSize: 12, opacity: 0.7 }}>
-            {viewers} {viewers === 1 ? 'viewer' : 'viewers'}
-            {bufferS >= 60 ? ` · ${Math.floor(bufferS / 60)}m buffer` : ''}
+            {status === 'playing' ? `${viewers} ${viewers === 1 ? 'viewer' : 'viewers'}` : ''}
+            {status === 'playing' && bufferS >= 60
+              ? ` · ${Math.floor(bufferS / 60)}m to rewind`
+              : ''}
           </span>
           <button type="button" className="dlc-btn" onClick={jumpToLive}>
             Jump to Live
@@ -240,11 +230,98 @@ export function LivePlayerModal({
                 textAlign: 'center',
               }}
             >
-              {error}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
+                <span>{error}</span>
+                <span style={{ display: 'flex', gap: 8 }}>
+                  <button type="button" className="dlc-btn" onClick={() => setAttempt((n) => n + 1)}>
+                    Retry
+                  </button>
+                  <button type="button" className="dlc-btn" onClick={onClose}>
+                    Close
+                  </button>
+                </span>
+              </div>
             </div>
           ) : null}
         </div>
       </div>
     </div>
   );
+}
+
+/** a short message for the overlay: an html error page or a stack is never
+ *  shown, the server log keeps those (#2668) */
+export function liveErrorText(raw: string | null | undefined): string {
+  const text = String(raw ?? '').trim();
+  if (!text || /<[a-z!][\s\S]*>/i.test(text) || text.length > 240) {
+    return 'The channel could not be started. Try again, or check the server log.';
+  }
+  if (text === 'relay_failed') return 'The channel couldn’t start on the server.';
+  if (text === 'stream_failed') return 'The channel’s stream didn’t start.';
+  return text;
+}
+
+type HlsLike = {
+  loadSource: (u: string) => void;
+  attachMedia: (el: HTMLVideoElement) => void;
+  startLoad: () => void;
+  recoverMediaError: () => void;
+  on: (event: string, cb: (event: string, data: { fatal?: boolean; type?: string }) => void) => void;
+  destroy: () => void;
+};
+
+/**
+ * plays a live playlist: hls.js where the browser has media source (Chrome,
+ * Firefox, Edge), the browser's own HLS only where hls.js can't run (iOS
+ * Safari). Firefox has no native HLS, so setting the src alone could never
+ * play there (#2665). hls.js keeps asking for the playlist while the relay
+ * starts (#2666), and picks the stream back up after a stall or a network
+ * error instead of freezing (#2667).
+ */
+async function attachLive(
+  video: HTMLVideoElement,
+  src: string,
+  fail: (text: string) => void,
+): Promise<{ destroy: () => void } | null> {
+  let Hls: (typeof import('hls.js'))['default'] | null = null;
+  try {
+    Hls = (await import('hls.js')).default;
+  } catch {
+    Hls = null;
+  }
+  if (Hls && Hls.isSupported()) {
+    const hls = new Hls({
+      liveSyncDurationCount: 3,
+      liveMaxLatencyDurationCount: 10,
+      maxBufferLength: 30,
+      backBufferLength: 90,
+      manifestLoadingMaxRetry: 12,
+      manifestLoadingRetryDelay: 1000,
+      levelLoadingMaxRetry: 8,
+      fragLoadingMaxRetry: 8,
+    }) as unknown as HlsLike;
+    let mediaRecoveries = 0;
+    hls.on(Hls.Events.ERROR, (_event, data) => {
+      if (!data?.fatal) return;
+      if (data.type === Hls?.ErrorTypes.NETWORK_ERROR) {
+        hls.startLoad();
+      } else if (data.type === Hls?.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 3) {
+        mediaRecoveries += 1;
+        hls.recoverMediaError();
+      } else {
+        fail('The stream stopped playing. Try again.');
+      }
+    });
+    hls.loadSource(src);
+    hls.attachMedia(video);
+    void video.play().catch(() => {});
+    return hls;
+  }
+  if (video.canPlayType('application/vnd.apple.mpegurl')) {
+    video.src = src;
+    void video.play().catch(() => {});
+    return null;
+  }
+  fail('This browser can’t play live TV. Try a current Chrome, Firefox, Edge or Safari.');
+  return null;
 }

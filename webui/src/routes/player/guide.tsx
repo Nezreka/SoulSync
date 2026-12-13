@@ -404,6 +404,9 @@ function GuidePage() {
   );
 
   const { from, to } = guideWindow(now, offset);
+  // the live channels follow the guide's time (#2670): what airs at the
+  // start of the window when it is moved off now
+  const liveAt = (offset === 0 ? now : Math.max(now, from)) / 1000;
   // a schedule only changes when the window or the half hour does
   const halfHour = Math.floor(now / 1_800_000);
   const schedules = useMemo(() => {
@@ -427,6 +430,15 @@ function GuidePage() {
   const shown = channels.filter(
     (c) => matchesFilter(c, filter, favorites.set) && channelMatches(c, find),
   );
+  // the find box reaches the live channels too, by name or number (#2670)
+  const liveShown = (liveChannelsQuery.data ?? []).filter((ch) => {
+    const q = find.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      String(ch.display_name ?? '').toLowerCase().includes(q) ||
+      String(ch.guide_number ?? '').toLowerCase() === q
+    );
+  });
   const groups = [
     ...(filter === 'all' && favorites.list.length
       ? [
@@ -665,7 +677,11 @@ function GuidePage() {
         style={{ '--stage-h': stageH } as React.CSSProperties}
       >
         {view === 'grid' && (preview ?? firstOn) ? (
-          <GuideStrip picked={(preview ?? firstOn)!} now={now} />
+          <GuideStrip
+            picked={(preview ?? firstOn)!}
+            now={now}
+            onOpen={(at) => setPicked((preview ?? firstOn)!, at)}
+          />
         ) : null}
 
         {picked ? (
@@ -718,7 +734,12 @@ function GuidePage() {
           </Empty>
         ) : null}
 
-        {liveChannelsQuery.data?.length ? (
+        {liveChannelsQuery.data?.length && filter !== 'all' ? (
+          <div className={s.guideNote} role="status">
+            Live TV channels show under All.
+          </div>
+        ) : null}
+        {liveShown.length && filter === 'all' ? (
           <section
             aria-label="Live TV channels"
             style={{
@@ -743,8 +764,9 @@ function GuidePage() {
                 LIVE TV
               </span>
               <span style={{ fontSize: 13, opacity: 0.78 }}>
-                {liveChannelsQuery.data.length}{' '}
-                {liveChannelsQuery.data.length === 1 ? 'channel' : 'channels'}
+                {liveShown.length} {liveShown.length === 1 ? 'channel' : 'channels'} from your
+                tuner and playlists
+                {offset !== 0 ? ` · showing ${clockAt(liveAt * 1000)}` : ''}
               </span>
             </div>
             <div
@@ -754,10 +776,15 @@ function GuidePage() {
                 gap: 10,
               }}
             >
-              {liveChannelsQuery.data.map((ch) => {
-                const progs = liveProgramsQuery.data?.[ch.effective_epg_id] ?? [];
-                const nowS = now / 1000;
-                const airing = progs.find((p) => p.start_ts <= nowS && p.end_ts > nowS) ?? progs[0];
+              {liveShown.map((ch) => {
+                // the server keys programs by the live channel's id (#2669)
+                const progs =
+                  liveProgramsQuery.data?.[ch.id] ??
+                  liveProgramsQuery.data?.[ch.effective_epg_id] ??
+                  [];
+                const airing = progs.find((p) => p.start_ts <= liveAt && p.end_ts > liveAt);
+                const noGuide =
+                  !airing || /no guide data/i.test(String(airing.description ?? ''));
                 return (
                   <button
                     key={ch.id}
@@ -765,9 +792,9 @@ function GuidePage() {
                     onClick={() =>
                       setWatchingLive({
                         channel: ch,
-                        title: airing?.title,
-                        startTs: airing?.start_ts,
-                        endTs: airing?.end_ts,
+                        title: noGuide ? undefined : airing?.title,
+                        startTs: noGuide ? undefined : airing?.start_ts,
+                        endTs: noGuide ? undefined : airing?.end_ts,
                       })
                     }
                     style={{
@@ -808,7 +835,19 @@ function GuidePage() {
                         whiteSpace: 'nowrap',
                       }}
                     >
-                      {airing ? airing.title : 'Live broadcast'}
+                      {noGuide ? (
+                        <span title="This channel didn't match your XMLTV guide by its tvg-id, number or name. Set its guide id under Live TV.">
+                          No guide data
+                        </span>
+                      ) : (
+                        <>
+                          {airing.title}
+                          <span style={{ opacity: 0.7 }}>
+                            {' '}
+                            · {clockAt(airing.start_ts * 1000)}–{clockAt(airing.end_ts * 1000)}
+                          </span>
+                        </>
+                      )}
                     </span>
                   </button>
                 );
@@ -858,4 +897,8 @@ function GuidePage() {
       </div>
     </>
   );
+}
+
+function clockAt(ms: number): string {
+  return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }

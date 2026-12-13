@@ -90,6 +90,19 @@ def _default_ffmpeg_cmd(channel: Dict[str, Any], out_dir: str) -> List[str]:
     return cmd
 
 
+def default_cache_root() -> str:
+    """the relay's segments, beside the player database like the other
+    player caches: the data folder, which the app can write in a container.
+    a path relative to the working directory was the read-only app folder in
+    docker, so every tune failed with a 500 (#2664)"""
+    try:
+        from database.player_database import default_path
+        return os.path.join(os.path.dirname(os.path.abspath(default_path())), "player-cache", "live")
+    except Exception:   # noqa: BLE001 - no database path readable: the temp folder
+        import tempfile
+        return os.path.join(tempfile.gettempdir(), "soulsync-live")
+
+
 class LiveRelaySupervisor:
     """Owns all active live-channel HLS sessions and their idle reaper."""
 
@@ -103,7 +116,7 @@ class LiveRelaySupervisor:
         self._lock = threading.RLock()
         self._sessions: Dict[str, LiveSession] = {}
         self._idle_seconds = float(idle_seconds)
-        self._cache_root = cache_root or os.path.join("cache", "live")
+        self._cache_root = cache_root or default_cache_root()
         self._spawner = spawner or self._spawn_ffmpeg
 
     def _spawn_ffmpeg(self, channel: Dict[str, Any], work_dir: str):
@@ -171,6 +184,31 @@ class LiveRelaySupervisor:
             if not sess.viewers and sess.empty_since is None:
                 sess.empty_since = time.time()
             return True
+
+    def wait_ready(self, channel_id: str, timeout: float = 15.0, poll: float = 0.25) -> Dict[str, Any]:
+        """wait for the session's first playlist (#2666): {ready, failed,
+        message}. ready when stream.m3u8 is there; failed when the relay
+        ended first (the upstream refused, a bad url); neither at the
+        timeout, and the player keeps asking."""
+        deadline = time.time() + max(0.0, float(timeout))
+        while True:
+            with self._lock:
+                sess = self._sessions.get(channel_id)
+                work_dir = sess.work_dir if sess else None
+                proc = sess.process if sess else None
+            if not work_dir:
+                return {"ready": False, "failed": True, "message": "The channel stopped before it started."}
+            if os.path.isfile(os.path.join(work_dir, "stream.m3u8")):
+                return {"ready": True, "failed": False, "message": ""}
+            code = proc.poll() if proc is not None and hasattr(proc, "poll") else None
+            if code is not None:
+                with self._lock:
+                    self._stop_locked(channel_id)
+                return {"ready": False, "failed": True,
+                        "message": "The channel's stream didn't start (the source refused it or is offline)."}
+            if time.time() >= deadline:
+                return {"ready": False, "failed": False, "message": "Still starting."}
+            time.sleep(poll)
 
     def touch(self, channel_id: str, viewer_id: Optional[str] = None) -> Optional[str]:
         """Mark a session active (called when serving HLS playlist/segments)
