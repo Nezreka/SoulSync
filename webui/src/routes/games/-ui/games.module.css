@@ -405,17 +405,28 @@
 }
 
 .button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   align-self: flex-start;
   padding: 8px 18px;
-  color: var(--accent-ink);
+  color: var(--text-1);
   font: inherit;
   font-size: 13.5px;
   font-weight: 700;
+  text-decoration: none;
   background: rgb(var(--accent-rgb));
   border: none;
   border-radius: var(--radius-control);
   cursor: pointer;
   transition: opacity var(--dur-fast) ease;
+}
+
+.button:visited,
+.button:hover {
+  color: var(--text-1);
+  text-decoration: none;
 }
 
 .button:disabled {
@@ -424,15 +435,26 @@
 }
 
 .buttonPlain {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   padding: 8px 14px;
   color: var(--text-1);
   font: inherit;
   font-size: 13px;
   font-weight: 600;
+  text-decoration: none;
   background: var(--elev-a06);
   border: 1px solid var(--elev-a10);
   border-radius: var(--radius-control);
   cursor: pointer;
+}
+
+.buttonPlain:visited,
+.buttonPlain:hover {
+  color: var(--text-1);
+  text-decoration: none;
 }
 
 .buttonPlain:disabled {
