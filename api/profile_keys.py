@@ -154,3 +154,65 @@ def set_proxy_user(profile_id):
         return jsonify({"success": False, "error": result.error}), result.status
     _audit(action, profile_id, (db.get_profile(profile_id) or {}).get("name"))
     return jsonify({"success": True, "user": db.get_profile_proxy_user(profile_id)})
+
+
+# ── a personal library on the shared pool (#2652) ─────────────────────────
+
+@bp.route("/api/profiles/<int:profile_id>/personal-library", methods=["GET"])
+def get_personal_library(profile_id):
+    """what a profile sees of the shared library: {mode, tracks, by_reason}.
+    the profile itself or an admin. ?ids=1 adds its track ids and file
+    paths, for tools that build per-person views elsewhere"""
+    from core.library.personal_library import summary, track_ids
+    from core.profile_context import is_admin_request
+    me = get_current_profile_id()
+    if not is_admin_request() and (me is None or int(me) != int(profile_id)):
+        return jsonify({"success": False, "error": "Only the profile itself or an admin"}), 403
+    db = get_database()
+    out = {"success": True, **summary(db, profile_id)}
+    if request.args.get("ids") == "1":
+        ids = track_ids(db, profile_id)
+        out["track_ids"] = ids
+        paths = []
+        with db._get_connection() as conn:
+            for at in range(0, len(ids), 400):
+                chunk = ids[at:at + 400]
+                paths += [{"track_id": r[0], "path": r[1]} for r in conn.execute(
+                    "SELECT track_id, path FROM lib2_track_files WHERE owner_profile_id IS NULL "
+                    "AND COALESCE(file_state, 'active') = 'active' AND track_id IN (%s)"
+                    % ",".join("?" * len(chunk)), chunk)]
+        out["files"] = paths
+    return jsonify(out)
+
+
+@bp.route("/api/profiles/<int:profile_id>/personal-library", methods=["PUT"])
+@admin_only
+def set_personal_library(profile_id):
+    """{mode: personal|all, played_days?, grace_days?}: an admin sets what a
+    profile on the shared library sees. files are never touched"""
+    from core.library.personal_library import rebuild_soon, save
+    if int(profile_id) <= 1:
+        return jsonify({"success": False, "error": "The admin always sees the whole library"}), 400
+    db = get_database()
+    profile = db.get_profile(int(profile_id)) or {}
+    if not profile:
+        return jsonify({"success": False, "error": "Profile not found"}), 404
+    body = request.get_json(silent=True) or {}
+    changes = {k: body[k] for k in ("played_days", "grace_days") if k in body}
+    if body.get("mode") in ("personal", "all"):
+        changes["profiles"] = {str(int(profile_id)): body["mode"]}
+    conf = save(db, changes)
+    if conf["profiles"].get(str(int(profile_id))) == "personal":
+        rebuild_soon(int(profile_id), force=True)
+    _audit("personal_library_changed", profile_id, profile.get("name"), body.get("mode"))
+    from core.library.personal_library import summary
+    return jsonify({"success": True, **summary(db, profile_id)})
+
+
+@bp.route("/api/profiles/<int:profile_id>/personal-library/rebuild", methods=["POST"])
+@admin_only
+def rebuild_personal_library(profile_id):
+    from core.library.personal_library import rebuild, summary
+    db = get_database()
+    res = rebuild(db, int(profile_id))
+    return jsonify({"success": True, **res, **summary(db, profile_id)})

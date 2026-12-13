@@ -4281,6 +4281,12 @@ class MusicDatabase:
             cursor.execute("PRAGMA table_info(track_downloads)")
             if 'track_id_kind' not in {c[1] for c in cursor.fetchall()}:
                 cursor.execute("ALTER TABLE track_downloads ADD COLUMN track_id_kind TEXT")
+            # the profile a download was for: a personal library on the
+            # shared pool counts what its profile asked for (#2652)
+            cursor.execute("PRAGMA table_info(track_downloads)")
+            if 'profile_id' not in {c[1] for c in cursor.fetchall()}:
+                cursor.execute("ALTER TABLE track_downloads ADD COLUMN profile_id INTEGER")
+                cursor.execute("CREATE INDEX IF NOT EXISTS idx_td_profile ON track_downloads (profile_id)")
 
             # Migration: Add audio detail columns to track_downloads
             cursor.execute("PRAGMA table_info(track_downloads)")
@@ -24430,7 +24436,8 @@ class MusicDatabase:
                                isrc: Optional[str] = None,
                                acquired_quality_json: Optional[str] = None,
                                retention_json: Optional[str] = None,
-                               link_by_basename: bool = True) -> Optional[int]:
+                               link_by_basename: bool = True,
+                               profile_id: Optional[int] = None) -> Optional[int]:
         """Record a download with full source provenance. Returns the record ID.
 
         External-ID kwargs (spotify_track_id et al.) capture the metadata-
@@ -24459,8 +24466,8 @@ class MusicDatabase:
                  spotify_track_id, itunes_track_id, deezer_track_id, tidal_track_id,
                  qobuz_track_id, musicbrainz_recording_id, recording_disambiguation,
                  audiodb_id, soul_id, isrc,
-                 acquired_quality_json, retention_json, track_id_kind)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 acquired_quality_json, retention_json, track_id_kind, profile_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (track_id, file_path, source_service, source_username, source_filename,
                   source_size, audio_quality, track_title, track_artist, track_album, status,
                   bit_depth, sample_rate, bitrate,
@@ -24469,7 +24476,7 @@ class MusicDatabase:
                   audiodb_id, soul_id, isrc,
                   acquired_quality_json, retention_json,
                   # a catalogue track: the path lookup above, or the caller's
-                  'lib2' if track_id else None))
+                  'lib2' if track_id else None, profile_id))
             conn.commit()
             return cursor.lastrowid
         except Exception as e:

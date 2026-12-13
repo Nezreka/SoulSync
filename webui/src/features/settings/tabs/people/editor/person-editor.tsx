@@ -57,7 +57,7 @@ import {
 } from './model';
 import styles from './person-editor.module.css';
 import { type EditorCtx, PermRow, QualityBlock } from './rows';
-import { ProfileKeysRow, ProxyUserRow } from './sign-in-rows';
+import { PersonalLibraryRow, ProfileKeysRow, ProxyUserRow } from './sign-in-rows';
 import { type EditorRequest, closePersonEditor, openPersonEditor, useEditorRequest } from './store';
 import { buildSummary } from './summary';
 
@@ -886,6 +886,9 @@ function GeneralPane({
                     : undefined
                 }
               />
+            )}
+            {isAdmin || card.library_mode === 'own' ? null : (
+              <PersonalLibraryRow profileId={card.id} />
             )}
             <ActionRow
               title="Devices"
