@@ -10,12 +10,16 @@ import { apiClient, readJson } from '@/app/api-client';
 import type {
   GamesDashboard,
   GamesDetail,
+  GamesDownloadItem,
+  GamesDownloadsResponse,
   GamesEnrichOutcome,
   GamesImportReport,
   GamesLibraryItem,
   GamesLibraryPage,
   GamesSettingsBody,
   GamesSetup,
+  GamesWishlistItem,
+  GamesWishlistResponse,
 } from './-games.types';
 
 export function fetchGamesSetup(): Promise<GamesSetup> {
@@ -81,4 +85,123 @@ export async function enrichGamesCatalog(system?: string): Promise<{
   failed: number;
 }> {
   return readJson(apiClient.post('games/enrich', { json: system ? { system } : {} }));
+}
+
+export interface GamesWishlistParams {
+  system?: string;
+  status?: string;
+  monitored?: boolean;
+}
+
+export function fetchGamesWishlist(
+  params: GamesWishlistParams = {},
+): Promise<GamesWishlistResponse> {
+  const search = new URLSearchParams();
+  if (params.system) search.set('system', params.system);
+  if (params.status) search.set('status', params.status);
+  if (typeof params.monitored === 'boolean') search.set('monitored', String(params.monitored));
+  const qs = search.toString();
+  return readJson<GamesWishlistResponse>(
+    apiClient.get(qs ? `games/wishlist?${qs}` : 'games/wishlist'),
+  );
+}
+
+export async function addGameToWishlist(body: {
+  game_id: number;
+  region_preference?: string;
+  monitored?: boolean;
+  upgrade_policy?: string;
+  search_now?: boolean;
+}): Promise<{ item: GamesWishlistItem; search?: { outcome: string; reason?: string } }> {
+  return readJson(apiClient.post('games/wishlist', { json: body }));
+}
+
+export async function updateGamesWishlistItem(
+  wishlistId: number,
+  body: { monitored?: boolean; region_preference?: string; upgrade_policy?: string },
+): Promise<{ item: GamesWishlistItem }> {
+  return readJson(apiClient.patch(`games/wishlist/${wishlistId}`, { json: body }));
+}
+
+export async function removeGamesWishlistItem(
+  wishlistId: number,
+): Promise<{ removed: boolean; id: number }> {
+  return readJson(apiClient.delete(`games/wishlist/${wishlistId}`));
+}
+
+export async function searchGamesWishlistItem(wishlistId: number): Promise<{
+  outcome: string;
+  reason?: string;
+  download: GamesDownloadItem | null;
+  item: GamesWishlistItem | null;
+}> {
+  return readJson(apiClient.post(`games/wishlist/${wishlistId}/search`, { json: {} }));
+}
+
+export async function searchAllGamesWishlist(system?: string): Promise<{
+  checked: number;
+  grabbed: number;
+  not_found: number;
+  fulfilled: number;
+  skipped: number;
+}> {
+  return readJson(apiClient.post('games/wishlist/search-all', { json: system ? { system } : {} }));
+}
+
+export function fetchGamesDownloads(
+  params: {
+    status?: string;
+    system?: string;
+    jobType?: string;
+  } = {},
+): Promise<GamesDownloadsResponse> {
+  const search = new URLSearchParams();
+  if (params.status) search.set('status', params.status);
+  if (params.system) search.set('system', params.system);
+  if (params.jobType) search.set('job_type', params.jobType);
+  const qs = search.toString();
+  return readJson<GamesDownloadsResponse>(
+    apiClient.get(qs ? `games/downloads?${qs}` : 'games/downloads'),
+  );
+}
+
+export async function retryGamesDownload(downloadId: number): Promise<{
+  outcome: string;
+  reason?: string;
+  download: GamesDownloadItem | null;
+}> {
+  return readJson(apiClient.post(`games/downloads/${downloadId}/retry`, { json: {} }));
+}
+
+export async function cancelGamesDownload(
+  downloadId: number,
+): Promise<{ download: GamesDownloadItem }> {
+  return readJson(apiClient.post(`games/downloads/${downloadId}/cancel`, { json: {} }));
+}
+
+export async function deleteGamesDownload(
+  downloadId: number,
+): Promise<{ removed: boolean; id: number }> {
+  return readJson(apiClient.delete(`games/downloads/${downloadId}`));
+}
+
+export async function clearFailedGamesDownloads(): Promise<{ cleared: number }> {
+  return readJson(apiClient.post('games/downloads/clear-failed', { json: {} }));
+}
+
+export async function pollGamesDownloads(): Promise<{
+  polled: number;
+  completed: number;
+  failed: number;
+  active: number;
+}> {
+  return readJson(apiClient.post('games/downloads/poll', { json: {} }));
+}
+
+export async function sweepGamesSeeding(): Promise<{
+  checked: number;
+  released: number;
+  seeding: number;
+}> {
+  return readJson(apiClient.post('games/downloads/seeding/sweep', { json: {} }));
 }

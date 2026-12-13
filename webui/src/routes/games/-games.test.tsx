@@ -356,5 +356,153 @@ describe('games routes', () => {
     expect(screen.getByText('Owned')).toBeInTheDocument();
     expect(screen.getByText('Missing')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Re-enrich' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add to wishlist' })).toBeInTheDocument();
+  });
+
+  it('renders the wishlist page with status, upgrades, search now, and search all', async () => {
+    mockReadyApis();
+    vi.spyOn(gamesApi, 'fetchGamesWishlist').mockResolvedValue({
+      items: [
+        {
+          id: 5,
+          game_id: 2,
+          game_name: 'Chrono Trigger (USA)',
+          system: 'snes',
+          system_name: 'Super Nintendo',
+          region: 'USA',
+          revision: null,
+          region_preference: 'USA,World',
+          effective_regions: ['USA', 'World'],
+          monitored: true,
+          upgrade_policy: 'verified_and_chd',
+          upgrade_reason: 'loose_to_verified',
+          status: 'wanted',
+          owned: false,
+          roms_owned: 0,
+          roms_total: 1,
+          unverified_count: 1,
+          active_download: false,
+          last_searched_at: null,
+          last_result: null,
+          added_at: '2026-12-12T10:00:00Z',
+          updated_at: '2026-12-12T10:00:00Z',
+          boxart_url: null,
+        },
+      ],
+      counts: {
+        total: 1,
+        monitored: 1,
+        wanted: 1,
+        searching: 0,
+        downloading: 0,
+        fulfilled: 0,
+        not_found: 0,
+        paused: 0,
+      },
+    });
+    const searchSpy = vi.spyOn(gamesApi, 'searchGamesWishlistItem').mockResolvedValue({
+      outcome: 'grabbed',
+      download: null,
+      item: null,
+    });
+    const searchAllSpy = vi.spyOn(gamesApi, 'searchAllGamesWishlist').mockResolvedValue({
+      checked: 1,
+      grabbed: 1,
+      not_found: 0,
+      fulfilled: 0,
+      skipped: 0,
+    });
+
+    renderGamesRoute(['/games/wishlist']);
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Wishlist' })).toBeInTheDocument();
+    });
+    expect(await screen.findByText('Chrono Trigger (USA)')).toBeInTheDocument();
+    expect(screen.getByText('Upgrade: Loose → Verified')).toBeInTheDocument();
+    expect(screen.getByText(/Region order: USA → World/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Search now' }));
+    await waitFor(() => {
+      expect(searchSpy).toHaveBeenCalledWith(5);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Search all missing' }));
+    await waitFor(() => {
+      expect(searchAllSpy).toHaveBeenCalledWith(undefined);
+    });
+  });
+
+  it('adds a missing game to the wishlist from the detail page', async () => {
+    mockReadyApis();
+    const detail: GamesDetail = {
+      id: 3,
+      system_id: 1,
+      system: 'snes',
+      name: 'EarthBound (USA)',
+      region: 'USA',
+      revision: null,
+      rom_count: 1,
+      roms_owned: 0,
+      roms_total: 1,
+      owned: false,
+      wishlisted: false,
+      wishlist_id: null,
+      enrichment_state: 'pending',
+      boxart_url: null,
+      metadata: null,
+      art: [],
+      roms: [
+        {
+          id: 9,
+          game_id: 3,
+          name: 'EarthBound (USA).sfc',
+          size: 3145728,
+          crc32: null,
+          md5: null,
+          sha1: null,
+          owned: false,
+          owned_file: null,
+        },
+      ],
+    };
+    vi.spyOn(gamesApi, 'fetchGameDetail').mockResolvedValue(detail);
+    const addSpy = vi.spyOn(gamesApi, 'addGameToWishlist').mockResolvedValue({
+      item: {
+        id: 7,
+        game_id: 3,
+        game_name: 'EarthBound (USA)',
+        system: 'snes',
+        system_name: 'Super Nintendo',
+        region: 'USA',
+        revision: null,
+        region_preference: null,
+        effective_regions: ['USA'],
+        monitored: true,
+        upgrade_policy: 'verified_and_chd',
+        upgrade_reason: null,
+        status: 'wanted',
+        owned: false,
+        roms_owned: 0,
+        roms_total: 1,
+        unverified_count: 0,
+        active_download: false,
+        last_searched_at: null,
+        last_result: null,
+        added_at: '2026-12-12T10:00:00Z',
+        updated_at: '2026-12-12T10:00:00Z',
+        boxart_url: null,
+      },
+    });
+
+    renderGamesRoute(['/games/library/3']);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Add to wishlist' })).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Add to wishlist' }));
+    await waitFor(() => {
+      expect(addSpy).toHaveBeenCalledWith({ game_id: 3, search_now: false });
+    });
   });
 });

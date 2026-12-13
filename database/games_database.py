@@ -37,7 +37,9 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 # Bump when games_schema.sql changes in a way worth recording. Stored in
 # PRAGMA user_version as a backstop indicator (nothing gates on it yet).
 # v2: P1a tables (game_settings, game_owned_files, game_metadata, game_art).
-SCHEMA_VERSION = 2
+# v3: P2 acquisition tables (game_wishlist, game_unverified_files,
+#     game_downloads, game_download_jobs).
+SCHEMA_VERSION = 3
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
@@ -481,6 +483,18 @@ class GamesDatabase:
             ).fetchone()
         return dict(row) if row else None
 
+    def owned_files_for_game(self, game_id: int) -> list[dict]:
+        """All verified owned files currently filed for one catalog game."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT o.id, o.rom_id, o.path, o.size, o.sha1, o.imported_at, r.name AS rom_name "
+                "FROM game_owned_files o "
+                "JOIN game_roms r ON r.id = o.rom_id "
+                "WHERE r.game_id = ? ORDER BY r.id",
+                (game_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def game_is_owned(self, game_id: int) -> bool:
         """True when the game's FULL rom set is filed (Boulder's rule).
 
@@ -576,6 +590,402 @@ class GamesDatabase:
             ).fetchone()
         return dict(row) if row else None
 
+    # ── P2: unverified/loose file tracking (strictly separate from owned) ─
+    def record_unverified_file(
+        self,
+        game_id: int,
+        path: str,
+        classification: str = "unknown",
+        *,
+        size: int | None = None,
+        sha1: str | None = None,
+    ) -> int:
+        """Record a known loose/unverified copy for upgrade detection.
+
+        Never writes to ``game_owned_files`` — unverified copies never
+        count toward ownership.
+        """
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO game_unverified_files (game_id, path, classification, size, sha1) "
+                "VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(path) DO UPDATE SET game_id = excluded.game_id, "
+                "classification = excluded.classification, size = excluded.size, "
+                "sha1 = excluded.sha1, discovered_at = CURRENT_TIMESTAMP",
+                (game_id, path, classification, size, sha1),
+            )
+            row = conn.execute(
+                "SELECT id FROM game_unverified_files WHERE path = ?", (path,)
+            ).fetchone()
+            conn.commit()
+        return int(row["id"])
+
+    def list_unverified_files(self, game_id: int) -> list[dict]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, game_id, path, classification, size, sha1, discovered_at "
+                "FROM game_unverified_files WHERE game_id = ? ORDER BY id",
+                (game_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def clear_unverified_files(self, game_id: int) -> int:
+        with self.connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM game_unverified_files WHERE game_id = ?", (game_id,)
+            )
+            conn.commit()
+            return int(cur.rowcount)
+
+    # ── P2: wishlist ────────────────────────────────────────────────────
+    def add_wishlist_item(
+        self,
+        game_id: int,
+        *,
+        region_preference: str | None = None,
+        monitored: bool = True,
+        upgrade_policy: str = "verified_and_chd",
+        status: str = "wanted",
+    ) -> dict:
+        """Insert or update a catalog game on the games wishlist."""
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO game_wishlist "
+                "(game_id, region_preference, monitored, upgrade_policy, status) "
+                "VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(game_id) DO UPDATE SET "
+                "region_preference = COALESCE(excluded.region_preference, game_wishlist.region_preference), "
+                "monitored = excluded.monitored, "
+                "upgrade_policy = excluded.upgrade_policy, "
+                "status = CASE WHEN game_wishlist.status = 'downloading' THEN game_wishlist.status ELSE excluded.status END, "
+                "updated_at = CURRENT_TIMESTAMP",
+                (game_id, region_preference, 1 if monitored else 0, upgrade_policy, status),
+            )
+            row = conn.execute(
+                "SELECT id FROM game_wishlist WHERE game_id = ?", (game_id,)
+            ).fetchone()
+            conn.commit()
+        return self.get_wishlist_item(int(row["id"]))
+
+    def get_wishlist_item(self, wishlist_id: int) -> dict | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                f"{_WISHLIST_SELECT_SQL} WHERE w.id = ?", (int(wishlist_id),)
+            ).fetchone()
+        return _format_wishlist_row(row) if row else None
+
+    def get_wishlist_for_game(self, game_id: int) -> dict | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                f"{_WISHLIST_SELECT_SQL} WHERE w.game_id = ?", (int(game_id),)
+            ).fetchone()
+        return _format_wishlist_row(row) if row else None
+
+    def list_wishlist(
+        self,
+        *,
+        system_id: int | None = None,
+        status: str | None = None,
+        monitored: bool | None = None,
+    ) -> list[dict]:
+        sql = f"{_WISHLIST_SELECT_SQL} WHERE 1=1"
+        params: list = []
+        if system_id is not None:
+            sql += " AND g.system_id = ?"
+            params.append(int(system_id))
+        if status:
+            sql += " AND w.status = ?"
+            params.append(str(status))
+        if monitored is not None:
+            sql += " AND w.monitored = ?"
+            params.append(1 if monitored else 0)
+        sql += " ORDER BY w.added_at DESC, w.id DESC"
+        with self.connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [_format_wishlist_row(row) for row in rows]
+
+    def update_wishlist_item(self, wishlist_id: int, fields: dict) -> dict | None:
+        writable = {k: v for k, v in fields.items() if k in _WISHLIST_COLUMNS}
+        if not writable:
+            return self.get_wishlist_item(wishlist_id)
+        if "monitored" in writable:
+            writable["monitored"] = 1 if writable["monitored"] else 0
+        assignments = ", ".join(f"{col} = ?" for col in writable)
+        with self.connect() as conn:
+            conn.execute(
+                f"UPDATE game_wishlist SET {assignments}, updated_at = CURRENT_TIMESTAMP "
+                "WHERE id = ?",
+                (*writable.values(), int(wishlist_id)),
+            )
+            conn.commit()
+        return self.get_wishlist_item(wishlist_id)
+
+    def remove_wishlist_item(self, wishlist_id: int) -> bool:
+        with self.connect() as conn:
+            cur = conn.execute("DELETE FROM game_wishlist WHERE id = ?", (int(wishlist_id),))
+            conn.commit()
+            return cur.rowcount > 0
+
+    def wishlist_map_for_games(self, game_ids: list[int]) -> dict[int, dict]:
+        if not game_ids:
+            return {}
+        placeholders = ", ".join("?" for _ in game_ids)
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, game_id, status, monitored, region_preference, upgrade_policy "
+                f"FROM game_wishlist WHERE game_id IN ({placeholders})",
+                [int(gid) for gid in game_ids],
+            ).fetchall()
+        return {
+            int(row["game_id"]): {
+                "wishlist_id": int(row["id"]),
+                "status": row["status"],
+                "monitored": bool(row["monitored"]),
+                "region_preference": row["region_preference"],
+                "upgrade_policy": row["upgrade_policy"],
+            }
+            for row in rows
+        }
+
+    def wishlist_counts(self) -> dict:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT status, COUNT(*) AS n FROM game_wishlist GROUP BY status"
+            ).fetchall()
+            monitored = conn.execute(
+                "SELECT COUNT(*) AS n FROM game_wishlist WHERE monitored = 1"
+            ).fetchone()["n"]
+        by_status = {str(r["status"]): int(r["n"]) for r in rows}
+        total = sum(by_status.values())
+        return {
+            "total": total,
+            "monitored": int(monitored),
+            "wanted": by_status.get("wanted", 0),
+            "searching": by_status.get("searching", 0),
+            "downloading": by_status.get("downloading", 0),
+            "fulfilled": by_status.get("fulfilled", 0),
+            "not_found": by_status.get("not_found", 0),
+            "paused": by_status.get("paused", 0),
+        }
+
+    # ── P2: downloads + set extraction / hash verification jobs ─────────
+    def create_download(self, fields: dict) -> dict:
+        writable = {k: v for k, v in fields.items() if k in _DOWNLOAD_COLUMNS}
+        if not writable:
+            raise ValueError("download fields required")
+        cols = list(writable.keys())
+        with self.connect() as conn:
+            cur = conn.execute(
+                f"INSERT INTO game_downloads ({', '.join(cols)}) "
+                f"VALUES ({', '.join('?' for _ in cols)})",
+                tuple(writable.values()),
+            )
+            download_id = int(cur.lastrowid)
+            conn.commit()
+        return self.get_download(download_id)
+
+    def get_download(self, download_id: int) -> dict | None:
+        with self.connect() as conn:
+            row = conn.execute(
+                f"{_DOWNLOAD_SELECT_SQL} WHERE d.id = ?", (int(download_id),)
+            ).fetchone()
+        return _format_download_row(row) if row else None
+
+    def update_download(self, download_id: int, fields: dict) -> dict | None:
+        writable = {k: v for k, v in fields.items() if k in _DOWNLOAD_COLUMNS}
+        if not writable:
+            return self.get_download(download_id)
+        assignments = ", ".join(f"{col} = ?" for col in writable)
+        with self.connect() as conn:
+            conn.execute(
+                f"UPDATE game_downloads SET {assignments}, updated_at = CURRENT_TIMESTAMP "
+                "WHERE id = ?",
+                (*writable.values(), int(download_id)),
+            )
+            conn.commit()
+        return self.get_download(download_id)
+
+    def list_downloads(
+        self,
+        *,
+        status: str | None = None,
+        system_code: str | None = None,
+        limit: int = 200,
+    ) -> list[dict]:
+        sql = f"{_DOWNLOAD_SELECT_SQL} WHERE 1=1"
+        params: list = []
+        if status:
+            sql += " AND d.status = ?"
+            params.append(str(status))
+        if system_code:
+            sql += " AND d.system_code = ?"
+            params.append(str(system_code))
+        sql += " ORDER BY d.created_at DESC, d.id DESC LIMIT ?"
+        params.append(int(limit))
+        with self.connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [_format_download_row(row) for row in rows]
+
+    def list_active_downloads(self) -> list[dict]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"{_DOWNLOAD_SELECT_SQL} "
+                "WHERE d.status IN ('queued', 'downloading', 'extracting', 'verifying') "
+                "ORDER BY d.id ASC"
+            ).fetchall()
+        return [_format_download_row(row) for row in rows]
+
+    def list_seeding_downloads(self, limit: int = 200) -> list[dict]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                f"{_DOWNLOAD_SELECT_SQL} "
+                "WHERE d.source = 'torrent' AND d.status = 'completed' "
+                "AND d.seeding_status = 'seeding' AND d.client_ref IS NOT NULL "
+                "ORDER BY d.id ASC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        return [_format_download_row(row) for row in rows]
+
+    def has_active_download_for_game(self, game_id: int) -> bool:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM game_downloads "
+                "WHERE game_id = ? AND status IN ('queued', 'downloading', 'extracting', 'verifying') "
+                "LIMIT 1",
+                (int(game_id),),
+            ).fetchone()
+        return row is not None
+
+    def delete_download(self, download_id: int) -> bool:
+        with self.connect() as conn:
+            cur = conn.execute("DELETE FROM game_downloads WHERE id = ?", (int(download_id),))
+            conn.commit()
+            return cur.rowcount > 0
+
+    def clear_failed_downloads(self) -> int:
+        with self.connect() as conn:
+            cur = conn.execute(
+                "DELETE FROM game_downloads WHERE status IN ('failed', 'hash_failed', 'cancelled')"
+            )
+            conn.commit()
+            return int(cur.rowcount)
+
+    def record_download_job(
+        self,
+        *,
+        job_type: str,
+        system_code: str,
+        title: str,
+        status: str,
+        download_id: int | None = None,
+        game_id: int | None = None,
+        source: str | None = None,
+        detail: str | None = None,
+        stats_json: str | None = None,
+    ) -> dict:
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO game_download_jobs "
+                "(download_id, game_id, system_code, job_type, source, title, status, detail, stats_json) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (download_id, game_id, system_code, job_type, source, title, status, detail, stats_json),
+            )
+            job_id = int(cur.lastrowid)
+            row = conn.execute(
+                f"{_JOB_SELECT_SQL} WHERE j.id = ?", (job_id,)
+            ).fetchone()
+            conn.commit()
+        return dict(row)
+
+    def update_download_job(
+        self,
+        job_id: int,
+        *,
+        status: str | None = None,
+        detail: str | None = None,
+        stats_json: str | None = None,
+    ) -> dict | None:
+        updates = []
+        params: list = []
+        if status is not None:
+            updates.append("status = ?")
+            params.append(status)
+        if detail is not None:
+            updates.append("detail = ?")
+            params.append(detail)
+        if stats_json is not None:
+            updates.append("stats_json = ?")
+            params.append(stats_json)
+        if not updates:
+            return None
+        params.append(int(job_id))
+        with self.connect() as conn:
+            conn.execute(
+                f"UPDATE game_download_jobs SET {', '.join(updates)}, updated_at = CURRENT_TIMESTAMP "
+                "WHERE id = ?",
+                params,
+            )
+            row = conn.execute(f"{_JOB_SELECT_SQL} WHERE j.id = ?", (int(job_id),)).fetchone()
+            conn.commit()
+        return dict(row) if row else None
+
+    def list_download_jobs(
+        self,
+        *,
+        job_type: str | None = None,
+        status: str | None = None,
+        limit: int = 200,
+    ) -> list[dict]:
+        sql = f"{_JOB_SELECT_SQL} WHERE 1=1"
+        params: list = []
+        if job_type:
+            sql += " AND j.job_type = ?"
+            params.append(str(job_type))
+        if status:
+            sql += " AND j.status = ?"
+            params.append(str(status))
+        sql += " ORDER BY j.created_at DESC, j.id DESC LIMIT ?"
+        params.append(int(limit))
+        with self.connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+        return [dict(row) for row in rows]
+
+    def download_counts(self) -> dict:
+        with self.connect() as conn:
+            dl_rows = conn.execute(
+                "SELECT status, COUNT(*) AS n FROM game_downloads GROUP BY status"
+            ).fetchall()
+            job_rows = conn.execute(
+                "SELECT job_type, status, COUNT(*) AS n FROM game_download_jobs GROUP BY job_type, status"
+            ).fetchall()
+        dl = {str(r["status"]): int(r["n"]) for r in dl_rows}
+        jobs: dict[tuple[str, str], int] = {
+            (str(r["job_type"]), str(r["status"])): int(r["n"]) for r in job_rows
+        }
+        set_extractions = sum(n for (jt, _st), n in jobs.items() if jt == "set_extraction")
+        verif_passed = jobs.get(("hash_verification", "passed"), 0)
+        verif_failed = jobs.get(("hash_verification", "failed"), 0)
+        active = (
+            dl.get("queued", 0)
+            + dl.get("downloading", 0)
+            + dl.get("extracting", 0)
+            + dl.get("verifying", 0)
+        )
+        return {
+            "total": sum(dl.values()),
+            "active": active,
+            "queued": dl.get("queued", 0),
+            "downloading": dl.get("downloading", 0),
+            "extracting": dl.get("extracting", 0),
+            "verifying": dl.get("verifying", 0),
+            "completed": dl.get("completed", 0),
+            "failed": dl.get("failed", 0) + dl.get("cancelled", 0),
+            "hash_failed": dl.get("hash_failed", 0),
+            "set_extractions": set_extractions,
+            "verifications_passed": verif_passed,
+            "verifications_failed": verif_failed,
+        }
+
 
 # The owned rule (Boulder, docs/design-games.md §3): a game is owned
 # only when EVERY catalog rom has a verified copy on file. These three
@@ -608,6 +1018,64 @@ _METADATA_COLUMNS = frozenset({
 _METADATA_BOOKKEEPING_COLUMNS = frozenset({
     "enrichment_state", "enrichment_error", "enriched_at",
 })
+
+_WISHLIST_COLUMNS = frozenset({
+    "region_preference", "monitored", "upgrade_policy",
+    "status", "last_searched_at", "last_result",
+})
+
+_DOWNLOAD_COLUMNS = frozenset({
+    "wishlist_id", "game_id", "system_code", "source", "release_title",
+    "indexer_id", "indexer_name", "client_ref", "client_id", "download_url",
+    "username", "filename", "size_bytes", "is_set_pack", "is_upgrade",
+    "upgrade_reason", "status", "progress", "speed_bps", "eta_seconds",
+    "error", "candidate_pool_json", "tried_refs_json",
+    "verification_status", "verification_detail", "dest_path",
+    "seeding_status", "adopted", "completed_at",
+})
+
+_WISHLIST_SELECT_SQL = (
+    "SELECT w.id, w.game_id, w.region_preference, w.monitored, w.upgrade_policy, "
+    "w.status, w.last_searched_at, w.last_result, w.added_at, w.updated_at, "
+    "g.name AS game_name, g.region AS region, g.revision AS revision, "
+    "g.system_id AS system_id, s.code AS system, s.name AS system_name, "
+    f"{_ROMS_TOTAL_SQL} AS roms_total, "
+    f"{_ROMS_OWNED_SQL} AS roms_owned, "
+    f"{_OWNED_SQL} AS owned, "
+    "(SELECT COUNT(*) FROM game_unverified_files u WHERE u.game_id = g.id) AS unverified_count "
+    "FROM game_wishlist w "
+    "JOIN games g ON g.id = w.game_id "
+    "JOIN game_systems s ON s.id = g.system_id"
+)
+
+_DOWNLOAD_SELECT_SQL = (
+    "SELECT d.*, g.name AS game_name, s.name AS system_name "
+    "FROM game_downloads d "
+    "JOIN games g ON g.id = d.game_id "
+    "JOIN game_systems s ON s.id = g.system_id"
+)
+
+_JOB_SELECT_SQL = (
+    "SELECT j.*, g.name AS game_name "
+    "FROM game_download_jobs j "
+    "LEFT JOIN games g ON g.id = j.game_id"
+)
+
+
+def _format_wishlist_row(row: sqlite3.Row) -> dict:
+    item = dict(row)
+    item["monitored"] = bool(item["monitored"])
+    item["owned"] = bool(item["owned"])
+    item["unverified_count"] = int(item.get("unverified_count") or 0)
+    return item
+
+
+def _format_download_row(row: sqlite3.Row) -> dict:
+    item = dict(row)
+    item["is_set_pack"] = bool(item.get("is_set_pack"))
+    item["is_upgrade"] = bool(item.get("is_upgrade"))
+    item["adopted"] = bool(item.get("adopted"))
+    return item
 
 
 def _escape_like(text: str) -> str:

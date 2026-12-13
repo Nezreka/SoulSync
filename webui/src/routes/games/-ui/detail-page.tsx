@@ -12,7 +12,13 @@ import { PageFrame, PageHeader } from '@/components/page-header';
 import { Badge, Skeleton } from '@/components/primitives';
 import { appURL } from '@/platform/url-base';
 
-import { enrichGame, fetchGameDetail } from '../-games.api';
+import {
+  addGameToWishlist,
+  enrichGame,
+  fetchGameDetail,
+  removeGamesWishlistItem,
+  searchGamesWishlistItem,
+} from '../-games.api';
 import {
   formatBytes,
   initialsFor,
@@ -44,6 +50,51 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
     },
     onError: () => {
       window.showToast?.('Enrichment could not run.', 'error');
+    },
+  });
+
+  const addWish = useMutation({
+    mutationFn: (searchNow: boolean) =>
+      addGameToWishlist({ game_id: gameId, search_now: searchNow }),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      if (res.search?.outcome === 'grabbed') {
+        window.showToast?.('Wishlisted and queued download.', 'success');
+      } else if (res.search?.outcome === 'not_found') {
+        window.showToast?.(res.search.reason || 'Wishlisted — not found yet.', 'info');
+      } else {
+        window.showToast?.('Added to games wishlist.', 'success');
+      }
+    },
+    onError: () => {
+      window.showToast?.('Could not add game to wishlist.', 'error');
+    },
+  });
+
+  const removeWish = useMutation({
+    mutationFn: (wishlistId: number) => removeGamesWishlistItem(wishlistId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      window.showToast?.('Removed from games wishlist.', 'success');
+    },
+    onError: () => {
+      window.showToast?.('Could not remove from wishlist.', 'error');
+    },
+  });
+
+  const searchWish = useMutation({
+    mutationFn: (wishlistId: number) => searchGamesWishlistItem(wishlistId),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      window.showToast?.(
+        res.outcome === 'grabbed'
+          ? 'Queued download.'
+          : res.reason || `Search finished as ${res.outcome}.`,
+        res.outcome === 'grabbed' ? 'success' : 'info',
+      );
+    },
+    onError: () => {
+      window.showToast?.('Search could not run.', 'error');
     },
   });
 
@@ -91,11 +142,53 @@ export function GameDetailPage({ gameId }: { gameId: number }) {
               title={data.name}
               subtitle={`${data.system.toUpperCase()}${data.region ? ` · ${data.region}` : ''}${data.revision ? ` · ${data.revision}` : ''}`}
               actions={
-                <Badge
-                  tone={state === 'owned' ? 'success' : state === 'partial' ? 'warning' : 'neutral'}
-                >
-                  {ownedLabel(data)}
-                </Badge>
+                <div className={styles.actionRow}>
+                  <Badge
+                    tone={
+                      state === 'owned' ? 'success' : state === 'partial' ? 'warning' : 'neutral'
+                    }
+                  >
+                    {ownedLabel(data)}
+                  </Badge>
+                  {data.upgrade_reason === 'iso_to_chd' ? (
+                    <Badge tone="warning">CHD upgrade available</Badge>
+                  ) : data.upgrade_reason === 'loose_to_verified' ? (
+                    <Badge tone="warning">Verified dump upgrade</Badge>
+                  ) : null}
+                  {data.wishlisted && data.wishlist_id ? (
+                    <>
+                      <button
+                        className={styles.button}
+                        type="button"
+                        disabled={searchWish.isPending}
+                        onClick={() => searchWish.mutate(data.wishlist_id as number)}
+                      >
+                        {searchWish.isPending ? 'Searching…' : 'Search now'}
+                      </button>
+                      <button
+                        className={styles.buttonPlain}
+                        type="button"
+                        disabled={removeWish.isPending}
+                        onClick={() => removeWish.mutate(data.wishlist_id as number)}
+                      >
+                        Wishlisted
+                      </button>
+                    </>
+                  ) : state !== 'owned' || data.upgrade_reason ? (
+                    <button
+                      className={styles.button}
+                      type="button"
+                      disabled={addWish.isPending}
+                      onClick={() => addWish.mutate(false)}
+                    >
+                      {addWish.isPending
+                        ? 'Adding…'
+                        : data.upgrade_reason
+                          ? 'Wishlist upgrade'
+                          : 'Add to wishlist'}
+                    </button>
+                  ) : null}
+                </div>
               }
             />
             {metadata?.summary ? <p className={styles.summary}>{metadata.summary}</p> : null}

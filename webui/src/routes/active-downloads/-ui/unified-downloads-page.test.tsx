@@ -42,6 +42,27 @@ function stub() {
         pagination: { total_pages: 1 },
       }),
     ),
+    // games view
+    http.get('/api/games/downloads', () =>
+      HttpResponse.json({
+        downloads: [],
+        jobs: [],
+        counts: {
+          total: 0,
+          active: 0,
+          queued: 0,
+          downloading: 0,
+          extracting: 0,
+          verifying: 0,
+          completed: 0,
+          failed: 0,
+          hash_failed: 0,
+          set_extractions: 0,
+          verifications_passed: 0,
+          verifications_failed: 0,
+        },
+      }),
+    ),
   );
 }
 
@@ -58,6 +79,7 @@ afterEach(() => {
 const switcher = () => screen.getByRole('tablist', { name: 'Downloads media' });
 const musicTab = () => screen.getByRole('tab', { name: 'Music' });
 const videoTab = () => screen.getByRole('tab', { name: 'Video' });
+const gamesTab = () => screen.getByRole('tab', { name: 'Games' });
 
 describe('the video downloads library filter (#2029)', () => {
   const row = (id: number, title: string, lib: string | null) => ({
@@ -154,5 +176,125 @@ describe('the unified downloads page', () => {
     expect(musicTab()).toHaveAttribute('aria-selected', 'true');
     await waitFor(() => expect(document.querySelector('[data-vdl-root]')).toBeNull());
     await screen.findByRole('tab', { name: /Downloads/ });
+  });
+
+  it('lands on the games view for ?media=games with set extraction and hash verification tabs', async () => {
+    server.use(
+      http.get('/api/games/downloads', () =>
+        HttpResponse.json({
+          downloads: [
+            {
+              id: 10,
+              wishlist_id: 1,
+              game_id: 1,
+              game_name: 'Alpha Quest (USA)',
+              system: 'snes',
+              system_name: 'Super Nintendo',
+              source: 'soulseek',
+              release_title: 'Alpha Quest (USA).sfc',
+              indexer_name: null,
+              size_bytes: 65536,
+              is_set_pack: false,
+              is_upgrade: false,
+              upgrade_reason: null,
+              status: 'completed',
+              progress: 100,
+              speed_bps: 0,
+              eta_seconds: null,
+              error: null,
+              verification_status: 'passed',
+              verification_detail: 'DAT hash verified (1 ROM(s) filed)',
+              filed_filename: 'Alpha Quest (USA).sfc',
+              seeding_status: 'none',
+              created_at: '2026-12-12T10:00:00Z',
+              completed_at: '2026-12-12T10:01:00Z',
+              updated_at: '2026-12-12T10:01:00Z',
+            },
+          ],
+          jobs: [
+            {
+              id: 1,
+              download_id: 10,
+              game_id: 1,
+              game_name: 'Alpha Quest (USA)',
+              system: 'snes',
+              job_type: 'set_extraction',
+              source: 'torrent',
+              title: 'No-Intro SNES Complete Set',
+              status: 'completed',
+              detail: 'Extracted 1 wanted ROM(s)',
+              stats: { inspected: 120, wanted_extracted: 1, unwanted_skipped: 119 },
+              created_at: '2026-12-12T10:00:00Z',
+              updated_at: '2026-12-12T10:00:00Z',
+            },
+            {
+              id: 2,
+              download_id: 10,
+              game_id: 1,
+              game_name: 'Alpha Quest (USA)',
+              system: 'snes',
+              job_type: 'hash_verification',
+              source: 'soulseek',
+              title: 'Alpha Quest (USA).sfc',
+              status: 'passed',
+              detail: 'hash verified against the DAT',
+              stats: { sha1: 'abc123' },
+              created_at: '2026-12-12T10:01:00Z',
+              updated_at: '2026-12-12T10:01:00Z',
+            },
+            {
+              id: 3,
+              download_id: 11,
+              game_id: 2,
+              game_name: 'Beta Saga (Europe)',
+              system: 'snes',
+              job_type: 'hash_verification',
+              source: 'torrent',
+              title: 'Beta Saga [b1].sfc',
+              status: 'failed',
+              detail: 'bad_dump: filename carries a bad-dump marker',
+              stats: { classification: 'bad_dump' },
+              created_at: '2026-12-12T10:02:00Z',
+              updated_at: '2026-12-12T10:02:00Z',
+            },
+          ],
+          counts: {
+            total: 1,
+            active: 0,
+            queued: 0,
+            downloading: 0,
+            extracting: 0,
+            verifying: 0,
+            completed: 1,
+            failed: 0,
+            hash_failed: 0,
+            set_extractions: 1,
+            verifications_passed: 1,
+            verifications_failed: 1,
+          },
+        }),
+      ),
+    );
+    renderRoute('/active-downloads?media=games');
+    await screen.findByRole('tab', { name: 'Games' });
+    expect(gamesTab()).toHaveAttribute('aria-selected', 'true');
+    await waitFor(() => expect(document.querySelector('[data-gdl-root]')).not.toBeNull());
+    expect(await screen.findByText('Alpha Quest (USA)')).toBeInTheDocument();
+    // Switch to Set Extractions job tab
+    await act(async () => {
+      screen.getByRole('tab', { name: /Set Extractions/ }).click();
+    });
+    expect(await screen.findByText('No-Intro SNES Complete Set')).toBeInTheDocument();
+    // Switch to Hash Verification job tab (passed / failed)
+    await act(async () => {
+      screen.getByRole('tab', { name: /Hash Verification/ }).click();
+    });
+    expect(await screen.findByText('Beta Saga [b1].sfc')).toBeInTheDocument();
+    expect(document.querySelector('[data-gdl-job="2"] [data-slot="badge"]')?.textContent).toBe(
+      'Passed',
+    );
+    expect(document.querySelector('[data-gdl-job="3"] [data-slot="badge"]')?.textContent).toBe(
+      'Failed',
+    );
   });
 });

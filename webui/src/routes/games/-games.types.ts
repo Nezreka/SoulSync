@@ -4,6 +4,18 @@
  * surface is write-only, so setup carries configured booleans only.
  */
 
+export interface GamesAcquisitionSettings {
+  region_preference_order: string;
+  organization_template: string;
+  colon_replacement: string;
+  disc_format_preference: string;
+  acquisition_sources: string[];
+  seed_ratio_goal: number;
+  seed_time_goal_hours: number;
+  seed_remove_data: boolean;
+  auto_clear_extracted_sets: boolean;
+}
+
 export interface GamesSetup {
   ready: boolean;
   /** human labels for the required pieces still missing */
@@ -22,6 +34,7 @@ export interface GamesSetup {
     bios_folder: string | null;
     dat_folder: string | null;
   };
+  acquisition?: GamesAcquisitionSettings;
   dat: {
     available: boolean;
     systems: Array<{ code: string; name: string; games: number; roms: number }>;
@@ -39,6 +52,15 @@ export interface GamesSettingsBody {
   library_folder?: string;
   bios_folder?: string;
   dat_folder?: string;
+  region_preference_order?: string;
+  organization_template?: string;
+  colon_replacement?: string;
+  disc_format_preference?: string;
+  acquisition_sources?: string[];
+  seed_ratio_goal?: number;
+  seed_time_goal_hours?: number;
+  seed_remove_data?: boolean;
+  auto_clear_extracted_sets?: boolean;
 }
 
 export interface GamesSystemStat {
@@ -74,6 +96,8 @@ export interface GamesDashboard {
     completeness: number;
   };
   recently_imported: GamesRecentImport[];
+  wishlist?: GamesWishlistCounts;
+  downloads?: GamesDownloadCounts;
 }
 
 export interface GamesLibraryItem {
@@ -88,6 +112,9 @@ export interface GamesLibraryItem {
   roms_total: number;
   /** true only when the full rom set is filed (Boulder's rule) */
   owned: boolean;
+  wishlisted?: boolean;
+  wishlist_id?: number | null;
+  wishlist_status?: string | null;
   enrichment_state: string;
   /** the /api/games/art URL for the cached boxart — the server never
    * sends the cached file's filesystem path */
@@ -155,9 +182,120 @@ export interface GamesMetadata {
 }
 
 export interface GamesDetail extends GamesLibraryItem {
+  wishlist_monitored?: boolean | null;
+  wishlist_region_preference?: string | null;
+  wishlist_upgrade_policy?: string | null;
+  upgrade_reason?: string | null;
   metadata: GamesMetadata | null;
   art: GamesArt[];
   roms: GamesRom[];
+}
+
+export interface GamesWishlistItem {
+  id: number;
+  game_id: number;
+  game_name: string;
+  system: string;
+  system_name: string;
+  region: string | null;
+  revision: string | null;
+  region_preference: string | null;
+  effective_regions: string[];
+  monitored: boolean;
+  upgrade_policy: string;
+  upgrade_reason: string | null;
+  status: string;
+  owned: boolean;
+  roms_owned: number;
+  roms_total: number;
+  unverified_count: number;
+  active_download: boolean;
+  last_searched_at: string | null;
+  last_result: string | null;
+  added_at: string;
+  updated_at: string;
+  boxart_url: string | null;
+}
+
+export interface GamesWishlistCounts {
+  total: number;
+  monitored: number;
+  wanted: number;
+  searching: number;
+  downloading: number;
+  fulfilled: number;
+  not_found: number;
+  paused: number;
+}
+
+export interface GamesWishlistResponse {
+  items: GamesWishlistItem[];
+  counts: GamesWishlistCounts;
+}
+
+export interface GamesDownloadItem {
+  id: number;
+  wishlist_id: number | null;
+  game_id: number;
+  game_name: string;
+  system: string;
+  system_name: string;
+  source: string;
+  release_title: string;
+  indexer_name: string | null;
+  size_bytes: number | null;
+  is_set_pack: boolean;
+  is_upgrade: boolean;
+  upgrade_reason: string | null;
+  status: string;
+  progress: number;
+  speed_bps: number;
+  eta_seconds: number | null;
+  error: string | null;
+  verification_status: string | null;
+  verification_detail: string | null;
+  filed_filename: string | null;
+  seeding_status: string;
+  created_at: string;
+  completed_at: string | null;
+  updated_at: string;
+}
+
+export interface GamesDownloadJob {
+  id: number;
+  download_id: number | null;
+  game_id: number | null;
+  game_name: string | null;
+  system: string;
+  job_type: string;
+  source: string | null;
+  title: string;
+  status: string;
+  detail: string | null;
+  stats: Record<string, unknown> | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GamesDownloadCounts {
+  total: number;
+  active: number;
+  queued: number;
+  downloading: number;
+  extracting: number;
+  verifying: number;
+  completed: number;
+  failed: number;
+  hash_failed: number;
+  set_extractions: number;
+  verifications_passed: number;
+  verifications_failed: number;
+}
+
+export interface GamesDownloadsResponse {
+  downloads: GamesDownloadItem[];
+  jobs: GamesDownloadJob[];
+  counts: GamesDownloadCounts;
 }
 
 export interface GamesImportReport {

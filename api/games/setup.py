@@ -39,6 +39,7 @@ def _setup_payload(library) -> dict:
         **library.setup_state(),
         "credentials": settings.credential_flags(),
         "folders": settings.folders(),
+        "acquisition": settings.acquisition_settings(),
         # DATs ship and update with SoulSync — no user setup — so the
         # setup checklist shows the layer as available, with the
         # catalogs it has already brought in.

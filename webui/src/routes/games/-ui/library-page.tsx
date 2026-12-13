@@ -42,6 +42,7 @@ function GameCard({ item }: { item: GamesLibraryItem }) {
       <span className={styles.cardMeta}>
         {item.system.toUpperCase()}
         {item.region ? ` · ${item.region}` : ''}
+        {item.wishlisted ? ' · Wishlisted' : ''}
         {item.enrichment_state === 'failed' ? ' · enrichment failed' : ''}
       </span>
     </Link>

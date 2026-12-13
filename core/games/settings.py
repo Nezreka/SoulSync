@@ -36,6 +36,26 @@ KEY_LIBRARY_FOLDER = "library_folder"
 KEY_BIOS_FOLDER = "bios_root_folder"
 KEY_DAT_FOLDER = "dat_folder"
 
+# P2 acquisition & organization settings (non-secrets, all have defaults).
+KEY_REGION_PREFERENCE = "region_preference_order"
+KEY_ORGANIZATION_TEMPLATE = "organization_template"
+KEY_COLON_REPLACEMENT = "colon_replacement"
+KEY_DISC_FORMAT_PREFERENCE = "disc_format_preference"
+KEY_ACQUISITION_SOURCES = "acquisition_sources"
+KEY_SEED_RATIO_GOAL = "seed_ratio_goal"
+KEY_SEED_TIME_GOAL_HOURS = "seed_time_goal_hours"
+KEY_SEED_REMOVE_DATA = "seed_remove_data"
+KEY_SEED_OVERRIDES = "seed_overrides"
+KEY_AUTO_CLEAR_EXTRACTED_SETS = "auto_clear_extracted_sets"
+
+DEFAULT_REGION_PREFERENCE = "USA,World,Europe,Japan"
+DEFAULT_ORGANIZATION_TEMPLATE = "$system/$rom"
+DEFAULT_COLON_REPLACEMENT = "delete"
+DEFAULT_DISC_FORMAT_PREFERENCE = "chd"
+DEFAULT_ACQUISITION_SOURCES = "torrent,usenet,soulseek"
+VALID_ACQUISITION_SOURCES = ("torrent", "usenet", "soulseek")
+VALID_DISC_FORMATS = ("chd", "iso")
+
 # The credential fields: values are stored EXACTLY as typed — leading
 # or trailing whitespace can be part of a password, so a save never
 # trims them. (Folder fields below are paths, not secrets, and keep
@@ -63,6 +83,16 @@ _API_FIELDS = {
     "library_folder": KEY_LIBRARY_FOLDER,
     "bios_folder": KEY_BIOS_FOLDER,
     "dat_folder": KEY_DAT_FOLDER,
+    "region_preference_order": KEY_REGION_PREFERENCE,
+    "organization_template": KEY_ORGANIZATION_TEMPLATE,
+    "colon_replacement": KEY_COLON_REPLACEMENT,
+    "disc_format_preference": KEY_DISC_FORMAT_PREFERENCE,
+    "acquisition_sources": KEY_ACQUISITION_SOURCES,
+    "seed_ratio_goal": KEY_SEED_RATIO_GOAL,
+    "seed_time_goal_hours": KEY_SEED_TIME_GOAL_HOURS,
+    "seed_remove_data": KEY_SEED_REMOVE_DATA,
+    "seed_overrides": KEY_SEED_OVERRIDES,
+    "auto_clear_extracted_sets": KEY_AUTO_CLEAR_EXTRACTED_SETS,
 }
 
 
@@ -112,9 +142,7 @@ class GamesSettings:
         for field, key in _API_FIELDS.items():
             if field in values:
                 raw = values.get(field)
-                value = "" if raw is None else str(raw)
-                if field not in _CREDENTIAL_FIELDS:
-                    value = value.strip()
+                value = _normalize_setting_value(field, raw)
                 self.db.set_setting(key, value)
                 written.append(field)
         return written
@@ -177,6 +205,109 @@ class GamesSettings:
             "dat_folder": self.dat_folder,
         }
 
+    # ── P2 acquisition & organization settings ─────────────────────────
+    @property
+    def region_preference_order(self) -> str:
+        return self._get(KEY_REGION_PREFERENCE) or DEFAULT_REGION_PREFERENCE
+
+    @property
+    def region_preference_list(self) -> list[str]:
+        return parse_region_list(self.region_preference_order)
+
+    @property
+    def organization_template(self) -> str:
+        return self._get(KEY_ORGANIZATION_TEMPLATE) or DEFAULT_ORGANIZATION_TEMPLATE
+
+    @property
+    def colon_replacement(self) -> str:
+        from core.text.colons import COLON_MODES
+
+        raw = (self._get(KEY_COLON_REPLACEMENT) or DEFAULT_COLON_REPLACEMENT).strip().lower()
+        return raw if raw in COLON_MODES else DEFAULT_COLON_REPLACEMENT
+
+    @property
+    def disc_format_preference(self) -> str:
+        raw = (self._get(KEY_DISC_FORMAT_PREFERENCE) or DEFAULT_DISC_FORMAT_PREFERENCE).strip().lower()
+        return raw if raw in VALID_DISC_FORMATS else DEFAULT_DISC_FORMAT_PREFERENCE
+
+    @property
+    def acquisition_sources(self) -> list[str]:
+        raw = self._get(KEY_ACQUISITION_SOURCES)
+        if raw is None:
+            return list(VALID_ACQUISITION_SOURCES)
+        picked = [
+            part.strip().lower()
+            for part in raw.split(",")
+            if part.strip().lower() in VALID_ACQUISITION_SOURCES
+        ]
+        # Preserve order while deduplicating.
+        seen: set[str] = set()
+        out: list[str] = []
+        for src in picked:
+            if src not in seen:
+                seen.add(src)
+                out.append(src)
+        return out or list(VALID_ACQUISITION_SOURCES)
+
+    @property
+    def seed_ratio_goal(self) -> float:
+        raw = self._get(KEY_SEED_RATIO_GOAL)
+        try:
+            return max(0.0, min(100.0, float(raw or 0.0)))
+        except (TypeError, ValueError):
+            return 0.0
+
+    @property
+    def seed_time_goal_hours(self) -> int:
+        raw = self._get(KEY_SEED_TIME_GOAL_HOURS)
+        try:
+            return max(0, min(24 * 365, int(float(raw or 0))))
+        except (TypeError, ValueError):
+            return 0
+
+    @property
+    def seed_remove_data(self) -> bool:
+        raw = self._get(KEY_SEED_REMOVE_DATA)
+        if raw is None:
+            return True
+        return raw.strip().lower() not in ("0", "false", "no", "off")
+
+    @property
+    def seed_overrides(self) -> dict:
+        from core.downloads.seed_rules import normalize_overrides
+
+        return normalize_overrides(self._get(KEY_SEED_OVERRIDES))
+
+    @property
+    def auto_clear_extracted_sets(self) -> bool:
+        raw = self._get(KEY_AUTO_CLEAR_EXTRACTED_SETS)
+        if raw is None:
+            return True
+        return raw.strip().lower() not in ("0", "false", "no", "off")
+
+    def seeding_config(self) -> dict:
+        """Shape expected by ``core.downloads.seed_rules``."""
+        return {
+            "seed_ratio_goal": self.seed_ratio_goal,
+            "seed_time_goal_hours": self.seed_time_goal_hours,
+            "seed_remove_data": self.seed_remove_data,
+            "seed_overrides": self.seed_overrides,
+        }
+
+    def acquisition_settings(self) -> dict:
+        """Non-secret P2 acquisition/organization preferences for the UI."""
+        return {
+            "region_preference_order": self.region_preference_order,
+            "organization_template": self.organization_template,
+            "colon_replacement": self.colon_replacement,
+            "disc_format_preference": self.disc_format_preference,
+            "acquisition_sources": self.acquisition_sources,
+            "seed_ratio_goal": self.seed_ratio_goal,
+            "seed_time_goal_hours": self.seed_time_goal_hours,
+            "seed_remove_data": self.seed_remove_data,
+            "auto_clear_extracted_sets": self.auto_clear_extracted_sets,
+        }
+
     def credential_flags(self) -> dict:
         """Which credential fields hold a value — booleans only.
 
@@ -213,3 +344,63 @@ class GamesSettings:
             "Games setup state: ready=%s missing=%s", state["ready"], state["missing"],
         )
         return state
+
+
+def parse_region_list(raw: str | None) -> list[str]:
+    """Parse a comma-separated region preference string into ordered region names."""
+    if not raw:
+        return []
+    seen: set[str] = set()
+    out: list[str] = []
+    for part in str(raw).split(","):
+        cleaned = part.strip()
+        if not cleaned:
+            continue
+        key = cleaned.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(cleaned)
+    return out
+
+
+def _normalize_setting_value(field: str, raw) -> str:
+    """Normalise one settings field for storage in ``game_settings``."""
+    if field in _CREDENTIAL_FIELDS:
+        return "" if raw is None else str(raw)
+    if field in ("seed_remove_data", "auto_clear_extracted_sets"):
+        if isinstance(raw, bool):
+            return "true" if raw else "false"
+        s = str(raw or "").strip().lower()
+        return "false" if s in ("0", "false", "no", "off") else "true"
+    if field == "acquisition_sources":
+        if isinstance(raw, (list, tuple)):
+            parts = [str(x).strip().lower() for x in raw]
+        else:
+            parts = [p.strip().lower() for p in str(raw or "").split(",")]
+        kept = [p for p in parts if p in VALID_ACQUISITION_SOURCES]
+        seen: set[str] = set()
+        deduped = [p for p in kept if not (p in seen or seen.add(p))]
+        return ",".join(deduped) if deduped else DEFAULT_ACQUISITION_SOURCES
+    if field == "seed_overrides":
+        from core.downloads.seed_rules import dumps
+
+        return dumps(raw)
+    if field == "disc_format_preference":
+        val = str(raw or "").strip().lower()
+        return val if val in VALID_DISC_FORMATS else DEFAULT_DISC_FORMAT_PREFERENCE
+    if field == "colon_replacement":
+        from core.text.colons import COLON_MODES
+
+        val = str(raw or "").strip().lower()
+        return val if val in COLON_MODES else DEFAULT_COLON_REPLACEMENT
+    if field == "seed_ratio_goal":
+        try:
+            return str(max(0.0, min(100.0, float(raw or 0.0))))
+        except (TypeError, ValueError):
+            return "0"
+    if field == "seed_time_goal_hours":
+        try:
+            return str(max(0, min(24 * 365, int(float(raw or 0)))))
+        except (TypeError, ValueError):
+            return "0"
+    return "" if raw is None else str(raw).strip()

@@ -1,0 +1,305 @@
+"""Games library organization — $-template naming + per-system filing.
+
+Mirrors ``core/video/organization.py`` so Games follows SoulSync's exact
+``$token`` naming convention (docs/design-games.md §5):
+
+- Editable ``$token`` / ``${token}`` path templates with per-component
+  sanitisation, colon replacement (``core.text.colons.replace_colons``),
+  and dangling-separator / empty-bracket cleanup.
+- Default template: ``$system/$rom`` — files verified ROMs into per-system
+  subfolders under the user's Games library root using their canonical DAT
+  ROM name (e.g. ``<library>/snes/Super Mario World (USA).sfc``).
+- Strict containment proof: every resolved path must land strictly inside
+  the configured library root.
+- Multi-disc ``.m3u`` playlist generation (docs/design-games.md §9): when
+  a disc game has multiple discs filed in one folder, an ``.m3u`` listing
+  the discs in DAT order is written alongside them so saves stay unified.
+
+Only VERIFIED dumps may ever pass through :func:`file_verified_rom`: an
+unverified scan result raises ``ValueError`` before a single byte is
+written.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import tempfile
+import zipfile
+from pathlib import Path
+from typing import Any, BinaryIO
+
+from core.games.hashing import SNES_HEADER_SIZE, hash_stream
+from core.games.scanner import STATUS_VERIFIED, ScanResult
+from core.games.systems import get_system_spec, is_disc_system
+from core.text.colons import replace_colons
+from database.games_database import GamesDatabase
+from utils.logging_config import get_logger
+
+logger = get_logger("games_organization")
+
+DEFAULT_TEMPLATE = "$system/$rom"
+
+TEMPLATE_TOKENS = (
+    "system",
+    "system_name",
+    "title",
+    "dat_name",
+    "region",
+    "revision",
+    "rom",
+)
+
+# Characters forbidden on Windows / POSIX filesystems inside a single path component.
+_ILLEGAL_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+# Parenthesised tags at the end of a canonical No-Intro / Redump game name.
+_PARENS_TAIL_RE = re.compile(r"\s*\([^)]*\)")
+
+
+def clean_game_title(dat_name: str) -> str:
+    """Strip parenthesised DAT tags (region, revision, disc) to get the clean title."""
+    stripped = _PARENS_TAIL_RE.sub("", str(dat_name or "")).strip()
+    return re.sub(r"\s+", " ", stripped) or str(dat_name or "").strip()
+
+
+def sanitize_component(value: Any, colon: Any = "delete") -> str:
+    """Sanitise one path segment value so it can never spawn subfolders or fail on disk."""
+    raw = str(value if value is not None else "")
+    raw = replace_colons(raw, colon)
+    raw = _ILLEGAL_CHARS_RE.sub("", raw)
+    return re.sub(r"\s+", " ", raw).strip()
+
+
+def _tidy_component(part: str) -> str:
+    """Drop dangling separators and empty brackets left by empty tokens."""
+    p = re.sub(r"\{\s*(?:[A-Za-z]+-)?\s*\}", "", part)
+    p = re.sub(r"\s+-\s+(?=(\s|$))", " ", p)
+    p = re.sub(r"\(\s*\)", "", p)
+    p = re.sub(r"\[\s*\]", "", p)
+    p = re.sub(r"\s+", " ", p).strip()
+    p = p.strip("-").strip()
+    return p.rstrip(". ")
+
+
+def render_template(template: Any, values: dict[str, Any], colon: Any = "delete") -> str:
+    """Substitute ``$token`` / ``${token}`` longest-name-first with sanitised values."""
+    clean = {k: sanitize_component(v, colon) for k, v in (values or {}).items()}
+    out = str(template or DEFAULT_TEMPLATE)
+    for tok in sorted(clean, key=len, reverse=True):
+        out = out.replace("${" + tok + "}", clean[tok])
+    for tok in sorted(clean, key=len, reverse=True):
+        out = out.replace("$" + tok, clean[tok])
+    return out
+
+
+def _normalize_ext(ext: str | None) -> str:
+    raw = str(ext or "").strip()
+    if not raw:
+        return ""
+    return raw if raw.startswith(".") else "." + raw
+
+
+def render_game_path(
+    library_root: str | Path,
+    *,
+    system: str,
+    game_name: str,
+    rom_name: str,
+    region: str | None = None,
+    revision: str | None = None,
+    template: str | None = None,
+    colon_replacement: str = "delete",
+    ext_override: str | None = None,
+) -> Path:
+    """Render and validate the destination path for a verified ROM.
+
+    Proves the resolved destination stays strictly inside ``library_root``.
+    Raises ``ValueError`` if the rendered path escapes the library root.
+    """
+    root = Path(library_root).resolve()
+    spec = get_system_spec(system)
+    rom_path = Path(rom_name)
+    rom_stem = rom_path.stem or rom_name
+    ext = _normalize_ext(ext_override) if ext_override else rom_path.suffix
+
+    values = {
+        "system": (system or "unknown").strip().lower(),
+        "system_name": spec.name if spec else (system or "Unknown").upper(),
+        "title": clean_game_title(game_name),
+        "dat_name": game_name,
+        "region": region or "",
+        "revision": revision or "",
+        "rom": rom_stem,
+    }
+    tpl = (template or DEFAULT_TEMPLATE).strip() or DEFAULT_TEMPLATE
+    rendered = render_template(tpl, values, colon=colon_replacement)
+    raw_parts = [seg for seg in rendered.replace("\\", "/").split("/")]
+    parts = [p for p in (_tidy_component(seg) for seg in raw_parts) if p and p not in (".", "..")]
+    if not parts:
+        parts = [sanitize_component(system or "unknown", colon_replacement) or "unknown", rom_stem]
+
+    filename = parts[-1] + ext
+    rel = Path(*parts[:-1], filename) if len(parts) > 1 else Path(filename)
+    dest = (root / rel).resolve()
+    try:
+        dest.relative_to(root)
+    except ValueError as err:
+        raise ValueError(
+            f"rendered destination {dest} escapes library root {root}"
+        ) from err
+    if dest == root:
+        raise ValueError("rendered destination cannot be the library root itself")
+    return dest
+
+
+def _copy_stream(source: BinaryIO, dest: Path, strip_header: bool) -> None:
+    if strip_header:
+        skipped = source.read(SNES_HEADER_SIZE)
+        if len(skipped) != SNES_HEADER_SIZE:
+            raise ValueError("content shorter than its copier header")
+    with dest.open("wb") as out:
+        shutil.copyfileobj(source, out)
+
+
+def _extract_result_to(result: ScanResult, dest: Path) -> None:
+    """Stream one verified ScanResult's bytes to ``dest`` atomically."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".soulsync_tmp_", dir=str(dest.parent))
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        if zipfile.is_zipfile(result.path):
+            with zipfile.ZipFile(result.path) as archive:
+                infos = archive.infolist()
+                if result.entry_index is not None:
+                    info = infos[result.entry_index]
+                    if info.filename != result.entry_name:
+                        raise ValueError(
+                            f"zip entry {result.entry_index} is {info.filename!r}, "
+                            f"not the scanned {result.entry_name!r}"
+                        )
+                else:
+                    info = archive.getinfo(result.entry_name)
+                with archive.open(info) as src:
+                    _copy_stream(src, tmp_path, result.strip_header)
+        else:
+            with result.path.open("rb") as src:
+                _copy_stream(src, tmp_path, result.strip_header)
+
+        if result.hashes is not None:
+            with tmp_path.open("rb") as written:
+                filed_hashes = hash_stream(written)
+            expected = result.hashes
+            if (filed_hashes.sha1, filed_hashes.md5, filed_hashes.crc32, filed_hashes.size) != (
+                expected.sha1,
+                expected.md5,
+                expected.crc32,
+                expected.size,
+            ):
+                raise ValueError("filed bytes do not match the verified hashes — copy removed")
+
+        os.replace(str(tmp_path), str(dest))
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def maybe_write_multidisc_m3u(db: GamesDatabase, game_id: int) -> Path | None:
+    """Write/update a unified ``.m3u`` playlist when a multi-disc game has >=2 discs filed.
+
+    Per docs/design-games.md §9, libretro cores key memory-card/SRAM files to
+    the loaded path, so launching an ``.m3u`` keeps one save across all discs.
+    """
+    game = db.get_game(game_id)
+    if not game or not is_disc_system(game.get("system")):
+        return None
+    roms = db.roms_for_game(game_id)
+    if len(roms) < 2:
+        return None
+    owned = db.owned_files_for_game(game_id)
+    if len(owned) < 2:
+        return None
+    paths = [Path(row["path"]) for row in owned if row.get("path")]
+    if len(paths) < 2:
+        return None
+    parent = paths[0].parent
+    if any(p.parent != parent for p in paths):
+        return None
+    if not parent.is_dir():
+        return None
+    m3u_stem = sanitize_component(clean_game_title(game["name"])) or f"game_{game_id}"
+    m3u_path = parent / f"{m3u_stem}.m3u"
+    lines = [p.name for p in paths]
+    m3u_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return m3u_path
+
+
+def file_verified_rom(
+    db: GamesDatabase,
+    result: ScanResult,
+    library_root: str | Path,
+    system: str,
+    *,
+    template: str | None = None,
+    colon_replacement: str = "delete",
+    replace_existing: bool = False,
+) -> tuple[Path, bool]:
+    """File one VERIFIED ScanResult via the $-template organizer.
+
+    Returns ``(dest_path, already_present)``.
+    Raises ``ValueError`` if ``result.status != STATUS_VERIFIED`` or if an
+    existing file at ``dest_path`` fails hash verification (when
+    ``replace_existing`` is False).
+    """
+    if result.status != STATUS_VERIFIED or result.rom_id is None or not result.rom_name:
+        raise ValueError(
+            f"refusing to file unverified ROM ({result.status}): {result.entry_name}"
+        )
+
+    dest = render_game_path(
+        library_root,
+        system=system,
+        game_name=result.game_name or result.rom_name,
+        rom_name=result.rom_name,
+        region=result.region,
+        revision=result.revision,
+        template=template,
+        colon_replacement=colon_replacement,
+    )
+
+    if dest.exists() and not replace_existing:
+        if result.hashes is not None:
+            with dest.open("rb") as existing:
+                existing_hashes = hash_stream(existing)
+            expected = result.hashes
+            if (
+                existing_hashes.sha1,
+                existing_hashes.md5,
+                existing_hashes.crc32,
+                existing_hashes.size,
+            ) != (expected.sha1, expected.md5, expected.crc32, expected.size):
+                raise ValueError(
+                    f"existing library copy at {dest} does not match the verified hashes"
+                )
+        db.record_owned_file(
+            result.rom_id,
+            str(dest),
+            size=result.hashes.size if result.hashes else dest.stat().st_size,
+            sha1=result.hashes.sha1 if result.hashes else None,
+        )
+        if result.game_id is not None:
+            maybe_write_multidisc_m3u(db, result.game_id)
+        return dest, True
+
+    _extract_result_to(result, dest)
+    db.record_owned_file(
+        result.rom_id,
+        str(dest),
+        size=result.hashes.size if result.hashes else dest.stat().st_size,
+        sha1=result.hashes.sha1 if result.hashes else None,
+    )
+    if result.game_id is not None:
+        maybe_write_multidisc_m3u(db, result.game_id)
+    logger.info("Filed verified ROM %s -> %s", result.rom_name, dest)
+    return dest, False

@@ -58,6 +58,7 @@ import { Route as LabelDetailIdRouteImport } from './routes/label-detail/$id'
 import { Route as ImportSinglesRouteImport } from './routes/import/singles'
 import { Route as ImportAutoRouteImport } from './routes/import/auto'
 import { Route as ImportAlbumRouteImport } from './routes/import/album'
+import { Route as GamesWishlistRouteImport } from './routes/games/wishlist'
 import { Route as GamesSettingsRouteImport } from './routes/games/settings'
 import { Route as AudiobooksWishlistRouteImport } from './routes/audiobooks/wishlist'
 import { Route as AudiobooksLibraryRouteImport } from './routes/audiobooks/library'
@@ -342,6 +343,11 @@ const ImportAlbumRoute = ImportAlbumRouteImport.update({
   path: '/album',
   getParentRoute: () => ImportRouteRoute,
 } as any)
+const GamesWishlistRoute = GamesWishlistRouteImport.update({
+  id: '/wishlist',
+  path: '/wishlist',
+  getParentRoute: () => GamesRouteRoute,
+} as any)
 const GamesSettingsRoute = GamesSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -572,6 +578,7 @@ export interface FileRoutesByFullPath {
   '/audiobooks/library': typeof AudiobooksLibraryRoute
   '/audiobooks/wishlist': typeof AudiobooksWishlistRoute
   '/games/settings': typeof GamesSettingsRoute
+  '/games/wishlist': typeof GamesWishlistRoute
   '/import/album': typeof ImportAlbumRoute
   '/import/auto': typeof ImportAutoRoute
   '/import/singles': typeof ImportSinglesRoute
@@ -656,6 +663,7 @@ export interface FileRoutesByTo {
   '/audiobooks/library': typeof AudiobooksLibraryRoute
   '/audiobooks/wishlist': typeof AudiobooksWishlistRoute
   '/games/settings': typeof GamesSettingsRoute
+  '/games/wishlist': typeof GamesWishlistRoute
   '/import/album': typeof ImportAlbumRoute
   '/import/auto': typeof ImportAutoRoute
   '/import/singles': typeof ImportSinglesRoute
@@ -746,6 +754,7 @@ export interface FileRoutesById {
   '/audiobooks/library': typeof AudiobooksLibraryRoute
   '/audiobooks/wishlist': typeof AudiobooksWishlistRoute
   '/games/settings': typeof GamesSettingsRoute
+  '/games/wishlist': typeof GamesWishlistRoute
   '/import/album': typeof ImportAlbumRoute
   '/import/auto': typeof ImportAutoRoute
   '/import/singles': typeof ImportSinglesRoute
@@ -837,6 +846,7 @@ export interface FileRouteTypes {
     | '/audiobooks/library'
     | '/audiobooks/wishlist'
     | '/games/settings'
+    | '/games/wishlist'
     | '/import/album'
     | '/import/auto'
     | '/import/singles'
@@ -921,6 +931,7 @@ export interface FileRouteTypes {
     | '/audiobooks/library'
     | '/audiobooks/wishlist'
     | '/games/settings'
+    | '/games/wishlist'
     | '/import/album'
     | '/import/auto'
     | '/import/singles'
@@ -1010,6 +1021,7 @@ export interface FileRouteTypes {
     | '/audiobooks/library'
     | '/audiobooks/wishlist'
     | '/games/settings'
+    | '/games/wishlist'
     | '/import/album'
     | '/import/auto'
     | '/import/singles'
@@ -1445,6 +1457,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ImportAlbumRouteImport
       parentRoute: typeof ImportRouteRoute
     }
+    '/games/wishlist': {
+      id: '/games/wishlist'
+      path: '/wishlist'
+      fullPath: '/games/wishlist'
+      preLoaderRoute: typeof GamesWishlistRouteImport
+      parentRoute: typeof GamesRouteRoute
+    }
     '/games/settings': {
       id: '/games/settings'
       path: '/settings'
@@ -1738,6 +1757,7 @@ const AudiobooksRouteRouteWithChildren = AudiobooksRouteRoute._addFileChildren(
 
 interface GamesRouteRouteChildren {
   GamesSettingsRoute: typeof GamesSettingsRoute
+  GamesWishlistRoute: typeof GamesWishlistRoute
   GamesIndexRoute: typeof GamesIndexRoute
   GamesLibraryGameIdRoute: typeof GamesLibraryGameIdRoute
   GamesLibraryIndexRoute: typeof GamesLibraryIndexRoute
@@ -1745,6 +1765,7 @@ interface GamesRouteRouteChildren {
 
 const GamesRouteRouteChildren: GamesRouteRouteChildren = {
   GamesSettingsRoute: GamesSettingsRoute,
+  GamesWishlistRoute: GamesWishlistRoute,
   GamesIndexRoute: GamesIndexRoute,
   GamesLibraryGameIdRoute: GamesLibraryGameIdRoute,
   GamesLibraryIndexRoute: GamesLibraryIndexRoute,

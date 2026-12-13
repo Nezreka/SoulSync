@@ -14,16 +14,10 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from core.games.systems import system_code_for_dat_header
 from utils.logging_config import get_logger
 
 logger = get_logger("games_dat")
-
-# No-Intro header names → SoulSync system codes. Only the systems P0
-# knows are listed; anything else falls back to a slug of the header
-# name so a future DAT still ingests under a stable code.
-_SYSTEM_CODES = {
-    "Nintendo - Super Nintendo Entertainment System": "snes",
-}
 
 _PAREN_GROUP_RE = re.compile(r"\(([^)]*)\)")
 _REVISION_RE = re.compile(r"^Rev\s+(.+)$")
@@ -55,10 +49,7 @@ class DatFile:
 
 def system_code_for(header_name: str) -> str:
     """The system code for a DAT header name (slug fallback)."""
-    if header_name in _SYSTEM_CODES:
-        return _SYSTEM_CODES[header_name]
-    slug = re.sub(r"[^a-z0-9]+", "-", header_name.lower()).strip("-")
-    return slug or "unknown"
+    return system_code_for_dat_header(header_name)
 
 
 def parse_dat_name(name: str) -> tuple[str | None, str | None]:

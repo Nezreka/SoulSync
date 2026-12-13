@@ -5,10 +5,11 @@ import styles from './games.module.css';
 const LINKS = [
   { to: '/games', label: 'Dashboard', exact: true },
   { to: '/games/library', label: 'Library', exact: false },
+  { to: '/games/wishlist', label: 'Wishlist', exact: false },
   { to: '/games/settings', label: 'Settings', exact: false },
 ] as const;
 
-/** The games section's own sub-navigation (dashboard / library / settings). */
+/** The games section's own sub-navigation (dashboard / library / wishlist / settings). */
 export function GamesNav() {
   return (
     <nav className={styles.nav} aria-label="Games">

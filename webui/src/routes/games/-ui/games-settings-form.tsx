@@ -102,6 +102,14 @@ function FolderField({
   );
 }
 
+type CredentialFieldKey =
+  | 'igdb_client_id'
+  | 'igdb_client_secret'
+  | 'screenscraper_user'
+  | 'screenscraper_password'
+  | 'screenscraper_dev_id'
+  | 'screenscraper_dev_password';
+
 export function GamesSettingsForm({ setup }: { setup: GamesSetup }) {
   const queryClient = useQueryClient();
   const [igdbId, setIgdbId] = useState('');
@@ -113,14 +121,23 @@ export function GamesSettingsForm({ setup }: { setup: GamesSetup }) {
   const [libraryFolder, setLibraryFolder] = useState(setup.folders.library_folder ?? '');
   const [biosFolder, setBiosFolder] = useState(setup.folders.bios_folder ?? '');
   const [datFolder, setDatFolder] = useState(setup.folders.dat_folder ?? '');
+  const acq = setup.acquisition;
+  const [regionOrder, setRegionOrder] = useState(
+    acq?.region_preference_order ?? 'USA,World,Europe,Japan',
+  );
+  const [orgTemplate, setOrgTemplate] = useState(acq?.organization_template ?? '$system/$rom');
+  const [discFormat, setDiscFormat] = useState(acq?.disc_format_preference ?? 'chd');
+  const [seedRatio, setSeedRatio] = useState(String(acq?.seed_ratio_goal ?? 0));
+  const [seedHours, setSeedHours] = useState(String(acq?.seed_time_goal_hours ?? 0));
+  const [seedRemoveData, setSeedRemoveData] = useState(acq?.seed_remove_data ?? true);
+  const [autoClearSets, setAutoClearSets] = useState(acq?.auto_clear_extracted_sets ?? true);
   // credential fields the user marked for removal; the save sends ""
-  const [cleared, setCleared] = useState<ReadonlySet<keyof GamesSettingsBody>>(new Set());
+  const [cleared, setCleared] = useState<ReadonlySet<CredentialFieldKey>>(new Set());
 
-  const markCleared = (field: keyof GamesSettingsBody) =>
-    setCleared((prev) => new Set(prev).add(field));
+  const markCleared = (field: CredentialFieldKey) => setCleared((prev) => new Set(prev).add(field));
   // typing a replacement value cancels a pending clear of that field
   const typeInto =
-    (setter: (value: string) => void, field: keyof GamesSettingsBody) => (value: string) => {
+    (setter: (value: string) => void, field: CredentialFieldKey) => (value: string) => {
       setter(value);
       if (value) {
         setCleared((prev) => {
@@ -159,12 +176,19 @@ export function GamesSettingsForm({ setup }: { setup: GamesSetup }) {
       library_folder: libraryFolder,
       bios_folder: biosFolder,
       dat_folder: datFolder,
+      region_preference_order: regionOrder,
+      organization_template: orgTemplate,
+      disc_format_preference: discFormat,
+      seed_ratio_goal: Number(seedRatio) || 0,
+      seed_time_goal_hours: Number(seedHours) || 0,
+      seed_remove_data: seedRemoveData,
+      auto_clear_extracted_sets: autoClearSets,
     };
     // Only the credentials the user typed into ride along, exactly as
     // typed — never trimmed (whitespace can be part of a password).
     // An omitted credential is left exactly as stored, unless it was
     // marked for clearing, in which case "" removes it server-side.
-    const credential = (field: keyof GamesSettingsBody, value: string) => {
+    const credential = (field: CredentialFieldKey, value: string) => {
       if (value !== '') body[field] = value;
       else if (cleared.has(field)) body[field] = '';
     };
@@ -272,6 +296,92 @@ export function GamesSettingsForm({ setup }: { setup: GamesSetup }) {
           value={datFolder}
           onChange={setDatFolder}
         />
+      </section>
+
+      <section className={styles.fieldGroup}>
+        <h3 className={styles.fieldGroupTitle}>Acquisition & organization</h3>
+        <p className={styles.fieldGroupSub}>
+          Wishlist downloads search Prowlarr (torrent/usenet) and Soulseek, hash-verify every file
+          against the DAT, and file verified copies using the template below.
+        </p>
+        <label className={styles.field}>
+          <span className={styles.fieldLabel}>Region preference order</span>
+          <input
+            className={styles.fieldInput}
+            type="text"
+            value={regionOrder}
+            onChange={(event) => setRegionOrder(event.target.value)}
+            placeholder="USA,World,Europe,Japan"
+          />
+          <span className={styles.fieldHelp}>
+            Comma-separated priority order used when ranking candidates across indexers and
+            Soulseek.
+          </span>
+        </label>
+        <label className={styles.field}>
+          <span className={styles.fieldLabel}>Organization template</span>
+          <input
+            className={styles.fieldInput}
+            type="text"
+            value={orgTemplate}
+            onChange={(event) => setOrgTemplate(event.target.value)}
+            placeholder="$system/$rom"
+          />
+          <span className={styles.fieldHelp}>
+            Tokens: $system, $system_name, $title, $dat_name, $region, $revision, $rom.
+          </span>
+        </label>
+        <label className={styles.field}>
+          <span className={styles.fieldLabel}>Disc format preference</span>
+          <select
+            className={styles.select}
+            value={discFormat}
+            onChange={(event) => setDiscFormat(event.target.value)}
+          >
+            <option value="chd">CHD (preferred — single compressed file)</option>
+            <option value="iso">ISO / BIN-CUE</option>
+          </select>
+        </label>
+        <div className={styles.controls}>
+          <label className={styles.field}>
+            <span className={styles.fieldLabel}>Seed ratio goal (0 = off)</span>
+            <input
+              className={styles.fieldInput}
+              type="number"
+              min="0"
+              step="0.1"
+              value={seedRatio}
+              onChange={(event) => setSeedRatio(event.target.value)}
+            />
+          </label>
+          <label className={styles.field}>
+            <span className={styles.fieldLabel}>Seed time goal in hours (0 = off)</span>
+            <input
+              className={styles.fieldInput}
+              type="number"
+              min="0"
+              step="1"
+              value={seedHours}
+              onChange={(event) => setSeedHours(event.target.value)}
+            />
+          </label>
+        </div>
+        <label className={styles.checkboxRow}>
+          <input
+            type="checkbox"
+            checked={seedRemoveData}
+            onChange={(event) => setSeedRemoveData(event.target.checked)}
+          />
+          <span>Remove torrent client data once seeding goals are met (library copy stays)</span>
+        </label>
+        <label className={styles.checkboxRow}>
+          <input
+            type="checkbox"
+            checked={autoClearSets}
+            onChange={(event) => setAutoClearSets(event.target.checked)}
+          />
+          <span>Clear extracted cartridge full sets when no seeding goal applies</span>
+        </label>
       </section>
 
       <button className={styles.button} type="submit" disabled={save.isPending}>

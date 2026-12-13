@@ -15,11 +15,13 @@ from __future__ import annotations
 from pathlib import Path
 
 from core.games import dat as dat_module
+from core.games.acquisition import GamesAcquisition
 from core.games.artcache import default_art_cache_dir
 from core.games.enrichment import GamesEnrichment
 from core.games.importer import ImportReport, import_folder
 from core.games.scanner import ScanResult, scan_folder
 from core.games.settings import GamesSettings
+from core.games.systems import dat_source_for
 from database.games_database import GamesDatabase
 from utils.logging_config import get_logger
 
@@ -40,6 +42,7 @@ class GamesLibrary:
         self._art_cache_dir = art_cache_dir
         self._http = http
         self._enrichment: GamesEnrichment | None = None
+        self._acquisition: GamesAcquisition | None = None
 
     # ── credentials / setup ─────────────────────────────────────────────
     @property
@@ -93,10 +96,88 @@ class GamesLibrary:
             if system_id is None:
                 return []
         hits = self.db.search_games(query, system_id=system_id)
+        wish_map = self.db.wishlist_map_for_games([hit["id"] for hit in hits])
         for hit in hits:
             boxart = self.db.art_for(hit["id"], "boxart")
             hit["boxart_path"] = boxart["local_path"] if boxart else None
+            wish = wish_map.get(hit["id"])
+            hit["wishlisted"] = wish is not None
+            hit["wishlist_id"] = wish["wishlist_id"] if wish else None
+            hit["wishlist_status"] = wish["status"] if wish else None
         return hits
+
+    # ── P2 acquisition / wishlist / downloads ──────────────────────────
+    @property
+    def acquisition(self) -> GamesAcquisition:
+        """The acquisition engine (wishlist -> Prowlarr/Soulseek -> DAT verify -> file)."""
+        if self._acquisition is None:
+            self._acquisition = GamesAcquisition(self.db, self.settings)
+        return self._acquisition
+
+    def list_wishlist(
+        self,
+        *,
+        system: str | None = None,
+        status: str | None = None,
+        monitored: bool | None = None,
+    ) -> list[dict]:
+        return self.acquisition.list_wishlist(system=system, status=status, monitored=monitored)
+
+    def add_wishlist_item(
+        self,
+        game_id: int,
+        *,
+        region_preference: str | None = None,
+        monitored: bool = True,
+        upgrade_policy: str = "verified_and_chd",
+    ) -> dict:
+        return self.acquisition.add_wishlist_item(
+            game_id,
+            region_preference=region_preference,
+            monitored=monitored,
+            upgrade_policy=upgrade_policy,
+        )
+
+    def update_wishlist_item(self, wishlist_id: int, fields: dict) -> dict | None:
+        return self.acquisition.update_wishlist_item(wishlist_id, fields)
+
+    def remove_wishlist_item(self, wishlist_id: int) -> bool:
+        return self.db.remove_wishlist_item(wishlist_id)
+
+    def search_wishlist_item(self, wishlist_id: int, *, force: bool = True) -> dict:
+        return self.acquisition.search_and_grab(wishlist_id, force=force)
+
+    def process_wishlist(self, *, system: str | None = None) -> dict:
+        return self.acquisition.process_wishlist(system=system)
+
+    def games_downloads_overview(
+        self,
+        *,
+        status: str | None = None,
+        system: str | None = None,
+        job_type: str | None = None,
+        limit: int = 200,
+    ) -> dict:
+        downloads = self.db.list_downloads(status=status, system_code=system, limit=limit)
+        jobs = self.db.list_download_jobs(job_type=job_type, limit=limit)
+        counts = self.db.download_counts()
+        return {
+            "downloads": downloads,
+            "jobs": jobs,
+            "counts": counts,
+        }
+
+    def retry_download(self, download_id: int) -> dict:
+        return self.acquisition.retry_from_next_source(download_id)
+
+    def cancel_download(self, download_id: int) -> dict | None:
+        return self.acquisition.cancel_download(download_id)
+
+    def poll_downloads(self) -> dict:
+        return self.acquisition.poll_active_downloads()
+
+    def sweep_seeding(self) -> dict:
+        return self.acquisition.sweep_seeding()
 
     def game_is_owned(self, game_id: int) -> bool:
         """True when the game's full rom set is filed in the library."""
@@ -144,6 +225,8 @@ class GamesLibrary:
             "systems": systems,
             "totals": totals,
             "recently_imported": self.db.recent_imports(limit=20),
+            "wishlist": self.db.wishlist_counts(),
+            "downloads": self.db.download_counts(),
         }
 
     def library_page(
@@ -175,9 +258,14 @@ class GamesLibrary:
             offset=(page - 1) * per_page,
             owned=owned,
         )
+        wish_map = self.db.wishlist_map_for_games([item["id"] for item in items])
         for item in items:
             boxart = self.db.art_for(item["id"], "boxart")
             item["boxart_path"] = boxart["local_path"] if boxart else None
+            wish = wish_map.get(item["id"])
+            item["wishlisted"] = wish is not None
+            item["wishlist_id"] = wish["wishlist_id"] if wish else None
+            item["wishlist_status"] = wish["status"] if wish else None
         pages = (total + per_page - 1) // per_page if total else 0
         return {
             "items": items,
@@ -207,11 +295,23 @@ class GamesLibrary:
             roms.append({**rom, "owned": owned_file is not None, "owned_file": owned_file})
         roms_total = len(roms)
         metadata = self.db.get_metadata(game_id)
+        wish = self.db.get_wishlist_for_game(game_id)
+        upgrade_reason = self.acquisition.upgrade_reason_for_game(
+            game_id,
+            upgrade_policy=(wish or {}).get("upgrade_policy", "verified_and_chd"),
+        )
         return {
             **game,
             "owned": roms_total > 0 and roms_owned == roms_total,
             "roms_owned": roms_owned,
             "roms_total": roms_total,
+            "wishlisted": wish is not None,
+            "wishlist_id": wish["id"] if wish else None,
+            "wishlist_status": wish["status"] if wish else None,
+            "wishlist_monitored": wish["monitored"] if wish else None,
+            "wishlist_region_preference": wish["region_preference"] if wish else None,
+            "wishlist_upgrade_policy": wish["upgrade_policy"] if wish else None,
+            "upgrade_reason": upgrade_reason,
             "enrichment_state": (metadata or {}).get("enrichment_state", "pending"),
             "metadata": metadata,
             "art": self.db.list_art(game_id),
@@ -268,7 +368,7 @@ class GamesLibrary:
         """
         parsed = dat_module.parse_dat(dat_path)
         code = system or parsed.system_code
-        system_id = self.db.upsert_system(code, parsed.system_name)
+        system_id = self.db.upsert_system(code, parsed.system_name, dat_source=dat_source_for(code))
         games = [
             {
                 "name": game.name,

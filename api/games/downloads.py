@@ -1,0 +1,209 @@
+"""Games downloads & acquisition-job API endpoints (P2).
+
+  GET    /api/games/downloads                     -> downloads + set_extraction &
+                                                     hash_verification jobs + counts
+  POST   /api/games/downloads/<id>/retry          -> retry failed/hash_failed from next source
+  POST   /api/games/downloads/<id>/cancel         -> cancel active download
+  DELETE /api/games/downloads/<id>                -> remove finished/failed row
+  POST   /api/games/downloads/clear-failed        -> clear failed/hash_failed/cancelled rows
+  POST   /api/games/downloads/poll                -> poll active downloads now
+  POST   /api/games/downloads/seeding/sweep       -> run torrent seeding sweep now
+
+Security/projection contract: server filesystem paths (``dest_path``),
+raw indexer URLs (``download_url`` which may carry API keys), and raw
+candidate pools are NEVER returned in API responses.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from flask import jsonify, request
+
+from core.permissions import signed_in
+from core.profile_context import admin_only
+from utils.logging_config import get_logger
+
+logger = get_logger("games_api.downloads")
+
+
+def public_download(dl: dict) -> dict:
+    """Whitelisted public projection of one ``game_downloads`` row."""
+    dest = dl.get("dest_path")
+    return {
+        "id": dl.get("id"),
+        "wishlist_id": dl.get("wishlist_id"),
+        "game_id": dl.get("game_id"),
+        "game_name": dl.get("game_name"),
+        "system": dl.get("system_code"),
+        "system_name": dl.get("system_name"),
+        "source": dl.get("source"),
+        "release_title": dl.get("release_title"),
+        "indexer_name": dl.get("indexer_name"),
+        "size_bytes": dl.get("size_bytes"),
+        "is_set_pack": bool(dl.get("is_set_pack")),
+        "is_upgrade": bool(dl.get("is_upgrade")),
+        "upgrade_reason": dl.get("upgrade_reason"),
+        "status": dl.get("status"),
+        "progress": float(dl.get("progress") or 0.0),
+        "speed_bps": int(dl.get("speed_bps") or 0),
+        "eta_seconds": dl.get("eta_seconds"),
+        "error": dl.get("error"),
+        "verification_status": dl.get("verification_status"),
+        "verification_detail": dl.get("verification_detail"),
+        "filed_filename": Path(str(dest)).name if dest else None,
+        "seeding_status": dl.get("seeding_status") or "none",
+        "created_at": dl.get("created_at"),
+        "completed_at": dl.get("completed_at"),
+        "updated_at": dl.get("updated_at"),
+    }
+
+
+def public_job(job: dict) -> dict:
+    """Whitelisted public projection of one ``game_download_jobs`` row."""
+    stats = None
+    if job.get("stats_json"):
+        try:
+            parsed = json.loads(job["stats_json"])
+            if isinstance(parsed, dict):
+                # Strip any filesystem paths if ever present in stats.
+                stats = {k: v for k, v in parsed.items() if "path" not in k.lower()}
+        except (ValueError, TypeError):
+            stats = None
+    return {
+        "id": job.get("id"),
+        "download_id": job.get("download_id"),
+        "game_id": job.get("game_id"),
+        "game_name": job.get("game_name"),
+        "system": job.get("system_code"),
+        "job_type": job.get("job_type"),
+        "source": job.get("source"),
+        "title": job.get("title"),
+        "status": job.get("status"),
+        "detail": job.get("detail"),
+        "stats": stats,
+        "created_at": job.get("created_at"),
+        "updated_at": job.get("updated_at"),
+    }
+
+
+def register_routes(bp):
+    @bp.route("/downloads", methods=["GET"])
+    @signed_in
+    def games_downloads_list():
+        from . import get_games_library, setup_gate
+
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        try:
+            limit = max(1, min(500, int(request.args.get("limit", 200))))
+        except (TypeError, ValueError):
+            limit = 200
+        overview = library.games_downloads_overview(
+            status=request.args.get("status") or None,
+            system=request.args.get("system") or None,
+            job_type=request.args.get("job_type") or None,
+            limit=limit,
+        )
+        return jsonify({
+            "downloads": [public_download(d) for d in overview["downloads"]],
+            "jobs": [public_job(j) for j in overview["jobs"]],
+            "counts": overview["counts"],
+        })
+
+    @bp.route("/downloads/<int:download_id>/retry", methods=["POST"])
+    @admin_only
+    def games_download_retry(download_id: int):
+        from . import get_games_library, setup_gate
+
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        try:
+            res = library.retry_download(download_id)
+        except ValueError:
+            return jsonify({"error": "download not found"}), 404
+        except Exception:
+            logger.exception("games download retry failed for %s", download_id)
+            return jsonify({"error": "retry failed"}), 500
+        return jsonify({
+            "outcome": res.get("outcome"),
+            "reason": res.get("reason"),
+            "download": public_download(res["download"]) if res.get("download") else None,
+        })
+
+    @bp.route("/downloads/<int:download_id>/cancel", methods=["POST"])
+    @admin_only
+    def games_download_cancel(download_id: int):
+        from . import get_games_library, setup_gate
+
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        updated = library.cancel_download(download_id)
+        if updated is None:
+            return jsonify({"error": "download not found"}), 404
+        return jsonify({"download": public_download(updated)})
+
+    @bp.route("/downloads/<int:download_id>", methods=["DELETE"])
+    @admin_only
+    def games_download_delete(download_id: int):
+        from . import get_games_library, setup_gate
+
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        removed = library.db.delete_download(download_id)
+        if not removed:
+            return jsonify({"error": "download not found"}), 404
+        return jsonify({"removed": True, "id": download_id})
+
+    @bp.route("/downloads/clear-failed", methods=["POST"])
+    @admin_only
+    def games_downloads_clear_failed():
+        from . import get_games_library, setup_gate
+
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        cleared = library.db.clear_failed_downloads()
+        return jsonify({"cleared": cleared})
+
+    @bp.route("/downloads/poll", methods=["POST"])
+    @admin_only
+    def games_downloads_poll():
+        from . import get_games_library, setup_gate
+
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        try:
+            summary = library.poll_downloads()
+        except Exception:
+            logger.exception("games downloads poll failed")
+            return jsonify({"error": "poll failed"}), 500
+        return jsonify(summary)
+
+    @bp.route("/downloads/seeding/sweep", methods=["POST"])
+    @admin_only
+    def games_downloads_seeding_sweep():
+        from . import get_games_library, setup_gate
+
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        try:
+            summary = library.sweep_seeding()
+        except Exception:
+            logger.exception("games seeding sweep failed")
+            return jsonify({"error": "seeding sweep failed"}), 500
+        return jsonify(summary)

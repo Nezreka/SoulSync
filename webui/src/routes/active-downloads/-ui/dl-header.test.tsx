@@ -39,7 +39,7 @@ function withSwitch(over: Partial<DownloadsMediaState> = {}) {
   const ctx: DownloadsMediaState = {
     media: 'music',
     setMedia: vi.fn(),
-    active: { music: 3, video: 0 },
+    active: { music: 3, video: 0, games: 0 },
     reportActive: vi.fn(),
     ...over,
   };
@@ -62,15 +62,17 @@ describe('the Music | Video switch', () => {
   });
 
   it('says nothing for a side it has not heard from yet', () => {
-    withSwitch({ active: { music: 1, video: null } });
+    withSwitch({ active: { music: 1, video: null, games: null } });
     const video = screen.getByRole('tab', { name: 'Video' });
     expect(video.querySelector('.dlh-side-live, .dlh-side-idle')).toBeNull();
   });
 
-  it('switches sides on click', () => {
+  it('switches sides on click (including Games)', () => {
     const ctx = withSwitch();
     fireEvent.click(screen.getByRole('tab', { name: 'Video' }));
     expect(ctx.setMedia).toHaveBeenCalledWith('video');
+    fireEvent.click(screen.getByRole('tab', { name: 'Games' }));
+    expect(ctx.setMedia).toHaveBeenCalledWith('games');
   });
 
   it('is left out when the page renders a side on its own', () => {

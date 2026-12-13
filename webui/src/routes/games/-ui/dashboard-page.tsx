@@ -134,6 +134,40 @@ export function GamesDashboardPage() {
           </div>
         )}
 
+        {data && (data.wishlist || data.downloads) ? (
+          <div className={styles.summaryStrip}>
+            <div className={styles.summaryStats}>
+              {data.wishlist ? (
+                <span>
+                  Wishlist: <b>{data.wishlist.wanted + data.wishlist.not_found}</b> wanted
+                  {data.wishlist.downloading ? ` · ${data.wishlist.downloading} downloading` : ''}
+                </span>
+              ) : null}
+              {data.downloads ? (
+                <span>
+                  Downloads: <b>{data.downloads.active}</b> active ·{' '}
+                  <b>{data.downloads.verifications_passed}</b> verified
+                  {data.downloads.verifications_failed
+                    ? ` · ${data.downloads.verifications_failed} hash failed`
+                    : ''}
+                </span>
+              ) : null}
+            </div>
+            <div className={styles.actionRow}>
+              <Link className={styles.buttonPlain} to="/games/wishlist">
+                Open wishlist
+              </Link>
+              <Link
+                className={styles.buttonPlain}
+                to="/active-downloads"
+                search={{ media: 'games' }}
+              >
+                Games downloads
+              </Link>
+            </div>
+          </div>
+        ) : null}
+
         <h2 className={styles.sectionTitle}>Recently imported</h2>
         {dashboard.isPending ? (
           <Skeleton style={{ height: 90, borderRadius: 14 }} />
