@@ -1,0 +1,78 @@
+/* where each wanted title files into, and moving many at once (#2657) */
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  max-height: 46vh;
+  margin: 0;
+  padding: 0;
+  border-radius: var(--radius-md);
+  background: var(--elev-a03);
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 12px;
+}
+
+.row + .row {
+  border-top: 1px solid var(--line-a05);
+}
+
+.title {
+  min-width: 0;
+  color: var(--text-1);
+  font-size: 13.5px;
+}
+
+.meta {
+  display: block;
+  color: var(--fg-a55);
+  font-size: 12px;
+}
+
+.dest {
+  color: var(--text-1);
+  font-size: 13px;
+  text-align: right;
+}
+
+.why {
+  display: block;
+  color: var(--fg-a55);
+  font-size: 11.5px;
+}
+
+.note {
+  margin: 10px 0 0;
+  color: var(--fg-a70);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.preview {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--elev-a03);
+  color: var(--fg-a70);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.preview b {
+  color: var(--text-1);
+  font-weight: 600;
+}
