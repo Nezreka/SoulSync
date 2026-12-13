@@ -7,18 +7,11 @@ import { appURL } from '@/platform/url-base';
 import type { ChannelFilter } from './-lib/channels';
 
 import {
-  autoChannels,
   CHANNEL_GROUPS,
-  musicTypeChannel,
   matchesFilter,
   applyLineup,
   channelMatches,
-  numberChannels,
-  playlistChannel,
-  serverMusicChannel,
-  specChannel,
   specFromRule,
-  studioCollectionChannels,
   marathonItems,
   type Channel,
   type PeopleTitles,
@@ -32,7 +25,8 @@ import {
   PX_PER_MINUTE,
   saveRules,
 } from './-lib/guide';
-import { guideScheduleOptions, sharedCommercials } from './-lib/guide-schedule';
+import { guideChannelList, scheduledChannels } from './-lib/guide-assembly';
+import { sharedCommercials } from './-lib/guide-schedule';
 import { albumArtwork } from './-lib/images';
 import {
   fetchGuideSources,
@@ -42,7 +36,6 @@ import {
   type LiveChannel,
 } from './-lib/live';
 import { liveChannelToGuideChannel, liveSchedule } from './-lib/live-guide';
-import { premieresFor } from './-lib/premieres';
 import {
   hashSeed,
   mergeIntoBlocks,
@@ -325,60 +318,39 @@ function GuidePage() {
       },
     [catalog.data],
   );
-  // each part rebuilds only when its own data lands
-  const videoChannels = useMemo(() => autoChannels(cat), [cat]);
-  const musicChannel = useMemo(() => musicTypeChannel(musicPool), [musicPool]);
-  const serverMusic = useMemo(
-    () => (musicChannels.data ?? []).map(serverMusicChannel).filter((c): c is Channel => !!c),
-    [musicChannels.data],
-  );
-  const allChannels = useMemo(() => {
-    const out: Channel[] = [...videoChannels];
-    if (cat && studioCols.data?.length) {
-      out.push(...studioCollectionChannels(studioCols.data, cat));
-    }
-    if (musicChannel) out.splice(Math.min(3, out.length), 0, musicChannel);
-    firstPlaylists.forEach((p, i) => {
-      // only songs this profile can play, by their library track (a row id plays nothing)
-      const songs = (playlistData.current[i]?.data?.songs ?? []).filter((t) => t.track_id !== null);
-      const channel = playlistChannel({
-        id: p.id,
-        name: p.name,
-        tracks: songs.map((t) => ({
-          id: t.track_id!,
-          title: t.title,
-          artist: t.artist,
-          seconds: t.duration_ms ? t.duration_ms / 1000 : null,
-          art: t.album_id ? albumArtwork(t.album_id) : null,
+  // the same list the server builds for the tv and phone apps (-lib/guide-assembly.ts)
+  const allChannels = useMemo(
+    () =>
+      guideChannelList({
+        catalog: cat,
+        studioCollections: studioCols.data,
+        musicPool,
+        playlists: firstPlaylists.map((p, i) => ({
+          id: p.id,
+          name: p.name,
+          songs: playlistData.current[i]?.data?.songs ?? [],
         })),
-      });
-      if (channel) out.push(channel);
-    });
-    out.push(...serverMusic);
-    for (const saved of madeList) {
-      const channel = specChannel(
-        saved,
-        cat,
+        musicChannels: musicChannels.data ?? [],
+        made: madeList,
+        marathons,
+        peopleFor,
         today,
-        saved.spec.show ? marathons.get(saved.spec.show) : null,
-        peopleFor(saved.spec),
-      );
-      if (channel) out.push(channel);
-    }
-    return out;
-  }, [
-    videoChannels,
-    studioCols.data,
-    musicChannel,
-    serverMusic,
-    playlistKey,
-    madeList,
-    marathons,
-    peopleFor,
-    firstPlaylists,
-    cat,
-    today,
-  ]);
+        albumArt: albumArtwork,
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      cat,
+      studioCols.data,
+      musicPool,
+      musicChannels.data,
+      playlistKey,
+      madeList,
+      marathons,
+      peopleFor,
+      firstPlaylists,
+      today,
+    ],
+  );
 
   // this profile's lineup: its order and names; what it hid stays out of the guide
   const lined = useMemo(
@@ -389,23 +361,10 @@ function GuidePage() {
   // on every device and every profile, so what one profile has seen can't shape it
   const commercials = useMemo(() => sharedCommercials(commConfigQ.data), [commConfigQ.data]);
 
-  const channels = useMemo(() => {
-    const visible = lined.filter((c) => !c.hidden);
-    // what's new airs in the slot the server gave it, on the channel the
-    // server named: the same on every device (-lib/premieres.ts). the home is
-    // picked among every channel, hidden ones too: a profile that hid HBO
-    // must not move HBO's premiere onto a channel everyone else also watches
-    const premieres = premieresFor(premieresQ.data, lined);
-    return numberChannels(visible).map((c) => {
-      if (c.music) return c;
-      return {
-        ...c,
-        // Shared broadcast schedule across all devices (Desktop, Android, TV):
-        // deterministic from (channelId, day, pool, sharedCommercials)
-        schedule: guideScheduleOptions(today, commercials, premieres.get(c.id)),
-      };
-    });
-  }, [lined, today, commercials, premieresQ.data]);
+  const channels = useMemo(
+    () => scheduledChannels(lined, today, commercials, premieresQ.data),
+    [lined, today, commercials, premieresQ.data],
+  );
   const numbers = useMemo(() => new Map(channels.map((c) => [c.id, c.number])), [channels]);
 
   // channel up / down follow the guide's numbers, from anywhere in the player

@@ -153,6 +153,7 @@ OPTED_IN = {
     "player.edit_guide_channel": A.PLAYBACK,
     "player.remove_guide_channel": A.PLAYBACK,
     "player.get_guide_lineup": A.PLAYBACK,
+    "player.guide_schedule": A.PLAYBACK,
     "player.put_guide_lineup": A.PLAYBACK,
     "player.guide_watched": A.PLAYBACK,
     # the evening's premieres: server-decided, every device shows the same

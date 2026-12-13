@@ -2453,6 +2453,65 @@ def get_guide_lineup():
     return jsonify({"success": True, "entries": lineup.get_lineup(player_db(), pid)})
 
 
+def _guide_fetch():
+    """the guide's inputs, read through their own routes in-process with this
+    caller's own credentials (its session or device token, its address), so
+    permissions, kids caps and the day's frozen pool apply exactly as they do
+    when the app asks itself"""
+    from flask import current_app
+    skip = {"host", "content-length", "content-type", "accept-encoding", "if-none-match",
+            "if-modified-since", "connection"}
+    headers = {k: v for k, v in request.headers.items() if k.lower() not in skip}
+    environ = {"REMOTE_ADDR": request.remote_addr or "127.0.0.1"}
+    app = current_app._get_current_object()
+
+    def fetch(path):
+        try:
+            resp = app.test_client().get(path, headers=headers, environ_base=environ)
+        except Exception:  # noqa: BLE001 - a missing input is left out, as the page does
+            logger.debug("guide input %s unreadable", path, exc_info=True)
+            return None
+        if resp.status_code != 200:
+            return None
+        try:
+            return resp.get_json(silent=True)
+        except Exception:  # noqa: BLE001
+            return None
+    return fetch
+
+
+@bp.route("/api/player/guide/schedule", methods=["GET"])
+@device_playback
+@self_only
+def guide_schedule():
+    """the guide scheduled on the server for the TV and phone apps
+    (core/player/guide): this profile's numbered channels and every program
+    in [from, to) (epoch ms; the half hour before now and four hours on by
+    default, at most a day). ?offset= & limit= page the channels, ?ids= picks
+    some. while the first schedule of the day is still being made the answer
+    is 202 {building: true}: ask again shortly"""
+    from core.player.guide import service
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    now = time.time() * 1000
+    try:
+        frm = int(request.args.get("from") or ((now - 1_800_000) // 1_800_000) * 1_800_000)
+        to = int(request.args.get("to") or frm + 4 * 3_600_000)
+        offset = max(0, int(request.args.get("offset") or 0))
+        limit = int(request.args.get("limit") or 0) or None
+    except ValueError:
+        return jsonify({"success": False, "error": "bad_request", "message": "from, to, offset and limit are numbers"}), 400
+    to = min(max(to, frm + 60_000), frm + 24 * 3_600_000)
+    only = {x for x in (request.args.get("ids") or "").split(",") if x} or None
+    # under the apps' own 10 s request deadline: a longer first build answers
+    # 202 and they ask again
+    built = service.guide_for(str(pid), _guide_fetch(), refresh=request.args.get("refresh") == "1", wait=8.0)
+    if built is None:
+        return jsonify({"success": True, "building": True, "retry_after": 2}), 202
+    return jsonify(service.window(built, frm, to, offset=offset, limit=limit, only=only))
+
+
 @bp.route("/api/player/guide/lineup", methods=["PUT"])
 @device_playback
 @self_only
