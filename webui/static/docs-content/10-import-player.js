@@ -459,6 +459,8 @@ Open **Player → Settings → Live TV** to add a tuner or playlist:
 - **XMLTV guides**: add any \`.xml\` or \`.xml.gz\` guide feed (URL or local file). Channels match automatically by \`tvg-id\`, or you can map them manually.
 
 **Shared tuners**: when several people watch the same channel, SoulSync relays one shared HLS stream instead of taking a second tuner. When the last viewer leaves, the tuner is released automatically.
+
+**Guide data**: under the sources, **Guide data** shows each guide feed's last and next refresh, its last error (with any password or token taken out), how many programs it holds and how far the listings run. Feeds refresh on their own every 12 hours; pick another interval there, or **Refresh now**. A feed published in the wrong time zone gets a **Time shift** in half hours, applied at once. Each channel says how it found its listings (its guide id, \`tvg-id\`, number or name) with what's on now and next; tick **Only channels without listings** to see what didn't match and type or pick its guide id from the feed's ids. A guide id you set is kept across refreshes.
 `
         },
     ]

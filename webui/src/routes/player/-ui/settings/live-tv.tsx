@@ -19,6 +19,7 @@ import {
   type LiveSource,
   type LiveSourceKind,
 } from '../../-lib/live';
+import { LiveGuideHealth } from './live-guide-health';
 import p from './settings.module.css';
 
 const KIND_LABEL: Record<LiveSourceKind, string> = {
@@ -39,6 +40,8 @@ export function LiveTvSection() {
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
   const [chanFilter, setChanFilter] = useState('');
+  // the guide data panel reads again after a source or channel changes
+  const [version, setVersion] = useState(0);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -46,6 +49,7 @@ export function LiveTvSection() {
       const [s, c] = await Promise.all([fetchLiveSources(), fetchLiveChannels(true)]);
       setSources(s);
       setChannels(c);
+      setVersion((v) => v + 1);
     } catch {
       setNote('Could not load Live TV settings.');
     } finally {
@@ -318,6 +322,8 @@ export function LiveTvSection() {
           )}
         </div>
       </div>
+
+      {sources.length > 0 ? <LiveGuideHealth version={version} /> : null}
 
       {channels.length > 0 ? (
         <div className={p.card}>

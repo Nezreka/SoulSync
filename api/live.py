@@ -92,6 +92,62 @@ def live_sources_refresh(source_id):
     return jsonify({"success": bool(res.get("ok")), **res}), code
 
 
+@bp.before_request
+def _start_live_background():
+    # the guide refresh and the idle relay reaper run from the first live
+    # tv request on (#2675)
+    from core.player.live import scheduler
+    scheduler.ensure_started(_db)
+
+
+@bp.route("/api/live/sources/<source_id>", methods=["PATCH"])
+@admin_only
+def live_source_update(source_id):
+    """body {offset_minutes}: shift a guide source's times, for a feed
+    published in the wrong time zone (#2675). its listings are read again
+    so the shift shows at once"""
+    body = request.get_json(silent=True) or {}
+    if "offset_minutes" not in body:
+        return jsonify({"success": False, "error": "Nothing to change."}), 400
+    try:
+        offset = int(body.get("offset_minutes") or 0)
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "offset_minutes must be whole minutes"}), 400
+    if abs(offset) > 24 * 60:
+        return jsonify({"success": False, "error": "The offset can be at most a day either way."}), 400
+    src = store.set_source_meta(_db(), source_id, offset_minutes=offset)
+    if not src:
+        return jsonify({"success": False, "error": "Source not found."}), 404
+    result = None
+    if src["kind"] in ("xmltv", "hdhomerun"):
+        result = refresh.refresh_source(_db(), source_id)
+    return jsonify({"success": True, "source": src, "result": result})
+
+
+@bp.route("/api/live/epg-health", methods=["GET"])
+@admin_only
+def live_epg_health():
+    from core.player.live import health
+    return jsonify({"success": True, **health.epg_health(_db())})
+
+
+@bp.route("/api/live/settings", methods=["GET", "PUT"])
+@admin_only
+def live_settings():
+    from core.player.live import health
+    db = _db()
+    if request.method == "PUT":
+        body = request.get_json(silent=True) or {}
+        try:
+            hours = float(body.get("refresh_hours"))
+        except (TypeError, ValueError):
+            return jsonify({"success": False, "error": "refresh_hours must be a number"}), 400
+        if not 1 <= hours <= 168:
+            return jsonify({"success": False, "error": "Pick between 1 hour and a week."}), 400
+        store.set_setting(db, health.REFRESH_KEY, hours)
+    return jsonify({"success": True, "refresh_hours": health.refresh_hours(db)})
+
+
 @bp.route("/api/live/hdhomerun/discover", methods=["POST"])
 @admin_only
 def live_hdhomerun_discover():

@@ -240,3 +240,74 @@ export async function deleteDvrRecording(
     }),
   );
 }
+
+// ── guide data health (#2675) ────────────────────────────────────────────
+
+export interface EpgProgramSlot {
+  title: string;
+  start_ts: number;
+  end_ts: number;
+}
+
+export interface EpgSourceHealth {
+  id: string;
+  kind: LiveSourceKind;
+  name: string;
+  enabled: boolean;
+  channel_count: number;
+  last_refresh_at: number | null;
+  next_refresh_at: number | null;
+  last_error: string | null;
+  programs: number;
+  epg_channels: number;
+  coverage_start: number | null;
+  coverage_end: number | null;
+  offset_minutes: number;
+}
+
+export interface EpgChannelHealth {
+  id: string;
+  source_id: string;
+  guide_number: string | null;
+  display_name: string;
+  tvg_id: string | null;
+  epg_id: string | null;
+  /** how it found its listings: 'guide id' | 'tvg-id' | 'number' | 'name'; null: none */
+  matched_by: string | null;
+  matched_epg: string | null;
+  programs: number;
+  until: number | null;
+  now: EpgProgramSlot | null;
+  next: EpgProgramSlot | null;
+}
+
+export interface EpgHealth {
+  success: boolean;
+  sources: EpgSourceHealth[];
+  channels: EpgChannelHealth[];
+  refresh_hours: number;
+  counts: { matched: number; unmatched: number };
+  /** every guide id the listings hold, for picking one by hand */
+  guide_ids: string[];
+}
+
+export async function fetchEpgHealth(): Promise<EpgHealth> {
+  return readJson(apiClient.get('live/epg-health'));
+}
+
+export async function setLiveSourceOffset(
+  id: string,
+  offsetMinutes: number,
+): Promise<{ success: boolean; error?: string }> {
+  return readJson(
+    apiClient.patch(`live/sources/${encodeURIComponent(id)}`, {
+      json: { offset_minutes: offsetMinutes },
+    }),
+  );
+}
+
+export async function setLiveRefreshHours(
+  hours: number,
+): Promise<{ success: boolean; refresh_hours: number }> {
+  return readJson(apiClient.put('live/settings', { json: { refresh_hours: hours } }));
+}
