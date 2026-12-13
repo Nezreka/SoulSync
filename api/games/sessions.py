@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from flask import Response, jsonify, request
+from flask import Response, jsonify, request, send_file
 
 from core.games.bios import BiosNotReadyError
 from core.games.clients import ClientCapabilityError
@@ -500,6 +500,56 @@ def register_routes(bp):
             return jsonify({"error": str(exc)}), 404
         return jsonify({"session": public_session(sess)})
 
+    @bp.route("/sessions/<session_id>/webrtc/ice-config", methods=["GET"])
+    @signed_in
+    def games_session_webrtc_config(session_id: str):
+        from . import get_games_library
+
+        try:
+            cfg = get_games_library().sessions.webrtc_config(session_id)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 404
+        return jsonify(cfg)
+
+    @bp.route("/sessions/<session_id>/webrtc/offer", methods=["POST"])
+    @signed_in
+    def games_session_webrtc_offer(session_id: str):
+        from . import get_games_library, json_object_body
+
+        body, err = json_object_body()
+        if err is not None:
+            return err
+        sdp = str(body.get("sdp") or "")
+        sdp_type = str(body.get("type") or "offer")
+        if not sdp:
+            return jsonify({"error": "sdp is required"}), 400
+        try:
+            res = get_games_library().sessions.negotiate_webrtc_offer(
+                session_id, sdp=sdp, sdp_type=sdp_type
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 404
+        status_code = 200 if res.get("ok") else (503 if res.get("simulated") else 400)
+        return jsonify(res), status_code
+
+    @bp.route("/sessions/<session_id>/webrtc/ice", methods=["POST"])
+    @signed_in
+    def games_session_webrtc_ice(session_id: str):
+        from . import get_games_library, json_object_body
+
+        body, err = json_object_body()
+        if err is not None:
+            return err
+        try:
+            res = get_games_library().sessions.add_webrtc_ice(
+                session_id,
+                candidate=str(body.get("candidate") or ""),
+                mid=str(body.get("sdpMid") or body.get("mid") or ""),
+            )
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 404
+        return jsonify(res)
+
     @bp.route("/sessions/<session_id>/hls/index.m3u8", methods=["GET"])
     @signed_in
     def games_session_hls_manifest(session_id: str):
@@ -508,7 +558,25 @@ def register_routes(bp):
         host = get_games_library().sessions.get_host(session_id)
         if host is None:
             return jsonify({"error": "no live stream for this session"}), 404
-        return Response(host.hls_playlist_m3u8(), mimetype="application/vnd.apple.mpegurl")
+        resp = Response(host.hls_playlist_m3u8(), mimetype="application/vnd.apple.mpegurl")
+        resp.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        return resp
+
+    @bp.route("/sessions/<session_id>/hls/<filename>", methods=["GET"])
+    @signed_in
+    def games_session_hls_segment(session_id: str, filename: str):
+        from . import get_games_library
+
+        host = get_games_library().sessions.get_host(session_id)
+        if host is None:
+            return jsonify({"error": "no live stream for this session"}), 404
+        seg_path = host.resolve_hls_segment(filename)
+        if seg_path is None:
+            return jsonify({"error": "HLS segment not found"}), 404
+        mime = "video/mp4" if filename.endswith(".mp4") else "video/iso.segment"
+        resp = send_file(seg_path, mimetype=mime, conditional=False)
+        resp.headers["Cache-Control"] = "no-cache, max-age=0"
+        return resp
 
     @bp.route("/sessions/<session_id>/chat", methods=["GET"])
     @signed_in

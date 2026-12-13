@@ -108,6 +108,10 @@ def register_routes(bp):
             job_type=request.args.get("job_type") or None,
             limit=limit,
         )
+        if overview["counts"].get("active", 0) > 0:
+            from core.games.download_monitor import ensure_started
+
+            ensure_started(wake=False)  # read-only poll: ensure alive without interrupting idle sleep (#1905)
         return jsonify({
             "downloads": [public_download(d) for d in overview["downloads"]],
             "jobs": [public_job(j) for j in overview["jobs"]],
@@ -130,6 +134,10 @@ def register_routes(bp):
         except Exception:
             logger.exception("games download retry failed for %s", download_id)
             return jsonify({"error": "retry failed"}), 500
+        if res.get("download"):
+            from core.games.download_monitor import ensure_started
+
+            ensure_started(wake=True)
         return jsonify({
             "outcome": res.get("outcome"),
             "reason": res.get("reason"),

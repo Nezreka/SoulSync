@@ -112,6 +112,10 @@ def register_routes(bp):
         payload: dict = {"item": _public_wishlist_item(item)}
         if body.get("search_now"):
             res = library.search_wishlist_item(item["id"], force=True)
+            if res.get("download"):
+                from core.games.download_monitor import ensure_started
+
+                ensure_started(wake=True)
             payload["search"] = {
                 "outcome": res.get("outcome"),
                 "reason": res.get("reason"),
@@ -169,6 +173,10 @@ def register_routes(bp):
         except Exception:
             logger.exception("games wishlist search failed for %s", wishlist_id)
             return jsonify({"error": "wishlist search failed"}), 500
+        if res.get("download"):
+            from core.games.download_monitor import ensure_started
+
+            ensure_started(wake=True)
         return jsonify({
             "outcome": res.get("outcome"),
             "reason": res.get("reason"),
@@ -193,4 +201,8 @@ def register_routes(bp):
         except Exception:
             logger.exception("games wishlist search-all failed")
             return jsonify({"error": "wishlist search failed"}), 500
+        if summary.get("grabbed"):
+            from core.games.download_monitor import ensure_started
+
+            ensure_started(wake=True)
         return jsonify(summary)

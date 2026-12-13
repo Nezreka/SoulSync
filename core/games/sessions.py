@@ -309,6 +309,10 @@ class GamesSessionManager:
         else:
             req_ra = 0
 
+        sram_dir = self.saves.saves_dir / "sram" / f"profile_{int(host_profile_id)}"
+        sram_dir.mkdir(parents=True, exist_ok=True)
+        sram_file = (sram_dir / f"game_{int(game_id)}.srm").resolve()
+
         session_id = uuid.uuid4().hex
         host = spawn_emu_host(
             session_id=session_id,
@@ -318,6 +322,9 @@ class GamesSessionManager:
             rom_launch_path=launch_path,
             serialization_verified=core_info["serialization_verified"],
             requested_run_ahead=req_ra,
+            system_dir=staging_dir,
+            save_dir=sram_dir,
+            sram_path=sram_file,
             allow_native=self._allow_native_host,
         )
 
@@ -402,6 +409,44 @@ class GamesSessionManager:
         with self._lock:
             return self._hosts.get(session_id)
 
+    def webrtc_config(self, session_id: str) -> dict[str, Any]:
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("session not found")
+        host = self.get_host(session_id)
+        return {
+            "session_id": session_id,
+            "native_host": bool(host and host.is_native),
+            "ice_servers": self.settings.ice_servers(),
+            "encode": host.encode_config() if host else None,
+            "webrtc": {
+                "signaling_mode": "p2p_connect_ssync",
+                "playout_delay_hint_s": 0.0,
+                "data_channel": {"label": "input", "ordered": False, "maxRetransmits": 0},
+            },
+        }
+
+    def negotiate_webrtc_offer(
+        self, session_id: str, *, sdp: str, sdp_type: str = "offer"
+    ) -> dict[str, Any]:
+        sess = self.get_session(session_id)
+        if sess is None:
+            raise ValueError("session not found")
+        host = self.get_host(session_id)
+        if host is None:
+            raise ValueError("session is not running")
+        return host.negotiate_webrtc_offer(
+            sdp, sdp_type, ice_servers=self.settings.ice_servers()
+        )
+
+    def add_webrtc_ice(
+        self, session_id: str, *, candidate: str, mid: str = ""
+    ) -> dict[str, Any]:
+        host = self.get_host(session_id)
+        if host is None:
+            raise ValueError("session is not running")
+        return host.add_webrtc_ice(candidate, mid)
+
     def get_session(self, session_id: str) -> dict[str, Any] | None:
         with self.db.connect() as conn:
             row = conn.execute(
@@ -470,7 +515,8 @@ class GamesSessionManager:
                 session_id=session_id,
                 label="Instant Resume",
             )
-            host.paused = True
+            host.save_sram()
+            host.pause()
             if park:
                 host.stop()
                 with self._lock:

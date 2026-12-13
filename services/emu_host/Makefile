@@ -1,23 +1,40 @@
-# SoulSync Native Emulator Host Sidecar (docs/design-games.md §6)
-# Builds the per-session native binary (`soulsync-emu-host`) that owns:
-#   dlopen(libretro core) -> GPU upscale -> zero-copy H.264 encode (2s IDR,
-#   no B-frames) -> WebRTC RTP + unreliable DataChannel input/rumble +
-#   fMP4/LL-HLS watcher remux (Opus->AAC only while watchers > 0).
-# ZERO libretro cores are linked or bundled here (dynamic dlopen only).
+CXX ?= g++
+CC  ?= gcc
+CXXFLAGS ?= -std=c++17 -O2 -Wall -Wextra -Iinclude
+LDFLAGS ?= -ldl -lpthread -lm
 
-CXX      ?= g++
-CXXFLAGS ?= -std=c++17 -O2 -Wall -Wextra -pthread -Iinclude
-LDFLAGS  ?= -pthread -ldl
+# Detect FFmpeg + libopus development libraries via pkg-config
+FFMPEG_PKGS := libavcodec libavformat libavutil libswscale libswresample opus
+HAS_FFMPEG := $(shell pkg-config --exists $(FFMPEG_PKGS) 2>/dev/null && echo 1 || echo 0)
+ifeq ($(HAS_FFMPEG),1)
+  CXXFLAGS += -DSOULSYNC_WITH_FFMPEG=1 $(shell pkg-config --cflags $(FFMPEG_PKGS))
+  LDFLAGS  += $(shell pkg-config --libs $(FFMPEG_PKGS))
+endif
 
-TARGET   := soulsync-emu-host
-SRCS     := src/main.cpp
+# Detect libdatachannel (installed in /usr/local or system prefix)
+HAS_WEBRTC := $(shell (test -f /usr/local/include/rtc/rtc.hpp || test -f /usr/include/rtc/rtc.hpp) && echo 1 || echo 0)
+ifeq ($(HAS_WEBRTC),1)
+  CXXFLAGS += -DSOULSYNC_WITH_WEBRTC=1 -I/usr/local/include
+  LDFLAGS  += -L/usr/local/lib -Wl,-rpath,/usr/local/lib -ldatachannel
+endif
+
+TARGET := soulsync-emu-host
+TEST_CORE := test_core/libtest_retro.so
+
+.PHONY: all clean test-core info
 
 all: $(TARGET)
 
-$(TARGET): $(SRCS) include/libretro_min.h
-	$(CXX) $(CXXFLAGS) -o $(TARGET) $(SRCS) $(LDFLAGS)
+info:
+	@echo "HAS_FFMPEG=$(HAS_FFMPEG) HAS_WEBRTC=$(HAS_WEBRTC)"
+
+$(TARGET): src/main.cpp include/libretro_min.h
+	$(CXX) $(CXXFLAGS) -o $@ src/main.cpp $(LDFLAGS)
+
+test-core: $(TEST_CORE)
+
+$(TEST_CORE): test_core/test_core.c include/libretro_min.h
+	$(CC) -O2 -fPIC -shared -Iinclude -o $@ test_core/test_core.c -lm
 
 clean:
-	rm -f $(TARGET)
-
-.PHONY: all clean
+	rm -f $(TARGET) $(TEST_CORE)

@@ -162,3 +162,91 @@ def test_session_launch_instant_resume_core_update_mismatch_and_concurrency_cap(
     assert after_update["toast"] == CORE_MISMATCH_TOAST
     assert library.saves.read_sram(1, alpha["id"]) == b"DURABLE-SRAM-DATA"
     library.sessions.end_session(after_update["session"]["id"])
+
+
+def test_webrtc_signaling_and_hls_segment_serving(
+    tmp_path: Path, library: GamesLibrary, monkeypatch
+) -> None:
+    from flask import Flask
+    import api.games as games_api_mod
+
+    src_dir = tmp_path / "src"
+    lib_dir = tmp_path / "lib"
+    src_dir.mkdir()
+    (src_dir / "alpha.sfc").write_bytes(rom_bytes_for("Alpha Quest (USA)"))
+    library.settings.update({
+        "library_folder": str(lib_dir),
+        "cores_folder": str(tmp_path / "cores"),
+        "saves_folder": str(tmp_path / "saves"),
+        "igdb_client_id": "id",
+        "igdb_client_secret": "sec",
+        "screenscraper_user": "usr",
+        "screenscraper_password": "pwd",
+    })
+    library.import_folder(src_dir, lib_dir, "snes")
+    library._http = _FakeCoreHttp(_zip_core("bsnes_libretro.so", b"BSNES-V1"))
+    library._cores = None
+    library.cores.install_core("bsnes")
+
+    alpha = {g["name"]: g for g in library.db.list_games()}["Alpha Quest (USA)"]
+    started = library.sessions.start_session(alpha["id"], host_profile_id=1, client_kind="desktop")
+    sid = started["session"]["id"]
+
+    # Attach a real temporary HLS directory with init.mp4 + seg_00000.m4s + index.m3u8
+    hls_dir = tmp_path / "hls_live"
+    hls_dir.mkdir()
+    (hls_dir / "init.mp4").write_bytes(b"FTYP-INIT-MP4")
+    (hls_dir / "seg_00000.m4s").write_bytes(b"MOOF-MDAT-SEG0")
+    (hls_dir / "secret.txt").write_bytes(b"DO-NOT-SERVE")
+    (hls_dir / "index.m3u8").write_text(
+        '#EXTM3U\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:2.0,\nseg_00000.m4s\n',
+        encoding="utf-8",
+    )
+    host = library.sessions.get_host(sid)
+    assert host is not None
+    host.hls_dir = hls_dir
+
+    app = Flask(__name__)
+    app.secret_key = "test"
+    monkeypatch.setattr(games_api_mod, "_games_library", library)
+    monkeypatch.setattr("core.permissions.is_auth_required", lambda: False, raising=False)
+    app.register_blueprint(games_api_mod.create_games_blueprint(), url_prefix="/api/games")
+    client = app.test_client()
+
+    cfg = client.get(f"/api/games/sessions/{sid}/webrtc/ice-config")
+    assert cfg.status_code == 200
+    assert cfg.get_json()["webrtc"]["data_channel"]["ordered"] is False
+
+    bad_offer = client.post(f"/api/games/sessions/{sid}/webrtc/offer", json={})
+    assert bad_offer.status_code == 400
+
+    sim_offer = client.post(
+        f"/api/games/sessions/{sid}/webrtc/offer",
+        json={"sdp": "v=0\r\n", "type": "offer"},
+    )
+    assert sim_offer.status_code == 503
+    assert sim_offer.get_json()["simulated"] is True
+
+    ice = client.post(
+        f"/api/games/sessions/{sid}/webrtc/ice",
+        json={"candidate": "candidate:1 1 UDP 1 127.0.0.1 9 typ host", "sdpMid": "0"},
+    )
+    assert ice.status_code == 200
+
+    m3u8 = client.get(f"/api/games/sessions/{sid}/hls/index.m3u8")
+    assert m3u8.status_code == 200
+    body = m3u8.data.decode("utf-8")
+    assert f'/api/games/sessions/{sid}/hls/init.mp4' in body
+    assert f'/api/games/sessions/{sid}/hls/seg_00000.m4s' in body
+
+    init_resp = client.get(f"/api/games/sessions/{sid}/hls/init.mp4")
+    assert init_resp.status_code == 200 and init_resp.data == b"FTYP-INIT-MP4"
+
+    seg_resp = client.get(f"/api/games/sessions/{sid}/hls/seg_00000.m4s")
+    assert seg_resp.status_code == 200 and seg_resp.data == b"MOOF-MDAT-SEG0"
+
+    # Non-media extension & path traversal refused
+    assert client.get(f"/api/games/sessions/{sid}/hls/secret.txt").status_code == 404
+    assert client.get(f"/api/games/sessions/{sid}/hls/..%2Fsecret.txt").status_code == 404
+
+    library.sessions.end_session(sid)

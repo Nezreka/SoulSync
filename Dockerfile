@@ -11,6 +11,65 @@ RUN npm ci
 COPY webui/ ./
 RUN npm run build
 
+# Stage 1b: Native Emulator Host Sidecar (soulsync-emu-host — docs/design-games.md §6)
+# Runs in parallel with webui-builder and Python builder; builds pinned libdatachannel
+# + soulsync-emu-host (dlopen libretro + FFmpeg H.264/Opus/AAC + LL-HLS fMP4 + WebRTC).
+# Zero emulator cores, ROMs, or BIOS files are ever bundled or linked here.
+FROM python:3.11-slim AS emu-host-builder
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    cmake \
+    g++ \
+    gcc \
+    libavcodec-dev \
+    libavformat-dev \
+    libavutil-dev \
+    libnice-dev \
+    libopus-dev \
+    libplog-dev \
+    libsrtp2-dev \
+    libssl-dev \
+    libswresample-dev \
+    libswscale-dev \
+    libusrsctp-dev \
+    make \
+    nlohmann-json3-dev \
+    pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+ARG LIBDATACHANNEL_VERSION=0.22.6
+ARG LIBDATACHANNEL_SHA256=cfadd3155cea2546a0c4d3760cf1fec1753dc28f3b8ce703b05f33d5f129b1c5
+RUN set -eu; cd /tmp; \
+    python -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], 'ldc.tgz')" \
+        "https://github.com/paullouisageneau/libdatachannel/archive/refs/tags/v${LIBDATACHANNEL_VERSION}.tar.gz"; \
+    echo "${LIBDATACHANNEL_SHA256}  ldc.tgz" | sha256sum -c -; \
+    tar xzf ldc.tgz; \
+    cmake -S "libdatachannel-${LIBDATACHANNEL_VERSION}" -B ldc-build \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr/local \
+        -DUSE_NICE=1 \
+        -DUSE_SYSTEM_SRTP=1 \
+        -DUSE_SYSTEM_USRSCTP=1 \
+        -DUSE_SYSTEM_JSON=1 \
+        -DUSE_SYSTEM_PLOG=1 \
+        -DNO_WEBSOCKET=1 \
+        -DNO_EXAMPLES=1 \
+        -DNO_TESTS=1; \
+    cmake --build ldc-build -j"$(nproc)"; \
+    cmake --install ldc-build; \
+    ldconfig; \
+    rm -rf /tmp/ldc* /tmp/libdatachannel*
+
+WORKDIR /src/emu_host
+COPY services/emu_host/ ./
+RUN make info && make -j"$(nproc)" soulsync-emu-host && \
+    mkdir -p /opt/emu_host/bin /opt/emu_host/lib && \
+    cp soulsync-emu-host /opt/emu_host/bin/soulsync-emu-host && \
+    cp -P /usr/local/lib/libdatachannel.so* /opt/emu_host/lib/
+
 # Stage 1: Builder — install Python dependencies with compilation tools
 FROM python:3.11-slim AS builder
 
@@ -92,6 +151,8 @@ FROM python:3.11-slim
 # pitch/tempo falls back to librosa, which smears drum hits.
 # libarchive-tools: bsdtar, for the RAR/7z subtitle archives subsource still
 # serves (zip is read in python; without bsdtar a RAR is just a miss).
+# libnice10 / libsrtp2-1 / libusrsctp2: runtime libs for soulsync-emu-host WebRTC.
+# mame-tools: chdman, used by Games Tools for lossless disc -> CHD conversion.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
     gosu \
@@ -99,6 +160,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     flac \
     libarchive-tools \
     libchromaprint-tools \
+    libnice10 \
+    libsrtp2-1 \
+    libusrsctp2 \
+    mame-tools \
     rubberband-cli \
     unzip \
     && rm -rf /var/lib/apt/lists/*
@@ -144,12 +209,17 @@ RUN curl -fsSL https://deno.land/install.sh | DENO_INSTALL=/usr/local sh && \
 # tool both load it. the build stops here if python doesn't get it
 COPY --from=builder /opt/sqlite/lib/libsqlite3.so.0 /usr/local/lib/libsqlite3.so.0
 COPY --from=builder /opt/sqlite/bin/sqlite3 /usr/local/bin/sqlite3
+# Native server-hosted Games emulator sidecar + libdatachannel runtime library
+COPY --from=emu-host-builder /opt/emu_host/lib/libdatachannel.so* /usr/local/lib/
+COPY --from=emu-host-builder /opt/emu_host/bin/soulsync-emu-host /usr/local/bin/soulsync-emu-host
 # /usr/local/lib first on every platform: debian reads /etc/ld.so.conf.d in
 # name order, and on arm64 aarch64-linux-gnu.conf sorts before libc.conf (which
 # lists /usr/local/lib), so its own 3.46.1 won there (dev nightly, dec 11)
 RUN echo /usr/local/lib > /etc/ld.so.conf.d/00-soulsync-sqlite.conf && ldconfig && python -c "import sqlite3; v = tuple(map(int, sqlite3.sqlite_version.split('.'))); \
 print('sqlite', sqlite3.sqlite_version); assert v >= (3, 51, 3), 'sqlite without the WAL-reset fix'" && \
-    sqlite3 :memory: "select 'sqlite3 tool ' || sqlite_version()"
+    sqlite3 :memory: "select 'sqlite3 tool ' || sqlite_version()" && \
+    ! ldd /usr/local/bin/soulsync-emu-host | grep -q "not found" && \
+    echo '{"cmd":"stats"}' | /usr/local/bin/soulsync-emu-host | grep -q '"webrtc_available":true'
 
 # Copy pre-built virtualenv from builder
 COPY --from=builder /opt/venv /opt/venv
@@ -211,8 +281,8 @@ RUN python core/webui/precompress.py /app/webui/static
 # NOTE: /app/podcasts, /app/audiobooks and /app/Playlists are the default
 # podcast, audiobook and playlist folders. not pre-baked, the first podcast
 # download or playlist folder failed with permission denied (#2111).
-RUN mkdir -p /app/config /app/data /app/logs /app/downloads /app/Transfer /app/Staging /app/Stream /app/storage /app/MusicVideos /app/scripts /app/podcasts /app/audiobooks /app/Playlists && \
-    chown soulsync:soulsync /app/config /app/data /app/logs /app/downloads /app/Transfer /app/Staging /app/Stream /app/storage /app/MusicVideos /app/scripts /app/podcasts /app/audiobooks /app/Playlists
+RUN mkdir -p /app/config /app/data /app/logs /app/downloads /app/Transfer /app/Staging /app/Stream /app/storage /app/MusicVideos /app/scripts /app/podcasts /app/audiobooks /app/Playlists /app/games && \
+    chown soulsync:soulsync /app/config /app/data /app/logs /app/downloads /app/Transfer /app/Staging /app/Stream /app/storage /app/MusicVideos /app/scripts /app/podcasts /app/audiobooks /app/Playlists /app/games
 
 # Create defaults directory and copy template files
 # These will be used by entrypoint.sh to initialize empty volumes

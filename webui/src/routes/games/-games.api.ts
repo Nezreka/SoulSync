@@ -471,3 +471,60 @@ export async function postGameChat(
     }),
   );
 }
+
+export async function leaveGameWatch(sessionId: string): Promise<{ session: GamesSession }> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/watch/leave`, { json: {} }),
+  );
+}
+
+export function fetchGameWebRtcConfig(sessionId: string): Promise<{
+  session_id: string;
+  native_host: boolean;
+  ice_servers: RTCIceServer[];
+  encode: Record<string, unknown> | null;
+  webrtc: {
+    signaling_mode: string;
+    playout_delay_hint_s: number;
+    data_channel: { label: string; ordered: boolean; maxRetransmits: number };
+  };
+}> {
+  return readJson(
+    apiClient.get(`games/sessions/${encodeURIComponent(sessionId)}/webrtc/ice-config`),
+  );
+}
+
+export async function sendGameWebRtcOffer(
+  sessionId: string,
+  sdp: string,
+  type = 'offer',
+): Promise<{ ok: boolean; sdp?: string; type?: RTCSdpType; simulated?: boolean; error?: string }> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/webrtc/offer`, {
+      json: { sdp, type },
+    }),
+  );
+}
+
+export async function sendGameWebRtcIce(
+  sessionId: string,
+  candidate: string,
+  sdpMid: string,
+): Promise<{ ok: boolean }> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/webrtc/ice`, {
+      json: { candidate, sdpMid },
+    }),
+  );
+}
+
+export async function postGameTelemetry(
+  sessionId: string,
+  telemetry: { rtt_ms?: number; decode_ms?: number; jitter_ms?: number; packet_loss_pct?: number },
+): Promise<{ telemetry: Record<string, number> }> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/telemetry`, {
+      json: telemetry,
+    }),
+  );
+}

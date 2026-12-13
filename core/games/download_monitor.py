@@ -30,7 +30,10 @@ _thread: threading.Thread | None = None
 def _default_tick() -> dict:
     from api.games import get_games_library
 
-    return get_games_library().poll_downloads()
+    lib = get_games_library()
+    if not lib.setup_status().get("ready"):
+        return {"active": 0}
+    return lib.poll_downloads()
 
 
 def _loop(tick_fn: Callable[[], dict]) -> None:
@@ -46,12 +49,19 @@ def _loop(tick_fn: Callable[[], dict]) -> None:
         _wake_event.clear()
 
 
-def ensure_started(tick_fn: Callable[[], dict] | None = None) -> bool:
-    """Start the background monitor thread once; wake it if already running."""
+def ensure_started(
+    tick_fn: Callable[[], dict] | None = None, *, wake: bool = True
+) -> bool:
+    """Start the background monitor thread once; optionally wake if already running.
+
+    Mirrors ``core/video/download_monitor.ensure_started`` (#1905): read-only polls
+    pass ``wake=False`` so idle sleep is never interrupted unnecessarily.
+    """
     global _started, _thread
     with _lock:
         if _started and _thread is not None and _thread.is_alive():
-            _wake_event.set()
+            if wake:
+                _wake_event.set()
             return False
         _stop_event.clear()
         _wake_event.clear()

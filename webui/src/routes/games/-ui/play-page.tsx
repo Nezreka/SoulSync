@@ -9,7 +9,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import { PageFrame, PageHeader } from '@/components/page-header';
 import { Badge, Skeleton } from '@/components/primitives';
@@ -29,10 +29,12 @@ import {
   swapGameDisc,
 } from '../-games.api';
 import styles from './games.module.css';
+import { useGamesWebRtc } from './use-games-webrtc';
 
 export function GamesPlayPage({ sessionId }: { sessionId: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const [hudOpen, setHudOpen] = useState(true);
   const [chatInput, setChatInput] = useState('');
 
@@ -45,6 +47,12 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     queryKey: ['games', 'session', sessionId, 'chat'],
     queryFn: () => fetchGameChat(sessionId),
     refetchInterval: 3000,
+  });
+
+  const { streamState, statusMessage, gamepadConnected, liveTelemetry } = useGamesWebRtc({
+    sessionId,
+    handoffEpoch: sessionQuery.data?.session.handoff_epoch ?? 1,
+    videoRef,
   });
 
   // Hotkey F9 toggles the Telemetry HUD (§6).
@@ -193,24 +201,47 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
       <div className={styles.playerLayout}>
         <div className={styles.page}>
           <div className={styles.viewportWrap} data-games-player-viewport>
-            <div className={styles.viewportPlaceholder}>
-              <strong>Server-Hosted WebRTC Stream</strong>
-              <span>
-                H.264 4:2:0 · 2 s IDR · 0 B-frames · Unreliable DataChannel input (epoch{' '}
-                {sess.handoff_epoch})
-              </span>
-              <span>Run-Ahead: {sess.run_ahead_active} frame(s) · Playout delay hint: 0 ms</span>
-            </div>
+            <video
+              ref={videoRef}
+              className={styles.viewportVideo}
+              autoPlay
+              playsInline
+              muted={false}
+              hidden={streamState !== 'live'}
+            />
+            {streamState !== 'live' ? (
+              <div className={styles.viewportPlaceholder}>
+                <strong>
+                  {streamState === 'connecting'
+                    ? 'Connecting WebRTC Stream…'
+                    : 'Server-Hosted WebRTC Stream'}
+                </strong>
+                <span>
+                  H.264 4:2:0 · 2 s IDR · 0 B-frames · Unreliable DataChannel input (epoch{' '}
+                  {sess.handoff_epoch})
+                </span>
+                <span>
+                  Run-Ahead: {sess.run_ahead_active} frame(s) · Playout delay hint: 0 ms ·{' '}
+                  {gamepadConnected ? 'Gamepad connected' : 'Keyboard + Gamepad ready'}
+                </span>
+                {statusMessage ? <span>{statusMessage}</span> : null}
+              </div>
+            ) : null}
             <div className={styles.driverBanner}>
               Driver: Profile {sess.driver_profile_id} ({sess.handoff_state})
             </div>
             {hudOpen ? (
               <div className={styles.hudOverlay} data-games-telemetry-hud>
-                <span>RTT: {sess.telemetry.rtt_ms ?? 0} ms</span>
-                <span>Decode: {sess.telemetry.decode_ms ?? 0} ms</span>
-                <span>Jitter: {sess.telemetry.jitter_ms ?? 0} ms</span>
-                <span>Loss: {sess.telemetry.packet_loss_pct ?? 0}%</span>
-                <span>Bitrate: {(sess.bitrate_kbps / 1000).toFixed(1)} Mbps</span>
+                <span>RTT: {liveTelemetry?.rttMs ?? sess.telemetry.rtt_ms ?? 0} ms</span>
+                <span>Decode: {liveTelemetry?.decodeMs ?? sess.telemetry.decode_ms ?? 0} ms</span>
+                <span>Jitter: {liveTelemetry?.jitterMs ?? sess.telemetry.jitter_ms ?? 0} ms</span>
+                <span>
+                  Loss: {liveTelemetry?.packetLossPct ?? sess.telemetry.packet_loss_pct ?? 0}%
+                </span>
+                <span>
+                  Bitrate: {((liveTelemetry?.bitrateKbps || sess.bitrate_kbps) / 1000).toFixed(1)}{' '}
+                  Mbps
+                </span>
                 <span>
                   Server CPU: {sess.cpu_cost_pct}% · GPU enc: {sess.gpu_encode_pct}%
                 </span>
