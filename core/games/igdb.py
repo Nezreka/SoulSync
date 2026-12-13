@@ -110,11 +110,44 @@ _FIELDS = (
 
 _DETAIL_FIELDS = (
     f"{_FIELDS}, storyline, total_rating, total_rating_count, aggregated_rating, "
+    "aggregated_rating_count, rating_count, "
     "screenshots.url, artworks.url, videos.video_id, videos.name, "
-    "themes.name, game_modes.name, franchises.name, collection.name, "
+    "themes.name, game_modes.name, player_perspectives.name, keywords.name, "
+    "game_engines.name, franchises.name, "
+    "collection.name, collection.games.id, collection.games.name, "
+    "collection.games.cover.url, collection.games.platforms, "
+    "collection.games.first_release_date, collection.games.rating, "
+    "release_dates.human, release_dates.region, release_dates.platform, "
+    "websites.category, websites.url, "
     "similar_games.id, similar_games.name, similar_games.cover.url, "
     "similar_games.platforms, similar_games.first_release_date, similar_games.rating"
 )
+
+_WEBSITE_LABELS = {
+    1: "Official",
+    2: "Wikia",
+    3: "Wikipedia",
+    6: "Twitch",
+    9: "YouTube",
+    13: "Steam",
+    14: "Reddit",
+    15: "Itch.io",
+    17: "GOG",
+    18: "Discord",
+}
+
+_RELEASE_REGIONS = {
+    1: "Europe",
+    2: "North America",
+    3: "Australia",
+    4: "New Zealand",
+    5: "Japan",
+    6: "China",
+    7: "Asia",
+    8: "Worldwide",
+    9: "Korea",
+    10: "Brazil",
+}
 
 
 def _igdb_img(url: str | None, size: str) -> str | None:
@@ -250,7 +283,7 @@ def _parse_game(raw: dict) -> dict:
 def _parse_detail(raw: dict) -> dict:
     """One raw IGDB detail object → rich title page payload."""
     base = _parse_game(raw)
-    base.pop("_alternative_names", None)
+    alt_names = [str(a).strip() for a in (base.pop("_alternative_names", None) or []) if str(a).strip()]
     base.pop("_modes", None)
 
     screenshots = []
@@ -274,7 +307,7 @@ def _parse_detail(raw: dict) -> dict:
         {"name": (v.get("name") or "Trailer").strip(), "youtube_id": str(v["video_id"]).strip()}
         for v in (raw.get("videos") or [])
         if isinstance(v, dict) and v.get("video_id")
-    ][:4]
+    ][:6]
 
     systems = []
     seen_sys: set[str] = set()
@@ -284,34 +317,38 @@ def _parse_detail(raw: dict) -> dict:
             seen_sys.add(code)
             systems.append({"code": code, "label": PLATFORM_LABELS.get(code, code.upper())})
 
-    similar_games = []
-    for sim in raw.get("similar_games") or []:
-        if not isinstance(sim, dict) or not sim.get("id") or not sim.get("name"):
-            continue
-        sim_sys = None
-        for pid in sim.get("platforms") or []:
-            pid_int = pid.get("id") if isinstance(pid, dict) else pid
-            if isinstance(pid_int, int) and pid_int in PLATFORM_ID_TO_SYSTEM:
-                sim_sys = PLATFORM_ID_TO_SYSTEM[pid_int]
+    def _parse_related_list(entries: list, max_items: int) -> list[dict]:
+        items = []
+        for sim in entries:
+            if not isinstance(sim, dict) or not sim.get("id") or not sim.get("name"):
+                continue
+            sim_sys = None
+            for pid in sim.get("platforms") or []:
+                pid_int = pid.get("id") if isinstance(pid, dict) else pid
+                if isinstance(pid_int, int) and pid_int in PLATFORM_ID_TO_SYSTEM:
+                    sim_sys = PLATFORM_ID_TO_SYSTEM[pid_int]
+                    break
+            if sim_sys is None:
+                continue
+            sim_date = None
+            if sim.get("first_release_date"):
+                sim_date = datetime.fromtimestamp(
+                    int(sim["first_release_date"]), tz=timezone.utc
+                ).strftime("%Y-%m-%d")
+            items.append({
+                "igdb_id": int(sim["id"]),
+                "name": str(sim["name"]).strip(),
+                "system": sim_sys,
+                "system_label": PLATFORM_LABELS.get(sim_sys, sim_sys.upper()),
+                "cover_url": _igdb_img((sim.get("cover") or {}).get("url"), "t_cover_big"),
+                "release_date": sim_date,
+                "rating": round(float(sim["rating"]), 1) if sim.get("rating") is not None else None,
+            })
+            if len(items) >= max_items:
                 break
-        if sim_sys is None:
-            continue
-        sim_date = None
-        if sim.get("first_release_date"):
-            sim_date = datetime.fromtimestamp(
-                int(sim["first_release_date"]), tz=timezone.utc
-            ).strftime("%Y-%m-%d")
-        similar_games.append({
-            "igdb_id": int(sim["id"]),
-            "name": str(sim["name"]).strip(),
-            "system": sim_sys,
-            "system_label": PLATFORM_LABELS.get(sim_sys, sim_sys.upper()),
-            "cover_url": _igdb_img((sim.get("cover") or {}).get("url"), "t_cover_big"),
-            "release_date": sim_date,
-            "rating": round(float(sim["rating"]), 1) if sim.get("rating") is not None else None,
-        })
-        if len(similar_games) >= 12:
-            break
+        return items
+
+    similar_games = _parse_related_list(raw.get("similar_games") or [], 12)
 
     franchises = [
         f["name"]
@@ -319,16 +356,68 @@ def _parse_detail(raw: dict) -> dict:
         if isinstance(f, dict) and f.get("name")
     ]
     collection = raw.get("collection")
-    if isinstance(collection, dict) and collection.get("name") and collection["name"] not in franchises:
-        franchises.append(collection["name"])
+    collection_name = None
+    collection_games: list[dict] = []
+    if isinstance(collection, dict):
+        if collection.get("name"):
+            collection_name = str(collection["name"]).strip()
+            if collection_name not in franchises:
+                franchises.append(collection_name)
+        raw_col_games = collection.get("games") or []
+        collection_games = _parse_related_list(raw_col_games, 16)
+        collection_games.sort(key=lambda g: g.get("release_date") or "9999")
+
+    regional_releases: list[dict] = []
+    seen_reg: set[tuple[str, str]] = set()
+    for rd in raw.get("release_dates") or []:
+        if not isinstance(rd, dict) or not rd.get("human"):
+            continue
+        reg_label = _RELEASE_REGIONS.get(rd.get("region"))
+        if not reg_label:
+            continue
+        human = str(rd["human"]).strip()
+        key = (reg_label, human)
+        if key in seen_reg:
+            continue
+        seen_reg.add(key)
+        plat_id = rd.get("platform")
+        plat_code = PLATFORM_ID_TO_SYSTEM.get(plat_id) if isinstance(plat_id, int) else None
+        regional_releases.append({
+            "region": reg_label,
+            "date": human,
+            "platform": PLATFORM_LABELS.get(plat_code) if plat_code else None,
+        })
+        if len(regional_releases) >= 6:
+            break
+
+    websites: list[dict] = []
+    seen_web: set[str] = set()
+    for w in raw.get("websites") or []:
+        if not isinstance(w, dict) or not w.get("url"):
+            continue
+        url = str(w["url"]).strip()
+        if not url.startswith(("http://", "https://")) or url in seen_web:
+            continue
+        label = _WEBSITE_LABELS.get(w.get("category"))
+        if not label:
+            continue
+        seen_web.add(url)
+        websites.append({"label": label, "url": url})
+        if len(websites) >= 6:
+            break
 
     base.update({
         "storyline": (raw.get("storyline") or "").strip() or None,
+        "alternative_names": alt_names[:5],
         "critic_rating": (
             round(float(raw["aggregated_rating"]), 1)
             if raw.get("aggregated_rating") is not None
             else None
         ),
+        "critic_rating_count": (
+            int(raw["aggregated_rating_count"]) if raw.get("aggregated_rating_count") else None
+        ),
+        "user_rating_count": int(raw["rating_count"]) if raw.get("rating_count") else None,
         "total_rating": (
             round(float(raw["total_rating"]), 1)
             if raw.get("total_rating") is not None
@@ -337,8 +426,8 @@ def _parse_detail(raw: dict) -> dict:
         "rating_count": int(raw["total_rating_count"]) if raw.get("total_rating_count") else None,
         "rating": round(float(base["rating"]), 1) if base.get("rating") is not None else None,
         "backdrop_url": backdrop_url,
-        "screenshots": screenshots[:10],
-        "artworks": artworks[:6],
+        "screenshots": screenshots[:12],
+        "artworks": artworks[:8],
         "videos": videos,
         "themes": [
             t["name"] for t in (raw.get("themes") or []) if isinstance(t, dict) and t.get("name")
@@ -346,7 +435,24 @@ def _parse_detail(raw: dict) -> dict:
         "game_modes": [
             m["name"] for m in (raw.get("game_modes") or []) if isinstance(m, dict) and m.get("name")
         ],
+        "perspectives": [
+            p["name"]
+            for p in (raw.get("player_perspectives") or [])
+            if isinstance(p, dict) and p.get("name")
+        ],
+        "keywords": [
+            k["name"] for k in (raw.get("keywords") or []) if isinstance(k, dict) and k.get("name")
+        ][:14],
+        "engines": [
+            e["name"]
+            for e in (raw.get("game_engines") or [])
+            if isinstance(e, dict) and e.get("name")
+        ],
         "franchises": franchises,
+        "collection_name": collection_name,
+        "collection_games": collection_games,
+        "regional_releases": regional_releases,
+        "websites": websites,
         "systems": systems,
         "similar_games": similar_games,
     })

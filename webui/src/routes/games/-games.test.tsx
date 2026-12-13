@@ -858,4 +858,138 @@ describe('games routes', () => {
     expect(screen.getByText('bsnes (Accurate SNES)')).toBeInTheDocument();
     expect(screen.getByText('33%')).toBeInTheDocument();
   });
+
+  it('renders flagship Game Title page with ratings gauge, media theater, series rail, and distinct Wishlist vs Follow actions', async () => {
+    mockReadyApis();
+    vi.spyOn(gamesApi, 'fetchGameTitleDetail').mockResolvedValue({
+      source: 'igdb',
+      title_id: 'igdb-1001',
+      catalog_game_id: null,
+      igdb_id: 1001,
+      system: 'snes',
+      system_label: 'SNES',
+      name: 'Chrono Trigger',
+      alternative_names: ['クロノ・トリガー'],
+      region: null,
+      revision: null,
+      owned: false,
+      roms_owned: 0,
+      roms_total: 0,
+      wishlisted: false,
+      wishlist_id: null,
+      wishlist_status: null,
+      upgrade_reason: null,
+      enrichment_state: 'igdb_live',
+      boxart_url: 'https://images.igdb.com/cover.jpg',
+      cover_url: 'https://images.igdb.com/cover.jpg',
+      backdrop_url: 'https://images.igdb.com/backdrop.jpg',
+      artworks: ['https://images.igdb.com/art1.jpg'],
+      summary: 'A legendary time-traveling RPG across eras.',
+      storyline: 'Crono meets Marle at the Millennial Fair.',
+      genres: ['Role-playing (RPG)'],
+      themes: ['Fantasy', 'Science fiction'],
+      game_modes: ['Single player'],
+      perspectives: ['Bird view / Isometric'],
+      keywords: ['time travel', 'turn-based'],
+      engines: [],
+      franchises: ['Chrono'],
+      collection_name: 'Chrono',
+      collection_games: [
+        {
+          igdb_id: 1001,
+          name: 'Chrono Trigger',
+          system: 'snes',
+          system_label: 'SNES',
+          cover_url: null,
+          release_date: '1995-03-11',
+          rating: 97,
+        },
+        {
+          igdb_id: 1002,
+          name: 'Chrono Cross',
+          system: 'psx',
+          system_label: 'PS1',
+          cover_url: null,
+          release_date: '1999-11-18',
+          rating: 89,
+        },
+      ],
+      regional_releases: [
+        { region: 'Japan', date: 'Mar 11, 1995', platform: 'SNES' },
+        { region: 'North America', date: 'Aug 11, 1995', platform: 'SNES' },
+      ],
+      websites: [{ label: 'Wikipedia', url: 'https://en.wikipedia.org/wiki/Chrono_Trigger' }],
+      release_date: '1995-03-11',
+      developer: 'Square',
+      publisher: 'Square',
+      rating: 96,
+      user_rating_count: 1400,
+      critic_rating: 95,
+      critic_rating_count: 24,
+      total_rating: 96,
+      rating_count: 1424,
+      age_rating: 'E',
+      max_players_offline: 1,
+      max_players_online: null,
+      coop: false,
+      splitscreen: false,
+      systems: [
+        { code: 'snes', label: 'SNES' },
+        { code: 'nds', label: 'DS' },
+      ],
+      screenshots: [
+        {
+          url: 'https://images.igdb.com/shot1.jpg',
+          thumb_url: 'https://images.igdb.com/shot1.jpg',
+        },
+      ],
+      videos: [{ name: 'Launch Trailer', youtube_id: 'abc123' }],
+      similar_games: [],
+      art: [],
+      roms: [],
+      metadata: null,
+      cores: [
+        {
+          core_id: 'bsnes',
+          display_name: 'bsnes (Accurate SNES)',
+          systems: ['snes'],
+          tier: 'tier1',
+          license: 'GPL-3.0',
+          osi_approved: true,
+          arch_floor: 'any',
+          arch_supported: true,
+          supports_run_ahead: true,
+          default_run_ahead_frames: 2,
+          notes: '',
+          status: 'installed',
+          version_hash: 'deadbeef',
+          serialization_verified: true,
+          installed_at: '2026-12-12T00:00:00Z',
+        },
+      ],
+      bios: {
+        system: 'snes',
+        system_name: 'Super Nintendo',
+        subfolder: null,
+        status: 'not_required',
+        ready: true,
+        files: [],
+      },
+      play_override: null,
+      dat_source: 'no-intro',
+      allows_set_extraction: true,
+      extensions: ['.sfc', '.smc'],
+    });
+
+    renderGamesRoute(['/games/snes/igdb-1001']);
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Chrono Trigger' })).toBeInTheDocument();
+    });
+    expect(screen.getByText('クロノ・トリガー')).toBeInTheDocument();
+    expect(screen.getByText('Media & Trailers')).toBeInTheDocument();
+    expect(screen.getByText('Chrono Cross')).toBeInTheDocument();
+    expect(screen.getByText('Play Readiness')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '+ Wishlist' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Follow Chrono' })).toBeInTheDocument();
+  });
 });

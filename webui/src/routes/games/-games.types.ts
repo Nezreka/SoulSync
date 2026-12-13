@@ -681,6 +681,7 @@ export interface GamesTitleDetail {
   system: string;
   system_label: string;
   name: string;
+  alternative_names?: string[];
   region: string | null;
   revision: string | null;
   owned: boolean;
@@ -694,17 +695,27 @@ export interface GamesTitleDetail {
   boxart_url: string | null;
   cover_url: string | null;
   backdrop_url: string | null;
+  artworks?: string[];
   summary: string | null;
   storyline: string | null;
   genres: string[];
   themes: string[];
   game_modes: string[];
+  perspectives?: string[];
+  keywords?: string[];
+  engines?: string[];
   franchises: string[];
+  collection_name?: string | null;
+  collection_games?: GamesSimilarItem[];
+  regional_releases?: Array<{ region: string; date: string; platform: string | null }>;
+  websites?: Array<{ label: string; url: string }>;
   release_date: string | null;
   developer: string | null;
   publisher: string | null;
   rating: number | null;
+  user_rating_count?: number | null;
   critic_rating: number | null;
+  critic_rating_count?: number | null;
   total_rating: number | null;
   rating_count: number | null;
   age_rating: string | null;
@@ -719,6 +730,16 @@ export interface GamesTitleDetail {
   art: GamesArt[];
   roms: GamesRom[];
   metadata: GamesMetadata | null;
+  cores?: GamesCoreItem[];
+  bios?: GamesBiosSystem;
+  play_override?: {
+    core_id: string | null;
+    run_ahead_frames: number | null;
+    crt_shader: string | null;
+  } | null;
+  dat_source?: string;
+  allows_set_extraction?: boolean;
+  extensions?: string[];
 }
 
 export interface GamesConsoleHub {

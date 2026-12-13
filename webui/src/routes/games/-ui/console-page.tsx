@@ -237,7 +237,7 @@ function ConsolePosterCard({
     ? `Open ${card.name}`
     : card.wishlisted
       ? `${card.name} is wishlisted`
-      : `Wishlist / follow ${card.name}`;
+      : `Add ${card.name} to wishlist`;
 
   return (
     <div

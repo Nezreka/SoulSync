@@ -275,9 +275,7 @@ function PosterCard({
     ? `Open ${item.name}`
     : item.wishlisted
       ? `${item.name} is on your wishlist`
-      : item.catalogGameId != null
-        ? `Wishlist & grab ${item.name}`
-        : `Wishlist / follow ${item.name}`;
+      : `Add ${item.name} to wishlist`;
 
   return (
     <div
@@ -1130,7 +1128,7 @@ export function GamesSearchPage() {
                           disabled={wishlistMut.isPending}
                           onClick={() => wishlistMut.mutate(spotlightItem)}
                         >
-                          {spotlightItem.catalogGameId != null ? '+ Wishlist' : 'Follow / Wishlist'}
+                          + Wishlist
                         </Button>
                       ) : null}
                     </div>
