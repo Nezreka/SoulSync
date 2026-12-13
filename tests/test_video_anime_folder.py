@@ -653,19 +653,31 @@ def test_series_type_endpoints(tmp_path, monkeypatch):
         videoapi._video_db = None
 
 
-def test_series_type_hint_is_admin_only(tmp_path, monkeypatch):
+def test_a_member_gets_tmdbs_type_but_only_an_admin_sets_one(tmp_path, monkeypatch):
     import core.video.anime_hint as ah
     asked = []
     monkeypatch.setattr(ah, "default_suggest", lambda t: asked.append(t) or True)
     client, vdb, videoapi = _gated(tmp_path, is_admin=False)
     try:
+        url = "/api/video/detail/tmdb/show/%d/series-type"
+        # no anime folder: no TMDB call, the chip isn't shown
+        assert client.get(url % 7 + "?suggest=1").get_json()["anime_folder"] is False
+        assert asked == []
         vdb.set_setting("anime_path", "/media/anime")
-        url = "/api/video/detail/tmdb/show/7/series-type"
-        assert client.put(url, json={"series_type": "anime"}).status_code == 403
+        # setting a type stays the admin's
+        assert client.put(url % 7, json={"series_type": "anime"}).status_code == 403
         assert vdb.show_type_hint(7) is None
-        # a member may read the chip, but never trigger the TMDB call
-        assert client.get(url + "?suggest=1").status_code == 200
-        assert asked == [] and vdb.show_type_hint(7) is None
+        # a member opening an unasked show sees where it will file: TMDB is
+        # asked once and the answer kept, as a follow or the drain would
+        out = client.get(url % 7 + "?suggest=1").get_json()
+        assert out["series_type"] == "anime" and out["source"] == "hint-tmdb"
+        assert client.get(url % 7 + "?suggest=1").get_json()["series_type"] == "anime"
+        assert asked == [7]
+        # a type an admin chose is never replaced
+        vdb.set_show_type_hint(8, "standard", source="user")
+        out = client.get(url % 8 + "?suggest=1").get_json()
+        assert out["series_type"] == "standard" and out["source"] == "hint-user"
+        assert asked == [7]
     finally:
         videoapi._video_db = None
 
