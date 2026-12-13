@@ -48,8 +48,9 @@ export const ABOUT: Record<string, string> = {
   'library/import/audiobooks': 'When a book counts as done, and how its files are joined.',
   'library/import/podcasts': 'Whether podcasts are kept as audio, video or both.',
   'library/import/video': 'How video files are moved in, upgraded and deleted.',
-  'library/import/games': 'Download emulator cores and check required bios file hashes.',
+  'library/import/games': 'How rom folders are hash-verified against game catalogs on import.',
   'library/subtitles': 'Which subtitles SoulSync fetches, in what languages and from where.',
+  'library/emulation': 'Download emulator cores on demand and verify user-supplied bios files.',
 
   'discovery/recommendations': 'How new music is picked for you, and what it learns from.',
   'discovery/playlists': 'How playlists sync to your server, and the M3U files.',

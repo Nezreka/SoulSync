@@ -9,11 +9,20 @@
  * only when a Games settings view is actually open.
  */
 
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
-import type { GamesBiosSystem, GamesCoreItem, GamesSetup } from '@/routes/games/-games.types';
+import type {
+  GamesBiosChecklist,
+  GamesBiosSystem,
+  GamesBiosUploadResult,
+  GamesCoreItem,
+  GamesSetup,
+} from '@/routes/games/-games.types';
 
 import { appURL } from '@/platform/url-base';
+import { formatBytes } from '@/routes/games/-games.format';
+import { ConsoleLogo } from '@/routes/games/-ui/console-logos';
+import biosStyles from '@/routes/games/-ui/cores-bios.module.css';
 
 import { nav } from '../nav';
 import {
@@ -34,24 +43,32 @@ interface GamesSettingsSnapshot {
   loaded: boolean;
   loading: boolean;
   saving: boolean;
+  uploadingBios: boolean;
+  organizingBios: boolean;
   error: string | null;
   setup: GamesSetup | null;
   cores: GamesCoreItem[];
   bios: GamesBiosSystem[];
+  biosChecklist: GamesBiosChecklist | null;
   biosFolder: string | null;
   installingCore: string | null;
+  lastBiosUpload: GamesBiosUploadResult | null;
 }
 
 const initial: GamesSettingsSnapshot = {
   loaded: false,
   loading: false,
   saving: false,
+  uploadingBios: false,
+  organizingBios: false,
   error: null,
   setup: null,
   cores: [],
   bios: [],
+  biosChecklist: null,
   biosFolder: null,
   installingCore: null,
+  lastBiosUpload: null,
 };
 
 function createGamesSettingsStore() {
@@ -79,15 +96,16 @@ function createGamesSettingsStore() {
         ? ((await coresRes.json()) as { cores?: GamesCoreItem[] })
         : { cores: [] };
       const biosJson = biosRes.ok
-        ? ((await biosRes.json()) as { systems?: GamesBiosSystem[]; bios_folder?: string | null })
-        : { systems: [], bios_folder: null };
+        ? ((await biosRes.json()) as GamesBiosChecklist & { bios_folder?: string | null })
+        : null;
       set({
         loaded: true,
         loading: false,
         setup,
         cores: coresJson.cores ?? [],
-        bios: biosJson.systems ?? [],
-        biosFolder: biosJson.bios_folder ?? null,
+        bios: biosJson?.systems ?? [],
+        biosChecklist: biosJson,
+        biosFolder: setup?.folders?.bios_folder ?? biosJson?.bios_folder ?? null,
       });
     } catch (err) {
       set({
@@ -114,6 +132,9 @@ function createGamesSettingsStore() {
       const nextSetup = (await res.json()) as GamesSetup;
       set({ saving: false, setup: nextSetup });
       window.showToast?.('Games settings saved.', 'success');
+      if ('bios_folder' in payload || 'cores_folder' in payload) {
+        void load(true);
+      }
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not save Games settings.';
@@ -145,6 +166,92 @@ function createGamesSettingsStore() {
     }
   }
 
+  async function uploadBios(files: File[]): Promise<void> {
+    if (files.length === 0) return;
+    set({ uploadingBios: true });
+    try {
+      const form = new FormData();
+      for (const file of files) form.append('files', file);
+      const res = await fetch(appURL('/api/games/bios/upload'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        body: form,
+      });
+      const body = (await res.json().catch(() => ({}))) as GamesBiosUploadResult & {
+        error?: string;
+      };
+      if (!res.ok) throw new Error(body.error || 'BIOS upload failed.');
+      set({
+        lastBiosUpload: body,
+        biosChecklist: body.checklist,
+        bios: body.checklist?.systems ?? state.bios,
+      });
+      if (body.accepted.length > 0) {
+        window.showToast?.(
+          `Verified and filed ${body.accepted.length} BIOS file${body.accepted.length === 1 ? '' : 's'}.`,
+          'success',
+        );
+      } else {
+        window.showToast?.('No uploaded files matched a supported console BIOS.', 'warning');
+      }
+    } catch (err) {
+      window.showToast?.(err instanceof Error ? err.message : 'BIOS upload failed.', 'error');
+    } finally {
+      set({ uploadingBios: false });
+    }
+  }
+
+  async function organizeBios(): Promise<void> {
+    set({ organizingBios: true });
+    try {
+      const res = await fetch(appURL('/api/games/bios/organize'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        count?: number;
+        checklist?: GamesBiosChecklist;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(body.error || 'Could not organize BIOS folder.');
+      if (body.checklist) {
+        set({ biosChecklist: body.checklist, bios: body.checklist.systems ?? state.bios });
+      }
+      window.showToast?.(
+        body.count
+          ? `Organized ${body.count} verified BIOS file${body.count === 1 ? '' : 's'}.`
+          : 'Verified BIOS files are already organized.',
+        'success',
+      );
+    } catch (err) {
+      window.showToast?.(err instanceof Error ? err.message : 'BIOS organize failed.', 'error');
+    } finally {
+      set({ organizingBios: false });
+    }
+  }
+
+  async function removeCore(coreId: string): Promise<void> {
+    set({ installingCore: coreId });
+    try {
+      const res = await fetch(appURL(`/api/games/cores/${encodeURIComponent(coreId)}`), {
+        method: 'DELETE',
+        credentials: 'same-origin',
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errBody.error || 'Could not remove core.');
+      }
+      window.showToast?.(`Removed core ${coreId}.`, 'info');
+      await load(true);
+    } catch (err) {
+      window.showToast?.(err instanceof Error ? err.message : 'Could not remove core.', 'error');
+    } finally {
+      set({ installingCore: null });
+    }
+  }
+
   return {
     subscribe: (listener: () => void) => {
       listeners.add(listener);
@@ -156,6 +263,9 @@ function createGamesSettingsStore() {
     load,
     save,
     installCore,
+    removeCore,
+    uploadBios,
+    organizeBios,
     reset: () => {
       state = initial;
       emit();
@@ -721,13 +831,53 @@ export function GamesLibraryFolders({ open = false }: { open?: boolean }) {
 
   if (!open) return null;
 
+  const looksSwapped =
+    /(?:^|[/\\])bios[/\\]?$/i.test(libDir.trim()) ||
+    /(?:^|[/\\])roms?[/\\]?$/i.test(biosDir.trim());
+  const biosWithFiles = (snap.biosChecklist?.systems ?? snap.bios).filter(
+    (b) => b.files.length > 0,
+  );
+  const biosReadyCount = biosWithFiles.filter((b) => b.ready).length;
+
+  const swapFolders = () => {
+    const prevLib = libDir;
+    setLibDir(biosDir);
+    setBiosDir(prevLib);
+  };
+
   return (
     <div className={s.cards} data-games-settings="library-folders">
+      {looksSwapped ? (
+        <Note
+          action={
+            <Btn small kind="primary" onClick={swapFolders}>
+              Swap Library &amp; BIOS folders
+            </Btn>
+          }
+        >
+          <strong>Double-check your folder paths:</strong> Your Games library folder looks like a
+          BIOS folder (or your BIOS folder looks like a ROMs folder). Click Swap and then Save Games
+          folders if they were entered backwards.
+        </Note>
+      ) : null}
+
       <Card
         title="Games folders"
         hint="User-supplied storage roots for verified ROMs, BIOS files, downloaded cores and per-profile saves."
+        actions={
+          biosWithFiles.length > 0 ? (
+            <Btn small kind="ghost" onClick={() => nav.go('library', 'emulation')}>
+              Open Emulation &amp; BIOS ({biosReadyCount}/{biosWithFiles.length} ready)
+            </Btn>
+          ) : undefined
+        }
       >
-        <Row label="Games library folder" htmlFor="games-lib-folder" wide>
+        <Row
+          label="Games library folder (ROMs)"
+          htmlFor="games-lib-folder"
+          help="Where SoulSync stores verified ROMs and disc images organized by console."
+          wide
+        >
           <PathField
             id="games-lib-folder"
             value={libDir}
@@ -738,7 +888,15 @@ export function GamesLibraryFolders({ open = false }: { open?: boolean }) {
         <Row
           label="BIOS root folder"
           htmlFor="games-bios-folder"
-          help="One subfolder per system (e.g. PSX, PS2). SoulSync verifies by MD5 and never downloads BIOS files."
+          help={
+            snap.biosChecklist
+              ? snap.biosChecklist.folder_reachable
+                ? `Reachable · ${biosReadyCount} of ${biosWithFiles.length} BIOS consoles verified. Put BIOS dumps directly in this folder, per-system subfolders, or .zips.`
+                : snap.biosChecklist.configured
+                  ? 'Configured path is not reachable from the SoulSync server — check mounts/permissions.'
+                  : 'Place self-dumped BIOS files here (root, per-system subfolder, or .zip). SoulSync verifies by hash and never downloads BIOS files.'
+              : 'Place self-dumped BIOS files here (root, per-system subfolder, or .zip). SoulSync verifies by hash and never downloads BIOS files.'
+          }
           wide
         >
           <PathField
@@ -937,66 +1095,420 @@ export function GamesLibraryArtwork({ open = false }: { open?: boolean }) {
   );
 }
 
-export function GamesLibraryImportAndRuntime({ open = false }: { open?: boolean }) {
+export function GamesLibraryImport({ open = false }: { open?: boolean }) {
   const snap = useGamesSettings(open);
   if (!open) return null;
+  const datSystems = snap.setup?.dat?.systems ?? [];
   return (
     <div className={s.cards} data-games-settings="library-import">
       <Card
-        title="Emulator cores manager"
-        hint="Zero cores are bundled with SoulSync. Download libretro cores on demand into your persistent cores folder."
+        title="DAT verification & ROM import"
+        hint="Every imported or downloaded ROM is hashed (SHA-1 / MD5 / CRC32) against shipped No-Intro and Redump DAT catalogs before filing."
       >
-        {snap.cores.length === 0 ? (
-          <Row label="Loading cores" help="Fetching available libretro cores from this server." />
-        ) : (
-          snap.cores.map((core) => (
-            <Row
-              key={core.core_id}
-              label={`${core.display_name} (${core.systems.join(', ').toUpperCase()})`}
-              help={`${core.license} · ${core.tier.toUpperCase()}${core.arch_floor === 'x86_64' ? ' · x86-64 only' : ''}`}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Tag accent={core.status === 'installed'}>{core.status}</Tag>
-                <Btn
-                  small
-                  busy={snap.installingCore === core.core_id}
-                  onClick={() => void gamesSettingsStore.installCore(core.core_id)}
-                >
-                  {core.status === 'installed' ? 'Update' : 'Download'}
-                </Btn>
-              </div>
-            </Row>
-          ))
-        )}
-      </Card>
-
-      <Card
-        title="BIOS verification checklist"
-        hint="Hash checklist only — SoulSync never downloads or links BIOS files. Place your own dumps in the BIOS root folder."
-      >
-        {snap.bios.length === 0 ? (
-          <Row label="No systems checked" help="Configure a BIOS folder under Folders first." />
-        ) : (
-          snap.bios.map((entry) => (
-            <Row
-              key={entry.system}
-              label={entry.system_name || entry.system.toUpperCase()}
-              help={
-                entry.files.length > 0
-                  ? entry.files.map((f) => `${f.filename} (MD5 ${f.expected_md5})`).join(', ')
-                  : 'No BIOS files required for this system.'
-              }
-            >
-              <Tag
-                accent={entry.status === 'verified' || entry.status === 'not_required'}
-                danger={entry.status === 'present_but_wrong'}
-              >
-                {entry.status.replace(/_/g, ' ')}
-              </Tag>
-            </Row>
-          ))
-        )}
+        <Row
+          label="Shipped DAT catalogs"
+          help="Included automatically with SoulSync — no external DAT accounts required."
+        >
+          <Tag accent={datSystems.length > 0}>
+            {datSystems.length > 0 ? `${datSystems.length} systems loaded` : 'Ready'}
+          </Tag>
+        </Row>
+        <Row
+          label="Strict hash verification"
+          help="Bad dumps, hacks, trained ROMs and fan translations are classified separately and never filed as verified retail dumps."
+        >
+          <Tag accent>Enforced</Tag>
+        </Row>
+        <Row
+          label="Emulator cores & BIOS files"
+          help="Download libretro cores and verify or upload your own console BIOS dumps."
+        >
+          <Btn small kind="ghost" onClick={() => nav.go('library', 'emulation')}>
+            Open Emulation &amp; BIOS
+          </Btn>
+        </Row>
       </Card>
     </div>
   );
 }
+
+function biosStatusLabel(status: string): string {
+  switch (status) {
+    case 'verified':
+      return 'Verified';
+    case 'not_required':
+      return 'Optional';
+    case 'present_but_wrong':
+      return 'Wrong hash';
+    case 'folder_unreachable':
+      return 'Folder unset';
+    default:
+      return 'Missing';
+  }
+}
+
+export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
+  const snap = useGamesSettings(open);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [coreFilter, setCoreFilter] = useState<'all' | 'installed' | 'missing'>('all');
+
+  if (!open) return null;
+
+  const checklist = snap.biosChecklist;
+  const biosSystems = (checklist?.systems ?? snap.bios).filter((b) => b.files.length > 0);
+  const readyCount = biosSystems.filter((b) => b.ready).length;
+  const unrecognized = checklist?.unrecognized_files ?? [];
+  const biosConfigured = Boolean(checklist?.configured ?? snap.setup?.folders?.bios_folder);
+  const biosReachable = Boolean(checklist?.folder_reachable);
+
+  const handleFiles = (list: FileList | null) => {
+    if (!list || list.length === 0) return;
+    void gamesSettingsStore.uploadBios(Array.from(list));
+  };
+
+  return (
+    <div className={s.cards} data-games-settings="library-emulation">
+      <Card
+        title="BIOS verification"
+        hint="SoulSync never downloads or links to BIOS files. Drop your self-dumped BIOS files anywhere inside your BIOS folder (root, system subfolder, or .zip) — or upload them directly below."
+        actions={
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <Tag accent={biosReachable}>
+              {biosReachable
+                ? `${readyCount} / ${biosSystems.length} ready`
+                : biosConfigured
+                  ? 'Folder unreachable'
+                  : 'Folder not set'}
+            </Tag>
+            {checklist?.needs_organize ? (
+              <Btn
+                small
+                busy={snap.organizingBios}
+                onClick={() => void gamesSettingsStore.organizeBios()}
+              >
+                Organize into subfolders
+              </Btn>
+            ) : null}
+            <Btn small busy={snap.loading} onClick={() => void gamesSettingsStore.load(true)}>
+              Rescan folder
+            </Btn>
+            <Btn small kind="ghost" onClick={() => nav.go('library', 'folders')}>
+              Change folder
+            </Btn>
+          </div>
+        }
+      >
+        <div
+          style={{ padding: '12px 16px 16px', display: 'flex', flexDirection: 'column', gap: 14 }}
+        >
+          {snap.setup?.folders?.bios_folder ? (
+            <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+              Scanning: <code>{snap.setup.folders.bios_folder}</code>
+            </div>
+          ) : null}
+
+          <div
+            className={`${biosStyles.dropzone} ${dragging ? biosStyles.dropzoneActive : ''} ${
+              !biosConfigured ? biosStyles.dropzoneDisabled : ''
+            }`}
+            role="button"
+            tabIndex={biosConfigured ? 0 : -1}
+            aria-label="Upload your own BIOS files"
+            onClick={() => {
+              if (biosConfigured) fileInputRef.current?.click();
+            }}
+            onKeyDown={(e) => {
+              if (!biosConfigured) return;
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                fileInputRef.current?.click();
+              }
+            }}
+            onDragOver={(e) => {
+              if (!biosConfigured) return;
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragging(false);
+              if (biosConfigured) handleFiles(e.dataTransfer.files);
+            }}
+          >
+            <input
+              ref={fileInputRef}
+              className={biosStyles.dropInput}
+              type="file"
+              multiple
+              accept=".bin,.rom,.pce,.zip"
+              onChange={(e) => {
+                handleFiles(e.target.files);
+                e.target.value = '';
+              }}
+            />
+            <span className={biosStyles.dropTitle}>
+              {snap.uploadingBios
+                ? 'Verifying uploaded BIOS files…'
+                : biosConfigured
+                  ? 'Drop your BIOS files or .zip here — or click to browse'
+                  : 'Set your BIOS root folder under Library → Folders → Games first'}
+            </span>
+            <span className={biosStyles.dropHint}>
+              Verified PS1, PS2, Dreamcast, Saturn, Sega CD, DS, GBA &amp; PC Engine dumps are filed
+              automatically into the right subfolder.
+            </span>
+          </div>
+
+          {snap.lastBiosUpload ? (
+            <div className={biosStyles.uploadReport}>
+              {snap.lastBiosUpload.accepted.map((a) => (
+                <div key={`${a.saved_as}-${a.md5}`} className={biosStyles.reportRow}>
+                  <span>
+                    <Tag accent>Verified</Tag> <strong>{a.uploaded_name}</strong> →{' '}
+                    <code>{a.saved_as}</code> ({a.note})
+                  </span>
+                  <span className={biosStyles.mono}>MD5 {a.md5}</span>
+                </div>
+              ))}
+              {snap.lastBiosUpload.rejected.map((r, i) => (
+                <div key={`${r.filename}-${i}`} className={biosStyles.reportRow}>
+                  <span>
+                    <Tag danger>Rejected</Tag> <strong>{r.filename}</strong> — {r.reason}
+                  </span>
+                  {r.md5 ? <span className={biosStyles.mono}>MD5 {r.md5}</span> : null}
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          <div className={biosStyles.biosGrid}>
+            {biosSystems.map((entry) => (
+              <div
+                key={entry.system}
+                className={`${biosStyles.biosCard} ${
+                  entry.ready
+                    ? biosStyles.biosCardReady
+                    : entry.status === 'present_but_wrong'
+                      ? biosStyles.biosCardWrong
+                      : ''
+                }`}
+              >
+                <div className={biosStyles.biosCardHead}>
+                  <div className={biosStyles.biosConsole}>
+                    <ConsoleLogo code={entry.system} size={26} />
+                    <div>
+                      <div className={biosStyles.biosName}>
+                        {entry.system_name || entry.system.toUpperCase()}
+                      </div>
+                      {entry.subfolder ? (
+                        <div className={biosStyles.biosSubfolder}>BIOS/{entry.subfolder}</div>
+                      ) : null}
+                    </div>
+                  </div>
+                  <Tag accent={entry.ready} danger={entry.status === 'present_but_wrong'}>
+                    {biosStatusLabel(entry.status)}
+                  </Tag>
+                </div>
+
+                <div className={biosStyles.biosFileList}>
+                  {entry.files.map((f) => (
+                    <div key={f.filename} className={biosStyles.biosFile}>
+                      <div className={biosStyles.biosFileTop}>
+                        <span className={biosStyles.biosFileName}>
+                          {f.filename} {!f.required ? '(optional)' : ''}
+                        </span>
+                        <Tag
+                          accent={f.status === 'verified'}
+                          danger={f.status === 'present_but_wrong'}
+                        >
+                          {biosStatusLabel(f.status)}
+                        </Tag>
+                      </div>
+                      <span className={biosStyles.biosFileDesc}>{f.description}</span>
+                      {f.status === 'verified' && f.matched_location ? (
+                        <span className={biosStyles.biosFileMatch}>
+                          Matched <code>{f.matched_location}</code>
+                        </span>
+                      ) : f.status === 'present_but_wrong' && f.actual_md5 ? (
+                        <span className={biosStyles.biosFileMatch}>
+                          Found <code>{f.matched_location}</code> (MD5 <code>{f.actual_md5}</code>)
+                        </span>
+                      ) : null}
+                      <div className={biosStyles.hashRow}>
+                        <button
+                          type="button"
+                          className={biosStyles.hashBtn}
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(f.expected_md5);
+                            window.showToast?.('Expected MD5 copied', 'success');
+                          }}
+                        >
+                          MD5 {f.expected_md5}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {unrecognized.length > 0 ? (
+            <div className={biosStyles.diagBox}>
+              <h4 className={biosStyles.diagTitle}>
+                Unrecognized files in your BIOS folder ({unrecognized.length})
+              </h4>
+              <div className={biosStyles.diagList}>
+                {unrecognized.map((u) => (
+                  <div key={`${u.location}-${u.md5}`} className={biosStyles.diagRow}>
+                    <span>
+                      <strong>{u.location}</strong> ({formatBytes(u.size)})
+                    </span>
+                    <span className={biosStyles.mono}>MD5 {u.md5}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </Card>
+
+      <Card
+        title="Emulator cores"
+        hint="Zero cores are bundled with SoulSync. Download libretro cores on demand into your persistent cores folder; updating keeps battery saves (SRAM) intact."
+        actions={
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <Tag accent={snap.cores.some((c) => c.status !== 'missing')}>
+              {snap.cores.filter((c) => c.status !== 'missing').length} / {snap.cores.length}{' '}
+              installed
+            </Tag>
+            <div className={biosStyles.filterRow} role="group" aria-label="Filter emulator cores">
+              {(
+                [
+                  ['all', `All (${snap.cores.length})`],
+                  [
+                    'installed',
+                    `Installed (${snap.cores.filter((c) => c.status !== 'missing').length})`,
+                  ],
+                  [
+                    'missing',
+                    `Available (${snap.cores.filter((c) => c.status === 'missing').length})`,
+                  ],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={biosStyles.filterPill}
+                  aria-pressed={coreFilter === key}
+                  onClick={() => setCoreFilter(key)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        }
+      >
+        <div style={{ padding: '12px 16px 16px' }}>
+          {snap.cores.length === 0 ? (
+            <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
+              Fetching available libretro cores from this server…
+            </div>
+          ) : (
+            <div className={biosStyles.coreGrid}>
+              {snap.cores
+                .filter((c) =>
+                  coreFilter === 'all'
+                    ? true
+                    : coreFilter === 'installed'
+                      ? c.status !== 'missing'
+                      : c.status === 'missing',
+                )
+                .map((core) => {
+                  const isInstalled = core.status !== 'missing';
+                  return (
+                    <div
+                      key={core.core_id}
+                      className={`${biosStyles.coreCard} ${
+                        isInstalled ? biosStyles.coreCardInstalled : ''
+                      }`}
+                    >
+                      <div className={biosStyles.coreCardHead}>
+                        <div className={biosStyles.coreIdentity}>
+                          <ConsoleLogo code={core.systems[0] || 'snes'} size={28} />
+                          <div className={biosStyles.coreTitleWrap}>
+                            <span className={biosStyles.coreName}>{core.display_name}</span>
+                            <span className={biosStyles.coreSystems}>
+                              {core.systems.map((sys) => sys.toUpperCase()).join(' · ')}
+                            </span>
+                          </div>
+                        </div>
+                        <Tag accent={core.status === 'installed'}>
+                          {core.status === 'installed'
+                            ? 'Installed'
+                            : core.status === 'update_available'
+                              ? 'Update'
+                              : 'Available'}
+                        </Tag>
+                      </div>
+
+                      <div className={biosStyles.coreChips}>
+                        <span className={biosStyles.coreChip}>{core.tier.toUpperCase()}</span>
+                        <span className={biosStyles.coreChip}>{core.license}</span>
+                        {core.supports_run_ahead ? (
+                          <span className={biosStyles.coreChip}>
+                            Run-Ahead ({core.default_run_ahead_frames}f)
+                          </span>
+                        ) : null}
+                        {core.arch_floor !== 'any' ? (
+                          <span className={biosStyles.coreChip}>{core.arch_floor} only</span>
+                        ) : null}
+                      </div>
+
+                      {core.notes ? <p className={biosStyles.coreNote}>{core.notes}</p> : null}
+
+                      <div className={biosStyles.coreFooter}>
+                        {core.version_hash ? (
+                          <span className={biosStyles.mono}>
+                            sha256 {core.version_hash.slice(0, 10)}
+                          </span>
+                        ) : (
+                          <span className={biosStyles.mono}>libretro buildbot</span>
+                        )}
+                        <div className={biosStyles.coreActions}>
+                          <Btn
+                            small
+                            kind={isInstalled ? undefined : 'primary'}
+                            disabled={!core.arch_supported}
+                            busy={snap.installingCore === core.core_id}
+                            onClick={() => void gamesSettingsStore.installCore(core.core_id)}
+                          >
+                            {isInstalled ? 'Update' : 'Download'}
+                          </Btn>
+                          {isInstalled ? (
+                            <Btn
+                              small
+                              kind="ghost"
+                              disabled={snap.installingCore === core.core_id}
+                              onClick={() => void gamesSettingsStore.removeCore(core.core_id)}
+                            >
+                              Remove
+                            </Btn>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+          )}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+export const GamesLibraryImportAndRuntime = GamesEmulationAndBios;

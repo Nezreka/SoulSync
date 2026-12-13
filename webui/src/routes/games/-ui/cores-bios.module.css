@@ -281,42 +281,55 @@
   overflow-wrap: anywhere;
 }
 
-/* ── emulator cores list ────────────────────────────────────────────────── */
+/* ── emulator cores card grid (matches BIOS verification cards) ─────────── */
 
-.coreList {
+.coreGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 12px;
+}
+
+.coreCard {
   display: flex;
   flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
   border: 1px solid var(--line-a08);
   border-radius: var(--radius-lg);
-  overflow: hidden;
-}
-
-.coreRow {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--line-a06);
   background: var(--elev-a035);
+  transition:
+    border-color var(--dur-fast),
+    background var(--dur-fast);
 }
 
-.coreRow:last-child {
-  border-bottom: none;
+.coreCard:hover {
+  border-color: var(--line-a14);
+  background: var(--elev-a04);
 }
 
-.coreBody {
+.coreCardInstalled {
+  border-color: rgba(var(--success-rgb), 0.35);
+}
+
+.coreCardHead {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.coreIdentity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   min-width: 0;
 }
 
-.coreTitleRow {
+.coreTitleWrap {
   display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 
 .coreName {
@@ -325,17 +338,81 @@
   color: var(--text-1);
 }
 
-.coreMeta {
-  margin: 0;
-  font-size: 12px;
+.coreSystems {
+  font-size: 11px;
+  font-weight: 600;
   color: var(--text-secondary);
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.coreChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.coreChip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-a08);
+  background: rgb(var(--c14-rgb));
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-a75);
+}
+
+.coreNote {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.coreFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-a07);
 }
 
 .coreActions {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.filterRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.filterPill {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-a08);
+  background: var(--elev-a04);
+  color: var(--fg-a75);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.filterPill[aria-pressed='true'] {
+  background: rgba(var(--accent-rgb), 0.22);
+  border-color: rgba(var(--accent-rgb), 0.5);
+  color: var(--text-1);
 }
 
 @media (max-width: 680px) {
@@ -343,15 +420,18 @@
     padding: 16px;
   }
 
-  .biosGrid {
-    grid-template-columns: 1fr;
-  }
-
-  .coreRow {
+  .biosGrid,
+  .coreGrid {
     grid-template-columns: 1fr;
   }
 
   .coreActions {
-    justify-content: flex-start;
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .coreActions > * {
+    flex: 1 1 auto;
+    justify-content: center;
   }
 }

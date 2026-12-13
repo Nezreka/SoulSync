@@ -52,6 +52,7 @@ export function GamesCoresAndBiosPanels() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [installingId, setInstallingId] = useState<string | null>(null);
+  const [coreFilter, setCoreFilter] = useState<'all' | 'installed' | 'missing'>('all');
   const [lastUpload, setLastUpload] = useState<GamesBiosUploadResult | null>(null);
 
   const coresQuery = useQuery({
@@ -364,9 +365,31 @@ export function GamesCoresAndBiosPanels() {
           <div className={styles.sectionHead}>
             <div className={styles.headLeft}>
               <h3 className={styles.title}>Emulator Cores</h3>
-              <Badge tone="neutral">
+              <Badge tone={cores.some((c) => c.status !== 'missing') ? 'success' : 'neutral'}>
                 {cores.filter((c) => c.status !== 'missing').length} / {cores.length} installed
               </Badge>
+            </div>
+            <div className={styles.filterRow} role="group" aria-label="Filter emulator cores">
+              {(
+                [
+                  ['all', `All (${cores.length})`],
+                  [
+                    'installed',
+                    `Installed (${cores.filter((c) => c.status !== 'missing').length})`,
+                  ],
+                  ['missing', `Available (${cores.filter((c) => c.status === 'missing').length})`],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={styles.filterPill}
+                  aria-pressed={coreFilter === key}
+                  onClick={() => setCoreFilter(key)}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
           </div>
           <p className={styles.sub}>
@@ -374,65 +397,99 @@ export function GamesCoresAndBiosPanels() {
             buildbot into your persistent cores volume; updating a core retires old save states
             cleanly while keeping battery saves (SRAM) intact.
           </p>
-          <div className={styles.coreList}>
-            {cores.map((core) => (
-              <div key={core.core_id} className={styles.coreRow}>
-                <div className={styles.coreBody}>
-                  <div className={styles.coreTitleRow}>
-                    <span className={styles.coreName}>{core.display_name}</span>
-                    <Badge
-                      tone={
-                        core.status === 'installed'
-                          ? 'success'
-                          : core.status === 'update_available'
-                            ? 'warning'
-                            : 'neutral'
-                      }
-                    >
-                      {core.status === 'installed'
-                        ? 'Installed'
-                        : core.status === 'update_available'
-                          ? 'Update available'
-                          : 'Missing'}
-                    </Badge>
-                    <Badge tone="neutral">{core.tier.toUpperCase()}</Badge>
-                    <Badge tone={core.osi_approved ? 'neutral' : 'warning'}>{core.license}</Badge>
-                  </div>
-                  <p className={styles.coreMeta}>
-                    Systems: {core.systems.map((s) => s.toUpperCase()).join(', ')}
-                    {core.arch_floor !== 'any' ? ` · Requires ${core.arch_floor}` : ''}
-                    {core.supports_run_ahead ? ' · Run-Ahead supported' : ''}
-                    {core.version_hash ? ` · sha256 ${core.version_hash.slice(0, 12)}` : ''}
-                  </p>
-                  {core.notes ? <p className={styles.coreMeta}>{core.notes}</p> : null}
-                </div>
-                <div className={styles.coreActions}>
-                  <Button
-                    variant={core.status === 'missing' ? 'primary' : 'secondary'}
-                    disabled={
-                      !core.arch_supported ||
-                      (installMut.isPending && installingId === core.core_id)
-                    }
-                    onClick={() => installMut.mutate(core.core_id)}
+          <div className={styles.coreGrid}>
+            {cores
+              .filter((c) =>
+                coreFilter === 'all'
+                  ? true
+                  : coreFilter === 'installed'
+                    ? c.status !== 'missing'
+                    : c.status === 'missing',
+              )
+              .map((core) => {
+                const isInstalled = core.status !== 'missing';
+                return (
+                  <div
+                    key={core.core_id}
+                    className={`${styles.coreCard} ${isInstalled ? styles.coreCardInstalled : ''}`}
                   >
-                    {installMut.isPending && installingId === core.core_id
-                      ? 'Downloading…'
-                      : core.status === 'missing'
-                        ? 'Download'
-                        : 'Update'}
-                  </Button>
-                  {core.status !== 'missing' ? (
-                    <Button
-                      variant="ghost"
-                      disabled={removeMut.isPending}
-                      onClick={() => removeMut.mutate(core.core_id)}
-                    >
-                      Remove
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-            ))}
+                    <div className={styles.coreCardHead}>
+                      <div className={styles.coreIdentity}>
+                        <ConsoleLogo code={core.systems[0] || 'snes'} size={28} />
+                        <div className={styles.coreTitleWrap}>
+                          <span className={styles.coreName}>{core.display_name}</span>
+                          <span className={styles.coreSystems}>
+                            {core.systems.map((s) => s.toUpperCase()).join(' · ')}
+                          </span>
+                        </div>
+                      </div>
+                      <Badge
+                        tone={
+                          core.status === 'installed'
+                            ? 'success'
+                            : core.status === 'update_available'
+                              ? 'warning'
+                              : 'neutral'
+                        }
+                      >
+                        {core.status === 'installed'
+                          ? 'Installed'
+                          : core.status === 'update_available'
+                            ? 'Update'
+                            : 'Available'}
+                      </Badge>
+                    </div>
+
+                    <div className={styles.coreChips}>
+                      <span className={styles.coreChip}>{core.tier.toUpperCase()}</span>
+                      <span className={styles.coreChip}>{core.license}</span>
+                      {core.supports_run_ahead ? (
+                        <span className={styles.coreChip}>
+                          Run-Ahead ({core.default_run_ahead_frames}f)
+                        </span>
+                      ) : null}
+                      {core.arch_floor !== 'any' ? (
+                        <span className={styles.coreChip}>{core.arch_floor} only</span>
+                      ) : null}
+                    </div>
+
+                    {core.notes ? <p className={styles.coreNote}>{core.notes}</p> : null}
+
+                    <div className={styles.coreFooter}>
+                      {core.version_hash ? (
+                        <span className={styles.mono}>sha256 {core.version_hash.slice(0, 10)}</span>
+                      ) : (
+                        <span className={styles.mono}>libretro buildbot</span>
+                      )}
+                      <div className={styles.coreActions}>
+                        <Button
+                          variant={isInstalled ? 'secondary' : 'primary'}
+                          disabled={
+                            !core.arch_supported ||
+                            (installMut.isPending && installingId === core.core_id)
+                          }
+                          onClick={() => installMut.mutate(core.core_id)}
+                        >
+                          {installMut.isPending && installingId === core.core_id
+                            ? 'Downloading…'
+                            : isInstalled
+                              ? 'Update'
+                              : 'Download'}
+                        </Button>
+                        {isInstalled ? (
+                          <Button
+                            variant="ghost"
+                            disabled={removeMut.isPending}
+                            onClick={() => removeMut.mutate(core.core_id)}
+                          >
+                            Remove
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
           </div>
         </section>
       ) : null}

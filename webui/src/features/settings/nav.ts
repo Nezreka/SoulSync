@@ -117,6 +117,7 @@ export const TABS: TabDef[] = [
       // both sides: the music side's Whisper lyrics use the models managed
       // here (#2442)
       { key: 'subtitles', label: 'Subtitles' },
+      { key: 'emulation', label: 'Emulation & BIOS' },
     ],
   },
   {

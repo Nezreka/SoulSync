@@ -79,7 +79,7 @@ describe('the tabs', () => {
       'Games',
     ]);
     expect(viewsFor(tabDef('connections'), 'games').at(-1)?.key).toBe('games');
-    expect(viewsFor(tabDef('downloads'), 'games').at(-1)?.key).toBe('games');
+    expect(viewsFor(tabDef('library'), 'games').at(-1)?.key).toBe('emulation');
     expect(resolveTab('quality')).toEqual({ tab: 'quality', view: 'music' });
     document.body.setAttribute('data-side', 'video');
     try {
@@ -93,7 +93,7 @@ describe('the tabs', () => {
     try {
       expect(resolveTab('quality')).toEqual({ tab: 'quality', view: 'games' });
       expect(resolveTab('connections')).toEqual({ tab: 'connections', view: 'games' });
-      expect(resolveTab('downloads')).toEqual({ tab: 'downloads', view: 'games' });
+      expect(resolveTab('downloads')).toEqual({ tab: 'downloads', view: 'sources' });
     } finally {
       document.body.removeAttribute('data-side');
     }

@@ -23,9 +23,10 @@ import s from '../../ui/settings.module.css';
 import { aboutOf } from '../about';
 import { ViewPanel } from '../downloads/downloads-page';
 import {
+  GamesEmulationAndBios,
   GamesLibraryArtwork,
   GamesLibraryFolders,
-  GamesLibraryImportAndRuntime,
+  GamesLibraryImport,
   GamesLibraryNaming,
 } from '../games-settings';
 import {
@@ -104,8 +105,8 @@ const PAGES: Record<string, Partial<Record<Media, { body: Part; say: string }>>>
       say: 'A switch saves at once; a field when you leave it.',
     },
     games: {
-      body: ({ open }) => <GamesLibraryImportAndRuntime open={open} />,
-      say: 'Download libretro cores on demand and check user-supplied BIOS hashes.',
+      body: ({ open }) => <GamesLibraryImport open={open} />,
+      say: 'Strict DAT hash verification on every ROM import.',
     },
   },
 };
@@ -218,6 +219,11 @@ export function LibraryPage({ store }: SettingsTabProps) {
       <ViewPanel tab={TAB} view="subtitles" open={view === 'subtitles'}>
         <div className={s.cards}>
           <VideoSubtitles />
+        </div>
+      </ViewPanel>
+      <ViewPanel tab={TAB} view="emulation" open={view === 'emulation'}>
+        <div className={s.cards}>
+          <GamesEmulationAndBios open={here && view === 'emulation'} />
         </div>
       </ViewPanel>
     </div>
