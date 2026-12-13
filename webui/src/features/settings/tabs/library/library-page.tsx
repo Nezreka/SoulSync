@@ -64,8 +64,8 @@ const PAGES: Record<string, Partial<Record<Media, { body: Part; say: string }>>>
       say: 'A folder saves when you leave it. More libraries save with their own Save.',
     },
     games: {
-      body: ({ open }) => <GamesLibraryFolders open={open} />,
-      say: 'Saves to your isolated Games database with Save Games folders.',
+      body: ({ store, open }) => <GamesLibraryFolders store={store} open={open} />,
+      say: 'A folder saves when you leave it. Each folder is checked as you go.',
     },
   },
   naming: {

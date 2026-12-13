@@ -26,6 +26,8 @@ import { formatBytes } from '@/routes/games/-games.format';
 import { CONSOLE_BRAND_RGB, ConsoleWordmark } from '@/routes/games/-ui/console-logos';
 import biosStyles from '@/routes/games/-ui/cores-bios.module.css';
 
+import type { SettingsStore } from '../settings-store';
+
 import { nav } from '../nav';
 import {
   Btn,
@@ -42,6 +44,8 @@ import {
   TextField,
 } from '../ui';
 import s from '../ui/settings.module.css';
+import { LibPath, checkAttrs, folderChecks, refreshChecks, useSettings } from './library-card';
+import { text } from './source-panels';
 
 interface GamesSettingsSnapshot {
   loaded: boolean;
@@ -804,7 +808,87 @@ export function GamesQualityView({ open }: { open: boolean }) {
 
 /* ── Library > Folders / Naming / Import > Games ─────────────────────────── */
 
-export function GamesLibraryFolders({ open = false }: { open?: boolean }) {
+function GamesPathField({
+  id,
+  value,
+  savedValue,
+  onChange,
+  onCommit,
+  placeholder,
+  label,
+  role,
+  warn,
+}: {
+  id: string;
+  value: string;
+  savedValue: string;
+  onChange: (next: string) => void;
+  onCommit: (next: string) => void;
+  placeholder: string;
+  label: string;
+  role?: 'input' | 'existing';
+  warn?: string | null;
+}) {
+  const [locked, setLocked] = useState(true);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  return (
+    <PathField
+      id={id}
+      value={value}
+      onChange={onChange}
+      placeholder={placeholder}
+      locked={locked}
+      onLock={(next) => {
+        setLocked(next);
+        if (!next) setTimeout(() => inputRef.current?.focus(), 0);
+      }}
+      check={warn ? { tone: 'warn', text: warn } : undefined}
+      onCheck={(answer) => folderChecks.set(id, answer)}
+      inputProps={{
+        ...checkAttrs('games', label, role),
+        ref: inputRef,
+        onBlur: (event) => {
+          const trimmed = event.currentTarget.value.trim();
+          if (trimmed !== savedValue) {
+            onCommit(trimmed);
+          }
+        },
+      }}
+    />
+  );
+}
+
+function SharedDownloadFolderRow({ store }: { store: SettingsStore }) {
+  const settings = useSettings(store);
+  const download = text(settings.soulseek?.download_path) || './downloads';
+  return (
+    <Row
+      wide
+      label="Download folder, shared with Music"
+      htmlFor="games-download-path"
+      help="Point this at the same folder as your slskd, torrent and usenet clients."
+      more="It is the same setting as the Music and Video download folder, so it is locked here too: change it and Music/Video change with it. Each folder gets a live check under it: whether SoulSync can write there and how much room is left."
+    >
+      <LibPath
+        store={store}
+        id="games-download-path"
+        check={checkAttrs('games', 'Download folder', 'input')}
+        placeholder="./downloads"
+        value={download}
+        onChange={(v) => store.set('soulseek', 'download_path', v)}
+      />
+    </Row>
+  );
+}
+
+export function GamesLibraryFolders({
+  store,
+  open = false,
+}: {
+  store?: SettingsStore;
+  open?: boolean;
+}) {
   const snap = useGamesSettings(open);
   const folders = snap.setup?.folders;
   const play = snap.setup?.play;
@@ -827,7 +911,12 @@ export function GamesLibraryFolders({ open = false }: { open?: boolean }) {
       setCoresDir(play.cores_folder ?? '');
       setSavesDir(play.saves_folder ?? '');
     }
+    if (open && snap.loaded) {
+      refreshChecks('games');
+    }
   }, [
+    open,
+    snap.loaded,
     folders?.library_folder,
     folders?.import_folder,
     folders?.bios_folder,
@@ -837,6 +926,12 @@ export function GamesLibraryFolders({ open = false }: { open?: boolean }) {
   ]);
 
   if (!open) return null;
+
+  const commitField = (field: string, value: string) => {
+    void gamesSettingsStore.save({ [field]: value }).then((ok) => {
+      if (ok) refreshChecks('games');
+    });
+  };
 
   const looksSwapped =
     /(?:^|[/\\])bios[/\\]?$/i.test(libDir.trim()) ||
@@ -848,8 +943,14 @@ export function GamesLibraryFolders({ open = false }: { open?: boolean }) {
 
   const swapFolders = () => {
     const prevLib = libDir;
-    setLibDir(biosDir);
+    const prevBios = biosDir;
+    setLibDir(prevBios);
     setBiosDir(prevLib);
+    void gamesSettingsStore
+      .save({ library_folder: prevBios.trim(), bios_folder: prevLib.trim() })
+      .then((ok) => {
+        if (ok) refreshChecks('games');
+      });
   };
 
   return (
@@ -863,14 +964,41 @@ export function GamesLibraryFolders({ open = false }: { open?: boolean }) {
           }
         >
           <strong>Double-check your folder paths:</strong> Your Games library folder looks like a
-          BIOS folder (or your BIOS folder looks like a ROMs folder). Click Swap and then Save Games
-          folders if they were entered backwards.
+          BIOS folder (or your BIOS folder looks like a ROMs folder). Click Swap to fix them.
         </Note>
       ) : null}
 
+      <SectionLabel
+        title="Where downloads arrive"
+        hint="Files land here first, then are DAT hash-verified and filed into your Games library below"
+      />
+      <Card>
+        {store ? <SharedDownloadFolderRow store={store} /> : null}
+        <Row
+          wide
+          label="Import folder"
+          htmlFor="games-import-folder-setting"
+          help="Optional. ROMs or disc images dropped here show on the Games Import page."
+          more="They're hash-verified against No-Intro & Redump DAT catalogs and filed into your Games library with your naming template, exactly like a download. Keep it apart from the download folder."
+        >
+          <GamesPathField
+            id="games-import-folder-setting"
+            label="Import folder"
+            role="input"
+            value={importDir}
+            savedValue={(folders?.import_folder ?? '').trim()}
+            onChange={setImportDir}
+            onCommit={(val) => commitField('import_folder', val)}
+            placeholder="/app/games/import"
+          />
+        </Row>
+      </Card>
+
+      <SectionLabel
+        title="Libraries"
+        hint="Where verified ROMs, BIOS files, downloaded cores, and per-profile saves live"
+      />
       <Card
-        title="Games folders"
-        hint="User-supplied storage roots for verified ROMs, BIOS files, downloaded cores and per-profile saves."
         actions={
           biosWithFiles.length > 0 ? (
             <Btn small kind="ghost" onClick={() => nav.go('library', 'emulation')}>
@@ -880,32 +1008,24 @@ export function GamesLibraryFolders({ open = false }: { open?: boolean }) {
         }
       >
         <Row
+          wide
           label="Games library folder (ROMs)"
           htmlFor="games-lib-folder"
           help="Where SoulSync stores verified ROMs and disc images organized by console."
-          wide
+          warn={snap.loaded && !libDir.trim() ? 'No Games library folder is set yet.' : undefined}
         >
-          <PathField
+          <GamesPathField
             id="games-lib-folder"
+            label="Games library folder"
             value={libDir}
+            savedValue={(folders?.library_folder ?? '').trim()}
             onChange={setLibDir}
+            onCommit={(val) => commitField('library_folder', val)}
             placeholder="/app/games/roms"
           />
         </Row>
         <Row
-          label="ROM import folder"
-          htmlFor="games-import-folder-setting"
-          help="Drop loose ROMs or disc images here to hash-verify and file them on the Games Import page. Keep it separate from your Games library folder."
           wide
-        >
-          <PathField
-            id="games-import-folder-setting"
-            value={importDir}
-            onChange={setImportDir}
-            placeholder="/app/games/import"
-          />
-        </Row>
-        <Row
           label="BIOS root folder"
           htmlFor="games-bios-folder"
           help={
@@ -917,73 +1037,68 @@ export function GamesLibraryFolders({ open = false }: { open?: boolean }) {
                   : 'Place self-dumped BIOS files here (root, per-system subfolder, or .zip). SoulSync verifies by hash and never downloads BIOS files.'
               : 'Place self-dumped BIOS files here (root, per-system subfolder, or .zip). SoulSync verifies by hash and never downloads BIOS files.'
           }
-          wide
         >
-          <PathField
+          <GamesPathField
             id="games-bios-folder"
+            label="BIOS root folder"
+            role="existing"
             value={biosDir}
+            savedValue={(folders?.bios_folder ?? '').trim()}
             onChange={setBiosDir}
+            onCommit={(val) => commitField('bios_folder', val)}
             placeholder="/app/games/bios"
           />
         </Row>
         <Row
+          wide
           label="Cores folder"
           htmlFor="games-cores-folder"
           help="Optional — SoulSync stores downloaded cores in config/games_cores automatically unless you override it here."
-          wide
         >
-          <PathField
+          <GamesPathField
             id="games-cores-folder"
+            label="Cores folder"
             value={coresDir}
+            savedValue={(play?.cores_folder ?? '').trim()}
             onChange={setCoresDir}
+            onCommit={(val) => commitField('cores_folder', val)}
             placeholder="Automatic (config/games_cores)"
           />
         </Row>
         <Row
+          wide
           label="Saves & states folder"
           htmlFor="games-saves-folder"
           help="Optional — SoulSync stores per-profile SRAM and save states in config/games_saves automatically unless you override it here."
-          wide
         >
-          <PathField
+          <GamesPathField
             id="games-saves-folder"
+            label="Saves folder"
             value={savesDir}
+            savedValue={(play?.saves_folder ?? '').trim()}
             onChange={setSavesDir}
+            onCommit={(val) => commitField('saves_folder', val)}
             placeholder="Automatic (config/games_saves)"
           />
         </Row>
         <Row
+          wide
           label="Custom DAT folder (optional)"
           htmlFor="games-dat-folder"
           help="Standard DAT catalogs ship with SoulSync; point here only to ingest extra DATs."
-          wide
         >
-          <PathField
+          <GamesPathField
             id="games-dat-folder"
+            label="Custom DAT folder"
+            role="existing"
             value={datDir}
+            savedValue={(folders?.dat_folder ?? '').trim()}
             onChange={setDatDir}
+            onCommit={(val) => commitField('dat_folder', val)}
             placeholder="Optional"
           />
         </Row>
       </Card>
-      <div>
-        <Btn
-          kind="primary"
-          busy={snap.saving}
-          onClick={() =>
-            void gamesSettingsStore.save({
-              library_folder: libDir.trim(),
-              import_folder: importDir.trim(),
-              bios_folder: biosDir.trim(),
-              cores_folder: coresDir.trim(),
-              saves_folder: savesDir.trim(),
-              dat_folder: datDir.trim(),
-            })
-          }
-        >
-          Save Games folders
-        </Btn>
-      </div>
     </div>
   );
 }

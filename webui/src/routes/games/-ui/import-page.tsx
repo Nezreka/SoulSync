@@ -137,7 +137,7 @@ function scanStatusBadge(status: GamesImportScanItem['status']): {
 export function GamesImportPage() {
   const queryClient = useQueryClient();
   const [folder, setFolder] = useState('');
-  const [folderEdited, setFolderEdited] = useState(false);
+  const [customFolderOpen, setCustomFolderOpen] = useState(false);
   const [system, setSystem] = useState('snes');
   const [filter, setFilter] = useState<InboxFilter>('all');
   const [scanPreview, setScanPreview] = useState<GamesImportScanPreview | null>(null);
@@ -149,12 +149,8 @@ export function GamesImportPage() {
   });
 
   const configuredImportFolder = setup.data?.folders.import_folder ?? '';
-
-  useEffect(() => {
-    if (!folderEdited && configuredImportFolder) {
-      setFolder(configuredImportFolder);
-    }
-  }, [configuredImportFolder, folderEdited]);
+  const activeFolder =
+    configuredImportFolder && !customFolderOpen ? configuredImportFolder : folder.trim();
 
   const dashboard = useQuery({
     queryKey: ['games', 'dashboard'],
@@ -167,20 +163,31 @@ export function GamesImportPage() {
   });
 
   const scanMut = useMutation({
-    mutationFn: () => scanGamesImportFolder(folder.trim(), system),
-    onSuccess: (preview) => {
+    mutationFn: (override?: { folder: string; system: string; silent?: boolean }) =>
+      scanGamesImportFolder(override?.folder ?? activeFolder, override?.system ?? system),
+    onSuccess: (preview, vars) => {
       setScanPreview(preview);
       setImportReport(null);
       setFilter('all');
-      window.showToast?.(
-        `Scanned ${preview.counts.total} file(s): ${preview.counts.verified} ready to file.`,
-        'info',
-      );
+      if (!vars?.silent) {
+        window.showToast?.(
+          `Scanned ${preview.counts.total} file(s): ${preview.counts.verified} ready to file.`,
+          'info',
+        );
+      }
     },
   });
 
+  // Automatically read the configured Import folder (just like Music & Video Import)
+  // whenever the page opens or the user switches console systems.
+  useEffect(() => {
+    if (!configuredImportFolder || customFolderOpen) return;
+    scanMut.mutate({ folder: configuredImportFolder, system, silent: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [configuredImportFolder, customFolderOpen, system]);
+
   const importMut = useMutation({
-    mutationFn: () => importGamesFolder(folder.trim(), system),
+    mutationFn: () => importGamesFolder(activeFolder, system),
     onSuccess: (report) => {
       setImportReport(report);
       setScanPreview(null);
@@ -306,23 +313,26 @@ export function GamesImportPage() {
     <PageFrame id="games-import-page">
       <PageHeader
         title="Import"
-        subtitle="Hash-verify ROM folders against No-Intro & Redump DAT catalogs before filing into your library."
+        subtitle="What is in your ROM import folder, verified against No-Intro & Redump DAT catalogs."
         actions={
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <button
               type="button"
               className={styles.iconButton}
-              title="Refresh import status"
+              title="Re-read the import folder"
               aria-label="Refresh"
               onClick={() => {
                 void queryClient.invalidateQueries({ queryKey: ['games'] });
+                if (activeFolder) {
+                  scanMut.mutate({ folder: activeFolder, system });
+                }
               }}
             >
               <RefreshIcon />
             </button>
             <Link
               to="/settings"
-              search={{ media: 'games', tab: 'library', view: 'games' }}
+              search={{ media: 'games', tab: 'library', view: 'folders', kind: 'games' }}
               className={styles.iconButton}
               title="Games folder settings"
               aria-label="Games import settings"
@@ -339,12 +349,22 @@ export function GamesImportPage() {
             <FolderIcon />
             {configuredImportFolder ? (
               <span>
-                Import folder: <strong>{configuredImportFolder}</strong>
+                Import folder: <strong>{configuredImportFolder}</strong>{' '}
+                <Link
+                  to="/settings"
+                  search={{ media: 'games', tab: 'library', view: 'folders', kind: 'games' }}
+                  style={{ marginLeft: 6 }}
+                >
+                  Change
+                </Link>
               </span>
             ) : (
               <span>
-                No ROM import folder set —{' '}
-                <Link to="/settings" search={{ media: 'games', tab: 'library', view: 'games' }}>
+                No Import folder set —{' '}
+                <Link
+                  to="/settings"
+                  search={{ media: 'games', tab: 'library', view: 'folders', kind: 'games' }}
+                >
                   set it in Settings → Library → Folders
                 </Link>
               </span>
@@ -357,7 +377,10 @@ export function GamesImportPage() {
             ) : (
               <span>
                 No library folder —{' '}
-                <Link to="/settings" search={{ media: 'games', tab: 'library', view: 'games' }}>
+                <Link
+                  to="/settings"
+                  search={{ media: 'games', tab: 'library', view: 'folders', kind: 'games' }}
+                >
                   configure in Settings
                 </Link>
               </span>
@@ -374,11 +397,15 @@ export function GamesImportPage() {
 
         <section className={styles.panel}>
           <div className={styles.panelHead}>
-            <h2 className={styles.panelTitle}>Scan &amp; verify ROM import folder</h2>
+            <h2 className={styles.panelTitle}>
+              {configuredImportFolder && !customFolderOpen
+                ? 'Verify & import from your Import folder'
+                : 'Scan & verify a ROM folder'}
+            </h2>
             <p className={styles.panelSub}>
-              Uses your configured ROM import folder automatically (or override the path for a
-              one-off scan). Pick the console system — SoulSync hashes every file against that
-              system&apos;s DAT and files only exact verified matches.
+              {configuredImportFolder && !customFolderOpen
+                ? 'Pick the console system for the ROMs in your Import folder — SoulSync hashes every file against that system’s DAT and files only exact verified matches.'
+                : 'Pick the exact console system — SoulSync hashes every file against that system’s DAT and files only exact verified matches.'}
             </p>
           </div>
 
@@ -386,48 +413,44 @@ export function GamesImportPage() {
             className={styles.formRow}
             onSubmit={(e) => {
               e.preventDefault();
-              if (!folder.trim()) return;
+              if (!activeFolder) return;
               importMut.mutate();
             }}
           >
-            <div className={styles.field}>
-              <label className={styles.fieldLabel} htmlFor="games-import-folder">
-                ROM import folder{' '}
-                {configuredImportFolder && folder.trim() !== configuredImportFolder ? (
-                  <button
-                    type="button"
-                    style={{
-                      marginLeft: 8,
-                      padding: 0,
-                      border: 0,
-                      background: 'none',
-                      color: 'var(--accent-light)',
-                      font: 'inherit',
-                      fontSize: 12,
-                      cursor: 'pointer',
-                    }}
-                    onClick={() => {
-                      setFolder(configuredImportFolder);
-                      setFolderEdited(false);
-                    }}
-                  >
-                    Reset to configured folder
-                  </button>
-                ) : null}
-              </label>
-              <input
-                id="games-import-folder"
-                className={styles.input}
-                type="text"
-                value={folder}
-                onChange={(e) => {
-                  setFolder(e.target.value);
-                  setFolderEdited(true);
-                }}
-                placeholder={configuredImportFolder || '/path/to/roms'}
-                aria-label="Folder to import from"
-              />
-            </div>
+            {!configuredImportFolder || customFolderOpen ? (
+              <div className={styles.field}>
+                <label className={styles.fieldLabel} htmlFor="games-import-folder">
+                  ROM folder path{' '}
+                  {configuredImportFolder ? (
+                    <button
+                      type="button"
+                      style={{
+                        marginLeft: 8,
+                        padding: 0,
+                        border: 0,
+                        background: 'none',
+                        color: 'var(--accent-light)',
+                        font: 'inherit',
+                        fontSize: 12,
+                        cursor: 'pointer',
+                      }}
+                      onClick={() => setCustomFolderOpen(false)}
+                    >
+                      Use configured Import folder
+                    </button>
+                  ) : null}
+                </label>
+                <input
+                  id="games-import-folder"
+                  className={styles.input}
+                  type="text"
+                  value={folder}
+                  onChange={(e) => setFolder(e.target.value)}
+                  placeholder="/path/to/roms"
+                  aria-label="Folder to import from"
+                />
+              </div>
+            ) : null}
 
             <div className={styles.field}>
               <label className={styles.fieldLabel} htmlFor="games-import-system">
@@ -451,16 +474,39 @@ export function GamesImportPage() {
             <Button
               type="button"
               variant="secondary"
-              disabled={!folder.trim() || busy}
-              onClick={() => scanMut.mutate()}
+              disabled={!activeFolder || busy}
+              onClick={() => scanMut.mutate({ folder: activeFolder, system })}
             >
               {scanMut.isPending ? 'Scanning…' : 'Preview scan'}
             </Button>
 
-            <Button type="submit" variant="primary" disabled={!folder.trim() || busy}>
+            <Button type="submit" variant="primary" disabled={!activeFolder || busy}>
               {importMut.isPending ? 'Importing…' : 'Import'}
             </Button>
           </form>
+
+          {configuredImportFolder && !customFolderOpen ? (
+            <div style={{ marginTop: 8 }}>
+              <button
+                type="button"
+                style={{
+                  padding: 0,
+                  border: 0,
+                  background: 'none',
+                  color: 'var(--text-3)',
+                  font: 'inherit',
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+                onClick={() => {
+                  setFolder(configuredImportFolder);
+                  setCustomFolderOpen(true);
+                }}
+              >
+                Scan a different folder instead…
+              </button>
+            </div>
+          ) : null}
 
           {scanMut.isError ? (
             <Notice tone="danger">
