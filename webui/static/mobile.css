@@ -3593,8 +3593,11 @@ html.download-modal-open body {
         margin-top: 2px;
     }
     .sidebar-header .side-toggle-btn {
-        padding: 6px 10px;
+        padding: 6px 0;
         font-size: 12px;
+    }
+    .sidebar-header .side-toggle-btn.active {
+        padding: 6px 8px;
     }
     #profile-indicator {
         margin-top: 2px;

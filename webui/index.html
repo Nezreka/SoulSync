@@ -406,7 +406,7 @@
                 <!-- Audio ↔ Video ↔ Games side toggle (shell-only; wired by video/video-side.js) -->
                 <div class="side-toggle" data-tour="shell.side-switch" role="group" aria-label="Switch between Audio, Video and Games">
                     <span class="side-toggle-thumb" aria-hidden="true"></span>
-                    <button type="button" class="side-toggle-btn active" data-side-target="music">
+                    <button type="button" class="side-toggle-btn active" data-side-target="music" title="Audio" aria-label="Audio">
                         <svg class="side-toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <path d="M3 18v-6a9 9 0 0 1 18 0v6" />
@@ -415,7 +415,7 @@
                         </svg>
                         <span>Audio</span>
                     </button>
-                    <button type="button" class="side-toggle-btn" data-side-target="video">
+                    <button type="button" class="side-toggle-btn" data-side-target="video" title="Video" aria-label="Video">
                         <svg class="side-toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <rect x="2" y="2" width="20" height="20" rx="2.5" />
@@ -429,7 +429,7 @@
                         </svg>
                         <span>Video</span>
                     </button>
-                    <button type="button" class="side-toggle-btn" data-side-target="games">
+                    <button type="button" class="side-toggle-btn" data-side-target="games" title="Games" aria-label="Games">
                         <svg class="side-toggle-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                             stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                             <line x1="6" y1="11" x2="10" y2="11" />
