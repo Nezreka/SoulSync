@@ -2467,7 +2467,10 @@ def _guide_fetch():
 
     def fetch(path):
         try:
-            resp = app.test_client().get(path, headers=headers, environ_base=environ)
+            # use_cookies=False: a client with its own (empty) cookie jar
+            # drops the caller's Cookie header, and every read went out
+            # signed out (a browser session's guide came back empty)
+            resp = app.test_client(use_cookies=False).get(path, headers=headers, environ_base=environ)
         except Exception:  # noqa: BLE001 - a missing input is left out, as the page does
             logger.debug("guide input %s unreadable", path, exc_info=True)
             return None
@@ -2508,6 +2511,10 @@ def guide_schedule():
     # 202 and they ask again
     built = service.guide_for(str(pid), _guide_fetch(), refresh=request.args.get("refresh") == "1", wait=8.0)
     if built is None:
+        why = service.failed(str(pid))
+        if why:
+            # the apps schedule the guide themselves on anything but 200 / 202
+            return jsonify({"success": False, "error": why}), 503
         return jsonify({"success": True, "building": True, "retry_after": 2}), 202
     return jsonify(service.window(built, frm, to, offset=offset, limit=limit, only=only))
 

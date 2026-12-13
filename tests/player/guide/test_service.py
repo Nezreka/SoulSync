@@ -107,4 +107,41 @@ def test_a_failed_build_leaves_the_apps_to_schedule_themselves(monkeypatch):
     def broken(path):
         raise RuntimeError("down")
     assert service.guide_for("p2", broken, wait=5.0) is None
+    assert service.failed("p2") == "down"          # the route answers 503: the apps fall back now
     service.reset()
+
+
+def test_an_unreadable_catalog_is_no_guide_not_an_empty_one(src):
+    """signed out or an error: every read answers None. that fails the build
+    (the apps schedule themselves) rather than keeping zero channels for
+    five minutes; and the next good read replaces the failure"""
+    service.reset()
+    assert service.guide_for("p3", lambda path: None, wait=5.0) is None
+    assert "catalog" in service.failed("p3")
+    built = service.guide_for("p3", _fetch_from(src["inputs"]), wait=30.0)
+    assert built is not None and built["channels"]
+    assert service.failed("p3") is None
+    service.reset()
+
+
+def test_the_inputs_are_read_with_the_callers_own_cookie_and_token():
+    """the in-process reads carry the caller's session cookie and device
+    token: a test client with its own cookie jar dropped the cookie, and a
+    signed-in browser's guide came back with no channels"""
+    from flask import Flask, jsonify, request
+
+    from api import player as player_api
+
+    app = Flask(__name__)
+
+    @app.route("/echo")
+    def echo():
+        return jsonify({"cookie": request.cookies.get("session"),
+                        "auth": request.headers.get("Authorization"),
+                        "addr": request.remote_addr})
+
+    with app.test_request_context("/api/player/guide/schedule",
+                                  headers={"Cookie": "session=abc", "Authorization": "Bearer tok"},
+                                  environ_base={"REMOTE_ADDR": "10.0.0.7"}):
+        fetch = player_api._guide_fetch()
+    assert fetch("/echo") == {"cookie": "abc", "auth": "Bearer tok", "addr": "10.0.0.7"}
