@@ -504,8 +504,11 @@ export function GamesImportPage() {
                         <div className={styles.rowTitle}>
                           {item.game_id != null && item.game_name ? (
                             <Link
-                              to="/games/library/$gameId"
-                              params={{ gameId: String(item.game_id) }}
+                              to="/games/$system/$titleId"
+                              params={{
+                                system: scanPreview.system,
+                                titleId: String(item.game_id),
+                              }}
                               style={{ color: 'inherit', textDecoration: 'none' }}
                             >
                               {item.game_name}

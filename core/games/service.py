@@ -562,6 +562,203 @@ class GamesLibrary:
             "roms": roms,
         }
 
+    def title_detail(self, system: str, title_id: str) -> dict | None:
+        """Unified title page record for ``/games/<system>/<title_id>``.
+
+        Supports both local DAT catalog ids (numeric, e.g. ``42``) and live
+        IGDB ids (``igdb-12345``). When an IGDB title also exists in the local
+        DAT catalog, local ownership, ROMs, art, and wishlist state are merged
+        in automatically.
+        """
+        import json as _json
+
+        from core.games.igdb import PLATFORM_LABELS
+
+        sys_code = (system or "").strip().lower()
+        raw_id = str(title_id or "").strip()
+        if not raw_id:
+            return None
+
+        is_igdb_ref = raw_id.lower().startswith("igdb-")
+        igdb_id: int | None = None
+        catalog_detail: dict | None = None
+
+        if is_igdb_ref:
+            try:
+                igdb_id = int(raw_id.split("-", 1)[1])
+            except ValueError:
+                return None
+            # Check if we already have this IGDB game in the local DAT catalog
+            with self.db.connect() as conn:
+                rows = conn.execute(
+                    "SELECT g.id, s.code AS system FROM game_metadata m "
+                    "JOIN games g ON g.id = m.game_id "
+                    "JOIN game_systems s ON s.id = g.system_id "
+                    "WHERE m.igdb_id = ?",
+                    (igdb_id,),
+                ).fetchall()
+            matched_game_id: int | None = None
+            for row in rows:
+                if str(row["system"]).lower() == sys_code:
+                    matched_game_id = int(row["id"])
+                    break
+            if matched_game_id is None and rows:
+                matched_game_id = int(rows[0]["id"])
+            if matched_game_id is not None:
+                catalog_detail = self.game_detail(matched_game_id)
+        else:
+            try:
+                game_id = int(raw_id)
+            except ValueError:
+                return None
+            catalog_detail = self.game_detail(game_id)
+            if catalog_detail is None:
+                return None
+            meta_igdb = (catalog_detail.get("metadata") or {}).get("igdb_id")
+            if meta_igdb is not None:
+                igdb_id = int(meta_igdb)
+
+        igdb_detail: dict | None = None
+        if igdb_id is not None:
+            igdb = self.enrichment.igdb_client
+            if igdb.enabled:
+                try:
+                    igdb_detail = igdb.get_game(igdb_id)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("IGDB title detail lookup failed for %s: %s", igdb_id, exc)
+                    if is_igdb_ref and catalog_detail is None:
+                        return None
+
+        if catalog_detail is None and igdb_detail is None:
+            return None
+
+        if catalog_detail is not None:
+            meta = catalog_detail.get("metadata") or {}
+            raw_genres = meta.get("genres")
+            if isinstance(raw_genres, str):
+                try:
+                    parsed_genres = _json.loads(raw_genres)
+                    local_genres = [str(g) for g in parsed_genres] if isinstance(parsed_genres, list) else []
+                except ValueError:
+                    local_genres = []
+            elif isinstance(raw_genres, list):
+                local_genres = [str(g) for g in raw_genres]
+            else:
+                local_genres = []
+
+            resolved_sys = str(catalog_detail.get("system") or sys_code or "retro").lower()
+            base_systems = (igdb_detail or {}).get("systems") or [
+                {"code": resolved_sys, "label": PLATFORM_LABELS.get(resolved_sys, resolved_sys.upper())}
+            ]
+            return {
+                "source": "catalog",
+                "title_id": str(catalog_detail["id"]),
+                "catalog_game_id": int(catalog_detail["id"]),
+                "igdb_id": igdb_id,
+                "system": resolved_sys,
+                "system_label": PLATFORM_LABELS.get(resolved_sys, resolved_sys.upper()),
+                "name": catalog_detail["name"],
+                "region": catalog_detail.get("region"),
+                "revision": catalog_detail.get("revision"),
+                "owned": bool(catalog_detail.get("owned")),
+                "roms_owned": int(catalog_detail.get("roms_owned") or 0),
+                "roms_total": int(catalog_detail.get("roms_total") or 0),
+                "wishlisted": bool(catalog_detail.get("wishlisted")),
+                "wishlist_id": catalog_detail.get("wishlist_id"),
+                "wishlist_status": catalog_detail.get("wishlist_status"),
+                "upgrade_reason": catalog_detail.get("upgrade_reason"),
+                "enrichment_state": catalog_detail.get("enrichment_state") or "pending",
+                "cover_url": (igdb_detail or {}).get("cover_url") or meta.get("cover_url"),
+                "backdrop_url": (igdb_detail or {}).get("backdrop_url"),
+                "summary": (igdb_detail or {}).get("summary") or meta.get("summary"),
+                "storyline": (igdb_detail or {}).get("storyline"),
+                "genres": (igdb_detail or {}).get("genres") or local_genres,
+                "themes": (igdb_detail or {}).get("themes") or [],
+                "game_modes": (igdb_detail or {}).get("game_modes") or [],
+                "franchises": (igdb_detail or {}).get("franchises") or [],
+                "release_date": (igdb_detail or {}).get("release_date") or meta.get("release_date"),
+                "developer": (igdb_detail or {}).get("developer") or meta.get("developer"),
+                "publisher": (igdb_detail or {}).get("publisher") or meta.get("publisher"),
+                "rating": (igdb_detail or {}).get("rating") if igdb_detail else meta.get("rating"),
+                "critic_rating": (igdb_detail or {}).get("critic_rating"),
+                "total_rating": (igdb_detail or {}).get("total_rating"),
+                "rating_count": (igdb_detail or {}).get("rating_count"),
+                "age_rating": (igdb_detail or {}).get("age_rating") or meta.get("age_rating"),
+                "max_players_offline": (
+                    (igdb_detail or {}).get("max_players_offline")
+                    if igdb_detail and igdb_detail.get("max_players_offline") is not None
+                    else meta.get("max_players_offline")
+                ),
+                "max_players_online": (
+                    (igdb_detail or {}).get("max_players_online")
+                    if igdb_detail and igdb_detail.get("max_players_online") is not None
+                    else meta.get("max_players_online")
+                ),
+                "coop": bool((igdb_detail or {}).get("coop") or meta.get("coop")),
+                "splitscreen": bool((igdb_detail or {}).get("splitscreen") or meta.get("splitscreen")),
+                "systems": base_systems,
+                "screenshots": (igdb_detail or {}).get("screenshots") or [],
+                "videos": (igdb_detail or {}).get("videos") or [],
+                "similar_games": (igdb_detail or {}).get("similar_games") or [],
+                "art": catalog_detail.get("art") or [],
+                "roms": catalog_detail.get("roms") or [],
+                "metadata": meta,
+            }
+
+        assert igdb_detail is not None
+        igdb_systems = igdb_detail.get("systems") or []
+        resolved_sys = (
+            sys_code
+            if sys_code in PLATFORM_LABELS
+            else (igdb_systems[0]["code"] if igdb_systems else (sys_code or "retro"))
+        )
+        return {
+            "source": "igdb",
+            "title_id": f"igdb-{igdb_detail['igdb_id']}",
+            "catalog_game_id": None,
+            "igdb_id": igdb_detail["igdb_id"],
+            "system": resolved_sys,
+            "system_label": PLATFORM_LABELS.get(resolved_sys, resolved_sys.upper()),
+            "name": igdb_detail["name"],
+            "region": None,
+            "revision": None,
+            "owned": False,
+            "roms_owned": 0,
+            "roms_total": 0,
+            "wishlisted": False,
+            "wishlist_id": None,
+            "wishlist_status": None,
+            "upgrade_reason": None,
+            "enrichment_state": "igdb_live",
+            "cover_url": igdb_detail.get("cover_url"),
+            "backdrop_url": igdb_detail.get("backdrop_url"),
+            "summary": igdb_detail.get("summary"),
+            "storyline": igdb_detail.get("storyline"),
+            "genres": igdb_detail.get("genres") or [],
+            "themes": igdb_detail.get("themes") or [],
+            "game_modes": igdb_detail.get("game_modes") or [],
+            "franchises": igdb_detail.get("franchises") or [],
+            "release_date": igdb_detail.get("release_date"),
+            "developer": igdb_detail.get("developer"),
+            "publisher": igdb_detail.get("publisher"),
+            "rating": igdb_detail.get("rating"),
+            "critic_rating": igdb_detail.get("critic_rating"),
+            "total_rating": igdb_detail.get("total_rating"),
+            "rating_count": igdb_detail.get("rating_count"),
+            "age_rating": igdb_detail.get("age_rating"),
+            "max_players_offline": igdb_detail.get("max_players_offline"),
+            "max_players_online": igdb_detail.get("max_players_online"),
+            "coop": bool(igdb_detail.get("coop")),
+            "splitscreen": bool(igdb_detail.get("splitscreen")),
+            "systems": igdb_systems,
+            "screenshots": igdb_detail.get("screenshots") or [],
+            "videos": igdb_detail.get("videos") or [],
+            "similar_games": igdb_detail.get("similar_games") or [],
+            "art": [],
+            "roms": [],
+            "metadata": None,
+        }
+
     def run_import(self, source_folder: str | Path, system: str = "snes") -> dict:
         """Import a folder into the settings' library folder, as a dict.
 

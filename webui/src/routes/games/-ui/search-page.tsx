@@ -15,7 +15,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { DialogFrame, DialogHeader } from '@/components/dialog';
 import { Button } from '@/components/form/form';
 import { PageFrame } from '@/components/page-header';
 import { Badge, Notice, Skeleton } from '@/components/primitives';
@@ -29,12 +28,12 @@ import type {
 
 import {
   addGameToWishlist,
-  addGamesWatch,
   fetchGamesDashboard,
   searchGamesCatalog,
   searchGamesFiles,
 } from '../-games.api';
 import { formatBytes, ownedLabel } from '../-games.format';
+import { ConsoleLogo } from './console-logos';
 import styles from './games-search.module.css';
 
 type SearchMode = 'catalog' | 'files';
@@ -348,103 +347,6 @@ function PosterCard({
   );
 }
 
-function IgdbDetailModal({
-  hit,
-  onClose,
-  onSearchFiles,
-  onFollowWatchlist,
-  watchBusy,
-}: {
-  hit: GamesIgdbSearchHit;
-  onClose: () => void;
-  onSearchFiles: (title: string, system: string) => void;
-  onFollowWatchlist: (hit: GamesIgdbSearchHit) => void;
-  watchBusy: boolean;
-}) {
-  const yr = yearOf(hit.release_date);
-  const metaBits = [
-    yr,
-    hit.developer,
-    hit.publisher && hit.publisher !== hit.developer ? hit.publisher : null,
-    hit.rating != null ? `★ ${Math.round(hit.rating)} / 100` : null,
-    hit.age_rating,
-  ].filter(Boolean);
-
-  const preferredSystem = hit.catalog_system || hit.systems[0]?.code || 'snes';
-
-  return (
-    <DialogFrame
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-      aria-label={hit.name}
-    >
-      <DialogHeader title={hit.name} />
-      <div className={styles.modalBody}>
-        <div className={styles.modalHero}>
-          <div className={styles.modalCover}>
-            {hit.cover_url ? (
-              <img src={hit.cover_url} alt={hit.name} />
-            ) : (
-              <div className={styles.posterPh} style={{ height: '100%' }}>
-                <span>{initials(hit.name)}</span>
-              </div>
-            )}
-          </div>
-          <div className={styles.modalMeta}>
-            {metaBits.length > 0 ? (
-              <div className={styles.modalMetaLine}>{metaBits.join(' · ')}</div>
-            ) : null}
-
-            <div className={styles.cardTags}>
-              {hit.systems.map((s) => (
-                <Badge key={s.code} tone="neutral">
-                  {s.label}
-                </Badge>
-              ))}
-              {hit.genres.slice(0, 4).map((g) => (
-                <Badge key={g} tone="neutral">
-                  {g}
-                </Badge>
-              ))}
-              {hit.coop ? <Badge tone="success">Local co-op</Badge> : null}
-              {hit.splitscreen ? <Badge tone="neutral">Split-screen</Badge> : null}
-              {hit.max_players_offline && hit.max_players_offline > 1 ? (
-                <Badge tone="neutral">Up to {hit.max_players_offline}P offline</Badge>
-              ) : null}
-            </div>
-
-            {hit.summary ? (
-              <p className={styles.modalSummary}>{hit.summary}</p>
-            ) : (
-              <p className={styles.modalMetaLine}>No summary provided by IGDB for this title.</p>
-            )}
-          </div>
-        </div>
-
-        <div className={styles.modalActions}>
-          <Button
-            variant="primary"
-            onClick={() => {
-              onSearchFiles(hit.name, preferredSystem);
-              onClose();
-            }}
-          >
-            Search Files (Prowlarr &amp; Soulseek)
-          </Button>
-          <Button variant="secondary" disabled={watchBusy} onClick={() => onFollowWatchlist(hit)}>
-            {watchBusy ? 'Adding…' : 'Follow on Watchlist'}
-          </Button>
-          <Button variant="ghost" onClick={onClose}>
-            Close
-          </Button>
-        </div>
-      </div>
-    </DialogFrame>
-  );
-}
-
 export function GamesSearchPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -454,7 +356,6 @@ export function GamesSearchPage() {
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [system, setSystem] = useState('');
   const [catalogFilter, setCatalogFilter] = useState<CatalogFilter>('all');
-  const [selectedIgdb, setSelectedIgdb] = useState<GamesIgdbSearchHit | null>(null);
   const [fileSources, setFileSources] = useState<Record<string, boolean>>({
     torrent: true,
     usenet: true,
@@ -544,27 +445,6 @@ export function GamesSearchPage() {
     onError: (err) => {
       window.showToast?.(
         err instanceof Error ? err.message : 'Could not add game to wishlist.',
-        'error',
-      );
-    },
-  });
-
-  const watchMut = useMutation({
-    mutationFn: (hit: GamesIgdbSearchHit) =>
-      addGamesWatch({
-        kind: 'franchise',
-        target: hit.name,
-        system: hit.catalog_system || undefined,
-        auto_wishlist: true,
-      }),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['games', 'watchlist'] });
-      window.showToast?.('Added to your Games Watchlist.', 'success');
-      setSelectedIgdb(null);
-    },
-    onError: (err) => {
-      window.showToast?.(
-        err instanceof Error ? err.message : 'Could not add to watchlist.',
         'error',
       );
     },
@@ -714,20 +594,6 @@ export function GamesSearchPage() {
     setCatalogFilter('all');
     recordRecent(term);
     setDebouncedQuery(term);
-  };
-
-  const jumpToFilesSearch = (title: string, sysCode: string) => {
-    setMode('files');
-    setInput(title);
-    setSystem(sysCode);
-    const enabledSources = Object.entries(fileSources)
-      .filter(([, on]) => on)
-      .map(([k]) => k);
-    fileSearchMut.mutate({
-      query: title,
-      system: sysCode || 'snes',
-      sources: enabledSources.length > 0 ? enabledSources : ['torrent', 'usenet', 'soulseek'],
-    });
   };
 
   const servedBy = (catalogSearch.data?.served_by ?? []).join(' · ');
@@ -985,15 +851,20 @@ export function GamesSearchPage() {
                 <h2 className={styles.sectionTitle}>Browse by console</h2>
               </div>
               <div className={styles.consoleGrid}>
-                {SUPPORTED_SYSTEMS.slice(0, 10).map((sys) => (
+                {SUPPORTED_SYSTEMS.slice(0, 12).map((sys) => (
                   <button
                     key={sys.code}
                     type="button"
                     className={styles.consoleTile}
                     onClick={() => triggerQuery(sys.label, sys.code)}
                   >
-                    <span className={styles.consoleTileName}>{sys.label}</span>
-                    <span className={styles.consoleTileSub}>{sys.era}</span>
+                    <span className={styles.consoleLogoWrap}>
+                      <ConsoleLogo code={sys.code} size={36} />
+                    </span>
+                    <span className={styles.consoleTileText}>
+                      <span className={styles.consoleTileName}>{sys.label}</span>
+                      <span className={styles.consoleTileSub}>{sys.era}</span>
+                    </span>
                   </button>
                 ))}
               </div>
@@ -1058,51 +929,48 @@ export function GamesSearchPage() {
               </div>
             ) : (
               <div className={styles.grid}>
-                {visibleItems.map((item) => (
-                  <PosterCard
-                    key={item.key}
-                    item={item}
-                    actionBusy={wishlistMut.isPending}
-                    onOpen={() => {
-                      if (item.catalogGameId != null) {
-                        void navigate({
-                          to: '/games/library/$gameId',
-                          params: { gameId: String(item.catalogGameId) },
-                        });
-                      } else if (item.igdbHit) {
-                        setSelectedIgdb(item.igdbHit);
-                      }
-                    }}
-                    onQuickAction={() => {
-                      if (item.catalogGameId != null) {
-                        if (item.owned || item.wishlisted) {
-                          void navigate({
-                            to: '/games/library/$gameId',
-                            params: { gameId: String(item.catalogGameId) },
-                          });
-                        } else {
+                {visibleItems.map((item) => {
+                  const targetSystem =
+                    item.systemCode || item.systems[0]?.code || system || 'retro';
+                  const openTitlePage = () => {
+                    if (item.catalogGameId != null) {
+                      void navigate({
+                        to: '/games/$system/$titleId',
+                        params: {
+                          system: targetSystem,
+                          titleId: String(item.catalogGameId),
+                        },
+                      });
+                    } else if (item.igdbHit) {
+                      void navigate({
+                        to: '/games/$system/$titleId',
+                        params: {
+                          system: targetSystem,
+                          titleId: `igdb-${item.igdbHit.igdb_id}`,
+                        },
+                      });
+                    }
+                  };
+                  return (
+                    <PosterCard
+                      key={item.key}
+                      item={item}
+                      actionBusy={wishlistMut.isPending}
+                      onOpen={openTitlePage}
+                      onQuickAction={() => {
+                        if (item.catalogGameId != null && !item.owned && !item.wishlisted) {
                           wishlistMut.mutate(item.catalogGameId);
+                        } else {
+                          openTitlePage();
                         }
-                      } else if (item.igdbHit) {
-                        setSelectedIgdb(item.igdbHit);
-                      }
-                    }}
-                  />
-                ))}
+                      }}
+                    />
+                  );
+                })}
               </div>
             )}
           </>
         )}
-
-        {selectedIgdb ? (
-          <IgdbDetailModal
-            hit={selectedIgdb}
-            onClose={() => setSelectedIgdb(null)}
-            onSearchFiles={jumpToFilesSearch}
-            onFollowWatchlist={(hit) => watchMut.mutate(hit)}
-            watchBusy={watchMut.isPending}
-          />
-        ) : null}
       </div>
     </PageFrame>
   );

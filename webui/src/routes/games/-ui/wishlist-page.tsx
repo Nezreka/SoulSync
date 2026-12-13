@@ -117,8 +117,8 @@ function WishlistRow({ item }: { item: GamesWishlistItem }) {
         <div className={styles.wishlistTitleRow}>
           <Link
             className={styles.recentGame}
-            to="/games/library/$gameId"
-            params={{ gameId: String(item.game_id) }}
+            to="/games/$system/$titleId"
+            params={{ system: item.system, titleId: String(item.game_id) }}
           >
             {item.game_name}
           </Link>

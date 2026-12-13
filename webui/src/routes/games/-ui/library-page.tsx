@@ -25,7 +25,11 @@ type OwnedFilter = 'all' | 'owned' | 'missing';
 function GameCard({ item }: { item: GamesLibraryItem }) {
   const state = ownedState(item);
   return (
-    <Link className={styles.card} to="/games/library/$gameId" params={{ gameId: String(item.id) }}>
+    <Link
+      className={styles.card}
+      to="/games/$system/$titleId"
+      params={{ system: item.system, titleId: String(item.id) }}
+    >
       <div className={`${styles.cardArt} ${state === 'missing' ? styles.cardArtMissing : ''}`}>
         {item.boxart_url ? (
           <img src={appURL(item.boxart_url)} alt="" loading="lazy" />

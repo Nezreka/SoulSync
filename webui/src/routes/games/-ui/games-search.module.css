@@ -334,21 +334,20 @@
 
 .consoleGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
   gap: 12px;
 }
 
 .consoleTile {
   position: relative;
   display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 84px;
-  padding: 14px 16px;
+  align-items: center;
+  gap: 13px;
+  min-height: 76px;
+  padding: 13px 15px;
   border: 1px solid var(--line-a08);
   border-radius: var(--radius-card);
-  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.16), var(--elev-a04) 72%);
+  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.14), var(--elev-a04) 72%);
   color: var(--text-1);
   text-align: left;
   cursor: pointer;
@@ -364,10 +363,31 @@
   background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.24), var(--elev-a06) 72%);
 }
 
+.consoleLogoWrap {
+  flex-shrink: 0;
+  width: 46px;
+  height: 46px;
+  border-radius: var(--radius-md);
+  background: var(--elev-a06);
+  border: 1px solid var(--line-a08);
+  display: grid;
+  place-items: center;
+}
+
+.consoleTileText {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
 .consoleTileName {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 700;
   letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .consoleTileSub {

@@ -155,6 +155,43 @@ def register_routes(bp):
         detail["boxart_url"] = boxart["url"] if boxart else None
         return jsonify(detail)
 
+    @bp.route("/title/<system>/<title_id>", methods=["GET"])
+    @signed_in
+    def games_title_detail(system: str, title_id: str):
+        from . import (
+            art_url,
+            current_games_rating_cap,
+            game_rating_allowed,
+            games_access_gate,
+            get_games_library,
+            setup_gate,
+        )
+
+        denied = games_access_gate()
+        if denied is not None:
+            return denied
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        try:
+            detail = library.title_detail(system, title_id)
+        except Exception:
+            logger.exception("games title detail failed for %s/%s", system, title_id)
+            return jsonify({"error": "title lookup failed"}), 500
+        if detail is None:
+            return jsonify({"error": "game not found"}), 404
+        cap = current_games_rating_cap()
+        if cap is not None and not game_rating_allowed(detail.get("age_rating"), cap):
+            return jsonify({"error": "game not found"}), 404
+        for art in detail.get("art") or []:
+            art["url"] = art_url(art.pop("local_path", None))
+        for rom in detail.get("roms") or []:
+            rom["owned_file"] = _public_owned_file(rom.get("owned_file"))
+        boxart = next((a for a in (detail.get("art") or []) if a.get("kind") == "boxart"), None)
+        detail["boxart_url"] = boxart["url"] if boxart else detail.get("cover_url")
+        return jsonify(detail)
+
     @bp.route("/search", methods=["GET"])
     @signed_in
     def games_search():

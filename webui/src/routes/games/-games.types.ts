@@ -662,3 +662,61 @@ export interface GamesUnverifiedFileItem {
   reason: string | null;
   added_at: string | null;
 }
+
+export interface GamesSimilarItem {
+  igdb_id: number;
+  name: string;
+  system: string;
+  system_label: string;
+  cover_url: string | null;
+  release_date: string | null;
+  rating: number | null;
+}
+
+export interface GamesTitleDetail {
+  source: 'catalog' | 'igdb';
+  title_id: string;
+  catalog_game_id: number | null;
+  igdb_id: number | null;
+  system: string;
+  system_label: string;
+  name: string;
+  region: string | null;
+  revision: string | null;
+  owned: boolean;
+  roms_owned: number;
+  roms_total: number;
+  wishlisted: boolean;
+  wishlist_id: number | null;
+  wishlist_status: string | null;
+  upgrade_reason: string | null;
+  enrichment_state: string;
+  boxart_url: string | null;
+  cover_url: string | null;
+  backdrop_url: string | null;
+  summary: string | null;
+  storyline: string | null;
+  genres: string[];
+  themes: string[];
+  game_modes: string[];
+  franchises: string[];
+  release_date: string | null;
+  developer: string | null;
+  publisher: string | null;
+  rating: number | null;
+  critic_rating: number | null;
+  total_rating: number | null;
+  rating_count: number | null;
+  age_rating: string | null;
+  max_players_offline: number | null;
+  max_players_online: number | null;
+  coop: boolean;
+  splitscreen: boolean;
+  systems: Array<{ code: string; label: string }>;
+  screenshots: Array<{ url: string | null; thumb_url: string | null }>;
+  videos: Array<{ name: string; youtube_id: string }>;
+  similar_games: GamesSimilarItem[];
+  art: GamesArt[];
+  roms: GamesRom[];
+  metadata: GamesMetadata | null;
+}

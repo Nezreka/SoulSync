@@ -28,6 +28,7 @@ import type {
   GamesSessionStartResponse,
   GamesSettingsBody,
   GamesSetup,
+  GamesTitleDetail,
   GamesUnverifiedFileItem,
   GamesWatchItem,
   GamesWishlistItem,
@@ -85,6 +86,12 @@ export function searchGamesFiles(body: {
 
 export function fetchGameDetail(gameId: number): Promise<GamesDetail> {
   return readJson<GamesDetail>(apiClient.get(`games/library/${gameId}`));
+}
+
+export function fetchGameTitleDetail(system: string, titleId: string): Promise<GamesTitleDetail> {
+  return readJson<GamesTitleDetail>(
+    apiClient.get(`games/title/${encodeURIComponent(system)}/${encodeURIComponent(titleId)}`),
+  );
 }
 
 export async function importGamesFolder(

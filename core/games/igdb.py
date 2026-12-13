@@ -108,6 +108,23 @@ _FIELDS = (
     "multiplayer_modes.splitscreenonline"
 )
 
+_DETAIL_FIELDS = (
+    f"{_FIELDS}, storyline, total_rating, total_rating_count, aggregated_rating, "
+    "screenshots.url, artworks.url, videos.video_id, videos.name, "
+    "themes.name, game_modes.name, franchises.name, collection.name, "
+    "similar_games.id, similar_games.name, similar_games.cover.url, "
+    "similar_games.platforms, similar_games.first_release_date, similar_games.rating"
+)
+
+
+def _igdb_img(url: str | None, size: str) -> str | None:
+    raw = (url or "").strip()
+    if not raw:
+        return None
+    if raw.startswith("//"):
+        raw = "https:" + raw
+    return raw.replace("t_thumb", size)
+
 
 _ESRB_CODES = {6: "RP", 7: "EC", 8: "E", 9: "E10+", 10: "T", 11: "M", 12: "AO"}
 _PEGI_CODES = {1: "PEGI 3", 2: "PEGI 7", 3: "PEGI 12", 4: "PEGI 16", 5: "PEGI 18"}
@@ -228,6 +245,112 @@ def _parse_game(raw: dict) -> dict:
         ],
         "_modes": modes,
     }
+
+
+def _parse_detail(raw: dict) -> dict:
+    """One raw IGDB detail object → rich title page payload."""
+    base = _parse_game(raw)
+    base.pop("_alternative_names", None)
+    base.pop("_modes", None)
+
+    screenshots = []
+    for shot in raw.get("screenshots") or []:
+        if isinstance(shot, dict) and shot.get("url"):
+            screenshots.append({
+                "url": _igdb_img(shot["url"], "t_screenshot_big"),
+                "thumb_url": _igdb_img(shot["url"], "t_screenshot_med"),
+            })
+    artworks = [
+        url
+        for art in (raw.get("artworks") or [])
+        if isinstance(art, dict) and (url := _igdb_img(art.get("url"), "t_1080p"))
+    ]
+    backdrop_url = (
+        artworks[0]
+        if artworks
+        else (_igdb_img((raw.get("screenshots") or [{}])[0].get("url"), "t_1080p") if screenshots else None)
+    )
+    videos = [
+        {"name": (v.get("name") or "Trailer").strip(), "youtube_id": str(v["video_id"]).strip()}
+        for v in (raw.get("videos") or [])
+        if isinstance(v, dict) and v.get("video_id")
+    ][:4]
+
+    systems = []
+    seen_sys: set[str] = set()
+    for pid in base.get("platforms") or []:
+        code = PLATFORM_ID_TO_SYSTEM.get(pid)
+        if code and code not in seen_sys:
+            seen_sys.add(code)
+            systems.append({"code": code, "label": PLATFORM_LABELS.get(code, code.upper())})
+
+    similar_games = []
+    for sim in raw.get("similar_games") or []:
+        if not isinstance(sim, dict) or not sim.get("id") or not sim.get("name"):
+            continue
+        sim_sys = None
+        for pid in sim.get("platforms") or []:
+            pid_int = pid.get("id") if isinstance(pid, dict) else pid
+            if isinstance(pid_int, int) and pid_int in PLATFORM_ID_TO_SYSTEM:
+                sim_sys = PLATFORM_ID_TO_SYSTEM[pid_int]
+                break
+        if sim_sys is None:
+            continue
+        sim_date = None
+        if sim.get("first_release_date"):
+            sim_date = datetime.fromtimestamp(
+                int(sim["first_release_date"]), tz=timezone.utc
+            ).strftime("%Y-%m-%d")
+        similar_games.append({
+            "igdb_id": int(sim["id"]),
+            "name": str(sim["name"]).strip(),
+            "system": sim_sys,
+            "system_label": PLATFORM_LABELS.get(sim_sys, sim_sys.upper()),
+            "cover_url": _igdb_img((sim.get("cover") or {}).get("url"), "t_cover_big"),
+            "release_date": sim_date,
+            "rating": round(float(sim["rating"]), 1) if sim.get("rating") is not None else None,
+        })
+        if len(similar_games) >= 12:
+            break
+
+    franchises = [
+        f["name"]
+        for f in (raw.get("franchises") or [])
+        if isinstance(f, dict) and f.get("name")
+    ]
+    collection = raw.get("collection")
+    if isinstance(collection, dict) and collection.get("name") and collection["name"] not in franchises:
+        franchises.append(collection["name"])
+
+    base.update({
+        "storyline": (raw.get("storyline") or "").strip() or None,
+        "critic_rating": (
+            round(float(raw["aggregated_rating"]), 1)
+            if raw.get("aggregated_rating") is not None
+            else None
+        ),
+        "total_rating": (
+            round(float(raw["total_rating"]), 1)
+            if raw.get("total_rating") is not None
+            else None
+        ),
+        "rating_count": int(raw["total_rating_count"]) if raw.get("total_rating_count") else None,
+        "rating": round(float(base["rating"]), 1) if base.get("rating") is not None else None,
+        "backdrop_url": backdrop_url,
+        "screenshots": screenshots[:10],
+        "artworks": artworks[:6],
+        "videos": videos,
+        "themes": [
+            t["name"] for t in (raw.get("themes") or []) if isinstance(t, dict) and t.get("name")
+        ],
+        "game_modes": [
+            m["name"] for m in (raw.get("game_modes") or []) if isinstance(m, dict) and m.get("name")
+        ],
+        "franchises": franchises,
+        "systems": systems,
+        "similar_games": similar_games,
+    })
+    return base
 
 
 def _scope_to_platform(candidate: dict, platform_id: int | None) -> dict:
@@ -398,6 +521,35 @@ class IGDBClient:
                 limit=limit,
             )
         ]
+
+    def get_game(self, igdb_id: int) -> dict | None:
+        """Full IGDB detail record for one IGDB game id, or None if missing."""
+        if not self.enabled:
+            raise NotConfiguredError("IGDB credentials are not configured")
+        body = f"fields {_DETAIL_FIELDS}; where id = {int(igdb_id)}; limit 1;"
+        for attempt in range(2):
+            response = self._request(
+                "POST",
+                API_URL,
+                data=body.encode("utf-8"),
+                headers={
+                    "Client-ID": self.client_id or "",
+                    "Authorization": f"Bearer {self._access_token()}",
+                    "Accept": "application/json",
+                },
+            )
+            if response.status_code == 401 and attempt == 0:
+                self._token = None
+                self._token_expires_at = 0.0
+                continue
+            if response.status_code != 200:
+                raise HttpError(
+                    f"IGDB detail answered HTTP {response.status_code}",
+                    response.status_code,
+                )
+            rows = [row for row in (response.json() or []) if isinstance(row, dict)]
+            return _parse_detail(rows[0]) if rows else None
+        raise AuthError("IGDB rejected a freshly issued token")  # pragma: no cover
 
     def match_game(self, title: str, system: str | None = None) -> dict | None:
         """The one IGDB game a catalog title means, or None.

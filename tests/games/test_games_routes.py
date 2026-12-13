@@ -514,3 +514,66 @@ def test_search_include_igdb_and_files(client, tmp_path, monkeypatch) -> None:
     fdata = fres.get_json()
     assert fdata["candidates"][0]["source"] == "soulseek"
     assert fdata["candidates"][0]["accepted"] is True
+
+
+def test_title_detail_route_supports_catalog_and_igdb_ids(client, tmp_path, monkeypatch) -> None:
+    c, lib = client
+    _complete_setup(c, tmp_path)
+    game_id = lib.search_catalog("Alpha")[0]["id"]
+
+    # Local catalog title page: /api/games/title/snes/<game_id>
+    cat_res = c.get(f"/api/games/title/snes/{game_id}")
+    assert cat_res.status_code == 200
+    cat_data = cat_res.get_json()
+    assert cat_data["source"] == "catalog"
+    assert cat_data["catalog_game_id"] == game_id
+    assert cat_data["system"] == "snes"
+    assert cat_data["name"] == "Alpha Quest (USA)"
+
+    # Live IGDB title page: /api/games/title/snes/igdb-777
+    class _FakeIgdb:
+        enabled = True
+
+        def get_game(self, igdb_id: int):
+            if igdb_id != 777:
+                return None
+            return {
+                "igdb_id": 777,
+                "name": "Super Metroid",
+                "slug": "super-metroid",
+                "summary": "Explore Zebes.",
+                "storyline": "Samus returns.",
+                "genres": ["Platform", "Adventure"],
+                "themes": ["Science fiction"],
+                "game_modes": ["Single player"],
+                "franchises": ["Metroid"],
+                "release_date": "1994-03-19",
+                "developer": "Nintendo R&D1",
+                "publisher": "Nintendo",
+                "rating": 96.2,
+                "critic_rating": 95.0,
+                "total_rating": 95.6,
+                "rating_count": 1200,
+                "age_rating": "E",
+                "max_players_offline": 1,
+                "max_players_online": None,
+                "coop": False,
+                "splitscreen": False,
+                "cover_url": "https://images.igdb.com/igdb/image/upload/t_cover_big/sm.jpg",
+                "backdrop_url": "https://images.igdb.com/igdb/image/upload/t_1080p/sm_bg.jpg",
+                "screenshots": [],
+                "videos": [],
+                "systems": [{"code": "snes", "label": "SNES"}],
+                "similar_games": [],
+            }
+
+    monkeypatch.setattr(lib.enrichment, "igdb_client", _FakeIgdb(), raising=False)
+    igdb_res = c.get("/api/games/title/snes/igdb-777")
+    assert igdb_res.status_code == 200
+    igdb_data = igdb_res.get_json()
+    assert igdb_data["source"] == "igdb"
+    assert igdb_data["igdb_id"] == 777
+    assert igdb_data["name"] == "Super Metroid"
+    assert igdb_data["boxart_url"] == "https://images.igdb.com/igdb/image/upload/t_cover_big/sm.jpg"
+    assert igdb_data["backdrop_url"] == "https://images.igdb.com/igdb/image/upload/t_1080p/sm_bg.jpg"
+    assert c.get("/api/games/title/snes/igdb-999999").status_code == 404

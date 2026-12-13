@@ -349,7 +349,10 @@ function DownloadRow({
       key: 'open',
       label: 'Open game',
       onSelect: () => {
-        void navigate({ to: '/games/library/$gameId', params: { gameId: String(row.game_id) } });
+        void navigate({
+          to: '/games/$system/$titleId',
+          params: { system: row.system, titleId: String(row.game_id) },
+        });
       },
     },
     ...(row.filed_filename
@@ -435,8 +438,8 @@ function DownloadRow({
         <div className="dlc-main">
           <div className="dlc-title">
             <Link
-              to="/games/library/$gameId"
-              params={{ gameId: String(row.game_id) }}
+              to="/games/$system/$titleId"
+              params={{ system: row.system, titleId: String(row.game_id) }}
               onClick={(e) => e.stopPropagation()}
               style={{ color: 'inherit', textDecoration: 'none' }}
             >
@@ -544,8 +547,8 @@ function DownloadRow({
                   icon={DlIcon.open}
                   onClick={() => {
                     void navigate({
-                      to: '/games/library/$gameId',
-                      params: { gameId: String(row.game_id) },
+                      to: '/games/$system/$titleId',
+                      params: { system: row.system, titleId: String(row.game_id) },
                     });
                   }}
                 >
@@ -701,8 +704,8 @@ function JobRow({
         <div className="dlc-acts">
           {job.game_id ? (
             <Link
-              to="/games/library/$gameId"
-              params={{ gameId: String(job.game_id) }}
+              to="/games/$system/$titleId"
+              params={{ system: job.system, titleId: String(job.game_id) }}
               className="dlc-icon-btn dlc-hover"
               title="Open game"
               aria-label={`Open ${job.game_name || 'game'}`}
