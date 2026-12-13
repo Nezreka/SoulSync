@@ -1030,11 +1030,16 @@
 }
 
 .companyLogo {
-  width: 38px;
+  width: 58px;
   height: 38px;
   border-radius: var(--radius-md);
-  background: var(--text-1);
-  padding: 4px;
+  background: linear-gradient(
+    160deg,
+    rgba(var(--white-rgb), 0.94) 0%,
+    rgba(var(--white-rgb), 0.84) 100%
+  );
+  border: 1px solid var(--white-a20);
+  padding: 5px 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;

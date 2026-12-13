@@ -966,6 +966,8 @@ class GamesLibrary:
                 "roms_total": local["roms_total"] if local else 0,
                 "wishlisted": local["wishlisted"] if local else False,
                 "roles": g.get("company_roles") or [],
+                "franchises": g.get("franchises") or [],
+                "backdrop_url": g.get("backdrop_url"),
             })
 
         for loc in local_company_games:
@@ -995,19 +997,41 @@ class GamesLibrary:
                 "roms_total": loc["roms_total"],
                 "wishlisted": loc["wishlisted"],
                 "roles": loc.get("company_roles") or [],
+                "franchises": [],
+                "backdrop_url": None,
             })
 
         console_counts: dict[str, dict] = {}
+        genre_counts: dict[str, int] = {}
+        franchise_counts: dict[str, int] = {}
+        ratings: list[float] = []
+        years: list[int] = []
         for g in merged_games:
             for s in g["systems"]:
                 c = console_counts.setdefault(
                     s["code"], {"code": s["code"], "label": s["label"], "count": 0}
                 )
                 c["count"] += 1
+            for gn in g.get("genres") or []:
+                genre_counts[gn] = genre_counts.get(gn, 0) + 1
+            for fr in g.get("franchises") or []:
+                franchise_counts[fr] = franchise_counts.get(fr, 0) + 1
+            if isinstance(g.get("rating"), (int, float)) and g["rating"] > 0:
+                ratings.append(float(g["rating"]))
+            rd = str(g.get("release_date") or "")
+            if len(rd) >= 4 and rd[:4].isdigit():
+                years.append(int(rd[:4]))
 
         developed_count = sum(1 for g in merged_games if "developer" in g["roles"])
         published_count = sum(1 for g in merged_games if "publisher" in g["roles"])
         owned_count = sum(1 for g in merged_games if g["owned"])
+        wishlisted_count = sum(1 for g in merged_games if g["wishlisted"])
+        total_games = len(merged_games)
+        completeness_pct = round((owned_count / total_games) * 100) if total_games else 0
+        avg_rating = round(sum(ratings) / len(ratings), 1) if ratings else None
+        backdrop_url = (igdb_data or {}).get("backdrop_url") or next(
+            (g.get("cover_url") for g in merged_games if g.get("cover_url")), None
+        )
 
         return {
             "company": {
@@ -1015,8 +1039,10 @@ class GamesLibrary:
                 "name": company_name,
                 "slug": (igdb_data or {}).get("slug"),
                 "description": (igdb_data or {}).get("description"),
+                "country": (igdb_data or {}).get("country"),
                 "founded_year": (igdb_data or {}).get("founded_year"),
                 "logo_url": (igdb_data or {}).get("logo_url"),
+                "backdrop_url": backdrop_url,
                 "parent": (igdb_data or {}).get("parent"),
                 "subsidiaries": (igdb_data or {}).get("subsidiaries") or [],
                 "websites": (igdb_data or {}).get("websites") or [],
@@ -1028,12 +1054,25 @@ class GamesLibrary:
                 "publisher_watch_id": pub_watch["id"] if pub_watch else None,
             },
             "stats": {
-                "total_games": len(merged_games),
+                "total_games": total_games,
                 "developed_count": developed_count,
                 "published_count": published_count,
                 "owned_games": owned_count,
+                "wishlisted_count": wishlisted_count,
+                "completeness_pct": completeness_pct,
+                "avg_rating": avg_rating,
+                "first_release_year": min(years) if years else None,
+                "last_release_year": max(years) if years else None,
             },
             "consoles": sorted(console_counts.values(), key=lambda x: (-x["count"], x["label"])),
+            "genres": [
+                {"name": name, "count": cnt}
+                for name, cnt in sorted(genre_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:12]
+            ],
+            "franchises": [
+                {"name": name, "count": cnt}
+                for name, cnt in sorted(franchise_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:10]
+            ],
             "games": merged_games,
             "igdb_error": igdb_error,
         }

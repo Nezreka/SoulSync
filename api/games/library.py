@@ -481,7 +481,7 @@ def register_routes(bp):
         gate = setup_gate(library)
         if gate is not None:
             return gate
-        limit = max(1, min(60, _int_arg("limit", 48)))
+        limit = max(1, min(100, _int_arg("limit", 60)))
         try:
             payload = library.company_detail(company_ref, limit=limit)
         except Exception:

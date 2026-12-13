@@ -150,6 +150,41 @@ _RELEASE_REGIONS = {
     10: "Brazil",
 }
 
+_ISO_COUNTRIES = {
+    36: "Australia",
+    40: "Austria",
+    56: "Belgium",
+    76: "Brazil",
+    124: "Canada",
+    156: "China",
+    158: "Taiwan",
+    203: "Czech Republic",
+    208: "Denmark",
+    246: "Finland",
+    250: "France",
+    276: "Germany",
+    344: "Hong Kong",
+    372: "Ireland",
+    376: "Israel",
+    380: "Italy",
+    392: "Japan",
+    410: "South Korea",
+    484: "Mexico",
+    528: "Netherlands",
+    554: "New Zealand",
+    578: "Norway",
+    616: "Poland",
+    620: "Portugal",
+    643: "Russia",
+    702: "Singapore",
+    724: "Spain",
+    752: "Sweden",
+    756: "Switzerland",
+    804: "Ukraine",
+    826: "United Kingdom",
+    840: "United States",
+}
+
 
 def _igdb_img(url: str | None, size: str) -> str | None:
     raw = (url or "").strip()
@@ -854,19 +889,37 @@ class IGDBClient:
         try:
             sub_rows = self._igdb_post(
                 COMPANIES_URL,
-                f"fields id, name, slug, logo.url; where parent = {cid}; sort name asc; limit 40;",
+                (
+                    "fields id, name, slug, logo.url, start_date, country, developed, published; "
+                    f"where parent = {cid}; limit 40;"
+                ),
             )
             for s in sub_rows:
                 s_logo = None
                 if isinstance(s.get("logo"), dict) and s["logo"].get("url"):
                     s_logo = _igdb_img(s["logo"]["url"], "t_logo_med")
+                s_year = None
+                if isinstance(s.get("start_date"), (int, float)):
+                    try:
+                        s_year = datetime.fromtimestamp(int(s["start_date"]), tz=timezone.utc).year
+                    except (OverflowError, OSError, ValueError):
+                        s_year = None
+                s_country = _ISO_COUNTRIES.get(int(s["country"])) if isinstance(s.get("country"), int) else None
+                s_games = len(s.get("developed") or []) + len(s.get("published") or [])
                 if s.get("name"):
                     subsidiaries.append({
                         "igdb_id": int(s["id"]),
                         "name": str(s["name"]).strip(),
                         "slug": s.get("slug"),
                         "logo_url": s_logo,
+                        "founded_year": s_year,
+                        "country": s_country,
+                        "game_count": s_games,
                     })
+            subsidiaries.sort(
+                key=lambda x: (bool(x["logo_url"]), x["game_count"], -(x["founded_year"] or 9999)),
+                reverse=True,
+            )
         except Exception:
             logger.debug("IGDB subsidiary lookup failed for company %s", cid)
 
@@ -874,9 +927,10 @@ class IGDBClient:
         published_ids = {int(x) for x in (company.get("published") or []) if isinstance(x, int)}
         all_game_ids = sorted(developed_ids | published_ids)
 
-        clamped = max(1, min(60, int(limit)))
+        clamped = max(1, min(100, int(limit)))
         retro_pids = ",".join(str(pid) for pid in sorted(PLATFORM_IDS.values()))
         games: list[dict] = []
+        backdrop_url: str | None = None
         if all_game_ids:
             # Query up to 250 candidate game IDs filtered strictly to supported retro platforms
             chunk = all_game_ids[:250]
@@ -885,7 +939,7 @@ class IGDBClient:
                 game_rows = self._igdb_post(
                     API_URL,
                     (
-                        f"fields {_FIELDS}; "
+                        f"fields {_FIELDS}, artworks.url, screenshots.url, franchises.name, collection.name; "
                         f"where id = ({ids_str}) & platforms = ({retro_pids}) & version_parent = null; "
                         f"sort total_rating desc; limit {clamped};"
                     ),
@@ -899,6 +953,31 @@ class IGDBClient:
                     if gid in published_ids:
                         roles.append("publisher")
                     parsed["company_roles"] = roles
+                    franchises: list[str] = []
+                    if isinstance(grow.get("collection"), dict) and grow["collection"].get("name"):
+                        franchises.append(str(grow["collection"]["name"]).strip())
+                    for fr in grow.get("franchises") or []:
+                        if isinstance(fr, dict) and fr.get("name"):
+                            fn = str(fr["name"]).strip()
+                            if fn and fn not in franchises:
+                                franchises.append(fn)
+                    parsed["franchises"] = franchises
+
+                    art_url = None
+                    for a in grow.get("artworks") or []:
+                        if isinstance(a, dict) and a.get("url"):
+                            art_url = _igdb_img(a["url"], "t_1080p")
+                            if art_url:
+                                break
+                    if not art_url:
+                        for sc in grow.get("screenshots") or []:
+                            if isinstance(sc, dict) and sc.get("url"):
+                                art_url = _igdb_img(sc["url"], "t_720p")
+                                if art_url:
+                                    break
+                    parsed["backdrop_url"] = art_url
+                    if backdrop_url is None and art_url:
+                        backdrop_url = art_url
                     games.append(parsed)
             except Exception:
                 logger.debug("IGDB company games lookup failed for company %s", cid)
@@ -921,13 +1000,21 @@ class IGDBClient:
             except (OverflowError, OSError, ValueError):
                 start_year = None
 
+        country_name = (
+            _ISO_COUNTRIES.get(int(company["country"]))
+            if isinstance(company.get("country"), int)
+            else None
+        )
+
         return {
             "igdb_id": cid,
             "name": str(company.get("name") or raw_ref).strip(),
             "slug": company.get("slug"),
             "description": (company.get("description") or "").strip() or None,
+            "country": country_name,
             "founded_year": start_year,
             "logo_url": logo_url,
+            "backdrop_url": backdrop_url,
             "parent": parent_obj,
             "subsidiaries": subsidiaries,
             "websites": websites,

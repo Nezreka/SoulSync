@@ -826,6 +826,9 @@ export interface GamesCompanyRef {
   name: string;
   slug: string | null;
   logo_url: string | null;
+  founded_year?: number | null;
+  country?: string | null;
+  game_count?: number;
 }
 
 export interface GamesCompanyGame {
@@ -834,10 +837,12 @@ export interface GamesCompanyGame {
   name: string;
   summary: string | null;
   cover_url: string | null;
+  backdrop_url?: string | null;
   release_date: string | null;
   developer: string | null;
   publisher: string | null;
   genres: string[];
+  franchises?: string[];
   rating: number | null;
   age_rating: string | null;
   coop: boolean;
@@ -857,8 +862,10 @@ export interface GamesCompanyDetail {
     name: string;
     slug: string | null;
     description: string | null;
+    country?: string | null;
     founded_year: number | null;
     logo_url: string | null;
+    backdrop_url?: string | null;
     parent: GamesCompanyRef | null;
     subsidiaries: GamesCompanyRef[];
     websites: Array<{ label: string; url: string }>;
@@ -874,8 +881,15 @@ export interface GamesCompanyDetail {
     developed_count: number;
     published_count: number;
     owned_games: number;
+    wishlisted_count?: number;
+    completeness_pct?: number;
+    avg_rating?: number | null;
+    first_release_year?: number | null;
+    last_release_year?: number | null;
   };
   consoles: Array<{ code: string; label: string; count: number }>;
+  genres?: Array<{ name: string; count: number }>;
+  franchises?: Array<{ name: string; count: number }>;
   games: GamesCompanyGame[];
   igdb_error: string | null;
 }
