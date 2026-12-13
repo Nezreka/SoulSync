@@ -1914,8 +1914,14 @@ def process_wishlist_automatically(
     apply_backoff=None,
     track_ids: Optional[Iterable[str]] = None,
     profile_ids: Optional[Iterable[int]] = None,
+    category: Optional[str] = None,
 ):
     """Run automatic Wishlist processing, optionally within an exact scope.
+
+    ``category`` 'albums' or 'singles' (a Process Wishlist action set to one)
+    processes only that category on every run and leaves the shared
+    albums/singles cycle alone; 'all' or unset keeps the alternating cycle
+    (#2686).
 
     ``track_ids`` is used by a single-playlist Pipeline run. In that mode the
     processor reads and dispatches only matching Wishlist rows, skips global
@@ -1928,6 +1934,7 @@ def process_wishlist_automatically(
     """
     logger = runtime.logger
     scoped = track_ids is not None
+    fixed_category = category if category in ('albums', 'singles') and not scoped else None
     requested_track_ids = _normalize_track_scope(track_ids or ())
     requested_profile_ids = {
         int(profile_id) for profile_id in (profile_ids or ())
@@ -2147,9 +2154,9 @@ def process_wishlist_automatically(
 
                 # A playlist run must cover every one of its tracks in this
                 # invocation. The timer retains its alternating category cycle.
-                current_cycle = 'playlist' if scoped else get_wishlist_cycle(
+                current_cycle = 'playlist' if scoped else (fixed_category or get_wishlist_cycle(
                     lambda: music_database
-                )
+                ))
                 filtered_tracks = wishlist_tracks
                 if not scoped:
                     filtered_tracks, _ = filter_wishlist_tracks_by_category(
@@ -2162,6 +2169,13 @@ def process_wishlist_automatically(
                                                    log_line=f'Cycle: {current_cycle} — {len(filtered_tracks)} tracks to process', log_type='info')
 
                 # If no tracks in this category, skip to next cycle immediately
+                if len(filtered_tracks) == 0 and fixed_category:
+                    # an action set to one category waits for its own turn:
+                    # it never switches, and never moves the shared cycle
+                    logger.info(f"[Auto-Wishlist] No {fixed_category} tracks to process")
+                    runtime.update_automation_progress(
+                        automation_id, log_line=f'No {fixed_category} tracks to process', log_type='info')
+                    return
                 if len(filtered_tracks) == 0 and not scoped:
                     next_cycle = 'singles' if current_cycle == 'albums' else 'albums'
 
@@ -2255,6 +2269,9 @@ def process_wishlist_automatically(
                     'wishlist_scope': 'playlist',
                     'toggle_wishlist_cycle': False,
                 } if scoped else {FULL_RUN_KEY: True}
+                if fixed_category:
+                    # one category every run: the shared cycle stays where it is
+                    _cycle_extra['toggle_wishlist_cycle'] = False
                 _runtime_profile = runtime.profile_id
                 if len(_track_profiles) == 1:
                     # one profile's tracks: dispatched under THAT profile, which

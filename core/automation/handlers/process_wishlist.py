@@ -21,7 +21,10 @@ def auto_process_wishlist(config: Dict[str, Any], deps: AutomationDeps) -> Dict[
     ``status: completed`` to mark the trigger fired successfully.
     """
     try:
-        deps.process_wishlist_automatically(automation_id=config.get('_automation_id'))
+        # the action's category (#2686): albums or singles every run, or all
+        # (the alternating cycle)
+        deps.process_wishlist_automatically(automation_id=config.get('_automation_id'),
+                                            category=config.get('category') or 'all')
         return {'status': 'completed'}
     except Exception as e:  # noqa: BLE001 — automation handlers must never raise into the engine
         return {'status': 'error', 'error': str(e)}

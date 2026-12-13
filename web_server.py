@@ -16653,6 +16653,7 @@ def _process_wishlist_automatically(
     apply_backoff=None,
     track_ids=None,
     profile_ids=None,
+    category=None,
 ):
     """Main automatic processing logic that runs in background thread."""
     from core.wishlist_service import get_wishlist_service
@@ -16701,6 +16702,7 @@ def _process_wishlist_automatically(
         apply_backoff=apply_backoff,
         track_ids=track_ids,
         profile_ids=profile_ids,
+        category=category,
     )
 
 
