@@ -36,9 +36,18 @@ _lock = threading.Lock()
 Fetch = Callable[[str], Optional[Any]]
 
 
+class InputsUnreadable(RuntimeError):
+    """the catalog could not be read: no guide rather than an empty one"""
+
+
 def gather_inputs(fetch: Fetch) -> Dict[str, Any]:
-    """everything the web guide page reads, by the same routes"""
-    wire = fetch("/api/player/video-catalog?guide=1") or {}
+    """everything the web guide page reads, by the same routes. the catalog
+    is the one input the guide cannot do without: unreadable (signed out,
+    an error), the build fails and the apps schedule the guide themselves,
+    where an empty build would have been kept and shown as no channels"""
+    wire = fetch("/api/player/video-catalog?guide=1")
+    if wire is None:
+        raise InputsUnreadable("the video catalog could not be read")
     music_ok = True
     playlists_wire = fetch("/api/player/playlists")
     if playlists_wire is None:
@@ -198,6 +207,7 @@ def guide_for(who: str, fetch: Fetch, *, now_ms: Optional[float] = None, refresh
             return st["built"]
         running = st["thread"] is not None and st["thread"].is_alive()
         if not running:
+            st["error"] = None
             st["thread"] = threading.Thread(target=_refresh, args=(who, fetch, now_ms),
                                             name="guide-build", daemon=True)
             st["thread"].start()
@@ -233,6 +243,19 @@ def _refresh(who: str, fetch: Fetch, now_ms: Optional[float]) -> None:
         with _lock:
             if who in _state:
                 _state[who]["error"] = str(exc)
+
+
+def failed(who: str) -> Optional[str]:
+    """why the last build for `who` failed, when there is no build to serve
+    and none running: the route answers that at once, so an app falls
+    back to scheduling the guide itself rather than waiting it out"""
+    with _lock:
+        st = _state.get(who)
+        if not st or st["built"] is not None:
+            return None
+        if st["thread"] is not None and st["thread"].is_alive():
+            return None
+        return st["error"]
 
 
 def reset() -> None:

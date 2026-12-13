@@ -55,6 +55,7 @@ import s from './player.module.css';
 import { gateNeeded, ProfileChip, WhoGate } from './profiles';
 import { RatePromptHost } from './ratings/rate-prompt';
 import { RateSheetHost } from './ratings/rate-sheet';
+import { ScreensaverButton, ScreensaverHost } from './screensaver/screensaver';
 import { Search } from './search';
 import { NAV, NAV_GROUPS, useSections, type NavEntry } from './sections';
 import { Sheet } from './sheet';
@@ -553,6 +554,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
           {!TOP_LEVEL_PATHS.has(pathname) ? <SmartBackButton pathname={pathname} /> : null}
           <Search />
           <div className={s.headerEnd}>
+            <ScreensaverButton />
             <NotificationBell />
             <ProfileChip
               currentId={profileId}
@@ -588,6 +590,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       ) : null}
       <PlayerSetupHost />
       <PlayerBootOverlay ready={!!playerSettings} />
+      <ScreensaverHost />
     </div>,
     document.body,
   );
