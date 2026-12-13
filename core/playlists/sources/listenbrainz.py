@@ -194,7 +194,8 @@ class ListenBrainzPlaylistSource(PlaylistSource):
                     """
                     SELECT playlist_mbid FROM listenbrainz_playlists
                     WHERE profile_id = ? AND title LIKE ?
-                    ORDER BY title DESC, last_updated DESC
+                    ORDER BY title DESC, COALESCE(source_created, '') DESC,
+                             last_updated DESC, id DESC
                     LIMIT 1
                     """,
                     (manager.profile_id, like_pattern),
