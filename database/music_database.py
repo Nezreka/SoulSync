@@ -1015,6 +1015,39 @@ def mirror_was_dismissed(cursor, source, source_playlist_id, profile_id) -> bool
 _MUSIC_REQUEST_SCHEMA_READY: set = set()
 _WISHLIST_COLUMNS: dict = {}
 
+
+def _path_tail(path, parts: int = 3) -> tuple:
+    bits = [b for b in str(path or "").replace("\\", "/").split("/") if b]
+    return tuple(b.casefold() for b in bits[-parts:])
+
+
+def _mapped_to_a_gone_copy(conn, track_id, server_source) -> bool:
+    """the server mapping names a copy of this track whose file is gone while
+    another copy is live. a server keeps listing a deleted file until its
+    trash is emptied and an incremental scan never moves the mapping back, so
+    a playlist sent to the server named the deleted copy (#2678): the
+    mapping is not used, and the sync finds the live copy instead"""
+    try:
+        mapped = conn.execute(
+            "SELECT server_path FROM lib2_media_server_mappings WHERE entity_type='track'"
+            " AND entity_id=? AND server_source=? AND TRIM(COALESCE(server_path,''))<>''",
+            (track_id, server_source)).fetchall()
+        if not mapped:
+            return False
+        files = conn.execute("SELECT path, file_state FROM lib2_track_files WHERE track_id=?",
+                             (track_id,)).fetchall()
+    except Exception:
+        return False
+    # the server mounts the library elsewhere, so paths compare by their end:
+    # the mapping is stale when it is no live copy (artist/album/file) and
+    # its file name is one of the gone copies
+    live = {_path_tail(f[0]) for f in files if str(f[1] or "") == "active"}
+    gone_names = {_path_tail(f[0], 1) for f in files if str(f[1] or "") != "active"}
+    if not live or not gone_names:
+        return False
+    return all(_path_tail(m[0]) not in live and _path_tail(m[0], 1) in gone_names
+               for m in mapped)
+
 class MusicDatabase:
     """SQLite database manager for SoulSync music library data"""
     
@@ -10163,6 +10196,8 @@ class MusicDatabase:
         try:
             with self._get_connection() as conn:
                 if server_source:
+                    if _mapped_to_a_gone_copy(conn, track_id, server_source):
+                        return None
                     row = conn.execute(
                         "SELECT server_id FROM lib2_media_server_mappings "
                         "WHERE entity_type='track' AND entity_id=? AND server_source=? "
