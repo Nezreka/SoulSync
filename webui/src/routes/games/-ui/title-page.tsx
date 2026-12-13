@@ -47,12 +47,12 @@ import {
   restoreGameBackup,
   saveGameOverride,
   searchGamesFiles,
-  searchGamesWishlistItem,
   startGameSession,
   wishlistGameTitle,
 } from '../-games.api';
 import { formatBytes, initialsFor, ownedLabel, ownedState } from '../-games.format';
 import { CONSOLE_BRAND_RGB, ConsoleLogo } from './console-logos';
+import { GameGetModal, type GameGetTarget } from './game-get-modal';
 import styles from './game-title.module.css';
 
 interface MediaItem {
@@ -132,6 +132,7 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
   );
   const [grabbingRef, setGrabbingRef] = useState<string | null>(null);
   const [installingCoreId, setInstallingCoreId] = useState<string | null>(null);
+  const [getModalTarget, setGetModalTarget] = useState<GameGetTarget | null>(null);
 
   // Reset stage state when switching games/consoles
   useEffect(() => {
@@ -195,19 +196,6 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
       window.showToast?.('Removed from Games Wishlist.', 'info');
-    },
-  });
-
-  const searchWishMut = useMutation({
-    mutationFn: (wishlistId: number) => searchGamesWishlistItem(wishlistId),
-    onSuccess: (res) => {
-      void queryClient.invalidateQueries({ queryKey: ['games'] });
-      window.showToast?.(
-        res.outcome === 'grabbed'
-          ? 'Queued download.'
-          : res.reason || `Search finished as ${res.outcome}.`,
-        res.outcome === 'grabbed' ? 'success' : 'info',
-      );
     },
   });
 
@@ -517,13 +505,6 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
   const needsCore = cores.length > 0 && installedCores.length === 0;
   const needsBios = Boolean(data.bios && !data.bios.ready);
 
-  const handleOpenFilesSearch = () => {
-    setFilesOpen(true);
-    if (!filesMut.data && !filesMut.isPending) {
-      filesMut.mutate();
-    }
-  };
-
   const handlePlayTrailer = () => {
     const vidIdx = mediaItems.findIndex((m) => m.kind === 'video');
     if (vidIdx >= 0) {
@@ -647,13 +628,28 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                 {data.developer ? (
                   <>
                     {year ? <span className={styles.metaDot}>·</span> : null}
-                    <span>{data.developer}</span>
+                    <Link
+                      to="/games/company/$name"
+                      params={{ name: data.developer }}
+                      className={styles.factLink}
+                    >
+                      {data.developer}
+                    </Link>
                   </>
                 ) : null}
                 {data.publisher && data.publisher !== data.developer ? (
                   <>
                     <span className={styles.metaDot}>·</span>
-                    <span>Published by {data.publisher}</span>
+                    <span>
+                      Published by{' '}
+                      <Link
+                        to="/games/company/$name"
+                        params={{ name: data.publisher }}
+                        className={styles.factLink}
+                      >
+                        {data.publisher}
+                      </Link>
+                    </span>
                   </>
                 ) : null}
                 {playerParts.length > 0 ? (
@@ -725,60 +721,93 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                   </Button>
                 ) : null}
 
+                <Button
+                  variant={
+                    catalogId != null && (state === 'owned' || state === 'partial')
+                      ? 'secondary'
+                      : 'primary'
+                  }
+                  onClick={() =>
+                    setGetModalTarget({
+                      title: data.name,
+                      system: data.system,
+                      systemLabel: data.system_label,
+                      titleId,
+                      catalogGameId: catalogId,
+                      igdbId: data.igdb_id ?? null,
+                      coverUrl,
+                      summary: data.summary,
+                      releaseYear: year,
+                      developer: data.developer,
+                      genres: data.genres,
+                      rating: overallScore,
+                      owned: data.owned,
+                      romsOwned: data.roms_owned,
+                      romsTotal: data.roms_total,
+                      wishlisted: data.wishlisted,
+                      wishlistId: data.wishlist_id,
+                      hideDetailsLink: true,
+                    })
+                  }
+                >
+                  ⤓ Get
+                </Button>
+
                 {catalogId != null && state !== 'owned' ? (
                   data.wishlisted && data.wishlist_id != null ? (
-                    <>
-                      <Button
-                        variant="primary"
-                        disabled={searchWishMut.isPending}
-                        onClick={() => searchWishMut.mutate(data.wishlist_id as number)}
-                      >
-                        {searchWishMut.isPending ? 'Searching…' : 'Search & Grab'}
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        disabled={removeWishMut.isPending}
-                        onClick={() => removeWishMut.mutate(data.wishlist_id as number)}
-                      >
-                        Remove from wishlist
-                      </Button>
-                    </>
+                    <Button
+                      variant="secondary"
+                      disabled={removeWishMut.isPending}
+                      onClick={() => removeWishMut.mutate(data.wishlist_id as number)}
+                    >
+                      ✓ Wishlisted
+                    </Button>
                   ) : (
-                    <>
-                      <Button
-                        variant="primary"
-                        disabled={addWishMut.isPending}
-                        onClick={() => addWishMut.mutate(true)}
-                      >
-                        {addWishMut.isPending ? 'Adding…' : '+ Wishlist & Grab'}
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        disabled={addWishMut.isPending}
-                        onClick={() => addWishMut.mutate(false)}
-                      >
-                        + Wishlist
-                      </Button>
-                    </>
+                    <Button
+                      variant="secondary"
+                      disabled={addWishMut.isPending}
+                      onClick={() => addWishMut.mutate(false)}
+                    >
+                      {addWishMut.isPending ? 'Adding…' : '+ Wishlist'}
+                    </Button>
                   )
-                ) : null}
-
-                {catalogId == null ? (
+                ) : catalogId == null ? (
                   <Button
-                    variant="primary"
+                    variant="secondary"
                     disabled={wishlistIgdbMut.isPending}
-                    onClick={() => wishlistIgdbMut.mutate(true)}
+                    onClick={() => wishlistIgdbMut.mutate(false)}
                   >
                     {wishlistIgdbMut.isPending ? 'Adding…' : '+ Wishlist'}
                   </Button>
                 ) : null}
 
                 <Button
-                  variant="secondary"
-                  disabled={filesMut.isPending}
-                  onClick={handleOpenFilesSearch}
+                  variant="ghost"
+                  onClick={() =>
+                    setGetModalTarget({
+                      title: data.name,
+                      system: data.system,
+                      systemLabel: data.system_label,
+                      titleId,
+                      catalogGameId: catalogId,
+                      igdbId: data.igdb_id ?? null,
+                      coverUrl,
+                      summary: data.summary,
+                      releaseYear: year,
+                      developer: data.developer,
+                      genres: data.genres,
+                      rating: overallScore,
+                      owned: data.owned,
+                      romsOwned: data.roms_owned,
+                      romsTotal: data.roms_total,
+                      wishlisted: data.wishlisted,
+                      wishlistId: data.wishlist_id,
+                      startDownload: true,
+                      hideDetailsLink: true,
+                    })
+                  }
                 >
-                  {filesMut.isPending ? 'Searching releases…' : 'Search Releases'}
+                  Choose release
                 </Button>
 
                 {primaryFranchise ? (
@@ -1572,7 +1601,13 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                   <div className={styles.factRow}>
                     <span className={styles.factLabel}>Developer</span>
                     <span className={styles.factValue}>
-                      {data.developer}
+                      <Link
+                        to="/games/company/$name"
+                        params={{ name: data.developer }}
+                        className={styles.factLink}
+                      >
+                        {data.developer}
+                      </Link>
                       <button
                         type="button"
                         className={styles.inlineWatchBtn}
@@ -1588,7 +1623,15 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                 {data.publisher ? (
                   <div className={styles.factRow}>
                     <span className={styles.factLabel}>Publisher</span>
-                    <span className={styles.factValue}>{data.publisher}</span>
+                    <span className={styles.factValue}>
+                      <Link
+                        to="/games/company/$name"
+                        params={{ name: data.publisher }}
+                        className={styles.factLink}
+                      >
+                        {data.publisher}
+                      </Link>
+                    </span>
                   </div>
                 ) : null}
                 {data.franchises.length > 0 ? (
@@ -1725,6 +1768,7 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
             </div>
           </DialogFrame>
         ) : null}
+        <GameGetModal target={getModalTarget} onClose={() => setGetModalTarget(null)} />
       </div>
     </PageFrame>
   );

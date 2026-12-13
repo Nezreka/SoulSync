@@ -40,6 +40,7 @@ import {
 } from '../-games.api';
 import { formatBytes, ownedLabel } from '../-games.format';
 import { CONSOLE_BRAND_RGB, ConsoleWordmark } from './console-logos';
+import { GameGetModal, type GameGetTarget } from './game-get-modal';
 import styles from './games-search.module.css';
 
 type SearchMode = 'catalog' | 'files';
@@ -271,11 +272,7 @@ function PosterCard({
 
   const metaParts = [item.releaseYear, item.developer || item.genres[0] || null].filter(Boolean);
 
-  const actionLabel = item.owned
-    ? `Open ${item.name}`
-    : item.wishlisted
-      ? `${item.name} is on your wishlist`
-      : `Add ${item.name} to wishlist`;
+  const actionLabel = item.owned ? `Open ${item.name}` : `Get ${item.name}`;
 
   return (
     <div
@@ -396,6 +393,35 @@ export function GamesSearchPage() {
     soulseek: true,
   });
   const [grabbingRef, setGrabbingRef] = useState<string | null>(null);
+  const [getModalTarget, setGetModalTarget] = useState<GameGetTarget | null>(null);
+
+  const openGetModal = (item: UnifiedCardItem) => {
+    const targetSystem = item.systemCode || item.systems[0]?.code || system || 'snes';
+    const titleId =
+      item.catalogGameId != null
+        ? String(item.catalogGameId)
+        : item.igdbHit
+          ? `igdb-${item.igdbHit.igdb_id}`
+          : null;
+    setGetModalTarget({
+      title: item.name,
+      system: targetSystem,
+      systemLabel: item.systemLabel,
+      titleId,
+      catalogGameId: item.catalogGameId,
+      igdbId: item.igdbHit?.igdb_id ?? null,
+      coverUrl: item.coverUrl,
+      summary: item.summary,
+      releaseYear: item.releaseYear,
+      developer: item.developer,
+      genres: item.genres,
+      rating: item.rating,
+      owned: item.owned,
+      romsOwned: item.romsOwned,
+      romsTotal: item.romsTotal,
+      wishlisted: item.wishlisted,
+    });
+  };
 
   const [recents, setRecents] = useState<string[]>(() => {
     try {
@@ -1008,6 +1034,44 @@ export function GamesSearchPage() {
               </Notice>
             ) : null}
 
+            {(catalogSearch.data?.companies?.length ?? 0) > 0 ? (
+              <section className={styles.companyShelf} aria-label="Developers and publishers">
+                <div className={styles.sectionHead}>
+                  <h2 className={styles.sectionTitle}>Developers & Publishers</h2>
+                </div>
+                <div className={styles.companyStrip}>
+                  {(catalogSearch.data?.companies ?? []).map((comp) => (
+                    <Link
+                      key={comp.igdb_id ?? comp.name}
+                      to="/games/company/$name"
+                      params={{ name: comp.name }}
+                      className={styles.companyCard}
+                    >
+                      <span
+                        className={`${styles.companyLogo} ${!comp.logo_url ? styles.companyLogoFallback : ''}`}
+                      >
+                        {comp.logo_url ? (
+                          <img src={comp.logo_url} alt="" loading="lazy" />
+                        ) : (
+                          initials(comp.name)
+                        )}
+                      </span>
+                      <span className={styles.companyInfo}>
+                        <span className={styles.companyName}>{comp.name}</span>
+                        <span className={styles.companySub}>
+                          {comp.parent_name
+                            ? `Subsidiary of ${comp.parent_name}`
+                            : comp.game_count > 0
+                              ? `${comp.game_count} game${comp.game_count === 1 ? '' : 's'}`
+                              : 'Game Studio'}
+                        </span>
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+
             <div className={styles.filters} role="group" aria-label="Filter results">
               {(
                 [
@@ -1119,18 +1183,12 @@ export function GamesSearchPage() {
                       </div>
                     </div>
                     <div className={styles.spotlightActions} onClick={(e) => e.stopPropagation()}>
-                      <Button variant="primary" onClick={() => openTitlePage(spotlightItem)}>
+                      <Button variant="primary" onClick={() => openGetModal(spotlightItem)}>
+                        ⤓ Get
+                      </Button>
+                      <Button variant="secondary" onClick={() => openTitlePage(spotlightItem)}>
                         Open page
                       </Button>
-                      {!spotlightItem.owned && !spotlightItem.wishlisted ? (
-                        <Button
-                          variant="secondary"
-                          disabled={wishlistMut.isPending}
-                          onClick={() => wishlistMut.mutate(spotlightItem)}
-                        >
-                          + Wishlist
-                        </Button>
-                      ) : null}
                     </div>
                   </div>
                 ) : null}
@@ -1144,10 +1202,10 @@ export function GamesSearchPage() {
                         actionBusy={wishlistMut.isPending}
                         onOpen={() => openTitlePage(item)}
                         onQuickAction={() => {
-                          if (!item.owned && !item.wishlisted) {
-                            wishlistMut.mutate(item);
-                          } else {
+                          if (item.owned) {
                             openTitlePage(item);
+                          } else {
+                            openGetModal(item);
                           }
                         }}
                       />
@@ -1158,6 +1216,7 @@ export function GamesSearchPage() {
             )}
           </>
         )}
+        <GameGetModal target={getModalTarget} onClose={() => setGetModalTarget(null)} />
       </div>
     </PageFrame>
   );

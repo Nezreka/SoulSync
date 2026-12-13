@@ -26,7 +26,7 @@
     var VIDEO_LANDING = ['video-discover', 'video-dashboard', 'video-search', 'video-library',
         'video-watchlist', 'video-wishlist', 'video-downloads', 'video-calendar', 'video-tools'];
     var VIDEO_ADMIN_ONLY = ['video-import', 'video-settings', 'video-automations'];
-    var GAMES_ADMIN_ONLY = ['games-import', 'games-settings'];
+    var GAMES_ADMIN_ONLY = ['games-import', 'games-settings', 'games-automations'];
     var GAMES_PAGE_PERMS = {
         'games-dashboard': 'games.dashboard',
         'games-search': 'games.search',

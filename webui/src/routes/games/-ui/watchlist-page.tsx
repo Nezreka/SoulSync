@@ -267,7 +267,18 @@ export function GamesWatchlistPage() {
                   </span>
                   <div className={styles.rowMain}>
                     <div className={styles.rowTitleLine}>
-                      <span className={styles.rowTitle}>{item.target}</span>
+                      {item.kind === 'developer' || item.kind === 'publisher' ? (
+                        <Link
+                          to="/games/company/$name"
+                          params={{ name: item.target }}
+                          className={styles.rowTitle}
+                          style={{ textDecoration: 'none' }}
+                        >
+                          {item.target} →
+                        </Link>
+                      ) : (
+                        <span className={styles.rowTitle}>{item.target}</span>
+                      )}
                       <Badge tone="neutral">{item.kind}</Badge>
                       {item.system_code ? (
                         <Badge tone="neutral">{item.system_code.toUpperCase()}</Badge>

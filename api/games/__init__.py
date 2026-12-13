@@ -169,6 +169,7 @@ def create_games_blueprint() -> Blueprint:
 
     from .actions import register_routes as reg_actions
     from .art import register_routes as reg_art
+    from .automations import register_routes as reg_automations
     from .cores import register_routes as reg_cores
     from .dashboard import register_routes as reg_dashboard
     from .downloads import register_routes as reg_downloads
@@ -184,6 +185,7 @@ def create_games_blueprint() -> Blueprint:
     reg_dashboard(bp)
     reg_library(bp)
     reg_art(bp)
+    reg_automations(bp)
     reg_actions(bp)
     reg_wishlist(bp)
     reg_downloads(bp)

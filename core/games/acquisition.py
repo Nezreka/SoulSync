@@ -569,6 +569,53 @@ class GamesAcquisition:
             summary["results"].append({"wishlist_id": item["id"], "game_id": item["game_id"], "outcome": outcome})
         return summary
 
+    def cleanup_wishlist(
+        self,
+        *,
+        system: str | None = None,
+        remove_not_found: bool = False,
+        max_not_found_days: int = 30,
+    ) -> dict[str, Any]:
+        """Remove fulfilled/owned entries (and optionally stale not-found items) from the games wishlist."""
+        items = self.list_wishlist(system=system)
+        now = datetime.now(timezone.utc)
+        removed_owned = 0
+        removed_stale = 0
+        kept = 0
+
+        for item in items:
+            if item["owned"] and not item.get("upgrade_reason"):
+                if self.db.remove_wishlist_item(item["id"]):
+                    removed_owned += 1
+                continue
+            if item.get("status") == "fulfilled":
+                if self.db.remove_wishlist_item(item["id"]):
+                    removed_owned += 1
+                continue
+            if remove_not_found and item.get("status") == "not_found":
+                ts = item.get("last_searched_at") or item.get("updated_at") or item.get("added_at")
+                stale = False
+                if ts:
+                    try:
+                        parsed = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+                        if parsed.tzinfo is None:
+                            parsed = parsed.replace(tzinfo=timezone.utc)
+                        stale = (now - parsed).days >= max(1, int(max_not_found_days))
+                    except ValueError:
+                        stale = False
+                if stale and self.db.remove_wishlist_item(item["id"]):
+                    removed_stale += 1
+                    continue
+            kept += 1
+
+        return {
+            "checked": len(items),
+            "removed_owned": removed_owned,
+            "removed_stale": removed_stale,
+            "removed": removed_owned + removed_stale,
+            "kept": kept,
+        }
+
     # ── DAT Hash-Verification Gate & Filing ─────────────────────────────
     def verify_and_file_download(
         self, download_id: int, downloaded_path: str | Path

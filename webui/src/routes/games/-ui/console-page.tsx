@@ -39,6 +39,7 @@ import {
 import { ownedLabel } from '../-games.format';
 import { CONSOLE_BRAND_RGB, ConsoleWordmark } from './console-logos';
 import styles from './console-page.module.css';
+import { GameGetModal, type GameGetTarget } from './game-get-modal';
 
 type SortKey = 'rating' | 'newest' | 'oldest' | 'title';
 
@@ -233,11 +234,7 @@ function ConsolePosterCard({
           : null;
 
   const metaParts = [card.releaseYear, card.developer || card.genres[0] || null].filter(Boolean);
-  const actionLabel = card.owned
-    ? `Open ${card.name}`
-    : card.wishlisted
-      ? `${card.name} is wishlisted`
-      : `Add ${card.name} to wishlist`;
+  const actionLabel = card.owned ? `Open ${card.name}` : `Get ${card.name}`;
 
   return (
     <div
@@ -318,6 +315,7 @@ function ConsolePosterCard({
 export function GameConsolePage({ system }: { system: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const [getModalTarget, setGetModalTarget] = useState<GameGetTarget | null>(null);
 
   const [queryInput, setQueryInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -953,10 +951,32 @@ export function GameConsolePage({ system }: { system: string }) {
                       busy={wishlistMut.isPending}
                       onOpen={() => openTitle(card)}
                       onAction={() => {
-                        if (!card.owned && !card.wishlisted) {
-                          wishlistMut.mutate(card);
-                        } else {
+                        if (card.owned) {
                           openTitle(card);
+                        } else {
+                          setGetModalTarget({
+                            title: card.name,
+                            system: canonicalCode,
+                            systemLabel: hub.data?.console.name ?? canonicalCode.toUpperCase(),
+                            titleId:
+                              card.catalogGameId != null
+                                ? String(card.catalogGameId)
+                                : card.igdbId != null
+                                  ? `igdb-${card.igdbId}`
+                                  : null,
+                            catalogGameId: card.catalogGameId,
+                            igdbId: card.igdbId,
+                            coverUrl: card.coverUrl,
+                            summary: card.summary,
+                            releaseYear: card.releaseYear,
+                            developer: card.developer,
+                            genres: card.genres,
+                            rating: card.rating,
+                            owned: card.owned,
+                            romsOwned: card.romsOwned,
+                            romsTotal: card.romsTotal,
+                            wishlisted: card.wishlisted,
+                          });
                         }
                       }}
                     />
@@ -1084,6 +1104,7 @@ export function GameConsolePage({ system }: { system: string }) {
             </section>
           </>
         )}
+        <GameGetModal target={getModalTarget} onClose={() => setGetModalTarget(null)} />
       </div>
     </PageFrame>
   );

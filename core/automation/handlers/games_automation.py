@@ -3,6 +3,7 @@
 Registers clean, overlap-guarded handlers mirroring the video/audiobook
 automation idiom:
 - ``games_process_wishlist``  — drain monitored wishlisted games
+- ``games_clean_wishlist``    — prune fulfilled/owned wishlist entries
 - ``games_seeding_sweep``     — release completed game torrents meeting seed goals
 - ``games_scan_watchlist``    — match series/dev/publisher/scene/DAT watches
 - ``games_backup_saves``      — scheduled server-side SRAM backup pass
@@ -21,6 +22,7 @@ logger = get_logger("automation.games")
 
 _locks: dict[str, threading.Lock] = {
     "wishlist": threading.Lock(),
+    "wishlist_cleanup": threading.Lock(),
     "seeding": threading.Lock(),
     "watchlist": threading.Lock(),
     "saves": threading.Lock(),
@@ -74,6 +76,37 @@ def auto_games_process_wishlist(config: Dict[str, Any], deps: AutomationDeps) ->
     finally:
         with _locks["wishlist"]:
             _running["wishlist"] = False
+
+
+def auto_games_clean_wishlist(config: Dict[str, Any], deps: AutomationDeps) -> Dict[str, Any]:
+    automation_id = config.get("_automation_id")
+    with _locks["wishlist_cleanup"]:
+        if _running["wishlist_cleanup"]:
+            return {"status": "completed", "skipped": "already_running", "_manages_own_progress": True}
+        _running["wishlist_cleanup"] = True
+    try:
+        lib = _get_library()
+        deps.update_progress(
+            automation_id, phase="Cleaning up games wishlist…", progress=20,
+            log_line="Pruning fulfilled and owned games from the wishlist", log_type="info",
+        )
+        res = lib.cleanup_wishlist(
+            system=config.get("system") or None,
+            remove_not_found=bool(config.get("remove_not_found", False)),
+            max_not_found_days=int(config.get("max_not_found_days") or 30),
+        )
+        deps.update_progress(
+            automation_id, status="finished", progress=100, phase="Complete",
+            log_line=(
+                f"Checked {res['checked']} game(s): removed {res['removed_owned']} owned/fulfilled"
+                + (f", {res['removed_stale']} stale" if res.get("removed_stale") else "")
+            ),
+            log_type="success" if res.get("removed") else "info",
+        )
+        return {"status": "completed", **res, "_manages_own_progress": True}
+    finally:
+        with _locks["wishlist_cleanup"]:
+            _running["wishlist_cleanup"] = False
 
 
 def auto_games_seeding_sweep(config: Dict[str, Any], deps: AutomationDeps) -> Dict[str, Any]:

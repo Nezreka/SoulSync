@@ -248,6 +248,11 @@ def register_routes(bp):
             payload["igdb_results"] = igdb_hits
             payload["igdb_configured"] = igdb_out["configured"]
             payload["igdb_error"] = igdb_out["error"]
+            try:
+                payload["companies"] = library.search_companies(q, limit=8)
+            except Exception:
+                logger.debug("games company search skipped for %r", q)
+                payload["companies"] = []
             served: list[str] = []
             if results:
                 served.append("DAT Catalog")
@@ -449,8 +454,48 @@ def register_routes(bp):
                 system=system,
                 igdb_id=igdb_id,
                 search_now=bool(body.get("search_now")),
+                region_preference=body.get("region_preference") or None,
+                upgrade_policy=str(body.get("upgrade_policy") or "verified_and_chd"),
             )
         except Exception:
             logger.exception("games title wishlist failed for %r", name)
             return jsonify({"error": "could not wishlist title"}), 500
         return jsonify(res)
+
+    @bp.route("/company/<path:company_ref>", methods=["GET"])
+    @signed_in
+    def games_company_detail(company_ref: str):
+        from . import (
+            art_url,
+            current_games_rating_cap,
+            game_rating_allowed,
+            games_access_gate,
+            get_games_library,
+            setup_gate,
+        )
+
+        denied = games_access_gate()
+        if denied is not None:
+            return denied
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        limit = max(1, min(60, _int_arg("limit", 48)))
+        try:
+            payload = library.company_detail(company_ref, limit=limit)
+        except Exception:
+            logger.exception("games company detail failed for %r", company_ref)
+            return jsonify({"error": "company lookup failed"}), 500
+        if payload is None:
+            return jsonify({"error": "company not found"}), 404
+        cap = current_games_rating_cap()
+        if cap is not None:
+            payload["games"] = [
+                g for g in payload["games"] if game_rating_allowed(g.get("age_rating"), cap)
+            ]
+        for g in payload["games"]:
+            boxart = art_url(g.pop("boxart_path", None))
+            if boxart:
+                g["cover_url"] = boxart
+        return jsonify(payload)

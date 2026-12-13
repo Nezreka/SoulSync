@@ -12,6 +12,7 @@ import type {
   GamesBiosUploadResult,
   GamesChatMessage,
   GamesClientCapability,
+  GamesCompanyDetail,
   GamesConsoleHub,
   GamesCoreItem,
   GamesDashboard,
@@ -119,6 +120,8 @@ export function wishlistGameTitle(body: {
   system: string;
   igdb_id?: number | null;
   search_now?: boolean;
+  region_preference?: string;
+  upgrade_policy?: string;
 }): Promise<{
   mode: 'wishlist' | 'watchlist';
   item?: GamesWishlistItem;
@@ -142,6 +145,16 @@ export function fetchGameConsoleHub(system: string, limit = 36): Promise<GamesCo
   const qs = new URLSearchParams({ limit: String(limit) });
   return readJson<GamesConsoleHub>(
     apiClient.get(`games/console/${encodeURIComponent(system)}?${qs}`),
+  );
+}
+
+export function fetchGameCompanyDetail(
+  companyRef: string,
+  limit = 48,
+): Promise<GamesCompanyDetail> {
+  const qs = new URLSearchParams({ limit: String(limit) });
+  return readJson<GamesCompanyDetail>(
+    apiClient.get(`games/company/${encodeURIComponent(companyRef)}?${qs}`),
   );
 }
 

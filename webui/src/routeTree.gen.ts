@@ -90,6 +90,7 @@ import { Route as ImportMatchKeyRouteImport } from './routes/import/match.$key'
 import { Route as GamesWatchSessionIdRouteImport } from './routes/games/watch/$sessionId'
 import { Route as GamesPlaySessionIdRouteImport } from './routes/games/play/$sessionId'
 import { Route as GamesLibraryGameIdRouteImport } from './routes/games/library/$gameId'
+import { Route as GamesCompanyNameRouteImport } from './routes/games/company.$name'
 import { Route as GamesSystemTitleIdRouteImport } from './routes/games/$system.$titleId'
 import { Route as AudiobooksNarratorNameRouteImport } from './routes/audiobooks/narrator/$name'
 import { Route as AudiobooksAuthorNameRouteImport } from './routes/audiobooks/author/$name'
@@ -512,6 +513,11 @@ const GamesLibraryGameIdRoute = GamesLibraryGameIdRouteImport.update({
   path: '/library/$gameId',
   getParentRoute: () => GamesRouteRoute,
 } as any)
+const GamesCompanyNameRoute = GamesCompanyNameRouteImport.update({
+  id: '/company/$name',
+  path: '/company/$name',
+  getParentRoute: () => GamesRouteRoute,
+} as any)
 const GamesSystemTitleIdRoute = GamesSystemTitleIdRouteImport.update({
   id: '/$system/$titleId',
   path: '/$system/$titleId',
@@ -655,6 +661,7 @@ export interface FileRoutesByFullPath {
   '/audiobooks/author/$name': typeof AudiobooksAuthorNameRoute
   '/audiobooks/narrator/$name': typeof AudiobooksNarratorNameRoute
   '/games/$system/$titleId': typeof GamesSystemTitleIdRoute
+  '/games/company/$name': typeof GamesCompanyNameRoute
   '/games/library/$gameId': typeof GamesLibraryGameIdRoute
   '/games/play/$sessionId': typeof GamesPlaySessionIdRoute
   '/games/watch/$sessionId': typeof GamesWatchSessionIdRoute
@@ -748,6 +755,7 @@ export interface FileRoutesByTo {
   '/audiobooks/author/$name': typeof AudiobooksAuthorNameRoute
   '/audiobooks/narrator/$name': typeof AudiobooksNarratorNameRoute
   '/games/$system/$titleId': typeof GamesSystemTitleIdRoute
+  '/games/company/$name': typeof GamesCompanyNameRoute
   '/games/library/$gameId': typeof GamesLibraryGameIdRoute
   '/games/play/$sessionId': typeof GamesPlaySessionIdRoute
   '/games/watch/$sessionId': typeof GamesWatchSessionIdRoute
@@ -847,6 +855,7 @@ export interface FileRoutesById {
   '/audiobooks/author/$name': typeof AudiobooksAuthorNameRoute
   '/audiobooks/narrator/$name': typeof AudiobooksNarratorNameRoute
   '/games/$system/$titleId': typeof GamesSystemTitleIdRoute
+  '/games/company/$name': typeof GamesCompanyNameRoute
   '/games/library/$gameId': typeof GamesLibraryGameIdRoute
   '/games/play/$sessionId': typeof GamesPlaySessionIdRoute
   '/games/watch/$sessionId': typeof GamesWatchSessionIdRoute
@@ -947,6 +956,7 @@ export interface FileRouteTypes {
     | '/audiobooks/author/$name'
     | '/audiobooks/narrator/$name'
     | '/games/$system/$titleId'
+    | '/games/company/$name'
     | '/games/library/$gameId'
     | '/games/play/$sessionId'
     | '/games/watch/$sessionId'
@@ -1040,6 +1050,7 @@ export interface FileRouteTypes {
     | '/audiobooks/author/$name'
     | '/audiobooks/narrator/$name'
     | '/games/$system/$titleId'
+    | '/games/company/$name'
     | '/games/library/$gameId'
     | '/games/play/$sessionId'
     | '/games/watch/$sessionId'
@@ -1138,6 +1149,7 @@ export interface FileRouteTypes {
     | '/audiobooks/author/$name'
     | '/audiobooks/narrator/$name'
     | '/games/$system/$titleId'
+    | '/games/company/$name'
     | '/games/library/$gameId'
     | '/games/play/$sessionId'
     | '/games/watch/$sessionId'
@@ -1777,6 +1789,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof GamesLibraryGameIdRouteImport
       parentRoute: typeof GamesRouteRoute
     }
+    '/games/company/$name': {
+      id: '/games/company/$name'
+      path: '/company/$name'
+      fullPath: '/games/company/$name'
+      preLoaderRoute: typeof GamesCompanyNameRouteImport
+      parentRoute: typeof GamesRouteRoute
+    }
     '/games/$system/$titleId': {
       id: '/games/$system/$titleId'
       path: '/$system/$titleId'
@@ -1916,6 +1935,7 @@ interface GamesRouteRouteChildren {
   GamesWishlistRoute: typeof GamesWishlistRoute
   GamesIndexRoute: typeof GamesIndexRoute
   GamesSystemTitleIdRoute: typeof GamesSystemTitleIdRoute
+  GamesCompanyNameRoute: typeof GamesCompanyNameRoute
   GamesLibraryGameIdRoute: typeof GamesLibraryGameIdRoute
   GamesPlaySessionIdRoute: typeof GamesPlaySessionIdRoute
   GamesWatchSessionIdRoute: typeof GamesWatchSessionIdRoute
@@ -1932,6 +1952,7 @@ const GamesRouteRouteChildren: GamesRouteRouteChildren = {
   GamesWishlistRoute: GamesWishlistRoute,
   GamesIndexRoute: GamesIndexRoute,
   GamesSystemTitleIdRoute: GamesSystemTitleIdRoute,
+  GamesCompanyNameRoute: GamesCompanyNameRoute,
   GamesLibraryGameIdRoute: GamesLibraryGameIdRoute,
   GamesPlaySessionIdRoute: GamesPlaySessionIdRoute,
   GamesWatchSessionIdRoute: GamesWatchSessionIdRoute,

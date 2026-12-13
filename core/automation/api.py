@@ -188,8 +188,16 @@ def _attach_playlists(automations: list[dict], database) -> list[dict]:
     return automations
 
 
-def _is_video(auto: dict) -> bool:
-    return auto.get('owned_by') == 'video' or str(auto.get('action_type') or '').startswith('video_')
+def _side_of(auto: dict) -> str:
+    owner = auto.get('owned_by')
+    if owner in ('video', 'games'):
+        return owner
+    action = str(auto.get('action_type') or '')
+    if action.startswith('video_'):
+        return 'video'
+    if action.startswith('games_'):
+        return 'games'
+    return 'music'
 
 
 ACTIVITY_DAYS = 7
@@ -202,8 +210,9 @@ def get_activity(database, profile_id: int, *, side: str = 'music', now=None) ->
     ones, on one side of the app. ``recent`` leads with trouble."""
     from datetime import datetime, timedelta, timezone
     now = now or datetime.now(timezone.utc)
+    wanted_side = side if side in ('video', 'games') else 'music'
     mine = {int(a['id']): a for a in database.get_automations(profile_id)
-            if _is_video(a) == (side == 'video')}
+            if _side_of(a) == wanted_side}
     recent, day_rows = database.get_automation_activity(
         (now - timedelta(hours=24)).isoformat(),
         (now - timedelta(days=ACTIVITY_DAYS)).isoformat())

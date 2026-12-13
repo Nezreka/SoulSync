@@ -12,6 +12,7 @@ are thin adapters over this layer.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -732,6 +733,8 @@ class GamesLibrary:
         system: str,
         igdb_id: int | None = None,
         search_now: bool = False,
+        region_preference: str | None = None,
+        upgrade_policy: str = "verified_and_chd",
     ) -> dict:
         """Add a game to the Games Wishlist, creating a tracked game entry if no DAT row exists yet."""
         from core.games.igdb import PLATFORM_LABELS
@@ -800,9 +803,295 @@ class GamesLibrary:
                 conn.commit()
 
         assert catalog_id is not None
-        item = self.add_wishlist_item(catalog_id)
+        item = self.add_wishlist_item(
+            catalog_id,
+            region_preference=region_preference,
+            upgrade_policy=upgrade_policy,
+        )
         search_res = self.search_wishlist_item(item["id"]) if search_now else None
         return {"mode": "wishlist", "item": item, "search": search_res}
+
+    def company_detail(self, company_ref: str, *, limit: int = 48) -> dict | None:
+        """Developer/Publisher studio page payload with parent, subsidiaries, retro games & watchlist state."""
+        from core.games.igdb import PLATFORM_ID_TO_SYSTEM, PLATFORM_LABELS, IGDBClient
+
+        clean_ref = (company_ref or "").strip()
+        if not clean_ref:
+            return None
+
+        igdb_data: dict | None = None
+        igdb_error: str | None = None
+        client_id = self.settings.igdb_client_id
+        client_secret = self.settings.igdb_client_secret
+        if client_id and client_secret:
+            try:
+                igdb_data = IGDBClient(client_id, client_secret).get_company(
+                    clean_ref, limit=limit
+                )
+            except Exception as exc:
+                logger.warning("IGDB company lookup failed for %r: %s", clean_ref, exc)
+                igdb_error = str(exc)
+
+        company_name = (igdb_data or {}).get("name") or clean_ref
+        name_low = company_name.casefold()
+
+        # Check local watchlist status for this company as developer and/or publisher
+        watches = self.watchlist.list_watches()
+        dev_watch = next(
+            (
+                w
+                for w in watches
+                if w.get("kind") == "developer"
+                and str(w.get("target") or "").strip().casefold() == name_low
+            ),
+            None,
+        )
+        pub_watch = next(
+            (
+                w
+                for w in watches
+                if w.get("kind") == "publisher"
+                and str(w.get("target") or "").strip().casefold() == name_low
+            ),
+            None,
+        )
+
+        # Build ownership & wishlist lookups from local games_library.db
+        owned_by_igdb: dict[int, dict] = {}
+        local_company_games: list[dict] = []
+        with self.db.connect() as conn:
+            wish_rows = conn.execute("SELECT game_id FROM game_wishlist").fetchall()
+            wishlisted_ids = {int(r["game_id"]) for r in wish_rows}
+
+            local_rows = conn.execute(
+                "SELECT g.id, g.name, g.region, s.code AS system, s.name AS system_name, "
+                "m.igdb_id, m.summary, m.release_date, m.developer, m.publisher, "
+                "m.rating, m.age_rating, m.genres, m.coop, "
+                "(SELECT COUNT(*) FROM game_roms r WHERE r.game_id = g.id) AS roms_total, "
+                "(SELECT COUNT(DISTINCT ofi.rom_id) FROM game_owned_files ofi "
+                " JOIN game_roms r ON r.id = ofi.rom_id WHERE r.game_id = g.id) AS roms_owned, "
+                "(SELECT a.local_path FROM game_art a WHERE a.game_id = g.id AND a.kind = 'boxart' LIMIT 1) "
+                " AS boxart_path "
+                "FROM games g "
+                "JOIN game_systems s ON s.id = g.system_id "
+                "LEFT JOIN game_metadata m ON m.game_id = g.id"
+            ).fetchall()
+
+        for r in local_rows:
+            d = dict(r)
+            roms_total = int(d.get("roms_total") or 0)
+            roms_owned = int(d.get("roms_owned") or 0)
+            owned = roms_total > 0 and roms_owned >= roms_total
+            raw_genres = d.get("genres")
+            parsed_genres: list[str] = []
+            if isinstance(raw_genres, str) and raw_genres.strip():
+                try:
+                    loaded = json.loads(raw_genres)
+                    if isinstance(loaded, list):
+                        parsed_genres = [str(x) for x in loaded if x]
+                except ValueError:
+                    parsed_genres = [x.strip() for x in raw_genres.split(",") if x.strip()]
+            entry = {
+                "catalog_game_id": int(d["id"]),
+                "name": d["name"],
+                "system": str(d["system"]).lower(),
+                "system_name": d["system_name"],
+                "owned": owned,
+                "roms_owned": roms_owned,
+                "roms_total": roms_total,
+                "wishlisted": int(d["id"]) in wishlisted_ids,
+                "boxart_path": d.get("boxart_path"),
+                "igdb_id": d.get("igdb_id"),
+                "summary": d.get("summary"),
+                "release_date": d.get("release_date"),
+                "developer": d.get("developer"),
+                "publisher": d.get("publisher"),
+                "rating": d.get("rating"),
+                "age_rating": d.get("age_rating"),
+                "coop": bool(d.get("coop")),
+                "genres": parsed_genres,
+            }
+            if d.get("igdb_id") is not None:
+                prev = owned_by_igdb.get(int(d["igdb_id"]))
+                if prev is None or (owned and not prev["owned"]):
+                    owned_by_igdb[int(d["igdb_id"])] = entry
+
+            dev_match = name_low in str(d.get("developer") or "").casefold()
+            pub_match = name_low in str(d.get("publisher") or "").casefold()
+            if dev_match or pub_match:
+                roles: list[str] = []
+                if dev_match:
+                    roles.append("developer")
+                if pub_match:
+                    roles.append("publisher")
+                entry["company_roles"] = roles
+                local_company_games.append(entry)
+
+        if igdb_data is None and not local_company_games:
+            return None
+
+        merged_games: list[dict] = []
+        seen_igdb: set[int] = set()
+        for g in (igdb_data or {}).get("games") or []:
+            iid = int(g["igdb_id"])
+            seen_igdb.add(iid)
+            retro_systems = []
+            for pid in g.get("platforms") or []:
+                code = PLATFORM_ID_TO_SYSTEM.get(int(pid))
+                if code and not any(x["code"] == code for x in retro_systems):
+                    retro_systems.append({"code": code, "label": PLATFORM_LABELS.get(code, code.upper())})
+            if not retro_systems:
+                continue
+            local = owned_by_igdb.get(iid)
+            primary_sys = local["system"] if local else retro_systems[0]["code"]
+            merged_games.append({
+                "igdb_id": iid,
+                "catalog_game_id": local["catalog_game_id"] if local else None,
+                "name": g["name"],
+                "summary": g.get("summary"),
+                "cover_url": g.get("cover_url"),
+                "boxart_path": local["boxart_path"] if local else None,
+                "release_date": g.get("release_date"),
+                "developer": g.get("developer"),
+                "publisher": g.get("publisher"),
+                "genres": g.get("genres") or [],
+                "rating": g.get("rating"),
+                "age_rating": g.get("age_rating"),
+                "coop": bool(g.get("coop")),
+                "systems": retro_systems,
+                "primary_system": primary_sys,
+                "primary_system_label": PLATFORM_LABELS.get(primary_sys, primary_sys.upper()),
+                "owned": local["owned"] if local else False,
+                "roms_owned": local["roms_owned"] if local else 0,
+                "roms_total": local["roms_total"] if local else 0,
+                "wishlisted": local["wishlisted"] if local else False,
+                "roles": g.get("company_roles") or [],
+            })
+
+        for loc in local_company_games:
+            if loc.get("igdb_id") and int(loc["igdb_id"]) in seen_igdb:
+                continue
+            sys_code = loc["system"]
+            sys_label = PLATFORM_LABELS.get(sys_code, loc["system_name"] or sys_code.upper())
+            merged_games.append({
+                "igdb_id": loc.get("igdb_id"),
+                "catalog_game_id": loc["catalog_game_id"],
+                "name": loc["name"],
+                "summary": loc.get("summary"),
+                "cover_url": None,
+                "boxart_path": loc.get("boxart_path"),
+                "release_date": loc.get("release_date"),
+                "developer": loc.get("developer"),
+                "publisher": loc.get("publisher"),
+                "genres": loc.get("genres") or [],
+                "rating": loc.get("rating"),
+                "age_rating": loc.get("age_rating"),
+                "coop": bool(loc.get("coop")),
+                "systems": [{"code": sys_code, "label": sys_label}],
+                "primary_system": sys_code,
+                "primary_system_label": sys_label,
+                "owned": loc["owned"],
+                "roms_owned": loc["roms_owned"],
+                "roms_total": loc["roms_total"],
+                "wishlisted": loc["wishlisted"],
+                "roles": loc.get("company_roles") or [],
+            })
+
+        console_counts: dict[str, dict] = {}
+        for g in merged_games:
+            for s in g["systems"]:
+                c = console_counts.setdefault(
+                    s["code"], {"code": s["code"], "label": s["label"], "count": 0}
+                )
+                c["count"] += 1
+
+        developed_count = sum(1 for g in merged_games if "developer" in g["roles"])
+        published_count = sum(1 for g in merged_games if "publisher" in g["roles"])
+        owned_count = sum(1 for g in merged_games if g["owned"])
+
+        return {
+            "company": {
+                "igdb_id": (igdb_data or {}).get("igdb_id"),
+                "name": company_name,
+                "slug": (igdb_data or {}).get("slug"),
+                "description": (igdb_data or {}).get("description"),
+                "founded_year": (igdb_data or {}).get("founded_year"),
+                "logo_url": (igdb_data or {}).get("logo_url"),
+                "parent": (igdb_data or {}).get("parent"),
+                "subsidiaries": (igdb_data or {}).get("subsidiaries") or [],
+                "websites": (igdb_data or {}).get("websites") or [],
+            },
+            "watchlist": {
+                "developer_watched": dev_watch is not None,
+                "developer_watch_id": dev_watch["id"] if dev_watch else None,
+                "publisher_watched": pub_watch is not None,
+                "publisher_watch_id": pub_watch["id"] if pub_watch else None,
+            },
+            "stats": {
+                "total_games": len(merged_games),
+                "developed_count": developed_count,
+                "published_count": published_count,
+                "owned_games": owned_count,
+            },
+            "consoles": sorted(console_counts.values(), key=lambda x: (-x["count"], x["label"])),
+            "games": merged_games,
+            "igdb_error": igdb_error,
+        }
+
+    def search_companies(self, query: str, *, limit: int = 8) -> list[dict]:
+        """Search developers & publishers across IGDB and local catalog metadata."""
+        from core.games.igdb import IGDBClient
+
+        clean = (query or "").strip()
+        if len(clean) < 2:
+            return []
+
+        results: list[dict] = []
+        seen_names: set[str] = set()
+        client_id = self.settings.igdb_client_id
+        client_secret = self.settings.igdb_client_secret
+        if client_id and client_secret:
+            try:
+                for hit in IGDBClient(client_id, client_secret).search_companies(clean, limit=limit):
+                    key = hit["name"].casefold()
+                    if key not in seen_names:
+                        seen_names.add(key)
+                        results.append(hit)
+            except Exception as exc:
+                logger.debug("IGDB company search failed for %r: %s", clean, exc)
+
+        # Merge any local DAT catalog developers/publishers not already present
+        like = f"%{clean}%"
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT developer, publisher FROM game_metadata "
+                "WHERE developer LIKE ? OR publisher LIKE ? LIMIT 100",
+                (like, like),
+            ).fetchall()
+        counts: dict[str, int] = {}
+        display_names: dict[str, str] = {}
+        low = clean.casefold()
+        for r in rows:
+            for col in ("developer", "publisher"):
+                val = str(r[col] or "").strip()
+                if val and low in val.casefold():
+                    k = val.casefold()
+                    counts[k] = counts.get(k, 0) + 1
+                    display_names.setdefault(k, val)
+        for k, cnt in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])):
+            if k in seen_names:
+                continue
+            seen_names.add(k)
+            results.append({
+                "igdb_id": None,
+                "name": display_names[k],
+                "slug": None,
+                "logo_url": None,
+                "parent_name": None,
+                "founded_year": None,
+                "game_count": cnt,
+            })
+        return results[: max(1, min(12, int(limit)))]
 
     # ── P2 acquisition / wishlist / downloads ──────────────────────────
     @property
@@ -847,6 +1136,19 @@ class GamesLibrary:
 
     def process_wishlist(self, *, system: str | None = None) -> dict:
         return self.acquisition.process_wishlist(system=system)
+
+    def cleanup_wishlist(
+        self,
+        *,
+        system: str | None = None,
+        remove_not_found: bool = False,
+        max_not_found_days: int = 30,
+    ) -> dict:
+        return self.acquisition.cleanup_wishlist(
+            system=system,
+            remove_not_found=remove_not_found,
+            max_not_found_days=max_not_found_days,
+        )
 
     def games_downloads_overview(
         self,

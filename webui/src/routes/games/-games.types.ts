@@ -611,9 +611,20 @@ export interface GamesIgdbSearchHit {
   wishlist_id: number | null;
 }
 
+export interface GamesCompanySearchHit {
+  igdb_id: number | null;
+  name: string;
+  slug: string | null;
+  logo_url: string | null;
+  parent_name: string | null;
+  founded_year: number | null;
+  game_count: number;
+}
+
 export interface GamesSearchResponse {
   results: GamesLibraryItem[];
   igdb_results?: GamesIgdbSearchHit[];
+  companies?: GamesCompanySearchHit[];
   igdb_configured?: boolean;
   igdb_error?: string | null;
   served_by?: string[];
@@ -808,4 +819,63 @@ export interface GamesConsoleHub {
   igdb_error: string | null;
   cores: GamesCoreItem[];
   bios: GamesBiosSystem;
+}
+
+export interface GamesCompanyRef {
+  igdb_id: number;
+  name: string;
+  slug: string | null;
+  logo_url: string | null;
+}
+
+export interface GamesCompanyGame {
+  igdb_id: number | null;
+  catalog_game_id: number | null;
+  name: string;
+  summary: string | null;
+  cover_url: string | null;
+  release_date: string | null;
+  developer: string | null;
+  publisher: string | null;
+  genres: string[];
+  rating: number | null;
+  age_rating: string | null;
+  coop: boolean;
+  systems: Array<{ code: string; label: string }>;
+  primary_system: string;
+  primary_system_label: string;
+  owned: boolean;
+  roms_owned: number;
+  roms_total: number;
+  wishlisted: boolean;
+  roles: string[];
+}
+
+export interface GamesCompanyDetail {
+  company: {
+    igdb_id: number | null;
+    name: string;
+    slug: string | null;
+    description: string | null;
+    founded_year: number | null;
+    logo_url: string | null;
+    parent: GamesCompanyRef | null;
+    subsidiaries: GamesCompanyRef[];
+    websites: Array<{ label: string; url: string }>;
+  };
+  watchlist: {
+    developer_watched: boolean;
+    developer_watch_id: number | null;
+    publisher_watched: boolean;
+    publisher_watch_id: number | null;
+  };
+  stats: {
+    total_games: number;
+    developed_count: number;
+    published_count: number;
+    owned_games: number;
+  };
+  consoles: Array<{ code: string; label: string; count: number }>;
+  games: GamesCompanyGame[];
+  igdb_error: string | null;
 }

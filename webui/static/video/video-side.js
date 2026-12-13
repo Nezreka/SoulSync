@@ -591,7 +591,7 @@
         if (clean === '/games' || clean.indexOf('/games/') === 0) return true;
         var media = null;
         try { media = new URLSearchParams(search || '').get('media'); } catch (e) { media = null; }
-        return (clean === '/active-downloads' || clean === '/settings') && media === 'games';
+        return (clean === '/active-downloads' || clean === '/settings' || clean === '/automations') && media === 'games';
     }
 
     function isGamesPath() {
@@ -614,6 +614,8 @@
         var matched = '/games';
         if (curPath === '/active-downloads' && media === 'games') {
             matched = '/active-downloads?media=games';
+        } else if (curPath === '/automations' && media === 'games') {
+            matched = '/automations?media=games';
         } else if ((curPath === '/settings' && media === 'games') || curPath.indexOf('/games/settings') === 0) {
             matched = '/settings?media=games';
         } else if (curPath.indexOf('/games/search') === 0) {

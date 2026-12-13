@@ -2147,11 +2147,15 @@ const SHARED_VIDEO_VIEWS = {
 };
 
 function isPageAccessAllowed(pageId, search) {
-    const view = SHARED_VIDEO_VIEWS[pageId];
     let media = null;
-    if (view) {
-        try { media = new URLSearchParams(search || '').get('media'); } catch (e) { media = null; }
+    try { media = new URLSearchParams(search || '').get('media'); } catch (e) { media = null; }
+    if (media === 'games' && (pageId === 'automations' || pageId === 'settings' || pageId === 'active-downloads')) {
+        if (!currentProfile || currentProfile.id === 1 || currentProfile.is_admin) return true;
+        if (pageId === 'automations' || pageId === 'settings') return false;
+        const nav = window.SoulSyncProfileNav;
+        return nav && nav.navButtonVisible ? nav.navButtonVisible(currentProfile, 'games-downloads', 'games') : true;
     }
+    const view = SHARED_VIDEO_VIEWS[pageId];
     if (!view || view.media.indexOf(media) === -1) return isPageAllowed(pageId);
     if (profileAllowedSides() === 'music') return false;
     if (view.adminOnly) return !currentProfile || !!currentProfile.is_admin || currentProfile.id === 1;

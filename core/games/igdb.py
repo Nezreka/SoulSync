@@ -36,6 +36,7 @@ logger = get_logger("games_igdb")
 
 TOKEN_URL = "https://id.twitch.tv/oauth2/token"
 API_URL = "https://api.igdb.com/v4/games"
+COMPANIES_URL = "https://api.igdb.com/v4/companies"
 
 # IGDB's published ceiling is 4 requests/second; stay politely under it.
 DEFAULT_MIN_INTERVAL = 0.30
@@ -738,3 +739,254 @@ class IGDBClient:
         logger.debug("IGDB: no exact/slug match for %r among %d candidates",
                      title, len(candidates))
         return None
+
+    def _igdb_post(self, url: str, body: str) -> list[dict]:
+        """Execute one Apicalypse POST with automatic 401 token refresh."""
+        for attempt in range(2):
+            response = self._request(
+                "POST",
+                url,
+                data=body.encode("utf-8"),
+                headers={
+                    "Client-ID": self.client_id or "",
+                    "Authorization": f"Bearer {self._access_token()}",
+                    "Accept": "application/json",
+                },
+            )
+            if response.status_code == 401 and attempt == 0:
+                self._token = None
+                self._token_expires_at = 0.0
+                continue
+            if response.status_code != 200:
+                raise HttpError(
+                    f"IGDB answered HTTP {response.status_code}",
+                    response.status_code,
+                )
+            return [row for row in (response.json() or []) if isinstance(row, dict)]
+        raise AuthError("IGDB rejected a freshly issued token")  # pragma: no cover
+
+    def get_company(self, company_ref: str | int, *, limit: int = 48) -> dict | None:
+        """Fetch an IGDB company/studio profile with parent, subsidiaries, and retro games."""
+        if not self.enabled:
+            raise NotConfiguredError("IGDB credentials are not configured")
+
+        raw_ref = str(company_ref or "").strip()
+        if not raw_ref:
+            return None
+
+        comp_fields = (
+            "id, name, slug, description, country, start_date, logo.url, "
+            "parent.id, parent.name, parent.slug, parent.logo.url, "
+            "websites.category, websites.url, developed, published"
+        )
+        rows: list[dict] = []
+        if raw_ref.isdigit():
+            rows = self._igdb_post(
+                COMPANIES_URL,
+                f"fields {comp_fields}; where id = {int(raw_ref)}; limit 1;",
+            )
+        else:
+            escaped = raw_ref.replace("\\", "\\\\").replace('"', '\\"')
+            slug = _slugify(raw_ref)
+            rows = self._igdb_post(
+                COMPANIES_URL,
+                f'fields {comp_fields}; where name ~ "{escaped}" | slug = "{slug}"; limit 10;',
+            )
+            if not rows:
+                rows = self._igdb_post(
+                    COMPANIES_URL,
+                    f'fields {comp_fields}; where name ~ *"{escaped}"*; limit 15;',
+                )
+
+        if not rows:
+            return None
+
+        wanted_low = raw_ref.casefold()
+        wanted_slug = _slugify(raw_ref)
+        company = rows[0]
+        if not raw_ref.isdigit() and len(rows) > 1:
+            exact = [
+                r
+                for r in rows
+                if str(r.get("name") or "").strip().casefold() == wanted_low
+                or str(r.get("slug") or "").strip().casefold() == wanted_slug
+            ]
+            if exact:
+                # Prefer the entry with logo/description or more developed/published games
+                exact.sort(
+                    key=lambda r: (
+                        bool(r.get("logo")),
+                        bool(r.get("description")),
+                        len(r.get("developed") or []) + len(r.get("published") or []),
+                    ),
+                    reverse=True,
+                )
+                company = exact[0]
+            else:
+                rows.sort(
+                    key=lambda r: (
+                        len(r.get("developed") or []) + len(r.get("published") or []),
+                        bool(r.get("logo")),
+                    ),
+                    reverse=True,
+                )
+                company = rows[0]
+
+        cid = int(company["id"])
+        logo_url = None
+        if isinstance(company.get("logo"), dict) and company["logo"].get("url"):
+            logo_url = _igdb_img(company["logo"]["url"], "t_logo_med")
+
+        parent_obj = None
+        raw_parent = company.get("parent")
+        if isinstance(raw_parent, dict) and raw_parent.get("id"):
+            p_logo = None
+            if isinstance(raw_parent.get("logo"), dict) and raw_parent["logo"].get("url"):
+                p_logo = _igdb_img(raw_parent["logo"]["url"], "t_logo_med")
+            parent_obj = {
+                "igdb_id": int(raw_parent["id"]),
+                "name": str(raw_parent.get("name") or "").strip(),
+                "slug": raw_parent.get("slug"),
+                "logo_url": p_logo,
+            }
+
+        subsidiaries: list[dict] = []
+        try:
+            sub_rows = self._igdb_post(
+                COMPANIES_URL,
+                f"fields id, name, slug, logo.url; where parent = {cid}; sort name asc; limit 40;",
+            )
+            for s in sub_rows:
+                s_logo = None
+                if isinstance(s.get("logo"), dict) and s["logo"].get("url"):
+                    s_logo = _igdb_img(s["logo"]["url"], "t_logo_med")
+                if s.get("name"):
+                    subsidiaries.append({
+                        "igdb_id": int(s["id"]),
+                        "name": str(s["name"]).strip(),
+                        "slug": s.get("slug"),
+                        "logo_url": s_logo,
+                    })
+        except Exception:
+            logger.debug("IGDB subsidiary lookup failed for company %s", cid)
+
+        developed_ids = {int(x) for x in (company.get("developed") or []) if isinstance(x, int)}
+        published_ids = {int(x) for x in (company.get("published") or []) if isinstance(x, int)}
+        all_game_ids = sorted(developed_ids | published_ids)
+
+        clamped = max(1, min(60, int(limit)))
+        retro_pids = ",".join(str(pid) for pid in sorted(PLATFORM_IDS.values()))
+        games: list[dict] = []
+        if all_game_ids:
+            # Query up to 250 candidate game IDs filtered strictly to supported retro platforms
+            chunk = all_game_ids[:250]
+            ids_str = ",".join(str(gid) for gid in chunk)
+            try:
+                game_rows = self._igdb_post(
+                    API_URL,
+                    (
+                        f"fields {_FIELDS}; "
+                        f"where id = ({ids_str}) & platforms = ({retro_pids}) & version_parent = null; "
+                        f"sort total_rating desc; limit {clamped};"
+                    ),
+                )
+                for grow in game_rows:
+                    parsed = _parse_game(grow)
+                    gid = int(parsed["igdb_id"])
+                    roles: list[str] = []
+                    if gid in developed_ids:
+                        roles.append("developer")
+                    if gid in published_ids:
+                        roles.append("publisher")
+                    parsed["company_roles"] = roles
+                    games.append(parsed)
+            except Exception:
+                logger.debug("IGDB company games lookup failed for company %s", cid)
+
+        websites: list[dict] = []
+        for w in company.get("websites") or []:
+            if isinstance(w, dict) and w.get("url"):
+                cat = w.get("category")
+                websites.append({
+                    "label": _WEBSITE_LABELS.get(cat, "Website"),
+                    "url": str(w["url"]),
+                })
+
+        start_year = None
+        if isinstance(company.get("start_date"), (int, float)):
+            try:
+                start_year = datetime.fromtimestamp(
+                    int(company["start_date"]), tz=timezone.utc
+                ).year
+            except (OverflowError, OSError, ValueError):
+                start_year = None
+
+        return {
+            "igdb_id": cid,
+            "name": str(company.get("name") or raw_ref).strip(),
+            "slug": company.get("slug"),
+            "description": (company.get("description") or "").strip() or None,
+            "founded_year": start_year,
+            "logo_url": logo_url,
+            "parent": parent_obj,
+            "subsidiaries": subsidiaries,
+            "websites": websites,
+            "games": games,
+        }
+
+    def search_companies(self, query: str, *, limit: int = 8) -> list[dict]:
+        """Search IGDB companies (developers & publishers) matching a query string."""
+        if not self.enabled:
+            raise NotConfiguredError("IGDB credentials are not configured")
+        clean = (query or "").strip()
+        if len(clean) < 2:
+            return []
+        escaped = clean.replace("\\", "\\\\").replace('"', '\\"')
+        rows = self._igdb_post(
+            COMPANIES_URL,
+            (
+                "fields id, name, slug, logo.url, start_date, parent.name, developed, published; "
+                f'where name ~ *"{escaped}"*; limit 24;'
+            ),
+        )
+        low = clean.casefold()
+        out: list[dict] = []
+        for r in rows:
+            name = str(r.get("name") or "").strip()
+            if not name:
+                continue
+            dev_n = len(r.get("developed") or [])
+            pub_n = len(r.get("published") or [])
+            total_n = dev_n + pub_n
+            if total_n == 0 and name.casefold() != low:
+                continue
+            logo_url = None
+            if isinstance(r.get("logo"), dict) and r["logo"].get("url"):
+                logo_url = _igdb_img(r["logo"]["url"], "t_logo_med")
+            parent_name = None
+            if isinstance(r.get("parent"), dict) and r["parent"].get("name"):
+                parent_name = str(r["parent"]["name"]).strip()
+            founded = None
+            if isinstance(r.get("start_date"), (int, float)):
+                try:
+                    founded = datetime.fromtimestamp(int(r["start_date"]), tz=timezone.utc).year
+                except (OverflowError, OSError, ValueError):
+                    founded = None
+            out.append({
+                "igdb_id": int(r["id"]),
+                "name": name,
+                "slug": r.get("slug"),
+                "logo_url": logo_url,
+                "parent_name": parent_name,
+                "founded_year": founded,
+                "game_count": total_n,
+                "_rank": (
+                    2 if name.casefold() == low else 1 if name.casefold().startswith(low) else 0,
+                    bool(logo_url),
+                    total_n,
+                ),
+            })
+        out.sort(key=lambda x: x["_rank"], reverse=True)
+        for item in out:
+            item.pop("_rank", None)
+        return out[: max(1, min(12, int(limit)))]

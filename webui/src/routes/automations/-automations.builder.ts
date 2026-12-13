@@ -19,8 +19,12 @@ export const VIDEO_BUILDING_CLASS = 'vauto-building';
 
 type ShowBuilder = (automationId?: number) => unknown;
 
-function showKey(side: AutomationsSide): 'showAutomationBuilder' | 'showVideoAutomationBuilder' {
-  return side === 'video' ? 'showVideoAutomationBuilder' : 'showAutomationBuilder';
+function showKey(
+  side: AutomationsSide,
+): 'showAutomationBuilder' | 'showVideoAutomationBuilder' | 'showGamesAutomationBuilder' {
+  if (side === 'video') return 'showVideoAutomationBuilder';
+  if (side === 'games') return 'showGamesAutomationBuilder';
+  return 'showAutomationBuilder';
 }
 
 /** Give the screen to the vanilla container that holds this side's builder. */
