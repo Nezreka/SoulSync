@@ -123,6 +123,7 @@ def preview(progress: Optional[Callable[[int, int], None]] = None) -> Dict[str, 
     caller can report a live count. Pure read — never mutates."""
     from api.video import get_video_db
     from core.video import organization
+    from core.video.file_ops import same_path
     from core.video.library_paths import file_quality
     from core.video.path_resolver import resolve_video_file_path, video_base_dirs
     db = get_video_db()
@@ -185,7 +186,7 @@ def preview(progress: Optional[Callable[[int, int], None]] = None) -> Dict[str, 
         ext = os.path.splitext(local)[1]
         fields = dict(fields, quality=file_quality(fields.get("quality"), local))
         proposed = organization.render_path(kind, base, fields, named, ext)["path"]
-        if os.path.normpath(proposed) != os.path.normpath(local):
+        if not same_path(proposed, local):
             if organization.missing_ids(kind, fields, named):
                 held += 1
                 return   # no stored id: renaming now would strip the '{imdb-...}' it may carry

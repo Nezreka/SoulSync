@@ -272,6 +272,8 @@ export interface FileActions {
   onUpgrade?: (f: LibraryFile) => void;
   /** a show's file can be handed to another episode */
   onReassign?: (f: LibraryFile) => void;
+  /** one copy of a movie to another library or drive, the others stay (#2656) */
+  onMoveCopy?: (f: LibraryFile) => void;
 }
 
 function fileMenu(f: LibraryFile, a: FileActions): ActionMenuItem[] {
@@ -308,6 +310,15 @@ function fileMenu(f: LibraryFile, a: FileActions): ActionMenuItem[] {
           ? 'Already named by your template'
           : undefined,
       onSelect: () => a.onRename(f),
+    });
+  }
+  if (a.canManage && a.onMoveCopy) {
+    items.push({
+      key: 'move-copy',
+      label: 'Move this copy…',
+      disabled: !reachable,
+      title: !reachable ? "SoulSync can't reach this file" : undefined,
+      onSelect: () => a.onMoveCopy?.(f),
     });
   }
   if (a.canManage && a.onReassign) {
@@ -860,6 +871,7 @@ function MovieView({
   const fresh = useFreshness('movie', data.id, reload);
   const [copies, setCopies] = useState(false);
   const [aiSubs, setAiSubs] = useState(false);
+  const [movingCopy, setMovingCopy] = useState<LibraryFile | null>(null);
   const [busy, setBusy] = useState(false);
   const best = data.files.find((f) => f.best) ?? data.files[0];
   const q = data.quality;
@@ -874,6 +886,7 @@ function MovieView({
       : undefined,
     onUpgrade: b.manualSearch ? () => b.manualSearch?.('movie') : undefined,
     onAiSubtitles: () => setAiSubs(true),
+    onMoveCopy: data.files.length > 1 ? (f) => setMovingCopy(f) : undefined,
   };
 
   const upgrade = async () => {
@@ -1084,6 +1097,14 @@ function MovieView({
           </span>
         </div>
         <FileCards files={data.files} actions={actions} label="File" />
+        {movingCopy ? (
+          <MoveTitleDialog
+            kind="movie"
+            id={data.id}
+            fileIds={[movingCopy.id]}
+            onClose={() => setMovingCopy(null)}
+          />
+        ) : null}
       </section>
 
       {data.files.length ? (

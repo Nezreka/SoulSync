@@ -1416,6 +1416,34 @@
   color: var(--text-1);
 }
 
+/* the rename preview (#2660): a check to leave a file out, then its paths */
+.changes li.renameRow {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.renamePaths {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.renameWhat {
+  color: var(--fg-a55);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+
+.renameTemplate {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  word-break: break-all;
+}
+
 .options {
   display: flex;
   flex-direction: column;

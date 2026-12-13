@@ -725,6 +725,7 @@ export function ManagerPage() {
               view={view}
               ids={[...selected]}
               facets={facets}
+              videoLibrary={filters.video_library}
               onClear={() => setSelected(new Set())}
               onDone={(done) => {
                 setSelected(new Set());
