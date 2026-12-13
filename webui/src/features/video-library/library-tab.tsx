@@ -540,7 +540,9 @@ function FileCard({
             <div className={s.status} data-tone="warn">
               <span className={s.statusDot} aria-hidden="true" />
               <span>
-                {f.naming.change === 'folder' || f.naming.change === 'both' || f.naming.change === 'case'
+                {f.naming.change === 'folder' ||
+                f.naming.change === 'both' ||
+                f.naming.change === 'case'
                   ? namingChangeText(f)
                   : `Your template names it ${f.naming.expected_name ?? 'differently'}`}
               </span>
@@ -618,15 +620,22 @@ export function namingChangeText(f: LibraryFile): string | undefined {
   const want = n.expected_rel;
   const dir = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/') + 1) : './');
   if (cur && want) {
-    if (n.change === 'folder') return `Moves from folder “${dir(cur)}” to “${dir(want)}”. The file name stays.`;
-    if (n.change === 'case') return `Only the letter case or a character's spelling differs: “${cur}” becomes “${want}”.`;
+    if (n.change === 'folder')
+      return `Moves from folder “${dir(cur)}” to “${dir(want)}”. The file name stays.`;
+    if (n.change === 'case')
+      return `Only the letter case or a character's spelling differs: “${cur}” becomes “${want}”.`;
     if (n.change === 'both') return `“${cur}” becomes “${want}”.`;
   }
   return n.expected_name ? `Would become “${n.expected_name}”.` : undefined;
 }
 
 /** the TMDB id the title carries has no page there any more (#2662) */
-function goneIdIssue(kind: TitleKind, tmdbId: number, canManage: boolean, onFix: () => void): Issue {
+function goneIdIssue(
+  kind: TitleKind,
+  tmdbId: number,
+  canManage: boolean,
+  onFix: () => void,
+): Issue {
   return {
     key: 'match-gone',
     tone: 'warn',
@@ -944,7 +953,9 @@ function MovieView({
     });
   }
   if (data.identity.tmdb_id && data.identity.match_status === 'review') {
-    issues.push(goneIdIssue('movie', data.identity.tmdb_id, data.can_manage, () => setFixing(true)));
+    issues.push(
+      goneIdIssue('movie', data.identity.tmdb_id, data.can_manage, () => setFixing(true)),
+    );
   }
   if (!data.identity.tmdb_id) {
     issues.push({

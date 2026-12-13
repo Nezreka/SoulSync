@@ -551,8 +551,8 @@ export function MoveDialog({
               ) : null}
               {plan.links_broken ? (
                 <p className={s.dialogWarn}>
-                  {plural(plan.links_broken, 'file is', 'files are')} hardlinked (a torrent may still
-                  be seeding {plan.links_broken === 1 ? 'it' : 'them'}) and{' '}
+                  {plural(plan.links_broken, 'file is', 'files are')} hardlinked (a torrent may
+                  still be seeding {plan.links_broken === 1 ? 'it' : 'them'}) and{' '}
                   {plan.links_broken === 1 ? 'crosses' : 'cross'} to another drive, so the copy
                   there won’t be linked. The seeding file stays where it is. A move on the same
                   drive keeps the link.

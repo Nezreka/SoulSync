@@ -5,9 +5,8 @@
  * its way and files already in the library stay where they are.
  */
 
-import { useMemo, useState } from 'react';
-
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMemo, useState } from 'react';
 
 import { DialogBody, DialogFooter, DialogFrame, DialogHeader } from '@/components/dialog';
 
@@ -17,7 +16,6 @@ import {
   fetchVideoDestinations,
   reassignVideoDestinations,
 } from '../-video.api';
-
 import s from './video-destinations.module.css';
 
 function plural(n: number, one: string, many: string): string {
@@ -169,7 +167,9 @@ export function VideoDestinationsDialog({
                     </span>
                     <span className={s.dest}>
                       {t.destination?.name ?? 'No library'}
-                      {t.destination ? <span className={s.why}>{t.destination.why_text}</span> : null}
+                      {t.destination ? (
+                        <span className={s.why}>{t.destination.why_text}</span>
+                      ) : null}
                     </span>
                   </li>
                 ))}

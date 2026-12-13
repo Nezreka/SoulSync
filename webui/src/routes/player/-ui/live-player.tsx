@@ -230,10 +230,16 @@ export function LivePlayerModal({
                 textAlign: 'center',
               }}
             >
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
+              <div
+                style={{ display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}
+              >
                 <span>{error}</span>
                 <span style={{ display: 'flex', gap: 8 }}>
-                  <button type="button" className="dlc-btn" onClick={() => setAttempt((n) => n + 1)}>
+                  <button
+                    type="button"
+                    className="dlc-btn"
+                    onClick={() => setAttempt((n) => n + 1)}
+                  >
                     Retry
                   </button>
                   <button type="button" className="dlc-btn" onClick={onClose}>
@@ -266,7 +272,10 @@ type HlsLike = {
   attachMedia: (el: HTMLVideoElement) => void;
   startLoad: () => void;
   recoverMediaError: () => void;
-  on: (event: string, cb: (event: string, data: { fatal?: boolean; type?: string }) => void) => void;
+  on: (
+    event: string,
+    cb: (event: string, data: { fatal?: boolean; type?: string }) => void,
+  ) => void;
   destroy: () => void;
 };
 

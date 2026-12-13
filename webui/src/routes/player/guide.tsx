@@ -435,8 +435,9 @@ function GuidePage() {
     const q = find.trim().toLowerCase();
     if (!q) return true;
     return (
-      String(ch.display_name ?? '').toLowerCase().includes(q) ||
-      String(ch.guide_number ?? '').toLowerCase() === q
+      String(ch.display_name ?? '')
+        .toLowerCase()
+        .includes(q) || String(ch.guide_number ?? '').toLowerCase() === q
     );
   });
   const groups = [
@@ -764,8 +765,8 @@ function GuidePage() {
                 LIVE TV
               </span>
               <span style={{ fontSize: 13, opacity: 0.78 }}>
-                {liveShown.length} {liveShown.length === 1 ? 'channel' : 'channels'} from your
-                tuner and playlists
+                {liveShown.length} {liveShown.length === 1 ? 'channel' : 'channels'} from your tuner
+                and playlists
                 {offset !== 0 ? ` · showing ${clockAt(liveAt * 1000)}` : ''}
               </span>
             </div>
@@ -783,8 +784,7 @@ function GuidePage() {
                   liveProgramsQuery.data?.[ch.effective_epg_id] ??
                   [];
                 const airing = progs.find((p) => p.start_ts <= liveAt && p.end_ts > liveAt);
-                const noGuide =
-                  !airing || /no guide data/i.test(String(airing.description ?? ''));
+                const noGuide = !airing || /no guide data/i.test(String(airing.description ?? ''));
                 return (
                   <button
                     key={ch.id}

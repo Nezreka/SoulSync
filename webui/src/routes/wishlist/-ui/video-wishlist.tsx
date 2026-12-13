@@ -13,7 +13,6 @@ import {
   videoWishlistCountsQueryOptions,
   videoWishlistListQueryOptions,
 } from '../-video.api';
-import { VideoDestinationsDialog } from './video-destinations';
 import {
   VIDEO_STUCK_ZONES,
   emptyTitle,
@@ -45,6 +44,7 @@ import {
 } from '../-video.use-actions';
 import { artistHue, orbSizeClass } from '../-wishlist.helpers';
 import { NebulaOrb, NebulaPoster, NebulaStage, NebulaZone } from './nebula-parts';
+import { VideoDestinationsDialog } from './video-destinations';
 import { VideoMovieSheet, VideoShowSheet, openVideoDetail } from './video-sheets';
 import { WishlistExportDialog } from './wishlist-export';
 

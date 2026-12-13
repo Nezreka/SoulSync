@@ -8,10 +8,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
 import { DialogBody, DialogFooter, DialogFrame, DialogHeader } from '@/components/dialog';
+import { SETTINGS_ENTRIES, landSetting } from '@/features/settings/search-entries';
 
 import type { BulkAction, BulkStatus, Facets, Side, TitleKind, Undoable, ViewMode } from './types';
-
-import { SETTINGS_ENTRIES, landSetting } from '@/features/settings/search-entries';
 
 import {
   type CollectionRef,
@@ -585,7 +584,10 @@ function RenameDialog({
   const [left, setLeft] = useState<Set<number>>(() => new Set());
   useEffect(() => {
     let live = true;
-    (files ? fetchFilesRenamePreview(ids, videoLibrary) : fetchRenamePreview(kind, ids, videoLibrary))
+    (files
+      ? fetchFilesRenamePreview(ids, videoLibrary)
+      : fetchRenamePreview(kind, ids, videoLibrary)
+    )
       .then((p) => live && setPlan(p))
       .catch((e: Error) => live && setError(e.message));
     return () => {
@@ -697,7 +699,9 @@ function RenameDialog({
                   <span className={s.renamePaths}>
                     {change.change && change.change !== 'none' ? (
                       <span className={s.renameWhat}>
-                        {change.collision ? 'Skipped: a file is already there' : CHANGE_WORDS[change.change]}
+                        {change.collision
+                          ? 'Skipped: a file is already there'
+                          : CHANGE_WORDS[change.change]}
                       </span>
                     ) : null}
                     <span className={s.changeFrom}>{change.current_rel ?? change.current}</span>

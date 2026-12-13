@@ -4,7 +4,8 @@ import { liveErrorText } from './live-player';
 
 describe('the live overlay error (#2668)', () => {
   it('never shows an html error page', () => {
-    const page = '<!doctype html><html><title>500 Internal Server Error</title><h1>Internal</h1></html>';
+    const page =
+      '<!doctype html><html><title>500 Internal Server Error</title><h1>Internal</h1></html>';
     expect(liveErrorText(page)).toBe(
       'The channel could not be started. Try again, or check the server log.',
     );
