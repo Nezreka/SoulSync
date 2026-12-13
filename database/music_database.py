@@ -24458,6 +24458,10 @@ class MusicDatabase:
                 if linked is not None:
                     track_id = str(linked)
 
+            # a table made before #2652 (or by another path) gets the profile
+            # column here, so the download is never lost over it
+            if 'profile_id' not in {c[1] for c in cursor.execute("PRAGMA table_info(track_downloads)")}:
+                cursor.execute("ALTER TABLE track_downloads ADD COLUMN profile_id INTEGER")
             cursor.execute("""
                 INSERT INTO track_downloads
                 (track_id, file_path, source_service, source_username, source_filename,
