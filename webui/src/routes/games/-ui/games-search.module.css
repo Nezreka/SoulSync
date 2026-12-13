@@ -549,7 +549,8 @@
   z-index: 1;
   width: 100%;
   max-width: 176px;
-  height: 52px;
+  height: 46px;
+  object-fit: contain;
   display: block;
   transition: transform var(--dur-fast) ease;
 }
