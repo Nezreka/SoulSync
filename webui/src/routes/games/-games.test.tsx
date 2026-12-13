@@ -990,6 +990,6 @@ describe('games routes', () => {
     expect(screen.getByText('Chrono Cross')).toBeInTheDocument();
     expect(screen.getByText('Play Readiness')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '+ Wishlist' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Follow Chrono' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Watchlist Chrono' })).toBeInTheDocument();
   });
 });

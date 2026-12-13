@@ -18,7 +18,7 @@ from typing import Any
 from core.games import dat as dat_module
 from core.games.acquisition import GamesAcquisition
 from core.games.artcache import default_art_cache_dir
-from core.games.bios import full_bios_checklist
+from core.games.bios import full_bios_checklist, organize_bios_folder, upload_user_bios_files
 from core.games.clients import all_client_capabilities, capabilities_for
 from core.games.cores import GamesCoreManager
 from core.games.enrichment import GamesEnrichment
@@ -932,6 +932,12 @@ class GamesLibrary:
 
     def bios_checklist(self) -> dict:
         return full_bios_checklist(self.settings)
+
+    def upload_bios_files(self, uploads: list[tuple[str, bytes]]) -> dict:
+        return upload_user_bios_files(self.settings, uploads)
+
+    def organize_bios_folder(self) -> dict:
+        return organize_bios_folder(self.settings)
 
     def lrps2_spike(self) -> dict:
         return run_lrps2_spike(self.cores)

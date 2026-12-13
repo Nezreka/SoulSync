@@ -64,6 +64,61 @@ def test_bios_checklist_unreachable_missing_wrong_and_verified(tmp_path: Path) -
         stage_verified_bios("psx", bios_root, tmp_path / "stage")
 
 
+def test_bios_smart_detection_root_alt_names_rom_signature_zip_and_upload(
+    tmp_path: Path, library: GamesLibrary
+) -> None:
+    from core.games.bios import organize_bios_folder, upload_user_bios_files
+
+    bios_root = tmp_path / "BIOS"
+    bios_root.mkdir()
+    library.settings.update({"bios_folder": str(bios_root)})
+
+    # Authentic 512 KiB PS1 BIOS dropped in root with arbitrary filename
+    ps1_bytes = b"Sony Computer Entertainment Inc." + b"\x00" * (512 * 1024 - 32)
+    (bios_root / "SCPH-1001_USA.BIN").write_bytes(ps1_bytes)
+
+    # Authentic 4 MiB PS2 BIOS dropped inside a .zip archive in root
+    ps2_bytes = b"\x00" * 1024 + b"RESET\x00" + b"\x00" * 64 + b"ROMDIR\x00"
+    ps2_bytes = ps2_bytes + b"\x00" * (4 * 1024 * 1024 - len(ps2_bytes))
+    ps2_zip_buf = io.BytesIO()
+    with zipfile.ZipFile(ps2_zip_buf, "w") as zf:
+        zf.writestr("Sony PlayStation 2 BIOS (USA) (v01.60).bin", ps2_bytes)
+    (bios_root / "ps2_bios_pack.zip").write_bytes(ps2_zip_buf.getvalue())
+
+    # Unrecognized extra file is surfaced in diagnostics
+    (bios_root / "readme.txt").write_bytes(b"not a bios")
+
+    checklist = library.bios_checklist()
+    by_sys = {s["system"]: s for s in checklist["systems"]}
+    assert by_sys["psx"]["status"] == "verified"
+    assert by_sys["psx"]["ready"] is True
+    assert by_sys["ps2"]["status"] == "verified"
+    assert by_sys["ps2"]["ready"] is True
+    assert checklist["needs_organize"] is True
+    assert any(u["filename"] == "readme.txt" for u in checklist["unrecognized_files"])
+
+    # Organize extracts/copies both into BIOS/PSX/scph5501.bin and BIOS/PS2/scph39001.bin
+    org = organize_bios_folder(library.settings)
+    assert org["count"] == 2
+    assert (bios_root / "PSX" / "scph5501.bin").is_file()
+    assert (bios_root / "PS2" / "scph39001.bin").is_file()
+
+    # Staging copies the verified PS2 BIOS cleanly under canonical name
+    staged = stage_verified_bios("ps2", bios_root, tmp_path / "stage_ps2")
+    assert len(staged) == 1
+    assert staged[0].name == "scph39001.bin"
+
+    # Upload endpoint helper verifies valid dumps and rejects bad ones with MD5
+    up_res = upload_user_bios_files(
+        library.settings,
+        [("my_ps2.bin", ps2_bytes), ("garbage.bin", b"not real bios")],
+    )
+    assert len(up_res["accepted"]) == 1
+    assert up_res["accepted"][0]["system"] == "ps2"
+    assert len(up_res["rejected"]) == 1
+    assert up_res["rejected"][0]["md5"] is not None
+
+
 def test_cores_manager_zero_bundled_one_click_install_and_arch_floor(
     tmp_path: Path, library: GamesLibrary
 ) -> None:

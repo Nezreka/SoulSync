@@ -9,6 +9,7 @@ import { apiClient, readJson } from '@/app/api-client';
 
 import type {
   GamesBiosChecklist,
+  GamesBiosUploadResult,
   GamesChatMessage,
   GamesClientCapability,
   GamesConsoleHub,
@@ -433,6 +434,22 @@ export async function removeGamesCore(coreId: string): Promise<{ removed: boolea
 
 export function fetchGamesBios(): Promise<GamesBiosChecklist> {
   return readJson(apiClient.get('games/bios'));
+}
+
+export async function uploadGamesBiosFiles(files: File[]): Promise<GamesBiosUploadResult> {
+  const form = new FormData();
+  for (const file of files) {
+    form.append('files', file);
+  }
+  return readJson(apiClient.post('games/bios/upload', { body: form }));
+}
+
+export async function organizeGamesBios(): Promise<{
+  organized: Array<{ source: string; saved_as: string; system: string; md5: string }>;
+  count: number;
+  checklist: GamesBiosChecklist;
+}> {
+  return readJson(apiClient.post('games/bios/organize', { json: {} }));
 }
 
 export function fetchGamesLrps2Spike(): Promise<GamesLrps2Spike> {

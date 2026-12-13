@@ -1,0 +1,357 @@
+/* Best-in-class Emulator Cores & BIOS Verification Manager (desktop & mobile). */
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 20px 22px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-card);
+  background: rgb(var(--c18-rgb));
+}
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.headLeft {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  color: var(--text-1);
+}
+
+.sub {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.headActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ── BIOS upload dropzone ───────────────────────────────────────────────── */
+
+.dropzone {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 22px 18px;
+  border: 1.5px dashed var(--line-a16);
+  border-radius: var(--radius-lg);
+  background: var(--elev-a035);
+  text-align: center;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast),
+    background var(--dur-fast);
+}
+
+.dropzone:hover,
+.dropzoneActive {
+  border-color: rgba(var(--accent-rgb), 0.72);
+  background: rgba(var(--accent-rgb), 0.1);
+}
+
+.dropzoneDisabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.dropInput {
+  display: none;
+}
+
+.dropTitle {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.dropHint {
+  font-size: 12px;
+  color: var(--text-secondary);
+  max-width: 52ch;
+}
+
+.uploadReport {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-md);
+  background: var(--elev-a04);
+}
+
+.reportRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+/* ── per-console BIOS cards ─────────────────────────────────────────────── */
+
+.biosGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 12px;
+}
+
+.biosCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-lg);
+  background: var(--elev-a035);
+}
+
+.biosCardReady {
+  border-color: rgba(var(--success-rgb), 0.35);
+}
+
+.biosCardWrong {
+  border-color: rgba(var(--danger-rgb), 0.45);
+}
+
+.biosCardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.biosConsole {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.biosName {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.biosSubfolder {
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.biosFileList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.biosFile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 9px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-a07);
+  background: rgb(var(--c14-rgb));
+}
+
+.biosFileTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.biosFileName {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.biosFileDesc {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.biosFileMatch {
+  font-size: 11.5px;
+  color: var(--fg-a85);
+}
+
+.hashRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.hashBtn {
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-xs);
+  background: var(--elev-a04);
+  color: var(--fg-a75);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+
+.hashBtn:hover {
+  background: var(--elev-a08);
+  color: var(--text-1);
+}
+
+/* ── unrecognized files diagnostic ──────────────────────────────────────── */
+
+.diagBox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid rgba(var(--warning-rgb), 0.35);
+  border-radius: var(--radius-lg);
+  background: rgba(var(--warning-rgb), 0.06);
+}
+
+.diagTitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.diagList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.diagRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 12px;
+  color: var(--fg-a80);
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--elev-a04);
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--fg-a70);
+  overflow-wrap: anywhere;
+}
+
+/* ── emulator cores list ────────────────────────────────────────────────── */
+
+.coreList {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.coreRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line-a06);
+  background: var(--elev-a035);
+}
+
+.coreRow:last-child {
+  border-bottom: none;
+}
+
+.coreBody {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.coreTitleRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.coreName {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.coreMeta {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.coreActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 680px) {
+  .section {
+    padding: 16px;
+  }
+
+  .biosGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .coreRow {
+    grid-template-columns: 1fr;
+  }
+
+  .coreActions {
+    justify-content: flex-start;
+  }
+}

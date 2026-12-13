@@ -363,6 +363,11 @@ export interface GamesBiosFile {
   required: boolean;
   status: string;
   actual_md5: string | null;
+  matched_filename?: string | null;
+  matched_location?: string | null;
+  matched_by?: string | null;
+  in_zip?: boolean;
+  needs_organize?: boolean;
 }
 
 export interface GamesBiosSystem {
@@ -372,6 +377,14 @@ export interface GamesBiosSystem {
   status: string;
   ready: boolean;
   files: GamesBiosFile[];
+}
+
+export interface GamesBiosUnrecognizedFile {
+  filename: string;
+  location: string;
+  size: number;
+  md5: string;
+  in_zip: boolean;
 }
 
 export interface GamesBiosChecklist {
@@ -384,6 +397,27 @@ export interface GamesBiosChecklist {
     subfolder: string | null;
     status: string;
   }>;
+  unrecognized_files?: GamesBiosUnrecognizedFile[];
+  needs_organize?: boolean;
+}
+
+export interface GamesBiosUploadResult {
+  accepted: Array<{
+    uploaded_name: string;
+    system: string;
+    subfolder: string;
+    saved_as: string;
+    md5: string;
+    matched_by: string;
+    note: string;
+  }>;
+  rejected: Array<{
+    filename: string;
+    reason: string;
+    md5: string | null;
+    size?: number;
+  }>;
+  checklist: GamesBiosChecklist;
 }
 
 export interface GamesLrps2Spike {

@@ -397,23 +397,26 @@ export function GameConsolePage({ system }: { system: string }) {
     },
   });
 
-  const followConsoleMut = useMutation({
+  const watchlistConsoleMut = useMutation({
     mutationFn: () =>
       addGamesWatch({
-        kind: 'system',
-        target: hub.data?.console.spec_code || canonicalCode,
+        kind: 'dat_watch',
+        target: hub.data?.console.short_name || canonicalCode.toUpperCase(),
         system: hub.data?.console.spec_code || canonicalCode,
         auto_wishlist: true,
       }),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['games', 'watchlist'] });
       window.showToast?.(
-        `Following ${hub.data?.console.short_name || system.toUpperCase()} on your Watchlist.`,
+        `Added ${hub.data?.console.short_name || system.toUpperCase()} DAT watch to your Watchlist.`,
         'success',
       );
     },
     onError: (err) => {
-      window.showToast?.(err instanceof Error ? err.message : 'Could not follow console.', 'error');
+      window.showToast?.(
+        err instanceof Error ? err.message : 'Could not add console to Watchlist.',
+        'error',
+      );
     },
   });
 
@@ -638,10 +641,11 @@ export function GameConsolePage({ system }: { system: string }) {
                   </Button>
                   <Button
                     variant="ghost"
-                    disabled={followConsoleMut.isPending}
-                    onClick={() => followConsoleMut.mutate()}
+                    disabled={watchlistConsoleMut.isPending}
+                    onClick={() => watchlistConsoleMut.mutate()}
+                    title="Watch for newly added dumps and revisions in this console's DAT"
                   >
-                    {followConsoleMut.isPending ? 'Following…' : '+ Follow on Watchlist'}
+                    {watchlistConsoleMut.isPending ? 'Adding…' : '+ Watchlist Console DAT'}
                   </Button>
                 </div>
               </div>

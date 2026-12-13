@@ -386,6 +386,60 @@
   color: var(--text-1);
 }
 
+/* ── play requirements readiness banner ─────────────────────────────────── */
+
+.reqBanner {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 20px;
+  border-radius: var(--radius-card);
+  border: 1px solid rgba(var(--warning-rgb), 0.38);
+  background: linear-gradient(135deg, rgba(var(--warning-rgb), 0.1), rgb(var(--c18-rgb)) 68%);
+}
+
+.reqRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+}
+
+.reqText {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  font-size: 13px;
+  color: var(--fg-a85);
+}
+
+.reqActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.inlineWatchBtn {
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-a12);
+  background: var(--elev-a04);
+  color: var(--fg-a80);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.inlineWatchBtn:hover {
+  background: var(--elev-a10);
+  color: var(--text-1);
+}
+
 /* ── two-column flagship layout ─────────────────────────────────────────── */
 
 .layout {

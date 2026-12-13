@@ -1,14 +1,29 @@
 /**
  * Emulator Cores Manager (§12 — yt-dlp pattern, zero bundled cores) and
- * BIOS Hash Checklist (§9 — checklist-only by hash, never downloads BIOS).
+ * Best-in-Class BIOS Verification Manager (§9 — checklist-only by hash,
+ * never downloads or links to BIOS files; supports recursive folder scan,
+ * drag-and-drop upload of user's own dumps, and unrecognized-file diagnostics).
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRef, useState } from 'react';
 
-import { Badge } from '@/components/primitives';
+import { Button } from '@/components/form/form';
+import { Badge, Notice } from '@/components/primitives';
 
-import { fetchGamesBios, fetchGamesCores, installGamesCore, removeGamesCore } from '../-games.api';
-import styles from './games.module.css';
+import type { GamesBiosUploadResult } from '../-games.types';
+
+import {
+  fetchGamesBios,
+  fetchGamesCores,
+  installGamesCore,
+  organizeGamesBios,
+  removeGamesCore,
+  uploadGamesBiosFiles,
+} from '../-games.api';
+import { formatBytes } from '../-games.format';
+import { ConsoleLogo } from './console-logos';
+import styles from './cores-bios.module.css';
 
 function biosTone(status: string): 'success' | 'warning' | 'danger' | 'neutral' {
   if (status === 'verified') return 'success';
@@ -17,8 +32,28 @@ function biosTone(status: string): 'success' | 'warning' | 'danger' | 'neutral' 
   return 'warning';
 }
 
+function biosLabel(status: string): string {
+  switch (status) {
+    case 'verified':
+      return 'Verified';
+    case 'not_required':
+      return 'Optional';
+    case 'present_but_wrong':
+      return 'Wrong hash';
+    case 'folder_unreachable':
+      return 'Folder unset';
+    default:
+      return 'Missing';
+  }
+}
+
 export function GamesCoresAndBiosPanels() {
   const queryClient = useQueryClient();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [installingId, setInstallingId] = useState<string | null>(null);
+  const [lastUpload, setLastUpload] = useState<GamesBiosUploadResult | null>(null);
+
   const coresQuery = useQuery({
     queryKey: ['games', 'cores'],
     queryFn: fetchGamesCores,
@@ -31,12 +66,17 @@ export function GamesCoresAndBiosPanels() {
   });
 
   const installMut = useMutation({
-    mutationFn: (coreId: string) => installGamesCore(coreId),
+    mutationFn: (coreId: string) => {
+      setInstallingId(coreId);
+      return installGamesCore(coreId);
+    },
     onSuccess: (res) => {
-      void queryClient.invalidateQueries({ queryKey: ['games', 'cores'] });
+      setInstallingId(null);
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
       window.showToast?.(`Installed ${res.core.display_name}.`, 'success');
     },
     onError: (err) => {
+      setInstallingId(null);
       window.showToast?.(err instanceof Error ? err.message : 'Core download failed.', 'error');
     },
   });
@@ -44,30 +84,302 @@ export function GamesCoresAndBiosPanels() {
   const removeMut = useMutation({
     mutationFn: (coreId: string) => removeGamesCore(coreId),
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['games', 'cores'] });
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
       window.showToast?.('Core removed.', 'info');
     },
   });
 
+  const uploadMut = useMutation({
+    mutationFn: (files: File[]) => uploadGamesBiosFiles(files),
+    onSuccess: (res) => {
+      setLastUpload(res);
+      queryClient.setQueryData(['games', 'bios'], res.checklist);
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      if (res.accepted.length > 0) {
+        window.showToast?.(
+          `Verified and filed ${res.accepted.length} BIOS file${res.accepted.length === 1 ? '' : 's'}.`,
+          'success',
+        );
+      } else {
+        window.showToast?.('No uploaded files matched a supported console BIOS hash.', 'warning');
+      }
+    },
+    onError: (err) => {
+      window.showToast?.(err instanceof Error ? err.message : 'BIOS upload failed.', 'error');
+    },
+  });
+
+  const organizeMut = useMutation({
+    mutationFn: organizeGamesBios,
+    onSuccess: (res) => {
+      queryClient.setQueryData(['games', 'bios'], res.checklist);
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      window.showToast?.(
+        res.count > 0
+          ? `Organized ${res.count} verified BIOS file${res.count === 1 ? '' : 's'} into system subfolders.`
+          : 'All verified BIOS files are already organized.',
+        'success',
+      );
+    },
+    onError: (err) => {
+      window.showToast?.(
+        err instanceof Error ? err.message : 'Could not organize BIOS folder.',
+        'error',
+      );
+    },
+  });
+
+  const handleFilesSelected = (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    uploadMut.mutate(Array.from(fileList));
+  };
+
   const cores = coresQuery.data?.cores ?? [];
   const bios = biosQuery.data;
+  const biosSystems = (bios?.systems ?? []).filter((s) => s.files.length > 0);
+  const readyCount = biosSystems.filter((s) => s.ready).length;
+  const unrecognized = bios?.unrecognized_files ?? [];
 
   return (
-    <div className={styles.page}>
+    <div className={styles.stack}>
+      {/* ── BIOS Verification Manager ─────────────────────────────────── */}
+      {bios ? (
+        <section className={styles.section}>
+          <div className={styles.sectionHead}>
+            <div className={styles.headLeft}>
+              <h3 className={styles.title}>BIOS Verification</h3>
+              <Badge tone={bios.folder_reachable ? 'success' : 'warning'}>
+                {bios.folder_reachable
+                  ? 'BIOS folder reachable'
+                  : bios.configured
+                    ? 'BIOS folder unreachable'
+                    : 'BIOS folder not configured'}
+              </Badge>
+              <Badge tone={readyCount === biosSystems.length ? 'success' : 'neutral'}>
+                {readyCount} / {biosSystems.length} ready
+              </Badge>
+            </div>
+            <div className={styles.headActions}>
+              {bios.needs_organize ? (
+                <Button
+                  variant="secondary"
+                  disabled={organizeMut.isPending}
+                  onClick={() => organizeMut.mutate()}
+                >
+                  {organizeMut.isPending ? 'Organizing…' : 'Organize into subfolders'}
+                </Button>
+              ) : null}
+              <Button
+                variant="secondary"
+                disabled={biosQuery.isFetching}
+                onClick={() => void biosQuery.refetch()}
+              >
+                {biosQuery.isFetching ? 'Scanning…' : 'Rescan BIOS folder'}
+              </Button>
+            </div>
+          </div>
+
+          <p className={styles.sub}>
+            SoulSync never downloads or links to BIOS files. Drop your own self-dumped BIOS files
+            anywhere in your BIOS folder (root, per-system subfolder, or <code>.zip</code>) — or
+            upload them directly below. SoulSync matches by MD5 hash and authentic PS1/PS2 ROM
+            header automatically.
+          </p>
+
+          {/* Drag-and-drop / File Picker Upload Zone */}
+          <div
+            className={`${styles.dropzone} ${dragging ? styles.dropzoneActive : ''} ${
+              !bios.configured ? styles.dropzoneDisabled : ''
+            }`}
+            role="button"
+            tabIndex={bios.configured ? 0 : -1}
+            aria-label="Upload your own BIOS files"
+            onClick={() => {
+              if (bios.configured) fileInputRef.current?.click();
+            }}
+            onKeyDown={(e) => {
+              if (!bios.configured) return;
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                fileInputRef.current?.click();
+              }
+            }}
+            onDragOver={(e) => {
+              if (!bios.configured) return;
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragging(false);
+              if (!bios.configured) return;
+              handleFilesSelected(e.dataTransfer.files);
+            }}
+          >
+            <input
+              ref={fileInputRef}
+              className={styles.dropInput}
+              type="file"
+              multiple
+              accept=".bin,.rom,.pce,.zip"
+              onChange={(e) => {
+                handleFilesSelected(e.target.files);
+                e.target.value = '';
+              }}
+            />
+            <span className={styles.dropTitle}>
+              {uploadMut.isPending
+                ? 'Verifying uploaded BIOS files…'
+                : bios.configured
+                  ? 'Drop your BIOS files or .zip here — or click to browse'
+                  : 'Set your BIOS folder in Settings → Library → Folders → Games first'}
+            </span>
+            <span className={styles.dropHint}>
+              Verified dumps are saved automatically into the right subfolder under their canonical
+              core filename. Unrecognized or corrupt files are rejected with their actual MD5.
+            </span>
+          </div>
+
+          {lastUpload ? (
+            <div className={styles.uploadReport}>
+              {lastUpload.accepted.map((a) => (
+                <div key={`${a.saved_as}-${a.md5}`} className={styles.reportRow}>
+                  <span>
+                    <Badge tone="success">Verified</Badge> <strong>{a.uploaded_name}</strong> →{' '}
+                    <code>{a.saved_as}</code> ({a.note})
+                  </span>
+                  <span className={styles.mono}>MD5 {a.md5}</span>
+                </div>
+              ))}
+              {lastUpload.rejected.map((r, i) => (
+                <div key={`${r.filename}-${i}`} className={styles.reportRow}>
+                  <span>
+                    <Badge tone="danger">Rejected</Badge> <strong>{r.filename}</strong> — {r.reason}
+                  </span>
+                  {r.md5 ? <span className={styles.mono}>MD5 {r.md5}</span> : null}
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          <div className={styles.biosGrid}>
+            {biosSystems.map((sys) => (
+              <div
+                key={sys.system}
+                className={`${styles.biosCard} ${
+                  sys.ready
+                    ? styles.biosCardReady
+                    : sys.status === 'present_but_wrong'
+                      ? styles.biosCardWrong
+                      : ''
+                }`}
+              >
+                <div className={styles.biosCardHead}>
+                  <div className={styles.biosConsole}>
+                    <ConsoleLogo code={sys.system} size={26} />
+                    <div>
+                      <div className={styles.biosName}>{sys.system_name}</div>
+                      {sys.subfolder ? (
+                        <div className={styles.biosSubfolder}>BIOS/{sys.subfolder}</div>
+                      ) : null}
+                    </div>
+                  </div>
+                  <Badge tone={biosTone(sys.status)}>{biosLabel(sys.status)}</Badge>
+                </div>
+
+                <div className={styles.biosFileList}>
+                  {sys.files.map((f) => (
+                    <div key={f.filename} className={styles.biosFile}>
+                      <div className={styles.biosFileTop}>
+                        <span className={styles.biosFileName}>
+                          {f.filename} {!f.required ? '(optional)' : ''}
+                        </span>
+                        <Badge tone={biosTone(f.status)}>{biosLabel(f.status)}</Badge>
+                      </div>
+                      <span className={styles.biosFileDesc}>{f.description}</span>
+
+                      {f.status === 'verified' && f.matched_location ? (
+                        <span className={styles.biosFileMatch}>
+                          Matched <code>{f.matched_location}</code>
+                          {f.matched_by === 'rom_signature'
+                            ? ' (authentic retail ROM verified)'
+                            : ' (MD5 verified)'}
+                        </span>
+                      ) : f.status === 'present_but_wrong' && f.actual_md5 ? (
+                        <span className={styles.biosFileMatch}>
+                          Found <code>{f.matched_location}</code> with MD5{' '}
+                          <code>{f.actual_md5}</code> (did not match)
+                        </span>
+                      ) : null}
+
+                      <div className={styles.hashRow}>
+                        <button
+                          type="button"
+                          className={styles.hashBtn}
+                          title="Copy expected MD5"
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(f.expected_md5);
+                            window.showToast?.('Expected MD5 copied', 'success');
+                          }}
+                        >
+                          MD5 {f.expected_md5}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {unrecognized.length > 0 ? (
+            <div className={styles.diagBox}>
+              <h4 className={styles.diagTitle}>
+                Unrecognized files found in your BIOS folder ({unrecognized.length})
+              </h4>
+              <div className={styles.diagList}>
+                {unrecognized.map((u) => (
+                  <div key={`${u.location}-${u.md5}`} className={styles.diagRow}>
+                    <span>
+                      <strong>{u.location}</strong> ({formatBytes(u.size)})
+                    </span>
+                    <span className={styles.mono}>MD5 {u.md5}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : bios.configured && !bios.folder_reachable ? (
+            <Notice tone="warning">
+              The configured BIOS folder does not exist on disk yet. Create it or upload your first
+              BIOS file above to initialize it.
+            </Notice>
+          ) : null}
+        </section>
+      ) : null}
+
+      {/* ── Emulator Cores Manager ────────────────────────────────────── */}
       {cores.length > 0 ? (
-        <section className={styles.fieldGroup}>
-          <h3 className={styles.fieldGroupTitle}>Emulator cores</h3>
-          <p className={styles.fieldGroupSub}>
+        <section className={styles.section}>
+          <div className={styles.sectionHead}>
+            <div className={styles.headLeft}>
+              <h3 className={styles.title}>Emulator Cores</h3>
+              <Badge tone="neutral">
+                {cores.filter((c) => c.status !== 'missing').length} / {cores.length} installed
+              </Badge>
+            </div>
+          </div>
+          <p className={styles.sub}>
             SoulSync bundles zero emulator cores. Click Download to fetch any core from the libretro
             buildbot into your persistent cores volume; updating a core retires old save states
             cleanly while keeping battery saves (SRAM) intact.
           </p>
-          <ul className={styles.wishlistList}>
+          <div className={styles.coreList}>
             {cores.map((core) => (
-              <li key={core.core_id} className={styles.wishlistRow}>
-                <div className={styles.wishlistBody}>
-                  <div className={styles.wishlistTitleRow}>
-                    <span className={styles.recentGame}>{core.display_name}</span>
+              <div key={core.core_id} className={styles.coreRow}>
+                <div className={styles.coreBody}>
+                  <div className={styles.coreTitleRow}>
+                    <span className={styles.coreName}>{core.display_name}</span>
                     <Badge
                       tone={
                         core.status === 'installed'
@@ -86,80 +398,42 @@ export function GamesCoresAndBiosPanels() {
                     <Badge tone="neutral">{core.tier.toUpperCase()}</Badge>
                     <Badge tone={core.osi_approved ? 'neutral' : 'warning'}>{core.license}</Badge>
                   </div>
-                  <p className={styles.wishlistMeta}>
+                  <p className={styles.coreMeta}>
                     Systems: {core.systems.map((s) => s.toUpperCase()).join(', ')}
                     {core.arch_floor !== 'any' ? ` · Requires ${core.arch_floor}` : ''}
                     {core.supports_run_ahead ? ' · Run-Ahead supported' : ''}
                     {core.version_hash ? ` · sha256 ${core.version_hash.slice(0, 12)}` : ''}
                   </p>
-                  {core.notes ? <p className={styles.wishlistResult}>{core.notes}</p> : null}
+                  {core.notes ? <p className={styles.coreMeta}>{core.notes}</p> : null}
                 </div>
-                <div className={styles.wishlistActions}>
-                  <button
-                    className={styles.button}
-                    type="button"
-                    disabled={!core.arch_supported || installMut.isPending}
+                <div className={styles.coreActions}>
+                  <Button
+                    variant={core.status === 'missing' ? 'primary' : 'secondary'}
+                    disabled={
+                      !core.arch_supported ||
+                      (installMut.isPending && installingId === core.core_id)
+                    }
                     onClick={() => installMut.mutate(core.core_id)}
                   >
-                    {core.status === 'missing' ? 'Download' : 'Update'}
-                  </button>
+                    {installMut.isPending && installingId === core.core_id
+                      ? 'Downloading…'
+                      : core.status === 'missing'
+                        ? 'Download'
+                        : 'Update'}
+                  </Button>
                   {core.status !== 'missing' ? (
-                    <button
-                      className={styles.buttonPlain}
-                      type="button"
+                    <Button
+                      variant="ghost"
                       disabled={removeMut.isPending}
                       onClick={() => removeMut.mutate(core.core_id)}
                     >
                       Remove
-                    </button>
+                    </Button>
                   ) : null}
                 </div>
-              </li>
+              </div>
             ))}
-          </ul>
-        </section>
-      ) : null}
-
-      {bios ? (
-        <section className={styles.fieldGroup}>
-          <div className={styles.wishlistTitleRow}>
-            <h3 className={styles.fieldGroupTitle}>BIOS checklist</h3>
-            <Badge tone={bios.folder_reachable ? 'success' : 'warning'}>
-              {bios.folder_reachable
-                ? 'BIOS folder reachable'
-                : bios.configured
-                  ? 'BIOS folder unreachable'
-                  : 'BIOS folder not configured'}
-            </Badge>
           </div>
-          <p className={styles.fieldGroupSub}>
-            SoulSync never downloads or links to BIOS files. Place your own self-dumped BIOS files
-            under one subfolder per system (BIOS/PSX, BIOS/PS2, …); SoulSync verifies each file by
-            hash and stages verified copies for cores.
-          </p>
-          <ul className={styles.wishlistList}>
-            {bios.systems
-              .filter((s) => s.files.length > 0)
-              .map((sys) => (
-                <li key={sys.system} className={styles.wishlistRow}>
-                  <div className={styles.wishlistBody}>
-                    <div className={styles.wishlistTitleRow}>
-                      <span className={styles.recentGame}>{sys.system_name}</span>
-                      <Badge tone={biosTone(sys.status)}>{sys.status}</Badge>
-                      {sys.subfolder ? (
-                        <span className={styles.recentMeta}>BIOS/{sys.subfolder}</span>
-                      ) : null}
-                    </div>
-                    {sys.files.map((f) => (
-                      <p key={f.filename} className={styles.wishlistMeta}>
-                        <b>{f.filename}</b> ({f.required ? 'required' : 'optional'}) — {f.status} ·
-                        expected MD5 <code>{f.expected_md5}</code>
-                      </p>
-                    ))}
-                  </div>
-                </li>
-              ))}
-          </ul>
         </section>
       ) : null}
     </div>

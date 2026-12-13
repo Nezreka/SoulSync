@@ -181,12 +181,12 @@ export function GamesWatchlistPage() {
               ))}
             </select>
             <Button type="submit" variant="primary" disabled={!target.trim() || add.isPending}>
-              {add.isPending ? 'Adding…' : 'Follow'}
+              {add.isPending ? 'Adding…' : '+ Watchlist'}
             </Button>
           </form>
 
           <div className={styles.quickChips}>
-            <span>Quick follow:</span>
+            <span>Quick watchlist:</span>
             {QUICK_WATCHES.map((q) => (
               <button
                 key={`${q.kind}-${q.target}`}

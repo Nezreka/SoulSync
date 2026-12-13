@@ -62,6 +62,44 @@ def register_routes(bp):
 
         return jsonify(get_games_library().bios_checklist())
 
+    @bp.route("/bios/upload", methods=["POST"])
+    @admin_only
+    def games_bios_upload():
+        from . import get_games_library
+
+        files = request.files.getlist("files") or request.files.getlist("file")
+        if not files:
+            return jsonify({"error": "attach one or more BIOS files or .zip archives"}), 400
+        uploads: list[tuple[str, bytes]] = []
+        for fh in files:
+            if not fh or not fh.filename:
+                continue
+            uploads.append((fh.filename, fh.read()))
+        if not uploads:
+            return jsonify({"error": "no readable files in upload"}), 400
+        try:
+            res = get_games_library().upload_bios_files(uploads)
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except Exception as exc:
+            logger.exception("BIOS upload failed")
+            return jsonify({"error": f"BIOS upload failed: {exc}"}), 500
+        return jsonify(res)
+
+    @bp.route("/bios/organize", methods=["POST"])
+    @admin_only
+    def games_bios_organize():
+        from . import get_games_library
+
+        try:
+            res = get_games_library().organize_bios_folder()
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except Exception as exc:
+            logger.exception("BIOS organize failed")
+            return jsonify({"error": f"BIOS organize failed: {exc}"}), 500
+        return jsonify(res)
+
     @bp.route("/lrps2-spike", methods=["GET"])
     @signed_in
     def games_lrps2_spike():

@@ -231,18 +231,32 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
     onError: () => window.showToast?.('Could not add game to wishlist.', 'error'),
   });
 
-  const followFranchiseMut = useMutation({
-    mutationFn: (franchiseName: string) =>
+  const watchlistSeriesMut = useMutation({
+    mutationFn: (seriesName: string) =>
       addGamesWatch({
-        kind: 'franchise',
-        target: franchiseName,
+        kind: 'series',
+        target: seriesName,
         auto_wishlist: true,
       }),
-    onSuccess: (_res, franchiseName) => {
+    onSuccess: (_res, seriesName) => {
       void queryClient.invalidateQueries({ queryKey: ['games', 'watchlist'] });
-      window.showToast?.(`Following “${franchiseName}” on your Watchlist.`, 'success');
+      window.showToast?.(`Added “${seriesName}” series to your Watchlist.`, 'success');
     },
-    onError: () => window.showToast?.('Could not follow series on Watchlist.', 'error'),
+    onError: () => window.showToast?.('Could not add series to Watchlist.', 'error'),
+  });
+
+  const watchlistDeveloperMut = useMutation({
+    mutationFn: (developerName: string) =>
+      addGamesWatch({
+        kind: 'developer',
+        target: developerName,
+        auto_wishlist: true,
+      }),
+    onSuccess: (_res, developerName) => {
+      void queryClient.invalidateQueries({ queryKey: ['games', 'watchlist'] });
+      window.showToast?.(`Added developer “${developerName}” to your Watchlist.`, 'success');
+    },
+    onError: () => window.showToast?.('Could not add developer to Watchlist.', 'error'),
   });
 
   const grabMut = useMutation({
@@ -499,6 +513,9 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
   const installedCores = cores.filter(
     (c) => c.status === 'installed' || c.status === 'update_available',
   );
+  const recommendedCore = cores.find((c) => c.arch_supported) ?? cores[0] ?? null;
+  const needsCore = cores.length > 0 && installedCores.length === 0;
+  const needsBios = Boolean(data.bios && !data.bios.ready);
 
   const handleOpenFilesSearch = () => {
     setFilesOpen(true);
@@ -767,11 +784,11 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                 {primaryFranchise ? (
                   <Button
                     variant="ghost"
-                    disabled={followFranchiseMut.isPending}
-                    onClick={() => followFranchiseMut.mutate(primaryFranchise)}
+                    disabled={watchlistSeriesMut.isPending}
+                    onClick={() => watchlistSeriesMut.mutate(primaryFranchise)}
                     title={`Watch the ${primaryFranchise} series on your Watchlist`}
                   >
-                    {followFranchiseMut.isPending ? 'Following…' : `Follow ${primaryFranchise}`}
+                    {watchlistSeriesMut.isPending ? 'Adding…' : `Watchlist ${primaryFranchise}`}
                   </Button>
                 ) : null}
 
@@ -814,6 +831,61 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
             </div>
           </div>
         </section>
+
+        {/* ── Play Requirements Banner (missing Core / BIOS) ────────── */}
+        {needsCore || needsBios ? (
+          <section className={styles.reqBanner} aria-label="Setup needed to play">
+            {needsCore && recommendedCore ? (
+              <div className={styles.reqRow}>
+                <div className={styles.reqText}>
+                  <Badge tone="warning">Core needed</Badge>
+                  <span>
+                    <strong>{data.system_label}</strong> needs an emulator core installed before you
+                    can play ({recommendedCore.display_name}).
+                  </span>
+                </div>
+                <div className={styles.reqActions}>
+                  <Button
+                    variant="primary"
+                    disabled={
+                      !recommendedCore.arch_supported ||
+                      (installCoreMut.isPending && installingCoreId === recommendedCore.core_id)
+                    }
+                    onClick={() => installCoreMut.mutate(recommendedCore.core_id)}
+                  >
+                    {installCoreMut.isPending && installingCoreId === recommendedCore.core_id
+                      ? 'Installing core…'
+                      : recommendedCore.arch_supported
+                        ? `Install ${recommendedCore.display_name}`
+                        : `Requires ${recommendedCore.arch_floor}`}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
+            {needsBios && data.bios ? (
+              <div className={styles.reqRow}>
+                <div className={styles.reqText}>
+                  <Badge tone={data.bios.status === 'present_but_wrong' ? 'danger' : 'warning'}>
+                    {data.bios.status === 'present_but_wrong'
+                      ? 'BIOS hash mismatch'
+                      : 'BIOS needed'}
+                  </Badge>
+                  <span>
+                    <strong>{data.system_label}</strong> requires your own self-dumped BIOS file
+                    {data.bios.subfolder ? ` (BIOS/${data.bios.subfolder})` : ''}. SoulSync verifies
+                    it by hash — never downloaded.
+                  </span>
+                </div>
+                <div className={styles.reqActions}>
+                  <Button variant="secondary" onClick={() => void navigate({ to: '/games/tools' })}>
+                    Open BIOS Checklist
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+          </section>
+        ) : null}
 
         {/* ── Inline Release Radar (Prowlarr + Soulseek) ────────────── */}
         {filesOpen ? (
@@ -1109,10 +1181,10 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                   {primaryFranchise ? (
                     <Button
                       variant="ghost"
-                      disabled={followFranchiseMut.isPending}
-                      onClick={() => followFranchiseMut.mutate(primaryFranchise)}
+                      disabled={watchlistSeriesMut.isPending}
+                      onClick={() => watchlistSeriesMut.mutate(primaryFranchise)}
                     >
-                      + Follow series
+                      + Watchlist series
                     </Button>
                   ) : null}
                 </div>
@@ -1499,7 +1571,18 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                 {data.developer ? (
                   <div className={styles.factRow}>
                     <span className={styles.factLabel}>Developer</span>
-                    <span className={styles.factValue}>{data.developer}</span>
+                    <span className={styles.factValue}>
+                      {data.developer}
+                      <button
+                        type="button"
+                        className={styles.inlineWatchBtn}
+                        disabled={watchlistDeveloperMut.isPending}
+                        onClick={() => watchlistDeveloperMut.mutate(data.developer as string)}
+                        title={`Add ${data.developer} to your Watchlist`}
+                      >
+                        + Watchlist
+                      </button>
+                    </span>
                   </div>
                 ) : null}
                 {data.publisher ? (
