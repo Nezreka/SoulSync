@@ -6692,8 +6692,30 @@ class VideoDatabase:
     PRUNE_HOLD_MIN_ROWS = 100
     _HELD_KEY = "video_prune_held"
 
+    @staticmethod
+    def _path_key(path) -> str:
+        return str(path or "").replace("\\", "/").rstrip("/").casefold()
+
+    def _rows_within(self, conn, table: str, server_source: str, within) -> set:
+        """the server ids of this server's rows whose files ALL sit under one
+        of these folders (the server's view): what one library's deep scan
+        may judge. a row with no file says nothing and is left out (#2655)"""
+        roots = [self._path_key(w) + "/" for w in within or [] if self._path_key(w)]
+        if not roots:
+            return set()
+        sql = ("SELECT m.server_id, f.relative_path FROM movies m JOIN media_files f ON f.movie_id=m.id "
+               "WHERE m.server_source=?" if table == "movies" else
+               "SELECT s.server_id, f.relative_path FROM shows s JOIN episodes e ON e.show_id=s.id "
+               "JOIN media_files f ON f.episode_id=e.id WHERE s.server_source=?")
+        inside: dict = {}
+        for sid, path in conn.execute(sql, (server_source,)):
+            p = self._path_key(path)
+            ok = any(p.startswith(r) for r in roots)
+            inside[str(sid)] = inside.get(str(sid), True) and ok
+        return {sid for sid, ok in inside.items() if ok}
+
     def prune_missing_report(self, table: str, server_source: str, seen_ids, *,
-                             trusted: bool = False) -> dict:
+                             trusted: bool = False, within=None) -> dict:
         """Delete top-level rows for a server that the scan no longer saw.
         ``table`` is internal ('movies'|'shows'); cascades clean children.
 
@@ -6703,6 +6725,11 @@ class VideoDatabase:
         title failed, not stopped: the library really did shrink, #2488).
         A removal held back is kept for an admin to look at and confirm
         (held_prunes / confirm_held_prune) instead of retrying forever.
+
+        ``within``: one library's folders (the server's view). only rows
+        whose files all sit there are judged, so a deep scan of one library
+        never removes another's titles (#2655); a big removal is kept, not
+        held for confirming, and the library-wide hold is left as it is.
 
         Returns {table, existing, stale, removed, kept, reason}. Database
         rows only: no file is ever touched."""
@@ -6715,6 +6742,9 @@ class VideoDatabase:
             existing = [r["server_id"] for r in conn.execute(
                 f"SELECT server_id FROM {table} WHERE server_source=?", (server_source,)
             ).fetchall()]
+            if within is not None:
+                fenced = self._rows_within(conn, table, server_source, within)
+                existing = [sid for sid in existing if str(sid) in fenced]
             stale = [sid for sid in existing if str(sid) not in seen]
             # a title soulsync placed that the server hasn't scanned in yet
             # stays while a file of it is on disk
@@ -6731,6 +6761,12 @@ class VideoDatabase:
             out.update(existing=len(existing), stale=len(stale))
             big = (len(stale) > len(existing) * self.PRUNE_HOLD_SHARE
                    and len(existing) > self.PRUNE_HOLD_MIN_ROWS)
+            if big and not trusted and within is not None:
+                reason = ("%d of %d %s in this library weren't in the server's answer; kept"
+                          % (len(stale), len(existing), table))
+                logger.warning("Video scan: %s", reason)
+                out.update(kept=len(stale), reason=reason)
+                return out
             if big and not trusted:
                 reason = ("%d of %d %s weren't in the server's answer, and the scan couldn't confirm "
                           "it read the whole library" % (len(stale), len(existing), table))
@@ -6748,7 +6784,8 @@ class VideoDatabase:
             if stale:
                 self._sweep_overlay_ledger(conn)
             # a scan that settled this library leaves nothing waiting on it
-            self._hold_prune(conn, table, server_source, [], len(existing), None)
+            if within is None:
+                self._hold_prune(conn, table, server_source, [], len(existing), None)
             conn.commit()
             out["removed"] = len(stale)
         finally:

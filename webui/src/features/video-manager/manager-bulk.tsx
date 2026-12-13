@@ -150,6 +150,7 @@ export function BulkBar({
   ids,
   facets,
   videoLibrary = '',
+  libraryName = '',
   onClear,
   onDone,
 }: {
@@ -159,6 +160,8 @@ export function BulkBar({
   facets: Facets | null;
   /** the library filter the page has on: a rename keeps to its files (#2660) */
   videoLibrary?: string;
+  /** its name, said beside the count so what a bulk action touches is plain (#2655) */
+  libraryName?: string;
   onClear: () => void;
   /** a run that moved files hands back what Undo would reverse */
   onDone: (undoable?: Undoable) => void;
@@ -280,6 +283,7 @@ export function BulkBar({
           <>
             <span className={s.barCount}>
               <b>{ids.length.toLocaleString()}</b> selected
+              {libraryName ? ` in ${libraryName}` : ''}
             </span>
             <div className={s.barActions}>
               {files ? (

@@ -27,8 +27,47 @@ def register_routes(bp):
         # Which library to scan — movies and TV are independent libraries, so the
         # UI can target one or both. The scanner normalizes/validates it.
         media_type = body.get("media_type", "all")
+        # one server library by name (#2655): incremental, full or deep, kept
+        # inside that library; it runs after any scan already going
+        library = str(body.get("library") or "").strip()
+        if library:
+            return _scan_one_library(mode, media_type, library)
         scanner = get_video_scanner(get_video_db())
         return jsonify(scanner.request_scan(scan_video_source, mode, media_type))
+
+    def _scan_one_library(mode, media_type, library):
+        from . import get_video_db
+        from core.video import library_scan
+        if mode not in ("incremental", "full", "deep"):
+            return jsonify({"status": "error", "error": "mode must be incremental, full or deep"}), 400
+        kind = "show" if media_type in ("show", "tv") else "movie" if media_type == "movie" else None
+        choices = _scan_choices(get_video_db())
+        if (kind, library) not in choices:
+            return jsonify({"status": "error",
+                            "error": "%s isn't one of the libraries SoulSync reads." % library}), 404
+        library_scan.start(get_video_db(), [(kind, library)], manual=True, mode=mode)
+        return jsonify({"status": "started", "mode": mode, "media_type": kind, "library": library})
+
+    def _scan_choices(db):
+        from core.video import library_scan
+        from core.video.sources import resolve_video_server
+        server = resolve_video_server(db)
+        if not server:
+            return []
+        return library_scan.picks(db.get_library_selection(server))
+
+    @bp.route("/scan/libraries", methods=["GET"])
+    def video_scan_libraries():
+        """the server libraries SoulSync reads, each scannable on its own (#2655)"""
+        from . import get_video_db
+        from core.video import library_scan
+        db = get_video_db()
+        try:
+            picks = _scan_choices(db)
+        except Exception:   # noqa: BLE001 - no server: nothing to pick
+            picks = []
+        return jsonify({"libraries": [{"kind": k, "title": t} for k, t in picks],
+                        "scans": library_scan.status()})
 
     @bp.route("/scan/status", methods=["GET"])
     def video_scan_status():

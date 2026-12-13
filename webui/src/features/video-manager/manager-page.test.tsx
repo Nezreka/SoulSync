@@ -1075,3 +1075,32 @@ describe('#2492: the quality badge on posters', () => {
     expect(badges()).toEqual(['none', 'none']);
   });
 });
+
+describe('one library at a time (#2655)', () => {
+  it('each library is its own view, kept as it was left', async () => {
+    const before = FACETS.libraries;
+    FACETS.libraries = [
+      { id: 1, name: 'Movies', count: 2 },
+      { id: 5, name: 'Stand-Up', count: 1 },
+    ];
+    try {
+      await mount();
+      const pills = screen.getByRole('tablist', { name: 'Which library' });
+      fireEvent.click(within(pills).getByRole('tab', { name: /Stand-Up/ }));
+      await waitFor(() => expect(lastCall('manager/titles')?.url).toContain('video_library=5'));
+      expect(await screen.findByText(/^Stand-Up: /)).toBeTruthy();
+      fireEvent.change(screen.getByPlaceholderText('Search movies'), { target: { value: 'kill' } });
+      await waitFor(() => expect(lastCall('manager/titles')?.url).toContain('search=kill'));
+      // all movies opens as it was: no library, no search
+      fireEvent.click(within(pills).getByRole('tab', { name: /All movies/ }));
+      await waitFor(() => expect(lastCall('manager/titles')?.url).not.toContain('video_library'));
+      expect(lastCall('manager/titles')?.url).not.toContain('search=');
+      // and Stand-Up comes back with its search
+      fireEvent.click(within(pills).getByRole('tab', { name: /Stand-Up/ }));
+      await waitFor(() => expect(lastCall('manager/titles')?.url).toContain('search=kill'));
+      expect(lastCall('manager/titles')?.url).toContain('video_library=5');
+    } finally {
+      FACETS.libraries = before;
+    }
+  });
+});
