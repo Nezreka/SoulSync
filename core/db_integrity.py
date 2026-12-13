@@ -244,12 +244,16 @@ def backups_to_keep(config=None) -> int:
     return max(low, min(high, value))
 
 
-def rotate_backups(db_path: str, max_keep: int) -> list:
+def rotate_backups(db_path: str, max_keep: int, *, verified: Optional[str] = None) -> list:
     """keep the newest ``max_keep`` backups of ``db_path`` (never dropping the
     newest healthy one), delete the rest with their sidecars, and sweep up
-    sidecars left by backups deleted before. returns the backups removed."""
+    sidecars left by backups deleted before. returns the backups removed.
+
+    ``verified``: a backup the caller has just checked (``safe_backup`` with
+    ``verify_result``), taken as healthy without a second ``quick_check``."""
     removed = []
-    for path in prune_backups(list_backups(db_path), max_keep, health_check=backup_is_healthy):
+    for path in prune_backups(list_backups(db_path), max_keep, health_check=backup_is_healthy,
+                              verified=verified):
         remove_backup(path)
         removed.append(path)
     sweep_backup_leftovers(db_path)
@@ -561,7 +565,7 @@ def safe_backup(src_path: str, dst_path: str, *, verify_source: bool = True,
 
 
 def prune_backups(backup_paths, max_keep: int,
-                  health_check=is_healthy) -> list:
+                  health_check=is_healthy, verified: Optional[str] = None) -> list:
     """Decide which backups to delete to honor ``max_keep`` WITHOUT ever
     deleting the most-recent verified-healthy backup.
 
@@ -574,18 +578,20 @@ def prune_backups(backup_paths, max_keep: int,
     the newest few backups are corrupt, the last good snapshot survives.
     """
     paths = [p for p in backup_paths]
+    # nothing to delete: no backup needs checking (each check reads the
+    # whole file, tens of minutes on a large library)
+    if len(paths) <= max_keep:
+        return []
     # Newest first.
     paths.sort(key=lambda p: _safe_mtime(p), reverse=True)
 
-    # Find the newest healthy backup — the one we must never drop.
+    # Find the newest healthy backup — the one we must never drop. The one
+    # the caller has just verified counts as healthy without reading it again.
     protected: Optional[str] = None
     for p in paths:
-        if health_check(p):
+        if (verified is not None and os.path.abspath(p) == os.path.abspath(verified)) or health_check(p):
             protected = p
             break
-
-    if len(paths) <= max_keep:
-        return []
 
     # Delete oldest-first beyond max_keep, but skip the protected one.
     deletable = [p for p in paths if p != protected]

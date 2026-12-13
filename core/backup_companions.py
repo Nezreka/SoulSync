@@ -64,7 +64,7 @@ def backup_companions(stamp: str, max_keep: int) -> List[Dict[str, Any]]:
             if short:
                 raise OSError(short)
             safe_backup(path, dest)
-            rotate_backups(path, max_keep)
+            rotate_backups(path, max_keep, verified=dest)
             results.append({"name": name, "ok": True, "file": os.path.basename(dest),
                             "size_bytes": os.path.getsize(dest)})
         except (DBIntegrityError, OSError, Exception) as e:  # noqa: BLE001 - said, never raised

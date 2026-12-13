@@ -647,9 +647,11 @@ def _refresh_progress(key: str) -> None:
 
 
 # a pass is never more than a tenth of the time between passes: a library
-# whose pass takes 30s is recounted every five minutes, not every two
+# whose pass takes 30s is recounted every five minutes, not every two. the
+# cap is half an hour: at ten minutes a big library's two-minute pass (three
+# long reads that hold back every WAL checkpoint) ran every 12-15 minutes
 _SNAPSHOT_COST_FACTOR = 10.0
-_SNAPSHOT_TTL_MAX = 600.0
+_SNAPSHOT_TTL_MAX = 1800.0
 
 
 def _snapshot_ttl(snap: Dict[str, Any]) -> float:
