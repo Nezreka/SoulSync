@@ -614,6 +614,8 @@ def stream(item_type, item_id):
     except Exception:  # noqa: BLE001
         logger.exception("stream failed for %s %s", item_type, item_id)
         return jsonify({"success": False, "error": "failed"}), 500
+    if item_type in VIDEO_TYPES and source.mode == "file":
+        _note_served(None, item_type, item_id)
     return _send_source(item_type, source)
 
 
@@ -1097,6 +1099,8 @@ def token_stream(item_type, item_id):
     stopped = _admin_stopped(item_type, item_id)
     if stopped:
         return stopped
+    if item_type in VIDEO_TYPES and source.mode == "file":
+        _note_served(pid, item_type, item_id)
     return _send_source(item_type, source)
 
 
@@ -1118,6 +1122,18 @@ def transcode(item_type, item_id):
     except Refused as e:
         return _refused(e)
     return _send_transcode(item_type, item_id, source)
+
+
+def _note_served(pid, item_type, item_id, *, plan=None, quality="original"):
+    """what went out, for Server Activity (core/player/served)"""
+    try:
+        from core.player import served
+        if pid is None:
+            from core.profile_context import get_current_profile_id
+            pid = get_current_profile_id()
+        served.note(pid, item_type, item_id, plan=plan, quality=quality)
+    except Exception:  # noqa: BLE001 - bookkeeping never stops a stream
+        logger.debug("served note failed", exc_info=True)
 
 
 def _send_transcode(item_type, item_id, source):
@@ -1143,6 +1159,9 @@ def _send_transcode(item_type, item_id, source):
                   _int_arg("delay") or 0)
     origin = source.path if source.mode == "file" else source.url
     job = T.build(ffmpeg, origin, p, start, T.encoder(ffmpeg), T.has_filter(ffmpeg, "zscale"))
+    from flask import g
+    _note_served(getattr(g, "served_pid", None), item_type, item_id, plan=p,
+                 quality=request.args.get("q") or "original")
     try:
         body = T.stream(job, owner=_screen())
     except T.Busy:
@@ -1218,6 +1237,8 @@ def token_transcode(item_type, item_id):
     stopped = _admin_stopped(item_type, item_id)
     if stopped:
         return stopped
+    from flask import g
+    g.served_pid = _pid  # the token's profile, for Server Activity
     return _send_transcode(item_type, item_id, source)
 
 
@@ -1312,6 +1333,7 @@ def token_transcode_hls_segment(item_type, item_id, seg_idx):
     H.close_others(prefix, key)
     data = H.get_segment_bytes(session_key=key, seg_idx=seg_idx, ffmpeg=ffmpeg, source_origin=origin,
                                plan=p, enc=T.encoder(ffmpeg), can_tonemap=T.has_filter(ffmpeg, "zscale"))
+    _note_served(pid, item_type, item_id, plan=p, quality=quality)
     if not data:
         return jsonify({"success": False, "error": "segment_unavailable"}), 504
     resp = make_response(data, 200)

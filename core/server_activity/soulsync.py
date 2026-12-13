@@ -305,6 +305,16 @@ def normalize(p: Any, *, server_name: str = "SoulSync", profile: Optional[Dict[s
     meta = dict(p.meta or {})
     kind = KINDS.get(p.item_type, "other")
     stream = dict(p.stream or {})
+    if "transcode" not in stream:
+        # a screen that doesn't say how it plays (the TV and phone apps):
+        # what the server last sent it for this item says instead
+        try:
+            from core.player import served
+            sent = served.recent(p.profile_id, p.item_type, p.item_id)
+        except Exception:  # noqa: BLE001 - no method beats a wrong one
+            sent = None
+        if sent is not None:
+            stream.update(sent)
     client = dict(p.client or {})
     title = str(facts.get("title") or meta.get("title") or "")
     year = facts.get("year")

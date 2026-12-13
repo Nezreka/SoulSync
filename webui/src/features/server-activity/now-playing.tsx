@@ -16,6 +16,8 @@ import type {
   Session,
 } from '@/shell/server-activity-types';
 
+import { appURL } from '@/platform/url-base';
+
 import { imageSrc, sendMessage, stopStream } from './api';
 import {
   METHOD_LABEL,
@@ -35,7 +37,8 @@ import {
   transcoderEngine,
   transcoderLine,
   transcoderMix,
-  whoLine,
+  whereLabel,
+  SERVER_LOGOS,
   serverWord,
 } from './format';
 import { ChevronDown, MessageIcon, OpenIcon, QuietIcon, ServerIcon, StopIcon } from './icons';
@@ -266,7 +269,8 @@ export const StreamCard = memo(function StreamCard({
   const book = isBookKind(s.kind) ? s.book?.progress : null;
   const art = imageSrc(s.backdrop, s.art || s.thumb, BACKDROP_WIDTH);
   const badges = qualityBadges(s);
-  const who = whoLine(s, multiServer);
+  const device = deviceLabel(s.player);
+  const where = whereLabel(s.connection.remote, s.connection.location);
   const drawn = useDrawn(open);
   useEffect(() => {
     if (!open) setMode(null);
@@ -314,16 +318,29 @@ export const StreamCard = memo(function StreamCard({
             <span className={n.sub}>{sessionSubtitle(s)}</span>
             <span className={n.who}>
               <Avatar name={s.user} url={s.user_avatar} />
-              <b>{s.user}</b>
-              {who.map((bit) => (
-                <span key={bit} className={n.whoBit}>
+              <b className={n.whoName}>{s.user}</b>
+              {where ? (
+                <span className={n.whoWhere}>
                   <span className={n.sep} aria-hidden="true">
                     ·
                   </span>
-                  {bit}
+                  {where}
                 </span>
-              ))}
+              ) : null}
             </span>
+            {device || multiServer ? (
+              <span className={n.device} title={device || undefined}>
+                {multiServer && SERVER_LOGOS[s.server] ? (
+                  <img
+                    className={n.serverMark}
+                    src={appURL(SERVER_LOGOS[s.server])}
+                    alt={serverWord(s.server)}
+                    draggable={false}
+                  />
+                ) : null}
+                <span className={n.deviceName}>{device || serverWord(s.server)}</span>
+              </span>
+            ) : null}
             <span className={n.badges}>
               <MethodBadge method={s.playback.method} />
               {badges.map((badge) => (

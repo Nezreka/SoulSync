@@ -1973,14 +1973,29 @@ def _profiles_by_id() -> dict:
     return _who["map"]
 
 
+_PLATFORM_APPS = {"roku": "SoulSync for Roku", "ios": "SoulSync for iOS", "tvos": "SoulSync for Apple TV"}
+
+
+def app_product(app, platform, name=None) -> str:
+    """a paired device's player as Server Activity names it: the app a
+    token was minted for ("player") said nothing, and cut the line short"""
+    app = str(app or "").strip()
+    plat = str(platform or "").strip().lower()
+    if app and app.lower() not in ("player", "app", "soulsync"):
+        return app
+    if plat == "android":
+        return "SoulSync for Android TV" if " tv" in f" {str(name or '').lower()}" else "SoulSync for Android"
+    return _PLATFORM_APPS.get(plat, "SoulSync")
+
+
 def _beat_client() -> dict:
     """what the screen is, from the request: a paired device's own name and
     platform, else the browser and system its user agent names"""
     from flask import g
     dev = getattr(g, "device", None) if getattr(g, "device_auth", False) else None
     if isinstance(dev, dict) and dev:
-        return {k: v for k, v in (("product", dev.get("app")), ("name", dev.get("name")),
-                                  ("platform", dev.get("platform"))) if v}
+        return {k: v for k, v in (("product", app_product(dev.get("app"), dev.get("platform"), dev.get("name"))),
+                                  ("name", dev.get("name")), ("platform", dev.get("platform"))) if v}
     from core.security.devices import device_label
     label = device_label(request.headers.get("User-Agent", ""))
     browser, _, system = label.partition(" on ")
