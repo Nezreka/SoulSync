@@ -114,7 +114,7 @@ class _Disk:
             return None
 
     def describe(self, row: dict) -> Dict[str, Any]:
-        from core.video.file_ops import expected_path, same_path
+        from core.video.file_ops import expected_path, naming_change, same_path
         from core.video.subtitles.existing import external_tracks
         out = light_file(row)
         local = self.locate(row)
@@ -138,7 +138,8 @@ class _Disk:
             want = None
         if want:
             out["naming"] = {"expected": want, "expected_name": os.path.basename(want),
-                             "conforms": same_path(local, want)}
+                             "conforms": same_path(local, want),
+                             **naming_change(local, want, self.roots(row.get("scope")))}
         return out
 
 

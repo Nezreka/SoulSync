@@ -528,7 +528,11 @@ function FileCard({
           ) : (
             <div className={s.status} data-tone="warn">
               <span className={s.statusDot} aria-hidden="true" />
-              <span>Your template names it {f.naming.expected_name ?? 'differently'}</span>
+              <span>
+                {f.naming.change === 'folder' || f.naming.change === 'both' || f.naming.change === 'case'
+                  ? namingChangeText(f)
+                  : `Your template names it ${f.naming.expected_name ?? 'differently'}`}
+              </span>
               {actions.canManage ? (
                 <button type="button" className={s.linkBtn} onClick={() => actions.onRename(f)}>
                   Rename
@@ -593,6 +597,23 @@ export function FileCards({
   );
 }
 
+/** what a rename to the template changes, in words: the part of the path
+ * under the library folder that differs, so two equal file names never
+ * leave you guessing (#2658). */
+export function namingChangeText(f: LibraryFile): string | undefined {
+  const n = f.naming;
+  if (!n) return undefined;
+  const cur = n.current_rel;
+  const want = n.expected_rel;
+  const dir = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/') + 1) : './');
+  if (cur && want) {
+    if (n.change === 'folder') return `Moves from folder “${dir(cur)}” to “${dir(want)}”. The file name stays.`;
+    if (n.change === 'case') return `Only the letter case or a character's spelling differs: “${cur}” becomes “${want}”.`;
+    if (n.change === 'both') return `“${cur}” becomes “${want}”.`;
+  }
+  return n.expected_name ? `Would become “${n.expected_name}”.` : undefined;
+}
+
 /* ── shared action handlers ───────────────────────────────────────────────── */
 
 export function useFileActions(reload: () => void, kind: TitleKind, titleId: number) {
@@ -603,7 +624,7 @@ export function useFileActions(reload: () => void, kind: TitleKind, titleId: num
       const ok = await confirm({
         title: 'Rename to your template?',
         message: want
-          ? `“${f.filename}” becomes “${want}”. Subtitles and sidecars move with it, and nothing is overwritten.`
+          ? `${f.naming?.change && f.naming.change !== 'name' ? namingChangeText(f) : `“${f.filename}” becomes “${want}”.`} Subtitles and sidecars move with it, and nothing is overwritten.`
           : `“${f.filename}” is renamed to your naming template.`,
         confirmText: 'Rename',
       });
@@ -937,9 +958,7 @@ function MovieView({
       key: 'naming',
       tone: 'info',
       title: `${plural(drifted.length, 'file')} not named by your template`,
-      detail: drifted[0]?.naming?.expected_name
-        ? `Would become “${drifted[0].naming.expected_name}”.`
-        : undefined,
+      detail: drifted[0] ? namingChangeText(drifted[0]) : undefined,
       action: data.can_manage
         ? {
             label: drifted.length === 1 ? 'Rename' : 'Rename all',

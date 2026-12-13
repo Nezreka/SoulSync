@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import unicodedata
 from typing import Any, Callable, Dict, List, Optional
 
 from core.video.library_paths import file_quality
@@ -41,8 +42,42 @@ def naming_fields(row: dict) -> dict:
             "absolute": row.get("absolute_number")}
 
 
+def _norm(p: str) -> str:
+    return unicodedata.normalize("NFC", os.path.normcase(os.path.normpath(str(p or ""))))
+
+
 def same_path(a: str, b: str) -> bool:
-    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+    """one path, however it is spelled: a name in decomposed unicode (a mac
+    or a share wrote it) is the name the template renders, not a rename."""
+    return _norm(a) == _norm(b)
+
+
+def naming_change(real: str, want: str, roots: List[str]) -> Dict[str, Any]:
+    """what a rename to the template would change, under the library folder
+    both sit in (#2658): {current_rel, expected_rel, change}. change is
+    'none', 'folder' (the file name stays), 'name', 'both', or 'case' (only
+    the letter case or the spelling of a character differs)."""
+    from core.video.library_roots import containing_root
+    root = containing_root(real, roots or []) or os.path.dirname(os.path.dirname(real))
+    cur = os.path.relpath(real, root)
+    exp = os.path.relpath(want, root)
+    if same_path(real, want):
+        change = "none"
+    else:
+        folder_same = same_path(os.path.dirname(cur) or ".", os.path.dirname(exp) or ".")
+        name_same = same_path(os.path.basename(cur), os.path.basename(exp))
+        if folder_same and name_same:
+            change = "case"
+        elif name_same:
+            change = "folder"
+        elif folder_same:
+            change = "name"
+        else:
+            change = "both"
+        if change != "case" and _norm(cur).casefold() == _norm(exp).casefold():
+            change = "case"
+    return {"current_rel": cur.replace(os.sep, "/"), "expected_rel": exp.replace(os.sep, "/"),
+            "change": change}
 
 
 def name_check(row: dict, real: str, roots: List[str], settings: dict) -> Dict[str, Any]:
@@ -349,7 +384,8 @@ def rename_plan(db, file_id, *, resolve: Optional[Callable] = None,
     want = check["path"]
     if not want:
         return {"error": NAME_UNKNOWN.get(check["why"], NAME_UNKNOWN["outside"])}
-    return {"current": real, "expected": want, "conforms": same_path(real, want)}
+    return {"current": real, "expected": want, "conforms": same_path(real, want),
+            **naming_change(real, want, roots)}
 
 
 def rename_to_template(db, file_id, *, resolve: Optional[Callable] = None) -> Dict[str, Any]:
