@@ -614,6 +614,17 @@ export function namingChangeText(f: LibraryFile): string | undefined {
   return n.expected_name ? `Would become “${n.expected_name}”.` : undefined;
 }
 
+/** the TMDB id the title carries has no page there any more (#2662) */
+function goneIdIssue(kind: TitleKind, tmdbId: number, canManage: boolean, onFix: () => void): Issue {
+  return {
+    key: 'match-gone',
+    tone: 'warn',
+    title: `TMDB no longer has this ${kind === 'movie' ? 'movie' : 'show'}`,
+    detail: `Its TMDB id ${tmdbId} has no page there now, so its details can’t refresh. Artwork and details stay as they are until you pick the right title.`,
+    action: canManage ? { label: 'Fix match', onClick: onFix } : undefined,
+  };
+}
+
 /* ── shared action handlers ───────────────────────────────────────────────── */
 
 export function useFileActions(reload: () => void, kind: TitleKind, titleId: number) {
@@ -753,7 +764,9 @@ function FreshLine({ fresh }: { fresh: ReturnType<typeof useFreshness> }) {
       ? 'Not checked'
       : state.notes?.server
         ? 'Media server not reached'
-        : 'Up to date';
+        : state.notes?.metadata
+          ? 'Details not refreshed'
+          : 'Up to date';
   return (
     <span className={s.fresh} title={state ? lines.join('\n') : undefined}>
       <span className={s.freshDot} data-busy={busy || undefined} aria-hidden="true" />
@@ -916,6 +929,9 @@ function MovieView({
       title: 'Downloading now',
       detail: 'A grab for this movie is on its way. It shows here when it lands.',
     });
+  }
+  if (data.identity.tmdb_id && data.identity.match_status === 'review') {
+    issues.push(goneIdIssue('movie', data.identity.tmdb_id, data.can_manage, () => setFixing(true)));
   }
   if (!data.identity.tmdb_id) {
     issues.push({
@@ -1281,6 +1297,9 @@ function ShowView({
       title: `${plural(moving, 'episode')} downloading now`,
       detail: 'Each one shows its progress on its own row below.',
     });
+  }
+  if (tmdb && data.identity.match_status === 'review') {
+    issues.push(goneIdIssue('show', tmdb, data.can_manage, () => setFixing(true)));
   }
   if (!tmdb) {
     issues.push({

@@ -1649,7 +1649,7 @@ class VideoDatabase:
 
     def enrichment_apply(self, service: str, kind: str, item_id: int, matched: bool,
                          external_id=None, metadata: dict | None = None,
-                         error: bool = False) -> None:
+                         error: bool = False, review: bool = False) -> None:
         """Record a match result: set match_status + last_attempted, the external
         id (when matched), and any whitelisted metadata columns.
 
@@ -1657,13 +1657,16 @@ class VideoDatabase:
         lookup CALL failed (network/rate-limit/timeout) — distinct from a genuine
         'not_found' so a transient blip isn't permanently recorded as "no match"
         (mirrors the music workers). Both 'not_found' and 'error' are retried by
-        enrichment_next after retry_days."""
+        enrichment_next after retry_days. ``review``: the id the row carries is
+        gone from the provider (#2662); the row keeps its id and its art and
+        waits for the person, never asked again on its own."""
         spec = _ENRICH.get(service, {}).get(kind)
         if not spec:
             return
         tbl, idc, sc, ac = spec
         allowed = _ENRICH_META_COLS.get(tbl, set())
-        status = "matched" if matched else "error" if error else "not_found"
+        status = ("matched" if matched else "review" if review
+                  else "error" if error else "not_found")
         # On legacy DBs tmdb_id/tvdb_id may still carry a UNIQUE index; if a match
         # would collide with another row's id we drop the id columns and keep the
         # existing (authoritative) id, still recording status + metadata.
