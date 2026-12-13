@@ -85,29 +85,66 @@ def _source_words(source) -> str:
             'embedded': 'the cover inside the files'}.get(str(source or ''), str(source or 'a source'))
 
 
+# findings closed per transaction by _resolve_complete
+_RESOLVE_BATCH = 100
+# albums judged between two rounds of closes in a run
+_RESOLVE_EVERY = 1000
+# a batch that meets a locked database is tried again this many times, after
+# these pauses (seconds): the connection already waits its busy timeout first
+_RESOLVE_RETRY_PAUSES = (2.0, 5.0, 10.0)
+
+
 def _resolve_complete(db, job_id, album_ids) -> int:
     """#2202: an album the scan found complete has nothing left to fill. its
     open finding, filed before a check was fixed or a cover was added by
-    hand, stayed open with nothing to change"""
+    hand, stayed open with nothing to change
+
+    committed per small batch: one transaction over a chunk's albums held the
+    write lock 14-22 s for ~700 closes. a batch that meets a locked database
+    is tried again; before, the first "database is locked" dropped every
+    close of the chunk, said only at debug level, and a whole pass on a busy
+    library closed nothing."""
+    import sqlite3
+    import time
+
     ids = [f"lib2:{int(album_id)}" for album_id in album_ids if album_id is not None]
     if not ids:
         return 0
-    resolved = 0
+    resolved = failed = 0
     conn = db._get_connection()
     try:
-        for start in range(0, len(ids), 500):
-            chunk = ids[start:start + 500]
-            resolved += conn.execute(
-                "UPDATE repair_findings SET status = 'resolved', user_action = 'obsolete', "
-                "resolved_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP "
-                "WHERE job_id = ? AND status = 'pending' AND finding_type = 'missing_cover_art' "
-                f"AND entity_type = 'album' AND entity_id IN ({','.join('?' for _ in chunk)})",
-                [job_id, *chunk]).rowcount or 0
-        conn.commit()
+        for start in range(0, len(ids), _RESOLVE_BATCH):
+            chunk = ids[start:start + _RESOLVE_BATCH]
+            for attempt in range(len(_RESOLVE_RETRY_PAUSES) + 1):
+                try:
+                    closed = conn.execute(
+                        "UPDATE repair_findings SET status = 'resolved', user_action = 'obsolete', "
+                        "resolved_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP "
+                        # the unary + keeps the planner on the entity index: with
+                        # a hundred ids it chose (status, job_id, finding_type)
+                        # and walked every pending finding of the job (90k,
+                        # 1-2 s with the write lock held) for each batch
+                        "WHERE +job_id = ? AND +status = 'pending' AND +finding_type = 'missing_cover_art' "
+                        f"AND entity_type = 'album' AND entity_id IN ({','.join('?' for _ in chunk)})",
+                        [job_id, *chunk]).rowcount or 0
+                    conn.commit()
+                    resolved += closed
+                    break
+                except sqlite3.OperationalError as exc:
+                    try:
+                        conn.rollback()
+                    except Exception as rb:  # noqa: BLE001
+                        logger.debug("[Cover Art Filler] rollback failed: %s", rb)
+                    if "locked" not in str(exc).lower() or attempt == len(_RESOLVE_RETRY_PAUSES):
+                        failed += len(chunk)
+                        logger.warning("[Cover Art Filler] could not close the findings of %d complete "
+                                       "album(s): %s", len(chunk), exc)
+                        break
+                    time.sleep(_RESOLVE_RETRY_PAUSES[attempt])
         if resolved:
             logger.info("[Cover Art Filler] closed %d finding(s) for albums that have every cover", resolved)
     except Exception as exc:  # noqa: BLE001 - tidying old rows never fails a scan
-        logger.debug("[Cover Art Filler] closing complete findings failed: %s", exc)
+        logger.warning("[Cover Art Filler] closing complete findings failed: %s", exc)
     finally:
         conn.close()
     return resolved
@@ -151,6 +188,39 @@ def _kept_artist_photo(stored, signature):
                                      provider_entity_id=data.get("id"), url=data["url"])
     except (TypeError, ValueError, AttributeError):
         return None
+
+
+def _stored_cover_tags(conn, file_id, path, config):
+    """the cover verdict stored for this file, when the file has not changed
+    since it was read: the same size on disk as the row says. ``None`` means
+    read the file.
+
+    a whole pass opened one audio file per album to see whether it carries
+    a cover (hours on a quarter of a million albums, most of the pass),
+    though the tag cache already says so for every file read before.
+    embedding or removing a cover changes the size, so such a file is read
+    again. the folder's cover file is looked up live when it counts."""
+    if conn is None or not file_id or not path:
+        return None
+    try:
+        row = conn.execute("SELECT size, tags_json FROM lib2_track_files WHERE id=?",
+                           (int(file_id),)).fetchone()
+        if not row or row[0] is None:
+            return None
+        stored = json.loads(row[1] or "{}")
+        if not isinstance(stored, dict) or "cover" not in stored:
+            return None
+        import os
+        if os.stat(path).st_size != int(row[0]):
+            return None
+    except Exception:  # noqa: BLE001 - anything unclear: read the file
+        return None
+    tags = {"has_cover_art": bool(stored["cover"])}
+    if (config or {}).get("metadata_enhancement.cover_art_download", True):
+        import os
+        from core.metadata.art_apply import folder_has_cover_sidecar
+        tags["cover_sidecar"] = folder_has_cover_sidecar(os.path.dirname(path))
+    return tags
 
 
 @register_job
@@ -340,6 +410,23 @@ class MissingCoverArtJob(RepairJob):
         return artist_result
 
     def _scan_albums(self, context, result, albums, source_order, memory, health, total_of=None):
+        # one connection for the stored tag reads (_stored_cover_tags)
+        try:
+            conn = context.db._get_connection()
+        except Exception:  # noqa: BLE001 - no connection: every file is read
+            conn = None
+        try:
+            return self._scan_album_list(context, result, albums, source_order, memory, health,
+                                         total_of=total_of, conn=conn)
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("closing the stored tag connection failed: %s", exc)
+
+    def _scan_album_list(self, context, result, albums, source_order, memory, health,
+                         total_of=None, conn=None):
         import os
 
         from core.library2.paths import resolve_lib2_path
@@ -347,7 +434,7 @@ class MissingCoverArtJob(RepairJob):
         from core.library2.tag_cache import observe_file_tags
         from core.library2.validation import artwork_checks
 
-        complete, flagged = set(), set()
+        complete, flagged, closed = set(), set(), set()
         for index, subject in enumerate(albums):
             if context.check_stop() or (index % 10 == 0 and context.wait_if_paused()):
                 return False
@@ -356,6 +443,13 @@ class MissingCoverArtJob(RepairJob):
                 for attr in ('_artist_memory', '_artist_found'):
                     if self.__dict__.get(attr):
                         self.__dict__[attr].commit()
+            # closed as the run goes: kept to the end of a whole pass (hours on
+            # a large library), every close was lost to a restart while the
+            # pass itself resumed after the albums already judged
+            if index and index % _RESOLVE_EVERY == 0:
+                closing = complete - flagged - closed
+                _resolve_complete(context.db, self.job_id, closing)
+                closed |= closing
             # the bar moves while the run works, not only at its end
             if index % 25 == 0 and context.update_progress and total_of is not None:
                 total = total_of()
@@ -365,7 +459,10 @@ class MissingCoverArtJob(RepairJob):
             resolved = raw_path if os.path.isfile(raw_path) else resolve_lib2_path(
                 raw_path, config_manager=context.config_manager,
             )
-            tags = observe_file_tags(context.db, subject['file_id'], resolved, context.config_manager, self.job_id) if resolved else {}
+            tags = (_stored_cover_tags(conn, subject.get('file_id'), resolved, context.config_manager)
+                    if resolved else {})
+            if tags is None:
+                tags = observe_file_tags(context.db, subject['file_id'], resolved, context.config_manager, self.job_id)
             if tags.get('error'):
                 result.errors += 1
                 continue
@@ -483,7 +580,7 @@ class MissingCoverArtJob(RepairJob):
                     result.findings_skipped_dedup += 1
         # an album listed twice (one row per library) closes only when no
         # row of it is missing anything
-        _resolve_complete(context.db, self.job_id, complete - flagged)
+        _resolve_complete(context.db, self.job_id, complete - flagged - closed)
         return True
 
     def _scan_artists(self, context, result) -> None:

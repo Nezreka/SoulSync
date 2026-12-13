@@ -30,14 +30,65 @@ def _source_ids(row) -> Dict[str, str]:
                                   isrc=data.get("isrc"), upc=data.get("upc"))
 
 
+_PREFETCH_CHUNK = 500
+
+
+def prefetch_album_rows(conn, album_ids: Iterable[int]) -> Dict[int, Dict[str, Any]]:
+    """``{album_id: {'album', 'artist', 'edition'}}``: the rows
+    album_metadata_context reads, for many albums in a few queries.
+
+    a subject enumeration read three rows per album one query at a time
+    (album, artist, default edition): with a busy process every query hands
+    the GIL back and waits for it, and a chunk of 2000 albums took eight
+    minutes, a third of a whole-library cover art pass."""
+    ids = sorted({int(value) for value in album_ids})
+    albums: Dict[int, Any] = {}
+    editions: Dict[int, Any] = {}
+    for start in range(0, len(ids), _PREFETCH_CHUNK):
+        part = ids[start:start + _PREFETCH_CHUNK]
+        marks = ",".join("?" for _ in part)
+        for row in conn.execute(f"SELECT * FROM lib2_albums WHERE id IN ({marks})", part):
+            albums[int(row["id"])] = row
+        # the lowest id first, as the single-row read finds it
+        for row in conn.execute(
+                f"SELECT * FROM lib2_release_editions WHERE release_group_id IN ({marks}) "
+                "AND is_default=1 ORDER BY id", part):
+            editions.setdefault(int(row["release_group_id"]), row)
+    artist_ids = sorted({int(row["primary_artist_id"]) for row in albums.values()
+                         if row["primary_artist_id"] is not None})
+    artists: Dict[int, Any] = {}
+    for start in range(0, len(artist_ids), _PREFETCH_CHUNK):
+        part = artist_ids[start:start + _PREFETCH_CHUNK]
+        marks = ",".join("?" for _ in part)
+        for row in conn.execute(f"SELECT * FROM lib2_artists WHERE id IN ({marks})", part):
+            artists[int(row["id"])] = row
+    out: Dict[int, Dict[str, Any]] = {}
+    for album_id in ids:
+        album = albums.get(album_id)
+        artist_id = album["primary_artist_id"] if album is not None else None
+        out[album_id] = {"album": album,
+                         "artist": artists.get(int(artist_id)) if artist_id is not None else None,
+                         "edition": editions.get(album_id)}
+    return out
+
+
 def album_metadata_context(conn, album_id: int, *, purpose: str,
-                           edition_id: Optional[int] = None) -> Optional[Dict[str, Any]]:
+                           edition_id: Optional[int] = None,
+                           prefetched: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+    """``prefetched``: this album's rows from prefetch_album_rows, read with
+    the rest of its chunk instead of here."""
     validate_metadata_purpose(purpose)
-    row = conn.execute("SELECT * FROM lib2_albums WHERE id=?", (int(album_id),)).fetchone()
+    if prefetched is not None:
+        row = prefetched["album"]
+    else:
+        row = conn.execute("SELECT * FROM lib2_albums WHERE id=?", (int(album_id),)).fetchone()
     if row is None:
         return None
     album = dict(row)
-    artist = conn.execute("SELECT * FROM lib2_artists WHERE id=?", (album["primary_artist_id"],)).fetchone()
+    if prefetched is not None:
+        artist = prefetched["artist"]
+    else:
+        artist = conn.execute("SELECT * FROM lib2_artists WHERE id=?", (album["primary_artist_id"],)).fetchone()
     edition = None
     if edition_id is not None:
         edition = conn.execute("SELECT * FROM lib2_release_editions WHERE id=? AND release_group_id=?",
@@ -45,8 +96,11 @@ def album_metadata_context(conn, album_id: int, *, purpose: str,
     if edition is None:
         # Also a moved track's stale binding to its old album's edition: one
         # such row must not fail every job's subject enumeration.
-        edition = conn.execute("SELECT * FROM lib2_release_editions WHERE release_group_id=? AND is_default=1",
-                               (int(album_id),)).fetchone()
+        if prefetched is not None:
+            edition = prefetched["edition"]
+        else:
+            edition = conn.execute("SELECT * FROM lib2_release_editions WHERE release_group_id=? AND is_default=1",
+                                   (int(album_id),)).fetchone()
     provider = dict(album)
     # A concrete edition owns its identity; the group pin is only the fallback.
     album_ids = _source_ids(edition) if edition is not None else {}
