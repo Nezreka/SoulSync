@@ -171,9 +171,16 @@
             updateBackLabels();
             return;
         }
-        // The URL is no longer a video path (Back crossed back into music). Hand the
+        // Back/Forward onto a games path (/games/* or /active-downloads?media=games):
+        // stay on the games side and highlight the matching sidebar nav button.
+        if (isGamesUrl(path, window.location.search)) {
+            if (readSide() !== 'games') { persistSide('games'); applySide('games'); }
+            syncGamesNavActive();
+            return;
+        }
+        // The URL is no longer a video or games path (Back crossed back into music). Hand the
         // side back so music's own router can show the page for this URL.
-        if (document.body.getAttribute('data-side') === 'video') {
+        if (document.body.getAttribute('data-side') === 'video' || document.body.getAttribute('data-side') === 'games') {
             persistSide('music');
             applySide('music');
             _backStack = [];
@@ -579,10 +586,50 @@
     }
 
     // a React page on its video view (/tools?media=video, /active-downloads?media=video...)
+    function isGamesUrl(path, search) {
+        var clean = (path || '').replace(/\/+$/, '') || '/';
+        if (clean === '/games' || clean.indexOf('/games/') === 0) return true;
+        var media = null;
+        try { media = new URLSearchParams(search || '').get('media'); } catch (e) { media = null; }
+        return (clean === '/active-downloads' || clean === '/settings') && media === 'games';
+    }
+
     function isGamesPath() {
         var path = (window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname);
-        return path === '/games' || path.indexOf('/games/') === 0;
+        return isGamesUrl(path, window.location.search);
     }
+
+    function syncGamesNavActive(explicitHref) {
+        var buttons = document.querySelectorAll('.games-nav .nav-button[data-games-path]');
+        if (!buttons.length) return;
+        var curPath = (window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname).replace(/\/+$/, '') || '/';
+        var curSearch = window.location.search || '';
+        if (explicitHref) {
+            var q = explicitHref.indexOf('?');
+            curPath = (q >= 0 ? explicitHref.slice(0, q) : explicitHref).replace(/\/+$/, '') || '/';
+            curSearch = q >= 0 ? explicitHref.slice(q) : '';
+        }
+        var media = null;
+        try { media = new URLSearchParams(curSearch).get('media'); } catch (e) { media = null; }
+        var matched = '/games';
+        if (curPath === '/active-downloads' && media === 'games') {
+            matched = '/active-downloads?media=games';
+        } else if ((curPath === '/settings' && media === 'games') || curPath.indexOf('/games/settings') === 0) {
+            matched = '/settings?media=games';
+        } else if (curPath.indexOf('/games/library') === 0) {
+            matched = '/games/library';
+        } else if (curPath.indexOf('/games/wishlist') === 0) {
+            matched = '/games/wishlist';
+        } else if (curPath.indexOf('/games/watchlist') === 0) {
+            matched = '/games/watchlist';
+        } else if (curPath.indexOf('/games/tools') === 0) {
+            matched = '/games/tools';
+        }
+        for (var i = 0; i < buttons.length; i++) {
+            buttons[i].classList.toggle('active', buttons[i].getAttribute('data-games-path') === matched);
+        }
+    }
+    window._syncGamesNav = syncGamesNavActive;
 
     function onSharedVideoUrl() {
         var path = (window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname).replace(/\/+$/, '');
@@ -635,6 +682,7 @@
         // Global (music) search is hidden on the video side — recompute its
         // visibility/active state the moment the side flips.
         if (typeof _gsUpdateVisibility === 'function') _gsUpdateVisibility();
+        if (side === 'games' && typeof syncGamesNavActive === 'function') syncGamesNavActive();
     }
 
     function switchSide(side, opts) {
@@ -737,6 +785,30 @@
             })(navButtons[j]);
         }
 
+        var gamesButtons = document.querySelectorAll('.games-nav .nav-button[data-games-path]');
+        for (var g = 0; g < gamesButtons.length; g++) {
+            (function (btn) {
+                btn.addEventListener('click', function (e) {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1) return;
+                    e.preventDefault();
+                    var href = btn.getAttribute('data-games-path') || '/games';
+                    persistSide('games');
+                    applySide('games');
+                    syncGamesNavActive(href);
+                    try {
+                        var router = window.SoulSyncWebRouter;
+                        if (router && typeof router.navigateToHref === 'function') {
+                            router.navigateToHref(href);
+                            return;
+                        }
+                    } catch (err) { /* fall through to location.assign */ }
+                    var full = window.SoulSyncURL && typeof window.SoulSyncURL.resolve === 'function'
+                        ? window.SoulSyncURL.resolve(href) : href;
+                    try { window.location.assign(full); } catch (e2) { window.location.href = full; }
+                });
+            })(gamesButtons[g]);
+        }
+
         // In-page jumps (e.g. dashboard Quick Action tiles) navigate the same
         // way as the sidebar nav, via data-video-goto. No inline onclick.
         var gotos = document.querySelectorAll('[data-video-goto]');
@@ -831,9 +903,9 @@
         if (defaultNav) defaultNav.classList.add('active');
 
         var bootSide = (bootDetail || bootPage || bootShared) ? 'video' : readSide();
-        // A /games deep link boots on the games side whatever was persisted:
-        // games is its own section, outside the music/video side system.
-        if (BOOT_PATH === '/games' || BOOT_PATH.indexOf('/games/') === 0) bootSide = 'games';
+        // A /games (or /active-downloads?media=games) deep link boots on the games
+        // side whatever was persisted: games is its own section, outside music/video.
+        if (isGamesUrl(BOOT_PATH, BOOT_SEARCH)) bootSide = 'games';
         // Side access: if the profile is already known at boot (fast path),
         // land straight on the allowed side. When the profile loads later, the
         // profile-apply in init.js force-switches — this just avoids the flash.

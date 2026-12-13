@@ -1,0 +1,707 @@
+/**
+ * Games settings panels embedded inside SoulSync's shared /settings tabs
+ * (Connections > Games, Downloads > Games, Quality > Games, and Library >
+ * Folders / Naming / Import > Games).
+ *
+ * Uses a lightweight external store (no QueryClientProvider dependency,
+ * mirroring video-downloads.ts / video-server.ts) so every shared Settings
+ * tab and its unit tests mount cleanly, and fetches `/api/games/*` lazily
+ * only when a Games settings view is actually open.
+ */
+
+import { useEffect, useState, useSyncExternalStore } from 'react';
+
+import type { GamesBiosSystem, GamesCoreItem, GamesSetup } from '@/routes/games/-games.types';
+
+import { appURL } from '@/platform/url-base';
+
+import { nav } from '../nav';
+import { Btn, Card, Note, NumberField, PathField, Row, Switch, Tag, TextField } from '../ui';
+import s from '../ui/settings.module.css';
+
+interface GamesSettingsSnapshot {
+  loaded: boolean;
+  loading: boolean;
+  saving: boolean;
+  error: string | null;
+  setup: GamesSetup | null;
+  cores: GamesCoreItem[];
+  bios: GamesBiosSystem[];
+  biosFolder: string | null;
+  installingCore: string | null;
+}
+
+const initial: GamesSettingsSnapshot = {
+  loaded: false,
+  loading: false,
+  saving: false,
+  error: null,
+  setup: null,
+  cores: [],
+  bios: [],
+  biosFolder: null,
+  installingCore: null,
+};
+
+function createGamesSettingsStore() {
+  let state: GamesSettingsSnapshot = initial;
+  const listeners = new Set<() => void>();
+  const emit = () => {
+    for (const l of listeners) l();
+  };
+  const set = (patch: Partial<GamesSettingsSnapshot>) => {
+    state = { ...state, ...patch };
+    emit();
+  };
+
+  async function load(force = false): Promise<void> {
+    if (state.loading || (state.loaded && !force)) return;
+    set({ loading: true, error: null });
+    try {
+      const [setupRes, coresRes, biosRes] = await Promise.all([
+        fetch(appURL('/api/games/setup'), { credentials: 'same-origin' }),
+        fetch(appURL('/api/games/cores'), { credentials: 'same-origin' }),
+        fetch(appURL('/api/games/bios'), { credentials: 'same-origin' }),
+      ]);
+      const setup = setupRes.ok ? ((await setupRes.json()) as GamesSetup) : null;
+      const coresJson = coresRes.ok
+        ? ((await coresRes.json()) as { cores?: GamesCoreItem[] })
+        : { cores: [] };
+      const biosJson = biosRes.ok
+        ? ((await biosRes.json()) as { systems?: GamesBiosSystem[]; bios_folder?: string | null })
+        : { systems: [], bios_folder: null };
+      set({
+        loaded: true,
+        loading: false,
+        setup,
+        cores: coresJson.cores ?? [],
+        bios: biosJson.systems ?? [],
+        biosFolder: biosJson.bios_folder ?? null,
+      });
+    } catch (err) {
+      set({
+        loaded: true,
+        loading: false,
+        error: err instanceof Error ? err.message : 'Could not load Games settings.',
+      });
+    }
+  }
+
+  async function save(payload: Record<string, unknown>): Promise<boolean> {
+    set({ saving: true, error: null });
+    try {
+      const res = await fetch(appURL('/api/games/settings'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errBody.error || `Save failed (${res.status})`);
+      }
+      const nextSetup = (await res.json()) as GamesSetup;
+      set({ saving: false, setup: nextSetup });
+      window.showToast?.('Games settings saved.', 'success');
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not save Games settings.';
+      set({ saving: false, error: msg });
+      window.showToast?.(msg, 'error');
+      return false;
+    }
+  }
+
+  async function installCore(coreId: string): Promise<void> {
+    set({ installingCore: coreId });
+    try {
+      const res = await fetch(appURL(`/api/games/cores/${encodeURIComponent(coreId)}/install`), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errBody.error || 'Core download failed.');
+      }
+      window.showToast?.(`Installed core ${coreId}.`, 'success');
+      await load(true);
+    } catch (err) {
+      window.showToast?.(err instanceof Error ? err.message : 'Core download failed.', 'error');
+    } finally {
+      set({ installingCore: null });
+    }
+  }
+
+  return {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    get: () => state,
+    load,
+    save,
+    installCore,
+    reset: () => {
+      state = initial;
+      emit();
+    },
+  };
+}
+
+export const gamesSettingsStore = createGamesSettingsStore();
+
+function useGamesSettings(open: boolean): GamesSettingsSnapshot {
+  const snap = useSyncExternalStore(
+    gamesSettingsStore.subscribe,
+    gamesSettingsStore.get,
+    gamesSettingsStore.get,
+  );
+  useEffect(() => {
+    if (open && !snap.loaded && !snap.loading) void gamesSettingsStore.load();
+  }, [open, snap.loaded, snap.loading]);
+  return snap;
+}
+
+/* ── Connections > Games ─────────────────────────────────────────────────── */
+
+export function GamesConnectionsView({ open }: { open: boolean }) {
+  const snap = useGamesSettings(open);
+  const setup = snap.setup;
+  const creds = setup?.credentials;
+
+  const [igdbId, setIgdbId] = useState('');
+  const [igdbSecret, setIgdbSecret] = useState('');
+  const [ssUser, setSsUser] = useState('');
+  const [ssPassword, setSsPassword] = useState('');
+  const [ssDevId, setSsDevId] = useState('');
+  const [ssDevPass, setSsDevPass] = useState('');
+  const [turnUrl, setTurnUrl] = useState('');
+  const [turnUser, setTurnUser] = useState('');
+  const [turnCred, setTurnCred] = useState('');
+
+  useEffect(() => {
+    if (setup?.play) {
+      setTurnUrl(setup.play.turn_url ?? '');
+      setTurnUser(setup.play.turn_username ?? '');
+    }
+  }, [setup?.play?.turn_url, setup?.play?.turn_username]);
+
+  if (!open) return null;
+
+  const onSave = async () => {
+    const payload: Record<string, unknown> = {
+      turn_url: turnUrl.trim(),
+      turn_username: turnUser.trim(),
+    };
+    if (igdbId) payload.igdb_client_id = igdbId;
+    if (igdbSecret) payload.igdb_client_secret = igdbSecret;
+    if (ssUser) payload.screenscraper_user = ssUser;
+    if (ssPassword) payload.screenscraper_password = ssPassword;
+    if (ssDevId) payload.screenscraper_dev_id = ssDevId;
+    if (ssDevPass) payload.screenscraper_dev_password = ssDevPass;
+    if (turnCred) payload.turn_credential = turnCred;
+    const ok = await gamesSettingsStore.save(payload);
+    if (ok) {
+      setIgdbId('');
+      setIgdbSecret('');
+      setSsUser('');
+      setSsPassword('');
+      setSsDevId('');
+      setSsDevPass('');
+      setTurnCred('');
+    }
+  };
+
+  return (
+    <div className={s.cards} data-games-settings="connections">
+      {setup && !setup.ready ? (
+        <Note>
+          <strong>Setup incomplete:</strong> Games stays in finish-setup mode until IGDB (Twitch)
+          and ScreenScraper credentials are saved ({setup.missing.join(', ')}).
+        </Note>
+      ) : null}
+
+      <Card
+        title="IGDB (Twitch)"
+        hint="Required metadata source for titles, descriptions, release dates, genres and co-op player counts."
+        actions={
+          <Tag accent={Boolean(setup?.configured.igdb)}>
+            {setup?.configured.igdb ? 'Connected' : 'Required'}
+          </Tag>
+        }
+      >
+        <Row
+          label="Client ID"
+          htmlFor="games-igdb-client-id"
+          help={
+            creds?.igdb_client_id
+              ? 'Stored on server — enter a new value to replace.'
+              : 'From dev.twitch.tv/console.'
+          }
+          field
+        >
+          <TextField
+            id="games-igdb-client-id"
+            value={igdbId}
+            onChange={(e) => setIgdbId(e.target.value)}
+            placeholder={
+              creds?.igdb_client_id ? 'Saved — leave blank to keep' : 'Twitch app client ID'
+            }
+          />
+        </Row>
+        <Row
+          label="Client secret"
+          htmlFor="games-igdb-client-secret"
+          help={
+            creds?.igdb_client_secret
+              ? 'Stored write-only — never sent back to the browser.'
+              : 'Generated on your Twitch app.'
+          }
+          field
+        >
+          <TextField
+            id="games-igdb-client-secret"
+            type="password"
+            value={igdbSecret}
+            onChange={(e) => setIgdbSecret(e.target.value)}
+            placeholder={
+              creds?.igdb_client_secret ? 'Saved — leave blank to keep' : 'Twitch app client secret'
+            }
+          />
+        </Row>
+      </Card>
+
+      <Card
+        title="ScreenScraper"
+        hint="Required box art and screenshot source (libretro thumbnail packs act as fallback)."
+        actions={
+          <Tag accent={Boolean(setup?.configured.screenscraper)}>
+            {setup?.configured.screenscraper ? 'Connected' : 'Required'}
+          </Tag>
+        }
+      >
+        <Row label="Username" htmlFor="games-ss-user" field>
+          <TextField
+            id="games-ss-user"
+            value={ssUser}
+            onChange={(e) => setSsUser(e.target.value)}
+            placeholder={
+              creds?.screenscraper_user ? 'Saved — leave blank to keep' : 'ScreenScraper username'
+            }
+          />
+        </Row>
+        <Row label="Password" htmlFor="games-ss-password" field>
+          <TextField
+            id="games-ss-password"
+            type="password"
+            value={ssPassword}
+            onChange={(e) => setSsPassword(e.target.value)}
+            placeholder={
+              creds?.screenscraper_password
+                ? 'Saved — leave blank to keep'
+                : 'ScreenScraper password'
+            }
+          />
+        </Row>
+        <Row label="Developer ID (optional)" htmlFor="games-ss-dev-id" field>
+          <TextField
+            id="games-ss-dev-id"
+            value={ssDevId}
+            onChange={(e) => setSsDevId(e.target.value)}
+            placeholder={creds?.screenscraper_dev_id ? 'Saved' : 'Optional'}
+          />
+        </Row>
+        <Row label="Developer password (optional)" htmlFor="games-ss-dev-pass" field>
+          <TextField
+            id="games-ss-dev-pass"
+            type="password"
+            value={ssDevPass}
+            onChange={(e) => setSsDevPass(e.target.value)}
+            placeholder={creds?.screenscraper_dev_password ? 'Saved' : 'Optional'}
+          />
+        </Row>
+      </Card>
+
+      <Card
+        title="Remote play relay (optional TURN)"
+        hint="Direct peer-to-peer WebRTC is default; add your own coturn server only for strict symmetric NATs."
+      >
+        <Row label="TURN URL" htmlFor="games-turn-url" field>
+          <TextField
+            id="games-turn-url"
+            value={turnUrl}
+            onChange={(e) => setTurnUrl(e.target.value)}
+            placeholder="turn:coturn.example.com:3478"
+          />
+        </Row>
+        <Row label="TURN username" htmlFor="games-turn-user" field>
+          <TextField
+            id="games-turn-user"
+            value={turnUser}
+            onChange={(e) => setTurnUser(e.target.value)}
+            placeholder="Optional"
+          />
+        </Row>
+        <Row label="TURN credential" htmlFor="games-turn-cred" field>
+          <TextField
+            id="games-turn-cred"
+            type="password"
+            value={turnCred}
+            onChange={(e) => setTurnCred(e.target.value)}
+            placeholder={
+              setup?.play?.turn_credential_configured ? 'Saved — leave blank to keep' : 'Optional'
+            }
+          />
+        </Row>
+      </Card>
+
+      <div>
+        <Btn kind="primary" busy={snap.saving} onClick={() => void onSave()}>
+          Save Games connections
+        </Btn>
+      </div>
+    </div>
+  );
+}
+
+/* ── Downloads > Games ───────────────────────────────────────────────────── */
+
+export function GamesDownloadsView({ open }: { open: boolean }) {
+  useGamesSettings(open);
+  if (!open) return null;
+  return (
+    <div className={s.cards} data-games-settings="downloads">
+      <Card
+        title="Shared download infrastructure"
+        hint="Games shares the exact same Prowlarr indexers, torrent/usenet clients and Soulseek source configured on the other pills."
+      >
+        <Row
+          label="Prowlarr indexers"
+          help="Torrent and usenet searches for cartridge sets and single-title disc releases."
+        >
+          <Btn small onClick={() => nav.go('downloads', 'indexers')}>
+            Open Indexers
+          </Btn>
+        </Row>
+        <Row
+          label="Torrent and usenet clients"
+          help="qBittorrent, Transmission, SABnzbd and NZBGet handle Games grabs and seeding goals."
+        >
+          <Btn small onClick={() => nav.go('downloads', 'clients')}>
+            Open Clients
+          </Btn>
+        </Row>
+        <Row
+          label="Soulseek (slskd)"
+          help="Soulseek grabs enter the same DAT hash-verification gate as torrent and usenet."
+        >
+          <Btn small onClick={() => nav.go('downloads', 'sources')}>
+            Open Sources
+          </Btn>
+        </Row>
+      </Card>
+
+      <Card
+        title="Games acquisition rules"
+        hint="Settled acquisition invariants enforced automatically on every wishlist grab."
+      >
+        <Row
+          label="DAT hash verification gate"
+          help="Every acquired ROM is hashed against No-Intro / Redump before filing. Failed hashes auto-retry another source."
+        >
+          <Tag accent>Always on</Tag>
+        </Row>
+        <Row
+          label="Cartridge sets vs disc systems"
+          help="Cartridge systems extract only wishlisted titles from full sets; disc systems (PS1 / PS2 / GameCube) search single titles only."
+        >
+          <Tag>Automatic by system</Tag>
+        </Row>
+        <Row
+          label="Preferred disc format"
+          help="CHD is preferred over ISO / BIN-CUE and triggers automatic upgrade checks on monitored wishlist items."
+        >
+          <Tag accent>CHD preferred</Tag>
+        </Row>
+      </Card>
+    </div>
+  );
+}
+
+/* ── Quality > Games ─────────────────────────────────────────────────────── */
+
+export function GamesQualityView({ open }: { open: boolean }) {
+  const snap = useGamesSettings(open);
+  const play = snap.setup?.play;
+  const [maxSessions, setMaxSessions] = useState(2);
+  const [runAhead, setRunAhead] = useState(true);
+
+  useEffect(() => {
+    if (play) {
+      setMaxSessions(play.max_concurrent_sessions ?? 2);
+      setRunAhead(play.default_run_ahead_tier1 ?? true);
+    }
+  }, [play?.max_concurrent_sessions, play?.default_run_ahead_tier1]);
+
+  if (!open) return null;
+
+  return (
+    <div className={s.cards} data-games-settings="quality">
+      <Card
+        title="Server-hosted play & latency"
+        hint="Controls live server CPU budget and Tier 1 latency compensation."
+      >
+        <Row
+          label="Max concurrent play sessions"
+          htmlFor="games-max-sessions"
+          help="Server CPU is the bottleneck. New sessions refuse cleanly when the cap is reached."
+          field
+        >
+          <NumberField
+            id="games-max-sessions"
+            min={1}
+            max={16}
+            value={maxSessions}
+            onChange={(e) => setMaxSessions(Math.max(1, Number(e.target.value) || 1))}
+          />
+        </Row>
+        <Row
+          label="Tier 1 Run-Ahead default"
+          htmlFor="games-run-ahead"
+          help="Runs 1–2 frames ahead on cartridge systems to cancel internal lag. Automatically disabled whenever more than one controller slot is bound."
+        >
+          <Switch
+            id="games-run-ahead"
+            checked={runAhead}
+            onChange={(e) => setRunAhead(e.target.checked)}
+          />
+        </Row>
+        <Row
+          label="Stream encode profile"
+          help="Pinned H.264 4:2:0, fixed 2 s IDR, 0 B-frames, 10 ms Opus for players, and lazy AAC remux for LL-HLS watchers."
+        >
+          <Tag accent>H.264 · 2 s IDR · 0 B-frames</Tag>
+        </Row>
+      </Card>
+
+      <div>
+        <Btn
+          kind="primary"
+          busy={snap.saving}
+          onClick={() =>
+            void gamesSettingsStore.save({
+              max_concurrent_sessions: maxSessions,
+              default_run_ahead_tier1: runAhead,
+            })
+          }
+        >
+          Save play settings
+        </Btn>
+      </div>
+    </div>
+  );
+}
+
+/* ── Library > Folders / Naming / Import > Games ─────────────────────────── */
+
+export function GamesLibraryFolders({ open = false }: { open?: boolean }) {
+  const snap = useGamesSettings(open);
+  const folders = snap.setup?.folders;
+  const play = snap.setup?.play;
+
+  const [libDir, setLibDir] = useState('');
+  const [biosDir, setBiosDir] = useState('');
+  const [coresDir, setCoresDir] = useState('');
+  const [savesDir, setSavesDir] = useState('');
+  const [datDir, setDatDir] = useState('');
+
+  useEffect(() => {
+    if (folders) {
+      setLibDir(folders.library_folder ?? '');
+      setBiosDir(folders.bios_folder ?? '');
+      setDatDir(folders.dat_folder ?? '');
+    }
+    if (play) {
+      setCoresDir(play.cores_folder ?? '');
+      setSavesDir(play.saves_folder ?? '');
+    }
+  }, [
+    folders?.library_folder,
+    folders?.bios_folder,
+    folders?.dat_folder,
+    play?.cores_folder,
+    play?.saves_folder,
+  ]);
+
+  if (!open) return null;
+
+  return (
+    <div className={s.cards} data-games-settings="library-folders">
+      <Card
+        title="Games folders"
+        hint="User-supplied storage roots for verified ROMs, BIOS files, downloaded cores and per-profile saves."
+      >
+        <Row label="Games library folder" htmlFor="games-lib-folder" wide>
+          <PathField
+            id="games-lib-folder"
+            value={libDir}
+            onChange={setLibDir}
+            placeholder="/app/games/roms"
+          />
+        </Row>
+        <Row
+          label="BIOS root folder"
+          htmlFor="games-bios-folder"
+          help="One subfolder per system (e.g. PSX, PS2). SoulSync verifies by MD5 and never downloads BIOS files."
+          wide
+        >
+          <PathField
+            id="games-bios-folder"
+            value={biosDir}
+            onChange={setBiosDir}
+            placeholder="/app/games/bios"
+          />
+        </Row>
+        <Row label="Cores folder" htmlFor="games-cores-folder" wide>
+          <PathField
+            id="games-cores-folder"
+            value={coresDir}
+            onChange={setCoresDir}
+            placeholder="/app/config/games_cores"
+          />
+        </Row>
+        <Row label="Saves & states folder" htmlFor="games-saves-folder" wide>
+          <PathField
+            id="games-saves-folder"
+            value={savesDir}
+            onChange={setSavesDir}
+            placeholder="/app/config/games_saves"
+          />
+        </Row>
+        <Row
+          label="Custom DAT folder (optional)"
+          htmlFor="games-dat-folder"
+          help="Standard DAT catalogs ship with SoulSync; point here only to ingest extra DATs."
+          wide
+        >
+          <PathField
+            id="games-dat-folder"
+            value={datDir}
+            onChange={setDatDir}
+            placeholder="Optional"
+          />
+        </Row>
+      </Card>
+      <div>
+        <Btn
+          kind="primary"
+          busy={snap.saving}
+          onClick={() =>
+            void gamesSettingsStore.save({
+              library_folder: libDir.trim(),
+              bios_folder: biosDir.trim(),
+              cores_folder: coresDir.trim(),
+              saves_folder: savesDir.trim(),
+              dat_folder: datDir.trim(),
+            })
+          }
+        >
+          Save Games folders
+        </Btn>
+      </div>
+    </div>
+  );
+}
+
+export function GamesLibraryNaming({ open = false }: { open?: boolean }) {
+  if (!open) return null;
+  return (
+    <div className={s.cards} data-games-settings="library-naming">
+      <Card
+        title="Canonical DAT naming & multi-disc playlists"
+        hint="Verified ROMs are organized into per-system folders using canonical DAT names."
+      >
+        <Row
+          label="Verified-only canonical names"
+          help="Unverified dumps, hacks, bad dumps and fan translations are classified and never filed under canonical DAT names."
+        >
+          <Tag accent>Enforced</Tag>
+        </Row>
+        <Row
+          label="Multi-disc .m3u playlists"
+          help="SoulSync automatically writes a unified .m3u playlist for every multi-disc game so memory-card saves stay shared across disc swaps."
+        >
+          <Tag accent>Automatic</Tag>
+        </Row>
+      </Card>
+    </div>
+  );
+}
+
+export function GamesLibraryImportAndRuntime({ open = false }: { open?: boolean }) {
+  const snap = useGamesSettings(open);
+  if (!open) return null;
+  return (
+    <div className={s.cards} data-games-settings="library-import">
+      <Card
+        title="Emulator cores manager"
+        hint="Zero cores are bundled with SoulSync. Download libretro cores on demand into your persistent cores folder."
+      >
+        {snap.cores.length === 0 ? (
+          <Row label="Loading cores" help="Fetching available libretro cores from this server." />
+        ) : (
+          snap.cores.map((core) => (
+            <Row
+              key={core.core_id}
+              label={`${core.display_name} (${core.systems.join(', ').toUpperCase()})`}
+              help={`${core.license} · ${core.tier.toUpperCase()}${core.arch_floor === 'x86_64' ? ' · x86-64 only' : ''}`}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Tag accent={core.status === 'installed'}>{core.status}</Tag>
+                <Btn
+                  small
+                  busy={snap.installingCore === core.core_id}
+                  onClick={() => void gamesSettingsStore.installCore(core.core_id)}
+                >
+                  {core.status === 'installed' ? 'Update' : 'Download'}
+                </Btn>
+              </div>
+            </Row>
+          ))
+        )}
+      </Card>
+
+      <Card
+        title="BIOS verification checklist"
+        hint="Hash checklist only — SoulSync never downloads or links BIOS files. Place your own dumps in the BIOS root folder."
+      >
+        {snap.bios.length === 0 ? (
+          <Row label="No systems checked" help="Configure a BIOS folder under Folders first." />
+        ) : (
+          snap.bios.map((entry) => (
+            <Row
+              key={entry.system}
+              label={entry.system_name || entry.system.toUpperCase()}
+              help={
+                entry.files.length > 0
+                  ? entry.files.map((f) => `${f.filename} (MD5 ${f.expected_md5})`).join(', ')
+                  : 'No BIOS files required for this system.'
+              }
+            >
+              <Tag
+                accent={entry.status === 'verified' || entry.status === 'not_required'}
+                danger={entry.status === 'present_but_wrong'}
+              >
+                {entry.status.replace(/_/g, ' ')}
+              </Tag>
+            </Row>
+          ))
+        )}
+      </Card>
+    </div>
+  );
+}

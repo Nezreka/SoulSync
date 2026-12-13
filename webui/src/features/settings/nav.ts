@@ -25,11 +25,13 @@ export type TabKey =
   | 'appearance'
   | 'advanced';
 
+export type SettingsSide = 'music' | 'video' | 'games';
+
 export interface ViewDef {
   key: string;
   label: string;
   /** shown on this side's page only (still opened by a link or the search) */
-  side?: 'music' | 'video';
+  side?: SettingsSide;
 }
 
 export interface TabDef {
@@ -44,6 +46,8 @@ export interface TabDef {
   views: ViewDef[];
   /** on the video side these pills come first, and the first is the default */
   videoFirst?: string[];
+  /** on the games side these pills come first, and the first is the default */
+  gamesFirst?: string[];
 }
 
 const ONE: ViewDef[] = [{ key: 'all', label: 'All' }];
@@ -58,13 +62,15 @@ export const TABS: TabDef[] = [
     title: 'Connections',
     sub: 'Your media server, and the accounts and API keys SoulSync connects to',
     views: [
-      // every pill on both sides: which side you're standing on is no reason
+      // every pill on all sides: which side you're standing on is no reason
       // to lose a setting (#2403, #2406)
       { key: 'services', label: 'Servers and services' },
       { key: 'metasync', label: 'MetaSync' },
+      { key: 'games', label: 'Games' },
       { key: 'giveback', label: 'Give back' },
       { key: 'notifications', label: 'Notifications' },
     ],
+    gamesFirst: ['games'],
   },
   {
     key: 'downloads',
@@ -78,8 +84,10 @@ export const TABS: TabDef[] = [
       { key: 'indexers', label: 'Indexers' },
       { key: 'libraries', label: 'Library Downloads' },
       { key: 'policies', label: 'Policies' },
+      { key: 'games', label: 'Games' },
       { key: 'filtering', label: 'Filtering', side: 'music' },
     ],
+    gamesFirst: ['games'],
   },
   {
     key: 'quality',
@@ -92,8 +100,10 @@ export const TABS: TabDef[] = [
       { key: 'audiobooks', label: 'Audiobooks' },
       { key: 'video', label: 'Movies and TV' },
       { key: 'youtube', label: 'YouTube' },
+      { key: 'games', label: 'Games' },
     ],
     videoFirst: ['video', 'youtube'],
+    gamesFirst: ['games'],
   },
   {
     key: 'library',
@@ -170,16 +180,20 @@ export const TABS: TabDef[] = [
 
 export const tabDef = (key: TabKey): TabDef => TABS.find((tab) => tab.key === key) ?? TABS[0];
 
-const onVideoSide = () =>
-  typeof document !== 'undefined' && document.body?.getAttribute('data-side') === 'video';
+const currentSide = (): SettingsSide => {
+  if (typeof document === 'undefined') return 'music';
+  const raw = document.body?.getAttribute('data-side');
+  return raw === 'video' ? 'video' : raw === 'games' ? 'games' : 'music';
+};
 
-/** a tab's pills in the order this side shows them: the video side's own first */
-export function viewsFor(def: TabDef, side: 'music' | 'video'): ViewDef[] {
-  if (side !== 'video' || !def.videoFirst) return def.views;
-  const first = def.videoFirst
+/** a tab's pills in the order this side shows them: the active side's own first */
+export function viewsFor(def: TabDef, side: SettingsSide): ViewDef[] {
+  const order = side === 'video' ? def.videoFirst : side === 'games' ? def.gamesFirst : undefined;
+  if (!order) return def.views;
+  const first = order
     .map((key) => def.views.find((v) => v.key === key))
     .filter((v): v is ViewDef => !!v);
-  return [...first, ...def.views.filter((v) => !def.videoFirst!.includes(v.key))];
+  return [...first, ...def.views.filter((v) => !order.includes(v.key))];
 }
 
 export interface NavState {
@@ -222,9 +236,7 @@ export function resolveTab(key: unknown, view?: unknown): { tab: TabKey; view: s
   const want = named ?? alias?.view ?? '';
   return {
     tab: def.key,
-    view: def.views.some((v) => v.key === want)
-      ? want
-      : viewsFor(def, onVideoSide() ? 'video' : 'music')[0].key,
+    view: def.views.some((v) => v.key === want) ? want : viewsFor(def, currentSide())[0].key,
   };
 }
 

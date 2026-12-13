@@ -27,7 +27,17 @@ import {
 import type { SettingsTabProps } from './host';
 
 import { SETTINGS_TABS } from './host';
-import { type NavState, TABS, type TabDef, legacyKey, nav, tabDef, useNav, viewsFor } from './nav';
+import {
+  type NavState,
+  type SettingsSide,
+  TABS,
+  type TabDef,
+  legacyKey,
+  nav,
+  tabDef,
+  useNav,
+  viewsFor,
+} from './nav';
 import { pageTabs, usePageTabs } from './page-tabs';
 import { type SettingsStore, settingsStore } from './settings-store';
 import { SettingsSearch } from './shell/search';
@@ -73,14 +83,17 @@ function Slot({
   );
 }
 
-function useSide(): 'music' | 'video' {
+function useSide(): SettingsSide {
   return useSyncExternalStore(
     (listener) => {
       const observer = new MutationObserver(listener);
       observer.observe(document.body, { attributes: true, attributeFilter: ['data-side'] });
       return () => observer.disconnect();
     },
-    () => (document.body.getAttribute('data-side') === 'video' ? 'video' : 'music'),
+    () => {
+      const raw = document.body.getAttribute('data-side');
+      return raw === 'video' ? 'video' : raw === 'games' ? 'games' : 'music';
+    },
     () => 'music',
   );
 }
@@ -265,7 +278,7 @@ function LoadFailed() {
 // ── the page ──
 
 /** the pills of the open tab that this side shows (the open one always) */
-function pillsOf(def: TabDef, state: NavState, side: 'music' | 'video') {
+function pillsOf(def: TabDef, state: NavState, side: SettingsSide) {
   return viewsFor(def, side).filter(
     (view) => !view.side || view.side === side || view.key === state.view,
   );
@@ -335,7 +348,7 @@ export function SettingsPage({
       <div className={s.panel}>
         <div className={s.top} data-ui="">
           <h1 className={s.title}>Settings</h1>
-          <SettingsSearch side={side} />
+          <SettingsSearch side={side === 'video' ? 'video' : 'music'} />
         </div>
 
         <TabStrip state={state} admin={viewer.admin} counts={{ downloads: attention }} />

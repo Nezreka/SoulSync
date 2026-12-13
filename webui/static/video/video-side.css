@@ -236,9 +236,11 @@ html[data-sidebar="collapsed"] .open-player-chevron {
 }
 
 /* ── Nav swap: music nav vs video nav ──────────────────────────────────── */
-/* The video nav reuses .sidebar-nav layout (same class) — only visibility
-   differs. Hidden by default (music side); shown when data-side="video". */
-.video-nav {
+/* The video and games navs reuse .sidebar-nav layout (same class) — only
+   visibility differs. Hidden by default (music side); shown when their
+   matching body[data-side] is active. */
+.video-nav,
+.games-nav {
     display: none;
 }
 /* Overlay Studio (poster builder) is admin-only — hide its launcher for non-admins. */
@@ -256,6 +258,23 @@ body[data-side="video"] nav.sidebar-nav:not(.video-nav) {
 }
 body[data-side="video"] .video-nav {
     display: flex;
+}
+body[data-side="games"] nav.sidebar-nav:not(.games-nav) {
+    display: none;
+}
+body[data-side="games"] .games-nav {
+    display: flex;
+}
+body[data-side="games"] .page.video-page,
+body[data-side="games"] #video-page-host {
+    display: none !important;
+}
+body[data-side="games"] #webui-react-root {
+    display: block !important;
+}
+body[data-side="games"] [data-video-only],
+body[data-side="games"] [data-music-only] {
+    display: none !important;
 }
 
 /* ── Page visibility per side ──────────────────────────────────────────── */

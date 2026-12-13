@@ -19,7 +19,7 @@ function isReactOwned(): boolean {
 }
 
 export interface SettingsSearch {
-  media?: 'video';
+  media?: 'video' | 'games';
   /** where on the page (features/settings/nav.ts): the tab, its pill, the
    *  kind of media a pill shows, and the open sheet */
   tab?: string;
@@ -33,7 +33,12 @@ const word = (value: unknown) =>
 
 export const Route = createFileRoute('/settings')({
   validateSearch: (search: Record<string, unknown>): SettingsSearch => {
-    const out: SettingsSearch = search.media === 'video' ? { media: 'video' } : {};
+    const out: SettingsSearch =
+      search.media === 'video'
+        ? { media: 'video' }
+        : search.media === 'games'
+          ? { media: 'games' }
+          : {};
     for (const key of ['tab', 'view', 'kind', 'open'] as const) {
       const value = word(search[key]);
       if (value) out[key] = value;
@@ -42,8 +47,12 @@ export const Route = createFileRoute('/settings')({
   },
   beforeLoad: ({ context, search }) => {
     // the video side's settings ask for video-settings, as the dashboard and
-    // automations do
-    guardPageAccess(context.shell.bridge, 'settings', search.media ? '?media=video' : undefined);
+    // automations do; the games side shares this page too (?media=games)
+    guardPageAccess(
+      context.shell.bridge,
+      search.media === 'games' ? 'games' : 'settings',
+      search.media === 'video' ? '?media=video' : undefined,
+    );
   },
   component: SettingsRouteComponent,
 });
@@ -84,10 +93,15 @@ function SettingsRoutePage() {
   useLayoutEffect(() => {
     // the shell bundle's (window): one copy of its state, the pending tab too
     void (window as Window & { openSettingsPage?: () => Promise<void> }).openSettingsPage?.();
-    if (media === 'video')
+    if (media === 'video') {
       document.dispatchEvent(
         new CustomEvent('soulsync:video-page-shown', { detail: 'video-settings' }),
       );
+    } else if (media === 'games') {
+      document.body.setAttribute('data-side', 'games');
+      const w = window as Window & { _syncGamesNav?: (path?: string) => void };
+      w._syncGamesNav?.('/settings?media=games');
+    }
   }, [media]);
   return <SettingsPage />;
 }

@@ -24,13 +24,14 @@ import { text } from './source-panels';
 
 export const LIBRARY_TAB = 'library';
 
-export type Media = 'music' | 'audiobooks' | 'podcasts' | 'video';
+export type Media = 'music' | 'audiobooks' | 'podcasts' | 'video' | 'games';
 
 export const MEDIA_LABEL: Record<Media, string> = {
   music: 'Music',
   audiobooks: 'Audiobooks',
   podcasts: 'Podcasts',
   video: 'Video',
+  games: 'Games',
 };
 
 type Shell = Window & {

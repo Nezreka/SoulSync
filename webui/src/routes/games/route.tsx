@@ -5,7 +5,8 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { createFileRoute, Outlet } from '@tanstack/react-router';
+import { createFileRoute, Outlet, useRouterState } from '@tanstack/react-router';
+import { useEffect } from 'react';
 
 import { PageFrame } from '@/components/page-header';
 import { Skeleton } from '@/components/primitives';
@@ -25,6 +26,12 @@ export const Route = createFileRoute('/games')({
 
 function GamesRouteComponent() {
   const setup = useQuery({ queryKey: ['games', 'setup'], queryFn: fetchGamesSetup });
+  const href = useRouterState({ select: (s) => s.location.href });
+
+  useEffect(() => {
+    const w = window as Window & { _syncGamesNav?: (path?: string) => void };
+    w._syncGamesNav?.(href);
+  }, [href]);
 
   if (setup.isPending) {
     return (

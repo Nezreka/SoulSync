@@ -13,6 +13,7 @@ import { TABS, nav, useNav } from '../../nav';
 import { Hero } from '../../ui';
 import s from '../../ui/settings.module.css';
 import { aboutOf } from '../about';
+import { GamesDownloadsView } from '../games-settings';
 import { CHAIN_KINDS, type SourcesModel, sourcesModel } from '../sources-model';
 import { ClientsView } from './clients-view';
 import { FilteringView } from './filtering-view';
@@ -187,6 +188,10 @@ export function DownloadsPage(props: SettingsTabProps & { model?: SourcesModel }
           scope={policyScope}
           onScopeChange={(next) => nav.patch({ kind: next })}
         />
+      </ViewPanel>
+
+      <ViewPanel tab={TAB} view="games" open={view === 'games'}>
+        <GamesDownloadsView open={here && view === 'games'} />
       </ViewPanel>
 
       <ViewPanel tab={TAB} view="filtering" open={view === 'filtering'}>
