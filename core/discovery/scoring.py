@@ -47,6 +47,22 @@ def init(matching_engine_obj):
     matching_engine = matching_engine_obj
 
 
+_LOOSE_ARTIST = 0.8
+
+
+def _share_a_name_word(a: str, b: str) -> bool:
+    """two artist names have a word in common (accents and case folded), or
+    one run together is the other ("acdc", "ac dc")"""
+    def words(text):
+        folded = matching_engine.normalize_string(text or '')
+        return {w for w in folded.split() if len(w) > 1 or w.isdigit()}, folded.replace(' ', '')
+    wa, joined_a = words(a)
+    wb, joined_b = words(b)
+    if not wa or not wb:
+        return True  # nothing to compare: the similarity stands alone
+    return bool(wa & wb) or (joined_a and joined_a == joined_b)
+
+
 def _discovery_score_candidates(source_title, source_artist, source_duration_ms, search_results):
     """Score search results against a source track using the matching engine.
 
@@ -111,6 +127,11 @@ def _discovery_score_candidates(source_title, source_artist, source_duration_ms,
                 # Commas, slashes, ampersands and 'and' can belong to a band name.
                 # Separate credits arrive as artist list entries; clean_artist handles feat.
                 sim = matching_engine.similarity_score(source_artist_cleaned, cand_cleaned)
+                # letters alone carry short names over the floor: "kate bush"
+                # and "kathleen bielawski" score 0.52 and a cover took the
+                # song (#2678). a loose match must share a word of the name
+                if sim < _LOOSE_ARTIST and not _share_a_name_word(source_artist_cleaned, cand_cleaned):
+                    sim = min(sim, min_artist_similarity - 0.01)
                 if sim > best_artist_sim:
                     best_artist_sim = sim
 
