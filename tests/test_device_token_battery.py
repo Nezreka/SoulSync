@@ -327,6 +327,9 @@ OPTED_IN = {
     "live_tv.live_stream_file": A.PLAYBACK,
     "live_tv.live_heartbeat": A.PLAYBACK,
     "live_tv.live_timeshift": A.PLAYBACK,
+    # the stats panel and the guide's source pick (#2674, #2673)
+    "live_tv.live_diagnostics": A.PLAYBACK,
+    "live_tv.live_guide_sources": A.PLAYBACK,
     "live_tv.live_dvr_recordings_list": A.PLAYBACK,
 }
 
