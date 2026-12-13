@@ -41,6 +41,7 @@ export interface GamesSetup {
   };
   folders: {
     library_folder: string | null;
+    import_folder?: string | null;
     bios_folder: string | null;
     dat_folder: string | null;
   };

@@ -93,16 +93,19 @@ def register_routes(bp):
         body, error = json_object_body()
         if error is not None:
             return error
-        folder = (body.get("folder") or "").strip()
+        library = get_games_library()
+        folder = (body.get("folder") or library.settings.import_folder or "").strip()
         if not folder:
-            return jsonify({"error": "a folder to import from is required"}), 400
+            return jsonify({
+                "error": "a folder to import from is required — set a ROM import folder in Settings or enter one here"
+            }), 400
         system = (body.get("system") or "").strip()
         if not system:
             return jsonify({
                 "error": "a system is required — pick the system these roms belong to"
             }), 400
         try:
-            report = get_games_library().run_import(folder, system)
+            report = library.run_import(folder, system)
         except ValueError as error:
             return jsonify({"error": str(error)}), 400
         except Exception:
@@ -118,16 +121,19 @@ def register_routes(bp):
         body, error = json_object_body()
         if error is not None:
             return error
-        folder = (body.get("folder") or "").strip()
+        library = get_games_library()
+        folder = (body.get("folder") or library.settings.import_folder or "").strip()
         if not folder:
-            return jsonify({"error": "a folder to scan is required"}), 400
+            return jsonify({
+                "error": "a folder to scan is required — set a ROM import folder in Settings or enter one here"
+            }), 400
         system = (body.get("system") or "").strip()
         if not system:
             return jsonify({
                 "error": "a system is required — pick the system these roms belong to"
             }), 400
         try:
-            preview = get_games_library().preview_import(folder, system)
+            preview = library.preview_import(folder, system)
         except ValueError as err:
             return jsonify({"error": str(err)}), 400
         except Exception:

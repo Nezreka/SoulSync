@@ -90,7 +90,7 @@ def test_setup_reports_finish_setup_state(client) -> None:
         "screenscraper_dev_id": False, "screenscraper_dev_password": False,
     }
     assert payload["folders"] == {
-        "library_folder": None, "bios_folder": None, "dat_folder": None,
+        "library_folder": None, "import_folder": None, "bios_folder": None, "dat_folder": None,
     }
     # DATs need no setup: available, with the ingested catalog counted.
     assert payload["dat"]["available"] is True

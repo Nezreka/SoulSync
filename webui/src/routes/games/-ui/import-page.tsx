@@ -12,7 +12,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { Button } from '@/components/form/form';
 import { PageFrame, PageHeader } from '@/components/page-header';
@@ -137,6 +137,7 @@ function scanStatusBadge(status: GamesImportScanItem['status']): {
 export function GamesImportPage() {
   const queryClient = useQueryClient();
   const [folder, setFolder] = useState('');
+  const [folderEdited, setFolderEdited] = useState(false);
   const [system, setSystem] = useState('snes');
   const [filter, setFilter] = useState<InboxFilter>('all');
   const [scanPreview, setScanPreview] = useState<GamesImportScanPreview | null>(null);
@@ -146,6 +147,14 @@ export function GamesImportPage() {
     queryKey: ['games', 'setup'],
     queryFn: fetchGamesSetup,
   });
+
+  const configuredImportFolder = setup.data?.folders.import_folder ?? '';
+
+  useEffect(() => {
+    if (!folderEdited && configuredImportFolder) {
+      setFolder(configuredImportFolder);
+    }
+  }, [configuredImportFolder, folderEdited]);
 
   const dashboard = useQuery({
     queryKey: ['games', 'dashboard'],
@@ -328,15 +337,29 @@ export function GamesImportPage() {
         <div className={styles.strip}>
           <span className={styles.stripPath}>
             <FolderIcon />
-            {libraryReady ? (
-              <span>Games library folder configured and ready for verified filing.</span>
+            {configuredImportFolder ? (
+              <span>
+                Import folder: <strong>{configuredImportFolder}</strong>
+              </span>
             ) : (
               <span>
-                No Games library folder set yet —{' '}
+                No ROM import folder set —{' '}
                 <Link to="/settings" search={{ media: 'games', tab: 'library', view: 'games' }}>
-                  configure it in Settings
-                </Link>{' '}
-                before importing.
+                  set it in Settings → Library → Folders
+                </Link>
+              </span>
+            )}
+          </span>
+          <span className={styles.stripPath}>
+            <FolderIcon />
+            {libraryReady ? (
+              <span>Library ready</span>
+            ) : (
+              <span>
+                No library folder —{' '}
+                <Link to="/settings" search={{ media: 'games', tab: 'library', view: 'games' }}>
+                  configure in Settings
+                </Link>
               </span>
             )}
           </span>
@@ -351,10 +374,11 @@ export function GamesImportPage() {
 
         <section className={styles.panel}>
           <div className={styles.panelHead}>
-            <h2 className={styles.panelTitle}>Scan &amp; verify a ROM folder</h2>
+            <h2 className={styles.panelTitle}>Scan &amp; verify ROM import folder</h2>
             <p className={styles.panelSub}>
-              Pick the exact console system — SoulSync hashes every ROM against that system&apos;s
-              DAT and files only exact verified matches.
+              Uses your configured ROM import folder automatically (or override the path for a
+              one-off scan). Pick the console system — SoulSync hashes every file against that
+              system&apos;s DAT and files only exact verified matches.
             </p>
           </div>
 
@@ -368,15 +392,39 @@ export function GamesImportPage() {
           >
             <div className={styles.field}>
               <label className={styles.fieldLabel} htmlFor="games-import-folder">
-                ROM folder path
+                ROM import folder{' '}
+                {configuredImportFolder && folder.trim() !== configuredImportFolder ? (
+                  <button
+                    type="button"
+                    style={{
+                      marginLeft: 8,
+                      padding: 0,
+                      border: 0,
+                      background: 'none',
+                      color: 'var(--accent-light)',
+                      font: 'inherit',
+                      fontSize: 12,
+                      cursor: 'pointer',
+                    }}
+                    onClick={() => {
+                      setFolder(configuredImportFolder);
+                      setFolderEdited(false);
+                    }}
+                  >
+                    Reset to configured folder
+                  </button>
+                ) : null}
               </label>
               <input
                 id="games-import-folder"
                 className={styles.input}
                 type="text"
                 value={folder}
-                onChange={(e) => setFolder(e.target.value)}
-                placeholder="/path/to/roms"
+                onChange={(e) => {
+                  setFolder(e.target.value);
+                  setFolderEdited(true);
+                }}
+                placeholder={configuredImportFolder || '/path/to/roms'}
                 aria-label="Folder to import from"
               />
             </div>

@@ -318,3 +318,28 @@ def test_wishlist_title_does_not_pollute_library_or_dashboard(tmp_path):
     assert dash["wishlist"]["total"] == 1
 
 
+def test_games_import_folder_setting_and_default_scan_fallback(tmp_path):
+    """Configured import_folder persists in setup.folders and is used by /import/scan when folder is omitted."""
+    lib = _make_library(tmp_path)
+    drop_dir = tmp_path / "rom_drop"
+    drop_dir.mkdir()
+    lib.settings.update({"import_folder": str(drop_dir)})
+    assert lib.settings.import_folder == str(drop_dir)
+    assert lib.settings.folders()["import_folder"] == str(drop_dir)
+
+    app = Flask(__name__)
+    app.secret_key = "test"
+    app.register_blueprint(create_games_blueprint(), url_prefix="/api/games")
+
+    with patch("api.games.get_games_library", return_value=lib):
+        with app.test_client() as client:
+            setup = client.get("/api/games/setup").get_json()
+            assert setup["folders"]["import_folder"] == str(drop_dir)
+
+            # Scanning without an explicit folder falls back to configured import_folder
+            scan_resp = client.post("/api/games/import/scan", json={"system": "snes"})
+            assert scan_resp.status_code == 200
+            assert scan_resp.get_json()["counts"]["total"] == 0
+
+
+

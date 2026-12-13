@@ -33,6 +33,7 @@ KEY_SS_DEV_PASSWORD = "screenscraper_devpassword"
 # Folder settings (not secrets — the setup/settings surfaces show these
 # values back; credentials above never leave the store).
 KEY_LIBRARY_FOLDER = "library_folder"
+KEY_IMPORT_FOLDER = "import_folder"
 KEY_BIOS_FOLDER = "bios_root_folder"
 KEY_DAT_FOLDER = "dat_folder"
 
@@ -92,6 +93,7 @@ _API_FIELDS = {
     "screenscraper_dev_id": KEY_SS_DEV_ID,
     "screenscraper_dev_password": KEY_SS_DEV_PASSWORD,
     "library_folder": KEY_LIBRARY_FOLDER,
+    "import_folder": KEY_IMPORT_FOLDER,
     "bios_folder": KEY_BIOS_FOLDER,
     "dat_folder": KEY_DAT_FOLDER,
     "region_preference_order": KEY_REGION_PREFERENCE,
@@ -206,6 +208,11 @@ class GamesSettings:
         return self._get(KEY_LIBRARY_FOLDER)
 
     @property
+    def import_folder(self) -> str | None:
+        """Where loose ROMs are dropped for verification on the Import page."""
+        return self._get(KEY_IMPORT_FOLDER)
+
+    @property
     def bios_folder(self) -> str | None:
         """The user's BIOS root folder (one subfolder per system, §9)."""
         return self._get(KEY_BIOS_FOLDER)
@@ -219,6 +226,7 @@ class GamesSettings:
         """The folder settings as one dict (values, never credentials)."""
         return {
             "library_folder": self.library_folder,
+            "import_folder": self.import_folder,
             "bios_folder": self.bios_folder,
             "dat_folder": self.dat_folder,
         }

@@ -810,6 +810,7 @@ export function GamesLibraryFolders({ open = false }: { open?: boolean }) {
   const play = snap.setup?.play;
 
   const [libDir, setLibDir] = useState('');
+  const [importDir, setImportDir] = useState('');
   const [biosDir, setBiosDir] = useState('');
   const [coresDir, setCoresDir] = useState('');
   const [savesDir, setSavesDir] = useState('');
@@ -818,6 +819,7 @@ export function GamesLibraryFolders({ open = false }: { open?: boolean }) {
   useEffect(() => {
     if (folders) {
       setLibDir(folders.library_folder ?? '');
+      setImportDir(folders.import_folder ?? '');
       setBiosDir(folders.bios_folder ?? '');
       setDatDir(folders.dat_folder ?? '');
     }
@@ -827,6 +829,7 @@ export function GamesLibraryFolders({ open = false }: { open?: boolean }) {
     }
   }, [
     folders?.library_folder,
+    folders?.import_folder,
     folders?.bios_folder,
     folders?.dat_folder,
     play?.cores_folder,
@@ -887,6 +890,19 @@ export function GamesLibraryFolders({ open = false }: { open?: boolean }) {
             value={libDir}
             onChange={setLibDir}
             placeholder="/app/games/roms"
+          />
+        </Row>
+        <Row
+          label="ROM import folder"
+          htmlFor="games-import-folder-setting"
+          help="Drop loose ROMs or disc images here to hash-verify and file them on the Games Import page. Keep it separate from your Games library folder."
+          wide
+        >
+          <PathField
+            id="games-import-folder-setting"
+            value={importDir}
+            onChange={setImportDir}
+            placeholder="/app/games/import"
           />
         </Row>
         <Row
@@ -957,6 +973,7 @@ export function GamesLibraryFolders({ open = false }: { open?: boolean }) {
           onClick={() =>
             void gamesSettingsStore.save({
               library_folder: libDir.trim(),
+              import_folder: importDir.trim(),
               bios_folder: biosDir.trim(),
               cores_folder: coresDir.trim(),
               saves_folder: savesDir.trim(),
