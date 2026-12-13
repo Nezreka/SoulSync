@@ -287,7 +287,13 @@ body[data-side="games"] .page.video-page,
 body[data-side="games"] #video-page-host {
     display: none !important;
 }
-body[data-side="games"] #webui-react-root {
+body[data-side="games"]:not(.gauto-building) #webui-react-root {
+    display: block !important;
+}
+body[data-side="games"].gauto-building #webui-react-root {
+    display: none !important;
+}
+body[data-side="games"].gauto-building #automations-page {
     display: block !important;
 }
 body[data-side="games"] [data-video-only],

@@ -3021,7 +3021,7 @@ async function loadAutomations() {
         // Hide video-app automations on the MUSIC page: they live in the shared automation
         // engine (music_library.db, owned_by='video') but belong to the separate video
         // automations page. Pure no-op for anyone without the video side — they have no such rows.
-        const automations = (Array.isArray(payload) ? payload : []).filter(a => a.owned_by !== 'video');
+        const automations = (Array.isArray(payload) ? payload : []).filter(a => a.owned_by !== 'video' && a.owned_by !== 'games');
         if (!automations.length) {
             list.innerHTML = ''; empty.style.display = '';
             if (statsBar) { statsBar.innerHTML = ''; renderAutomationsMasterToggle(statsBar, 'music'); }
@@ -3523,7 +3523,7 @@ function _buildHubReference() {
 async function useHubRecipe(recipeId) {
     const t = _hubRecipes().find(r => r.id === recipeId);
     if (!t) return;
-    await (_hubIsVideo() ? showVideoAutomationBuilder() : showAutomationBuilder());
+    await (_hubIsVideo() ? showVideoAutomationBuilder() : _hubIsGames() ? showGamesAutomationBuilder() : showAutomationBuilder());
     _bEl('name').value = t.name;
     _autoBuilder.when = { type: t.when.type, config: JSON.parse(JSON.stringify(t.when.config)) };
     _autoBuilder.do = { type: t.do.type, config: JSON.parse(JSON.stringify(t.do.config)) };
@@ -3564,6 +3564,7 @@ async function deployHubGroup(groupId) {
                 enabled: true,
             };
             if (_hubIsVideo()) payload.owned_by = 'video';
+            else if (_hubIsGames()) payload.owned_by = 'games';
 
             // Inject notification config for automations that need it
             if (auto.needs_notify && notifyConfig) {
@@ -4418,6 +4419,7 @@ function showGamesAutomationBuilder(editId) {
     _autoBuilderCtx = _AUTO_CTX_GAMES;
     return _openAutomationBuilder(editId);
 }
+window.showGamesAutomationBuilder = showGamesAutomationBuilder;
 
 async function _openAutomationBuilder(editId) {
     // Clear BOTH builders' sidebar/canvas first so stale cfg-* ids from a

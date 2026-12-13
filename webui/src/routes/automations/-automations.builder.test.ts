@@ -20,6 +20,7 @@ const reactRoot = () => document.getElementById(ROUTER_ROOT_ID)!;
 let originalHide: () => void;
 let originalShow: (id?: number) => void;
 let originalVideoShow: (id?: number) => void;
+let originalGamesShow: (id?: number) => void;
 
 beforeEach(() => {
   document.body.innerHTML = `
@@ -34,14 +35,17 @@ beforeEach(() => {
   originalHide = vi.fn<() => void>();
   originalShow = vi.fn<(id?: number) => void>();
   originalVideoShow = vi.fn<(id?: number) => void>();
+  originalGamesShow = vi.fn<(id?: number) => void>();
   window.showAutomationBuilder = originalShow;
   window.showVideoAutomationBuilder = originalVideoShow;
+  window.showGamesAutomationBuilder = originalGamesShow;
   window.hideAutomationBuilder = originalHide;
 });
 
 afterEach(() => {
   delete window.showAutomationBuilder;
   delete window.showVideoAutomationBuilder;
+  delete window.showGamesAutomationBuilder;
   delete window.hideAutomationBuilder;
   document.body.innerHTML = '';
   document.body.className = '';
@@ -196,5 +200,35 @@ describe('useVanillaBuilder on the video side', () => {
   it('leaves the music builder alone', () => {
     renderHook(() => useVanillaBuilder(vi.fn(), 'video'));
     expect(window.showAutomationBuilder).toBe(originalShow);
+  });
+});
+
+describe('useVanillaBuilder on the games side', () => {
+  it('opens the shared builder with gauto-building and hands the screen back on close', () => {
+    const onClosed = vi.fn();
+    const { result } = renderHook(() => useVanillaBuilder(onClosed, 'games'));
+    act(() => result.current(9));
+
+    expect(originalGamesShow).toHaveBeenCalledWith(9);
+    expect(document.body.classList.contains('gauto-building')).toBe(true);
+    expect(legacy().classList.contains('active')).toBe(true);
+    expect(reactRoot().classList.contains('active')).toBe(false);
+
+    act(() => window.hideAutomationBuilder!());
+
+    expect(originalHide).toHaveBeenCalled();
+    expect(document.body.classList.contains('gauto-building')).toBe(false);
+    expect(legacy().classList.contains('active')).toBe(false);
+    expect(reactRoot().classList.contains('active')).toBe(true);
+    expect(onClosed).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears gauto-building if unmounted mid-edit', () => {
+    const { result, unmount } = renderHook(() => useVanillaBuilder(vi.fn(), 'games'));
+    act(() => result.current());
+    expect(document.body.classList.contains('gauto-building')).toBe(true);
+    unmount();
+    expect(document.body.classList.contains('gauto-building')).toBe(false);
+    expect(window.showGamesAutomationBuilder).toBe(originalGamesShow);
   });
 });
