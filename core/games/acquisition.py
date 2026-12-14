@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -54,6 +55,27 @@ MAX_GRAB_ATTEMPTS_PER_SEARCH = 3
 
 _CLIENT_FAILED_STATES = frozenset({"error", "failed"})
 _CLIENT_COMPLETE_STATES = frozenset({"seeding", "completed", "complete", "succeeded", "finished"})
+
+
+# downloads this process is verifying right now: one in that state that
+# isn't here was cut off by a restart
+_VERIFYING_HERE: set[int] = set()
+_VERIFYING_LOCK = threading.Lock()
+
+
+def _interrupted(dl: dict, grace_s: float = 120.0) -> bool:
+    """an extracting / verifying download nothing here is working on, left
+    long enough that a verify that just began in another thread is excluded"""
+    stamp = dl.get("updated_at") or dl.get("created_at")
+    if not stamp:
+        return True
+    try:
+        when = datetime.fromisoformat(str(stamp).replace("Z", "+00:00").replace(" ", "T"))
+    except ValueError:
+        return True
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - when).total_seconds() > grace_s
 
 
 def _utc_now_iso() -> str:
@@ -669,6 +691,13 @@ class GamesAcquisition:
                             "into their catalog's system", repaired["moved"], repaired["systems_merged"])
         except Exception as e:  # noqa: BLE001 - the wishlist runs as it did
             logger.warning("games wishlist: stub repair failed: %s", e)
+        try:
+            reopened = self._reopen_unowned_fulfilled()
+            if reopened:
+                logger.info("games wishlist: %s wish(es) marked fulfilled with nothing filed are wanted again",
+                            reopened)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("games wishlist: fulfilled check failed: %s", e)
         items = self.list_wishlist(system=system, monitored=True)
         summary = {"checked": 0, "grabbed": 0, "not_found": 0, "fulfilled": 0, "skipped": 0,
                    "waiting": 0, "results": []}
@@ -742,6 +771,20 @@ class GamesAcquisition:
 
     # ── DAT Hash-Verification Gate & Filing ─────────────────────────────
     def verify_and_file_download(
+        self, download_id: int, downloaded_path: str | Path
+    ) -> dict[str, Any]:
+        """verify and file one download, marked as being verified by this
+        process: a verify cut off by a restart is found and run again
+        (poll_active_downloads)"""
+        with _VERIFYING_LOCK:
+            _VERIFYING_HERE.add(int(download_id))
+        try:
+            return self._verify_and_file_download(download_id, downloaded_path)
+        finally:
+            with _VERIFYING_LOCK:
+                _VERIFYING_HERE.discard(int(download_id))
+
+    def _verify_and_file_download(
         self, download_id: int, downloaded_path: str | Path
     ) -> dict[str, Any]:
         """Verify every acquired file against the DAT and file ONLY verified copies.
@@ -946,9 +989,13 @@ class GamesAcquisition:
                         if carry:
                             self.db.upsert_metadata(game_id, carry)
                     self.db.update_download(download_id, {"game_id": game_id})
+                    # the wish follows the copy that verified (Chrono Cross
+                    # wished as Japan, the USA release filed): it's settled by
+                    # the filing below, never marked fulfilled before the file
+                    # is in. a multi-disc set then wants the rest of that set
                     stub_wish = self.db.get_wishlist_for_game(stub_game_id)
-                    if stub_wish is not None:
-                        self.db.update_wishlist_item(stub_wish["id"], {"status": "fulfilled"})
+                    if stub_wish is not None and self.db.get_wishlist_for_game(game_id) is None:
+                        self.db.move_wishlist_item(stub_wish["id"], game_id)
 
         if not matched:
             if scan_results:
@@ -1290,6 +1337,40 @@ class GamesAcquisition:
             if row["status"] in ("wanted", "downloading", "not_found", "searching")
         }
 
+    def _title_siblings(self, game_id: int) -> list[int]:
+        """the other catalog entries of one title in its system: its regions,
+        revisions and discs ("Chrono Cross (Japan, Asia) (Disc 1)" and
+        "(USA, Canada) (Disc 2)")"""
+        game = self.db.get_game(game_id)
+        key = _base_title_key((game or {}).get("name"))
+        if not game or not key:
+            return []
+        first = key.split()[0]
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT g.id, g.name FROM games g JOIN games me ON me.id = ? "
+                "WHERE g.system_id = me.system_id AND g.id != me.id AND g.name LIKE ?",
+                (int(game_id), f"%{first}%"),
+            ).fetchall()
+        return [int(r["id"]) for r in rows if _base_title_key(r["name"]) == key]
+
+    def _reopen_unowned_fulfilled(self) -> int:
+        """a wish marked fulfilled whose game isn't in the library (a wish
+        settled before its file was filed, and the filing never finished) is
+        wanted again, unless a download of the title is already on its way"""
+        n = 0
+        for wish in self.db.list_wishlist(status="fulfilled"):
+            gid = int(wish["game_id"])
+            if self.db.game_is_owned(gid):
+                continue
+            related = [gid, *self._title_siblings(gid)]
+            if any(self.db.has_active_download_for_game(g) for g in related):
+                continue
+            self.db.update_wishlist_item(wish["id"], {
+                "status": "wanted", "last_result": "Not in the library: wanted again"})
+            n += 1
+        return n
+
     def _refresh_wishlist_after_filing(self, game_id: int) -> None:
         """Apply Boulder's owned rule (full rom set) to update wishlist status.
         A disc of a multi-disc game updates the game's wish, on whichever
@@ -1300,6 +1381,17 @@ class GamesAcquisition:
             for disc in discs:
                 wish = self.db.get_wishlist_for_game(disc["id"])
                 if wish is not None:
+                    break
+        if wish is None:
+            # the title wished under another region or revision (Chrono Cross
+            # wished as Japan, the USA release filed): the wish moves to what
+            # was filed, unless the one it's on is in the library itself
+            for sib in self._title_siblings(game_id):
+                other = self.db.get_wishlist_for_game(sib)
+                if other is not None and not self.db.game_is_owned(sib):
+                    wish = self.db.move_wishlist_item(other["id"], game_id)
+                    logger.info("games: the wish for %r follows the copy filed, game %s",
+                                (self.db.get_game(sib) or {}).get("name"), game_id)
                     break
         if wish is None:
             return
@@ -1407,8 +1499,17 @@ class GamesAcquisition:
         completed = failed = still_active = 0
         for dl in active:
             if dl["status"] in ("extracting", "verifying"):
-                still_active += 1
-                continue
+                with _VERIFYING_LOCK:
+                    here = int(dl["id"]) in _VERIFYING_HERE
+                if here or not _interrupted(dl):
+                    still_active += 1
+                    continue
+                # nothing in this process is verifying it: a restart cut the
+                # verify off (Chrono Cross sat at "verifying" for good). the
+                # client still has the file, so poll it again and verify it
+                logger.info("download %s: its verify was cut off by a restart, running it again", dl["id"])
+                self.db.update_download(dl["id"], {"status": "downloading"})
+                dl = {**dl, "status": "downloading"}
             source = dl["source"]
             if source in ("torrent", "usenet"):
                 res = self._poll_client_download(dl)

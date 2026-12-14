@@ -922,6 +922,17 @@ class GamesDatabase:
             conn.commit()
         return self.get_wishlist_item(wishlist_id)
 
+    def move_wishlist_item(self, wishlist_id: int, game_id: int) -> dict | None:
+        """point a wish at another catalog game (the region or revision
+        that was actually filed); its other settings stay"""
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE game_wishlist SET game_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                (int(game_id), int(wishlist_id)),
+            )
+            conn.commit()
+        return self.get_wishlist_item(wishlist_id)
+
     def remove_wishlist_item(self, wishlist_id: int) -> bool:
         with self.connect() as conn:
             cur = conn.execute("DELETE FROM game_wishlist WHERE id = ?", (int(wishlist_id),))

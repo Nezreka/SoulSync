@@ -76,6 +76,12 @@ def resolve_catalog_game(db, name: str, system_code: str, *,
         return None
     code = canonical_system(system_code)
     prefs = [str(r).strip().lower() for r in (region_prefs or []) if str(r).strip()]
+    if not prefs:
+        # no order given: the default one. with none, "Chrono Cross (Japan,
+        # Asia)" and "(USA, Canada)" tied on every rank and the lower id won
+        from core.games.settings import DEFAULT_REGION_PREFERENCE, parse_region_list
+
+        prefs = [r.lower() for r in parse_region_list(DEFAULT_REGION_PREFERENCE)]
     with db.connect() as conn:
         system = conn.execute("SELECT id FROM game_systems WHERE code = ?", (code,)).fetchone()
         if system is None:
