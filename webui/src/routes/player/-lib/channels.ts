@@ -58,6 +58,9 @@ export interface Channel {
   groups?: string[];
   /** the classic guide channel number, given once the list is sorted */
   number?: number;
+  /** the number as the station gives it (a live channel's "2.10", which
+   *  as a number would show 2.1): the guide shows this when it's there */
+  numberLabel?: string;
   /** how it's programmed for this profile (what it has seen, day parts): the guide and the tuner alike */
   schedule?: Omit<ScheduleOptions, 'ordered'>;
 }

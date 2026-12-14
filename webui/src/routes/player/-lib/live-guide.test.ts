@@ -28,7 +28,9 @@ describe('live tv on the guide timeline (#2672)', () => {
     expect(ch.id).toBe('live:c103');
     expect(ch.kind).toBe('live');
     expect(ch.number).toBe(103);
-    expect(ch.blurb).toContain('Live TV');
+    // its number has its own column and "Live TV" says nothing (#2711 #2712)
+    expect(ch.blurb).not.toContain('Live TV');
+    expect(ch.blurb).not.toContain('103');
     const sched = liveSchedule(ch, PROGS);
     expect(sched.map((p) => [p.title, p.start, p.end])).toEqual([
       ['Doctor Who', 1_000_000, 4_600_000],
@@ -96,5 +98,39 @@ describe('what the feed says reaches the guide (#2691 #2693 #2695)', () => {
       placeholder: true,
     } as never);
     expect(blank).toMatchObject({ live: false, categories: [], placeholder: true });
+  });
+});
+
+describe("a station's second line (#2712)", () => {
+  const base = { ...CH, name: 'FOX 2', display_name: 'FOX 2', guide_number: '2.10' };
+
+  it('is its call sign and its category, never its number or "Live TV"', async () => {
+    const { liveChannelToGuideChannel } = await import('./live-guide');
+    const ch = liveChannelToGuideChannel(
+      { ...base, tvg_id: 'KTVI.us', groups: ['Live TV', 'News'] },
+      PROGS,
+    );
+    expect(ch.blurb).toBe('KTVI • News');
+    // the number as the station gives it, decimal and all
+    expect(ch.numberLabel).toBe('2.10');
+  });
+
+  it('reads the call sign from a guide id with a broadcast suffix', async () => {
+    const { callSign } = await import('./live-guide');
+    expect(callSign('KTVIDT')).toBe('KTVI');
+    expect(callSign('WABC-DT')).toBe('WABC');
+    expect(callSign('KTVI.us')).toBe('KTVI');
+    expect(callSign('bbca.us')).toBeNull();
+    expect(callSign('I58646.json.schedulesdirect.org')).toBeNull();
+  });
+
+  it("leaves out what's missing, or already the name", async () => {
+    const { liveChannelToGuideChannel } = await import('./live-guide');
+    expect(liveChannelToGuideChannel({ ...base, effective_epg_id: 'x' }, PROGS).blurb).toBe('');
+    const named = liveChannelToGuideChannel(
+      { ...base, name: 'KTVI', display_name: 'KTVI', tvg_id: 'KTVI.us', groups: ['Local'] },
+      PROGS,
+    );
+    expect(named.blurb).toBe('Local');
   });
 });

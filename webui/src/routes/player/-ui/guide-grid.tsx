@@ -8,7 +8,7 @@
  * music block's track list.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 
 import type { Channel } from '../-lib/channels';
 import type { GuideBlock, GuideProgram, LiveFacts } from '../-lib/schedule';
@@ -162,31 +162,73 @@ function ChannelCell({
         type="button"
         className={s.guideTune}
         title={`Watch ${channel.name} now`}
-        aria-label={`Tune in to ${channel.number ?? ''} ${channel.name}`}
+        aria-label={`Tune in to ${channel.numberLabel ?? channel.number ?? ''} ${channel.name}`}
         onClick={() => void tuneIn(channel)}
         data-nav
       >
-        <ChannelLogo channel={channel} />
+        {/* its own column, right-aligned, so numbers read down the left edge (#2711) */}
         <span className={s.guideNum}>
-          <span className={s.guideNumText}>{channel.number}</span>
+          <span className={s.guideNumText}>{channel.numberLabel ?? channel.number}</span>
           <span className={s.guideTunePlay} aria-hidden="true">
             <PlayIcon />
           </span>
+        </span>
+        {/* every logo in the same box, so names line up with or without one (#2712) */}
+        <span className={s.guideLogoBox}>
+          <ChannelLogo channel={channel} />
         </span>
         <span className={s.guideChannelText}>
           <span className={s.guideChannelName} title={channel.name}>
             {channel.name}
           </span>
-          <span className={s.guideChannelBlurb} title={channel.blurb}>
-            {channel.blurb}
-          </span>
+          {channel.blurb ? (
+            <span className={s.guideChannelBlurb} title={channel.blurb}>
+              {channel.blurb}
+            </span>
+          ) : null}
         </span>
       </button>
       <ViewerFaces sessions={viewers} />
       <StarButton channel={channel} on={favorite} onToggle={onFavorite} />
+      {/* the column's edge: drag it wider or narrower (#2713) */}
+      <span className={s.guideResizeEdge} data-guide-resize aria-hidden="true" />
     </div>
   );
 }
+
+/** the channel column's width: the default, and how far a drag can take it */
+export const CHANNEL_COL_DEFAULT = 308;
+export const CHANNEL_COL_MIN = 200;
+export const CHANNEL_COL_MAX = 560;
+
+/** the channel column's width for this profile on this device (#2713):
+ *  null is the default */
+function useChannelColumn(storageKey: string | undefined) {
+  const [width, setWidthState] = useState<number | null>(() => {
+    if (!storageKey) return null;
+    try {
+      const v = Number(window.localStorage.getItem(storageKey));
+      return Number.isFinite(v) && v > 0 ? v : null;
+    } catch {
+      return null;
+    }
+  });
+  const setWidth = (next: number | null) => {
+    const clamped =
+      next === null ? null : Math.round(Math.min(CHANNEL_COL_MAX, Math.max(CHANNEL_COL_MIN, next)));
+    setWidthState(clamped);
+    if (!storageKey) return;
+    try {
+      if (clamped === null) window.localStorage.removeItem(storageKey);
+      else window.localStorage.setItem(storageKey, String(clamped));
+    } catch {
+      /* private mode: kept for the visit */
+    }
+  };
+  return { width, setWidth };
+}
+
+export type GuideRowsView = 'channels' | 'favorites';
 
 export function GuideGrid({
   groups,
@@ -202,6 +244,10 @@ export function GuideGrid({
   label,
   previewKey,
   colors = false,
+  rowsView,
+  onRowsView,
+  columnKey,
+  layoutKey = '',
 }: {
   groups: { kind: string; label: string; channels: Channel[] }[];
   schedules: Map<string, GuideProgram[]>;
@@ -219,10 +265,62 @@ export function GuideGrid({
   previewKey?: string;
   /** live airings coloured by their feed category (#2694) */
   colors?: boolean;
+  /** every channel, or only the starred ones: the corner's two buttons (#2710) */
+  rowsView?: GuideRowsView;
+  onRowsView?: (view: GuideRowsView) => void;
+  /** where this profile's channel column width is kept on this device (#2713) */
+  columnKey?: string;
+  /** what the rows are (a filter, a search): a new one starts the rows from the top */
+  layoutKey?: string;
 }) {
+  const box = useRef<HTMLDivElement>(null);
+  const stored = useChannelColumn(columnKey);
+  const column = {
+    width: stored.width,
+    // a reset also drops what a drag set on the element directly
+    setWidth: (next: number | null) => {
+      if (next === null) box.current?.style.removeProperty('--g-chan');
+      stored.setWidth(next);
+    },
+  };
+  const dragging = useRef<{ x: number; w: number } | null>(null);
+  const currentWidth = () =>
+    column.width ??
+    (box.current?.querySelector<HTMLElement>('[data-guide-corner]')?.offsetWidth ||
+      CHANNEL_COL_DEFAULT);
+  const startDrag = (e: PointerEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    if (!target.closest('[data-guide-resize]') || e.button !== 0) return;
+    e.preventDefault();
+    dragging.current = { x: e.clientX, w: currentWidth() };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    e.currentTarget.dataset.resizing = 'true';
+  };
+  // the drag moves the column itself (a CSS variable), not React: eighty
+  // rows don't re-render on every pointer move. the width is kept on release
+  const moveDrag = (e: PointerEvent<HTMLDivElement>) => {
+    const d = dragging.current;
+    if (!d) return;
+    const w = Math.min(CHANNEL_COL_MAX, Math.max(CHANNEL_COL_MIN, d.w + e.clientX - d.x));
+    e.currentTarget.style.setProperty('--g-chan', `${w}px`);
+  };
+  const endDrag = (e: PointerEvent<HTMLDivElement>) => {
+    const d = dragging.current;
+    if (!d) return;
+    dragging.current = null;
+    delete e.currentTarget.dataset.resizing;
+    column.setWidth(d.w + e.clientX - d.x);
+  };
+  const resizeKeys = (e: KeyboardEvent<HTMLDivElement>) => {
+    const step = e.shiftKey ? 48 : 16;
+    if (e.key === 'ArrowLeft') column.setWidth(currentWidth() - step);
+    else if (e.key === 'ArrowRight') column.setWidth(currentWidth() + step);
+    else if (e.key === 'Home' || e.key === 'Enter') column.setWidth(null);
+    else return;
+    e.preventDefault();
+  };
   // the hours shown fill the box: on a wide screen each minute gets wider
   // instead of the grid stopping short (never narrower than pxPerMinute)
-  const box = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState(pxPerMinute);
   const minutes = (to - from) / 60000;
   useEffect(() => {
@@ -237,7 +335,8 @@ export function GuideGrid({
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [pxPerMinute, minutes]);
+    // a wider channel column leaves the hours less room: measured again
+  }, [pxPerMinute, minutes, column.width]);
   const viewers = useChannelViewers();
   const ppm = fit;
   const width = minutes * ppm;
@@ -249,11 +348,10 @@ export function GuideGrid({
   // eighty channels of cells is a lot to mount at once on a TV: rows come in
   // a couple of dozen at a time, ahead of the scroll
   const totalRows = groups.reduce((n, g) => n + g.channels.length, 0);
-  const rows = useProgressive(
-    totalRows,
-    groups.map((g) => `${g.kind}:${g.channels.length}`).join('|'),
-    24,
-  );
+  // starting over only when the rows are different ones (a filter, a
+  // search): a star that adds or drops a row kept resetting this to the
+  // first 24, and the guide jumped to the top (#2709)
+  const rows = useProgressive(totalRows, `${layoutKey}|${groups.map((g) => g.kind).join('|')}`, 24);
   let budget = rows.count;
   const visibleGroups = [];
   for (const group of groups) {
@@ -263,10 +361,59 @@ export function GuideGrid({
   }
 
   return (
-    <div ref={box} className={s.guide} role="grid" aria-label={label}>
+    <div
+      ref={box}
+      className={s.guide}
+      role="grid"
+      aria-label={label}
+      style={
+        column.width ? ({ '--g-chan': `${column.width}px` } as React.CSSProperties) : undefined
+      }
+      onPointerDown={startDrag}
+      onPointerMove={moveDrag}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onDoubleClick={(e) => {
+        if ((e.target as HTMLElement).closest('[data-guide-resize]')) column.setWidth(null);
+      }}
+    >
       <div className={s.guideCanvas} style={{ width: `calc(var(--g-chan) + ${width}px)` }}>
         <div className={s.guideTimes} role="row">
-          <div className={s.guideCorner} data-guide-corner />
+          <div className={s.guideCorner} data-guide-corner>
+            {onRowsView ? (
+              <div className={s.guideRowsSwitch} role="group" aria-label="Rows">
+                <button
+                  type="button"
+                  aria-pressed={rowsView !== 'favorites'}
+                  onClick={() => onRowsView('channels')}
+                  data-nav
+                >
+                  Channels
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={rowsView === 'favorites'}
+                  onClick={() => onRowsView('favorites')}
+                  data-nav
+                >
+                  <span aria-hidden="true">★</span> Favorites
+                </button>
+              </div>
+            ) : null}
+            <div
+              className={s.guideResizeEdge}
+              data-guide-resize
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Channel column width: arrow keys resize, Home resets"
+              aria-valuemin={CHANNEL_COL_MIN}
+              aria-valuemax={CHANNEL_COL_MAX}
+              aria-valuenow={column.width ?? CHANNEL_COL_DEFAULT}
+              title="Drag to resize · double-click to reset"
+              tabIndex={0}
+              onKeyDown={resizeKeys}
+            />
+          </div>
           <div className={s.guideLane} style={{ width }}>
             {marks.map((t) => (
               <div key={t} className={s.guideTime} style={{ left: x(t) }} role="columnheader">

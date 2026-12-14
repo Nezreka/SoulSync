@@ -28,7 +28,7 @@ export const VANILLA_DISCOVER = readFileSync(
  * runs to the first `;` that ends a line.
  */
 export function extractVar(name: string, source: string): string {
-  const m = new RegExp(`^[ \\t]*var ${name} = [\\s\\S]*?;\\n`, 'm').exec(source);
+  const m = new RegExp(`^[ \\t]*var ${name} = [\\s\\S]*?;\\r?\\n`, 'm').exec(source);
   if (!m) throw new Error(`vanilla var ${name} not found`);
   return m[0];
 }

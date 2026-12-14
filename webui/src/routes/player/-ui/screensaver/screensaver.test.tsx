@@ -140,3 +140,56 @@ describe('waking', () => {
     }
   });
 });
+
+describe('the pointer and the controls (#2714)', () => {
+  it('show together on any movement and hide together after a few still seconds', () => {
+    vi.useFakeTimers();
+    try {
+      openSaver();
+      const saver = screen.getByRole('dialog');
+      act(() => {
+        vi.advanceTimersByTime(4000);
+      });
+      expect(saver.dataset.controls).toBeUndefined();
+      // anywhere on the scene, not just at the strip
+      fireEvent.pointerMove(saver);
+      expect(saver.dataset.controls).toBe('true');
+      act(() => {
+        vi.advanceTimersByTime(4000);
+      });
+      expect(saver.dataset.controls).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stay up while the pointer rests on the strip, and its menu is open', () => {
+    vi.useFakeTimers();
+    try {
+      openSaver();
+      const saver = screen.getByRole('dialog');
+      const close = screen.getByLabelText('Close screensaver');
+      const strip = close.parentElement!;
+      fireEvent.pointerEnter(strip);
+      act(() => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(saver.dataset.controls).toBe('true');
+      fireEvent.pointerLeave(strip);
+      // the menu, with focus in it
+      const select = screen.getByLabelText('Start the screensaver after');
+      act(() => select.focus());
+      act(() => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(saver.dataset.controls).toBe('true');
+      act(() => select.blur());
+      act(() => {
+        vi.advanceTimersByTime(4000);
+      });
+      expect(saver.dataset.controls).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

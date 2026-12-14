@@ -2587,7 +2587,7 @@
 /* ── the guide ───────────────────────────────────────────────────────── */
 
 .guide {
-  --g-chan: calc(var(--u) * 17);
+  --g-chan: calc(var(--u) * 22);
   --g-row: calc(var(--u) * 4.4);
   --g-head: calc(var(--u) * 2.4);
 
@@ -2602,7 +2602,7 @@
 
 @media (max-width: 768px) {
   .guide {
-    --g-chan: calc(var(--u) * 11);
+    --g-chan: calc(var(--u) * 15);
     max-height: none;
   }
 }
@@ -2625,10 +2625,90 @@
   position: sticky;
   left: 0;
   z-index: 5;
+  display: flex;
   flex: none;
+  align-items: center;
   width: var(--g-chan);
+  padding: 0 calc(var(--u) * 0.5);
   background: var(--pl-panel-solid);
   border-right: 1px solid var(--pl-line);
+}
+
+/* the corner's two buttons: every channel, or only the starred (#2710) */
+.guideRowsSwitch {
+  display: flex;
+  gap: calc(var(--u) * 0.25);
+  padding: calc(var(--u) * 0.18);
+  border-radius: var(--radius-pill);
+  background: var(--elev-a06);
+}
+
+.guideRowsSwitch button {
+  height: calc(var(--u) * 1.6);
+  padding: 0 calc(var(--u) * 0.7);
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--pl-text-2);
+  font: inherit;
+  font-size: calc(var(--u) * 0.74);
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.guideRowsSwitch button:hover {
+  color: var(--pl-text);
+}
+
+.guideRowsSwitch button[aria-pressed='true'] {
+  background: var(--pl-text);
+  color: var(--pl-bg);
+}
+
+.guideRowsSwitch button:focus-visible {
+  outline: 2px solid var(--pl-ring);
+  outline-offset: 1px;
+}
+
+/* the channel column's edge: dragged to resize, double-clicked to reset (#2713) */
+.guideResizeEdge {
+  position: absolute;
+  top: 0;
+  right: calc(var(--u) * -0.25);
+  bottom: 0;
+  z-index: 6;
+  width: calc(var(--u) * 0.5);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.guideResizeEdge::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  background: var(--accent);
+  opacity: 0;
+  content: '';
+  transform: translateX(-50%);
+  transition: opacity var(--dur-fast) ease;
+}
+
+.guideResizeEdge:hover::after,
+.guideResizeEdge:focus-visible::after,
+.guide[data-resizing] .guideResizeEdge::after {
+  opacity: 1;
+}
+
+.guideResizeEdge:focus-visible {
+  outline: none;
+}
+
+.guide[data-resizing] {
+  cursor: col-resize;
+  user-select: none;
 }
 
 .guideTime {
@@ -2683,16 +2763,32 @@
   background: var(--pl-panel-solid);
 }
 
+/* the number's own column (#2711): one width for every row, right-aligned
+   tabular figures (2.1, 9.2, 109 and 1234 all line up), a quiet divider */
 .guideNum {
   position: relative;
   display: grid;
   flex: none;
-  place-items: center start;
-  min-width: calc(var(--u) * 2.1);
-  color: var(--pl-text-3);
-  font-size: calc(var(--u) * 0.8);
-  font-weight: 700;
+  align-self: stretch;
+  place-items: center end;
+  width: calc(var(--u) * 3.3);
+  padding-right: calc(var(--u) * 0.6);
+  border-right: 1px solid var(--pl-line);
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.82);
+  font-weight: 650;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* every channel's picture in one box, centered: names line up whether a
+   logo is square, wide or missing (#2712) */
+.guideLogoBox {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: calc(var(--u) * 4.4);
+  height: calc(var(--u) * 3);
 }
 
 .guideChannelText {
@@ -2727,7 +2823,7 @@
 .guideChannelName {
   overflow: hidden;
   font-size: calc(var(--u) * 0.92);
-  font-weight: 650;
+  font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -5226,7 +5322,7 @@ a.crewRow:hover {
 .guideTunePlay {
   position: absolute;
   top: 50%;
-  left: 0;
+  left: calc(50% - var(--u) * 0.95 - var(--u) * 0.3);
   display: grid;
   flex: none;
   place-items: center;
@@ -5540,8 +5636,8 @@ button.railMore {
   display: grid;
   flex: none;
   place-items: center;
-  width: calc(var(--u) * 2.6);
-  height: calc(var(--u) * 2.6);
+  width: 100%;
+  height: 100%;
   padding: calc(var(--u) * 0.2);
   overflow: hidden;
   border-radius: var(--radius-sm);

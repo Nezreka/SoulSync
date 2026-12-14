@@ -179,7 +179,20 @@ function GuidePage() {
   const sections = useSections();
   const { shell } = useRouteContext({ from: '/player' });
   const profileId = shell.profile?.profileId ?? 0;
-  const { view = 'grid', filter = 'all' } = Route.useSearch();
+  const search = Route.useSearch();
+  const view = search.view ?? 'grid';
+  // Channels or Favorites is remembered for this profile (#2710): a visit
+  // without a filter in the address opens the one picked last
+  const rowsKey = `ss.guide.rows.${profileId}`;
+  const filter: ChannelFilter =
+    search.filter ??
+    (() => {
+      try {
+        return window.localStorage.getItem(rowsKey) === 'favorites' ? 'favorites' : 'all';
+      } catch {
+        return 'all';
+      }
+    })();
   const navigate = useNavigate({ from: '/player/guide' });
   const now = useNow();
   const [offset, setOffset] = useState(0);
@@ -531,22 +544,9 @@ function GuidePage() {
       /* private mode */
     }
   };
+  // every channel once, in its own place: a starred one is no longer
+  // repeated in a group at the top (#2710). Favorites is the corner's button
   const groups = [
-    ...(filter === 'all' && favorites.list.length
-      ? [
-          {
-            kind: 'favorites',
-            label: 'Favorites',
-            channels: favorites.list
-              .map(
-                (id) =>
-                  (showOwn ? channels.filter(ownAllowed) : []).find((c) => c.id === id) ??
-                  (showLive ? liveGuide.find((l) => l.channel.id === id)?.channel : undefined),
-              )
-              .filter((c): c is Channel => !!c && channelMatches(c, find) && passes(c)),
-          },
-        ]
-      : []),
     { kind: 'live', label: 'Live TV', channels: liveRows },
     ...CHANNEL_GROUPS.map((group) => ({
       kind: group.kind as string,
@@ -659,8 +659,19 @@ function GuidePage() {
   // the music channels take a library pass the first time; the guide doesn't wait for them
   const loading = catalog.isLoading || playlists.isLoading;
   const tuningMusic = musicChannels.isLoading && musicChannels.fetchStatus === 'fetching';
-  const setSearch = (next: { view?: GuideView; filter?: ChannelFilter }) =>
+  const setSearch = (next: { view?: GuideView; filter?: ChannelFilter }) => {
+    if (next.filter === 'favorites' || next.filter === 'all') {
+      try {
+        window.localStorage.setItem(
+          rowsKey,
+          next.filter === 'favorites' ? 'favorites' : 'channels',
+        );
+      } catch {
+        /* private mode: kept for the visit */
+      }
+    }
     void navigate({ search: (prev) => ({ ...prev, ...next }), replace: true });
+  };
 
   return (
     <>
@@ -930,7 +941,7 @@ function GuidePage() {
             {find.trim()
               ? 'Try part of its name, what it airs (horror, HBO, 1990s) or its number.'
               : filter === 'favorites'
-                ? 'Star a channel and it lands here, and at the top of the guide, on every screen you use.'
+                ? 'Star a channel and it shows here, on every screen you use. Channels shows them all again.'
                 : 'Channels are made from what is in your library: a genre, a network, a decade, a mood. Once a few things with known runtimes are on disk, they appear here.'}
           </Empty>
         ) : null}
@@ -967,6 +978,15 @@ function GuidePage() {
             previewKey={stripFolded ? undefined : pickedKey(preview ?? firstOn)}
             colors={colors}
             label={`Guide, ${GUIDE_WINDOW_HOURS} hours from ${new Date(from).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`}
+            rowsView={filter === 'favorites' ? 'favorites' : 'channels'}
+            onRowsView={(next) =>
+              setSearch({
+                filter:
+                  next === 'favorites' ? 'favorites' : filter === 'favorites' ? 'all' : filter,
+              })
+            }
+            columnKey={`ss.guide.chanWidth.${profileId}`}
+            layoutKey={`${filter}|${find}|${sourceView}|${filtersKey}`}
           />
         ) : null}
 

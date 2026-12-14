@@ -126,10 +126,28 @@ export function ScreensaverOverlay({
     };
   }, [scene, images]);
 
+  // the strip and the pointer show on any movement and hide together after
+  // a few still seconds (#2714). never while the pointer rests on the strip
+  // or focus is in it (its menu open): those keep it up
+  const holdStrip = useRef(false);
+  // focus in the strip holds it when it's the menu, or got there by keyboard
+  // or gamepad; a clicked button keeps focus but not the strip
+  const stripInUse = () => {
+    const el = document.activeElement;
+    if (!el || !stripRef.current?.contains(el)) return false;
+    if (el instanceof HTMLSelectElement) return true;
+    try {
+      return el.matches(':focus-visible');
+    } catch {
+      return false;
+    }
+  };
   const pokeStrip = useCallback(() => {
     setStrip(true);
     window.clearTimeout(stripTimer.current);
-    stripTimer.current = window.setTimeout(() => setStrip(false), STRIP_HIDE_MS);
+    stripTimer.current = window.setTimeout(() => {
+      if (!holdStrip.current && !stripInUse()) setStrip(false);
+    }, STRIP_HIDE_MS);
   }, []);
 
   useEffect(() => {
@@ -205,6 +223,7 @@ export function ScreensaverOverlay({
   return (
     <div
       className={s.overlay}
+      data-controls={strip ? 'true' : undefined}
       role="dialog"
       aria-label={scene ? `Screensaver: ${scene.name}` : 'Screensaver'}
       onPointerMove={pokeStrip}
@@ -219,7 +238,16 @@ export function ScreensaverOverlay({
         className={s.strip}
         data-shown={strip ? 'true' : undefined}
         onPointerDown={(e) => e.stopPropagation()}
+        onPointerEnter={() => {
+          holdStrip.current = true;
+          pokeStrip();
+        }}
+        onPointerLeave={() => {
+          holdStrip.current = false;
+          pokeStrip();
+        }}
         onFocus={pokeStrip}
+        onBlur={pokeStrip}
       >
         <button
           type="button"

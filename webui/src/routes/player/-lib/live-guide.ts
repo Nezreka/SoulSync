@@ -34,23 +34,54 @@ export function liveChannelToGuideChannel(
   }));
 
   const parsedNum = Number.parseFloat(ch.guide_number || '');
+  const name = ch.display_name || ch.name;
   return {
     id: `live:${ch.id}`,
-    name: ch.display_name || ch.name,
+    name,
     kind: 'live',
-    blurb: [
-      ch.source_kind === 'hdhomerun' ? 'Antenna' : 'Live TV',
-      ch.guide_number ? `ch ${ch.guide_number}` : null,
-      ch.group_title,
-    ]
-      .filter(Boolean)
-      .join(' · '),
+    blurb: stationLine(ch, name),
     pool,
     liveChannelId: ch.id,
     number: Number.isFinite(parsedNum) ? parsedNum : undefined,
+    numberLabel: ch.guide_number?.trim() || undefined,
     logo: ch.logo ?? ch.logo_url ?? null,
     groups: ch.groups ?? (ch.group_title ? [ch.group_title] : []),
   };
+}
+
+/** a broadcast call sign in a channel's guide id: "KTVI.us", "KTVIDT",
+ *  "WABC-DT" are KTVI and WABC */
+export function callSign(id: string | null | undefined): string | null {
+  const m = /^([KWC][A-Z]{2,3})(?:-?(?:DT\d?|TV|LD|CD|HD|LP))?(?:\.[a-z]{2})?$/.exec(
+    (id ?? '').trim(),
+  );
+  return m ? m[1] : null;
+}
+
+/** groups that say nothing about a station */
+const GENERIC_GROUPS = new Set([
+  'live tv',
+  'tv',
+  'all',
+  'all channels',
+  'uncategorized',
+  'other',
+  'channels',
+]);
+
+/** a station's second line in the guide (#2712): its call sign and its
+ *  category, what the station's name doesn't already say. never the number
+ *  (it has its own column) or a generic "Live TV" */
+export function stationLine(ch: LiveChannel, name: string): string {
+  const sign = callSign(ch.tvg_id) ?? callSign(ch.epg_id) ?? callSign(ch.effective_epg_id);
+  const named = name.toUpperCase();
+  const group = (ch.groups?.length ? ch.groups : ch.group_title ? [ch.group_title] : []).find(
+    (g) =>
+      g && !GENERIC_GROUPS.has(g.trim().toLowerCase()) && !named.includes(g.trim().toUpperCase()),
+  );
+  return [sign && !named.includes(sign) ? sign : null, group?.trim() || null]
+    .filter(Boolean)
+    .join(' • ');
 }
 
 /** what the feed says about one airing, as the guide reads it */

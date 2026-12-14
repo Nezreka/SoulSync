@@ -33,6 +33,12 @@
   cursor: none;
 }
 
+/* the pointer shows with the controls, anywhere on the scene (#2714): it
+   only appeared once it reached the strip, so finding the strip was a guess */
+.overlay[data-controls='true'] {
+  cursor: default;
+}
+
 .canvas {
   display: block;
   width: 100%;
