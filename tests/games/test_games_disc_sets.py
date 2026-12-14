@@ -132,3 +132,16 @@ def test_the_search_for_one_disc_refuses_another():
     assert not _other_disc("Final Fantasy IX (USA)", "", wanted)
     assert not _other_disc("Tekken 3 (USA) (Disc 1)", "", "Tekken 3 (USA)")
 
+
+
+def test_the_player_lists_what_the_library_owns(lib, tmp_path):
+    """the /player games catalog had its own rule (every rom filed): GoldenEye
+    with its .z64 was Owned in the library and missing from the player"""
+    _own(lib, _gid(lib, "GoldenEye 007 (USA)"), tmp_path, only=".z64")
+    for n in (1, 2, 3, 4):
+        _own(lib, _gid(lib, f"Final Fantasy IX (USA, Canada) (Disc {n})"), tmp_path)
+    _own(lib, _gid(lib, "Final Fantasy IX (USA, Canada) (Disc 1) (Rev 1)"), tmp_path)  # half a set
+    names = sorted(g["name"] for g in lib.player_catalog(profile_id=1)["games"])
+    assert names == ["Final Fantasy IX (USA, Canada)", "GoldenEye 007 (USA)"]
+    library = sorted(i["name"] for i in lib.library_page(owned=True, page=1, per_page=50)["items"])
+    assert names == library

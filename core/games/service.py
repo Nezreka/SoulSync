@@ -1654,17 +1654,26 @@ class GamesLibrary:
         pid = int(profile_id or 1)
         setup = self.setup_state()
 
+        # the library's owned rule (games_database): a multi-disc game is
+        # listed once and owned when every disc is, an N64 cart in any one
+        # byte order. this query once counted every rom itself, so GoldenEye
+        # filed as .z64 was Owned in the library and missing here
+        from database.games_database import _ONE_ROW_PER_SET, _OWNED_SQL, _ROMS_OWNED_SQL, _ROMS_TOTAL_SQL
+
         with self.db.connect() as conn:
             rows = conn.execute(
-                "SELECT g.id, g.name, g.region, g.revision, "
+                "SELECT g.id, COALESCE(g.disc_set, g.name) AS name, g.region, g.revision, "
                 "s.code AS system, s.name AS system_name, "
                 "m.igdb_id, m.summary, m.genres, m.release_date, "
                 "m.developer, m.publisher, m.rating, m.age_rating, "
                 "m.max_players_offline, m.max_players_online, "
                 "m.coop, m.splitscreen, m.cover_url, "
-                "COUNT(r.id) AS roms_total, "
-                "COUNT(o.id) AS roms_owned, "
-                "MAX(o.imported_at) AS imported_at, "
+                f"{_ROMS_TOTAL_SQL} AS roms_total, "
+                f"{_ROMS_OWNED_SQL} AS roms_owned, "
+                "(SELECT MAX(o.imported_at) FROM games gs JOIN game_roms r ON r.game_id = gs.id "
+                " JOIN game_owned_files o ON o.rom_id = r.id WHERE gs.id = g.id OR "
+                " (g.disc_set IS NOT NULL AND gs.system_id = g.system_id AND gs.disc_set = g.disc_set)"
+                ") AS imported_at, "
                 "(SELECT a.local_path FROM game_art a "
                 " WHERE a.game_id = g.id AND a.kind = 'boxart' LIMIT 1) AS boxart_path, "
                 "(SELECT a.local_path FROM game_art a "
@@ -1685,13 +1694,12 @@ class GamesLibrary:
                 ")) AS last_played_at "
                 "FROM games g "
                 "JOIN game_systems s ON s.id = g.system_id "
-                "JOIN game_roms r ON r.game_id = g.id "
-                "LEFT JOIN game_owned_files o ON o.rom_id = r.id "
                 "LEFT JOIN game_metadata m ON m.game_id = g.id "
-                "WHERE COALESCE(g.catalog_source, 'dat') != 'wishlist' "
-                "GROUP BY g.id "
-                "HAVING COUNT(r.id) > 0 AND COUNT(o.id) = COUNT(r.id) "
-                "ORDER BY MAX(o.imported_at) DESC, g.name COLLATE NOCASE ASC",
+                f"WHERE {_ONE_ROW_PER_SET} "
+                "AND EXISTS (SELECT 1 FROM game_roms r JOIN game_owned_files o ON o.rom_id = r.id "
+                " WHERE r.game_id = g.id) "
+                f"AND {_OWNED_SQL} = 1 "
+                "ORDER BY imported_at DESC, name COLLATE NOCASE ASC",
                 (pid, pid, pid, pid),
             ).fetchall()
 
