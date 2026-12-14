@@ -3,8 +3,57 @@ import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 
 import plan from '../../../../../static/screensaver/journey.json';
-import { beaconSweep, streetFind, district, Journey, vehicle } from './journey';
+import {
+  beaconSweep,
+  streetFind,
+  district,
+  Journey,
+  vehicle,
+  trafficGroup,
+  roomLife,
+  lampPower,
+  breeze,
+  solarHour,
+} from './journey';
 import { BUILTIN_SCENES, playbackImages, playbackScene } from './scenes';
+
+it('leaves rooms steady between switches and limits dips to isolated lamps', () => {
+  for (let key = 0; key < 30; key++) {
+    const phases = Array.from({ length: 120 }, (_, t) => roomLife(t, key).light);
+    expect(phases).toContain(1);
+    expect(phases).toContain(0);
+    expect(phases.filter((v) => v > 0 && v < 1).length).toBeLessThan(7);
+  }
+  const lamps = Array.from({ length: 470 }, (_, i) => lampPower(i / 10, 5, 0));
+  expect(Math.min(...lamps)).toBeGreaterThan(0.3);
+  expect(Math.min(...lamps)).toBeLessThan(0.5);
+  expect(lamps.filter((v) => v < 1).length).toBeLessThan(10);
+});
+it('varies spacing while leaving room even for consecutive trucks', () => {
+  for (const lane of plan.lanes) {
+    const positions = Array.from({ length: 120 }, (_, i) =>
+      trafficGroup(i - 60, lane, 53, 341),
+    ).flat();
+    const gaps = positions.slice(1).map((x, i) => x - positions[i]);
+    expect(Math.min(...gaps)).toBeGreaterThan(
+      lane.width * Math.max(...Object.values(plan.sizes).flat()),
+    );
+    expect(Math.max(...gaps)).toBeGreaterThan(lane.spacing * 1.6);
+  }
+});
+it('tracks daylight across a UTC date boundary and adjusts leaf motion', () => {
+  const forecast = {
+    mode: 'clear' as const,
+    temperature: '57°F',
+    condition: 'Clear',
+    offset: -28800,
+    days: [{ date: '2026-12-13', rise: 7.5, set: 16.5 }],
+  };
+  expect(solarHour(new Date('2026-12-13T15:30Z'), forecast)).toBe(6);
+  expect(solarHour(new Date('2026-12-14T00:30Z'), forecast)).toBe(18);
+  expect(breeze('snow').count).toBe(0);
+  expect(breeze('wind').drift).toBeGreaterThan(breeze(null).drift);
+});
 
 it('visits both shores and wraps after the last district', () => {
   expect(district(-1)).toBe('cruise');

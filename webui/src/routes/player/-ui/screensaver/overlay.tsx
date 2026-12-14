@@ -17,7 +17,7 @@ import { holidayFor } from './holidays';
 import { loadImage, loadScenes, playbackScene, playbackImages, type SceneDef } from './scenes';
 import s from './screensaver.module.css';
 import { closeScreensaver, IDLE_CHOICES, type ScreensaverPrefs } from './store';
-import { fetchSaverWeather, WEATHER_REFRESH_MS, type SaverWeather } from './weather';
+import { fetchLocalWeather, WEATHER_REFRESH_MS, type LocalWeather } from './weather';
 
 const STRIP_HIDE_MS = 3200;
 
@@ -34,7 +34,7 @@ export function ScreensaverOverlay({
   const audioRef = useRef<AmbientAudio | null>(null);
   const [scenes, setScenes] = useState<SceneDef[] | null>(null);
   const [images, setImages] = useState<Map<string, HTMLImageElement> | null>(null);
-  const [weather, setWeather] = useState<SaverWeather | null>(null);
+  const [weather, setWeather] = useState<LocalWeather | null>(null);
   const [strip, setStrip] = useState(true);
   const stripTimer = useRef(0);
   const stripRef = useRef<HTMLDivElement>(null);
@@ -90,7 +90,7 @@ export function ScreensaverOverlay({
   useEffect(() => {
     let gone = false;
     const load = async () => {
-      const w = await fetchSaverWeather();
+      const w = await fetchLocalWeather();
       if (!gone) setWeather(w);
     };
     void load();
@@ -103,7 +103,7 @@ export function ScreensaverOverlay({
 
   // weather that lands after the renderer is already running
   useEffect(() => {
-    rendererRef.current?.setWeather(weather);
+    rendererRef.current?.setWeather(weather?.mode ?? null, weather);
   }, [weather]);
 
   const scene = readyScene;
@@ -176,7 +176,7 @@ export function ScreensaverOverlay({
           /* Offline playback keeps the town's own signage. */
         });
     }
-    renderer.setWeather(weather);
+    renderer.setWeather(weather?.mode ?? null, weather);
     if (reduced.current) renderer.renderStill();
     else renderer.start();
     const ro = new ResizeObserver(() => {

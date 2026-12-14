@@ -6,9 +6,9 @@ import type { HolidayId } from './holidays';
  * at any size. ground layers all sit on the one bottom baseline and
  * mirror-tile sideways, so the scroll never ends and never shelves.
  */
-import type { SaverWeather } from './weather';
+import type { SaverWeather, LocalWeather } from './weather';
 
-import { Journey, type Banner } from './journey';
+import { Journey, solarHour, type Banner } from './journey';
 import {
   MAX_SCENE_DIM,
   SCENE_HEIGHT,
@@ -3215,7 +3215,7 @@ export class SceneRenderer {
     this.fireworks = [];
     this.fireworkWait = 1.5 + rand() * 3;
     // weather set before the scene still lands on it
-    if (this.weather) this.setWeather(this.weather);
+    if (this.weather) this.setWeather(this.weather, this.localWeather);
     else this.rebuildPrecip();
     this.stars = (scene.stars ?? []).map((def) => ({
       def,
@@ -3249,7 +3249,9 @@ export class SceneRenderer {
    * isn't set up): rebuilds the particle fields for the current scene.
    * the voyage is space — weather never touches it.
    */
-  setWeather(mode: SaverWeather | null) {
+  private localWeather: LocalWeather | null = null;
+  setWeather(mode: SaverWeather | null, report: LocalWeather | null = null) {
+    this.localWeather = report;
     this.weather = mode;
     const id = this.scene?.id;
     const width = this.sceneWidth();
@@ -3578,7 +3580,8 @@ export class SceneRenderer {
     ctx.fillStyle = scene.background;
     ctx.fillRect(0, 0, sceneW, SCENE_HEIGHT);
     const now = new Date();
-    let sky = skyAt(scene, now.getHours() + now.getMinutes() / 60 + now.getSeconds() / 3600);
+    const hour = solarHour(now, scene.id === 'city' ? this.localWeather : null);
+    let sky = skyAt(scene, hour);
     // rain greys the city's sky a step toward slate, whatever the hour
     if (sky && scene.id === 'city' && this.weather === 'rain') {
       sky = {
@@ -3598,7 +3601,7 @@ export class SceneRenderer {
     if (scene.id === 'city' && this.journey && !scene.layers.length) {
       this.journey.title = this.marquee;
       this.journey.banners = this.banners;
-      this.journey.city(sceneW, this.time, this.holiday, now.getHours());
+      this.journey.city(sceneW, this.time, this.holiday, hour, this.weather, this.localWeather);
     }
     if (scene.moon) this.drawMoon(ctx, sceneW);
     if (this.meteor) this.drawMeteor(ctx);

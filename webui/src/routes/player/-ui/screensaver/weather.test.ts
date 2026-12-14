@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { fetchSaverWeather, WEATHER_FETCH_TIMEOUT_MS, weatherSceneFrom } from './weather';
+import {
+  fetchSaverWeather,
+  WEATHER_FETCH_TIMEOUT_MS,
+  weatherSceneFrom,
+  localWeather,
+} from './weather';
 
 const liveRain = {
   success: true,
@@ -51,6 +56,20 @@ describe('the saver weather gate', () => {
     expect(weatherSceneFrom({ ...liveRain, scene: null })).toBeNull();
     expect(weatherSceneFrom({ ...liveRain, scene: 61 })).toBeNull();
   });
+});
+
+it('only shows configured weather with known units and local daylight times', () => {
+  expect(localWeather({ ...liveRain, enabled: false })).toBeNull();
+  expect(localWeather({ ...liveRain, units: undefined })?.temperature).toBe('');
+  expect(
+    localWeather({
+      ...liveRain,
+      snapshot: {
+        ...liveRain.snapshot,
+        daily: [{ date: '2026-12-13', sunrise: '2026-12-13T07:30', sunset: '2026-12-13T16:30' }],
+      },
+    }),
+  ).toMatchObject({ temperature: '48°F', condition: 'Rain', days: [{ rise: 7.5, set: 16.5 }] });
 });
 
 describe('fetching the saver weather', () => {

@@ -1,4 +1,5 @@
 import type { HolidayId } from './holidays';
+import type { SaverWeather, LocalWeather } from './weather';
 
 import plan from '../../../../../static/screensaver/journey.json';
 type Paint = string | CanvasGradient;
@@ -11,6 +12,51 @@ const mod = (x: number, n: number) => ((x % n) + n) % n;
 const wave = (x: number) => 0.5 + 0.5 * Math.sin(x);
 const hash = (i: number) => mod(Math.sin(i * 73.41 + 97) * 19373, 1);
 export const { route, block } = plan;
+// Map the location's daylight to the renderer's 06–18 sky palette.
+export function solarHour(now: Date, report: LocalWeather | null) {
+  if (report?.offset === undefined)
+    return now.getHours() + now.getMinutes() / 60 + now.getSeconds() / 3600;
+  const local = new Date(now.getTime() + 1000 * report.offset);
+  const h = local.getUTCHours() + local.getUTCMinutes() / 60 + local.getUTCSeconds() / 3600;
+  const date = local.toISOString().slice(0, 10);
+  const day = report.days.find((d) => d.date === date);
+  if (!day) return h;
+  const { rise, set } = day;
+  if (h < rise) return (h * 6) / rise;
+  if (h >= set) return 18 + (6 * (h - set)) / (24 - set);
+  return 6 + (12 * (h - rise)) / (set - rise);
+}
+const ease = (v: number) => {
+  const x = Math.max(0, Math.min(1, v));
+  return x * x * (3 - 2 * x);
+};
+
+// World coordinates keep every household on its own clock across frame skips.
+export function roomLife(t: number, key: number) {
+  const period = 49 + 56 * hash(key);
+  const phase = mod(t + period * hash(key + 13), period);
+  const bedtime = period * (0.52 + hash(key + 31) * 0.26);
+  const light = ease(Math.min(phase, bedtime - phase) / 0.85);
+  const crossing = (phase - bedtime + 5) / 3.5;
+  return { light, crossing };
+}
+
+export function lampPower(t: number, pole: number, seed: number) {
+  if (mod(pole + seed, 5)) return 1;
+  const elapsed = mod(t + 47 * hash(pole + seed), 47);
+  return (
+    1 -
+    0.68 * ease(Math.min(elapsed / 0.13, (0.48 - elapsed) / 0.26)) -
+    0.24 * ease(Math.min((elapsed - 0.55) / 0.1, (0.87 - elapsed) / 0.22))
+  );
+}
+
+export function breeze(weather: SaverWeather | null) {
+  if (weather === 'snow') return { count: 0, drift: 0, duration: 0 };
+  if (weather === 'wind') return { count: 9, drift: 185, duration: 6 };
+  if (weather === 'rain') return { count: 4, drift: 64, duration: 4 };
+  return { count: 3, drift: 35, duration: 8 };
+}
 export function district(i: number) {
   return route[mod(i, route.length)];
 }
@@ -30,6 +76,28 @@ export function vehicle(slot: number, dir: number, seed: number) {
       : ordinary % 8;
   return { sheet, index, rect: plan[sheet][index], scale: plan.sizes[sheet][index] };
 }
+// Reserve truck clearance first, then scatter the remaining space between
+// four drivers. The same clearance holds across adjacent group boundaries.
+export function trafficGroup(
+  group: number,
+  lane: (typeof plan.lanes)[number],
+  seed: number,
+  t: number,
+) {
+  const key = group * 4 + seed + Math.sign(lane.speed) * 103;
+  const clearance = lane.width * 1.9;
+  const slack = 4 * (lane.spacing - clearance);
+  const offsets = [0, 1, 2, 3].map((i) => hash(key + i) * slack).sort((a, b) => a - b);
+  return offsets.map(
+    (offset, i) =>
+      group * 4 * lane.spacing +
+      i * clearance +
+      offset +
+      t * lane.speed +
+      14 * Math.sin(t * 0.31 + key + i),
+  );
+}
+
 export interface Banner {
   title: string;
   image: HTMLImageElement;
@@ -133,22 +201,34 @@ export class Journey {
       this.path(ink, 3, x, y - 31, x + d * 8, y - 19);
     }
   }
-  city(w: number, t: number, h: HolidayId | null, hour: number) {
+  city(
+    w: number,
+    t: number,
+    h: HolidayId | null,
+    hour: number,
+    weather: SaverWeather | null = null,
+    report: LocalWeather | null = null,
+  ) {
     this.time = t;
+    this.windSign = report?.wind !== undefined && report.wind > 0 && report.wind < 180 ? -1 : 1;
+    this.weather = weather;
     this.holiday = h;
     const c = this.c,
       scroll = t * plan.speed;
     c.save();
-    const day = hour >= 7 && hour < 17;
-    this.box(
-      0,
-      0,
-      w,
-      965,
-      this.wash(0, 825, day ? '#35589790' : '#23305770', '#5e568aa0', '#f2969dc0', '#ffc393'),
-    );
-    const mx = w * 0.76,
-      my = 175 + 24 * Math.sin(t / 110);
+    const day = hour >= 6 && hour < 18;
+    const progress = mod(hour - 6, 12) / 12;
+    const clouds = report?.clouds ?? (weather === 'rain' || weather === 'snow' ? 0.9 : 0.28);
+    this.box(0, 0, w, 965, this.wash(0, 825, '#23305770', '#5e568aa0', '#f2969dc0', '#ffc393'));
+    if (day) {
+      c.globalAlpha = ease(Math.sin(progress * Math.PI) * 3);
+      this.box(0, 0, w, 965, this.wash(0, 825, '#407bab', '#91c3da', '#ffe2c0'));
+    }
+    c.globalAlpha = clouds * 0.58;
+    this.box(0, 0, w, 965, this.wash(0, 825, '#444963', '#99a1b0'));
+    c.globalAlpha = ease(Math.min(progress, 1 - progress) * 25) * (1 - clouds * 0.78);
+    const mx = w * (0.11 + 0.78 * progress),
+      my = 465 - 320 * Math.sin(progress * Math.PI);
     this.glow(mx, my, 194, day ? '#ffb0578a' : '#fbe8cd48');
     c.beginPath();
     c.arc(mx, my, 63, 0, tau);
@@ -164,7 +244,7 @@ export class Journey {
       63,
       this.wash(my - 64, my + 64, '#fffbef', day || h === 'halloween' ? '#ff9966' : '#ffe3c0'),
     );
-    for (let k = 1; k < 32; k++) {
+    for (let k = 1; !day && k < 32; k++) {
       const a = k * 2.4,
         r = 57 * Math.sqrt(hash(k));
       this.oval(
@@ -182,7 +262,7 @@ export class Journey {
       for (let i = Math.floor((t * (4 + j * 4)) / gap) - 1; i <= (w + t * (4 + j * 4)) / gap; i++) {
         const img = this.art.get('cirrus.png');
         if (img) {
-          c.globalAlpha = j ? 0.52 : 0.24;
+          c.globalAlpha = (j ? 0.36 : 0.12) + clouds * 0.52;
           c.drawImage(
             img,
             i * gap - t * (4 + j * 4),
@@ -250,6 +330,17 @@ export class Journey {
     }
     const lap = Math.floor(scroll / (block * route.length));
     for (let i = first; i <= last; i++) {
+      const zone = district(i);
+      if (
+        report?.temperature &&
+        report.condition &&
+        (zone === 'neighborhood' || zone === 'highway' || zone === 'downtown')
+      ) {
+        const bx =
+          i * block - scroll + (zone === 'neighborhood' ? 1390 : zone === 'highway' ? 2010 : 3225);
+        if (bx > -160 && bx < w + 160)
+          this.weatherSign(bx, zone === 'highway' ? 440 : zone === 'downtown' ? 229 : 491, report);
+      }
       if (district(i) === 'downtown')
         this.billboard(i * block - scroll + 1250, 365, Math.floor(i / route.length) * 3, 650);
     }
@@ -272,8 +363,7 @@ export class Journey {
         this.glow(x + 957, 777, 240, '#ff965522');
         this.glow(x + 1590, 778, 136, '#ff58ce' + (32 + Math.floor(38 * wave(t))).toString(16));
       } else if (d === 'neighborhood') {
-        for (const b of [x + 794])
-          this.glow(b, 887, 52, '#4ebdff' + (32 + Math.floor(42 * wave(t * 4))).toString(16));
+        if (weather === 'rain' || weather === 'snow') continue;
         for (let k = 0; k < 48; k++) {
           const a = x + k * 90;
           this.glow(
@@ -315,11 +405,131 @@ export class Journey {
         const alternate = mod(Math.floor(i / route.length) + this.seed, 2)
           ? strip.alternate
           : undefined;
-        this.stamp(alternate ?? asset, x, bottom, width);
+        this.facade(alternate ?? asset, x, bottom, width, i * block + left, this.time);
       }
     }
     c.globalAlpha = 1;
   }
+  private weather: SaverWeather | null = null;
+  private windSign = 1;
+  private weatherSign(x: number, y: number, report: LocalWeather) {
+    this.box(x - 7, y, 14, 947 - y, '#241f35');
+    this.box(x - 126, y - 47, 252, 98, '#17182a');
+    this.box(x - 122, y - 43, 244, 86, '#bd9066');
+    this.box(x - 120, y - 41, 240, 82, this.wash(y - 41, y + 41, '#35415a', '#161e33'));
+    this.label('S O U L   •   W E A T H E R', x, y - 15, 14, 212, '#f2c995');
+    this.box(x - 105, y - 7, 210, 1, '#e7be8877');
+    this.label(report.temperature, x - 67, y + 25, 29, 82, '#fff2cd');
+    this.label(report.condition, x + 42, y + 22, 19, 128, '#d4e5f2');
+  }
+
+  private panes = new Map<string, HTMLCanvasElement>();
+
+  // Cap the highlights on a copy of the original art. Overscan covers arched
+  // tops and the sill, while the darker ironwork and framing survive intact.
+  private darkPane(img: HTMLImageElement, id: string, u: number, v: number, w: number, h: number) {
+    const border = h <= 5 ? 0.5 : 2.6;
+    const width = w + 2 * border,
+      height = h + 2 * border;
+    let tile = this.panes.get(id);
+    if (!tile) {
+      const ratio = img.width / plan.referenceWidth;
+      tile = document.createElement('canvas');
+      tile.width = Math.ceil(width * ratio);
+      tile.height = Math.ceil(height * ratio);
+      const ctx = tile.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(
+        img,
+        (u - border) * ratio,
+        (v - border) * ratio,
+        width * ratio,
+        height * ratio,
+        0,
+        0,
+        tile.width,
+        tile.height,
+      );
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.fillStyle = '#787ca8';
+      ctx.fillRect(0, 0, tile.width, tile.height);
+      ctx.globalCompositeOperation = 'darken';
+      const shade = ctx.createLinearGradient(0, 0, 0, tile.height);
+      shade.addColorStop(0, '#34364c');
+      shade.addColorStop(1, '#20263c');
+      ctx.fillStyle = shade;
+      ctx.fillRect(0, 0, tile.width, tile.height);
+      this.panes.set(id, tile);
+    }
+    this.c.drawImage(tile, u - border, v - border, width, height);
+  }
+
+  // Coordinates in the manifest are measured on each uncropped strip at 640px.
+  private facade(name: string, x: number, bottom: number, width: number, slot: number, t: number) {
+    const img = this.art.get(name + '.png');
+    if (!img || !this.stamp(name, x, bottom, width)) return false;
+    const c = this.c;
+    const scale = width / plan.referenceWidth;
+    const height = (plan.referenceWidth * img.height) / img.width;
+    const key = slot + this.seed * 37;
+    const alpha = c.globalAlpha;
+    c.save();
+    c.translate(x, bottom - height * scale);
+    c.scale(scale, scale);
+    const rooms = Object.hasOwn(plan.rooms, name)
+      ? plan.rooms[name as keyof typeof plan.rooms]
+      : [];
+    rooms.forEach(([u, v, w, h], i) => {
+      const { light, crossing } = roomLife(t, key + i * 71);
+      // Tint the glass only. The lit state reveals the actual painted room.
+      if (light < 1) {
+        c.globalAlpha = alpha * (1 - light);
+        this.darkPane(img, name + i, u, v, w, h);
+      }
+      c.globalAlpha = alpha * light;
+      if (name === 'towers' || name === 'orbit') {
+        this.box(u, v, w, h, '#ffdc947a');
+        return;
+      }
+      const tv = name === 'homes' && i === 6;
+      if (tv) this.glow(u + w / 2, v + h / 2, w, '#76caff55');
+      if (w < 10 || crossing <= 0 || crossing >= 1 || hash(key + i) < 0.4) return;
+      c.save();
+      c.beginPath();
+      c.rect(u, v, w, h);
+      c.clip();
+      const cx = u - h * 0.3 + (w + h * 0.6) * (i % 2 ? crossing : 1 - crossing);
+      const cy = v + h * (0.44 + 0.025 * Math.sin(crossing * 23));
+      this.oval(cx, cy, h * 0.115, h * 0.145, '#28172bb0');
+      this.oval(cx, cy + h * 0.52, h * 0.21, h * 0.43, '#28172bb0');
+      c.restore();
+    });
+    c.globalAlpha = alpha;
+    if (Object.hasOwn(plan.canopies, name)) {
+      const wind = breeze(this.weather);
+      for (const [u, v] of plan.canopies[name as keyof typeof plan.canopies]) {
+        for (let j = 0; j < wind.count; j++) {
+          const id = key + u + 17 * j;
+          const age = mod(t + hash(id) * 15, 11 + hash(id + 3) * 6);
+          if (age >= wind.duration) continue;
+          const p = age / wind.duration;
+          const a = age * 2.6 + id;
+          const dx =
+            u + (hash(id + 7) - 0.5) * 46 + p * wind.drift * this.windSign + 11 * Math.sin(a);
+          const dy = v + (height - v - 38) * p + 4 * Math.sin(a * 1.4);
+          c.save();
+          c.globalAlpha = alpha * ease(Math.min(p, 1 - p) * 7);
+          c.translate(dx, dy);
+          c.rotate(a * 0.61);
+          this.oval(0, 0, 2.6, 0.35 + wave(a), ['#cf9345', '#aaad58', '#dec071', '#76854c'][j % 4]);
+          c.restore();
+        }
+      }
+    }
+    c.restore();
+    return true;
+  }
+
   // Each event gets an uninterrupted pass and then a quiet interval.
   migration(w: number, t: number) {
     const period = 73,
@@ -416,9 +626,16 @@ export class Journey {
         this.stamp(k % 2 ? 'reef-ruins' : 'reef-wreck', x, 1038, 1040);
         c.globalAlpha = 0.25 + 0.15 * wave(t * 0.5);
         this.glow(x + 470, 786, 360, '#43ffee75');
+        // A trapped pocket of air escapes in small bursts, then goes quiet.
         for (let j = 0; j < 15; j++) {
-          const y = mod(t * 31 + j * 37, 410);
-          this.oval(x + 690 + 14 * Math.sin(j + t), 870 - y, 2, 3, '#adfff6');
+          const age = mod(t - j * 0.26 + k * 7, 21);
+          if (age > 11) continue;
+          const y = age * (29 + hash(j) * 10);
+          const r = 1 + hash(j + 12) * 2 + age * 0.13;
+          const b = x + 690 + 17 * Math.sin(j + age) + age * 3;
+          c.globalAlpha = 0.56 * ease(age * 3) * ease(11 - age);
+          this.oval(b, 870 - y, r, r, '#adfff665');
+          this.oval(b - r * 0.32, 870 - y - r * 0.38, r * 0.29, r * 0.22, '#ebffff');
         }
       }
     } else {
@@ -430,7 +647,7 @@ export class Journey {
       // Garden station and its tiny orbital service lights.
       const y = 545 + 62 * Math.sin(t / 41);
       c.globalAlpha = 0.86;
-      if (!this.stamp('orbit', x, y + 245, 740)) {
+      if (!this.facade('orbit', x, y + 245, 740, 851, t)) {
         c.restore();
         return;
       }
@@ -796,9 +1013,9 @@ export class Journey {
     }
     for (let k = 0; k < 3; k++) {
       const u = x + 1440 * k;
-      if (k === 1) this.stamp('estate', u + 104, 906, 856);
-      else if (k === 2) this.stamp('orchard', u + 45, 910, 948);
-      else this.stamp('barn', u + 104, 897, 890);
+      if (k === 1) this.facade('estate', u + 104, 906, 856, k, this.time);
+      else if (k === 2) this.facade('orchard', u + 45, 910, 948, k, this.time);
+      else this.facade('barn', u + 104, 897, 890, k, this.time);
       for (let j = 0; j < 3 - k; j++) {
         const id = (k + j) % 3;
         const b = u + 1028 + j * 125,
@@ -899,36 +1116,45 @@ export class Journey {
     for (const lane of plan.lanes) {
       const dir = Math.sign(lane.speed),
         travel = t * lane.speed;
-      const spacing = dir === 1 ? 619 : 522;
-      for (let i = Math.floor((-travel - 300) / spacing); i * spacing + travel < w + 300; i++) {
-        const { sheet, index, rect, scale } = vehicle(i, dir, this.seed);
-        const fleet = this.art.get(sheet + '.png');
-        if (!fleet) continue;
-        const [sx, sy, sw, sh] = rect;
-        const x = i * spacing + travel + hash(i + dir * 21) * 194;
-        const width = lane.width * scale,
-          height = (width * sh) / sw;
-        const y = 1080 - lane.groundOffset;
-        c.save();
-        c.translate(x, y);
-        c.scale(-dir, 1);
-        this.oval(0, -2, width * 0.5, 6, '#09061699');
-        this.oval(-width * 0.72, 0, width * 0.45, 6, '#ffdc9626');
-        if (sheet === 'visitors' && index === 6) {
-          c.translate(0, -10 - 4 * Math.sin(t * 2));
-          this.glow(0, 4, 48, '#49d8ff88');
+      const span = 4 * lane.spacing;
+      for (
+        let group = Math.floor((-travel - 320) / span);
+        group * span + travel < w + 320;
+        group++
+      ) {
+        const positions = trafficGroup(group, lane, this.seed, t);
+        for (const [slot, x] of positions.entries()) {
+          if (x < -300 || x > w + 300) continue;
+          const i = group * 4 + slot;
+          const { sheet, index, rect, scale } = vehicle(i, dir, this.seed);
+          const fleet = this.art.get(sheet + '.png');
+          if (!fleet) continue;
+          const [sx, sy, sw, sh] = rect;
+          const width = lane.width * scale,
+            height = (width * sh) / sw;
+          const y = 1080 - lane.groundOffset;
+          c.save();
+          c.translate(x, y);
+          c.scale(-dir, 1);
+          this.oval(0, -2, width * 0.5, 6, '#09061699');
+          this.oval(-width * 0.72, 0, width * 0.45, 6, '#ffdc9626');
+          if (sheet === 'visitors' && index === 6) {
+            c.translate(0, -10 - 4 * Math.sin(t * 2));
+            this.glow(0, 4, 48, '#49d8ff88');
+          }
+          c.drawImage(fleet, sx, sy, sw, sh, -width / 2, -height, width, height);
+          this.glow(-width * 0.46, -19, 40, '#ffeab899');
+          this.oval(-width * 0.46, -19, 3, 3, '#fff5d3');
+          this.glow(width * 0.46, -20, 21, '#ff414691');
+          const pole = mod(x + t * plan.speed - 22, 360);
+          const light = 1 - Math.min(pole, 360 - pole) / 106;
+          if (light > 0) {
+            c.globalAlpha =
+              light * 0.32 * lampPower(t, Math.round((x + t * plan.speed - 22) / 360), this.seed);
+            this.glow(0, -height, 87, '#ffaf59dd');
+          }
+          c.restore();
         }
-        c.drawImage(fleet, sx, sy, sw, sh, -width / 2, -height, width, height);
-        this.glow(-width * 0.46, -19, 40, '#ffeab899');
-        this.oval(-width * 0.46, -19, 3, 3, '#fff5d3');
-        this.glow(width * 0.46, -20, 21, '#ff414691');
-        const pole = mod(x + t * plan.speed - 22, 360);
-        const light = 1 - Math.min(pole, 360 - pole) / 106;
-        if (light > 0) {
-          c.globalAlpha = light * 0.32;
-          this.glow(0, -height, 87, '#ffaf59dd');
-        }
-        c.restore();
       }
     }
   }
@@ -961,6 +1187,8 @@ export class Journey {
         b = x + (fast ? 88 : 0);
       this.box(x - 3, top + 14, 7, 142 + (fast ? 245 : 0), ink);
       this.path(ink, 6, x, top + 26, b - 9, top, b + 8, top);
+      this.c.save();
+      this.c.globalAlpha *= lampPower(this.time, k, this.seed);
       this.path(
         this.wash(top, 997, '#ffb5615a', '#ffb56100'),
         0,
@@ -976,6 +1204,7 @@ export class Journey {
       this.oval(b, top, 11, 6, gold);
       this.glow(b, top, 58, '#ffd98aab');
       this.glow(b, 968, 98, '#ffae583c');
+      this.c.restore();
     }
   }
 }

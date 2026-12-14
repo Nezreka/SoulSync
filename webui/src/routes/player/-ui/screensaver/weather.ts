@@ -13,6 +13,63 @@
 import { appURL } from '@/platform/url-base';
 
 export type SaverWeather = 'rain' | 'snow' | 'wind' | 'clear';
+export interface LocalWeather {
+  mode: SaverWeather;
+  temperature: string;
+  condition: string;
+  offset?: number;
+  clouds?: number;
+  wind?: number;
+  days: { date: string; rise: number; set: number }[];
+}
+
+export function localWeather(data: unknown): LocalWeather | null {
+  const mode = weatherSceneFrom(data);
+  if (!mode) return null;
+  const { snapshot, units } = data as {
+    units?: string;
+    snapshot: {
+      utc_offset_seconds?: number;
+      current?: {
+        temp?: number;
+        condition?: string;
+        cloud_cover?: number;
+        wind_direction?: number;
+      };
+      daily?: { date?: string; sunrise?: string; sunset?: string }[];
+    };
+  };
+  const current = snapshot.current;
+  const hour = (s?: string) => {
+    const m = typeof s === 'string' && /T([01]\d|2[0-3]):([0-5]\d)/.exec(s);
+    return m ? Number(m[1]) + Number(m[2]) / 60 : NaN;
+  };
+  const days: LocalWeather['days'] = [];
+  if (Array.isArray(snapshot.daily))
+    for (const d of snapshot.daily) {
+      const rise = hour(d?.sunrise),
+        set = hour(d?.sunset);
+      if (typeof d?.date === 'string' && rise < set) days.push({ date: d.date, rise, set });
+    }
+  const offset = snapshot.utc_offset_seconds;
+  return {
+    mode,
+    days,
+    offset: typeof offset === 'number' && Math.abs(offset) <= 50400 ? offset : undefined,
+    temperature:
+      typeof current?.temp === 'number' &&
+      Number.isFinite(current.temp) &&
+      (units === 'celsius' || units === 'fahrenheit')
+        ? Math.round(current.temp) + '°' + (units === 'celsius' ? 'C' : 'F')
+        : '',
+    condition: typeof current?.condition === 'string' ? current.condition : '',
+    clouds:
+      typeof current?.cloud_cover === 'number'
+        ? Math.min(100, Math.max(0, current.cloud_cover)) / 100
+        : undefined,
+    wind: typeof current?.wind_direction === 'number' ? current.wind_direction : undefined,
+  };
+}
 
 /** how often the saver re-reads the sky while it stays open */
 export const WEATHER_REFRESH_MS = 15 * 60_000;
@@ -39,7 +96,7 @@ export function weatherSceneFrom(data: unknown): SaverWeather | null {
 export const WEATHER_FETCH_TIMEOUT_MS = 8000;
 
 /** the current weather for the saver; null on any failure, by design */
-export async function fetchSaverWeather(): Promise<SaverWeather | null> {
+export async function fetchLocalWeather(): Promise<LocalWeather | null> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), WEATHER_FETCH_TIMEOUT_MS);
   try {
@@ -48,10 +105,14 @@ export async function fetchSaverWeather(): Promise<SaverWeather | null> {
       signal: ctl.signal,
     });
     if (!res.ok) return null;
-    return weatherSceneFrom(await res.json());
+    return localWeather(await res.json());
   } catch {
     return null;
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function fetchSaverWeather(): Promise<SaverWeather | null> {
+  return (await fetchLocalWeather())?.mode ?? null;
 }
