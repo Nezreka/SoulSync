@@ -343,6 +343,14 @@ function PlayerGamePlayPage() {
                 ))}
               </ul>
             ) : null}
+            {startError?.code === 'concurrency_limit' && sections.isAdmin ? (
+              <a
+                className={st.capLimit}
+                href={appURL('/settings?media=games&tab=quality&view=games')}
+              >
+                Change how many games can run at once
+              </a>
+            ) : null}
             <div
               style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', justifyContent: 'center' }}
             >

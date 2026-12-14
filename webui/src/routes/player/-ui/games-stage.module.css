@@ -424,3 +424,9 @@
   flex: none;
   gap: 0.4rem;
 }
+
+.capLimit {
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  text-decoration: underline;
+}
