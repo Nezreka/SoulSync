@@ -55,6 +55,32 @@ def register_routes(bp):
             return jsonify({"error": "core not installed"}), 404
         return jsonify({"removed": True, "core_id": core_id})
 
+    @bp.route("/host", methods=["GET"])
+    @admin_only
+    def games_host_status():
+        """the game host: installed, where, whether it matches this server's
+        source, and whether this server can install it in one click"""
+        from core.games import host_install
+
+        return jsonify(host_install.status())
+
+    @bp.route("/host/install", methods=["POST"])
+    @admin_only
+    def games_host_install():
+        """download this server's game host build, check it, put it in place
+        (a Windows server; Docker images have it built in)"""
+        from core.games import host_install
+
+        if not host_install.supported():
+            return jsonify({
+                "error": "One-click install is for a Windows server. The Docker image includes the game host.",
+                "code": "unsupported",
+            }), 400
+        try:
+            return jsonify(host_install.install())
+        except host_install.HostInstallError as exc:
+            return jsonify({"error": str(exc), "code": "install_failed"}), 502
+
     @bp.route("/bios", methods=["GET"])
     @signed_in
     def games_bios_checklist():

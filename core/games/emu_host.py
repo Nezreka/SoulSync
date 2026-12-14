@@ -399,8 +399,8 @@ class EmuHostHandle:
 
 
 NO_HOST_REASON = (
-    "This server can't run games yet: the game host (soulsync-emu-host) isn't installed. "
-    "The Docker image includes it; on Windows, build it with services/emu_host/build-windows.ps1."
+    "This server can't run games yet: the game host isn't installed. "
+    "An admin can install it in Games settings, under Emulation & BIOS (the Docker image has it built in)."
 )
 NO_CORE_REASON = "The emulator core for this system isn't downloaded. Get it in Games settings."
 

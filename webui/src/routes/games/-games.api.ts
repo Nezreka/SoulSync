@@ -557,6 +557,27 @@ export async function installGamesCore(coreId: string): Promise<{ core: GamesCor
   );
 }
 
+/** the native game host (play runs on it): installed, built from this
+ *  server's source, and whether this server can install it in one click */
+export interface GameHostStatus {
+  installed: boolean;
+  path: string | null;
+  fingerprint: string;
+  installed_fingerprint: string | null;
+  outdated: boolean;
+  can_install: boolean;
+  download_url: string;
+}
+
+export function fetchGameHost(): Promise<GameHostStatus> {
+  return readJson(apiClient.get('games/host'));
+}
+
+/** download this server's build (a Windows server), check it, put it in place */
+export function installGameHost(): Promise<GameHostStatus> {
+  return readJson(apiClient.post('games/host/install', { json: {}, timeout: 300_000 }));
+}
+
 export async function removeGamesCore(coreId: string): Promise<{ removed: boolean }> {
   return readJson(apiClient.delete(`games/cores/${encodeURIComponent(coreId)}`));
 }

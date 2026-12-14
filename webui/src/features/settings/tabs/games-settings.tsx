@@ -23,6 +23,7 @@ import type {
 } from '@/routes/games/-games.types';
 
 import { appURL } from '@/platform/url-base';
+import { type GameHostStatus, fetchGameHost, installGameHost } from '@/routes/games/-games.api';
 import { formatBytes } from '@/routes/games/-games.format';
 import { CONSOLE_BRAND_RGB, ConsoleWordmark } from '@/routes/games/-ui/console-logos';
 import biosStyles from '@/routes/games/-ui/cores-bios.module.css';
@@ -1420,6 +1421,89 @@ function biosStatusLabel(status: string): string {
   }
 }
 
+/**
+ * The game host: the program that runs a game and streams it (play is
+ * server-hosted). The Docker image has it built in; a Windows server installs
+ * the build made for its own version here, in one click.
+ */
+function GameHostCard() {
+  const [host, setHost] = useState<GameHostStatus | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const load = () => {
+    fetchGameHost()
+      .then((h) => {
+        setHost(h);
+        setError(null);
+      })
+      .catch((e: unknown) =>
+        setError(e instanceof Error ? e.message : "Couldn't check the game host."),
+      );
+  };
+  useEffect(load, []);
+  const install = () => {
+    setBusy(true);
+    setError(null);
+    installGameHost()
+      .then(setHost)
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : 'The install failed.'))
+      .finally(() => setBusy(false));
+  };
+  const ready = Boolean(host?.installed) && !host?.outdated;
+  return (
+    <Card
+      title="Game host"
+      hint="Runs each game on this server and streams it to your screen. Play needs it."
+      actions={
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <Tag accent={ready}>
+            {!host
+              ? 'Checking…'
+              : !host.installed
+                ? 'Not installed'
+                : host.outdated
+                  ? 'Update ready'
+                  : 'Ready'}
+          </Tag>
+          {host?.can_install && (!host.installed || host.outdated) ? (
+            <Btn small kind="primary" busy={busy} onClick={install}>
+              {busy ? 'Installing…' : host.installed ? 'Update game host' : 'Install game host'}
+            </Btn>
+          ) : null}
+          <Btn small onClick={load}>
+            Recheck
+          </Btn>
+        </div>
+      }
+    >
+      <div
+        style={{
+          padding: '12px 16px 16px',
+          fontSize: 12.5,
+          color: 'var(--text-secondary)',
+          lineHeight: 1.5,
+        }}
+      >
+        {error ? (
+          <span role="alert" style={{ color: 'var(--danger)' }}>
+            {error}
+          </span>
+        ) : !host ? (
+          'Checking for the game host…'
+        ) : ready ? (
+          'Ready: games play on this server.'
+        ) : host.installed && host.outdated ? (
+          'This game host was built for another version of SoulSync. Update it so the two match.'
+        ) : host.can_install ? (
+          'Install downloads the game host built for this version of SoulSync (about 60 MB) and checks it before putting it in place.'
+        ) : (
+          "This server can't install it in one click. The Docker image has it built in; on Linux, build it with make in services/emu_host."
+        )}
+      </div>
+    </Card>
+  );
+}
+
 export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
   const snap = useGamesSettings(open);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1444,6 +1528,7 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
 
   return (
     <div className={s.cards} data-games-settings="library-emulation">
+      <GameHostCard />
       <Card
         title="Disc tools (chdman)"
         hint="Verifies compressed .chd disc images (PlayStation, PS2, Dreamcast, Saturn, Sega CD, PSP) against Redump DATs and converts loose ISO/BIN discs into lossless CHD."

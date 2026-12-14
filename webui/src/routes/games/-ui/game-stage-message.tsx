@@ -45,9 +45,9 @@ export function GameStageMessage({
         {gameStageTitle(state, unavailable)}
       </strong>
       {state !== 'connecting' && message ? <span>{message}</span> : null}
-      {unavailable === 'no_core' ? (
+      {unavailable === 'no_core' || unavailable === 'no_host' ? (
         <a href={settingsHref} data-nav>
-          Open Games settings
+          {unavailable === 'no_host' ? 'Install the game host' : 'Open Games settings'}
         </a>
       ) : null}
       {state === 'connecting' || !unavailable ? <span>{controller}</span> : null}

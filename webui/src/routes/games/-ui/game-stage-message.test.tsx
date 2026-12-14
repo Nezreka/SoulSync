@@ -26,6 +26,8 @@ describe('the game screen without a picture says why', () => {
     expect(screen.getByText(/isn't installed/)).toBeTruthy();
     // nothing about controllers: they aren't the problem
     expect(screen.queryByText('Controller connected')).toBeNull();
+    // the way out: where an admin installs it
+    expect(screen.getByRole('link', { name: 'Install the game host' }).getAttribute('href')).toBe(SETTINGS);
   });
 
   it('a missing core links to where cores are downloaded', () => {
