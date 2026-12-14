@@ -37,6 +37,12 @@ import {
 } from './-lib/live';
 import { liveChannelToGuideChannel, liveSchedule } from './-lib/live-guide';
 import {
+  channelPassesLive,
+  liveFiltersActive,
+  TONE_LABEL,
+  type CategoryTone,
+} from './-lib/live-marks';
+import {
   hashSeed,
   mergeIntoBlocks,
   programsInWindow,
@@ -66,6 +72,7 @@ import { GuidePop, GuideStrip } from './-ui/guide-pop';
 import { SearchIcon } from './-ui/icons';
 import { Empty, PageTitle, Tabs, styles as s } from './-ui/kit';
 import { LineupEditor } from './-ui/lineup-editor';
+import { LiveGuideFilters, useLiveFilters } from './-ui/live-guide-filters';
 import { LivePlayerModal } from './-ui/live-player';
 import { notifyError } from './-ui/notice';
 import { setLineup } from './-ui/playback/tuner';
@@ -131,6 +138,17 @@ function useMusicPool(enabled: boolean) {
 /** what a viewer picked to see in the guide (#2673), kept on this screen */
 type SourceView = 'all' | 'live' | 'soulsync';
 const SOURCE_VIEW_KEY = 'ss-guide-sources';
+/** live airings coloured by category (#2694): 'off' turns it off */
+const COLORS_KEY = 'ss-guide-colors';
+/** the program preview folded away (#2692) */
+const PREVIEW_FOLDED_KEY = 'ss-guide-preview-folded';
+const TONES: CategoryTone[] = ['sports', 'movie', 'kids', 'news', 'other'];
+
+/** the grid cell a picked program is drawn as (its key there) */
+function pickedKey(p: Picked | null): string | undefined {
+  if (!p) return undefined;
+  return p.block ? `${p.block.start}` : `${p.program.key}-${p.program.start}`;
+}
 
 function useFavorites() {
   const queryClient = useQueryClient();
@@ -448,12 +466,71 @@ function GuidePage() {
     c.kind === 'rule' || c.kind === 'server' ? allowed.custom : allowed.generated;
 
   const [find, setFind] = useState('');
+  // the live lineup's groups and the feed's genres, for its own filters (#2695)
+  const liveFilters = useLiveFilters(profileId);
+  const liveGroups = useMemo(() => {
+    const counts = new Map<string, { name: string; channels: number }>();
+    for (const { channel } of liveGuide) {
+      for (const name of channel.groups ?? []) {
+        const k = name.toLowerCase();
+        counts.set(k, {
+          name: counts.get(k)?.name ?? name,
+          channels: (counts.get(k)?.channels ?? 0) + 1,
+        });
+      }
+    }
+    return [...counts.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [liveGuide]);
+  const liveGenres = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const { schedule } of liveGuide)
+      for (const p of schedule)
+        for (const c of p.live?.categories ?? [])
+          if (!seen.has(c.toLowerCase())) seen.set(c.toLowerCase(), c);
+    return [...seen.values()].sort((a, b) => a.localeCompare(b));
+  }, [liveGuide]);
+  const liveOn = showLive && liveFiltersActive(liveFilters.filters);
+  const passes = (c: Channel) =>
+    !liveOn || channelPassesLive(c, allSchedules.get(c.id) ?? [], liveFilters.filters);
   const shown = (showOwn ? channels.filter(ownAllowed) : []).filter(
-    (c) => matchesFilter(c, filter, favorites.set) && channelMatches(c, find),
+    (c) => matchesFilter(c, filter, favorites.set) && channelMatches(c, find) && passes(c),
   );
   const liveRows = (showLive ? liveGuide.map((l) => l.channel) : []).filter(
-    (c) => matchesFilter(c, filter, favorites.set) && channelMatches(c, find),
+    (c) => matchesFilter(c, filter, favorites.set) && channelMatches(c, find) && passes(c),
   );
+  // category colours on the live airings (#2694): on unless turned off
+  const [colors, setColorsState] = useState(() => {
+    try {
+      return window.localStorage.getItem(COLORS_KEY) !== 'off';
+    } catch {
+      return true;
+    }
+  });
+  const setColors = (on: boolean) => {
+    setColorsState(on);
+    try {
+      window.localStorage.setItem(COLORS_KEY, on ? 'on' : 'off');
+    } catch {
+      /* private mode: kept for the visit */
+    }
+  };
+  // the program preview folds away (#2692), remembered on this device
+  const [stripFolded, setStripFoldedState] = useState(() => {
+    try {
+      return window.localStorage.getItem(PREVIEW_FOLDED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleStrip = () => {
+    const next = !stripFolded;
+    setStripFoldedState(next);
+    try {
+      window.localStorage.setItem(PREVIEW_FOLDED_KEY, next ? '1' : '0');
+    } catch {
+      /* private mode */
+    }
+  };
   const groups = [
     ...(filter === 'all' && favorites.list.length
       ? [
@@ -466,7 +543,7 @@ function GuidePage() {
                   (showOwn ? channels.filter(ownAllowed) : []).find((c) => c.id === id) ??
                   (showLive ? liveGuide.find((l) => l.channel.id === id)?.channel : undefined),
               )
-              .filter((c): c is Channel => !!c && channelMatches(c, find)),
+              .filter((c): c is Channel => !!c && channelMatches(c, find) && passes(c)),
           },
         ]
       : []),
@@ -563,6 +640,11 @@ function GuidePage() {
 
   // the panel above the grid starts on what's on now on the first channel
   const firstChannel = groups[0]?.channels[0];
+  // a preview from before a filter or search changed is stale: clear it (#2692)
+  const filtersKey = JSON.stringify(liveFilters.filters);
+  useEffect(() => {
+    setPreview(null);
+  }, [filter, find, sourceView, filtersKey]);
   const firstOn = useMemo<Picked | null>(() => {
     if (!firstChannel) return null;
     const programs = allSchedules.get(firstChannel.id) ?? [];
@@ -689,6 +771,40 @@ function GuidePage() {
         ) : null}
       </div>
 
+      {showLive ? (
+        <div className={s.guideLiveBar}>
+          <LiveGuideFilters
+            groups={liveGroups}
+            genres={liveGenres}
+            filters={liveFilters.filters}
+            pinned={liveFilters.pinned}
+            onChange={liveFilters.setFilters}
+            onPin={liveFilters.setPinned}
+          />
+          {view === 'grid' ? (
+            <div className={s.toneLegend} aria-label="Category colours">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={colors}
+                  onChange={(e) => setColors(e.target.checked)}
+                  data-nav
+                />{' '}
+                Colour by category
+              </label>
+              {colors
+                ? TONES.map((t) => (
+                    <span key={t}>
+                      <span className={s.toneSwatch} data-tone={t} aria-hidden="true" />
+                      {TONE_LABEL[t]}
+                    </span>
+                  ))
+                : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       {making ? (
         <ChannelForm
           catalog={cat}
@@ -756,6 +872,8 @@ function GuidePage() {
             picked={(preview ?? firstOn)!}
             now={now}
             onOpen={(at) => pickProgram((preview ?? firstOn)!, at)}
+            collapsed={stripFolded}
+            onToggle={toggleStrip}
           />
         ) : null}
 
@@ -791,7 +909,15 @@ function GuidePage() {
           </div>
         ) : null}
 
-        {!loading && !tuningMusic && !groups.length ? (
+        {!loading && !tuningMusic && !groups.length && liveOn ? (
+          <Empty title="Nothing on matches these filters">
+            <button type="button" className={s.btn} onClick={liveFilters.reset} data-nav>
+              Reset the filters
+            </button>
+          </Empty>
+        ) : null}
+
+        {!loading && !tuningMusic && !groups.length && !liveOn ? (
           <Empty
             title={
               find.trim()
@@ -838,6 +964,8 @@ function GuidePage() {
             onFavorite={favorites.toggle}
             onPick={pickProgram}
             onPreview={hoverPreview}
+            previewKey={stripFolded ? undefined : pickedKey(preview ?? firstOn)}
+            colors={colors}
             label={`Guide, ${GUIDE_WINDOW_HOURS} hours from ${new Date(from).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`}
           />
         ) : null}

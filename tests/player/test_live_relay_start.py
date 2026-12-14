@@ -70,6 +70,7 @@ def test_a_tune_that_cannot_write_answers_json(monkeypatch):
 
     monkeypatch.setattr(live_api.store, "get_channel", lambda db, cid: dict(CH, enabled=1))
     monkeypatch.setattr(live_api, "_db", lambda: None)
+    monkeypatch.setattr(live_api, "_group_rule", lambda: None)  # no group rule: every channel (#2696)
     monkeypatch.setattr(live_api.relay, "get_supervisor", lambda: Sup())
     app = Flask(__name__)
     app.register_blueprint(live_api.create_live_blueprint())

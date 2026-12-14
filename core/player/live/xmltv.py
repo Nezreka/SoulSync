@@ -66,6 +66,30 @@ def _format_episode_num(elem) -> Optional[str]:
     return text
 
 
+def _text(el) -> Optional[str]:
+    if el is None or not el.text:
+        return None
+    return el.text.strip() or None
+
+
+def video_quality(elem) -> Optional[str]:
+    """<video><quality>: SD, HD or UHD, from what feeds write there (HDTV,
+    1080i, 720p, 4K, ...). None when the feed says nothing (#2693): an
+    unknown quality is never shown as one"""
+    video = elem.find("video")
+    q = _text(video.find("quality")) if video is not None else None
+    if not q:
+        return None
+    q = q.upper()
+    if any(k in q for k in ("UHD", "4K", "2160")):
+        return "UHD"
+    if any(k in q for k in ("HD", "1080", "720")) and "SD" not in q.replace("HDTV", ""):
+        return "HD"
+    if any(k in q for k in ("SD", "480", "576")):
+        return "SD"
+    return None
+
+
 def parse_xmltv(data: bytes) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """Parse XMLTV bytes (plain or gzipped) -> (channels, programs)."""
     raw = _maybe_gunzip(data or b"")
@@ -97,6 +121,14 @@ def parse_xmltv(data: bytes) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]
                 cat_el = elem.find("category")
                 icon_el = elem.find("icon")
                 ep_el = elem.find("episode-num")
+                # every category, in order, once (#2694)
+                categories: List[str] = []
+                for c in elem.findall("category"):
+                    t = _text(c)
+                    if t and t.lower() not in {x.lower() for x in categories}:
+                        categories.append(t)
+                rating_el = elem.find("rating")
+                is_new = elem.find("new") is not None
                 programs.append({
                     "epg_channel_id": cid,
                     "start_ts": start_ts,
@@ -107,8 +139,16 @@ def parse_xmltv(data: bytes) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]
                     "category": (cat_el.text or "").strip() if cat_el is not None and cat_el.text else None,
                     "icon_url": icon_el.attrib.get("src") if icon_el is not None else None,
                     "episode_num": _format_episode_num(ep_el) if ep_el is not None else None,
-                    "is_new": elem.find("new") is not None,
+                    "is_new": is_new,
                     "is_live": elem.find("live") is not None,
+                    # #2693: the feed's own marks only. a repeat is a
+                    # previously-shown airing not also marked new; a feed
+                    # that says neither makes neither
+                    "is_repeat": elem.find("previously-shown") is not None and not is_new,
+                    "is_premiere": elem.find("premiere") is not None,
+                    "video_quality": video_quality(elem),
+                    "rating": _text(rating_el.find("value")) if rating_el is not None else None,
+                    "categories": categories,
                 })
             elem.clear()
     return channels, programs

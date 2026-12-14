@@ -1,0 +1,81 @@
+/* who sees which live tv groups (#2696): groups down, templates across */
+.wrap {
+  max-height: calc(var(--u) * 26);
+  overflow: auto;
+  border: 1px solid var(--pl-line);
+  border-radius: var(--radius-md);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: calc(var(--u) * 0.75);
+}
+
+.table th,
+.table td {
+  padding: calc(var(--u) * 0.35) calc(var(--u) * 0.5);
+  border-bottom: 1px solid var(--pl-line);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--pl-bg);
+}
+
+.colName {
+  display: block;
+  font-weight: 700;
+}
+
+.colNote,
+.count {
+  color: var(--pl-text-3);
+  font-weight: 500;
+}
+
+.colNote {
+  display: block;
+  font-size: calc(var(--u) * 0.65);
+}
+
+.cell {
+  min-width: calc(var(--u) * 3.6);
+  padding: calc(var(--u) * 0.15) calc(var(--u) * 0.45);
+  border: 1px solid var(--pl-line);
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--pl-text-3);
+  font: inherit;
+  cursor: pointer;
+}
+
+.cell[data-cell='allow'] {
+  border-color: rgba(var(--success-rgb), 0.5);
+  background: rgba(var(--success-rgb), 0.14);
+  color: var(--success);
+}
+
+.cell[data-cell='deny'] {
+  border-color: rgba(var(--danger-rgb), 0.5);
+  background: rgba(var(--danger-rgb), 0.14);
+  color: var(--danger);
+}
+
+.drop {
+  border: none;
+  background: none;
+  color: var(--pl-text-3);
+  cursor: pointer;
+}
+
+.add {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.5);
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.75);
+}

@@ -19,6 +19,7 @@ import {
   type LiveSource,
   type LiveSourceKind,
 } from '../../-lib/live';
+import { LiveGroupAccess } from './live-group-access';
 import { LiveGuideHealth } from './live-guide-health';
 import { LivePlaybackSettings } from './live-playback-settings';
 import p from './settings.module.css';
@@ -157,6 +158,23 @@ export function LiveTvSection() {
     const res = await updateLiveChannel(ch.id, { enabled: !ch.enabled });
     if (res.channel) {
       setChannels((prev) => prev.map((c) => (c.id === ch.id ? res.channel! : c)));
+    }
+  };
+
+  // an admin's own logo for a station (#2691); a refused one says why
+  const [logoError, setLogoError] = useState<Record<string, string>>({});
+  const onLogo = async (ch: LiveChannel, url: string) => {
+    try {
+      const res = await updateLiveChannel(ch.id, { custom_logo_url: url });
+      if (res.channel) {
+        setChannels((prev) => prev.map((c) => (c.id === ch.id ? res.channel! : c)));
+        setLogoError((prev) => ({ ...prev, [ch.id]: '' }));
+      }
+    } catch (e) {
+      setLogoError((prev) => ({
+        ...prev,
+        [ch.id]: e instanceof Error ? e.message : 'That logo was not saved.',
+      }));
     }
   };
 
@@ -326,6 +344,7 @@ export function LiveTvSection() {
 
       {sources.length > 0 ? <LiveGuideHealth version={version} /> : null}
       {sources.length > 0 ? <LivePlaybackSettings /> : null}
+      {channels.length > 0 ? <LiveGroupAccess /> : null}
 
       {channels.length > 0 ? (
         <div className={p.card}>
@@ -366,6 +385,26 @@ export function LiveTvSection() {
                     }}
                     data-nav
                   />
+                  <input
+                    type="url"
+                    className={`${p.field} ${p.liveEpg}`}
+                    defaultValue={ch.custom_logo_url || ''}
+                    placeholder={ch.logo ? `Logo (${ch.logo_source})` : 'Logo address'}
+                    aria-label={`Logo for ${ch.display_name}`}
+                    aria-invalid={logoError[ch.id] ? true : undefined}
+                    title={
+                      logoError[ch.id] ||
+                      'Your own logo for this station. Empty: the playlist’s or the guide’s.'
+                    }
+                    onBlur={(e) => {
+                      const next = e.target.value.trim();
+                      if (next !== (ch.custom_logo_url || '')) void onLogo(ch, next);
+                    }}
+                    data-nav
+                  />
+                  {logoError[ch.id] ? (
+                    <span className={p.liveError}>{logoError[ch.id]}</span>
+                  ) : null}
                 </div>
               ))}
             </div>

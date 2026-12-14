@@ -49,3 +49,52 @@ describe('live tv on the guide timeline (#2672)', () => {
     expect(seen).toHaveBeenCalledWith({ id: 'c103' });
   });
 });
+
+describe('what the feed says reaches the guide (#2691 #2693 #2695)', () => {
+  it('carries the logo, the groups and every mark', async () => {
+    const { liveChannelToGuideChannel, liveFacts } = await import('./live-guide');
+    const ch = {
+      id: 'c1',
+      source_id: 's',
+      guide_number: '2.1',
+      name: 'FOX 2',
+      display_name: 'FOX 2',
+      stream_url: 'x',
+      effective_epg_id: 'fox2',
+      enabled: true,
+      logo: 'http://l/fox.png',
+      logo_source: 'playlist' as const,
+      groups: ['St. Louis locals'],
+    };
+    const prog = {
+      epg_channel_id: 'fox2',
+      start_ts: 0,
+      end_ts: 3600,
+      title: 'Game',
+      is_live: 1,
+      video_quality: 'HD' as const,
+      rating: 'TV-PG',
+      categories: ['Sports'],
+      description: 'It is on.',
+    };
+    const channel = liveChannelToGuideChannel(ch, [prog]);
+    expect(channel.logo).toBe('http://l/fox.png');
+    expect(channel.groups).toEqual(['St. Louis locals']);
+    expect(channel.pool[0].live).toMatchObject({
+      live: true,
+      quality: 'HD',
+      rating: 'TV-PG',
+      categories: ['Sports'],
+      description: 'It is on.',
+    });
+    const blank = liveFacts({
+      epg_channel_id: 'x',
+      start_ts: 0,
+      end_ts: 1,
+      title: 'FOX 2',
+      is_live: 1,
+      placeholder: true,
+    } as never);
+    expect(blank).toMatchObject({ live: false, categories: [], placeholder: true });
+  });
+});
