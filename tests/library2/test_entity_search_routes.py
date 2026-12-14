@@ -81,3 +81,85 @@ def test_an_entity_search_asks_what_an_automatic_download_asks(env, monkeypatch)
     assert len(body['results']) == 2
     assert verdicts['alice']['accepted'] is True
     assert verdicts['bob'] == {**verdicts['bob'], 'accepted': False, 'code': 'version_conflict'}
+
+
+def test_download_task_search_runs_query_ladder_and_verdicts_for_non_library_task(env, monkeypatch):  # noqa: F811
+    from core.downloads.track_hint import current_track_hint
+
+    hints = []
+
+    class _HintedSource(_Source):
+        async def search(self, query, timeout=20):
+            hints.append(current_track_hint())
+            return await super().search(query, timeout)
+
+    source = _HintedSource(lambda: [
+        _hit(),
+        _hit(username='bob', filename='Mazzy Star/Live/03 - Fade Into You (Live).flac', title=None),
+    ])
+
+    class _Orch:
+        def client(self, name):
+            return source
+
+    monkeypatch.setattr(web_server, 'download_orchestrator', _Orch())
+    download_tasks['plain-t'] = {
+        'status': 'failed',
+        'track_info': {
+            'name': 'Fade Into You',
+            'artists': [{'name': 'Mazzy Star'}],
+            'album': {'name': 'So Tonight That I Might See'},
+            'duration_ms': 238_000,
+            'quality_profile_id': 7,
+        },
+    }
+
+    resp = env['client'].post('/api/search', json={
+        'source': 'soulseek', 'download_task_id': 'plain-t'})
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    body = resp.get_json()
+    assert len(body['queries']) > 1
+    assert body['target'] == {'title': 'Fade Into You', 'album': 'So Tonight That I Might See',
+                              'artists': ['Mazzy Star']}
+    assert body['quality_profile_id'] == 7
+    assert all(hint and hint['album'] == 'So Tonight That I Might See' for hint in hints)
+    verdicts = {row['username']: row['decision'] for row in body['results']}
+    assert verdicts['alice']['accepted'] is True
+    assert verdicts['bob']['accepted'] is False and verdicts['bob']['code'] == 'version_conflict'
+
+
+def test_download_task_search_errors(env):  # noqa: F811
+    assert env['client'].post('/api/search', json={'download_task_id': 'missing'}).status_code == 404
+    download_tasks['nameless'] = {'status': 'failed', 'track_info': {}}
+    assert env['client'].post('/api/search', json={'download_task_id': 'nameless'}).status_code == 400
+
+
+def test_wishlist_track_search_returns_verdicts_and_404_when_absent(env, monkeypatch):  # noqa: F811
+    source = _Source(lambda: [
+        _hit(),
+        _hit(username='bob', filename='Mazzy Star/Live/03 - Fade Into You (Live).flac', title=None),
+    ])
+
+    class _Orch:
+        def client(self, name):
+            return source
+
+    monkeypatch.setattr(web_server, 'download_orchestrator', _Orch())
+    assert env['client'].post('/api/search', json={'wishlist_track_id': 'sp-fade'}).status_code == 404
+
+    assert env['db'].add_to_wishlist({
+        'id': 'sp-fade', 'name': 'Fade Into You',
+        'artists': [{'name': 'Mazzy Star'}],
+        'album': {'name': 'So Tonight That I Might See'},
+        'duration_ms': 238_000,
+    }, source_type='review', profile_id=1)
+
+    resp = env['client'].post('/api/search', json={
+        'source': 'soulseek', 'wishlist_track_id': 'sp-fade'})
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    body = resp.get_json()
+    assert body['target'] == {'title': 'Fade Into You', 'album': 'So Tonight That I Might See',
+                              'artists': ['Mazzy Star']}
+    verdicts = {row['username']: row['decision'] for row in body['results']}
+    assert verdicts['alice']['accepted'] is True
+    assert verdicts['bob']['accepted'] is False and verdicts['bob']['code'] == 'version_conflict'

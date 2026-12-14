@@ -125,6 +125,15 @@ def test_download_candidate_carries_a_quality_override(env, monkeypatch):
         'username': 'alice', 'filename': 'x.mp3', 'override': {'code': 'artist_mismatch'},
     })
     assert download_tasks['t1']['_override_quality'] is False
+    assert download_tasks['t1']['_manual_skip_acoustid'] is True
+
+    download_tasks['t1']['status'] = 'failed'
+    env['client'].post('/api/downloads/task/t1/download-candidate', json={
+        'username': 'alice', 'filename': 'x.mp3',
+        'quality_check': False, 'skip_acoustid': False,
+    })
+    assert download_tasks['t1']['_override_quality'] is True
+    assert download_tasks['t1']['_manual_skip_acoustid'] is False
 
 
 # ---------------------------------------------------------------------------

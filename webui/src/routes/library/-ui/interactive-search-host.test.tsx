@@ -1,32 +1,42 @@
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  openDownloadTaskInspector,
-  openWishlistInspector,
-} from '@/features/downloads/inspector-modal';
+import { openWishlistInspector } from '@/features/downloads/inspector-modal';
 import { HttpResponse, http, server } from '@/test/msw';
 
 import {
   LibrarySearchHost,
   openDownloadTaskSearch,
   openWishlistSearch,
+  openWrongSongSearch,
 } from './interactive-search-host';
 
 vi.mock('@/features/downloads/inspector-modal', () => ({
   openWishlistInspector: vi.fn(),
-  openDownloadTaskInspector: vi.fn(),
 }));
 vi.mock('./interactive-search', () => ({
-  InteractiveSearchModal: ({ entity }: { entity: { trackId: number } }) => (
-    <div>library search for track {entity.trackId}</div>
+  InteractiveSearchModal: ({
+    entity,
+    downloadTaskId,
+    wishlistTrackId,
+  }: {
+    entity?: { trackId?: number };
+    downloadTaskId?: string;
+    wishlistTrackId?: string;
+  }) => (
+    <div>
+      {downloadTaskId
+        ? `library search for task ${downloadTaskId}`
+        : wishlistTrackId
+          ? `library search for wishlist ${wishlistTrackId}`
+          : `library search for track ${entity?.trackId}`}
+    </div>
   ),
 }));
 
 afterEach(() => {
   cleanup();
   vi.mocked(openWishlistInspector).mockClear();
-  vi.mocked(openDownloadTaskInspector).mockClear();
 });
 
 const wish = { id: 'sp1', track: 'Kernkraft 400', artist: 'Topic', album: 'Kernkraft 400' };
@@ -70,15 +80,18 @@ describe('Interactive Search outside the library', () => {
     });
   });
 
-  it('a failed download always opens its own task inspector, to retry it in its batch', async () => {
-    // even a task for a library track
-    server.use(
-      http.get('*/api/downloads/task/t1/library-track', () =>
-        HttpResponse.json({ success: true, track_id: 1105 }),
-      ),
-    );
+  it('a failed download opens the library interactive search in task mode to retry in its batch', async () => {
+    render(<LibrarySearchHost />);
     const track = { name: 'Lost Forever', artist: 'Sergio' };
-    await openDownloadTaskSearch('t1', track);
-    expect(openDownloadTaskInspector).toHaveBeenCalledWith('t1', track);
+    await act(() => openDownloadTaskSearch('t1', track));
+    expect(screen.getByText('library search for task t1')).toBeInTheDocument();
+    expect(openWishlistInspector).not.toHaveBeenCalled();
+  });
+
+  it('wrong song from downloads review opens the library interactive search in wishlist mode', () => {
+    render(<LibrarySearchHost />);
+    act(() => openWrongSongSearch({ id: 'sp-1', name: 'Dead or Alive', artist: 'Lil Yee' }));
+    expect(screen.getByText('library search for wishlist sp-1')).toBeInTheDocument();
+    expect(openWishlistInspector).not.toHaveBeenCalled();
   });
 });

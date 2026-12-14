@@ -27,6 +27,43 @@ def _target_track(lib2_context: Mapping[str, Any]):
     })
 
 
+def task_search_context(track_info: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    """Build the same entity-search context from a download task or wishlist
+    track dict when it isn't linked to a Library-v2 track, so ``/api/search``
+    runs the same automatic query ladder and candidate judge."""
+    title = str(track_info.get("name") or "").strip()
+    if not title:
+        return None
+    raw_artists = track_info.get("artists")
+    artists: List[str] = []
+    if isinstance(raw_artists, list):
+        for artist in raw_artists:
+            name = artist.get("name") if isinstance(artist, dict) else artist
+            text = str(name or "").strip()
+            if text:
+                artists.append(text)
+    if not artists:
+        fallback = str(track_info.get("artist") or track_info.get("artist_name") or "").strip()
+        if fallback:
+            artists = [fallback]
+    album_raw = track_info.get("album")
+    album = str(
+        album_raw.get("name") if isinstance(album_raw, dict) else (album_raw or "")
+    ).strip()
+    try:
+        duration_ms = int(track_info.get("duration_ms") or 0)
+    except (TypeError, ValueError):
+        duration_ms = 0
+    return {
+        "track_title": title,
+        "artist_name": artists[0] if artists else "",
+        "track_artists": artists,
+        "album_name": album,
+        "duration_ms": duration_ms,
+        "quality_profile_id": track_info.get("quality_profile_id"),
+    }
+
+
 def entity_search_queries(lib2_context: Mapping[str, Any], matching_engine: Any) -> List[str]:
     """A track's automatic-download query ladder; ``artist release`` for a
     release."""
@@ -74,7 +111,7 @@ def judge_results(db, lib2_context: Mapping[str, Any], tracks: Iterable[Any],
     from core.downloads import decisions, validation
 
     tracks, albums = list(tracks or []), list(albums or [])
-    if lib2_context.get("track_id") is not None:
+    if lib2_context.get("track_id") is not None or lib2_context.get("track_title"):
         if not tracks:
             return {}
         return {id(row): decision.to_dict() for row, decision in validation.evaluate_candidates(
@@ -95,4 +132,7 @@ def judge_results(db, lib2_context: Mapping[str, Any], tracks: Iterable[Any],
     return verdicts
 
 
-__all__ = ["entity_search_queries", "entity_search_target", "entity_track_hint", "judge_results"]
+__all__ = [
+    "entity_search_queries", "entity_search_target", "entity_track_hint",
+    "judge_results", "task_search_context",
+]
