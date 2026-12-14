@@ -2,9 +2,11 @@
   Builds the game host (soulsync-emu-host.exe) for a Windows server.
 
   Uses MSYS2's UCRT64 toolchain: gcc, FFmpeg (NVENC / AMF / QuickSync
-  encoders included), opus, libdatachannel (WebRTC) and nlohmann-json, all
-  as MSYS2 packages. The result lands in bin\windows-x86_64 with every DLL it
-  needs beside it, where SoulSync finds it (core/games/emu_host.py).
+  encoders included), opus, OpenSSL and nlohmann-json as MSYS2 packages.
+  libdatachannel (WebRTC) isn't packaged by MSYS2, so it's built once from
+  its source at the version the Docker image pins, with its bundled parts,
+  and installed into MSYS2. The result lands in bin\windows-x86_64 with
+  every DLL it needs beside it, where SoulSync finds it (core/games/emu_host.py).
 
   Usage (PowerShell, from anywhere):
     .\services\emu_host\build-windows.ps1                 # MSYS2 at C:\msys64 or D:\msys64
@@ -15,8 +17,12 @@
 #>
 param(
     [string]$Msys = "",
-    [switch]$SkipPackages
+    [switch]$SkipPackages,
+    # rebuild libdatachannel even if MSYS2 already has it
+    [switch]$RebuildWebrtc
 )
+# the version the Docker image builds (Dockerfile: LIBDATACHANNEL_VERSION)
+$LibDataChannelVersion = "0.22.6"
 $ErrorActionPreference = "Stop"
 
 if (-not $Msys) {
@@ -48,14 +54,32 @@ $packages = @(
     "mingw-w64-ucrt-x86_64-pkgconf",
     "mingw-w64-ucrt-x86_64-ffmpeg",
     "mingw-w64-ucrt-x86_64-opus",
-    "mingw-w64-ucrt-x86_64-libdatachannel",
+    "mingw-w64-ucrt-x86_64-openssl",
+    "mingw-w64-ucrt-x86_64-cmake",
+    "mingw-w64-ucrt-x86_64-ninja",
     "mingw-w64-ucrt-x86_64-nlohmann-json",
+    "git",
     "mingw-w64-ucrt-x86_64-ntldd"
 ) -join " "
 
 if (-not $SkipPackages) {
     Write-Host "== MSYS2 packages" -ForegroundColor Cyan
     Invoke-Msys "pacman -Sy --noconfirm --needed $packages"
+}
+
+# libdatachannel: once, into the MSYS2 prefix (headers in include/rtc, the DLL in bin)
+$haveRtc = Test-Path (Join-Path $Msys "ucrt64\include\rtc\rtc.hpp")
+if ($RebuildWebrtc -or -not $haveRtc) {
+    Write-Host "== libdatachannel $LibDataChannelVersion (WebRTC)" -ForegroundColor Cyan
+    $src = "$posix/build/libdatachannel"
+    Invoke-Msys ("rm -rf '$src' && mkdir -p '$posix/build' && " +
+        "git clone --quiet --depth 1 --branch v$LibDataChannelVersion --recurse-submodules --shallow-submodules " +
+        "https://github.com/paullouisageneau/libdatachannel.git '$src'")
+    Invoke-Msys ("cmake -S '$src' -B '$src/out' -G Ninja -DCMAKE_BUILD_TYPE=Release " +
+        "-DCMAKE_INSTALL_PREFIX=`$MINGW_PREFIX -DNO_WEBSOCKET=ON -DNO_EXAMPLES=ON -DNO_TESTS=ON " +
+        "-DUSE_SYSTEM_JSON=ON && cmake --build '$src/out' && cmake --install '$src/out'")
+} else {
+    Write-Host "== libdatachannel already in MSYS2 (-RebuildWebrtc to rebuild)" -ForegroundColor Cyan
 }
 
 Write-Host "== build" -ForegroundColor Cyan

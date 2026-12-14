@@ -97,3 +97,4 @@ services/emu_host/soulsync-emu-host
 services/emu_host/soulsync-emu-host.exe
 services/emu_host/test_core/libtest_retro.so
 services/emu_host/test_core/libtest_retro.dll
+services/emu_host/build/
