@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { PageFrame, PageHeader } from '@/components/page-header';
 import { Badge, Skeleton } from '@/components/primitives';
+import { appURL } from '@/platform/url-base';
 
 import {
   endGameSession,
@@ -28,6 +29,7 @@ import {
   saveGameSessionState,
   swapGameDisc,
 } from '../-games.api';
+import { GameStageMessage } from './game-stage-message';
 import styles from './games.module.css';
 import { useGamesWebRtc } from './use-games-webrtc';
 
@@ -49,11 +51,12 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
     refetchInterval: 3000,
   });
 
-  const { streamState, statusMessage, gamepadConnected, liveTelemetry } = useGamesWebRtc({
-    sessionId,
-    handoffEpoch: sessionQuery.data?.session.handoff_epoch ?? 1,
-    videoRef,
-  });
+  const { streamState, statusMessage, gamepadConnected, liveTelemetry, unavailable } =
+    useGamesWebRtc({
+      sessionId,
+      handoffEpoch: sessionQuery.data?.session.handoff_epoch ?? 1,
+      videoRef,
+    });
 
   // Hotkey F9 toggles the Telemetry HUD (§6).
   useEffect(() => {
@@ -211,20 +214,17 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
             />
             {streamState !== 'live' ? (
               <div className={styles.viewportPlaceholder}>
-                <strong>
-                  {streamState === 'connecting'
-                    ? 'Connecting WebRTC Stream…'
-                    : 'Server-Hosted WebRTC Stream'}
-                </strong>
-                <span>
-                  H.264 4:2:0 · 2 s IDR · 0 B-frames · Unreliable DataChannel input (epoch{' '}
-                  {sess.handoff_epoch})
-                </span>
-                <span>
-                  Run-Ahead: {sess.run_ahead_active} frame(s) · Playout delay hint: 0 ms ·{' '}
-                  {gamepadConnected ? 'Gamepad connected' : 'Keyboard + Gamepad ready'}
-                </span>
-                {statusMessage ? <span>{statusMessage}</span> : null}
+                <GameStageMessage
+                  state={streamState}
+                  unavailable={unavailable}
+                  message={statusMessage}
+                  controller={
+                    gamepadConnected
+                      ? 'Controller connected'
+                      : 'Connect a controller, or use the keyboard (arrows + Z / X / Enter)'
+                  }
+                  settingsHref={appURL('/settings?media=games&tab=library&view=emulation')}
+                />
               </div>
             ) : null}
             <div className={styles.driverBanner}>

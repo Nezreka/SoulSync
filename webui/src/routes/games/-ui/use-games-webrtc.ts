@@ -18,6 +18,7 @@
 import { type RefObject, useEffect, useRef, useState } from 'react';
 
 import {
+  type GameHostUnavailable,
   fetchGameWebRtcConfig,
   postGameTelemetry,
   sendGameWebRtcIce,
@@ -109,6 +110,7 @@ export function useGamesWebRtc({
   videoRef: RefObject<HTMLVideoElement | null>;
 }) {
   const [streamState, setStreamState] = useState<WebRtcStreamState>('connecting');
+  const [unavailable, setUnavailable] = useState<GameHostUnavailable | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [gamepadConnected, setGamepadConnected] = useState(false);
   const [liveTelemetry, setLiveTelemetry] = useState<LiveTelemetry | null>(null);
@@ -292,6 +294,7 @@ export function useGamesWebRtc({
         if (cancelled) return;
         if (!answer.ok || !answer.sdp) {
           setStreamState(answer.simulated ? 'simulator' : 'error');
+          setUnavailable(answer.simulated ? (answer.reason ?? 'no_host') : null);
           setStatusMessage(answer.error || 'Could not negotiate WebRTC stream.');
           return;
         }
@@ -405,5 +408,5 @@ export function useGamesWebRtc({
     };
   }, [sessionId, videoRef]);
 
-  return { streamState, statusMessage, gamepadConnected, liveTelemetry };
+  return { streamState, statusMessage, gamepadConnected, liveTelemetry, unavailable };
 }

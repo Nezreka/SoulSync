@@ -27,7 +27,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <dlfcn.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -39,6 +38,58 @@
 #include <vector>
 
 #include <nlohmann/json.hpp>
+
+// ── the core loader, one shape on every server ─────────────────────────────
+// a libretro core is a shared library: .so on Linux (dlopen), .dll on
+// Windows (LoadLibraryW, a wide path so a library folder with any
+// characters loads). Everything else in the host is portable C++17.
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <fcntl.h>
+#include <io.h>
+namespace corelib {
+inline void *open(const std::string &path) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
+    std::wstring w(n > 0 ? static_cast<size_t>(n) : 0, L'\0');
+    if (n > 0) MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, w.data(), n);
+    // the core's own folder first, so a core's sibling DLLs resolve
+    return reinterpret_cast<void *>(
+        LoadLibraryExW(w.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS));
+}
+inline void *sym(void *h, const char *name) {
+    return reinterpret_cast<void *>(GetProcAddress(reinterpret_cast<HMODULE>(h), name));
+}
+inline void close(void *h) { FreeLibrary(reinterpret_cast<HMODULE>(h)); }
+inline std::string error() {
+    DWORD code = GetLastError();
+    if (code == 0) return "LoadLibrary failed";
+    char *buf = nullptr;
+    DWORD len = FormatMessageA(FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                               nullptr, code, 0, reinterpret_cast<LPSTR>(&buf), 0, nullptr);
+    std::string out = len && buf ? std::string(buf, len) : "LoadLibrary failed";
+    if (buf) LocalFree(buf);
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' ')) out.pop_back();
+    return out + " (error " + std::to_string(code) + ")";
+}
+}  // namespace corelib
+#else
+#include <dlfcn.h>
+namespace corelib {
+inline void *open(const std::string &path) { return dlopen(path.c_str(), RTLD_LAZY); }
+inline void *sym(void *h, const char *name) { return dlsym(h, name); }
+inline void close(void *h) { dlclose(h); }
+inline std::string error() {
+    const char *e = dlerror();
+    return e ? e : "dlopen failed";
+}
+}  // namespace corelib
+#endif
 
 #ifdef SOULSYNC_WITH_FFMPEG
 extern "C" {
@@ -654,8 +705,10 @@ private:
         if (out_w_ < 64) out_w_ = 640;
         if (out_h_ < 64) out_h_ = 480;
 
-        // Probe hardware H.264 encoders first, then libx264 software fallback (§6).
-        const char *candidates[] = {"h264_nvenc", "libx264"};
+        // Probe hardware H.264 encoders first (NVIDIA, AMD, Intel), then
+        // libx264 software fallback (§6). One that won't open on this machine
+        // (no such GPU, an old driver) just falls through to the next.
+        const char *candidates[] = {"h264_nvenc", "h264_amf", "h264_qsv", "libx264"};
         for (const char *name : candidates) {
             const AVCodec *codec = avcodec_find_encoder_by_name(name);
             if (!codec) continue;
@@ -677,6 +730,18 @@ private:
                 av_dict_set(&opts, "tune", "ull", 0);
                 av_dict_set(&opts, "zerolatency", "1", 0);
                 av_dict_set(&opts, "forced-idr", "1", 0);
+                // constant bitrate, no lookahead: a live stream's frames never wait
+                av_dict_set(&opts, "rc", "cbr", 0);
+                av_dict_set(&opts, "rc-lookahead", "0", 0);
+                av_dict_set(&opts, "delay", "0", 0);
+            } else if (std::strcmp(name, "h264_amf") == 0) {
+                av_dict_set(&opts, "usage", "ultralowlatency", 0);
+                av_dict_set(&opts, "quality", "speed", 0);
+                av_dict_set(&opts, "rc", "cbr", 0);
+            } else if (std::strcmp(name, "h264_qsv") == 0) {
+                av_dict_set(&opts, "preset", "veryfast", 0);
+                av_dict_set(&opts, "look_ahead", "0", 0);
+                av_dict_set(&opts, "async_depth", "1", 0);
             } else {
                 av_dict_set(&opts, "preset", "ultrafast", 0);
                 av_dict_set(&opts, "tune", "zerolatency", 0);
@@ -918,33 +983,33 @@ public:
         std::lock_guard<std::mutex> lk(emu_mu_);
         active_instance_ = this;
 
-        handle_ = dlopen(core_path.c_str(), RTLD_LAZY);
+        handle_ = corelib::open(core_path);
         if (!handle_) {
-            last_error_ = dlerror() ? dlerror() : "dlopen failed";
+            last_error_ = corelib::error();
             return false;
         }
-        init_fn_ = reinterpret_cast<retro_init_fn>(dlsym(handle_, "retro_init"));
-        deinit_fn_ = reinterpret_cast<retro_deinit_fn>(dlsym(handle_, "retro_deinit"));
-        get_sys_info_fn_ = reinterpret_cast<retro_get_system_info_fn>(dlsym(handle_, "retro_get_system_info"));
-        set_env_fn_ = reinterpret_cast<retro_set_environment_fn>(dlsym(handle_, "retro_set_environment"));
-        set_video_fn_ = reinterpret_cast<retro_set_video_refresh_fn>(dlsym(handle_, "retro_set_video_refresh"));
-        set_audio_fn_ = reinterpret_cast<retro_set_audio_sample_fn>(dlsym(handle_, "retro_set_audio_sample"));
-        set_audio_batch_fn_ = reinterpret_cast<retro_set_audio_sample_batch_fn>(dlsym(handle_, "retro_set_audio_sample_batch"));
-        set_input_poll_fn_ = reinterpret_cast<retro_set_input_poll_fn>(dlsym(handle_, "retro_set_input_poll"));
-        set_input_state_fn_ = reinterpret_cast<retro_set_input_state_fn>(dlsym(handle_, "retro_set_input_state"));
-        run_fn_ = reinterpret_cast<retro_run_fn>(dlsym(handle_, "retro_run"));
-        load_game_fn_ = reinterpret_cast<retro_load_game_fn>(dlsym(handle_, "retro_load_game"));
-        unload_game_fn_ = reinterpret_cast<retro_unload_game_fn>(dlsym(handle_, "retro_unload_game"));
-        serialize_size_fn_ = reinterpret_cast<retro_serialize_size_fn>(dlsym(handle_, "retro_serialize_size"));
-        serialize_fn_ = reinterpret_cast<retro_serialize_fn>(dlsym(handle_, "retro_serialize"));
-        unserialize_fn_ = reinterpret_cast<retro_unserialize_fn>(dlsym(handle_, "retro_unserialize"));
-        get_av_info_fn_ = reinterpret_cast<retro_get_system_av_info_fn>(dlsym(handle_, "retro_get_system_av_info"));
-        get_mem_data_fn_ = reinterpret_cast<retro_get_memory_data_fn>(dlsym(handle_, "retro_get_memory_data"));
-        get_mem_size_fn_ = reinterpret_cast<retro_get_memory_size_fn>(dlsym(handle_, "retro_get_memory_size"));
+        init_fn_ = reinterpret_cast<retro_init_fn>(corelib::sym(handle_, "retro_init"));
+        deinit_fn_ = reinterpret_cast<retro_deinit_fn>(corelib::sym(handle_, "retro_deinit"));
+        get_sys_info_fn_ = reinterpret_cast<retro_get_system_info_fn>(corelib::sym(handle_, "retro_get_system_info"));
+        set_env_fn_ = reinterpret_cast<retro_set_environment_fn>(corelib::sym(handle_, "retro_set_environment"));
+        set_video_fn_ = reinterpret_cast<retro_set_video_refresh_fn>(corelib::sym(handle_, "retro_set_video_refresh"));
+        set_audio_fn_ = reinterpret_cast<retro_set_audio_sample_fn>(corelib::sym(handle_, "retro_set_audio_sample"));
+        set_audio_batch_fn_ = reinterpret_cast<retro_set_audio_sample_batch_fn>(corelib::sym(handle_, "retro_set_audio_sample_batch"));
+        set_input_poll_fn_ = reinterpret_cast<retro_set_input_poll_fn>(corelib::sym(handle_, "retro_set_input_poll"));
+        set_input_state_fn_ = reinterpret_cast<retro_set_input_state_fn>(corelib::sym(handle_, "retro_set_input_state"));
+        run_fn_ = reinterpret_cast<retro_run_fn>(corelib::sym(handle_, "retro_run"));
+        load_game_fn_ = reinterpret_cast<retro_load_game_fn>(corelib::sym(handle_, "retro_load_game"));
+        unload_game_fn_ = reinterpret_cast<retro_unload_game_fn>(corelib::sym(handle_, "retro_unload_game"));
+        serialize_size_fn_ = reinterpret_cast<retro_serialize_size_fn>(corelib::sym(handle_, "retro_serialize_size"));
+        serialize_fn_ = reinterpret_cast<retro_serialize_fn>(corelib::sym(handle_, "retro_serialize"));
+        unserialize_fn_ = reinterpret_cast<retro_unserialize_fn>(corelib::sym(handle_, "retro_unserialize"));
+        get_av_info_fn_ = reinterpret_cast<retro_get_system_av_info_fn>(corelib::sym(handle_, "retro_get_system_av_info"));
+        get_mem_data_fn_ = reinterpret_cast<retro_get_memory_data_fn>(corelib::sym(handle_, "retro_get_memory_data"));
+        get_mem_size_fn_ = reinterpret_cast<retro_get_memory_size_fn>(corelib::sym(handle_, "retro_get_memory_size"));
 
         if (!init_fn_ || !run_fn_ || !load_game_fn_) {
             last_error_ = "missing required libretro symbols";
-            dlclose(handle_);
+            corelib::close(handle_);
             handle_ = nullptr;
             return false;
         }
@@ -976,7 +1041,7 @@ public:
         if (!load_game_fn_(&game_info)) {
             last_error_ = "retro_load_game returned false";
             if (deinit_fn_) deinit_fn_();
-            dlclose(handle_);
+            corelib::close(handle_);
             handle_ = nullptr;
             return false;
         }
@@ -1020,7 +1085,7 @@ public:
             save_sram_locked();
             if (game_loaded_ && unload_game_fn_) unload_game_fn_();
             if (deinit_fn_) deinit_fn_();
-            dlclose(handle_);
+            corelib::close(handle_);
             handle_ = nullptr;
             game_loaded_ = false;
         }
@@ -1515,10 +1580,20 @@ int main(int argc, char **argv) {
             session.start_emulation_thread();
         }
     }
+#ifdef _WIN32
+    // the pipes as bytes: no CRLF rewriting of the NDJSON either way
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+#endif
+    // the first line out says the host is up (the core and game loaded, when
+    // given): the server waits for it, so a host that can't start is known at
+    // once, with its reason, instead of a black screen
+    std::cout << json({{"ok", true}, {"ready", true}}).dump() << std::endl;
 
     // NDJSON-RPC control loop over stdin/stdout (control plane only; frames stay in-process).
     std::string line;
     while (std::getline(std::cin, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
         if (line.empty()) continue;
         json req;
         try {

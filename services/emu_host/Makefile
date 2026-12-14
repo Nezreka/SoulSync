@@ -1,32 +1,57 @@
 CXX ?= g++
 CC  ?= gcc
 CXXFLAGS ?= -std=c++17 -O2 -Wall -Wextra -Iinclude
-LDFLAGS ?= -ldl -lpthread -lm
+PKG_CONFIG ?= pkg-config
+
+# Linux, or Windows through MSYS2's UCRT64 shell (build-windows.ps1 runs it):
+# the same source, a .exe and .dll cores on Windows, no libdl there
+ifeq ($(OS),Windows_NT)
+  WINDOWS := 1
+endif
+
+ifeq ($(WINDOWS),1)
+  EXE := .exe
+  CORE_EXT := .dll
+  LDFLAGS ?= -lpthread -lm
+  # the gcc runtime linked in: no libstdc++ / libgcc DLLs to ship beside it
+  LDFLAGS += -static-libgcc -static-libstdc++
+  PREFIX_INC := $(MINGW_PREFIX)/include
+else
+  EXE :=
+  CORE_EXT := .so
+  LDFLAGS ?= -ldl -lpthread -lm
+  PREFIX_INC := /usr/local/include
+endif
 
 # Detect FFmpeg + libopus development libraries via pkg-config
 FFMPEG_PKGS := libavcodec libavformat libavutil libswscale libswresample opus
-HAS_FFMPEG := $(shell pkg-config --exists $(FFMPEG_PKGS) 2>/dev/null && echo 1 || echo 0)
+HAS_FFMPEG := $(shell $(PKG_CONFIG) --exists $(FFMPEG_PKGS) 2>/dev/null && echo 1 || echo 0)
 ifeq ($(HAS_FFMPEG),1)
-  CXXFLAGS += -DSOULSYNC_WITH_FFMPEG=1 $(shell pkg-config --cflags $(FFMPEG_PKGS))
-  LDFLAGS  += $(shell pkg-config --libs $(FFMPEG_PKGS))
+  CXXFLAGS += -DSOULSYNC_WITH_FFMPEG=1 $(shell $(PKG_CONFIG) --cflags $(FFMPEG_PKGS))
+  LDFLAGS  += $(shell $(PKG_CONFIG) --libs $(FFMPEG_PKGS))
 endif
 
-# Detect libdatachannel (installed in /usr/local or system prefix)
-HAS_WEBRTC := $(shell (test -f /usr/local/include/rtc/rtc.hpp || test -f /usr/include/rtc/rtc.hpp) && echo 1 || echo 0)
+# Detect libdatachannel (/usr/local or the system prefix; MSYS2's prefix on Windows)
+HAS_WEBRTC := $(shell (test -f $(PREFIX_INC)/rtc/rtc.hpp || test -f /usr/local/include/rtc/rtc.hpp || test -f /usr/include/rtc/rtc.hpp) && echo 1 || echo 0)
 ifeq ($(HAS_WEBRTC),1)
-  CXXFLAGS += -DSOULSYNC_WITH_WEBRTC=1 -I/usr/local/include
-  LDFLAGS  += -L/usr/local/lib -Wl,-rpath,/usr/local/lib -ldatachannel
+  ifeq ($(WINDOWS),1)
+    CXXFLAGS += -DSOULSYNC_WITH_WEBRTC=1
+    LDFLAGS  += -ldatachannel -lws2_32
+  else
+    CXXFLAGS += -DSOULSYNC_WITH_WEBRTC=1 -I/usr/local/include
+    LDFLAGS  += -L/usr/local/lib -Wl,-rpath,/usr/local/lib -ldatachannel
+  endif
 endif
 
-TARGET := soulsync-emu-host
-TEST_CORE := test_core/libtest_retro.so
+TARGET := soulsync-emu-host$(EXE)
+TEST_CORE := test_core/libtest_retro$(CORE_EXT)
 
 .PHONY: all clean test-core info
 
 all: $(TARGET)
 
 info:
-	@echo "HAS_FFMPEG=$(HAS_FFMPEG) HAS_WEBRTC=$(HAS_WEBRTC)"
+	@echo "WINDOWS=$(WINDOWS) HAS_FFMPEG=$(HAS_FFMPEG) HAS_WEBRTC=$(HAS_WEBRTC) TARGET=$(TARGET)"
 
 $(TARGET): src/main.cpp include/libretro_min.h
 	$(CXX) $(CXXFLAGS) -o $@ src/main.cpp $(LDFLAGS)

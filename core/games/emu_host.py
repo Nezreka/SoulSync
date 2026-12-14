@@ -21,7 +21,10 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import threading
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -63,15 +66,31 @@ def compute_drc_audio_ratio(
     return round(1.0 + skew, 6)
 
 
+# the host's own folder in the repo; a built Windows host sits in
+# bin/windows-x86_64 with the DLLs it needs beside it
+_HOST_DIR = Path(__file__).resolve().parents[2] / "services" / "emu_host"
+# how long the host may take to load a core and a game and say it's ready
+HOST_READY_TIMEOUT_S = 20.0
+
+
+def _host_names() -> tuple[str, ...]:
+    return ("soulsync-emu-host.exe",) if sys.platform == "win32" else ("soulsync-emu-host",)
+
+
 def resolve_emu_host_binary() -> Path | None:
+    """The native host: SOULSYNC_EMU_HOST_BIN, then the repo's build, then PATH."""
     env_bin = os.environ.get("SOULSYNC_EMU_HOST_BIN", "").strip()
     if env_bin and Path(env_bin).is_file():
         return Path(env_bin)
-    local = Path("services/emu_host/soulsync-emu-host")
-    if local.is_file():
-        return local
-    found = shutil.which("soulsync-emu-host")
-    return Path(found) if found else None
+    for name in _host_names():
+        for folder in (_HOST_DIR, _HOST_DIR / "bin" / "windows-x86_64", _HOST_DIR / "bin"):
+            local = folder / name
+            if local.is_file():
+                return local
+        found = shutil.which(name)
+        if found:
+            return Path(found)
+    return None
 
 
 @dataclass
@@ -95,6 +114,12 @@ class EmuHostHandle:
     requested_run_ahead: int = 0
     hls_dir: Path | None = None
     native_proc: subprocess.Popen | None = field(default=None, repr=False)
+    # why this session isn't on the native host, in words for the play page
+    # ("" when it is): no host on this server, no core file, or the host's
+    # own start error
+    unavailable_reason: str = ""
+    _rpc_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _stderr_tail: deque = field(default_factory=lambda: deque(maxlen=40), repr=False)
     slots: dict[int, SlotInput] = field(
         default_factory=lambda: {i: SlotInput(bound=(i == 1)) for i in range(1, 5)}
     )
@@ -151,16 +176,24 @@ class EmuHostHandle:
         }
 
     def send_rpc(self, cmd: str, **payload: Any) -> dict[str, Any]:
-        if self.is_native and self.native_proc and self.native_proc.stdin and self.native_proc.stdout:
-            msg = json.dumps({"cmd": cmd, **payload}) + "\n"
-            try:
-                self.native_proc.stdin.write(msg)
-                self.native_proc.stdin.flush()
-                raw = self.native_proc.stdout.readline()
-                if raw:
-                    return json.loads(raw)
-            except Exception as exc:
-                logger.warning("Native emu-host RPC %s failed for %s: %s", cmd, self.session_id, exc)
+        # one request and its answer at a time: the page's stats poll, its
+        # input and its ICE arrive on different server threads, and two
+        # interleaved would each read the other's answer
+        with self._rpc_lock:
+            if self.is_native and self.native_proc and self.native_proc.stdin and self.native_proc.stdout:
+                msg = json.dumps({"cmd": cmd, **payload}) + "\n"
+                try:
+                    self.native_proc.stdin.write(msg)
+                    self.native_proc.stdin.flush()
+                    raw = self.native_proc.stdout.readline()
+                    if raw:
+                        return json.loads(raw)
+                except Exception as exc:
+                    logger.warning("Native emu-host RPC %s failed for %s: %s", cmd, self.session_id, exc)
+            # the host stopped under a running session: say so once, with its last words
+            if self.native_proc is not None and self.native_proc.poll() is not None and not self.unavailable_reason:
+                self.unavailable_reason = _host_exit_reason(self.native_proc, self._stderr_tail)
+                logger.warning("emu-host for %s stopped: %s", self.session_id[:8], self.unavailable_reason)
         return {"ok": True, "simulated": True}
 
     def native_stats(self) -> dict[str, Any]:
@@ -184,10 +217,8 @@ class EmuHostHandle:
             return {
                 "ok": False,
                 "simulated": True,
-                "error": (
-                    "Native soulsync-emu-host binary is not running on this server; "
-                    "WebRTC media streaming requires the compiled sidecar."
-                ),
+                "error": self.unavailable_reason or NO_HOST_REASON,
+                "reason": _reason_code(self.unavailable_reason),
             }
         return self.send_rpc(
             "webrtc_offer",
@@ -365,6 +396,80 @@ class EmuHostHandle:
             shutil.rmtree(self.hls_dir, ignore_errors=True)
 
 
+NO_HOST_REASON = (
+    "This server can't run games yet: the game host (soulsync-emu-host) isn't installed. "
+    "The Docker image includes it; on Windows, build it with services/emu_host/build-windows.ps1."
+)
+NO_CORE_REASON = "The emulator core for this system isn't downloaded. Get it in Games settings."
+
+
+def _reason_code(reason: str) -> str:
+    if not reason or reason == NO_HOST_REASON:
+        return "no_host"
+    if reason == NO_CORE_REASON:
+        return "no_core"
+    return "host_failed"
+
+
+def _drain_stderr(proc: subprocess.Popen, tail: deque, session_id: str) -> None:
+    """The host's stderr (its own lines, FFmpeg's, the WebRTC library's) into
+    the log, kept moving: an unread pipe fills and the host stalls mid-game"""
+    stream = proc.stderr
+    if stream is None:
+        return
+    try:
+        for line in stream:
+            text = line.rstrip()
+            if text:
+                tail.append(text)
+                logger.debug("emu-host %s: %s", session_id[:8], text)
+    except (OSError, ValueError):
+        pass
+
+
+def _host_exit_reason(proc: subprocess.Popen, tail: deque, first_line: str = "") -> str:
+    """the host stopped: its own error line, else its last words, else the code"""
+    detail = ""
+    if first_line:
+        try:
+            got = json.loads(first_line)
+            if isinstance(got, dict) and got.get("error"):
+                detail = str(got["error"])
+        except ValueError:
+            detail = first_line.strip()
+    if not detail and tail:
+        detail = tail[-1]
+    code = proc.poll()
+    msg = "The game host stopped"
+    if code is not None:
+        msg += f" (exit {code})"
+    return f"{msg}: {detail}" if detail else msg + "."
+
+
+def _await_ready(proc: subprocess.Popen, timeout: float) -> tuple[bool, str, bool]:
+    """the host's first line, which says it's up (or why not): (ready, the
+    line, timed out). an empty line that isn't a timeout is the host ending"""
+    box: dict[str, str] = {}
+
+    def read() -> None:
+        try:
+            box["line"] = proc.stdout.readline() if proc.stdout else ""
+        except (OSError, ValueError):
+            box["line"] = ""
+
+    t = threading.Thread(target=read, name="emu-host-ready", daemon=True)
+    t.start()
+    t.join(timeout)
+    if t.is_alive():
+        return False, "", True
+    line = box.get("line", "")
+    try:
+        got = json.loads(line) if line else {}
+    except ValueError:
+        got = {}
+    return bool(isinstance(got, dict) and got.get("ok") and got.get("ready")), line, False
+
+
 def spawn_emu_host(
     *,
     session_id: str,
@@ -382,8 +487,14 @@ def spawn_emu_host(
     """Spawn a per-session native emu-host binary when available, else control simulator."""
     proc: subprocess.Popen | None = None
     hls_dir: Path | None = None
+    reason = ""
+    tail: deque = deque(maxlen=40)
     if allow_native:
         binary = resolve_emu_host_binary()
+        if binary is None:
+            reason = NO_HOST_REASON
+        elif not Path(core_path).is_file():
+            reason = NO_CORE_REASON
         if binary is not None and Path(core_path).is_file():
             hls_dir = Path(tempfile.mkdtemp(prefix=f"soulsync_hls_{session_id[:12]}_"))
             cmd = [
@@ -406,10 +517,48 @@ def spawn_emu_host(
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    bufsize=1,
+                    # its folder first: a Windows build's DLLs sit beside it
+                    cwd=str(binary.resolve().parent),
+                    # no console window flashing up on a Windows server
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
                 )
             except OSError as exc:
                 logger.warning("Could not spawn native emu-host (%s); using control handle", exc)
+                reason = f"The game host couldn't start: {exc}"
                 proc = None
+            if proc is not None:
+                drain = threading.Thread(
+                    target=_drain_stderr, args=(proc, tail, session_id),
+                    name=f"emu-host-stderr-{session_id[:8]}", daemon=True,
+                )
+                drain.start()
+                ready, first, timed_out = _await_ready(proc, HOST_READY_TIMEOUT_S)
+                if not ready:
+                    if not timed_out:
+                        # it answered (its own error line) or its output ended: it's on its way out
+                        try:
+                            proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                        # its last stderr words read before they're quoted
+                        drain.join(2.0)
+                        reason = _host_exit_reason(proc, tail, first)
+                    else:
+                        proc.kill()
+                        try:
+                            proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            pass
+                        reason = (
+                            f"The game host didn't start within {int(HOST_READY_TIMEOUT_S)} s."
+                            + (f" Last: {tail[-1]}" if tail else "")
+                        )
+                    logger.warning("emu-host for %s failed to start: %s", session_id[:8], reason)
+                    proc = None
+            if proc is None and hls_dir is not None:
                 shutil.rmtree(hls_dir, ignore_errors=True)
                 hls_dir = None
 
@@ -423,4 +572,6 @@ def spawn_emu_host(
         requested_run_ahead=requested_run_ahead,
         hls_dir=hls_dir,
         native_proc=proc,
+        unavailable_reason=reason if proc is None else "",
+        _stderr_tail=tail,
     )

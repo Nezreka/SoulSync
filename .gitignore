@@ -90,3 +90,10 @@ config/tools/
 issue_*_reply*.md
 pr_*_comment.md
 pr_*_review.md
+
+# the game host build (services/emu_host/build-windows.ps1, make)
+services/emu_host/bin/
+services/emu_host/soulsync-emu-host
+services/emu_host/soulsync-emu-host.exe
+services/emu_host/test_core/libtest_retro.so
+services/emu_host/test_core/libtest_retro.dll

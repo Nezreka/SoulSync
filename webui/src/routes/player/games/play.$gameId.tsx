@@ -32,6 +32,7 @@ import {
   swapGameDisc,
 } from '@/routes/games/-games.api';
 import { ConsoleLogo } from '@/routes/games/-ui/console-logos';
+import { GameStageMessage } from '@/routes/games/-ui/game-stage-message';
 import { useGamesWebRtc } from '@/routes/games/-ui/use-games-webrtc';
 
 import { profilesQuery } from '../-player.api';
@@ -134,7 +135,7 @@ function PlayerGamePlayPage() {
   const messages = useMemo(() => chatQ.data?.messages ?? [], [chatQ.data]);
   const quickActions = chatQ.data?.quick_actions ?? sessionQ.data?.quick_actions;
 
-  const { streamState, statusMessage, liveTelemetry } = useGamesWebRtc({
+  const { streamState, statusMessage, liveTelemetry, unavailable } = useGamesWebRtc({
     sessionId: sessionId ?? '',
     handoffEpoch: sess?.handoff_epoch ?? 1,
     slot: initialSlot ?? 1,
@@ -405,17 +406,17 @@ function PlayerGamePlayPage() {
           />
           {streamState !== 'live' ? (
             <div className={st.viewportPlaceholder}>
-              <strong>
-                {streamState === 'connecting'
-                  ? 'Connecting low-latency WebRTC stream…'
-                  : 'Server-Hosted Emulator Stage'}
-              </strong>
-              <span>
-                {activeController
-                  ? `${activeController.name} connected (${activeController.transport.toUpperCase()}) · 120 Hz input + rumble ready`
-                  : 'Connect a USB or Bluetooth controller, or use Keyboard (Arrows/WASD + Z/X/A/C/Enter)'}
-              </span>
-              {statusMessage ? <span>{statusMessage}</span> : null}
+              <GameStageMessage
+                state={streamState}
+                unavailable={unavailable}
+                message={statusMessage}
+                controller={
+                  activeController
+                    ? `${activeController.name} connected`
+                    : 'Connect a USB or Bluetooth controller, or use the keyboard (arrows + Z / X / Enter)'
+                }
+                settingsHref={appURL('/settings?media=games&tab=library&view=emulation')}
+              />
             </div>
           ) : null}
 

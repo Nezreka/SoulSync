@@ -5,6 +5,8 @@
  * the pages' useQuery queryFns (the podcasts pattern).
  */
 
+import { HTTPError } from 'ky';
+
 import { apiClient, readJson } from '@/app/api-client';
 
 import type {
@@ -796,16 +798,43 @@ export function fetchGameWebRtcConfig(sessionId: string): Promise<{
   );
 }
 
+/** why a session can't stream: no game host on this server, the system's
+ *  core not downloaded, or the host failed to start (its own words in error) */
+export type GameHostUnavailable = 'no_host' | 'no_core' | 'host_failed';
+
+export interface GameWebRtcAnswer {
+  ok: boolean;
+  sdp?: string;
+  type?: RTCSdpType;
+  simulated?: boolean;
+  error?: string;
+  reason?: GameHostUnavailable;
+}
+
 export async function sendGameWebRtcOffer(
   sessionId: string,
   sdp: string,
   type = 'offer',
-): Promise<{ ok: boolean; sdp?: string; type?: RTCSdpType; simulated?: boolean; error?: string }> {
-  return readJson(
-    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/webrtc/offer`, {
-      json: { sdp, type },
-    }),
-  );
+): Promise<GameWebRtcAnswer> {
+  try {
+    return await readJson<GameWebRtcAnswer>(
+      apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/webrtc/offer`, {
+        json: { sdp, type },
+      }),
+    );
+  } catch (err) {
+    // 503: the server answered, it just can't stream this session. its
+    // answer says why, which the play page shows instead of a black screen
+    if (
+      err instanceof HTTPError &&
+      err.response.status === 503 &&
+      err.data &&
+      typeof err.data === 'object'
+    ) {
+      return { ok: false, simulated: true, ...(err.data as Partial<GameWebRtcAnswer>) };
+    }
+    throw err;
+  }
 }
 
 export async function sendGameWebRtcIce(
