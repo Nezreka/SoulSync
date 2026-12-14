@@ -561,7 +561,7 @@ async function _navigateToArtistFromWishlist(artistName) {
 async function _nebulaDownload() {
     // Check if wishlist is already processing
     try {
-        const statsResp = await fetch('/api/wishlist/stats');
+        const statsResp = await fetch('/api/wishlist/stats?light=1');
         if (statsResp.ok) {
             const stats = await statsResp.json();
             if (stats.is_auto_processing) {

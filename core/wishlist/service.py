@@ -393,11 +393,13 @@ class WishlistService:
         approved_only: bool = False,
         include_held: bool = False,
         fill_durations: bool = True,
+        slim: bool = False,
     ) -> List[Dict[str, Any]]:
         """
         Get wishlist tracks formatted for the download modal.
         ``fill_durations=False`` skips the catalogue length lookup, for a
-        caller that only counts (the stats, #2603).
+        caller that only counts (the stats, #2603). ``slim`` drops the market
+        lists nothing reads, for the page (#2705).
         Returns tracks in a format similar to playlist tracks for compatibility.
         ``approved_only``: just the rows an admin approved (a profile without
         download rights, see core/requests/music.py). an approved request
@@ -408,6 +410,8 @@ class WishlistService:
             if approved_only:
                 wishlist_tracks = self.database.get_wishlist_tracks(limit=limit, profile_id=profile_id,
                                                                     approved_only=True)
+            elif slim:
+                wishlist_tracks = self.database.get_wishlist_tracks(limit=limit, profile_id=profile_id, slim=True)
             else:
                 wishlist_tracks = self.database.get_wishlist_tracks(limit=limit, profile_id=profile_id)
             formatted_tracks = []
@@ -442,6 +446,91 @@ class WishlistService:
         """the rows the stats count: the download feed's, without the
         catalogue lengths, which no count reads (#2603)"""
         return self.get_wishlist_tracks_for_download(profile_id=profile_id, fill_durations=False)
+
+    # what the stats count, read by sqlite out of the json in C (#2706): the
+    # full read parsed every row's json in python (~15s of cpu on a 20k
+    # wishlist) to look at four values. a row that isn't a plain object, or
+    # nests its data, goes through the python classifier as before.
+    _COUNT_SQL = """
+        SELECT id, spotify_track_id, request_status,
+               CASE WHEN ok THEN json_type(d) END AS kind,
+               CASE WHEN ok AND json_type(d) = 'object'
+                    THEN json_extract(d, '$.album.album_type', '$.album.total_tracks', '$.track_data',
+                                      '$.spotify_data', '$.metadata', '$.track') END AS fields,
+               info_ok
+        FROM (SELECT id, spotify_track_id, {request_col}, spotify_data AS d,
+                     json_valid(spotify_data) AS ok,
+                     (source_info IS NULL OR source_info = '' OR json_valid(source_info)) AS info_ok
+              FROM wishlist_tracks WHERE profile_id = ?)
+    """
+
+    def count_wishlist_by_category(self, profile_id: int = 1) -> Optional[Dict[str, int]]:
+        """{singles, albums, total}: the stats' counts, the same numbers
+        count_wishlist_tracks_by_category gives for the download feed's rows,
+        without reading the rows into python. None when sqlite can't (no
+        json functions): the caller counts the old way."""
+        import json
+
+        from core.wishlist.classification import classify_album_fields, classify_wishlist_track
+
+        database = self.database
+        try:
+            with database._get_connection() as conn:
+                # added on first use (#2199): an older db has no such column
+                columns = getattr(database, "_wishlist_columns", None)
+                has_status = "request_status" in (columns(conn.cursor()) if callable(columns) else {
+                    c[1] for c in conn.execute("PRAGMA table_info(wishlist_tracks)").fetchall()})
+                sql = self._COUNT_SQL.format(
+                    request_col="request_status" if has_status else "NULL AS request_status")
+                rows = []
+                odd_ids = []
+                for row_id, track_id, request_status, kind, fields, info_ok in conn.execute(sql, (profile_id,)):
+                    # [album_type, total_tracks, then the keys a row nests its data under]
+                    values = json.loads(fields) if fields else None
+                    plain = kind == "object" and values is not None and not any(values[2:])
+                    rows.append((row_id, track_id, request_status, kind, info_ok,
+                                 values[:2] if plain else None))
+                    if kind is not None and not plain:
+                        odd_ids.append(row_id)
+                odd_rows: Dict[int, Any] = {}
+                for start in range(0, len(odd_ids), 500):
+                    chunk = odd_ids[start:start + 500]
+                    for oid, data in conn.execute(
+                            f"SELECT id, spotify_data FROM wishlist_tracks WHERE id IN ({','.join('?' * len(chunk))})",
+                            chunk).fetchall():
+                        odd_rows[oid] = data
+        except Exception as exc:  # noqa: BLE001 - count the old way
+            logger.warning("Wishlist: lean count unavailable (%s), reading the rows", exc)
+            return None
+
+        singles = albums = 0
+        seen: set = set()
+        for row_id, track_id, request_status, kind, info_ok, album_fields in rows:
+            if kind is None or not info_ok:
+                continue  # unreadable json: the full read skips it too
+            if request_status == AWAITING_SELECTION:
+                continue  # held for a release pick (#2199)
+            key = track_id or row_id
+            if key in seen:
+                continue
+            seen.add(key)
+            if album_fields is not None:
+                category = classify_album_fields(*album_fields)
+            else:
+                try:
+                    data = json.loads(odd_rows.get(row_id) or "null")
+                except ValueError:
+                    continue
+                category = classify_wishlist_track(self.format_track_for_download({
+                    "id": row_id, "spotify_track_id": track_id, "spotify_data": data,
+                    "failure_reason": None, "retry_count": 0, "date_added": None,
+                    "last_attempted": None, "source_type": None, "source_info": {},
+                }))
+            if category == "singles":
+                singles += 1
+            else:
+                albums += 1
+        return {"singles": singles, "albums": albums, "total": singles + albums}
 
     def mark_track_download_result(
         self,

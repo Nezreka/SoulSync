@@ -19109,9 +19109,15 @@ class MusicDatabase:
     def get_wishlist_tracks(self, limit: Optional[int] = None, profile_id: int = 1,
                             offset: int = 0, category: Optional[str] = None,
                             approved_only: bool = False,
-                            track_key: Optional[str] = None) -> List[Dict[str, Any]]:
+                            track_key: Optional[str] = None,
+                            slim: bool = False) -> List[Dict[str, Any]]:
         """Get tracks in the wishlist for the given profile, ordered by date added
         (oldest first for retry priority).
+
+        ``slim`` leaves the provider's market lists out of spotify_data
+        (sqlite drops them before python parses anything): two lists of
+        ~180 country codes, most of a stored spotify row, that nothing reads.
+        for the page's reads (#2705), never the download feed.
 
         ``track_key`` narrows it to one track: a composite ``<track>::<album>``
         key matches itself, a bare track id matches itself and its composite
@@ -19131,8 +19137,11 @@ class MusicDatabase:
                 # download feeds leave it out (core/wishlist/service.py)
                 request_col = ('request_status' if 'request_status' in wl_cols
                                else 'NULL AS request_status')
+                data_col = ("CASE WHEN json_valid(spotify_data) THEN json_remove(spotify_data, "
+                            "'$.available_markets', '$.album.available_markets') "
+                            "ELSE spotify_data END AS spotify_data") if slim else "spotify_data"
                 query = f"""
-                    SELECT id, spotify_track_id, spotify_data, failure_reason, retry_count,
+                    SELECT id, spotify_track_id, {data_col}, failure_reason, retry_count,
                            last_attempted, date_added, source_type, source_info,
                            quality_profile_id, {explicit_col}, musicbrainz_release_group_id,
                            {request_col}

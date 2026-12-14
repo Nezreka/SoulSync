@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import pickle
 import re
+import sqlite3
 import threading
 import time
 import functools
@@ -13,7 +14,7 @@ from typing import Any, Callable, Dict, Optional
 
 from core.metadata import normalize_image_url
 from core.metadata.artwork import is_internal_image_host, is_soulsync_image_url
-from core.wishlist.reporting import build_wishlist_stats_payload
+from core.wishlist.reporting import count_wishlist_tracks_by_category
 from core.wishlist.selection import prepare_wishlist_tracks_for_display
 from core.wishlist.service import get_wishlist_service
 from core.wishlist.state import get_wishlist_cycle as _get_wishlist_cycle
@@ -246,25 +247,36 @@ def get_wishlist_count(runtime: WishlistRouteRuntime) -> tuple[Dict[str, Any], i
 
 # the counts behind /api/wishlist/stats, per profile (#2603). on a big wishlist
 # they take a while, and the page, its live poll and the downloads page all
-# ask: one read answers everyone asking at once, and it's reused briefly
-# while the rows are unchanged (their count and newest id, one indexed read)
-_STATS_TTL_S = 10.0
+# ask: one read answers everyone asking at once, and it's reused while the
+# rows are unchanged. "unchanged" covers more than their count and newest id
+# (#2707): a retry, a new failure, a fixed match or an upgrade mark moves the
+# retry total, the newest attempt or a column's summed length, all read
+# without parsing any json. the photos the page asks for a chunk at a time
+# read the whole wishlist again every time the reuse ran out
+_STATS_TTL_S = 60.0
 _stats_lock = threading.Lock()
 _stats_cache: Dict[tuple, tuple] = {}     # (db, profile) -> (at, fingerprint, tracks)
 _stats_inflight: Dict[tuple, threading.Event] = {}
 
 
 def _rows_fingerprint(service, profile_id: int) -> Optional[tuple]:
-    """(count, newest id) of the profile's wishlist rows, or None"""
+    """what the profile's wishlist rows look like (count, newest id, retry
+    total, newest attempt, summed lengths), or None"""
     database = getattr(service, "database", None)
     connect = getattr(database, "_get_connection", None)
     if not callable(connect):
         return None
     try:
         with connect() as conn:
-            row = conn.execute("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM wishlist_tracks "
-                               "WHERE profile_id = ?", (profile_id,)).fetchone()
-        return (int(row[0]), int(row[1])) if row else None
+            try:
+                row = conn.execute(
+                    "SELECT COUNT(*), COALESCE(MAX(id), 0), TOTAL(retry_count), MAX(last_attempted), "
+                    "TOTAL(length(spotify_data)), TOTAL(length(failure_reason)), TOTAL(length(source_info)) "
+                    "FROM wishlist_tracks WHERE profile_id = ?", (profile_id,)).fetchone()
+            except sqlite3.OperationalError:  # a table without those columns
+                row = conn.execute("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM wishlist_tracks "
+                                   "WHERE profile_id = ?", (profile_id,)).fetchone()
+        return tuple(row) if row else None
     except Exception:  # noqa: BLE001 - no fingerprint: read it fresh
         return None
 
@@ -355,15 +367,32 @@ def _counted_tracks(profile_id: int) -> list:
 
 
 def _display_tracks(profile_id: int) -> list:
-    return _shared_read(
-        "display", profile_id,
-        lambda service: service.get_wishlist_tracks_for_download(profile_id=profile_id))
+    def read(service):
+        try:
+            return service.get_wishlist_tracks_for_download(profile_id=profile_id, slim=True)
+        except TypeError:  # a service without the slim read
+            return service.get_wishlist_tracks_for_download(profile_id=profile_id)
+    return _shared_read("display", profile_id, read)
 
 
-def get_wishlist_stats(runtime: WishlistRouteRuntime) -> tuple[Dict[str, Any], int]:
-    """Return wishlist statistics for the UI."""
+def _category_counts(profile_id: int) -> Dict[str, int]:
+    """{singles, albums, total} for the stats, shared like the rows were.
+    sqlite counts them out of the json (#2706); a service that can't, or a
+    database without json functions, counts the rows as before."""
+    service = get_wishlist_service()
+    if callable(getattr(service, "count_wishlist_by_category", None)):
+        counts = _shared_read("counts", profile_id,
+                              lambda svc: svc.count_wishlist_by_category(profile_id=profile_id))
+        if counts is not None:
+            return counts
+    return count_wishlist_tracks_by_category(_counted_tracks(profile_id))
+
+
+def get_wishlist_stats(runtime: WishlistRouteRuntime, *, light: bool = False) -> tuple[Dict[str, Any], int]:
+    """Return wishlist statistics for the UI. ``light`` leaves out the
+    counts: the page's live poll only asks whether a run is going (#2706)."""
     try:
-        raw_tracks = _counted_tracks(int(runtime.profile_id or 1))
+        counts = None if light else _category_counts(int(runtime.profile_id or 1))
         next_run_in_seconds = runtime.get_next_run_seconds("process_wishlist") if runtime.get_next_run_seconds else 0
         is_processing = runtime.is_wishlist_actually_processing()
         current_cycle = _get_wishlist_cycle(runtime.get_music_database)
@@ -376,12 +405,12 @@ def get_wishlist_stats(runtime: WishlistRouteRuntime) -> tuple[Dict[str, Any], i
                 and batch.get("phase") not in ["complete", "error", "cancelled"]
             )
 
-        payload = build_wishlist_stats_payload(
-            raw_tracks,
-            next_run_in_seconds=next_run_in_seconds,
-            is_auto_processing=is_processing,
-            current_cycle=current_cycle,
-        )
+        payload = {
+            **(counts or {}),
+            "next_run_in_seconds": next_run_in_seconds,
+            "is_auto_processing": is_processing,
+            "current_cycle": current_cycle,
+        }
         payload["active_batches"] = active_batches
         return payload, 200
     except Exception as exc:

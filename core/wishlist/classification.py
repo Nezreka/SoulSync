@@ -57,8 +57,15 @@ def classify_wishlist_track(track: Dict[str, Any]) -> str:
     album_data = track_data.get('album') or {}
     if not isinstance(album_data, dict):
         album_data = {}
-    total_tracks = album_data.get('total_tracks')
-    album_type = album_data.get('album_type', '').lower()
+    return classify_album_fields(album_data.get('album_type'), album_data.get('total_tracks'))
+
+
+def classify_album_fields(album_type: Any, total_tracks: Any) -> str:
+    """`singles` or `albums` from a track's album type and track count: the
+    rule classify_wishlist_track applies, for a caller that has only the two
+    values (the stats' count, read by sqlite). a missing or null type counts
+    as none (a null used to raise and fail the whole count)."""
+    album_type = album_type.lower() if isinstance(album_type, str) else ''
 
     # Prioritize Spotify's album_type classification (most accurate)
     if album_type in ('single', 'ep'):
@@ -75,4 +82,4 @@ def classify_wishlist_track(track: Dict[str, Any]) -> str:
     return 'albums'
 
 
-__all__ = ["classify_wishlist_track"]
+__all__ = ["classify_album_fields", "classify_wishlist_track"]

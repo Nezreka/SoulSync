@@ -244,7 +244,7 @@ function onMusic(): boolean {
 export function useWishlistAnswers(ctx: AnswerContext): PageAnswer[] {
   const music = onMusic();
   const stats = useLive(
-    music ? () => getJson<WishlistStatsResponse>('/api/wishlist/stats') : null,
+    music ? () => getJson<WishlistStatsResponse>('/api/wishlist/stats?light=1') : null,
     15_000,
   );
   const tracks = useLive(music ? loadTracks : null, 60_000);

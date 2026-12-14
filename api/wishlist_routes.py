@@ -142,7 +142,8 @@ def get_wishlist_stats():
                 automation_engine.get_system_automation_next_run_seconds if automation_engine else None
             ),
         )
-        payload, status_code = _wishlist_get_wishlist_stats(runtime)
+        payload, status_code = _wishlist_get_wishlist_stats(
+            runtime, light=request.args.get('light') in ('1', 'true'))
         return jsonify(payload), status_code
     except Exception as e:
         logger.error(f"Error getting wishlist stats: {e}")
