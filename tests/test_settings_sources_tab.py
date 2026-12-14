@@ -432,9 +432,12 @@ def test_the_indexer_probe_reaches_the_video_side(model):
     says nothing about whether Prowlarr matters — and there it is the main path,
     not an extra."""
     fn = _test_all(model)
-    assert "const videoSide = document.body.getAttribute('data-side') === 'video'" in fn
-    cond = next(ln for ln in fn.splitlines() if "sources.has('torrent')" in ln)
-    assert "videoSide" in cond
+    assert "const sideAttr = document.body.getAttribute('data-side');" in fn
+    # the condition Prowlarr is tested under: torrent, usenet, or the video
+    # (and games) side, where it is the main path
+    start = fn.index("sources.has('torrent')")
+    cond = fn[start:fn.index(")", fn.index("sideAttr === 'video'", start))]
+    assert "sideAttr === 'video'" in cond and "sideAttr === 'games'" in cond
 
 def _library_cards(markup):
     """the Library tab's card titles and group labels in page order. the
@@ -492,6 +495,8 @@ def test_the_library_tab_speaks_one_card_language():
         ("tags", "Tags and artwork"),
         ("import", "Import and files"),
         ("subtitles", "Subtitles"),
+        # the games side's own (cores, BIOS, disc tools)
+        ("emulation", "Emulation & BIOS"),
     ], pills
     # subtitles shows on both sides: the music side's whisper lyrics use its
     # models (#2442)

@@ -172,6 +172,10 @@ export interface SourcesState {
   video: string[] | null;
   /** the games acquisition chain, read from games_library.db; null until read */
   games: string[] | null;
+  /** games is set up (its setup says ready): only then is its chain tested.
+   *  an unset chain reads as every source, which tested torrent and usenet
+   *  for people who never use games */
+  gamesReady: boolean;
   /** the chain on screen in the widget */
   kind: ChainKind;
   /** the person picked a chain tab: the side no longer decides */
@@ -318,6 +322,7 @@ export function createSourcesModel({
     warned: {},
     video: null,
     games: null,
+    gamesReady: false,
     kind: 'music',
     kindChosen: false,
     order: [],
@@ -406,23 +411,24 @@ export function createSourcesModel({
     }
   }
 
-  async function readGames(): Promise<string[]> {
+  async function readGames(): Promise<{ order: string[]; ready: boolean }> {
     const data = (await fetchJson('/api/games/setup')) || {};
+    const ready = data.ready === true;
     const acq = (data.acquisition || {}) as Record<string, unknown>;
     const raw = acq.acquisition_sources;
     if (Array.isArray(raw)) {
       const valid = raw.filter(
         (id): id is string => typeof id === 'string' && GAMES_SOURCES.includes(id),
       );
-      if (valid.length) return valid;
+      if (valid.length) return { order: valid, ready };
     }
-    return [...GAMES_SOURCES];
+    return { order: [...GAMES_SOURCES], ready };
   }
 
   async function loadGamesChain() {
     try {
-      const order = await readGames();
-      set({ games: order.slice() });
+      const { order, ready } = await readGames();
+      set({ games: order.slice(), gamesReady: ready });
     } catch {
       // keep the last known order
     }
@@ -456,8 +462,9 @@ export function createSourcesModel({
         order = await readVideo();
         set({ video: order.slice() });
       } else if (kind === 'games') {
-        order = await readGames();
-        set({ games: order.slice() });
+        const read = await readGames();
+        order = read.order;
+        set({ games: order.slice(), gamesReady: read.ready });
       } else if (kind === 'audiobooks') {
         order = audiobookChain();
       } else {
@@ -566,7 +573,9 @@ export function createSourcesModel({
       if (model.getState().video === null) await loadVideoChain();
       for (const id of model.getState().video || []) if (probes[id]) sources.add(id);
       if (model.getState().games === null) await loadGamesChain();
-      for (const id of model.getState().games || []) if (probes[id]) sources.add(id);
+      if (model.getState().gamesReady) {
+        for (const id of model.getState().games || []) if (probes[id]) sources.add(id);
+      }
 
       // torrent and usenet go through Prowlarr: test it first, and record it
       // (it is not in a chain, so the loop below never reaches it). On the

@@ -71,6 +71,7 @@ function draft(fn?: (d: Draft) => void): Draft {
       youtube: '',
       podcasts: '',
       audiobooks: '',
+      games: '',
     },
   });
   d.account.name = 'Boulder';

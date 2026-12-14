@@ -296,7 +296,7 @@
 
 .scoreHigh {
   border-color: rgba(var(--success-rgb), 0.55);
-  color: var(--success-ink, var(--text-1));
+  color: var(--success);
 }
 
 .scoreMid {
@@ -1227,7 +1227,7 @@
   }
 }
 
-@media (max-width: 780px) {
+@media (max-width: 768px) {
   .page {
     gap: 20px;
   }

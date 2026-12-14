@@ -546,6 +546,8 @@ describe('games routes', () => {
           auto_wishlist: true,
           last_matched_at: null,
           last_match_count: 2,
+          config: null,
+          has_custom_config: false,
           created_at: '2026-12-12T10:00:00Z',
         },
       ],

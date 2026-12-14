@@ -450,7 +450,7 @@
   color: var(--text-1);
 }
 
-@media (max-width: 680px) {
+@media (max-width: 700px) {
   .section {
     padding: 16px;
   }

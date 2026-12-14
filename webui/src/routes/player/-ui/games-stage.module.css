@@ -322,7 +322,9 @@
   background: var(--elev-a04);
   font-size: calc(var(--u) * 1.05);
   cursor: pointer;
-  transition: transform 120ms var(--pl-ease), background 120ms var(--pl-ease);
+  transition:
+    transform 120ms var(--pl-ease),
+    background 120ms var(--pl-ease);
 }
 
 .emojiBtn:hover {
@@ -345,7 +347,10 @@
   font-size: calc(var(--u) * 0.74);
   font-weight: 600;
   cursor: pointer;
-  transition: background 120ms var(--pl-ease), color 120ms var(--pl-ease), border-color 120ms var(--pl-ease);
+  transition:
+    background 120ms var(--pl-ease),
+    color 120ms var(--pl-ease),
+    border-color 120ms var(--pl-ease);
 }
 
 .quickPill:hover {

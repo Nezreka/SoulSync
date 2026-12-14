@@ -1798,9 +1798,7 @@ class GamesLibrary:
                 self._auto_enrich_queued.add(int(item["id"]))
                 to_enrich.append(int(item["id"]))
 
-        if to_enrich and (
-            self.enrichment.igdb_client.enabled or self.enrichment.screenscraper_client.enabled
-        ):
+        if to_enrich and self._enrichment_available():
             def _bg_enrich(gids: list[int]) -> None:
                 for gid in gids:
                     try:
@@ -1822,6 +1820,16 @@ class GamesLibrary:
             "per_page": per_page,
             "pages": pages,
         }
+
+    def _enrichment_available(self) -> bool:
+        """a metadata provider is set up to enrich with. never raises: the
+        library page is a read, and a half set up (or stand-in) enrichment
+        service answered it with a 500"""
+        try:
+            enrichment = self.enrichment
+            return bool(enrichment.igdb_client.enabled or enrichment.screenscraper_client.enabled)
+        except Exception:  # noqa: BLE001 - no provider: nothing to enrich with
+            return False
 
     def game_detail(self, game_id: int) -> dict | None:
         """Everything the detail page shows for one catalog game.

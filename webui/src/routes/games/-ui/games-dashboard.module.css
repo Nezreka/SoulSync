@@ -105,16 +105,16 @@
   flex-wrap: wrap;
   gap: 12px;
   padding: 13px 18px;
-  border: 1px solid rgba(var(--warn-rgb), 0.38);
+  border: 1px solid rgba(var(--warning-rgb), 0.38);
   border-radius: var(--radius-lg);
-  background: rgba(var(--warn-rgb), 0.08);
+  background: rgba(var(--warning-rgb), 0.08);
   color: var(--text-bright);
   font-size: 13px;
 }
 
 .biosAlertLink {
   padding: 6px 14px;
-  border: 1px solid rgba(var(--warn-rgb), 0.5);
+  border: 1px solid rgba(var(--warning-rgb), 0.5);
   border-radius: var(--radius-pill);
   color: var(--text-bright);
   font-size: 12px;
@@ -124,7 +124,7 @@
 }
 
 .biosAlertLink:hover {
-  background: rgba(var(--warn-rgb), 0.16);
+  background: rgba(var(--warning-rgb), 0.16);
 }
 
 /* ── count tiles on the right of row 1 (matching video-rail CountTiles) ─── */
@@ -180,66 +180,6 @@
 }
 
 /* ── compact import row inside the Import board card ────────────────────── */
-.importDesc {
-  margin: 0;
-  color: var(--fg-a55);
-  font-size: 12.5px;
-  line-height: 1.45;
-}
-
-.importControls {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-
-.importInput {
-  flex: 1 1 200px;
-  min-width: 0;
-  height: 38px;
-  padding: 0 12px;
-  border: 1px solid var(--line-a12);
-  border-radius: var(--radius-control);
-  background: var(--well-a35);
-  color: var(--text-bright);
-  font-size: 13px;
-}
-
-.importSelect {
-  height: 38px;
-  padding: 0 10px;
-  border: 1px solid var(--line-a12);
-  border-radius: var(--radius-control);
-  background: var(--well-a35);
-  color: var(--text-bright);
-  font-size: 13px;
-}
-
-.importBtn {
-  height: 38px;
-  padding: 0 18px;
-  border: 1px solid rgba(var(--accent-rgb), 0.55);
-  border-radius: var(--radius-pill);
-  background: rgba(var(--accent-rgb), 0.16);
-  color: var(--text-bright);
-  font-size: 12.5px;
-  font-weight: 700;
-  cursor: pointer;
-  transition:
-    background var(--dur-quick) ease,
-    border-color var(--dur-quick) ease;
-}
-
-.importBtn:hover:not(:disabled) {
-  background: rgba(var(--accent-rgb), 0.3);
-  border-color: rgba(var(--accent-rgb), 0.85);
-}
-
-.importBtn:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
 
 /* ── downloads & server load metrics card ───────────────────────────────── */
 .statRows {
@@ -423,7 +363,7 @@
   padding: 22px;
   border: 1px solid var(--line-a14);
   border-radius: var(--radius-xl);
-  background: var(--surface-elevated);
+  background: var(--bg-raised);
   box-shadow: 0 24px 60px var(--black-a60);
 }
 

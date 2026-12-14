@@ -43,6 +43,12 @@ const ICONS: Record<PermMedia, ReactNode> = {
       <path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8" />
     </svg>
   ),
+  games: (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="2" y="7" width="20" height="11" rx="5" />
+      <path d="M7 11v3M5.5 12.5h3M15.5 12h.01M18 13.5h.01" />
+    </svg>
+  ),
 };
 
 /**

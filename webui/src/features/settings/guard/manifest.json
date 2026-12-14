@@ -14166,6 +14166,12 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#stg-pill-connections-games": {
+      "id": "stg-pill-connections-games",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#stg-server-card \"Test server\"": {
       "label": "Test server",
       "anchor": "stg-server-card",
@@ -14664,6 +14670,13 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#dlchain-tabs \"Games\"": {
+      "label": "Games",
+      "anchor": "dlchain-tabs",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#test-all-sources-btn": {
       "id": "test-all-sources-btn",
       "count": 1,
@@ -15018,6 +15031,13 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#stg-libdl-filter \"Games\"": {
+      "label": "Games",
+      "anchor": "stg-libdl-filter",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#libdl-card-music \"Configure Music\"": {
       "label": "Configure Music",
       "anchor": "libdl-card-music",
@@ -15056,6 +15076,27 @@
     "#libdl-card-video_library-2 \"Edit policies\"": {
       "label": "Edit policies",
       "anchor": "libdl-card-video_library-2",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#libdl-card-games \"Configure Games download sources\"": {
+      "label": "Configure Games download sources",
+      "anchor": "libdl-card-games",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#libdl-card-games \"Folders\"": {
+      "label": "Folders",
+      "anchor": "libdl-card-games",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#libdl-card-games \"Edit policies\"": {
+      "label": "Edit policies",
+      "anchor": "libdl-card-games",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
@@ -15123,6 +15164,13 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#stg-behaviour-kind \"Games\"": {
+      "label": "Games",
+      "anchor": "stg-behaviour-kind",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#stg-behaviour-shared \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-behaviour-shared",
@@ -15140,7 +15188,7 @@
     "#stg-behaviour-shared \"Edit\"": {
       "label": "Edit",
       "anchor": "stg-behaviour-shared",
-      "count": 3,
+      "count": 4,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -16315,6 +16363,13 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#stg-library-folders-kind \"Games\"": {
+      "label": "Games",
+      "anchor": "stg-library-folders-kind",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#stg-library-folders-music \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-library-folders-music",
@@ -16706,6 +16761,13 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#stg-library-naming-kind \"Games\"": {
+      "label": "Games",
+      "anchor": "stg-library-naming-kind",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#path-preview-scenarios \"Standard\"": {
       "label": "Standard",
       "anchor": "path-preview-scenarios",
@@ -16853,6 +16915,13 @@
     },
     "#stg-library-tags-kind \"Video\"": {
       "label": "Video",
+      "anchor": "stg-library-tags-kind",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-library-tags-kind \"Games\"": {
+      "label": "Games",
       "anchor": "stg-library-tags-kind",
       "count": 1,
       "sides": ["music", "video"],
@@ -17189,6 +17258,13 @@
     },
     "#stg-library-import-kind \"Video\"": {
       "label": "Video",
+      "anchor": "stg-library-import-kind",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-library-import-kind \"Games\"": {
+      "label": "Games",
       "anchor": "stg-library-import-kind",
       "count": 1,
       "sides": ["music", "video"],

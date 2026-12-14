@@ -174,11 +174,11 @@
 }
 
 .heroStatWarn {
-  color: var(--status-warning);
+  color: var(--warning);
 }
 
 .heroStatOk {
-  color: var(--status-success);
+  color: var(--success);
 }
 
 .heroStatLabel {
@@ -194,15 +194,15 @@
   gap: 12px;
   padding: 12px 16px;
   border-radius: var(--radius-lg);
-  border: 1px solid rgba(var(--status-warning-rgb), 0.35);
-  background: rgba(var(--status-warning-rgb), 0.1);
+  border: 1px solid rgba(var(--warning-rgb), 0.35);
+  background: rgba(var(--warning-rgb), 0.1);
   color: var(--text-1);
   font-size: 13px;
 }
 
 .triageIcon {
   font-size: 16px;
-  color: var(--status-warning);
+  color: var(--warning);
   flex-shrink: 0;
 }
 
@@ -244,9 +244,9 @@
   height: 32px;
   padding: 0 12px;
   border-radius: var(--radius-pill);
-  border: 1px solid rgba(var(--status-warning-rgb), 0.35);
-  background: rgba(var(--status-warning-rgb), 0.1);
-  color: var(--status-warning);
+  border: 1px solid rgba(var(--warning-rgb), 0.35);
+  background: rgba(var(--warning-rgb), 0.1);
+  color: var(--warning);
   font: inherit;
   font-size: 12.5px;
   font-weight: 600;
@@ -257,12 +257,12 @@
 }
 
 .warnChip:hover {
-  background: rgba(var(--status-warning-rgb), 0.18);
+  background: rgba(var(--warning-rgb), 0.18);
 }
 
 .warnChip[aria-pressed='true'] {
-  background: rgba(var(--status-warning-rgb), 0.28);
-  border-color: rgba(var(--status-warning-rgb), 0.7);
+  background: rgba(var(--warning-rgb), 0.28);
+  border-color: rgba(var(--warning-rgb), 0.7);
   color: var(--text-1);
 }
 
@@ -341,14 +341,6 @@
 .searchInput:focus {
   outline: none;
   border-color: rgba(var(--accent-rgb), 0.6);
-}
-
-.selectLabel {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--text-3);
 }
 
 .select {
@@ -452,7 +444,7 @@
 }
 
 .zoneTitleWarn {
-  color: var(--status-warning);
+  color: var(--warning);
 }
 
 .zoneTitleLive {
@@ -460,7 +452,7 @@
 }
 
 .zoneTitleOk {
-  color: var(--status-success);
+  color: var(--success);
 }
 
 .zoneSub {
@@ -506,7 +498,7 @@
 }
 
 .posterCardStuck {
-  border-color: rgba(var(--status-warning-rgb), 0.35);
+  border-color: rgba(var(--warning-rgb), 0.35);
 }
 
 .posterCardSelected {
@@ -601,7 +593,7 @@
 }
 
 .posterMetaWarn {
-  color: var(--status-warning);
+  color: var(--warning);
 }
 
 .posterRegion {
@@ -875,8 +867,8 @@
   gap: 10px;
   padding: 11px 13px;
   border-radius: var(--radius-md);
-  border: 1px solid rgba(var(--status-warning-rgb), 0.35);
-  background: rgba(var(--status-warning-rgb), 0.12);
+  border: 1px solid rgba(var(--warning-rgb), 0.35);
+  background: rgba(var(--warning-rgb), 0.12);
   font-size: 12.5px;
 }
 
@@ -884,8 +876,8 @@
   width: 20px;
   height: 20px;
   border-radius: var(--radius-circle);
-  background: rgba(var(--status-warning-rgb), 0.25);
-  color: var(--status-warning);
+  background: rgba(var(--warning-rgb), 0.25);
+  color: var(--warning);
   display: grid;
   place-items: center;
   font-weight: 800;
@@ -1005,8 +997,8 @@
 }
 
 .statusOrbWarn {
-  background: rgba(var(--status-warning-rgb), 0.18);
-  color: var(--status-warning);
+  background: rgba(var(--warning-rgb), 0.18);
+  color: var(--warning);
 }
 
 .statusText {
@@ -1181,7 +1173,7 @@
 }
 
 .watchFootWarn {
-  color: var(--status-warning);
+  color: var(--warning);
   font-weight: 600;
 }
 
@@ -1413,7 +1405,7 @@
 
 /* ── Responsive (Tablet & Phone) ────────────────────────────────────────── */
 
-@media (max-width: 1060px) {
+@media (max-width: 1100px) {
   .stageWithSheet {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1422,7 +1414,7 @@
     display: block;
     position: fixed;
     inset: 0;
-    z-index: var(--z-overlay);
+    z-index: var(--z-dialog-backdrop);
     background: var(--black-a65);
     backdrop-filter: blur(4px);
   }
@@ -1432,7 +1424,7 @@
     top: 0;
     right: 0;
     bottom: 0;
-    z-index: var(--z-modal);
+    z-index: var(--z-dialog);
     width: min(400px, 100vw);
     max-height: 100vh;
     border-radius: var(--radius-sheet) 0 0 var(--radius-sheet);

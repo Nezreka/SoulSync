@@ -132,7 +132,7 @@
     rgba(var(--white-rgb), 0.84) 100%
   );
   border: 1px solid var(--white-a25);
-  box-shadow: var(--shadow-lg);
+  box-shadow: 0 24px 60px var(--shadow-a50);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -443,7 +443,7 @@
 .subCard:hover {
   transform: translateY(-2px);
   border-color: rgba(var(--accent-rgb), 0.48);
-  box-shadow: var(--shadow-md);
+  box-shadow: 0 8px 24px var(--shadow-a35);
 }
 
 .subLogoStage {

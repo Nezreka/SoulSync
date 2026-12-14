@@ -51,13 +51,13 @@ describe('the Library page', () => {
   it('each pill switches only the kinds it has settings for', () => {
     act(() => nav.go('library', 'folders'));
     page();
-    expect(kinds('folders')).toEqual(['Music', 'Audiobooks', 'Podcasts', 'Video']);
-    expect(kinds('naming')).toEqual(['Music', 'Audiobooks', 'Podcasts', 'Video']);
+    expect(kinds('folders')).toEqual(['Music', 'Audiobooks', 'Podcasts', 'Video', 'Games']);
+    expect(kinds('naming')).toEqual(['Music', 'Audiobooks', 'Podcasts', 'Video', 'Games']);
     // which title the library shows is Naming's, on both sides (#2405, #2407):
     // nothing hides it on the music side
     expect(document.getElementById('video-library-title')!.closest('[data-video-only]')).toBeNull();
-    expect(kinds('tags')).toEqual(['Music', 'Audiobooks', 'Video']);
-    expect(kinds('import')).toEqual(['Music', 'Audiobooks', 'Podcasts', 'Video']);
+    expect(kinds('tags')).toEqual(['Music', 'Audiobooks', 'Video', 'Games']);
+    expect(kinds('import')).toEqual(['Music', 'Audiobooks', 'Podcasts', 'Video', 'Games']);
     // the subtitles are the video side's own: no kinds
     expect(document.getElementById('stg-library-subtitles-kind')).toBeNull();
   });

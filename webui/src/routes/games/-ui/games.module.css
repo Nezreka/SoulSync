@@ -37,57 +37,6 @@
 
 /* ── dashboard ─────────────────────────────────────────────────── */
 
-.systemGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 14px;
-}
-
-.systemCard {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 16px;
-  background: var(--elev-a03);
-  border: 1px solid var(--elev-a08);
-  border-radius: var(--radius-card);
-}
-
-.systemName {
-  margin: 0;
-  color: var(--text-1);
-  font-size: 16px;
-  font-weight: 700;
-}
-
-.systemPct {
-  color: var(--text-1);
-  font-size: 26px;
-  font-weight: 700;
-  line-height: 1;
-}
-
-.bar {
-  height: 6px;
-  overflow: hidden;
-  background: var(--elev-a10);
-  border-radius: var(--radius-pill);
-}
-
-.barFill {
-  height: 100%;
-  background: rgb(var(--accent-rgb));
-  border-radius: var(--radius-pill);
-  transition: width var(--dur-base) ease;
-}
-
-.systemMeta {
-  margin: 0;
-  color: var(--text-3);
-  font-size: 12.5px;
-  line-height: 1.5;
-}
-
 .sectionTitle {
   margin: 8px 0 0;
   color: var(--text-1);
@@ -511,70 +460,7 @@
   align-items: center;
 }
 
-.wishlistList {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.wishlistRow {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
-  align-items: center;
-  padding: 12px 14px;
-  background: var(--elev-a03);
-  border: 1px solid var(--elev-a08);
-  border-radius: var(--radius-card);
-}
-
-.wishlistThumb {
-  flex: 0 0 48px;
-  width: 48px;
-  height: 64px;
-  overflow: hidden;
-  background: var(--elev-a05);
-  border-radius: var(--radius-control);
-}
-
-.wishlistThumb img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-
-.wishlistBody {
-  flex: 1 1 260px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
 .wishlistTitleRow {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-
-.wishlistMeta {
-  margin: 0;
-  color: var(--text-3);
-  font-size: 12.5px;
-}
-
-.wishlistResult {
-  margin: 0;
-  color: var(--text-2);
-  font-size: 12.5px;
-}
-
-.wishlistActions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -588,30 +474,6 @@
   color: var(--text-2);
   font-size: 13px;
   cursor: pointer;
-}
-
-.summaryStrip {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 16px;
-  background: var(--elev-a03);
-  border: 1px solid var(--elev-a08);
-  border-radius: var(--radius-card);
-}
-
-.summaryStats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px;
-  color: var(--text-2);
-  font-size: 13px;
-}
-
-.summaryStats b {
-  color: var(--text-1);
 }
 
 /* ── play, spectate, cores, bios, tools ─────────────────────────── */
@@ -668,7 +530,7 @@
   padding: 10px 12px;
   color: var(--text-1);
   font-size: 12px;
-  background: var(--surface-panel);
+  background: var(--bg-raised);
   border: 1px solid var(--elev-a12);
   border-radius: var(--radius-control);
 }
@@ -681,7 +543,7 @@
   color: var(--text-1);
   font-size: 12.5px;
   font-weight: 700;
-  background: var(--surface-panel);
+  background: var(--bg-raised);
   border: 1px solid var(--elev-a12);
   border-radius: var(--radius-pill);
 }
@@ -718,13 +580,4 @@
   padding: 6px 8px;
   background: var(--elev-a04);
   border-radius: var(--radius-control);
-}
-
-.warningBanner {
-  padding: 10px 14px;
-  color: var(--warning);
-  font-size: 13px;
-  background: var(--elev-a04);
-  border: 1px solid var(--elev-a10);
-  border-radius: var(--radius-card);
 }

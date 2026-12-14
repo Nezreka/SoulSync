@@ -960,8 +960,8 @@ def search_soulseek(
                         headers=headers,
                         timeout=5,
                     )
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as exc:  # noqa: BLE001 - slskd ends a search by itself
+                logger.debug("Soulseek games search cleanup failed for %r: %s", query_text, exc)
     return candidates, errors
 
 
