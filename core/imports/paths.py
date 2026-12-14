@@ -781,8 +781,8 @@ def clean_track_title(track_title: str, artist_name: str) -> str:
 # real song title starts with one), OR a plain number followed by a real separator
 # AND a space ("3 - ", "12. "). Deliberately NOT a bare "number space word", so it
 # leaves "7 Rings", "99 Luftballons", "50 Ways to Leave Your Lover" and
-# "1-800-273-8255" untouched.
-_TRACK_NUM_PREFIX_RE = re.compile(r"^\s*(?:0\d{1,2}[\s._)\-]*|\d{1,3}\s*[._)\-]\s+)(?=\S)")
+# "1-800-273-8255" untouched, nor "0700h" (the zero-padded number ends with its digits).
+_TRACK_NUM_PREFIX_RE = re.compile(r"^\s*(?:0\d{1,2}(?!\d)[\s._)\-]*|\d{1,3}\s*[._)\-]\s+)(?=\S)")
 
 
 def strip_leading_track_number(title: str) -> str:
