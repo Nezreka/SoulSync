@@ -413,7 +413,8 @@ def sync_default_edition(cursor: Any, album_id: int) -> bool:
     params: list = [wanted.get("spotify"), wanted.get("musicbrainz"), _edition_ids_json(wanted)]
     if replaced:
         track_count = _edition_track_count(album)
-        sets += ["release_date=NULL", "track_count=?", "disc_count=NULL", "barcode=NULL"]
+        sets += ["release_date=NULL", "track_count=?", "disc_count=NULL", "barcode=NULL",
+                 "media='[]'"]
         params.append(track_count)
     sets.append("signature=?")
     params.append(edition_signature(wanted.get("spotify"), wanted.get("musicbrainz"),

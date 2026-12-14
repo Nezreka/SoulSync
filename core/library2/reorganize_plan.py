@@ -231,6 +231,63 @@ def _tagged_year(conn, album_id: int) -> Optional[int]:
     return counts.most_common(1)[0][0] if counts else None
 
 
+def _edition_media(conn, album_id: int, edition_id: Any,
+                   cache: Dict[Any, List[Optional[str]]]) -> List[Optional[str]]:
+    """per-disc formats of the track's edition, else the album's default edition
+    (a hand-set ``media`` wins); [] when neither knows."""
+    key = int(edition_id) if edition_id else None
+    if key in cache:
+        return cache[key]
+    row = None
+    if key is not None:
+        # a moved track's binding to its old album's edition is no binding
+        row = conn.execute(
+            "SELECT id, media FROM lib2_release_editions WHERE id=? AND release_group_id=?",
+            (key, int(album_id))).fetchone()
+    if row is None:
+        row = conn.execute(
+            "SELECT id, media FROM lib2_release_editions WHERE release_group_id=?"
+            " AND is_default=1 ORDER BY id LIMIT 1", (int(album_id),)).fetchone()
+    media: List[Optional[str]] = []
+    if row is not None:
+        try:
+            stored = json.loads(row["media"] or "[]")
+        except (TypeError, ValueError):
+            stored = []
+        media = _media_by_disc(
+            _effective(conn, "release_edition", row["id"], {"media": stored}).get("media"))
+    cache[key] = media
+    return media
+
+
+def _media_by_disc(value: Any) -> List[Optional[str]]:
+    """stored media as one format per disc (disc k at index k-1, None for a disc no entry
+    names); an entry without a usable disc keeps its place; the first per disc wins."""
+    if not isinstance(value, list):
+        return []
+    placed: Dict[int, str] = {}
+    for position, entry in enumerate(value, 1):
+        disc = position
+        if isinstance(entry, dict):
+            text = entry.get("format")
+            raw = entry.get("disc")
+            if not isinstance(raw, bool):
+                try:
+                    disc = int(raw) if int(raw) > 0 else position
+                except (TypeError, ValueError):
+                    disc = position
+        else:
+            text = entry
+        placed.setdefault(disc, str(text or "").strip())
+    return [placed.get(disc) for disc in range(1, max(placed, default=0) + 1)]
+
+
+def _tagged_media(path: str) -> str:
+    """The file's own MEDIA tag, "" when it has none or can't be read."""
+    from core.metadata.musicbrainz_tags import tagged_media
+    return tagged_media(path)
+
+
 def _album_row(conn, album_id: int):
     return conn.execute(
         """SELECT al.id, al.title, al.year, al.release_date, al.album_type,
@@ -355,15 +412,21 @@ def _track_performers(conn, track_id: int, album_artist: str) -> List[str]:
     return performers
 
 
-def _templates_use_quality() -> bool:
-    """any naming template uses $quality (#2195). True when the templates
-    can't be read: a slower plan beats a name without its quality."""
+def _templates_use(*tokens: str, keys: Optional[tuple] = None) -> bool:
+    """any naming template (of ``keys``, else all) holds one of ``tokens``; True if unreadable."""
     try:
         from core.imports.paths import _get_config_manager
         templates = _get_config_manager().get("file_organization.templates", {}) or {}
-        return any("$quality" in str(t or "") for t in templates.values())
+        if keys is not None:
+            templates = {k: templates.get(k) for k in keys}
+        return any(token in str(t or "") for t in templates.values() for token in tokens)
     except Exception:  # noqa: BLE001 - see docstring
         return True
+
+
+def _templates_use_quality() -> bool:
+    """any naming template uses $quality (#2195)."""
+    return _templates_use("$quality")
 
 
 def _flag(value: Any) -> Optional[bool]:
@@ -458,6 +521,9 @@ def plan_album_reorganize(
     )
 
     wants_quality = _templates_use_quality()
+    # as at import, only a $media album template reads the formats; without it both keep #981
+    wants_media = _templates_use("$media", "${media", keys=("album_path", "compilation_path"))
+    media_by_edition: Dict[Any, List[str]] = {}
     album_row = _album_row(conn, album_id)
     if album_row is None:
         return {"success": False, "status": "no_album", "source": None,
@@ -510,8 +576,12 @@ def plan_album_reorganize(
     references = {r['id']: r['db_data'] for r in track_contexts(conn, [r['id'] for r in all_rows])}
     # #2009: the track's explicit flag as the page shows it (a hand-set value
     # wins), so $explicit renders what the user sees; the raw column ignored it
+    # an unbound track's reference blanks its disc; its own row still knows it
     all_tracks = [{**references[r['id']], 'id': r['id'], 'file_path': r['file_path'],
                    'file_id': r['file_id'],
+                   'disc_number': (references[r['id']].get('disc_number')
+                                   if references[r['id']].get('disc_number') is not None
+                                   else r['disc_number']),
                    'explicit': _effective(conn, "track", r['id'], {"explicit": r['explicit']})["explicit"]}
                   for r in all_rows]
     tracks = [t for t in all_tracks if t["file_path"]]
@@ -638,6 +708,11 @@ def plan_album_reorganize(
                                       resolve_file_path_fn))
 
         artists = _track_performers(conn, track["id"], artist_name) or [artist_name]
+        # $media: the catalogue's formats, else the file's MEDIA tag
+        media = (_edition_media(conn, album_id, track.get("edition_id"), media_by_edition)
+                 if wants_media else [])
+        media_tag = (_tagged_media(resolved)
+                     if not media and wants_media and os.path.isfile(resolved) else "")
         context = _build_post_process_context(
             _as_provider_album({**album, "title": track['album_title'], "album_type": filing["type"],
                                 "duration_ms": filing.get("duration_ms") or 0},
@@ -661,6 +736,8 @@ def plan_album_reorganize(
             local_explicit=_flag(track.get("explicit")),
             local_album_explicit=_flag(album.get("explicit")),
             local_artist_mbid=(album_row["artist_musicbrainz_id"] or None),
+            media=media,
+            media_tag=media_tag,
             record_type=filing["type"],
             type_source=filing["source"],
         )
