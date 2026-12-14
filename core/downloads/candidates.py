@@ -654,8 +654,11 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
         from core.imports.upgrade_intent import CONTEXT_KEY as _UPGRADE_INTENT_KEY
         server_upgrade_intent = task.get(_UPGRADE_INTENT_KEY)
         # The inspector's "grab anyway" on a below-profile row: the user saw
-        # the quality and took it, for this one grab.
+        # the quality and took it, for this one grab. Interactive Search can
+        # also opt in to keeping AcoustID on (`_manual_skip_acoustid=False`);
+        # legacy callers that don't send it keep the existing bypass.
         quality_overridden = user_manual_pick and bool(task.get('_override_quality', False))
+        manual_skip_acoustid = bool(task.get('_manual_skip_acoustid', True))
 
     # what an upgrade has to beat, worked out once on the first candidate
     upgrade_basis = _UNSET_BASIS
@@ -1190,14 +1193,20 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
                         # skipped too: the user knowingly took a
                         # below-profile file, so quarantining it for the
                         # profile it just overrode would be wrong.
-                        matched_downloads_context[context_key]['_skip_quarantine_check'] = (
-                            ['acoustid', 'quality', 'bit_depth'] if quality_overridden else 'acoustid'
-                        )
+                        skip_checks = []
+                        if manual_skip_acoustid:
+                            skip_checks.append('acoustid')
+                        if quality_overridden:
+                            skip_checks.extend(['quality', 'bit_depth'])
+                        if skip_checks:
+                            matched_downloads_context[context_key]['_skip_quarantine_check'] = (
+                                'acoustid' if skip_checks == ['acoustid'] else skip_checks
+                            )
                         matched_downloads_context[context_key]['_user_manual_pick'] = True
                         logger.info(
-                            "[Context] User manual pick — bypassing AcoustID%s for "
+                            "[Context] User manual pick — bypassing %s for "
                             "task=%s username=%s filename=%s",
-                            " and the quality profile" if quality_overridden else "",
+                            ", ".join(skip_checks) if skip_checks else "no quarantine checks",
                             task_id, username, os.path.basename(filename),
                         )
                     elif track_info and track_info.get('_skip_acoustid'):

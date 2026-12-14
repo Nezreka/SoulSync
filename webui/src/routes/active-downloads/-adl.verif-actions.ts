@@ -9,7 +9,7 @@
  * They hit different endpoints and their confirm copy differs accordingly.
  */
 
-import { openWishlistInspector } from '@/features/downloads/inspector-modal';
+import { openWrongSongSearch } from '@/routes/library/-ui/interactive-search-host';
 
 import type { AdlDeletedEntry, AdlDownload, AdlQuarantineEntry } from './-adl.types';
 
@@ -184,7 +184,7 @@ export async function unverifiedWrongSong(
     }
     toast('File deleted. Pick the right one, or close and the wishlist keeps looking.', 'success');
     onDone();
-    openWishlistInspector(data.wishlist_track);
+    openWrongSongSearch(data.wishlist_track);
   } catch (error) {
     toast((error as Error).message || 'Could not reject the file', 'error');
   }

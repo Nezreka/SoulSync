@@ -18,11 +18,13 @@ import {
   fetchLibraryV2AlbumHistory,
   fetchLibraryV2QueueStatus,
   fetchLibraryV2TrackHistory,
+  grabWishlistCandidate,
   LIBRARY_V2_QUERY_KEY,
   libraryScopesQueryOptions,
   libraryV2QualityProfilesQueryOptions,
   listSearchSources,
   rankSearchResultQuality,
+  retryDownloadTaskCandidate,
   searchSources,
   startSourceDownload,
   type Lib2EntityRef,
@@ -522,6 +524,10 @@ function ProfileBadge({
   );
 }
 
+/** Sources whose results are whole releases and cannot be pinned to one
+ *  wishlist track (matches core/downloads/pinned_batch.py). */
+const RELEASE_LEVEL_SOURCES = new Set(['torrent', 'usenet', 'lidarr']);
+
 /** Lidarr-style interactive search: search every configured SoulSync source for a
  *  release, pick one, and send it through the download pipeline. When the
  *  target entity's quality profile is provided, each result gets a preview
@@ -530,6 +536,8 @@ export function InteractiveSearchModal({
   initialQuery,
   qualityProfile,
   entity,
+  downloadTaskId,
+  wishlistTrackId,
   canWrite,
   onClose,
 }: {
@@ -539,6 +547,10 @@ export function InteractiveSearchModal({
   /** Which lib2 entity grabs from this window act for. Sent with every grab
    *  so the pipeline keeps entity + profile context (audit P1-16). */
   entity?: Lib2EntityRef;
+  /** Failed or not-found download task being retried inside its own batch. */
+  downloadTaskId?: string;
+  /** Wishlist row opened from Downloads review ("Wrong song") for a pinned grab. */
+  wishlistTrackId?: string;
   canWrite: boolean;
   onClose: () => void;
 }) {
@@ -552,22 +564,27 @@ export function InteractiveSearchModal({
   const [selectedSources, setSelectedSources] = useState<Set<string>>(new Set());
   // Sources outside the download setup (YouTube, SoundCloud) join on request.
   const [includeExtra, setIncludeExtra] = useState(false);
-  // A library track or release is searched for by the server (its track and
-  // its release); only an artist-wide search still sends text.
-  const entityScoped = Boolean(entity?.trackId || entity?.albumId);
+  // A library track/release, download task, or wishlist item is searched for
+  // by the server itself; only an artist-wide search still sends text.
+  const entityScoped = Boolean(
+    entity?.trackId || entity?.albumId || downloadTaskId || wishlistTrackId,
+  );
+  const trackScoped = Boolean(entity?.trackId || downloadTaskId || wishlistTrackId);
   const [searchedQueries, setSearchedQueries] = useState<string[]>([]);
   const [searchTarget, setSearchTarget] = useState<SourceSearchTarget | null>(null);
+  const [serverQualityProfileId, setServerQualityProfileId] = useState<number | null>(null);
   // The filtered reasons whose hits are shown anyway (chips on the right).
   const [shownCodes, setShownCodes] = useState<Set<string>>(new Set());
   // when nothing passes, the filtered hits show by themselves (#1980) until
   // the chips are touched; a new search starts over
   const chipsTouchedRef = useRef(false);
+  const resolvedProfileId = entity?.qualityProfileId ?? serverQualityProfileId;
   // Album/track actions use the ALBUM's own profile for the preview badge,
   // not the artist's (audit P1-17). The authoritative profile is resolved
   // server-side from the entity ids on grab either way.
   const profilesQuery = useQuery({
     ...libraryV2QualityProfilesQueryOptions(),
-    enabled: entity?.qualityProfileId != null,
+    enabled: resolvedProfileId != null,
   });
   const searchSourcesQuery = useQuery({
     queryKey: ['library-v2', 'download-search-sources'],
@@ -575,8 +592,8 @@ export function InteractiveSearchModal({
     staleTime: 60_000,
   });
   const effectiveProfile =
-    entity?.qualityProfileId != null
-      ? (profilesQuery.data?.find((p) => p.id === entity.qualityProfileId) ?? qualityProfile)
+    resolvedProfileId != null
+      ? (profilesQuery.data?.find((p) => p.id === resolvedProfileId) ?? qualityProfile)
       : qualityProfile;
   const [results, setResults] = useState<SourceSearchResult[]>([]);
   const [loading, setLoading] = useState(false);
@@ -758,15 +775,18 @@ export function InteractiveSearchModal({
             results: sourceResults,
             queries,
             target,
+            quality_profile_id: qualityProfileId,
           } = await searchSources(
             q,
             source.name === '__current__' ? undefined : source.name,
             entity,
+            downloadTaskId || wishlistTrackId ? { downloadTaskId, wishlistTrackId } : undefined,
           );
           merged.push(...sourceResults);
           if (runSequence !== runSequenceRef.current) return;
           if (queries.length > 0) setSearchedQueries(queries);
           if (target) setSearchTarget(target);
+          if (qualityProfileId != null) setServerQualityProfileId(qualityProfileId);
           if (sourceResults.length > 0) {
             setResults((current) => [...current, ...sourceResults]);
           }
@@ -826,7 +846,10 @@ export function InteractiveSearchModal({
   }, [searchSourcesQuery.isLoading, selectionKey]);
 
   async function grab(r: SourceSearchResult) {
-    if (!canWrite || (entity?.trackId && r.result_type === 'album')) return;
+    const releaseLevelBlocked = Boolean(
+      wishlistTrackId && RELEASE_LEVEL_SOURCES.has((r.source ?? r.username ?? '').toLowerCase()),
+    );
+    if (!canWrite || (trackScoped && r.result_type === 'album') || releaseLevelBlocked) return;
     if (r.decision?.accepted === false) {
       const why = `${filteredReason(r)}${r.decision.detail ? `: ${r.decision.detail}` : ''}`;
       const checks = acoustidCheck
@@ -871,6 +894,25 @@ export function InteractiveSearchModal({
     });
     const sinceMs = Date.now();
     try {
+      if (downloadTaskId) {
+        await retryDownloadTaskCandidate(downloadTaskId, r, {
+          qualityCheck,
+          skipAcoustid: !acoustidCheck,
+        });
+        window.showToast?.(`Downloading ${resultTitle(r)}`, 'success');
+        onClose();
+        return;
+      }
+      if (wishlistTrackId) {
+        await grabWishlistCandidate(wishlistTrackId, r, {
+          qualityCheck,
+          skipAcoustid: !acoustidCheck,
+        });
+        window.updateWishlistCount?.();
+        window.showToast?.(`Downloading ${resultTitle(r)}`, 'success');
+        onClose();
+        return;
+      }
       await startSourceDownload(r, { qualityCheck, skipAcoustid: !acoustidCheck }, entity);
       // Dispatch succeeded — that only means the download STARTED. Only a
       // grab naming a library entity can be watched through to its real
@@ -1258,7 +1300,11 @@ export function InteractiveSearchModal({
     const key = resultKey(r);
     const live = grabbed[key];
     const isAlbum = r.result_type === 'album';
-    const wrongScope = Boolean(entity?.trackId && isAlbum);
+    const wrongScope = Boolean(trackScoped && isAlbum);
+    const releaseLevelBlocked = Boolean(
+      wishlistTrackId && RELEASE_LEVEL_SOURCES.has((r.source ?? r.username ?? '').toLowerCase()),
+    );
+    const ungrabbable = wrongScope || releaseLevelBlocked;
     const passedOver = r.decision?.accepted === false;
     const listen = listenRow(r);
     return (
@@ -1336,12 +1382,22 @@ export function InteractiveSearchModal({
               className={styles.toolButton}
               data-requires-write=""
               title={
-                wrongScope ? 'An album result cannot be attached to one library track' : undefined
+                wrongScope
+                  ? entity?.trackId
+                    ? 'An album result cannot be attached to one library track'
+                    : 'An album result cannot be attached to one track'
+                  : releaseLevelBlocked
+                    ? "A torrent or Usenet hit is a whole release, so it can't be picked for one track"
+                    : undefined
               }
-              disabled={!canWrite || wrongScope || Boolean(live && live.state !== 'error')}
+              disabled={!canWrite || ungrabbable || Boolean(live && live.state !== 'error')}
               onClick={() => void grab(r)}
             >
-              {wrongScope ? 'Album result' : grabLabel(live)}
+              {wrongScope
+                ? 'Album result'
+                : releaseLevelBlocked
+                  ? 'Whole release'
+                  : grabLabel(live)}
             </button>
             {live?.state === 'downloading' ? (
               <span className={styles.grabProgress} aria-hidden="true">

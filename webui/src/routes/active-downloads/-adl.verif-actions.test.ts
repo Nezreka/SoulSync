@@ -1,7 +1,7 @@
 import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { openWishlistInspector } from '@/features/downloads/inspector-modal';
+import { openWrongSongSearch } from '@/routes/library/-ui/interactive-search-host';
 import { server } from '@/test/msw';
 
 import type { AdlDownload, AdlQuarantineEntry } from './-adl.types';
@@ -30,7 +30,7 @@ import {
   unverifiedWrongSong,
 } from './-adl.verif-actions';
 
-vi.mock('@/features/downloads/inspector-modal', () => ({ openWishlistInspector: vi.fn() }));
+vi.mock('@/routes/library/-ui/interactive-search-host', () => ({ openWrongSongSearch: vi.fn() }));
 
 let toasts: { message: string; type?: string }[] = [];
 let confirmCalls: Record<string, unknown>[] = [];
@@ -478,7 +478,7 @@ describe('wrong song', () => {
     // TheHomeGuy: deleting a wrong grab told SoulSync nothing about which
     // song he meant. now the asked-for song goes back on the wishlist and
     // the interactive search opens on it.
-    vi.mocked(openWishlistInspector).mockClear();
+    vi.mocked(openWrongSongSearch).mockClear();
     const track = { id: 'sp-1', name: 'Dead or Alive', artist: 'Lil Yee', album: 'Alive' };
     const calls = ok('/api/verification/:id/wrong-song', { success: true, wishlist_track: track });
     const onDone = vi.fn();
@@ -489,20 +489,20 @@ describe('wrong song', () => {
     expect(String(confirmCalls[0].message)).toContain('"Dead or Alive" by Lil Yee');
     expect(calls).toHaveLength(1);
     expect(onDone).toHaveBeenCalledTimes(1);
-    expect(openWishlistInspector).toHaveBeenCalledWith(track);
+    expect(openWrongSongSearch).toHaveBeenCalledWith(track);
   });
 
   it('does nothing when the dialog is declined', async () => {
-    vi.mocked(openWishlistInspector).mockClear();
+    vi.mocked(openWrongSongSearch).mockClear();
     confirmAnswer = false;
     const calls = ok('/api/verification/:id/wrong-song');
     await unverifiedWrongSong('42', 'it', vi.fn());
     expect(calls).toHaveLength(0);
-    expect(openWishlistInspector).not.toHaveBeenCalled();
+    expect(openWrongSongSearch).not.toHaveBeenCalled();
   });
 
   it('says why when the server refuses, and opens no search', async () => {
-    vi.mocked(openWishlistInspector).mockClear();
+    vi.mocked(openWrongSongSearch).mockClear();
     server.use(
       http.post('/api/verification/:id/wrong-song', () =>
         HttpResponse.json(
@@ -518,6 +518,6 @@ describe('wrong song', () => {
       type: 'error',
     });
     expect(onDone).not.toHaveBeenCalled();
-    expect(openWishlistInspector).not.toHaveBeenCalled();
+    expect(openWrongSongSearch).not.toHaveBeenCalled();
   });
 });

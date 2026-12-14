@@ -7392,19 +7392,74 @@ def search_music():
     from core.download_plugins.candidate_store import candidate_binding
     from core.library2 import entity_search
     from core.library2.grab_context import resolve_lib2_grab_context
+    download_task_id = data.get('download_task_id')
+    wishlist_track_id = data.get('wishlist_track_id')
     _lib2_state, _lib2_ctx = resolve_lib2_grab_context(get_database(), data)
     if _lib2_state == 'invalid':
         return jsonify({"error": "Unknown Library entity for this search."}), 400
-    # A Library-v2 Interactive Search sends no text: it asks the sources what
-    # an automatic download would ask, and every hit carries the verdict.
+    _search_ctx = _lib2_ctx
+    _bind_lib2 = bool(_lib2_ctx)
+    if download_task_id:
+        if not is_admin_request():
+            return jsonify({"success": False, "error": "Admin access required"}), 403
+        with tasks_lock:
+            _task = download_tasks.get(str(download_task_id))
+            _task_info = dict(_task.get('track_info') or {}) if isinstance(_task, dict) else None
+        if _task_info is None:
+            return jsonify({"error": "Task not found"}), 404
+        from core.downloads.origin import _parse_source_info
+        _entity_ref = _task_info.get('lib2_entity')
+        _claimed_tid = (
+            (_entity_ref.get('track_id') if isinstance(_entity_ref, dict) else None)
+            or _parse_source_info(_task_info.get('source_info')).get('lib2_track_id')
+        )
+        _task_lib2_ctx = None
+        if _claimed_tid:
+            _t_state, _t_ctx = resolve_lib2_grab_context(
+                get_database(), {'lib2_track_id': _claimed_tid}
+            )
+            if _t_state == 'ok' and _t_ctx:
+                _task_lib2_ctx = dict(_t_ctx)
+                if _task_info.get('quality_profile_id') is not None:
+                    _task_lib2_ctx['quality_profile_id'] = _task_info.get('quality_profile_id')
+        _search_ctx = _task_lib2_ctx or entity_search.task_search_context(_task_info)
+        if not _search_ctx and not query:
+            return jsonify({"error": "This download has no track name to search for"}), 400
+        # A task retry resolves its candidate token under profile binding only
+        # (/download-candidate has no lib2_track_id binding), so don't pin
+        # tokens to a lib2 entity here.
+        _bind_lib2 = False
+    elif wishlist_track_id:
+        _wish_track = _wishlist_track_for_inspector(wishlist_track_id)
+        if not _wish_track:
+            return jsonify({"error": "That track isn't on your wishlist"}), 404
+        from core.downloads.origin import _parse_source_info
+        _claimed_tid = _parse_source_info(_wish_track.get('source_info')).get('lib2_track_id')
+        _wish_lib2_ctx = None
+        if _claimed_tid:
+            _w_state, _w_ctx = resolve_lib2_grab_context(
+                get_database(), {'lib2_track_id': _claimed_tid}
+            )
+            if _w_state == 'ok' and _w_ctx:
+                _wish_lib2_ctx = dict(_w_ctx)
+                if _wish_track.get('quality_profile_id') is not None:
+                    _wish_lib2_ctx['quality_profile_id'] = _wish_track.get('quality_profile_id')
+        _search_ctx = _wish_lib2_ctx or entity_search.task_search_context(_wish_track)
+        if not _search_ctx and not query:
+            return jsonify({"error": "This wishlist item has no track name to search for"}), 400
+        _bind_lib2 = False
+
+    # A Library-v2, download-task, or wishlist Interactive Search sends no text:
+    # it asks the sources what an automatic download would ask, and every hit
+    # carries the verdict.
     queries = [query] if query else (
-        entity_search.entity_search_queries(_lib2_ctx, matching_engine) if _lib2_ctx else [])
+        entity_search.entity_search_queries(_search_ctx, matching_engine) if _search_ctx else [])
     if not queries:
         return jsonify({"error": "No search query provided."}), 400
     judge = None
-    if _lib2_ctx:
+    if _search_ctx:
         def judge(tracks, albums, q):
-            return entity_search.judge_results(get_database(), _lib2_ctx, tracks, albums, q)
+            return entity_search.judge_results(get_database(), _search_ctx, tracks, albums, q)
 
     logger.info(f"Web UI Search initiated for: {queries}" + (f" (source={requested_source})" if requested_source else ""))
     add_activity_item("", "Search Started", f"'{queries[0]}'", "Now")
@@ -7412,17 +7467,23 @@ def search_music():
     try:
         warnings = []
         with candidate_binding(get_current_profile_id(),
-                               lib2_track_id=(_lib2_ctx or {}).get('track_id'),
-                               lib2_album_id=(_lib2_ctx or {}).get('album_id')):
+                               lib2_track_id=(_lib2_ctx or {}).get('track_id') if _bind_lib2 else None,
+                               lib2_album_id=(_lib2_ctx or {}).get('album_id') if _bind_lib2 else None):
             results = _search_basic.run_basic_search(
                 queries[0], download_orchestrator, run_async,
-                source=requested_source, entity_context=_lib2_ctx, judge=judge,
+                source=requested_source, entity_context=_search_ctx, judge=judge,
                 more_queries=queries[1:],
-                track_hint=entity_search.entity_track_hint(_lib2_ctx) if not query and _lib2_ctx else None,
+                track_hint=entity_search.entity_track_hint(_search_ctx) if not query and _search_ctx else None,
                 warnings=warnings)
         add_activity_item("", "Search Complete", f"'{queries[0]}' - {len(results)} results", "Now")
-        return jsonify({"results": results, "queries": queries, "warnings": warnings,
-                        **({"target": entity_search.entity_search_target(_lib2_ctx)} if _lib2_ctx else {})})
+        _qp_id = (_search_ctx or {}).get('quality_profile_id')
+        return jsonify({
+            "results": results,
+            "queries": queries,
+            "warnings": warnings,
+            **({"target": entity_search.entity_search_target(_search_ctx)} if _search_ctx else {}),
+            **({"quality_profile_id": _qp_id} if _qp_id is not None else {}),
+        })
     except ValueError as ve:
         # user-facing config problem (e.g. SoundCloud link with the source
         # disabled) — a clear 400, not a silent empty result
@@ -9894,9 +9955,17 @@ def download_selected_candidate(task_id):
             # pick something else if it fails". Stays set until the task
             # reaches a terminal state.
             task['_user_manual_pick'] = True
-            # a "grab anyway" on a below-profile row in the inspector
+            # a "grab anyway" on a below-profile row in the inspector, or
+            # Quality check turned off in Interactive Search
             from core.downloads.decisions import is_quality_override
-            task['_override_quality'] = is_quality_override(data.get('override'))
+            task['_override_quality'] = (
+                is_quality_override(data.get('override')) or (data.get('quality_check') is False)
+            )
+            # Interactive Search exposes an AcoustID toggle; legacy inspector
+            # callers omit skip_acoustid and keep the existing AcoustID bypass.
+            task['_manual_skip_acoustid'] = (
+                True if 'skip_acoustid' not in data else bool(data.get('skip_acoustid'))
+            )
             # Reset retry counters so previous auto-attempts don't
             # immediately exhaust the manual pick.
             task.pop('stuck_retry_count', None)
@@ -13071,11 +13140,20 @@ def download_wishlist_pick():
             name=name, profile_id=get_current_profile_id(),
             source_page='Wishlist', playlist_prefix='wishlist_pick',
         )
-        if is_quality_override(data.get('override')):
+        override_quality = (
+            is_quality_override(data.get('override')) or (data.get('quality_check') is False)
+        )
+        manual_skip_acoustid = (
+            True if 'skip_acoustid' not in data else bool(data.get('skip_acoustid'))
+        )
+        if override_quality or 'skip_acoustid' in data:
             with tasks_lock:
                 for task_id in task_ids:
                     if task_id in download_tasks:
-                        download_tasks[task_id]['_override_quality'] = True
+                        if override_quality:
+                            download_tasks[task_id]['_override_quality'] = True
+                        if 'skip_acoustid' in data:
+                            download_tasks[task_id]['_manual_skip_acoustid'] = manual_skip_acoustid
         _pinned_batch.dispatch_pinned_batch(batch_id, task_ids, _pinned_batch_deps())
         add_activity_item("", "Wishlist Download Started", name, "Now")
         return jsonify({"success": True, "batch_id": batch_id, "task_id": task_ids[0]})
@@ -13157,11 +13235,20 @@ def download_request_pick():
             name=name, profile_id=owner,
             source_page='Requests', playlist_prefix='request_pick',
         )
-        if is_quality_override(data.get('override')):
+        override_quality = (
+            is_quality_override(data.get('override')) or (data.get('quality_check') is False)
+        )
+        manual_skip_acoustid = (
+            True if 'skip_acoustid' not in data else bool(data.get('skip_acoustid'))
+        )
+        if override_quality or 'skip_acoustid' in data:
             with tasks_lock:
                 for task_id in task_ids:
                     if task_id in download_tasks:
-                        download_tasks[task_id]['_override_quality'] = True
+                        if override_quality:
+                            download_tasks[task_id]['_override_quality'] = True
+                        if 'skip_acoustid' in data:
+                            download_tasks[task_id]['_manual_skip_acoustid'] = manual_skip_acoustid
         _pinned_batch.dispatch_pinned_batch(batch_id, task_ids, _pinned_batch_deps())
         try:
             from api.music_requests import music_pick_started
