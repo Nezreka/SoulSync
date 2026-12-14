@@ -14,6 +14,7 @@ vi.mock('../-player.api', () => ({
   artistsQuery: () => empty('artists'),
   booksQuery: () => empty('books'),
   guideChannelsQuery: () => empty('guide'),
+  playerGamesCatalogQuery: () => empty('games'),
   playlistsQuery: () => empty('playlists'),
   podcastSubsQuery: () => empty('pods'),
   songsQuery: () => empty('songs'),
@@ -48,6 +49,7 @@ vi.mock('./sections', async (orig) => ({
     video: true,
     podcasts: false,
     audiobooks: false,
+    games: false,
     isAdmin: false,
   }),
 }));

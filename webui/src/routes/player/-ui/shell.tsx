@@ -82,6 +82,7 @@ const TOP_LEVEL_PATHS = new Set([
   '/player/video-playlists',
   '/player/settings',
   '/player/home-videos',
+  '/player/games',
 ]);
 
 function fallbackParentFor(pathname: string): string {
@@ -92,6 +93,7 @@ function fallbackParentFor(pathname: string): string {
   if (pathname.startsWith('/player/podcasts/')) return '/player/podcasts';
   if (pathname.startsWith('/player/audiobooks/')) return '/player/audiobooks';
   if (pathname.startsWith('/player/collections/')) return '/player/collections';
+  if (pathname.startsWith('/player/games/')) return '/player/games';
   return '/player';
 }
 

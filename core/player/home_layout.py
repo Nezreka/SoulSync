@@ -88,6 +88,9 @@ ROWS = [
     ("genre-picks", "Today's picks", "A new handful from your top genre every day", _POSTER, "standard", False),
     ("top-rated", "Top rated in your library", "The highest rated films you have", _POSTER, "standard", False),
     ("rediscover", "Rediscover", "Films you've had a while", _POSTER, "standard", False),
+    ("continue-games", "Continue playing", "Games with your profile's saves ready to jump back into", _POSTER, "standard", True),
+    ("live-games", "Live games right now", "Watch live or join co-op in active household sessions", _WIDE, "wide", True),
+    ("recent-games", "Recently added games", "Newest verified games in your library", _POSTER, "standard", True),
 ]
 _ROW_BY_ID = {r[0]: r for r in ROWS}
 GENRE_ROW = re.compile(r"^genre:(movie|show):([^\x00-\x1f]{1,60})$")

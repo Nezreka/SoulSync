@@ -13,7 +13,7 @@
  */
 
 export type PermMode = 'none' | 'ask' | 'download';
-export type PermMedia = 'music' | 'movies' | 'tv' | 'books' | 'podcasts';
+export type PermMedia = 'music' | 'movies' | 'tv' | 'books' | 'podcasts' | 'games';
 
 export interface PermSummaryLine {
   category: string;
@@ -84,6 +84,7 @@ const ACCESS_ROW: Record<PermMedia, string> = {
   tv: 'tv.access',
   books: 'books.access',
   podcasts: 'podcasts.access',
+  games: 'games.access',
 };
 
 const MODES: PermMode[] = ['none', 'ask', 'download'];
@@ -114,6 +115,7 @@ export function fallbackPermissions(opts: {
       'tv.access': true,
       'books.access': true,
       'podcasts.access': true,
+      'games.access': true,
       'music.get': get,
       'movies.get': get,
       'tv.get': get,
@@ -275,6 +277,7 @@ export const OFF_TITLES: Record<PermMedia, string> = {
   tv: 'TV shows aren’t part of your profile',
   books: 'Audiobooks aren’t part of your profile',
   podcasts: 'Podcasts aren’t part of your profile',
+  games: 'Games aren’t part of your profile',
 };
 
 /** the same when the side is there but getting things from it isn't */
@@ -284,6 +287,7 @@ export const GET_OFF_TITLES: Record<PermMedia, string> = {
   tv: 'Getting shows isn’t part of your profile',
   books: 'Getting books isn’t part of your profile',
   podcasts: 'Downloading episodes isn’t part of your profile',
+  games: 'Getting games isn’t part of your profile',
 };
 
 /** the right calm title for what's off: the whole side, or only getting */
@@ -303,13 +307,18 @@ const SIDE_NAMES: [PermMedia, string][] = [
   ['tv', 'TV shows'],
   ['books', 'audiobooks'],
   ['podcasts', 'podcasts'],
+  ['games', 'games'],
 ];
 
 /** "Music and movies are all still yours." for the sides still on, leaving
  *  out the one that's off. '' when nothing else is on (or for an admin). */
 export function stillYours(perms: MyPermissions | null | undefined, except: PermMedia): string {
   if (!perms || perms.isAdmin) return '';
-  const on = SIDE_NAMES.filter(([m]) => m !== except && hasAccess(perms, m)).map(([, n]) => n);
+  const on = SIDE_NAMES.filter(([m]) => {
+    if (m === except) return false;
+    if (m === 'games') return perms.effective['games.access'] === true;
+    return hasAccess(perms, m);
+  }).map(([, n]) => n);
   if (!on.length) return '';
   const first = on[0].charAt(0).toUpperCase() + on[0].slice(1);
   const names = [first, ...on.slice(1)];

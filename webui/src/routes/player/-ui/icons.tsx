@@ -313,6 +313,15 @@ export const CamcorderIcon = () => (
   </Icon>
 );
 
+export const GamepadIcon = () => (
+  <Icon>
+    <path d="M6 11h4M8 9v4" />
+    <circle cx="15.5" cy="10.5" r="0.8" fill="currentColor" stroke="none" />
+    <circle cx="17.8" cy="12.5" r="0.8" fill="currentColor" stroke="none" />
+    <path d="M7.5 6.5h9a4.5 4.5 0 0 1 4.4 5.4l-.8 3.8a2.6 2.6 0 0 1-4.5 1.2l-1.4-1.5a2 2 0 0 0-1.4-.6h-1.6a2 2 0 0 0-1.4.6l-1.4 1.5a2.6 2.6 0 0 1-4.5-1.2l-.8-3.8A4.5 4.5 0 0 1 7.5 6.5Z" />
+  </Icon>
+);
+
 export const BellIcon = () => (
   <Icon>
     <path d="M6 9a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 14 6 9" />
