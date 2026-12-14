@@ -1991,6 +1991,11 @@ Cancel all active downloads and clear completed ones.
 
 Tracks that failed to download, queued for retry. Profile-scoped via `X-Profile-Id`.
 
+The web page's own session routes for a big wishlist (#2689, #2690):
+
+- `GET /api/wishlist/tracks` takes, beside `category` and `limit`: `offset` (paging in the stored order; `total` counts every match, `offset` and `returned` say which page this is), `q` (track, artist or album name, any case), `failing=1` (stuck tracks only), `artist` (a track's lead or its album's artist), `view=compact` (only what the page draws: the ids, retry state, upgrade marks, and the name, artists, album name, album artist and first two covers; the stored provider objects made 50 tracks 15 MB) and `images=0` (no artist photo map: ask for it separately). Without them the answer is as before.
+- `POST /api/wishlist/artist-images` `{names: [...]}` (up to 300): `{artist_images, artist_images_fallback}` for those artists only, resolved as the tracks route does. The page asks for the biggest orbs first, a chunk at a time, while the list is already up.
+
 #### `GET /api/v1/wishlist`
 
 List wishlist tracks with standardized format.
@@ -3928,16 +3933,17 @@ Admin source/channel management and shared-tuner HLS playback for HDHomeRun tune
 - `DELETE /api/live/sources/<source_id>` (admin) — remove a source and its channels.
 - `POST /api/live/sources/<source_id>/refresh` (admin) — refresh a source's channels or EPG programs.
 - `POST /api/live/hdhomerun/discover` (admin) — discover HDHomeRun tuners on the LAN via UDP 65001 (or probe an explicit `{host}`).
-- `GET /api/live/channels` — list enabled live channels (`?all=1` includes hidden channels).
-- `PATCH /api/live/channels/<channel_id>` (admin) — update `enabled`, `custom_name`, `guide_number`, or `epg_id`.
-- `GET /api/live/programs` — list EPG programs in a time window (`?start=&end=&channel_ids=`), filling gaps with 1-hour placeholders.
+- `GET /api/live/channels` — list the live channels this profile may watch (`?all=1` includes hidden channels). Each has `logo` and `logo_source` (`custom`, `playlist` or `guide`: an admin's own logo, then the playlist's `tvg-logo`, then the XMLTV channel icon; `null` when there is none) and `groups` (the playlist's `group-title`, split on `;`). The answer also has `groups`, every group this profile sees with its channel count.
+- `PATCH /api/live/channels/<channel_id>` (admin) — update `enabled`, `custom_name`, `guide_number`, `epg_id` or `custom_logo_url` (an `http(s)` address or a `data:image/…` one; `""` puts the playlist's or guide's logo back). A bad logo address is refused with 400.
+- `GET /api/live/programs` — list EPG programs in a time window (`?start=&end=&channel_ids=`), filling gaps with 1-hour placeholders. Each airing carries what the guide feed says: `is_live`, `is_new`, `is_repeat` (marked previously-shown and not new), `is_premiere`, `video_quality` (`SD`, `HD`, `UHD` or null), `rating`, `categories` and `description`; a mark the feed leaves out is false or null, never guessed. Placeholders have no marks and no category.
+- `GET /api/live/group-access` (admin) — which channel groups each permission template and profile may watch (#2696): `{rules: {templates: {id: {allow, deny}}, profiles: {...}}, groups, channels, templates, profiles}`, each template and profile with `sees` (how many channels it leaves) and each profile with `rule_from` (`profile`, `template` or null). A rule with any `allow` keeps only those groups; `deny` always wins; a profile's own rule replaces its template's; no rule at all sees every channel. Applied to channels, programs, tuning, the stream, heartbeat, time-shift and diagnostics: a channel outside the rule answers 403.
+- `PUT /api/live/group-access` (admin) — save `{rules}`; answers as the GET does, so the counts update.
 - `POST /api/live/tune/<channel_id>` — start or join the shared HLS relay for a channel (`{viewer_id?}`), enforcing per-source tuner limits.
 - `POST /api/live/heartbeat/<channel_id>` — keep a viewer's lease active (`{viewer_id}`).
 - `POST /api/live/leave/<channel_id>` — release a viewer's lease (`{viewer_id}`), tearing down the ffmpeg relay when the last viewer leaves.
 - `POST /api/live/convert/<channel_id>` — the player got sound but no picture: convert the channel for everyone on it, once. `{converted, reason, ready}`; `reason` is `no_video` (radio), `already` (converting already), `always_copy` (the admin set Video to always copy) or `no_session`. In Auto each channel's video is read from ffmpeg's own report and kept: only 8-bit progressive H.264 is copied, MPEG-2, HEVC, 10-bit and interlaced video is converted; a channel not seen before is copied and switched to converting before its first playlist if it needs to be.
 - `GET /api/live/sessions` (admin) — the relays running (viewers, mode, why, encoding speed, falling behind) and the last 20 stopped and why. A viewer is a paired device, a browser tab (the `X-SoulSync-Client-Id` header) or else an address; a viewer who tunes another channel leaves the last one, one not heard from for 45 s has gone, and a channel nobody is on stops 20 s later.
 - `GET /api/live/stream/<channel_id>/<filename>` — serve the live HLS manifest and `.ts` segments.
-- `GET /api/live/sessions` — list active live relay sessions and viewer counts.
 
 ### Multi-Client & Per-Library Download Routing (`api/download_clients.py`)
 

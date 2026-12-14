@@ -31,11 +31,24 @@ export interface LiveChannel {
   display_name: string;
   stream_url: string;
   logo_url?: string | null;
+  /** an admin's own logo for the station (#2691) */
+  custom_logo_url?: string | null;
+  /** the station's logo: the admin's, else the playlist's, else the guide feed's */
+  logo?: string | null;
+  logo_source?: 'custom' | 'playlist' | 'guide' | null;
   group_title?: string | null;
+  /** the playlist's groups (group-title split on ';') (#2695) */
+  groups?: string[];
   tvg_id?: string | null;
   epg_id?: string | null;
   effective_epg_id: string;
   enabled: boolean;
+}
+
+/** a lineup group and how many channels are in it (#2695) */
+export interface LiveGroup {
+  name: string;
+  channels: number;
 }
 
 export interface LiveProgram {
@@ -50,6 +63,13 @@ export interface LiveProgram {
   episode_num?: string | null;
   is_new?: number | boolean;
   is_live?: number | boolean;
+  /** the feed's marks (#2693): previously shown (and not new), premiere */
+  is_repeat?: number | boolean;
+  is_premiere?: number | boolean;
+  video_quality?: 'SD' | 'HD' | 'UHD' | null;
+  rating?: string | null;
+  /** every category the feed gives, in its order (#2694) */
+  categories?: string[];
   placeholder?: boolean;
 }
 
@@ -128,8 +148,15 @@ export async function fetchLiveChannels(includeDisabled = false): Promise<LiveCh
 
 export async function updateLiveChannel(
   id: string,
-  patch: { enabled?: boolean; custom_name?: string; epg_id?: string; guide_number?: string },
-): Promise<{ success: boolean; channel?: LiveChannel }> {
+  patch: {
+    enabled?: boolean;
+    custom_name?: string;
+    epg_id?: string;
+    guide_number?: string;
+    /** an admin's own logo for the station (#2691); '' puts the playlist's back */
+    custom_logo_url?: string;
+  },
+): Promise<{ success: boolean; channel?: LiveChannel; error?: string }> {
   return readJson(apiClient.patch(`live/channels/${encodeURIComponent(id)}`, { json: patch }));
 }
 
@@ -483,4 +510,42 @@ export async function fetchLiveDiagnostics(channelId: string): Promise<LiveDiagn
     apiClient.get(`live/sessions/${encodeURIComponent(channelId)}/diagnostics`),
   ).catch(() => null);
   return res?.diagnostics ?? null;
+}
+
+// ── which channel groups each template and profile may watch (#2696) ────
+
+export interface GroupRule {
+  allow: string[];
+  deny: string[];
+}
+
+export interface GroupRules {
+  templates: Record<string, GroupRule>;
+  profiles: Record<string, GroupRule>;
+}
+
+export interface GroupAccess {
+  success: boolean;
+  rules: GroupRules;
+  groups: LiveGroup[];
+  /** channels in the lineup */
+  channels: number;
+  templates: { id: number; name: string; sees: number }[];
+  profiles: {
+    id: number;
+    name: string;
+    template_id: number | null;
+    is_admin: boolean;
+    sees: number;
+    /** where its rule comes from: its own, its template's, or none (every channel) */
+    rule_from: 'profile' | 'template' | null;
+  }[];
+}
+
+export async function fetchGroupAccess(): Promise<GroupAccess> {
+  return readJson(apiClient.get('live/group-access'));
+}
+
+export async function saveGroupAccess(rules: GroupRules): Promise<GroupAccess> {
+  return readJson(apiClient.put('live/group-access', { json: { rules } }));
 }

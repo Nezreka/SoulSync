@@ -36,6 +36,41 @@ def _db():
     return player_db()
 
 
+def _group_rule():
+    """this profile's live tv group rule (#2696), or None: every channel"""
+    from core.player.live import access
+    return access.rule_for(_db(), getattr(g, "profile_id", None))
+
+
+_watch_cache: dict = {}
+
+
+def _may_watch(channel_id: str) -> bool:
+    """the channel is enabled and this profile's group rule allows it. kept
+    a few seconds per profile and channel: the stream route asks on every
+    segment"""
+    from core.player.live import access
+    rule = _group_rule()
+    if not rule:
+        return True
+    key = (getattr(g, "profile_id", None), str(channel_id))
+    now = time.monotonic()
+    hit = _watch_cache.get(key)
+    if hit and now - hit[0] < 30:
+        return hit[1]
+    ch = store.get_channel(_db(), channel_id)
+    ok = bool(ch) and access.allowed(ch, rule)
+    if len(_watch_cache) > 2000:
+        _watch_cache.clear()
+    _watch_cache[key] = (now, ok)
+    return ok
+
+
+def _not_yours():
+    return jsonify({"success": False, "error": "not_allowed",
+                    "message": "This channel isn't part of your lineup."}), 403
+
+
 def _viewer_id() -> str:
     """who is watching: a paired device by its id, a browser tab by the id
     the player sends (several people can reach the server from one address,
@@ -176,6 +211,8 @@ def live_settings():
 def live_diagnostics(channel_id):
     """the relay's side of a stream (#2674): mode, codecs, bitrate, segment
     age, timeshift. the browser adds its own buffer and dropped frames"""
+    if not _may_watch(channel_id):
+        return _not_yours()
     info = relay.get_supervisor().diagnostics(channel_id)
     if not info:
         return jsonify({"success": False, "error": "Channel session not running."}), 404
@@ -236,16 +273,25 @@ def live_hdhomerun_discover():
 @device_playback
 @requires_any(*VIEWER_SECTIONS)
 def live_channels_list():
+    from core.player.live import access
     include_disabled = (request.args.get("all") == "1") and bool(getattr(g, "is_admin", False))
     chans = store.list_channels(_db(), include_disabled=include_disabled)
-    return jsonify({"success": True, "channels": chans})
+    # an admin managing the lineup (?all=1) sees it whole; everyone else sees
+    # what their group rule allows (#2696)
+    if not include_disabled:
+        chans = access.filter_channels(chans, _group_rule())
+    # the lineup's groups, for the guide's group filter (#2695)
+    return jsonify({"success": True, "channels": chans, "groups": access.lineup_groups(chans)})
 
 
 @bp.route("/api/live/channels/<channel_id>", methods=["PATCH"])
 @admin_only
 def live_channel_update(channel_id):
     body = request.get_json(silent=True) or {}
-    ch = store.update_channel(_db(), channel_id, body)
+    try:
+        ch = store.update_channel(_db(), channel_id, body)
+    except store.LiveStoreError as exc:
+        return jsonify({"success": False, "error": str(exc)}), 400
     if not ch:
         return jsonify({"success": False, "error": "Channel not found."}), 404
     return jsonify({"success": True, "channel": ch})
@@ -263,7 +309,12 @@ def live_programs_window():
         return jsonify({"success": False, "error": "start and end must be unix timestamps"}), 400
     if end_ts <= start_ts:
         end_ts = start_ts + 6 * 3600
-    programs = store.programs_window(_db(), start_ts, end_ts)
+    from core.player.live import access
+    rule = _group_rule()
+    ids = None
+    if rule:
+        ids = [c["id"] for c in access.filter_channels(store.list_channels(_db()), rule)]
+    programs = store.programs_window(_db(), start_ts, end_ts, channel_ids=ids)
     return jsonify({"success": True, "start": start_ts, "end": end_ts, "programs": programs})
 
 
@@ -276,6 +327,9 @@ def live_tune(channel_id):
     ch = store.get_channel(_db(), channel_id)
     if not ch or not ch.get("enabled"):
         return jsonify({"success": False, "error": "Channel not available."}), 404
+    from core.player.live import access
+    if not access.allowed(ch, _group_rule()):
+        return _not_yours()
     sup = relay.get_supervisor()
     try:
         session = sup.join(ch, _viewer_id())
@@ -313,6 +367,8 @@ def _tune_wait() -> float:
 def live_convert(channel_id):
     """the player got sound but no picture (#2697): convert this channel for
     everyone on it, once. {converted, reason}"""
+    if not _may_watch(channel_id):
+        return _not_yours()
     out = relay.get_supervisor().convert_now(channel_id)
     if out["converted"]:
         state = relay.get_supervisor().wait_ready(channel_id, timeout=_tune_wait())
@@ -337,6 +393,47 @@ def live_sessions():
     return jsonify({"success": True, "running": running, "stopped": sup.recent_stops()})
 
 
+@bp.route("/api/live/group-access", methods=["GET", "PUT"])
+@admin_only
+def live_group_access():
+    """which channel groups each permission template and profile may watch
+    (#2696). PUT {rules: {templates: {id: {allow, deny}}, profiles: {...}}}.
+    the answer has the lineup's groups, the templates and profiles, and for
+    each what it would see"""
+    from core.player.live import access
+    db = _db()
+    if request.method == "PUT":
+        body = request.get_json(silent=True) or {}
+        access.save(db, body.get("rules") if isinstance(body.get("rules"), dict) else {})
+        _watch_cache.clear()
+    rules = access.load(db)
+    chans = store.list_channels(db)
+    templates, profiles = [], []
+    try:
+        from database.music_database import MusicDatabase
+        mdb = MusicDatabase()
+        templates = [{"id": t["id"], "name": t.get("name") or t.get("slug") or str(t["id"])}
+                     for t in (mdb.list_permission_templates() or [])]
+        profiles = [{"id": p["id"], "name": p.get("name") or str(p["id"]),
+                     "template_id": p.get("template_id"), "is_admin": bool(p.get("is_admin"))}
+                    for p in (mdb.get_all_profiles() or [])]
+    except Exception:  # noqa: BLE001 - the rules still show without names
+        logger.debug("live group access: no templates or profiles readable", exc_info=True)
+    for p in profiles:
+        rule = access.rule_for(db, p["id"], template_id=p["template_id"])
+        p["sees"] = len(access.filter_channels(chans, rule))
+        p["rule_from"] = ("profile" if str(p["id"]) in rules["profiles"]
+                          else "template" if p["template_id"] is not None
+                          and str(p["template_id"]) in rules["templates"] else None)
+    for t in templates:
+        rule = rules["templates"].get(str(t["id"]))
+        t["sees"] = len(access.filter_channels(
+            chans, {"allow": {x.casefold() for x in rule["allow"]},
+                    "deny": {x.casefold() for x in rule["deny"]}} if rule else None))
+    return jsonify({"success": True, "rules": rules, "groups": access.lineup_groups(chans),
+                    "channels": len(chans), "templates": templates, "profiles": profiles})
+
+
 @bp.route("/api/live/leave/<channel_id>", methods=["POST"])
 @device_playback
 @requires_any(*VIEWER_SECTIONS)
@@ -351,6 +448,8 @@ def live_leave(channel_id):
 def live_stream_file(channel_id, filename):
     if "/" in filename or "\\" in filename or ".." in filename:
         return jsonify({"success": False, "error": "Invalid segment name."}), 400
+    if not _may_watch(channel_id):
+        return _not_yours()
     sup = relay.get_supervisor()
     work_dir = sup.touch(channel_id, _viewer_id())
     if not work_dir or not os.path.isdir(work_dir):
@@ -374,6 +473,8 @@ def live_stream_file(channel_id, filename):
 @device_playback
 @requires_any(*VIEWER_SECTIONS)
 def live_heartbeat(channel_id):
+    if not _may_watch(channel_id):
+        return _not_yours()
     work_dir = relay.get_supervisor().touch(channel_id, _viewer_id())
     if not work_dir:
         return jsonify({"success": False, "error": "Channel session not running."}), 404
@@ -384,6 +485,8 @@ def live_heartbeat(channel_id):
 @device_playback
 @requires_any(*VIEWER_SECTIONS)
 def live_timeshift(channel_id):
+    if not _may_watch(channel_id):
+        return _not_yours()
     info = relay.get_supervisor().timeshift_status(channel_id)
     if not info:
         return jsonify({"success": False, "error": "Channel session not running."}), 404

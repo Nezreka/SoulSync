@@ -27,8 +27,9 @@ def refresh_source(db: Any, source_id: str, *, http_get=None) -> Dict[str, Any]:
             if info.get("device_auth"):
                 raw_xml = hdhomerun.fetch_xmltv(info["device_auth"], http_get=http_get)
                 if raw_xml:
-                    _, progs = xmltv.parse_xmltv(raw_xml)
+                    xml_chans, progs = xmltv.parse_xmltv(raw_xml)
                     epg_count = store.replace_programs(db, source_id, progs)
+                    store.replace_epg_channels(db, source_id, xml_chans)
             store.update_source_status(
                 db, source_id,
                 last_error=None,
@@ -44,8 +45,10 @@ def refresh_source(db: Any, source_id: str, *, http_get=None) -> Dict[str, Any]:
             return {"ok": True, "kind": kind, **ch_stats, "programs": 0}
 
         if kind == "xmltv":
-            _chans, progs = xmltv.load_xmltv(src["url"], http_get=http_get)
+            xml_chans, progs = xmltv.load_xmltv(src["url"], http_get=http_get)
             epg_count = store.replace_programs(db, source_id, progs)
+            # the feed's channel icons: a station's logo when its playlist has none (#2691)
+            store.replace_epg_channels(db, source_id, xml_chans)
             store.update_source_status(db, source_id, last_error=None)
             return {"ok": True, "kind": kind, "programs": epg_count}
 

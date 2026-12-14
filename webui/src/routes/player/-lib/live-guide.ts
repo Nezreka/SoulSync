@@ -6,7 +6,7 @@
 
 import type { Channel } from './channels';
 import type { LiveChannel, LiveProgram } from './live';
-import type { GuideProgram } from './schedule';
+import type { GuideProgram, LiveFacts } from './schedule';
 
 /** a channel with no XMLTV match: its rows say so instead of repeating the name (#2669) */
 export const NO_GUIDE_DATA = 'No guide data';
@@ -23,12 +23,14 @@ export function liveChannelToGuideChannel(
     key: `live:${ch.id}:${p.start_ts}:${idx}`,
     title: isPlaceholder(p) ? NO_GUIDE_DATA : p.title || ch.display_name,
     subtitle: isPlaceholder(p)
-      ? 'Live broadcast'
+      ? undefined
       : [p.episode_num, p.subtitle].filter(Boolean).join(' · ') || undefined,
     seconds: Math.max(60, Math.round(p.end_ts - p.start_ts)),
     href: `/player/guide?filter=all`,
-    art: p.icon_url || ch.logo_url || null,
+    // the program's own artwork; the station's logo is the channel column's
+    art: p.icon_url || ch.logo || ch.logo_url || null,
     kind: 'movie' as const,
+    live: liveFacts(p),
   }));
 
   const parsedNum = Number.parseFloat(ch.guide_number || '');
@@ -46,6 +48,25 @@ export function liveChannelToGuideChannel(
     pool,
     liveChannelId: ch.id,
     number: Number.isFinite(parsedNum) ? parsedNum : undefined,
+    logo: ch.logo ?? ch.logo_url ?? null,
+    groups: ch.groups ?? (ch.group_title ? [ch.group_title] : []),
+  };
+}
+
+/** what the feed says about one airing, as the guide reads it */
+export function liveFacts(p: LiveProgram): LiveFacts {
+  const placeholder = isPlaceholder(p);
+  return {
+    description: placeholder ? null : p.description || null,
+    episode: p.episode_num || null,
+    categories: placeholder ? [] : (p.categories ?? (p.category ? [p.category] : [])),
+    live: !placeholder && !!p.is_live,
+    isNew: !placeholder && !!p.is_new,
+    repeat: !placeholder && !!p.is_repeat,
+    premiere: !placeholder && !!p.is_premiere,
+    quality: placeholder ? null : (p.video_quality ?? null),
+    rating: placeholder ? null : (p.rating ?? null),
+    placeholder,
   };
 }
 

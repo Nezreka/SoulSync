@@ -80,3 +80,18 @@ describe('bulkWishlistActionChunked', () => {
     );
   });
 });
+
+describe('the heavy wishlist reads (#2689)', () => {
+  it('never ask again after a timeout or a server error, once after a network blip', async () => {
+    const { retryWishlistRead, WISHLIST_READ_TIMEOUT_MS } = await import('./-wishlist.api');
+    const { TimeoutError, HTTPError } = await import('ky');
+    const timeout = Object.create(TimeoutError.prototype) as Error;
+    const http = Object.create(HTTPError.prototype) as Error;
+    expect(retryWishlistRead(0, timeout)).toBe(false);
+    expect(retryWishlistRead(0, http)).toBe(false);
+    expect(retryWishlistRead(0, new TypeError('Failed to fetch'))).toBe(true);
+    expect(retryWishlistRead(1, new TypeError('Failed to fetch'))).toBe(false);
+    // well past the shared 10 s deadline a big wishlist outran
+    expect(WISHLIST_READ_TIMEOUT_MS).toBeGreaterThanOrEqual(120_000);
+  });
+});

@@ -11,10 +11,18 @@
 import { useEffect, useRef, useState } from 'react';
 
 import type { Channel } from '../-lib/channels';
-import type { GuideBlock, GuideProgram } from '../-lib/schedule';
+import type { GuideBlock, GuideProgram, LiveFacts } from '../-lib/schedule';
 
 import { channelArt } from '../-lib/channels';
 import { clock, runtime } from '../-lib/format';
+import {
+  BADGE_LABEL,
+  BADGE_WORDS,
+  categoryTone,
+  liveBadges,
+  stationText,
+  type LiveBadge,
+} from '../-lib/live-marks';
 import { channelQueue } from '../-lib/play-items';
 import { blockArtists, mergeIntoBlocks } from '../-lib/schedule';
 import { useChannelViewers, ViewerFaces, ViewerPins, ViewersHere } from './channel-viewers';
@@ -58,8 +66,64 @@ function StarButton({
   );
 }
 
-/** a channel's picture: four of its titles, tiled */
+/** a live station's own logo (#2691), fitted whole: wide and transparent
+ *  logos neither cropped nor stretched. a missing or broken one is the
+ *  station's name in text, so the row stays recognizable */
+function StationLogo({ channel }: { channel: Channel }) {
+  const [broken, setBroken] = useState(false);
+  const src = channel.logo && !broken ? channel.logo : null;
+  return (
+    <span className={s.stationLogo} data-text={src ? undefined : 'true'} aria-hidden="true">
+      {src ? (
+        <img src={src} alt="" loading="lazy" decoding="async" onError={() => setBroken(true)} />
+      ) : (
+        <span className={s.stationText}>{stationText(channel.name)}</span>
+      )}
+    </span>
+  );
+}
+
+/** the feed's marks on an airing (#2693) */
+export function LiveBadges({ badges }: { badges: LiveBadge[] }) {
+  if (!badges.length) return null;
+  return (
+    <span className={s.liveBadges}>
+      {badges.map((b) => (
+        <span key={b} className={s.liveBadge} data-badge={b} title={BADGE_WORDS[b]}>
+          {BADGE_LABEL[b]}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** what a live airing's guide feed says, in full (#2692 #2693): every mark,
+ *  the rating, the categories and the whole description */
+function LiveDetailFacts({ facts, title }: { facts: LiveFacts; title: string }) {
+  const badges = liveBadges(facts, title);
+  if (!badges.length && !facts.rating && !facts.categories.length && !facts.description)
+    return null;
+  return (
+    <div className={s.liveDetail}>
+      {badges.length || facts.rating ? (
+        <div className={s.liveDetailMarks}>
+          <LiveBadges badges={badges} />
+          {facts.rating ? <span className={s.liveRating}>{facts.rating}</span> : null}
+          {facts.categories.length ? (
+            <span className={s.liveCats}>{facts.categories.join(' · ')}</span>
+          ) : null}
+        </div>
+      ) : facts.categories.length ? (
+        <span className={s.liveCats}>{facts.categories.join(' · ')}</span>
+      ) : null}
+      {facts.description ? <p className={s.liveDesc}>{facts.description}</p> : null}
+    </div>
+  );
+}
+
+/** a channel's picture: four of its titles, tiled; a live station's logo */
 function ChannelLogo({ channel }: { channel: Channel }) {
+  if (channel.liveChannelId) return <StationLogo channel={channel} />;
   const art = channelArt(channel);
   return (
     <span
@@ -136,6 +200,8 @@ export function GuideGrid({
   onPick,
   onPreview,
   label,
+  previewKey,
+  colors = false,
 }: {
   groups: { kind: string; label: string; channels: Channel[] }[];
   schedules: Map<string, GuideProgram[]>;
@@ -149,6 +215,10 @@ export function GuideGrid({
   /** a program the pointer or focus rests on: the panel above shows it */
   onPreview?: (picked: Picked) => void;
   label: string;
+  /** the cell the preview above shows, marked so the two read together (#2692) */
+  previewKey?: string;
+  /** live airings coloured by their feed category (#2694) */
+  colors?: boolean;
 }) {
   // the hours shown fill the box: on a wide screen each minute gets wider
   // instead of the grid stopping short (never narrower than pxPerMinute)
@@ -235,6 +305,7 @@ export function GuideGrid({
                 title: string;
                 sub: string;
                 premiere?: boolean;
+                live?: LiveFacts;
               }[] = channel.music
                 ? mergeIntoBlocks(programs).map((block) => ({
                     key: `${block.start}`,
@@ -253,6 +324,7 @@ export function GuideGrid({
                     title: p.title,
                     sub: p.subtitle ?? '',
                     premiere: p.premiere,
+                    live: p.live,
                   }));
               return (
                 <div key={channel.id} className={s.guideRow} role="row">
@@ -283,6 +355,12 @@ export function GuideGrid({
                       const timeText = clippedLeft
                         ? `Started ${clock(cell.start)}`
                         : clock(cell.start);
+                      const badges = liveBadges(cell.live, cell.title);
+                      const tone =
+                        colors && cell.live && !cell.live.placeholder
+                          ? categoryTone(cell.live.categories)
+                          : undefined;
+                      const marks = badges.map((b) => BADGE_LABEL[b]).join(' ');
                       return (
                         <button
                           key={cell.key}
@@ -293,8 +371,10 @@ export function GuideGrid({
                           data-past={cell.end <= now ? 'true' : undefined}
                           data-premiere={cell.premiere ? 'true' : undefined}
                           data-clipped-left={clippedLeft ? 'true' : undefined}
+                          data-tone={tone}
+                          data-previewed={previewKey === cell.key ? 'true' : undefined}
                           style={{ left: left + 2, width: Math.max(8, right - left - 4) }}
-                          title={`${cell.premiere ? 'New: ' : ''}${cell.title}${cell.sub ? ` · ${cell.sub}` : ''}\n${clock(cell.start)} – ${clock(cell.end)}`}
+                          title={`${cell.premiere ? 'New: ' : ''}${marks ? `${marks} · ` : ''}${cell.title}${cell.sub ? ` · ${cell.sub}` : ''}${tone ? ` · ${cell.live?.categories[0] ?? ''}` : ''}\n${clock(cell.start)} – ${clock(cell.end)}`}
                           onClick={(e) => onPick(cell.picked, e.currentTarget)}
                           onMouseEnter={() => onPreview?.(cell.picked)}
                           onFocus={() => onPreview?.(cell.picked)}
@@ -307,6 +387,7 @@ export function GuideGrid({
                               </span>
                             ) : null}
                             {cell.premiere ? <span className={s.guideNew}>New</span> : null}
+                            {right - left > 90 ? <LiveBadges badges={badges} /> : null}
                             {cell.title}
                           </span>
                           {right - left > 110 ? (
@@ -669,6 +750,10 @@ export function GuideDetail({
                 ? `${block.items.length} songs · ${blockArtists(block, 4)}`
                 : [program.subtitle, runtime(program.seconds)].filter(Boolean).join(' · ')}
             </div>
+
+            {!block && program.live ? (
+              <LiveDetailFacts facts={program.live} title={program.title} />
+            ) : null}
 
             {live ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 2 }}>
