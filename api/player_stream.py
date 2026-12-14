@@ -123,18 +123,38 @@ def _video_facts(source) -> dict:
 CAST_COPYABLE = ({"h264"}, {"aac", "mp3"})
 
 
+# a paired device's last declaration, by device id: (when, plays)
+_DECLARED: dict = {}
+DECLARED_TTL = 12 * 3600
+
+
+def _calling_device():
+    from flask import g
+    dev = getattr(g, "device", None) or {}
+    return str(dev["id"]) if dev.get("id") is not None else None
+
+
 def _declared_plays():
     """what a device said it plays, on this request: (containers, video
     codecs, audio codecs), normalized, or None. a device declares by
     sending ``containers`` and ``acodecs`` (beside the ``codecs`` auto
     quality already reads): a roku plays mkv, hevc and ac3 that a browser
     can't, so its files are judged and converted for it, not for a
-    browser. a request without them (the web player, the android app)
-    keeps the browser rules"""
+    browser. a request without them keeps the browser rules (the web
+    player), unless a paired device declared on an earlier request: the
+    android app declares on playable but not on the converter's stream,
+    so the converter copied a 4k av1 picture to a shield that can't decode
+    it (black screen, sound playing)"""
+    import time
     from core.video.direct_play import _norm
     raw_c = request.args.get("containers")
     raw_a = request.args.get("acodecs")
+    device = _calling_device()
     if not raw_c or not raw_a:
+        if device is not None:
+            hit = _DECLARED.get(device)
+            if hit is not None and time.time() - hit[0] < DECLARED_TTL:
+                return hit[1]
         return None
 
     def split(raw):
@@ -144,7 +164,10 @@ def _declared_plays():
     # app); codecs alone is auto quality's list, hardware only there
     video = {_norm(c) for c in split(request.args.get("vcodecs") or request.args.get("codecs"))} | {"h264"}
     audio = {_norm(c) for c in split(raw_a)} | {"aac"}
-    return containers, video, audio
+    plays = (containers, video, audio)
+    if device is not None:
+        _DECLARED[device] = (time.time(), plays)
+    return plays
 
 
 def _declared_query(plays) -> str:

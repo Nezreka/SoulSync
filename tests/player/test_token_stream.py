@@ -552,3 +552,34 @@ def test_the_hls_routes_only_convert_video(route, monkeypatch):
     assert client.get("/api/player/token-transcode/track/5/index.m3u8?ct=x").status_code == 400
     assert client.get("/api/player/token-transcode/track/5/seg/0.ts?ct=x").status_code == 400
 
+
+
+def test_a_paired_device_keeps_its_declaration_for_the_converter():
+    """the android app declares on playable but not on the converter's
+    stream: that stream planned by browser rules and copied a 4k av1
+    picture to a shield with no av1 decoder (black screen, sound playing).
+    the device's last declaration stands in; never another device's, never
+    the web player's, and not past the ttl"""
+    from flask import Flask, g
+
+    from api import player_stream as PS
+    PS._DECLARED.clear()
+    app = Flask(__name__)
+    with app.test_request_context(
+            "/api/player/playable/youtube/x?containers=mp4,mkv&codecs=h264&vcodecs=h264,hevc,vp9&acodecs=aac,opus"):
+        g.device = {"id": 7}
+        plays = PS._declared_plays()
+    assert "av1" not in plays[1] and "opus" in plays[2]
+    with app.test_request_context("/api/player/transcode/youtube/x?q=original&t=513.000"):
+        g.device = {"id": 7}
+        assert PS._declared_plays() == plays
+    with app.test_request_context("/api/player/transcode/youtube/x?q=original"):
+        g.device = {"id": 8}
+        assert PS._declared_plays() is None
+    with app.test_request_context("/api/player/transcode/youtube/x?q=original"):
+        assert PS._declared_plays() is None          # a browser: browser rules
+    PS._DECLARED["7"] = (PS._DECLARED["7"][0] - PS.DECLARED_TTL - 1, plays)
+    with app.test_request_context("/api/player/transcode/youtube/x?q=original"):
+        g.device = {"id": 7}
+        assert PS._declared_plays() is None
+    PS._DECLARED.clear()
