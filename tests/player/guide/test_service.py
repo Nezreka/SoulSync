@@ -107,7 +107,7 @@ def test_a_failed_build_leaves_the_apps_to_schedule_themselves(monkeypatch):
     def broken(path):
         raise RuntimeError("down")
     assert service.guide_for("p2", broken, wait=5.0) is None
-    assert service.failed("p2") == "down"          # the route answers 503: the apps fall back now
+    assert service.failed("p2") == "down"          # the route answers 500: the apps fall back now
     service.reset()
 
 

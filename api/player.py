@@ -2466,20 +2466,25 @@ def _guide_fetch():
     app = current_app._get_current_object()
 
     def fetch(path):
+        from core.request_watchdog import in_process_client
         try:
             # use_cookies=False: a client with its own (empty) cookie jar
             # drops the caller's Cookie header, and every read went out
-            # signed out (a browser session's guide came back empty)
-            resp = app.test_client(use_cookies=False).get(path, headers=headers, environ_base=environ)
+            # signed out (a browser session's guide came back empty).
+            # buffered: the answer is read whole and its response closed
+            resp = in_process_client(app, use_cookies=False).get(
+                path, headers=headers, environ_base=environ, buffered=True)
         except Exception:  # noqa: BLE001 - a missing input is left out, as the page does
             logger.debug("guide input %s unreadable", path, exc_info=True)
             return None
-        if resp.status_code != 200:
-            return None
         try:
+            if resp.status_code != 200:
+                return None
             return resp.get_json(silent=True)
         except Exception:  # noqa: BLE001
             return None
+        finally:
+            resp.close()
     return fetch
 
 
@@ -2513,8 +2518,9 @@ def guide_schedule():
     if built is None:
         why = service.failed(str(pid))
         if why:
-            # the apps schedule the guide themselves on anything but 200 / 202
-            return jsonify({"success": False, "error": why}), 503
+            # the apps schedule the guide themselves on anything but 200 / 202.
+            # 500, not 503: a 503 is the request watchdog's "busy, ask again"
+            return jsonify({"success": False, "error": why}), 500
         return jsonify({"success": True, "building": True, "retry_after": 2}), 202
     return jsonify(service.window(built, frm, to, offset=offset, limit=limit, only=only))
 
