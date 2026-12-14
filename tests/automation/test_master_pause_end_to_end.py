@@ -65,12 +65,14 @@ def test_every_music_system_automation_really_classifies_as_music(engine, db):
     engine.ensure_system_automations()
 
     for spec in SYSTEM_AUTOMATIONS:
-        expected = 'video' if spec.get('owned_by') == 'video' else None
+        expected = spec.get('owned_by') if spec.get('owned_by') in ('video', 'games') else None
+        if expected is None and spec['action_type'].startswith('games_'):
+            expected = 'games'
         row = db.get_system_automation_by_action(spec['action_type'])
         assert row, f"{spec['name']} was not seeded"
         side = AutomationEngine.automation_side(row)
-        if expected == 'video':
-            assert side == 'video', f"{spec['name']} should be video-side"
+        if expected:
+            assert side == expected, f"{spec['name']} should be {expected}-side, got {side!r}"
         else:
             assert side == 'music', (
                 f"{spec['name']} classifies as {side!r}; the music master "
