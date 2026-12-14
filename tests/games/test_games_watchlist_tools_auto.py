@@ -104,3 +104,19 @@ def test_background_download_monitor_runs_and_stops_cleanly() -> None:
     time.sleep(0.05)
     assert download_monitor.is_running() is False
     assert len(calls) >= 1
+
+
+def test_a_watch_matches_whole_words_only() -> None:
+    """publisher "EA" matched "Team17" and series "Mario" matched "Marion",
+    and auto-wishlist took them"""
+    from core.games.watchlist import _word_matcher
+
+    ea = _word_matcher("EA")
+    assert ea("ea sports") and ea("electronic arts / ea")
+    assert not ea("team17") and not ea("bethesda")
+    mario = _word_matcher("Mario")
+    assert mario("super mario world (usa)") and mario("dr. mario (japan)")
+    assert not mario("marionette handler (japan)")
+    metal = _word_matcher("Metal Gear")
+    assert metal("metal gear solid (usa) (disc 1)")
+    assert not _word_matcher("")("anything")

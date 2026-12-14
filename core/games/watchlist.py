@@ -84,6 +84,16 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _word_matcher(target: str):
+    """a test for the target as whole words in a lowercased text ("ea" is in
+    "ea sports" and "electronic arts / ea", not in "team17")"""
+    t = target.strip().lower()
+    if not t:
+        return lambda _text: False
+    pat = re.compile(rf"(?<![a-z0-9]){re.escape(t)}(?![a-z0-9])")
+    return lambda text: bool(pat.search(text))
+
+
 def _base_title(name: str) -> str:
     cleaned = _PAREN_TAG_RE.sub("", name or "").strip()
     return re.sub(r"\s+", " ", cleaned).casefold()
@@ -463,24 +473,27 @@ class GamesWatchlist:
                 params.append(sys_id)
             rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
 
+        # whole words: a substring took publisher "EA" for "Team17" and series
+        # "Mario" for anything with "Marion" in it, and auto-wishlisted them
+        has = _word_matcher(target)
         matches: list[dict[str, Any]] = []
         for row in rows:
             name_low = (row["name"] or "").lower()
             dev_low = (row.get("developer") or "").lower()
             pub_low = (row.get("publisher") or "").lower()
             matched = False
-            if kind == "series" and target in name_low:
+            if kind == "series" and has(name_low):
                 matched = True
-            elif kind == "developer" and target in dev_low:
+            elif kind == "developer" and has(dev_low):
                 matched = True
-            elif kind == "publisher" and target in pub_low:
+            elif kind == "publisher" and has(pub_low):
                 matched = True
-            elif kind == "dat_watch" and target in name_low:
+            elif kind == "dat_watch" and has(name_low):
                 matched = True
             elif kind == "scene":
                 if watch.get("game_id") is not None and int(row["id"]) == int(watch["game_id"]):
                     matched = True
-                elif target in name_low:
+                elif has(name_low):
                     matched = True
             if matched and _passes_filters(row, cfg):
                 matches.append(row)
