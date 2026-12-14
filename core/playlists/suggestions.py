@@ -74,8 +74,14 @@ def suggest(database, playlist: Dict[str, Any], profile_id: int, limit: int = LI
 
     rows = UP._stored_tracks(database, playlist["id"])
     seeds = _seeds(rows)
+    from_listening = False
     if not seeds:
-        return {"tracks": [], "based_on": []}
+        # a new, empty playlist has no artists to start from: it showed no
+        # suggestions at all (#2726). the artists you play most stand in
+        seeds = _listening_seeds(database, profile_id)
+        from_listening = bool(seeds)
+        if not seeds:
+            return {"tracks": [], "based_on": [], "from_listening": False}
     have = {UP.track_key(r) for r in rows}
     with closing(database._get_connection()) as conn:
         artist_rows = _artists_named(conn, seeds)
@@ -115,7 +121,26 @@ def suggest(database, playlist: Dict[str, Any], profile_id: int, limit: int = LI
                 streams.remove(stream)
             if len(out) >= limit:
                 break
-    return {"tracks": out, "based_on": seeds}
+    return {"tracks": out, "based_on": seeds, "from_listening": from_listening}
+
+
+def _listening_seeds(database, profile_id: int) -> List[str]:
+    """the profile's most played artists over the last 90 days (all time when
+    that's empty)"""
+    from datetime import datetime, timedelta, timezone
+
+    from core.listening_scope import listening_owner
+    from core.personalized.for_you import _top_artists
+
+    try:
+        owner = listening_owner(database, profile_id)
+        with closing(database._get_connection()) as conn:
+            since = (datetime.now(timezone.utc) - timedelta(days=90)).strftime("%Y-%m-%d %H:%M:%S")
+            names = _top_artists(conn, owner, since, SEED_ARTISTS) or _top_artists(conn, owner, "", SEED_ARTISTS)
+    except Exception as e:  # noqa: BLE001 - no history to read: no seeds
+        logger.debug("listening seeds unreadable: %s", e)
+        return []
+    return [n for n in names if n]
 
 
 __all__ = ["suggest"]

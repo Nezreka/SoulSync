@@ -163,6 +163,21 @@ describe('AddSongsPanel', () => {
 
 // #2550: songs like the playlist's, in your library and out of it
 describe('suggestions', () => {
+  it('says when an empty playlist is suggested from what you play (#2726)', async () => {
+    suggestReply = {
+      success: true,
+      based_on: ['Massive Attack'],
+      from_listening: true,
+      tracks: [{ track_name: 'La Femme', artist_name: 'Air', in_library: true, lib2_track_id: 4 }],
+    };
+    setup();
+    await screen.findByLabelText('Suggested songs');
+    expect(screen.getByText('Suggested from what you play')).toHaveAttribute(
+      'title',
+      'Based on Massive Attack',
+    );
+  });
+
   it('shows them above recent plays, says which you own, and adds one', async () => {
     suggestReply = {
       success: true,
