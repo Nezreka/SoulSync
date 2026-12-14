@@ -43,7 +43,9 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 # v5: game_metadata.age_rating (ESRB/PEGI content rating for per-profile filtering).
 # v6: game_watchlist.config_json (per-item watchlist scan rule overrides).
 # v7: games.catalog_source ('dat' vs 'wishlist' so wishlist-only IGDB stubs never appear in Library).
-SCHEMA_VERSION = 7
+# v8: game_downloads.ref_key (the candidate a download came from: one that failed
+#     verification is never grabbed again for that game).
+SCHEMA_VERSION = 8
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
@@ -155,6 +157,12 @@ class GamesDatabase:
         }
         if "config_json" not in wl_cols:
             conn.execute("ALTER TABLE game_watchlist ADD COLUMN config_json TEXT")
+        dl_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(game_downloads)").fetchall()
+        }
+        if "ref_key" not in dl_cols:
+            conn.execute("ALTER TABLE game_downloads ADD COLUMN ref_key TEXT")
         game_cols = {
             row["name"]
             for row in conn.execute("PRAGMA table_info(games)").fetchall()
@@ -873,6 +881,24 @@ class GamesDatabase:
             conn.commit()
         return self.get_download(download_id)
 
+    def failed_refs_for_game(self, game_id: int) -> set[str]:
+        """candidates that downloaded and then failed verification for this game:
+        never grabbed again for it (they'd fail the same way, forever). older
+        rows without a ref_key are matched by user and file for Soulseek"""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT ref_key, source, username, filename FROM game_downloads "
+                "WHERE game_id = ? AND status = 'hash_failed'",
+                (int(game_id),),
+            ).fetchall()
+        out: set[str] = set()
+        for r in rows:
+            if r["ref_key"]:
+                out.add(str(r["ref_key"]))
+            elif r["source"] == "soulseek" and r["username"] and r["filename"]:
+                out.add(f"soulseek:{r['username']}:{r['filename']}")
+        return out
+
     def get_download(self, download_id: int) -> dict | None:
         with self.connect() as conn:
             row = conn.execute(
@@ -1118,7 +1144,7 @@ _DOWNLOAD_COLUMNS = frozenset({
     "indexer_id", "indexer_name", "client_ref", "client_id", "download_url",
     "username", "filename", "size_bytes", "is_set_pack", "is_upgrade",
     "upgrade_reason", "status", "progress", "speed_bps", "eta_seconds",
-    "error", "candidate_pool_json", "tried_refs_json",
+    "error", "candidate_pool_json", "tried_refs_json", "ref_key",
     "verification_status", "verification_detail", "dest_path",
     "seeding_status", "adopted", "completed_at",
 })

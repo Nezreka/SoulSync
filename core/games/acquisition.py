@@ -477,6 +477,9 @@ class GamesAcquisition:
             sources=self.settings.acquisition_sources,
             prowlarr_searcher=self._prowlarr_searcher,
             soulseek_searcher=self._soulseek_searcher,
+            # files that already failed verification for this game: skipping
+            # them ends the loop of the same bad file every scheduled search
+            tried_refs=self.db.failed_refs_for_game(game_id),
         )
 
         accepted: list[GameSearchCandidate] = search_res["accepted"]
@@ -527,6 +530,7 @@ class GamesAcquisition:
                     "progress": 0.0,
                     "candidate_pool_json": json.dumps(remaining),
                     "tried_refs_json": json.dumps(tried),
+                    "ref_key": cand.ref_key,
                     "verification_status": "pending",
                     "seeding_status": "none",
                     "adopted": 1 if res.get("adopted") else 0,
@@ -1085,6 +1089,7 @@ class GamesAcquisition:
                     "progress": 0.0,
                     "candidate_pool_json": json.dumps(remaining),
                     "tried_refs_json": json.dumps(sorted(tried)),
+                    "ref_key": cand.ref_key,
                     "verification_status": "pending",
                     "seeding_status": "none",
                     "adopted": 1 if res.get("adopted") else 0,

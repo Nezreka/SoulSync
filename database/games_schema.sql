@@ -181,6 +181,7 @@ CREATE TABLE IF NOT EXISTS game_downloads (
     error               TEXT,
     candidate_pool_json TEXT,
     tried_refs_json     TEXT,
+    ref_key             TEXT,
     verification_status TEXT,
     verification_detail TEXT,
     dest_path           TEXT,

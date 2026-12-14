@@ -470,3 +470,59 @@ def test_unmonitored_wishlist_entries_skipped_by_process_wishlist(
     summary = acq.process_wishlist()
     assert summary["checked"] == 0
     assert searched == []
+
+
+def test_a_file_that_failed_verification_is_never_grabbed_again(
+    tmp_path: Path, library: GamesLibrary
+) -> None:
+    """the next scheduled search found the same bad file and fetched it again,
+    every time (music's old re-download loop, on the games side)"""
+    _setup_library(tmp_path, library)
+    beta = next(g for g in library.db.list_games() if g["name"] == "Beta Saga (Europe) (Rev 1)")
+
+    def cand(user: str) -> GameSearchCandidate:
+        return GameSearchCandidate(
+            source="soulseek",
+            release_title="Beta Saga (Europe) (Rev 1)",
+            ref_key=f"soulseek:{user}:beta.sfc",
+            username=user,
+            filename="Beta Saga (Europe) (Rev 1).sfc",
+            peer_score=9.0 if user == "bad" else 1.0,
+        )
+
+    grabbed: list[str] = []
+    acq = GamesAcquisition(
+        library.db,
+        library.settings,
+        prowlarr_searcher=lambda q, s, sources=None: ([], []),
+        # the bad copy ranks first every time
+        soulseek_searcher=lambda q, s: ([cand("bad"), cand("good")], []),
+        soulseek_grabber=lambda c: grabbed.append(c.ref_key) or {"ok": True, "client_ref": c.ref_key, "client_id": "slskd"},
+    )
+    wish = acq.add_wishlist_item(beta["id"])
+    first = acq.search_and_grab(wish["id"])
+    assert first["download"]["ref_key"] == "soulseek:bad:beta.sfc"
+    corrupt = tmp_path / "corrupt.sfc"
+    corrupt.write_bytes(b"wrong bytes entirely")
+    acq.verify_and_file_download(first["download"]["id"], corrupt)
+    # the failure moved on to the next candidate in its pool
+    assert grabbed[-1] == "soulseek:good:beta.sfc"
+    # a fresh search (the next scheduled pass) skips the bad one too
+    for d in library.db.list_downloads():
+        if d["ref_key"] != "soulseek:bad:beta.sfc":
+            library.db.update_download(d["id"], {"status": "cancelled"})
+    library.db.update_wishlist_item(wish["id"], {"status": "not_found"})
+    again = acq.search_and_grab(wish["id"])
+    assert again["outcome"] == "grabbed"
+    assert again["download"]["ref_key"] != "soulseek:bad:beta.sfc"
+    assert library.db.failed_refs_for_game(beta["id"]) >= {"soulseek:bad:beta.sfc"}
+
+
+def test_an_old_download_row_without_a_key_still_counts(tmp_path: Path, library: GamesLibrary) -> None:
+    _setup_library(tmp_path, library)
+    beta = next(g for g in library.db.list_games() if g["name"] == "Beta Saga (Europe) (Rev 1)")
+    library.db.create_download({
+        "game_id": beta["id"], "system_code": "snes", "source": "soulseek",
+        "release_title": "Beta", "username": "old", "filename": r"x\Beta.sfc", "status": "hash_failed",
+    })
+    assert library.db.failed_refs_for_game(beta["id"]) == {r"soulseek:old:x\Beta.sfc"}

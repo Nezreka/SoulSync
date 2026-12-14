@@ -671,6 +671,8 @@ class GamesLibrary:
             disc_format_preference=self.settings.disc_format_preference,
             sources=wanted_sources,
             interactive=True,
+            # what already failed verification for this game shows as refused
+            tried_refs=self.db.failed_refs_for_game(int(game["id"])) if game is not None else None,
         )
         candidates = res.get("candidates") or []
         if len(self._file_candidate_cache) > 500:
@@ -841,6 +843,7 @@ class GamesLibrary:
                 "is_set_pack": 1 if cand.is_set_pack else 0,
                 "status": "downloading",
                 "tried_refs_json": json.dumps([cand.ref_key]),
+                "ref_key": cand.ref_key,
                 "adopted": 1 if dispatch.get("adopted") else 0,
             })
             if wish is not None:
