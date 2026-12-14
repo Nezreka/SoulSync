@@ -86,7 +86,9 @@ export function searchGamesFiles(body: {
   system: string;
   sources?: string[];
 }): Promise<GamesFileSearchResponse> {
-  return readJson<GamesFileSearchResponse>(apiClient.post('games/search/files', { json: body }));
+  return readJson<GamesFileSearchResponse>(
+    apiClient.post('games/search/files', { json: body, timeout: 60_000 }),
+  );
 }
 
 export function browseGamesConsole(
@@ -114,7 +116,7 @@ export function grabGameFile(body: {
   download: GamesDownloadItem | null;
   client_ref?: string;
 }> {
-  return readJson(apiClient.post('games/search/grab', { json: body }));
+  return readJson(apiClient.post('games/search/grab', { json: body, timeout: 30_000 }));
 }
 
 export function wishlistGameTitle(body: {
@@ -166,7 +168,10 @@ export async function importGamesFolder(
   system?: string,
 ): Promise<GamesImportReport> {
   return readJson<GamesImportReport>(
-    apiClient.post('games/import', { json: { folder, ...(system ? { system } : {}) } }),
+    apiClient.post('games/import', {
+      json: { folder, ...(system ? { system } : {}) },
+      timeout: 120_000,
+    }),
   );
 }
 
@@ -175,7 +180,7 @@ export async function scanGamesImportFolder(
   system: string,
 ): Promise<GamesImportScanPreview> {
   return readJson<GamesImportScanPreview>(
-    apiClient.post('games/import/scan', { json: { folder, system } }),
+    apiClient.post('games/import/scan', { json: { folder, system }, timeout: 120_000 }),
   );
 }
 
@@ -188,7 +193,10 @@ export async function syncGamesDat(
   errors?: Array<{ system: string; error: string }>;
 }> {
   return readJson(
-    apiClient.post('games/dats/sync', { json: { ...(system ? { system } : {}), force } }),
+    apiClient.post('games/dats/sync', {
+      json: { ...(system ? { system } : {}), force },
+      timeout: 60_000,
+    }),
   );
 }
 
@@ -295,7 +303,9 @@ export async function searchGamesWishlistItem(wishlistId: number): Promise<{
   download: GamesDownloadItem | null;
   item: GamesWishlistItem | null;
 }> {
-  return readJson(apiClient.post(`games/wishlist/${wishlistId}/search`, { json: {} }));
+  return readJson(
+    apiClient.post(`games/wishlist/${wishlistId}/search`, { json: {}, timeout: 60_000 }),
+  );
 }
 
 export async function searchAllGamesWishlist(system?: string): Promise<{
@@ -305,7 +315,12 @@ export async function searchAllGamesWishlist(system?: string): Promise<{
   fulfilled: number;
   skipped: number;
 }> {
-  return readJson(apiClient.post('games/wishlist/search-all', { json: system ? { system } : {} }));
+  return readJson(
+    apiClient.post('games/wishlist/search-all', {
+      json: system ? { system } : {},
+      timeout: 120_000,
+    }),
+  );
 }
 
 export async function cleanupGamesWishlist(

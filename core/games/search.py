@@ -228,18 +228,18 @@ def build_search_queries(
             queries.append({"query": norm, "is_set_query": is_set})
 
     if is_disc_system(system_code):
+        _add(f"{clean} {primary_alias}")
         if prefer_chd:
             _add(f"{clean} {primary_alias} CHD")
         if region_preferences:
             _add(f"{clean} {primary_alias} {region_preferences[0]}")
-        _add(f"{clean} {primary_alias}")
         _add(clean)
         return queries
 
     # Cartridge system: single-title queries + full-set queries for set extraction.
+    _add(f"{clean} {primary_alias}")
     if region_preferences:
         _add(f"{clean} {primary_alias} {region_preferences[0]}")
-    _add(f"{clean} {primary_alias}")
     _add(clean)
     if include_set_queries and allows_set_extraction(system_code):
         _add(f"No-Intro {system_name or primary_alias}", is_set=True)
@@ -416,6 +416,7 @@ def search_prowlarr(
     *,
     sources: list[str] | None = None,
     prowlarr_client=None,
+    interactive: bool = False,
 ) -> tuple[list[GameSearchCandidate], list[str]]:
     """Query Prowlarr for torrent and/or usenet game releases.
 
@@ -436,12 +437,43 @@ def search_prowlarr(
     candidates: list[GameSearchCandidate] = []
     errors: list[str] = []
 
-    for q_spec in queries:
+    # In interactive UI searches (Get Modal), cap queries and stop as soon as we
+    # have solid matches so the modal responds in seconds instead of running 4+
+    # sequential multi-indexer Prowlarr sweeps.
+    single_qs = [q for q in queries if not q.get("is_set_query")]
+    set_qs = [q for q in queries if q.get("is_set_query")]
+    if interactive:
+        run_queries = single_qs[:2] + set_qs[:1]
+        per_query_timeout = 18
+        max_wait = 8.0
+    else:
+        run_queries = queries
+        per_query_timeout = 25
+        max_wait = 15.0
+
+    single_hits = 0
+    for q_idx, q_spec in enumerate(run_queries):
         query_text = q_spec["query"]
         is_set_query = bool(q_spec.get("is_set_query"))
+        if not is_set_query and single_hits >= (3 if interactive else 8):
+            continue
+        if is_set_query and interactive and single_hits >= 3:
+            continue
+        # On the fallback single-title query when the first query returned 0
+        # protocol matches, drop strict category filtering so indexers that
+        # classify retro ROMs under Other/PC Games still return hits.
+        use_cats = [] if (not is_set_query and q_idx > 0 and single_hits == 0) else cats
         try:
             raw_results = prowlarr_client._search_sync(
-                query_text, cats, indexer_ids, 50, "search", [], None, None, True,
+                query_text,
+                use_cats,
+                indexer_ids,
+                50,
+                "search",
+                [],
+                per_query_timeout,
+                max_wait,
+                True,
             )
         except Exception as exc:
             logger.warning("Prowlarr games search failed for %r: %s", query_text, exc)
@@ -460,6 +492,9 @@ def search_prowlarr(
             if not dl_url and not magnet:
                 continue
             guid = str(getattr(item, "guid", "") or dl_url or magnet or title)
+            is_pack = is_set_query or detect_set_pack(title)
+            if not is_pack:
+                single_hits += 1
             candidates.append(
                 GameSearchCandidate(
                     source=protocol,
@@ -471,7 +506,7 @@ def search_prowlarr(
                     indexer_id=getattr(item, "indexer_id", None),
                     indexer_name=getattr(item, "indexer", None),
                     seeders=int(getattr(item, "seeders", 0) or 0),
-                    is_set_pack=is_set_query or detect_set_pack(title),
+                    is_set_pack=is_pack,
                 )
             )
     return candidates, errors
@@ -559,7 +594,8 @@ def search_soulseek(
     system_code: str,
     *,
     http_session=None,
-    poll_seconds: float = 8.0,
+    poll_seconds: float = 5.0,
+    interactive: bool = False,
 ) -> tuple[list[GameSearchCandidate], list[str]]:
     """Search Soulseek (slskd) for matching game ROM/disc files.
 
@@ -576,9 +612,12 @@ def search_soulseek(
 
     # Soulseek works best with single-title queries (not full-set torrent packs).
     single_queries = [q for q in queries if not q.get("is_set_query")][:2]
+    max_wait = 6.0 if interactive else _SLSKD_DEFAULT_WAIT_SECONDS
     for q_spec in single_queries:
+        if candidates:
+            break
         query_text = q_spec["query"]
-        slot = reserve_search_slot(_SLSKD_MIN_GAP_SECONDS, max_wait_seconds=_SLSKD_DEFAULT_WAIT_SECONDS)
+        slot = reserve_search_slot(_SLSKD_MIN_GAP_SECONDS, max_wait_seconds=max_wait)
         if slot is None:
             errors.append("Soulseek search skipped — shared slskd rate-limit budget busy")
             break
@@ -590,7 +629,7 @@ def search_soulseek(
                 f"{base}/api/v0/searches",
                 json={"searchText": query_text},
                 headers=headers,
-                timeout=15,
+                timeout=10,
             )
             if getattr(create, "status_code", 0) == 429:
                 note_rate_limited()
@@ -603,17 +642,19 @@ def search_soulseek(
             deadline = time.monotonic() + max(0.5, float(poll_seconds))
             responses: list[dict[str, Any]] = []
             while time.monotonic() < deadline:
-                time.sleep(min(1.0, max(0.1, deadline - time.monotonic())))
+                time.sleep(min(0.8, max(0.1, deadline - time.monotonic())))
                 resp = http.get(
                     f"{base}/api/v0/searches/{search_id}/responses",
                     headers=headers,
-                    timeout=15,
+                    timeout=10,
                 )
                 if getattr(resp, "ok", False):
                     data = resp.json()
                     if isinstance(data, list) and data:
-                        responses = data
-                        break
+                        parsed = parse_slskd_responses(data, system_code)
+                        if parsed:
+                            responses = data
+                            break
             candidates.extend(parse_slskd_responses(responses, system_code))
         except Exception as exc:
             logger.warning("Soulseek games search failed for %r: %s", query_text, exc)
@@ -632,6 +673,7 @@ def search_all_sources(
     upgrade_reason: str | None = None,
     sources: list[str] | None = None,
     tried_refs: set[str] | None = None,
+    interactive: bool = False,
     prowlarr_searcher: Callable[..., tuple[list[GameSearchCandidate], list[str]]] | None = None,
     soulseek_searcher: Callable[..., tuple[list[GameSearchCandidate], list[str]]] | None = None,
 ) -> dict[str, Any]:
@@ -650,14 +692,20 @@ def search_all_sources(
     errors: list[str] = []
 
     if any(s in ("torrent", "usenet") for s in active_sources):
-        fn = prowlarr_searcher or search_prowlarr
-        cands, errs = fn(queries, system_code, sources=active_sources)
+        if prowlarr_searcher is not None:
+            cands, errs = prowlarr_searcher(queries, system_code, sources=active_sources)
+        else:
+            cands, errs = search_prowlarr(
+                queries, system_code, sources=active_sources, interactive=interactive
+            )
         raw_candidates.extend(cands)
         errors.extend(errs)
 
     if "soulseek" in active_sources:
-        fn = soulseek_searcher or search_soulseek
-        cands, errs = fn(queries, system_code)
+        if soulseek_searcher is not None:
+            cands, errs = soulseek_searcher(queries, system_code)
+        else:
+            cands, errs = search_soulseek(queries, system_code, interactive=interactive)
         raw_candidates.extend(cands)
         errors.extend(errs)
 

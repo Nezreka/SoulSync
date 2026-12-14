@@ -632,6 +632,7 @@ class GamesLibrary:
             region_preferences=self.settings.region_preference_list,
             disc_format_preference=self.settings.disc_format_preference,
             sources=wanted_sources,
+            interactive=True,
         )
         candidates = res.get("candidates") or []
         if len(self._file_candidate_cache) > 500:
