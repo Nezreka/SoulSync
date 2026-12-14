@@ -72,6 +72,7 @@ import { Route as PlayerTvIndexRouteImport } from './routes/player/tv/index'
 import { Route as PlayerPodcastsIndexRouteImport } from './routes/player/podcasts/index'
 import { Route as PlayerMusicIndexRouteImport } from './routes/player/music/index'
 import { Route as PlayerMoviesIndexRouteImport } from './routes/player/movies/index'
+import { Route as PlayerGamesIndexRouteImport } from './routes/player/games/index'
 import { Route as PlayerCollectionsIndexRouteImport } from './routes/player/collections.index'
 import { Route as PlayerAudiobooksIndexRouteImport } from './routes/player/audiobooks/index'
 import { Route as GamesLibraryIndexRouteImport } from './routes/games/library/index'
@@ -105,6 +106,7 @@ import { Route as PlayerMusicArtistArtistIdRouteImport } from './routes/player/m
 import { Route as PlayerMusicAlbumAlbumIdRouteImport } from './routes/player/music/album.$albumId'
 import { Route as PlayerMoviesStudioNameRouteImport } from './routes/player/movies/studio.$name'
 import { Route as PlayerMoviesCollectionCollectionIdRouteImport } from './routes/player/movies/collection.$collectionId'
+import { Route as PlayerGamesSystemTitleIdRouteImport } from './routes/player/games/$system.$titleId'
 import { Route as PlayerTvShowIdEpisodeEpisodeIdRouteImport } from './routes/player/tv/$showId_.episode.$episodeId'
 
 const LibraryV2Route = LibraryV2RouteImport.update({
@@ -422,6 +424,11 @@ const PlayerMoviesIndexRoute = PlayerMoviesIndexRouteImport.update({
   path: '/movies/',
   getParentRoute: () => PlayerRouteRoute,
 } as any)
+const PlayerGamesIndexRoute = PlayerGamesIndexRouteImport.update({
+  id: '/games/',
+  path: '/games/',
+  getParentRoute: () => PlayerRouteRoute,
+} as any)
 const PlayerCollectionsIndexRoute = PlayerCollectionsIndexRouteImport.update({
   id: '/collections/',
   path: '/collections/',
@@ -591,6 +598,12 @@ const PlayerMoviesCollectionCollectionIdRoute =
     path: '/movies/collection/$collectionId',
     getParentRoute: () => PlayerRouteRoute,
   } as any)
+const PlayerGamesSystemTitleIdRoute =
+  PlayerGamesSystemTitleIdRouteImport.update({
+    id: '/games/$system/$titleId',
+    path: '/games/$system/$titleId',
+    getParentRoute: () => PlayerRouteRoute,
+  } as any)
 const PlayerTvShowIdEpisodeEpisodeIdRoute =
   PlayerTvShowIdEpisodeEpisodeIdRouteImport.update({
     id: '/tv/$showId_/episode/$episodeId',
@@ -680,11 +693,13 @@ export interface FileRoutesByFullPath {
   '/games/library/': typeof GamesLibraryIndexRoute
   '/player/audiobooks/': typeof PlayerAudiobooksIndexRoute
   '/player/collections/': typeof PlayerCollectionsIndexRoute
+  '/player/games/': typeof PlayerGamesIndexRoute
   '/player/movies/': typeof PlayerMoviesIndexRoute
   '/player/music/': typeof PlayerMusicIndexRoute
   '/player/podcasts/': typeof PlayerPodcastsIndexRoute
   '/player/tv/': typeof PlayerTvIndexRoute
   '/player/youtube/': typeof PlayerYoutubeIndexRoute
+  '/player/games/$system/$titleId': typeof PlayerGamesSystemTitleIdRoute
   '/player/movies/collection/$collectionId': typeof PlayerMoviesCollectionCollectionIdRoute
   '/player/movies/studio/$name': typeof PlayerMoviesStudioNameRoute
   '/player/music/album/$albumId': typeof PlayerMusicAlbumAlbumIdRoute
@@ -774,11 +789,13 @@ export interface FileRoutesByTo {
   '/games/library': typeof GamesLibraryIndexRoute
   '/player/audiobooks': typeof PlayerAudiobooksIndexRoute
   '/player/collections': typeof PlayerCollectionsIndexRoute
+  '/player/games': typeof PlayerGamesIndexRoute
   '/player/movies': typeof PlayerMoviesIndexRoute
   '/player/music': typeof PlayerMusicIndexRoute
   '/player/podcasts': typeof PlayerPodcastsIndexRoute
   '/player/tv': typeof PlayerTvIndexRoute
   '/player/youtube': typeof PlayerYoutubeIndexRoute
+  '/player/games/$system/$titleId': typeof PlayerGamesSystemTitleIdRoute
   '/player/movies/collection/$collectionId': typeof PlayerMoviesCollectionCollectionIdRoute
   '/player/movies/studio/$name': typeof PlayerMoviesStudioNameRoute
   '/player/music/album/$albumId': typeof PlayerMusicAlbumAlbumIdRoute
@@ -874,11 +891,13 @@ export interface FileRoutesById {
   '/games/library/': typeof GamesLibraryIndexRoute
   '/player/audiobooks/': typeof PlayerAudiobooksIndexRoute
   '/player/collections/': typeof PlayerCollectionsIndexRoute
+  '/player/games/': typeof PlayerGamesIndexRoute
   '/player/movies/': typeof PlayerMoviesIndexRoute
   '/player/music/': typeof PlayerMusicIndexRoute
   '/player/podcasts/': typeof PlayerPodcastsIndexRoute
   '/player/tv/': typeof PlayerTvIndexRoute
   '/player/youtube/': typeof PlayerYoutubeIndexRoute
+  '/player/games/$system/$titleId': typeof PlayerGamesSystemTitleIdRoute
   '/player/movies/collection/$collectionId': typeof PlayerMoviesCollectionCollectionIdRoute
   '/player/movies/studio/$name': typeof PlayerMoviesStudioNameRoute
   '/player/music/album/$albumId': typeof PlayerMusicAlbumAlbumIdRoute
@@ -975,11 +994,13 @@ export interface FileRouteTypes {
     | '/games/library/'
     | '/player/audiobooks/'
     | '/player/collections/'
+    | '/player/games/'
     | '/player/movies/'
     | '/player/music/'
     | '/player/podcasts/'
     | '/player/tv/'
     | '/player/youtube/'
+    | '/player/games/$system/$titleId'
     | '/player/movies/collection/$collectionId'
     | '/player/movies/studio/$name'
     | '/player/music/album/$albumId'
@@ -1069,11 +1090,13 @@ export interface FileRouteTypes {
     | '/games/library'
     | '/player/audiobooks'
     | '/player/collections'
+    | '/player/games'
     | '/player/movies'
     | '/player/music'
     | '/player/podcasts'
     | '/player/tv'
     | '/player/youtube'
+    | '/player/games/$system/$titleId'
     | '/player/movies/collection/$collectionId'
     | '/player/movies/studio/$name'
     | '/player/music/album/$albumId'
@@ -1168,11 +1191,13 @@ export interface FileRouteTypes {
     | '/games/library/'
     | '/player/audiobooks/'
     | '/player/collections/'
+    | '/player/games/'
     | '/player/movies/'
     | '/player/music/'
     | '/player/podcasts/'
     | '/player/tv/'
     | '/player/youtube/'
+    | '/player/games/$system/$titleId'
     | '/player/movies/collection/$collectionId'
     | '/player/movies/studio/$name'
     | '/player/music/album/$albumId'
@@ -1663,6 +1688,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayerMoviesIndexRouteImport
       parentRoute: typeof PlayerRouteRoute
     }
+    '/player/games/': {
+      id: '/player/games/'
+      path: '/games'
+      fullPath: '/player/games/'
+      preLoaderRoute: typeof PlayerGamesIndexRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
     '/player/collections/': {
       id: '/player/collections/'
       path: '/collections'
@@ -1894,6 +1926,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayerMoviesCollectionCollectionIdRouteImport
       parentRoute: typeof PlayerRouteRoute
     }
+    '/player/games/$system/$titleId': {
+      id: '/player/games/$system/$titleId'
+      path: '/games/$system/$titleId'
+      fullPath: '/player/games/$system/$titleId'
+      preLoaderRoute: typeof PlayerGamesSystemTitleIdRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
     '/player/tv/$showId_/episode/$episodeId': {
       id: '/player/tv/$showId_/episode/$episodeId'
       path: '/tv/$showId/episode/$episodeId'
@@ -2008,11 +2047,13 @@ interface PlayerRouteRouteChildren {
   PlayerYoutubeChannelIdRoute: typeof PlayerYoutubeChannelIdRoute
   PlayerAudiobooksIndexRoute: typeof PlayerAudiobooksIndexRoute
   PlayerCollectionsIndexRoute: typeof PlayerCollectionsIndexRoute
+  PlayerGamesIndexRoute: typeof PlayerGamesIndexRoute
   PlayerMoviesIndexRoute: typeof PlayerMoviesIndexRoute
   PlayerMusicIndexRoute: typeof PlayerMusicIndexRoute
   PlayerPodcastsIndexRoute: typeof PlayerPodcastsIndexRoute
   PlayerTvIndexRoute: typeof PlayerTvIndexRoute
   PlayerYoutubeIndexRoute: typeof PlayerYoutubeIndexRoute
+  PlayerGamesSystemTitleIdRoute: typeof PlayerGamesSystemTitleIdRoute
   PlayerMoviesCollectionCollectionIdRoute: typeof PlayerMoviesCollectionCollectionIdRoute
   PlayerMoviesStudioNameRoute: typeof PlayerMoviesStudioNameRoute
   PlayerMusicAlbumAlbumIdRoute: typeof PlayerMusicAlbumAlbumIdRoute
@@ -2050,11 +2091,13 @@ const PlayerRouteRouteChildren: PlayerRouteRouteChildren = {
   PlayerYoutubeChannelIdRoute: PlayerYoutubeChannelIdRoute,
   PlayerAudiobooksIndexRoute: PlayerAudiobooksIndexRoute,
   PlayerCollectionsIndexRoute: PlayerCollectionsIndexRoute,
+  PlayerGamesIndexRoute: PlayerGamesIndexRoute,
   PlayerMoviesIndexRoute: PlayerMoviesIndexRoute,
   PlayerMusicIndexRoute: PlayerMusicIndexRoute,
   PlayerPodcastsIndexRoute: PlayerPodcastsIndexRoute,
   PlayerTvIndexRoute: PlayerTvIndexRoute,
   PlayerYoutubeIndexRoute: PlayerYoutubeIndexRoute,
+  PlayerGamesSystemTitleIdRoute: PlayerGamesSystemTitleIdRoute,
   PlayerMoviesCollectionCollectionIdRoute:
     PlayerMoviesCollectionCollectionIdRoute,
   PlayerMoviesStudioNameRoute: PlayerMoviesStudioNameRoute,

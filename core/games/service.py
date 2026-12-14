@@ -1572,15 +1572,11 @@ class GamesLibrary:
         live_sessions = self.sessions.list_sessions(active_only=True)
 
         cores_list = self.cores.list_cores()
-        cores_installed = sum(1 for c in cores_list if c.get("installed"))
+        cores_installed = sum(1 for c in cores_list if c.get("status") == "installed")
         bios_info = self.bios_checklist()
         bios_systems = bios_info.get("systems") or []
-        bios_ready_systems = sum(
-            1 for s in bios_systems if not s.get("required_missing")
-        )
-        bios_missing_systems = sum(
-            1 for s in bios_systems if bool(s.get("required_missing"))
-        )
+        bios_ready_systems = sum(1 for s in bios_systems if bool(s.get("ready")))
+        bios_missing_systems = sum(1 for s in bios_systems if not bool(s.get("ready")))
 
         systems_sorted = sorted(
             system_counts.values(), key=lambda item: (-item["owned_games"], item["name"])

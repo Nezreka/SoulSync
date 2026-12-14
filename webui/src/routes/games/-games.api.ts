@@ -578,6 +578,12 @@ export async function restoreGameBackup(backupId: number): Promise<{ sram: { id:
   return readJson(apiClient.post(`games/saves/backups/${backupId}/restore`, { json: {} }));
 }
 
+export async function deleteGameSaveState(
+  stateId: number,
+): Promise<{ removed: boolean; id: number }> {
+  return readJson(apiClient.delete(`games/saves/states/${stateId}`));
+}
+
 export async function saveGameOverride(
   gameId: number,
   body: { core_id?: string | null; run_ahead_frames?: number | null; crt_shader?: string },
