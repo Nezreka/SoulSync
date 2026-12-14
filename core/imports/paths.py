@@ -2393,6 +2393,8 @@ def _template_final_path(context, artist_context, album_info, file_ext, create_d
         "_track_artists_list": _artists,
         "_collab_known_names": [artist_name] if artist_name else [],
         "_itunes_artist_id": _itunes_aid,
+        # #1299: the release's disambiguation, read as the album branch does.
+        "disambiguation": str((_album_ctx or {}).get("disambiguation") or "").strip(),
         # #1536: recording disambiguation for the single filename.
         "track_disambiguation": str((track_info or {}).get("disambiguation") or "").strip(),
         # #1860: $explicit / $contentrating
