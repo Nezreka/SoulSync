@@ -769,6 +769,13 @@ def register_routes(bp):
                 movie_ids=body.get("movie_ids") or [], show_tmdb_id=body.get("show_tmdb_id"),
                 profile_id=_profile())
             out = {"success": True, "movies": sorted(st["movies"]), "episodes": sorted(st["episodes"])}
+            # the Get panel's one movie: its wish and its newest download, so
+            # the panel can show progress and offer Retry (#2720)
+            if body.get("movie_state"):
+                try:
+                    out["movie_state"] = db.movie_get_state(int(body["movie_state"]), profile_id=_profile())
+                except (TypeError, ValueError):
+                    pass
             shows = body.get("shows")   # multi-show membership for the calendar button
             if shows:
                 keys = db.wishlist_keys_for_shows(shows, profile_id=_profile())

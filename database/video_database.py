@@ -15964,6 +15964,34 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    def movie_get_state(self, tmdb_id: int, profile_id: int = 1) -> dict:
+        """Where one movie stands for the Get panel (#2720): the profile's
+        wish ({status, attempts}) and the newest download of it ({id, status,
+        progress, error, quality_label, release_title}), whichever id space
+        the download was started in (a tmdb grab, or a library re-grab)."""
+        out: dict = {"wish": None, "download": None}
+        tmdb_id = int(tmdb_id)
+        conn = self._get_connection()
+        try:
+            w = conn.execute(
+                "SELECT status, search_attempts FROM video_wishlist "
+                "WHERE profile_id=? AND kind='movie' AND tmdb_id=? ORDER BY id DESC LIMIT 1",
+                (int(profile_id), tmdb_id)).fetchone()
+            if w:
+                out["wish"] = {"status": w["status"], "attempts": int(w["search_attempts"] or 0)}
+            d = conn.execute(
+                "SELECT id, status, progress, error, quality_label, release_title, updated_at "
+                "FROM video_downloads WHERE kind='movie' AND ("
+                "(COALESCE(media_source, 'tmdb')='tmdb' AND media_id=?) OR "
+                "(media_source='library' AND media_id IN "
+                "(SELECT CAST(id AS TEXT) FROM movies WHERE tmdb_id=?))) "
+                "ORDER BY id DESC LIMIT 1", (str(tmdb_id), tmdb_id)).fetchone()
+            if d:
+                out["download"] = {k: d[k] for k in d.keys()}
+            return out
+        finally:
+            conn.close()
+
     # ── YouTube channels (bridged onto the watchlist/wishlist tables) ─────────
     # A followed CHANNEL is a video_watchlist row (kind='channel', source='youtube',
     # source_id=channel id). Its wished VIDEOS are video_wishlist rows

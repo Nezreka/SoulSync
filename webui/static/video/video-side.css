@@ -3145,6 +3145,19 @@ body[data-side="video"] .settings-group[data-svc-side="music"].svc-side-active #
 .vgm-plan-want .vgm-plan-num, .vgm-plan-missing .vgm-plan-num { color: var(--accent-light-ink); }
 .vgm-plan-ok .vgm-plan-num { color: #6cd391; }
 .vgm-plan-soon .vgm-plan-num { color: #f6c56f; }
+/* #2720: the panel's actions are buttons, the rest is information */
+.vgm-plan-action { font: inherit; cursor: pointer; color: inherit;
+    border-color: rgba(var(--accent-rgb), 0.45); background: rgba(var(--accent-rgb), 0.16);
+    transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease; }
+.vgm-plan-action:hover:not(:disabled) { background: rgba(var(--accent-rgb), 0.28); border-color: rgba(var(--accent-rgb), 0.7); transform: translateY(-1px); }
+.vgm-plan-action:focus-visible { outline: 2px solid var(--accent-light-ink); outline-offset: 2px; }
+.vgm-plan-action:disabled { opacity: 0.55; cursor: default; }
+.vgm-plan-action .vgm-plan-label { color: var(--fg-a72); }
+.vgm-plan-bad .vgm-plan-num { color: var(--danger-light); }
+.vgm-plan-action.vgm-plan-bad { border-color: rgba(var(--danger-soft-rgb), 0.5); background: rgba(var(--danger-soft-rgb), 0.14); }
+.vgm-plan-action.vgm-plan-bad:hover:not(:disabled) { background: rgba(var(--danger-soft-rgb), 0.26); border-color: rgba(var(--danger-soft-rgb), 0.75); }
+.vgm-plan-bar { display: block; height: 4px; margin-top: 7px; border-radius: 999px; background: var(--line-a08); overflow: hidden; }
+.vgm-plan-bar-fill { display: block; height: 100%; background: var(--accent-light-ink); transition: width 0.4s ease; }
 @media (max-width: 560px) {
     .vgm-plan { align-items: stretch; flex-direction: column; }
     .vgm-plan-metrics { justify-content: stretch; }

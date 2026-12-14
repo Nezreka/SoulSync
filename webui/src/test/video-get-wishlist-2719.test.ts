@@ -39,7 +39,7 @@ describe('movie Get dialog wishlist status (#2719)', () => {
     const { open, fetch } = movieDialog();
     const dialog = open(9, true);
     fetch.mockResolvedValueOnce(Response.json({ success: true, movies: [9] }));
-    await vi.waitFor(() => expect(dialog.textContent).toContain('Library copy'));
+    await vi.waitFor(() => expect(dialog.textContent).toContain('In library'));
     expect(dialog.querySelector('[data-vgm-add-label]')?.textContent).toBe('Re-download');
   });
 
