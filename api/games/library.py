@@ -500,3 +500,86 @@ def register_routes(bp):
             if boxart:
                 g["cover_url"] = boxart
         return jsonify(payload)
+
+    @bp.route("/player/catalog", methods=["GET"])
+    @signed_in
+    def games_player_catalog():
+        from core.profile_context import get_current_profile_id
+
+        from . import (
+            art_url,
+            current_games_rating_cap,
+            game_rating_allowed,
+            games_access_gate,
+            get_games_library,
+        )
+        from .sessions import public_session
+
+        denied = games_access_gate()
+        if denied is not None:
+            return denied
+        library = get_games_library()
+        try:
+            pid = int(get_current_profile_id() or 1)
+            payload = library.player_catalog(profile_id=pid)
+        except Exception:
+            logger.exception("games player catalog failed")
+            return jsonify({"error": "player catalog failed"}), 500
+
+        cap = current_games_rating_cap()
+        if cap is not None:
+            allowed_games = [
+                g for g in payload["games"] if game_rating_allowed(g.get("age_rating"), cap)
+            ]
+            allowed_ids = {int(g["id"]) for g in allowed_games}
+            payload["games"] = allowed_games
+            payload["continue_playing"] = [
+                item
+                for item in payload["continue_playing"]
+                if int(item["game_id"]) in allowed_ids
+            ]
+
+            def _session_allowed(sess: dict) -> bool:
+                gid = sess.get("game_id")
+                if gid is None:
+                    return False
+                if int(gid) in allowed_ids:
+                    return True
+                meta = library.game_metadata(int(gid))
+                return game_rating_allowed((meta or {}).get("age_rating"), cap)
+
+            payload["live_sessions"] = [
+                public_session(s)
+                for s in payload["live_sessions"]
+                if _session_allowed(s)
+            ]
+            sys_counts: dict[str, dict] = {}
+            for g in allowed_games:
+                entry = sys_counts.setdefault(
+                    g["system"],
+                    {"code": g["system"], "name": g["system_name"], "owned_games": 0},
+                )
+                entry["owned_games"] += 1
+            payload["systems"] = sorted(
+                sys_counts.values(), key=lambda x: (-x["owned_games"], x["name"])
+            )
+            payload["readiness"]["owned_games"] = len(allowed_games)
+            payload["readiness"]["systems_count"] = len(payload["systems"])
+        else:
+            payload["live_sessions"] = [
+                public_session(s) for s in payload["live_sessions"]
+            ]
+
+        cover_by_id: dict[int, str | None] = {}
+        for g in payload["games"]:
+            boxart = art_url(g.pop("boxart_path", None)) or g.get("cover_url")
+            backdrop = art_url(g.pop("backdrop_path", None)) or boxart
+            g["boxart_url"] = boxart
+            g["backdrop_url"] = backdrop
+            cover_by_id[int(g["id"])] = boxart
+
+        for item in payload["continue_playing"]:
+            resolved = art_url(item.pop("boxart_path", None))
+            item["boxart_url"] = resolved or cover_by_id.get(int(item["game_id"]))
+
+        return jsonify(payload)

@@ -17,6 +17,7 @@ from __future__ import annotations
 from flask import jsonify
 
 from core.permissions import signed_in
+from core.profile_context import get_current_profile_id
 from utils.logging_config import get_logger
 
 logger = get_logger("games_api.dashboard")
@@ -44,7 +45,8 @@ def register_routes(bp):
         if gate is not None:
             return gate
         try:
-            payload = library.dashboard()
+            pid = int(get_current_profile_id() or 1)
+            payload = library.dashboard(profile_id=pid)
         except Exception:
             logger.exception("games dashboard failed")
             return jsonify({"error": "dashboard failed"}), 500

@@ -1398,7 +1398,7 @@ class GamesLibrary:
             return Path(self._art_cache_dir)
         return default_art_cache_dir()
 
-    def dashboard(self) -> dict:
+    def dashboard(self, *, profile_id: int = 1) -> dict:
         """Per-system catalog/owned/completeness + recent imports.
 
         Completeness counts fully-owned games only (Boulder's owned
@@ -1442,9 +1442,170 @@ class GamesLibrary:
             "wishlist": self.db.wishlist_counts(),
             "downloads": self.db.download_counts(),
             "watching_now": self.sessions.list_sessions(active_only=True),
-            "continue_playing": self.saves.continue_playing_games(profile_id=1),
+            "continue_playing": self.saves.continue_playing_games(profile_id=int(profile_id)),
             "bios_warnings": bios_warnings,
             "server_load": self.sessions.server_load_summary(),
+        }
+
+    def player_catalog(self, *, profile_id: int = 1) -> dict:
+        """Profile-scoped owned games catalog for the Desktop ``/player`` experience.
+
+        Returns only fully-owned games with rich metadata (genres, year,
+        rating, co-op/multiplayer flags, developer/publisher), profile-scoped
+        Continue Playing entries, active household Live Sessions, per-console
+        counts, and setup/emulator readiness counts. Never raises when Games
+        setup is incomplete — callers read ``ready`` and ``missing``.
+        """
+        from core.games.igdb import PLATFORM_LABELS
+
+        pid = int(profile_id or 1)
+        setup = self.setup_state()
+
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT g.id, g.name, g.region, g.revision, "
+                "s.code AS system, s.name AS system_name, "
+                "m.igdb_id, m.summary, m.genres, m.release_date, "
+                "m.developer, m.publisher, m.rating, m.age_rating, "
+                "m.max_players_offline, m.max_players_online, "
+                "m.coop, m.splitscreen, m.cover_url, "
+                "COUNT(r.id) AS roms_total, "
+                "COUNT(o.id) AS roms_owned, "
+                "MAX(o.imported_at) AS imported_at, "
+                "(SELECT a.local_path FROM game_art a "
+                " WHERE a.game_id = g.id AND a.kind = 'boxart' LIMIT 1) AS boxart_path, "
+                "(SELECT a.local_path FROM game_art a "
+                " WHERE a.game_id = g.id AND a.kind IN ('fanart', 'screenshot', 'title_screen') "
+                " ORDER BY CASE a.kind WHEN 'fanart' THEN 0 WHEN 'screenshot' THEN 1 ELSE 2 END "
+                " LIMIT 1) AS backdrop_path, "
+                "EXISTS(SELECT 1 FROM game_saves sv "
+                " WHERE sv.game_id = g.id AND sv.profile_id = ?) AS has_sram, "
+                "EXISTS(SELECT 1 FROM game_save_states st "
+                " WHERE st.game_id = g.id AND st.profile_id = ? AND st.kind = 'instant_resume') "
+                " AS has_instant_resume, "
+                "(SELECT MAX(ts) FROM ("
+                "  SELECT sv.updated_at AS ts FROM game_saves sv "
+                "  WHERE sv.game_id = g.id AND sv.profile_id = ? "
+                "  UNION ALL "
+                "  SELECT st.created_at AS ts FROM game_save_states st "
+                "  WHERE st.game_id = g.id AND st.profile_id = ?"
+                ")) AS last_played_at "
+                "FROM games g "
+                "JOIN game_systems s ON s.id = g.system_id "
+                "JOIN game_roms r ON r.game_id = g.id "
+                "LEFT JOIN game_owned_files o ON o.rom_id = r.id "
+                "LEFT JOIN game_metadata m ON m.game_id = g.id "
+                "WHERE COALESCE(g.catalog_source, 'dat') != 'wishlist' "
+                "GROUP BY g.id "
+                "HAVING COUNT(r.id) > 0 AND COUNT(o.id) = COUNT(r.id) "
+                "ORDER BY MAX(o.imported_at) DESC, g.name COLLATE NOCASE ASC",
+                (pid, pid, pid, pid),
+            ).fetchall()
+
+        games: list[dict[str, Any]] = []
+        owned_ids: set[int] = set()
+        system_counts: dict[str, dict[str, Any]] = {}
+
+        for r in rows:
+            raw_genres = r["genres"]
+            genres: list[str] = []
+            if isinstance(raw_genres, str) and raw_genres.strip():
+                try:
+                    parsed = json.loads(raw_genres)
+                    if isinstance(parsed, list):
+                        genres = [str(g).strip() for g in parsed if str(g).strip()]
+                except ValueError:
+                    genres = [g.strip() for g in raw_genres.split(",") if g.strip()]
+
+            rel = str(r["release_date"] or "").strip()
+            year = int(rel[:4]) if len(rel) >= 4 and rel[:4].isdigit() else None
+            sys_code = str(r["system"] or "").lower()
+            sys_label = PLATFORM_LABELS.get(sys_code, r["system_name"] or sys_code.upper())
+            gid = int(r["id"])
+            owned_ids.add(gid)
+
+            entry = system_counts.setdefault(
+                sys_code, {"code": sys_code, "name": sys_label, "owned_games": 0}
+            )
+            entry["owned_games"] += 1
+
+            games.append({
+                "id": gid,
+                "name": r["name"],
+                "system": sys_code,
+                "system_name": sys_label,
+                "region": r["region"],
+                "revision": r["revision"],
+                "igdb_id": int(r["igdb_id"]) if r["igdb_id"] is not None else None,
+                "summary": r["summary"],
+                "genres": genres,
+                "release_date": r["release_date"],
+                "year": year,
+                "developer": r["developer"],
+                "publisher": r["publisher"],
+                "rating": round(float(r["rating"]), 1) if r["rating"] is not None else None,
+                "age_rating": r["age_rating"],
+                "max_players_offline": (
+                    int(r["max_players_offline"]) if r["max_players_offline"] is not None else None
+                ),
+                "max_players_online": (
+                    int(r["max_players_online"]) if r["max_players_online"] is not None else None
+                ),
+                "coop": bool(r["coop"]),
+                "splitscreen": bool(r["splitscreen"]),
+                "cover_url": r["cover_url"],
+                "boxart_path": r["boxart_path"],
+                "backdrop_path": r["backdrop_path"],
+                "roms_owned": int(r["roms_owned"]),
+                "roms_total": int(r["roms_total"]),
+                "imported_at": r["imported_at"],
+                "has_sram": bool(r["has_sram"]),
+                "has_instant_resume": bool(r["has_instant_resume"]),
+                "last_played_at": r["last_played_at"],
+            })
+
+        continue_playing = [
+            item
+            for item in self.saves.continue_playing_games(profile_id=pid, limit=16)
+            if int(item["game_id"]) in owned_ids
+        ]
+        live_sessions = self.sessions.list_sessions(active_only=True)
+
+        cores_list = self.cores.list_cores()
+        cores_installed = sum(1 for c in cores_list if c.get("installed"))
+        bios_info = self.bios_checklist()
+        bios_systems = bios_info.get("systems") or []
+        bios_ready_systems = sum(
+            1 for s in bios_systems if not s.get("required_missing")
+        )
+        bios_missing_systems = sum(
+            1 for s in bios_systems if bool(s.get("required_missing"))
+        )
+
+        systems_sorted = sorted(
+            system_counts.values(), key=lambda item: (-item["owned_games"], item["name"])
+        )
+
+        return {
+            "ready": bool(setup["ready"]),
+            "missing": list(setup["missing"]),
+            "profile_id": pid,
+            "games": games,
+            "systems": systems_sorted,
+            "continue_playing": continue_playing,
+            "live_sessions": live_sessions,
+            "readiness": {
+                "ready": bool(setup["ready"]),
+                "missing": list(setup["missing"]),
+                "library_folder_set": bool(self.settings.library_folder),
+                "bios_folder_set": bool(self.settings.bios_folder),
+                "owned_games": len(games),
+                "systems_count": len(systems_sorted),
+                "cores_installed": cores_installed,
+                "cores_total": len(cores_list),
+                "bios_ready_systems": bios_ready_systems,
+                "bios_missing_systems": bios_missing_systems,
+            },
         }
 
     def library_page(
