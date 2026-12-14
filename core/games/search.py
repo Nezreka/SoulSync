@@ -366,6 +366,22 @@ def _missing_wanted_sequel(release_title: str, game_name: str) -> bool:
     return not wanted_nums <= have
 
 
+def _extra_sequel(release_title: str, game_name: str) -> bool:
+    """the wanted title has no sequel number ("Twisted Metal") and the release
+    carries one right after the wanted words ("Twisted Metal III", "Twisted
+    Metal 4"): a later game in the series. a wish for the first game kept
+    grabbing Twisted Metal III, every word of the wanted title was there"""
+    wanted_words = re.findall(r"[a-z0-9]+", _strip_brackets_and_ext(clean_game_title(game_name)).lower())
+    if not wanted_words or any(_sequel_value(w) is not None for w in wanted_words[1:]):
+        return False
+    rel_words = re.findall(r"[a-z0-9]+", _strip_brackets_and_ext(release_title).lower())
+    n = len(wanted_words)
+    for i in range(len(rel_words) - n):
+        if rel_words[i:i + n] == wanted_words:
+            return _sequel_value(rel_words[i + n]) is not None
+    return False
+
+
 def _title_matches_game(release_title: str, game_name: str, system_code: str) -> bool:
     """Check whether a single-title release plausibly refers to the wanted game."""
     clean = clean_game_title(game_name)
@@ -380,7 +396,7 @@ def _title_matches_game(release_title: str, game_name: str, system_code: str) ->
             return False
     elif (len(overlap) / len(wanted)) < 0.75:
         return False
-    if _missing_wanted_sequel(release_title, game_name):
+    if _missing_wanted_sequel(release_title, game_name) or _extra_sequel(release_title, game_name):
         return False
     return not _has_wrong_sequel(release_title, game_name)
 
