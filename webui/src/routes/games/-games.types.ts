@@ -147,7 +147,10 @@ export interface GamesLibraryItem {
   rom_count: number;
   roms_owned: number;
   roms_total: number;
-  /** true only when the full rom set is filed (Boulder's rule) */
+  /** a multi-disc game: how many discs, and how many are filed (0 for one disc or a cart) */
+  disc_count?: number;
+  discs_owned?: number;
+  /** true only when the full rom set is filed (Boulder's rule): every disc of a set */
   owned: boolean;
   wishlisted?: boolean;
   wishlist_id?: number | null;

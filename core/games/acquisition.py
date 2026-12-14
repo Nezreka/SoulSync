@@ -522,7 +522,16 @@ class GamesAcquisition:
                 "wishlist": self._decorate_wishlist_item(updated),
             }
 
-        if self.db.has_active_download_for_game(game_id):
+        # a multi-disc game is wanted whole: every disc not filed or on its
+        # way is searched, each verified and filed as its own disc
+        discs = self.db.disc_set_games(game_id)
+        if len(discs) > 1 and not upgrade:
+            targets = [d for d in discs
+                       if not self.db.disc_is_owned(d["id"]) and not self.db.has_active_download_for_game(d["id"])]
+        else:
+            targets = [] if self.db.has_active_download_for_game(game_id) else [
+                {"id": game_id, "name": item["game_name"], "disc_number": 0}]
+        if not targets:
             return {
                 "outcome": "skipped",
                 "reason": "already_downloading",
@@ -532,9 +541,52 @@ class GamesAcquisition:
         now = _utc_now_iso()
         self.db.update_wishlist_item(wishlist_id, {"status": "searching", "last_searched_at": now})
 
+        grabbed: list[dict] = []
+        misses: list[dict] = []
+        for target in targets:
+            res = self._grab_one(item, wishlist_id, int(target["id"]), str(target["name"]),
+                                 system_code, upgrade)
+            (grabbed if res.get("download") else misses).append({**res, "disc": target.get("disc_number", 0)})
+
+        if grabbed:
+            if len(discs) > 1 and not upgrade:
+                total = len(discs)
+                have = sum(1 for d in discs if self.db.disc_is_owned(d["id"]))
+                result = (f"Grabbed disc {', '.join(str(g['disc']) for g in grabbed)} "
+                          f"({have} of {total} discs filed)")
+            else:
+                result = f"Grabbed via {grabbed[0]['source']}: {grabbed[0]['release_title']}"
+            updated = self.db.update_wishlist_item(
+                wishlist_id, {"status": "downloading", "last_searched_at": now, "last_result": result})
+            return {
+                "outcome": "grabbed",
+                "download": grabbed[0]["download"],
+                "downloads": [g["download"] for g in grabbed],
+                "wishlist": self._decorate_wishlist_item(updated),
+            }
+
+        detail = misses[0]["detail"] if misses else "Not found"
+        if len(targets) > 1:
+            detail = f"{detail} (disc {', '.join(str(m['disc']) for m in misses)})"
+        updated = self.db.update_wishlist_item(
+            wishlist_id,
+            {"status": "not_found", "last_searched_at": now, "last_result": detail},
+        )
+        return {
+            "outcome": "not_found",
+            "reason": detail,
+            "errors": [e for m in misses for e in m.get("errors", [])],
+            "rejected_count": sum(int(m.get("rejected_count") or 0) for m in misses),
+            "wishlist": self._decorate_wishlist_item(updated),
+        }
+
+    def _grab_one(self, item: dict, wishlist_id: int, game_id: int, game_name: str,
+                  system_code: str, upgrade: str | None) -> dict[str, Any]:
+        """search every source for one game (or one disc) and grab the best:
+        {download, source, release_title} or {detail, errors, rejected_count}"""
         region_prefs = self.effective_region_preferences(item)
         search_res = search_all_sources(
-            game_name=item["game_name"],
+            game_name=game_name,
             system_code=system_code,
             system_name=item.get("system_name"),
             game_region=item.get("region"),
@@ -556,17 +608,8 @@ class GamesAcquisition:
                 detail = f"Not found ({len(search_res['rejected'])} candidate(s) rejected)"
             elif search_res["errors"]:
                 detail = f"Not found ({'; '.join(search_res['errors'][:2])})"
-            updated = self.db.update_wishlist_item(
-                wishlist_id,
-                {"status": "not_found", "last_searched_at": now, "last_result": detail},
-            )
-            return {
-                "outcome": "not_found",
-                "reason": detail,
-                "errors": search_res["errors"],
-                "rejected_count": len(search_res["rejected"]),
-                "wishlist": self._decorate_wishlist_item(updated),
-            }
+            return {"detail": detail, "errors": search_res["errors"],
+                    "rejected_count": len(search_res["rejected"])}
 
         # Try up to MAX_GRAB_ATTEMPTS_PER_SEARCH candidates until a client accepts.
         tried: list[str] = []
@@ -602,32 +645,10 @@ class GamesAcquisition:
                     "seeding_status": "none",
                     "adopted": 1 if res.get("adopted") else 0,
                 })
-                updated = self.db.update_wishlist_item(
-                    wishlist_id,
-                    {
-                        "status": "downloading",
-                        "last_searched_at": now,
-                        "last_result": f"Grabbed via {cand.source}: {cand.release_title}",
-                    },
-                )
-                return {
-                    "outcome": "grabbed",
-                    "download": dl,
-                    "wishlist": self._decorate_wishlist_item(updated),
-                }
+                return {"download": dl, "source": cand.source, "release_title": cand.release_title}
             grab_errors.append(f"{cand.source}: {res.get('error') or 'refused'}")
-
-        detail = f"Not found — all grab attempts failed ({'; '.join(grab_errors)})"
-        updated = self.db.update_wishlist_item(
-            wishlist_id,
-            {"status": "not_found", "last_searched_at": now, "last_result": detail},
-        )
-        return {
-            "outcome": "not_found",
-            "reason": detail,
-            "errors": grab_errors,
-            "wishlist": self._decorate_wishlist_item(updated),
-        }
+        return {"detail": f"Not found — all grab attempts failed ({'; '.join(grab_errors)})",
+                "errors": grab_errors, "rejected_count": 0}
 
     def process_wishlist(self, *, system: str | None = None, now: datetime | None = None) -> dict[str, Any]:
         """Run acquisition across all monitored wanted/upgrade wishlist entries.
@@ -1270,10 +1291,19 @@ class GamesAcquisition:
         }
 
     def _refresh_wishlist_after_filing(self, game_id: int) -> None:
-        """Apply Boulder's owned rule (full rom set) to update wishlist status."""
+        """Apply Boulder's owned rule (full rom set) to update wishlist status.
+        A disc of a multi-disc game updates the game's wish, on whichever
+        disc it was made: the game is owned when every disc is."""
         wish = self.db.get_wishlist_for_game(game_id)
+        discs = self.db.disc_set_games(game_id)
+        if wish is None:
+            for disc in discs:
+                wish = self.db.get_wishlist_for_game(disc["id"])
+                if wish is not None:
+                    break
         if wish is None:
             return
+        game_id = int(wish["game_id"])
         owned = self.db.game_is_owned(game_id)
         upgrade = self.upgrade_reason_for_game(
             game_id, upgrade_policy=wish.get("upgrade_policy", "verified_and_chd")
@@ -1283,6 +1313,10 @@ class GamesAcquisition:
                 wish["id"],
                 {"status": "fulfilled", "last_result": "Verified full ROM set filed"},
             )
+        elif len(discs) > 1:
+            have = sum(1 for d in discs if self.db.disc_is_owned(d["id"]))
+            detail = f"Partial progress: {have} of {len(discs)} discs verified"
+            self.db.update_wishlist_item(wish["id"], {"status": "wanted", "last_result": detail})
         else:
             roms = self.db.roms_for_game(game_id)
             owned_files = self.db.owned_files_for_game(game_id)

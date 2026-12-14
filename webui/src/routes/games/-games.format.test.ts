@@ -107,3 +107,15 @@ describe('formatBytes', () => {
     expect(formatBytes(4 * 1024 * 1024)).toBe('4.0 MB');
   });
 });
+
+describe('a multi-disc game counts discs', () => {
+  it('says how many discs are filed, and how many it has', () => {
+    expect(
+      ownedLabel({ owned: false, roms_owned: 2, roms_total: 8, disc_count: 4, discs_owned: 1 }),
+    ).toBe('1 of 4 discs');
+    expect(
+      ownedLabel({ owned: true, roms_owned: 8, roms_total: 8, disc_count: 4, discs_owned: 4 }),
+    ).toBe('Owned · 4 discs');
+    expect(ownedLabel({ owned: false, roms_owned: 1, roms_total: 2 })).toBe('1 of 2 roms');
+  });
+});

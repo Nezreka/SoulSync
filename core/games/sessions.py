@@ -408,20 +408,24 @@ class GamesSessionManager:
         return int(row["n"])
 
     def _resolve_launch_target(self, game_id: int, system_code: str) -> tuple[str, int]:
-        owned = self.db.owned_files_for_game(game_id)
-        if not owned:
+        # the whole game: every owned disc of its set, disc by disc, each by
+        # the file a core loads (a .cue, not its tracks)
+        from core.games.organization import launch_files_by_disc
+
+        files = launch_files_by_disc(self.db, game_id)
+        if not files:
             raise ValueError("Game is not owned yet — acquire or import verified ROMs before playing.")
-        disc_count = len(owned)
+        disc_count = len(files)
         if disc_count >= 2 and is_disc_system(system_code):
-            # §9: always launch the unified .m3u for multi-disc games.
+            # §9: always launch the unified .m3u for multi-disc games: one
+            # save across the discs, and the disc swap goes through it
             m3u = maybe_write_multidisc_m3u(self.db, game_id)
             if m3u is not None:
                 return str(m3u), disc_count
-            first_parent = Path(owned[0]["path"]).parent
             game = self.db.get_game(game_id) or {"name": f"game_{game_id}"}
             m3u_name = f"{sanitize_component(clean_game_title(game['name']))}.m3u"
-            return str(first_parent / m3u_name), disc_count
-        return str(owned[0]["path"]), disc_count
+            return str(files[0].parent / m3u_name), disc_count
+        return str(files[0]), disc_count
 
     def start_session(
         self,

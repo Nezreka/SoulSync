@@ -23,6 +23,7 @@ database picks them up on its next init untouched.
 from __future__ import annotations
 
 import os
+import re
 import sqlite3
 import threading
 from pathlib import Path
@@ -45,7 +46,10 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 # v7: games.catalog_source ('dat' vs 'wishlist' so wishlist-only IGDB stubs never appear in Library).
 # v8: game_downloads.ref_key (the candidate a download came from: one that failed
 #     verification is never grabbed again for that game).
-SCHEMA_VERSION = 8
+# v9: games.disc_set / disc_number (a multi-disc game is one game: owned when
+#     every disc is, listed once) and game_roms.alt_group (an N64 cart's
+#     .z64 / .v64 / .n64 are one rom: GoldenEye with its .z64 read "partial").
+SCHEMA_VERSION = 9
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
@@ -187,6 +191,19 @@ class GamesDatabase:
             row["name"]
             for row in conn.execute("PRAGMA table_info(games)").fetchall()
         }
+        if "disc_set" not in game_cols:
+            conn.execute("ALTER TABLE games ADD COLUMN disc_set TEXT")
+        if "disc_number" not in game_cols:
+            conn.execute("ALTER TABLE games ADD COLUMN disc_number INTEGER NOT NULL DEFAULT 0")
+        rom_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(game_roms)").fetchall()
+        }
+        if "alt_group" not in rom_cols:
+            conn.execute("ALTER TABLE game_roms ADD COLUMN alt_group TEXT")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_games_disc_set ON games(system_id, disc_set)")
+        if prev_version < 9:
+            refresh_catalog_groups(conn)
         if "catalog_source" not in game_cols:
             conn.execute(
                 "ALTER TABLE games ADD COLUMN catalog_source TEXT NOT NULL DEFAULT 'dat'"
@@ -256,6 +273,7 @@ class GamesDatabase:
                              rom.get("md5"), rom.get("sha1")),
                         )
                         rom_count += 1
+                refresh_catalog_groups(conn, system_id)
                 conn.commit()
         except sqlite3.IntegrityError as error:
             raise ValueError(f"DAT contains duplicate names: {error}") from error
@@ -308,6 +326,7 @@ class GamesDatabase:
                         ),
                     )
                     rom_count += 1
+            refresh_catalog_groups(conn, system_id)
             conn.commit()
         return len(games), rom_count
 
@@ -472,7 +491,10 @@ class GamesDatabase:
         with limit=None, where it pages from the offset to the end).
         """
         sql = (
-            "SELECT g.id, g.system_id, s.code AS system, g.name, g.region, g.revision, "
+            "SELECT g.id, g.system_id, s.code AS system, COALESCE(g.disc_set, g.name) AS name, "
+            "g.region, g.revision, "
+            f"{_DISCS_TOTAL_SQL} AS disc_count, "
+            f"{_DISCS_OWNED_SQL} AS discs_owned, "
             f"{_ROMS_TOTAL_SQL} AS rom_count, "
             f"{_ROMS_OWNED_SQL} AS roms_owned, "
             f"{_OWNED_SQL} AS owned, "
@@ -487,6 +509,7 @@ class GamesDatabase:
             "FROM games g JOIN game_systems s ON s.id = g.system_id "
             "LEFT JOIN game_metadata m ON m.game_id = g.id "
             "WHERE g.name LIKE ? ESCAPE '\\' "
+            f"AND {_ONE_ROW_PER_SET} "
             "AND (COALESCE(g.catalog_source, 'dat') != 'wishlist' OR "
             f"{_OWNED_SQL} = 1)"
         )
@@ -520,6 +543,7 @@ class GamesDatabase:
             "SELECT COUNT(*) AS n FROM games g "
             "JOIN game_systems s ON s.id = g.system_id "
             "WHERE g.name LIKE ? ESCAPE '\\' "
+            f"AND {_ONE_ROW_PER_SET} "
             "AND (COALESCE(g.catalog_source, 'dat') != 'wishlist' OR "
             f"{_OWNED_SQL} = 1)"
         )
@@ -548,6 +572,7 @@ class GamesDatabase:
             f"COALESCE(SUM(CASE WHEN {_ROMS_OWNED_SQL} > 0 AND {_OWNED_SQL} = 0 "
             "THEN 1 ELSE 0 END), 0) AS partial_games "
             "FROM games g WHERE g.system_id = ? "
+            f"AND {_ONE_ROW_PER_SET} "
             "AND (COALESCE(g.catalog_source, 'dat') != 'wishlist' OR "
             f"{_OWNED_SQL} = 1)"
         )
@@ -604,13 +629,55 @@ class GamesDatabase:
         """All verified owned files currently filed for one catalog game."""
         with self.connect() as conn:
             rows = conn.execute(
-                "SELECT o.id, o.rom_id, o.path, o.size, o.sha1, o.imported_at, r.name AS rom_name "
+                "SELECT o.id, o.rom_id, o.path, o.size, o.sha1, o.imported_at, r.name AS rom_name, "
+                "r.alt_group AS alt_group "
                 "FROM game_owned_files o "
                 "JOIN game_roms r ON r.id = o.rom_id "
                 "WHERE r.game_id = ? ORDER BY r.id",
                 (game_id,),
             ).fetchall()
         return [dict(row) for row in rows]
+
+    def disc_set_games(self, game_id: int) -> list[dict]:
+        """the discs of the multi-disc game ``game_id`` is part of, in order
+        ({id, name, disc_number}); just the game itself when it isn't one"""
+        with self.connect() as conn:
+            row = conn.execute("SELECT id, name, system_id, disc_set, disc_number FROM games WHERE id = ?",
+                               (int(game_id),)).fetchone()
+            if row is None:
+                return []
+            if not row["disc_set"]:
+                return [{"id": int(row["id"]), "name": row["name"], "disc_number": 0}]
+            rows = conn.execute(
+                "SELECT id, name, disc_number FROM games WHERE system_id = ? AND disc_set = ? "
+                "ORDER BY disc_number, id", (row["system_id"], row["disc_set"])).fetchall()
+        return [{"id": int(r["id"]), "name": r["name"], "disc_number": int(r["disc_number"] or 0)} for r in rows]
+
+    def owned_files_for_set(self, game_id: int) -> list[dict]:
+        """the owned files of the whole game: every disc's, disc by disc (a
+        multi-disc game launches with them all), one per alt group"""
+        files: list[dict] = []
+        for disc in self.disc_set_games(game_id):
+            seen: set = set()
+            for f in self.owned_files_for_game(disc["id"]):
+                key = f.get("alt_group") or f"r{f['rom_id']}"
+                if key in seen:
+                    continue
+                seen.add(key)
+                files.append({**f, "disc_number": disc["disc_number"]})
+        return files
+
+    def disc_is_owned(self, game_id: int) -> bool:
+        """this one catalog game's roms are all filed (one disc of a set on
+        its own; game_is_owned answers for the whole set)"""
+        with self.connect() as conn:
+            row = conn.execute(
+                f"SELECT (SELECT COUNT(DISTINCT {_REQ}) FROM game_roms r WHERE r.game_id = ?) AS total, "
+                f"(SELECT COUNT(DISTINCT {_REQ}) FROM game_owned_files o JOIN game_roms r ON r.id = o.rom_id "
+                "WHERE r.game_id = ?) AS owned",
+                (int(game_id), int(game_id)),
+            ).fetchone()
+        return bool(row and row["total"] and row["owned"] == row["total"])
 
     def game_is_owned(self, game_id: int) -> bool:
         """True when the game's FULL rom set is filed (Boulder's rule).
@@ -1128,11 +1195,71 @@ class GamesDatabase:
 # count_search_games, system_stats and game_is_owned so the verdict can
 # never drift between surfaces. They interpolate into SQL as constants —
 # they are this module's own text, never user input.
-_ROMS_TOTAL_SQL = "(SELECT COUNT(*) FROM game_roms r WHERE r.game_id = g.id)"
-_ROMS_OWNED_SQL = (
-    "(SELECT COUNT(*) FROM game_owned_files o "
-    "JOIN game_roms r ON r.id = o.rom_id WHERE r.game_id = g.id)"
+_DISC_TOKEN_RE = re.compile(r"\s*\(Disc\s*(\d+)\)", re.IGNORECASE)
+# one cartridge image in another byte order: any one of them is the game
+_ALT_EXTS = {"z64", "v64", "n64"}
+
+
+def refresh_catalog_groups(conn: sqlite3.Connection, system_id: int | None = None) -> None:
+    """work out the disc sets and the alt rom groups from the names: a DAT
+    lists each disc of a PlayStation game as its own game ("... (Disc 2)"),
+    and an N64 cart as .z64 and .v64 (#v9)"""
+    where, params = ("WHERE system_id = ?", (int(system_id),)) if system_id is not None else ("", ())
+    updates = []
+    for gid, name in conn.execute(f"SELECT id, name FROM games {where}", params).fetchall():
+        m = _DISC_TOKEN_RE.search(name or "")
+        if m:
+            disc_set = re.sub(r"\s+", " ", _DISC_TOKEN_RE.sub("", name, count=1)).strip()
+            updates.append((disc_set, int(m.group(1)), int(gid)))
+        else:
+            updates.append((None, 0, int(gid)))
+    conn.executemany("UPDATE games SET disc_set = ?, disc_number = ? WHERE id = ?", updates)
+    rom_where = ("WHERE game_id IN (SELECT id FROM games WHERE system_id = ?)", (int(system_id),)) \
+        if system_id is not None else ("", ())
+    by_stem: dict = {}
+    for rid, gid, name in conn.execute(f"SELECT id, game_id, name FROM game_roms {rom_where[0]}",
+                                       rom_where[1]).fetchall():
+        stem, _, ext = str(name).rpartition(".")
+        if stem and ext.lower() in _ALT_EXTS:
+            by_stem.setdefault((int(gid), stem), []).append(int(rid))
+    alt = []
+    for (_gid, stem), rids in by_stem.items():
+        group = f"{stem}#cart" if len(rids) > 1 else None
+        alt.extend((group, rid) for rid in rids)
+    conn.executemany("UPDATE game_roms SET alt_group = ? WHERE id = ?", alt)
+
+
+# a requirement: a rom, or its alt group (an N64 cart's .z64 / .v64 / .n64)
+_REQ = "COALESCE(r.alt_group, 'r' || r.id)"
+# a disc of a multi-disc game counts with its whole set: the set is the game
+_ROMS_TOTAL_SQL = (
+    "(CASE WHEN g.disc_set IS NULL THEN "
+    f"(SELECT COUNT(DISTINCT {_REQ}) FROM game_roms r WHERE r.game_id = g.id) "
+    f"ELSE (SELECT COUNT(DISTINCT {_REQ}) FROM games gs JOIN game_roms r ON r.game_id = gs.id "
+    "WHERE gs.system_id = g.system_id AND gs.disc_set = g.disc_set) END)"
 )
+_ROMS_OWNED_SQL = (
+    "(CASE WHEN g.disc_set IS NULL THEN "
+    f"(SELECT COUNT(DISTINCT {_REQ}) FROM game_owned_files o "
+    "JOIN game_roms r ON r.id = o.rom_id WHERE r.game_id = g.id) "
+    f"ELSE (SELECT COUNT(DISTINCT {_REQ}) FROM games gs JOIN game_roms r ON r.game_id = gs.id "
+    "JOIN game_owned_files o ON o.rom_id = r.id "
+    "WHERE gs.system_id = g.system_id AND gs.disc_set = g.disc_set) END)"
+)
+# a set's discs, and how many are fully filed
+_DISCS_TOTAL_SQL = (
+    "(CASE WHEN g.disc_set IS NULL THEN 0 ELSE (SELECT COUNT(*) FROM games gs "
+    "WHERE gs.system_id = g.system_id AND gs.disc_set = g.disc_set) END)"
+)
+_DISCS_OWNED_SQL = (
+    "(CASE WHEN g.disc_set IS NULL THEN 0 ELSE (SELECT COUNT(*) FROM games gs "
+    "WHERE gs.system_id = g.system_id AND gs.disc_set = g.disc_set "
+    f"AND (SELECT COUNT(DISTINCT {_REQ}) FROM game_roms r WHERE r.game_id = gs.id) > 0 "
+    f"AND (SELECT COUNT(DISTINCT {_REQ}) FROM game_owned_files o JOIN game_roms r ON r.id = o.rom_id "
+    f"WHERE r.game_id = gs.id) = (SELECT COUNT(DISTINCT {_REQ}) FROM game_roms r WHERE r.game_id = gs.id)) END)"
+)
+# the library lists a multi-disc game once, by its first disc
+_ONE_ROW_PER_SET = "COALESCE(g.disc_number, 0) <= 1"
 _OWNED_SQL = (
     f"CASE WHEN {_ROMS_TOTAL_SQL} > 0 AND {_ROMS_OWNED_SQL} = {_ROMS_TOTAL_SQL} "
     "THEN 1 ELSE 0 END"

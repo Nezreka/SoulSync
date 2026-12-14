@@ -398,6 +398,21 @@ _PC_RELEASE_RE = re.compile(
 )
 
 
+_DISC_NO_RE = re.compile(r"\b(?:disc|disk|cd)\s*[-_ ]?(\d{1,2})\b", re.IGNORECASE)
+
+
+def _other_disc(release_title: str, filename: str, game_name: str) -> bool:
+    """the wanted game is one disc of a set ("... (Disc 2)") and the release
+    says it's another disc. the title check drops bracketed tags, so the
+    search for Disc 2 took Disc 1 again. a release that names no disc (the
+    whole game in one archive) is not refused: verifying files what's in it"""
+    wanted = _DISC_NO_RE.search(game_name or "")
+    if not wanted:
+        return False
+    have = _DISC_NO_RE.search(release_title or "") or _DISC_NO_RE.search(filename or "")
+    return bool(have) and int(have.group(1)) != int(wanted.group(1))
+
+
 def _not_the_game_itself(text: str, game_name: str) -> bool:
     """a demo / kiosk / preview / prototype release, for a wish that isn't one"""
     return bool(_NOT_THE_GAME_RE.search(text or "")) and not _NOT_THE_GAME_RE.search(game_name or "")
@@ -671,6 +686,11 @@ def evaluate_and_rank_candidates(
             if not _title_matches_game(cand.release_title, game_name, system_code):
                 cand.accepted = False
                 cand.reject_reason = "release title does not match wanted game"
+                deduped.append(cand)
+                continue
+            if _other_disc(cand.release_title, cand.filename or "", game_name):
+                cand.accepted = False
+                cand.reject_reason = "another disc of the game"
                 deduped.append(cand)
                 continue
 

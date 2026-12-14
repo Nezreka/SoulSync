@@ -22,13 +22,17 @@ export function ownedState(
 }
 
 export function ownedLabel(
-  item: Pick<GamesLibraryItem, 'owned' | 'roms_owned' | 'roms_total'>,
+  item: Pick<GamesLibraryItem, 'owned' | 'roms_owned' | 'roms_total'> &
+    Partial<Pick<GamesLibraryItem, 'disc_count' | 'discs_owned'>>,
 ): string {
   switch (ownedState(item)) {
     case 'owned':
-      return 'Owned';
+      return item.disc_count && item.disc_count > 1 ? `Owned · ${item.disc_count} discs` : 'Owned';
     case 'partial':
-      return `${item.roms_owned} of ${item.roms_total} roms`;
+      // a multi-disc game counts its discs, not their rom files
+      return item.disc_count && item.disc_count > 1
+        ? `${item.discs_owned ?? 0} of ${item.disc_count} discs`
+        : `${item.roms_owned} of ${item.roms_total} roms`;
     default:
       return 'Missing';
   }

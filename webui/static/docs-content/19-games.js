@@ -79,6 +79,12 @@ Play needs the **game host**, the program that runs a game on your server and st
 
 A game waits at its first frame until you're watching, so nothing (the intro included) plays before your screen is ready.
 
+## Multi-disc games
+
+A game on several discs (Final Fantasy IX, Resident Evil) is one game. The library lists it once with its disc count, the Wishlist gets every disc (each verified on its own) and shows how many are filed, and it counts as owned when all of them are. Play starts with every disc loaded: when the game asks for the next one, switch discs from the play screen and carry on with the same save.
+
+An N64 cartridge in any byte order (.z64, .v64, .n64) is the same game: one of them is all it needs.
+
 ## Sessions
 
 Each game you play is a **session** on the server.

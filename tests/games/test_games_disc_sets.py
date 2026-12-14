@@ -1,0 +1,134 @@
+"""A multi-disc game is one game, and an N64 cart is one rom in any byte order.
+
+A Redump DAT lists each disc of a PlayStation game as its own game ("Final
+Fantasy IX (USA, Canada) (Disc 2)"): a wish for FF IX took Disc 1, called
+itself fulfilled, and the library showed four games. An N64 DAT lists a cart
+as .z64 and .v64: GoldenEye with its .z64 filed read "partial" and never
+showed under Owned. Schema v9 groups both (games.disc_set, game_roms.alt_group).
+"""
+
+from __future__ import annotations
+
+import hashlib
+
+
+import pytest
+
+from core.games.acquisition import GamesAcquisition
+from core.games.organization import launch_files_by_disc, maybe_write_multidisc_m3u
+from core.games.search import GameSearchCandidate, _other_disc
+from core.games.service import GamesLibrary
+
+
+def _rom(name, seed=None):
+    data = (name if seed is None else f"{name}{seed}").encode()
+    return {"name": name, "size": len(data), "sha1": hashlib.sha1(data).hexdigest()}
+
+
+@pytest.fixture()
+def lib(tmp_path):
+    lib = GamesLibrary(str(tmp_path / "games.db"), art_cache_dir=tmp_path / "art")
+    psx = lib.db.upsert_system("psx", "Sony PlayStation", dat_source="redump")
+    ff9 = [f"Final Fantasy IX (USA, Canada) (Disc {n})" for n in (1, 2, 3, 4)]
+    ff9_rev = [f"Final Fantasy IX (USA, Canada) (Disc {n}) (Rev 1)" for n in (1, 2)]
+    lib.db.replace_system_catalog(psx, [
+        {"name": n, "region": "USA", "roms": [_rom(n + ".bin"), _rom(n + ".cue")]} for n in ff9 + ff9_rev
+    ] + [{"name": "Tomba! (USA)", "region": "USA", "roms": [_rom("Tomba! (USA).bin")]}])
+    n64 = lib.db.upsert_system("n64", "Nintendo 64")
+    lib.db.replace_system_catalog(n64, [{"name": "GoldenEye 007 (USA)", "region": "USA", "roms": [
+        _rom("GoldenEye 007 (USA).z64"), _rom("GoldenEye 007 (USA).v64")]}])
+    return lib
+
+
+def _gid(lib, name):
+    with lib.db.connect() as conn:
+        return int(conn.execute("SELECT id FROM games WHERE name = ?", (name,)).fetchone()[0])
+
+
+def _own(lib, game_id, tmp_path, only=None):
+    """file the roms of one catalog game (only those whose name contains ``only``)"""
+    with lib.db.connect() as conn:
+        for rom in conn.execute("SELECT id, name FROM game_roms WHERE game_id = ?", (game_id,)).fetchall():
+            if only and only not in rom["name"]:
+                continue
+            path = tmp_path / "lib" / rom["name"]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x")
+            conn.execute("INSERT INTO game_owned_files (rom_id, path, size, sha1) VALUES (?, ?, 1, 'x')",
+                         (rom["id"], str(path)))
+        conn.commit()
+
+
+def test_a_cart_in_one_byte_order_is_owned(lib, tmp_path):
+    ge = _gid(lib, "GoldenEye 007 (USA)")
+    _own(lib, ge, tmp_path, only=".z64")
+    assert lib.db.game_is_owned(ge)
+    page = lib.library_page(owned=True, page=1, per_page=50)
+    assert [i["name"] for i in page["items"]] == ["GoldenEye 007 (USA)"]
+
+
+def test_a_disc_set_is_one_game_owned_only_whole(lib, tmp_path):
+    d1 = _gid(lib, "Final Fantasy IX (USA, Canada) (Disc 1)")
+    _own(lib, d1, tmp_path)
+    assert not lib.db.game_is_owned(d1)
+    for n in (2, 3, 4):
+        _own(lib, _gid(lib, f"Final Fantasy IX (USA, Canada) (Disc {n})"), tmp_path)
+    assert lib.db.game_is_owned(d1)
+    # the library lists the set once, by its name, with its discs
+    items = lib.library_page(page=1, per_page=50, system="psx")["items"]
+    sets = [i for i in items if i["name"].startswith("Final Fantasy IX")]
+    assert {i["name"] for i in sets} == {"Final Fantasy IX (USA, Canada)",
+                                         "Final Fantasy IX (USA, Canada) (Rev 1)"}
+    ff9 = next(i for i in sets if i["name"] == "Final Fantasy IX (USA, Canada)")
+    assert (ff9["disc_count"], ff9["discs_owned"], ff9["owned"]) == (4, 4, True)
+
+
+def test_play_loads_every_disc_in_order(lib, tmp_path):
+    for n in (2, 1):
+        _own(lib, _gid(lib, f"Final Fantasy IX (USA, Canada) (Disc {n})"), tmp_path)
+    d2 = _gid(lib, "Final Fantasy IX (USA, Canada) (Disc 2)")
+    files = launch_files_by_disc(lib.db, d2)
+    # each disc by its sheet, not its track; disc 1 first wherever it starts
+    assert [f.name for f in files] == ["Final Fantasy IX (USA, Canada) (Disc 1).cue",
+                                       "Final Fantasy IX (USA, Canada) (Disc 2).cue"]
+    m3u = maybe_write_multidisc_m3u(lib.db, d2)
+    assert m3u is not None and m3u.read_text().splitlines() == [f.name for f in files]
+
+
+def test_a_set_wish_searches_every_missing_disc(lib, tmp_path):
+    d1 = _gid(lib, "Final Fantasy IX (USA, Canada) (Disc 1)")
+    _own(lib, d1, tmp_path)
+    asked: list = []
+
+    def soulseek(queries, system_code):
+        # a search names no disc: the sources answer with every disc they have
+        asked.append(queries)
+        return ([GameSearchCandidate(source="soulseek", release_title=f"Final Fantasy IX (USA) (Disc {n})",
+                                     ref_key=f"soulseek:u:ff9-{n}", username="u",
+                                     filename=f"Final Fantasy IX (USA) (Disc {n}).chd", size_bytes=700_000_000,
+                                     peer_score=5.0) for n in (1, 2, 3, 4)], [])
+
+    acq = GamesAcquisition(lib.db, lib.settings, prowlarr_searcher=lambda q, s, sources=None: ([], []),
+                           soulseek_searcher=soulseek,
+                           soulseek_grabber=lambda c: {"ok": True, "client_ref": c.ref_key, "client_id": "slskd"})
+    wish = acq.add_wishlist_item(d1)
+    assert wish["status"] != "fulfilled"
+    out = acq.search_and_grab(wish["id"])
+    assert out["outcome"] == "grabbed"
+    got = sorted(d["game_id"] for d in out["downloads"])
+    assert got == sorted(_gid(lib, f"Final Fantasy IX (USA, Canada) (Disc {n})") for n in (2, 3, 4))
+    assert "1 of 4 discs" in out["wishlist"]["last_result"]
+    # each disc's download is that disc's file, never another disc's
+    names = {d["game_id"]: d["filename"] for d in out["downloads"]}
+    for n in (2, 3, 4):
+        assert names[_gid(lib, f"Final Fantasy IX (USA, Canada) (Disc {n})")] == f"Final Fantasy IX (USA) (Disc {n}).chd"
+
+
+def test_the_search_for_one_disc_refuses_another():
+    wanted = "Final Fantasy IX (USA, Canada) (Disc 2)"
+    assert _other_disc("Final Fantasy IX (USA) (Disc 1)", "", wanted)
+    assert not _other_disc("Final Fantasy IX (USA) (Disc 2)", "", wanted)
+    # the whole game in one archive: verification files what's in it
+    assert not _other_disc("Final Fantasy IX (USA)", "", wanted)
+    assert not _other_disc("Tekken 3 (USA) (Disc 1)", "", "Tekken 3 (USA)")
+

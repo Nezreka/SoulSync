@@ -26,6 +26,10 @@ CREATE TABLE IF NOT EXISTS games (
     region TEXT,
     revision TEXT,
     catalog_source TEXT NOT NULL DEFAULT 'dat',
+    -- a disc of a multi-disc game: the set's name (the DAT name without its
+    -- "(Disc N)") and the disc's number. NULL / 0 for a single disc or a cart
+    disc_set TEXT,
+    disc_number INTEGER NOT NULL DEFAULT 0,
     UNIQUE (system_id, name)
 );
 
@@ -37,6 +41,9 @@ CREATE TABLE IF NOT EXISTS game_roms (
     crc32 TEXT,
     md5 TEXT,
     sha1 TEXT,
+    -- roms that are one requirement in another form (an N64 cart as .z64,
+    -- .v64 or .n64): any one of the group owns it. NULL: the rom is its own
+    alt_group TEXT,
     UNIQUE (game_id, name)
 );
 

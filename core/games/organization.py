@@ -219,32 +219,58 @@ def _extract_result_to(result: ScanResult, dest: Path) -> None:
         raise
 
 
+# what a core loads for one disc: its sheet or its image, never a track of it
+_LAUNCH_EXT_ORDER = (".m3u", ".cue", ".gdi", ".chd", ".iso", ".rvz", ".gcz", ".cso", ".pbp", ".img", ".bin")
+
+
+def launch_files_by_disc(db: GamesDatabase, game_id: int) -> list[Path]:
+    """the file a core loads for each owned disc of the game, disc by disc: a
+    disc filed as .cue + .bin tracks is its .cue. a multi-disc game is every
+    disc of its set (a DAT lists each disc as its own game)"""
+    by_disc: dict[tuple, list[Path]] = {}
+    for row in db.owned_files_for_set(game_id):
+        if row.get("path"):
+            # a disc is its catalog game's disc (a Redump set), or the disc a
+            # rom's own name says (a DAT that lists the discs as one game's roms)
+            m = re.search(r"\(Disc\s*(\d+)\)", str(row.get("rom_name") or ""), re.IGNORECASE)
+            key = (int(row.get("disc_number") or 0), int(m.group(1)) if m else 0)
+            by_disc.setdefault(key, []).append(Path(row["path"]))
+    picks: list[Path] = []
+    for disc in sorted(by_disc):
+        files = list(dict.fromkeys(by_disc[disc]))
+        files.sort(key=lambda p: (_LAUNCH_EXT_ORDER.index(p.suffix.lower())
+                                  if p.suffix.lower() in _LAUNCH_EXT_ORDER else len(_LAUNCH_EXT_ORDER), p.name))
+        picks.append(files[0])
+    return picks
+
+
 def maybe_write_multidisc_m3u(db: GamesDatabase, game_id: int) -> Path | None:
     """Write/update a unified ``.m3u`` playlist when a multi-disc game has >=2 discs filed.
 
     Per docs/design-games.md §9, libretro cores key memory-card/SRAM files to
     the loaded path, so launching an ``.m3u`` keeps one save across all discs.
+    The discs are the set's (each disc its own catalog game), in order; a
+    disc in another folder is listed by its relative path.
     """
     game = db.get_game(game_id)
     if not game or not is_disc_system(game.get("system")):
         return None
-    roms = db.roms_for_game(game_id)
-    if len(roms) < 2:
-        return None
-    owned = db.owned_files_for_game(game_id)
-    if len(owned) < 2:
-        return None
-    paths = list(dict.fromkeys(Path(row["path"]) for row in owned if row.get("path")))
+    paths = launch_files_by_disc(db, game_id)
     if len(paths) < 2:
         return None
     parent = paths[0].parent
-    if any(p.parent != parent for p in paths):
-        return None
     if not parent.is_dir():
         return None
-    m3u_stem = sanitize_component(clean_game_title(game["name"])) or f"game_{game_id}"
+    discs = db.disc_set_games(game_id)
+    set_name = discs[0]["name"] if discs else game["name"]
+    m3u_stem = sanitize_component(clean_game_title(set_name)) or f"game_{game_id}"
     m3u_path = parent / f"{m3u_stem}.m3u"
-    lines = [p.name for p in paths]
+    lines = []
+    for p in paths:
+        try:
+            lines.append(p.name if p.parent == parent else os.path.relpath(p, parent))
+        except ValueError:  # another drive (Windows): the whole path
+            lines.append(str(p))
     m3u_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return m3u_path
 
