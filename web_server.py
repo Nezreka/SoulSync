@@ -26468,6 +26468,11 @@ _cfg_cov(get_database=get_database, config_manager=config_manager,
          media_server_engine_getter=lambda: media_server_engine)
 app.register_blueprint(_bp_cov())
 
+# the server comparison: counts side by side, unlinked tracks, linking (#2722 #2723)
+from api.library_reconcile import configure as _cfg_recon, create_blueprint as _bp_recon
+_cfg_recon(get_database=get_database, media_server_engine_getter=lambda: media_server_engine)
+app.register_blueprint(_bp_recon())
+
 # live folder watching: what is watched and how (Settings > Library > Folders)
 from api.folder_watch import create_blueprint as _bp_folder_watch
 app.register_blueprint(_bp_folder_watch())

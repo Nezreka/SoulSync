@@ -175,6 +175,10 @@ Each folder is one of these:
 
 Navidrome doesn't say which folders it uses, so its folders are worked out from its track paths. If Navidrome sends paths that start at the artist folder, turn on **Report Real Path** for the SoulSync user.
 
+### Server comparison
+
+**Server Comparison** (Tools, admins): SoulSync's artist, album and track counts beside your media server's, the difference, and when each side was measured. A count the server can't give says Not available, never 0. Every comparison is kept, and a deep scan or full refresh keeps SoulSync's counts before and after it. **Read the Server** lists every track the server has; then **Not linked** shows SoulSync tracks the server's id was never recorded for, and **Only on the server** shows the server's tracks SoulSync has no link to. **Find Matches** says what each unlinked track is on the server (the same file, one of several, or nothing), and **Link** writes the same ones only. Files, tags and other servers' links are never changed.
+
 ### Folder overrides
 
 When SoulSync can't work out a folder on its own (two mounts that share no folder names), open **SoulSync sees it somewhere else** on that row, type the folder as SoulSync sees it, press **Try it** to sample it, then **Save**. That saves a folder override. Every media server path SoulSync turns into its own asks the overrides first, then what it learned itself. The longest matching folder wins, and an override whose folder is missing is skipped. An override only renames a folder: the drive still has to be mounted into SoulSync.

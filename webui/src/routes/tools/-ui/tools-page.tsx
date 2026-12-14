@@ -27,6 +27,7 @@ import { LeavingSoonCard } from './leaving-soon';
 import { MaintenanceHero } from './maintenance-hero';
 import { DbUpdaterCard, DuplicateCleanerCard, ReconcileIdsCard } from './scanning-cards';
 import { BackupManagerCard, MediaScanCard, MetadataUpdaterCard } from './server-cards';
+import { ServerCompareCard } from './server-compare-card';
 import { TagFillsCard } from './tag-fills-card';
 import { ToolsSection } from './tool-card';
 import {
@@ -252,6 +253,7 @@ function MusicToolSections({ isAdmin }: { isAdmin: boolean }) {
         <DuplicateCleanerCard />
         <MediaScanCard />
         <FileLocationsCard />
+        <ServerCompareCard />
       </ToolsSection>
 
       <ToolsSection

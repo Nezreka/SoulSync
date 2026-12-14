@@ -429,6 +429,11 @@ class DatabaseUpdateWorker:
         except Exception as e:
             logger.debug("scan history: no database (%s)", e)
         started = scan_history.record_start(db, server, kind) if db is not None else None
+        # a deep scan or full refresh keeps SoulSync's counts before and after,
+        # for the server comparison (#2722)
+        if db is not None and kind in ('deep', 'full'):
+            from core.library.server_reconcile import snapshot_soulsync
+            snapshot_soulsync(db, server, f'{kind}_before')
         outcome = 'failed'
         try:
             body()
@@ -450,6 +455,9 @@ class DatabaseUpdateWorker:
                     scan_history.record_start(db, server, ended_as)
                 scan_history.record_end(db, server, ended_as, started, outcome,
                                         self._history_error if outcome == 'failed' else None)
+                if outcome == 'success' and ended_as in ('deep', 'full'):
+                    from core.library.server_reconcile import snapshot_soulsync
+                    snapshot_soulsync(db, server, f'{ended_as}_after')
 
     def _run_update(self):
         try:
