@@ -362,7 +362,7 @@ def test_web_server_copies_agree(cfg, monkeypatch, modes):
     assert web_server._sanitize_context_values(context) == sanitize_context_values(context)
     for artist, album in (("AC/DC", "Live: Are You Ready?"), ("The Beatles", "The Beatles"),
                           ("The Notorious B.I.G.", "Ready to Die"), ("Kendrick Lamar", "DAMN.")):
-        ctx = {"artist": artist, "albumartist": artist, "album": album, "title": "Re**?Mix",
+        ctx = {"artist": artist, "albumartist": artist, "album": album, "title": "Re**Mix?",
                "track_number": 1, "disc_number": 1, "year": "1990"}
         for template in (LIDARR, "${albumartisttheletter}/${albumartistthe}/$album"):
             assert web_server._apply_path_template(template, ctx) == apply_path_template(template, ctx)
@@ -823,3 +823,37 @@ def test_track_title_trim_is_only_the_titles(cfg):
                "disc_number": 1, "year": "2001"}
     assert apply_path_template("$albumartist/$album/${title} - $title", context) == "Who!/Why!/What - What"
     assert apply_path_template("$albumartist/$album/$track - $title", {**context, "title": "?"}) == "Who!/Why!/01 -"
+
+
+# ── web_server's m3u folder ─────────────────────────────────────────────────
+
+def _m3u_folder_is_the_import_folder(cfg, monkeypatch, template, ctx):
+    import web_server
+    monkeypatch.setattr(web_server, "config_manager", cfg)
+    cfg.values["file_organization.templates"] = {"album_path": template}
+    assert (web_server._get_file_path_from_template(ctx, "album_path")[0]
+            == import_paths.get_file_path_from_template(ctx, "album_path")[0])
+
+
+@_BOTH_MODES
+@pytest.mark.parametrize("album", ["-DISCO2", "void();", "RE-RE-RE-", "Rio -",
+                                   "Best of Casiopea -Alfa Collection-", "( )", "Live - - Unplugged"])
+@pytest.mark.parametrize("template", [LIDARR, _ALBUM_FOLDER, "$albumartist/[$year] $album {$quality}/$track - $title"])
+def test_web_server_m3u_folder_is_the_albums_folder(cfg, monkeypatch, modes, album, template):
+    # both builders tidy only the template's own text, so a name's own dashes and brackets stay
+    cfg.values.update(modes)
+    _m3u_folder_is_the_import_folder(cfg, monkeypatch, template, {
+        "artist": "HEALTH", "albumartist": "HEALTH", "album": album, "title": "In Heat",
+        "track_number": 1, "disc_number": 1, "year": "2010", "quality": ""})
+
+
+@pytest.mark.parametrize("template", ["$album/Disc ${disc}/$track - $title", "$album/${discnum}/$track - $title",
+                                      "$album/$media $disc/$track - $title", "$album/$cdnum/$track - $title"])
+@pytest.mark.parametrize("media, total, disc", [
+    ([None, None, "CD"], 3, 3),  # one medium, numbered 3: one disc
+    (["CD", "Digital Media"], 2, 2), ([], 1, 1),
+])
+def test_web_server_disc_variables_follow_the_medium_count(cfg, monkeypatch, template, media, total, disc):
+    _m3u_folder_is_the_import_folder(cfg, monkeypatch, template, {
+        "artist": "Drake", "albumartist": "Drake", "album": "Views", "title": "Side C", "track_number": 1,
+        "disc_number": disc, "total_discs": total, "media": media, "year": "2016"})

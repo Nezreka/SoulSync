@@ -689,6 +689,11 @@ def _lidarr_track_title(title: str, modes: tuple) -> str:
     return _lidarr_clean_text(str(title).rstrip(_TRACK_TITLE_TRIM), modes)
 
 
+def lidarr_track_title(title: str) -> str:
+    """``_lidarr_track_title`` with the configured naming modes."""
+    return _lidarr_track_title(title, _naming_modes())
+
+
 def _lidarr_clean_text(value: str, modes: tuple) -> str:
     lookalikes, colon, _symbols = modes
     text = str(value).strip()
@@ -1015,7 +1020,8 @@ _ARTIST_FACT_RE = re.compile(
     r"\$\{?(?:albumartist|artist)(?:disambiguation|country|genre|info|composite|clash)(?![a-z])")
 
 
-def apply_artist_facts(template: str, album_artist: str, track_artist: str, context: dict) -> str:
+def apply_artist_facts(template: str, album_artist: str, track_artist: str, context: dict,
+                       hold=None) -> str:
     """Fill $albumartist{disambiguation,country,genre,info,composite,clash} and
     the $artist... set for the track artist.
 
@@ -1023,8 +1029,9 @@ def apply_artist_facts(template: str, album_artist: str, track_artist: str, cont
     disambiguation, else country and genre together ("US Rock"). clash is info, but
     only when another artist in the library has the same name, so unique
     artists keep a plain folder. all of it comes from what enrichment
-    stored; an artist the library doesn't know renders nothing."""
-    return _apply_artist_facts(template, album_artist, track_artist, context, None)
+    stored; an artist the library doesn't know renders nothing. ``hold``
+    puts each value in as a render's held mark."""
+    return _apply_artist_facts(template, album_artist, track_artist, context, None, hold)
 
 
 def _apply_artist_facts(template: str, album_artist: str, track_artist: str, context: dict,

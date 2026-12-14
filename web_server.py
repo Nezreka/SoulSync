@@ -185,13 +185,20 @@ from core.wishlist.state import (
 from core.imports.album_naming import resolve_album_group as _resolve_album_group
 from core.imports.paths import artist_letter as _shared_artist_letter
 from core.imports.paths import (
+    _HeldValues,
+    _naming_modes,
+    _split_rendered_path,
     apply_artist_facts,
     apply_content_rating,
     colon_replacement_mode,
     illegal_character_replacement_mode,
+    is_multi_disc,
     lidarr_clean_value,
+    lidarr_track_title,
+    medium_count,
     replace_lidarr_characters,
     substitute_lookalikes,
+    template_uses_disc_family,
     title_the,
     unicode_substitution_enabled,
 )
@@ -16262,18 +16269,22 @@ def _get_album_type_display(raw_type, track_count) -> str:
     return 'Album'
 
 
-def _apply_path_template(template: str, context: dict) -> str:
+def _apply_path_template(template: str, context: dict, held=None) -> str:
     """
     Apply template to build file path.
 
     Args:
         template: Template string like "$artist/$album/$track - $title"
         context: Dict with values like {'artist': 'Drake', 'album': 'Scorpion', ...}
+        held: the render's held values (core.imports.paths); None puts them back here.
 
     Returns:
         Processed path string
     """
     import re
+    own_held = held is None
+    if own_held:
+        held = _HeldValues()
     # Sanitize context values BEFORE template substitution
     # This prevents '/' in metadata from creating unintended path components
     clean_context = _sanitize_context_values(context)
@@ -16327,8 +16338,12 @@ def _apply_path_template(template: str, context: dict) -> str:
     # "CD02" etc. when the album has 2+ discs, empty string otherwise.
     # Empty output collapses gracefully via the trailing double-dash cleanup
     # regex, so single-disc albums don't end up with "CD01" in every name.
-    _total_discs = int(clean_context.get('total_discs', 1) or 1)
+    # a known medium count decides, as in core/imports/paths.py
+    _medium_count = medium_count(context.get('media'))
+    _total_discs = (_medium_count if _medium_count is not None
+                    else int(clean_context.get('total_discs', 1) or 1))
     _disc_number = int(clean_context.get('disc_number', 1) or 1)
+    _multi_disc = is_multi_disc(context.get('media'), _total_discs, _disc_number)
     cdnum_value = f"CD{_disc_number:02d}" if _total_discs > 1 else ''
     # $media: the disc's format, the same rule as core/imports/paths.py
     from core.imports.paths import media_value
@@ -16359,8 +16374,14 @@ def _apply_path_template(template: str, context: dict) -> str:
         letter_artist_name = clean_context.get('artist', 'U')
     artist_letter_value = _shared_artist_letter(letter_artist_name)
 
+    # lidarr style trims a title's trailing ' .?' first, as core.imports.paths does
+    title_value = clean_context.get('title', 'Unknown Track')
+    raw_title = context.get('title')
+    if illegal_character_replacement_mode() == 'lidarr' and isinstance(raw_title, str) and raw_title:
+        title_value = lidarr_track_title(raw_title)
+
     # #1859: shared with core.imports.paths, before $albumartist eats the prefix
-    result = apply_artist_facts(result, album_artist_value, context.get('artist'), context)
+    result = apply_artist_facts(result, album_artist_value, context.get('artist'), context, held.hold)
 
     # Support ${var} delimited syntax (e.g. ${albumtype}s → Albums)
     # Must run before $var replacements to prevent partial matching
@@ -16375,11 +16396,12 @@ def _apply_path_template(template: str, context: dict) -> str:
         'artistletter': artist_letter_value,
         'artist': artist_value,
         'album': clean_context.get('album', 'Unknown Album'),
-        'title': clean_context.get('title', 'Unknown Track'),
+        'title': title_value,
         'track': f"{clean_context.get('track_number', 1):02d}",
         'cdnum': cdnum_value,
-        'disc': str(clean_context.get('disc_number', 1)),
-        'discnum': str(clean_context.get('disc_number', 1)),
+        # #981: empty on a single-disc album, as in core.imports.paths
+        'disc': str(_disc_number) if _multi_disc else '',
+        'discnum': str(_disc_number) if _multi_disc else '',
         'year': str(clean_context.get('year', '')),
         'quality': clean_context.get('quality', ''),
         'disambiguation': clean_context.get('disambiguation', ''),
@@ -16388,47 +16410,46 @@ def _apply_path_template(template: str, context: dict) -> str:
         'media': media_value_clean,
     }
     for var_name, val in _bracket_map.items():
-        result = result.replace('${' + var_name + '}', val)
+        result = held.fill(result, '${' + var_name + '}', val)
 
-    result = result.replace('$disambiguation', clean_context.get('disambiguation', ''))
-    result = result.replace('$media', media_value_clean)
+    result = held.fill(result, '$disambiguation', clean_context.get('disambiguation', ''))
+    result = held.fill(result, '$media', media_value_clean)
     # Longest prefix first: $albumartisttheletter, $albumartistthe and
     # $albumartistletter before $albumartist
     if uses_the:
-        result = result.replace('$albumartisttheletter', album_artist_the_letter_value)
-        result = result.replace('$albumartistthe', album_artist_the_value)
-    result = result.replace('$albumartistletter', album_artist_letter_value)
-    result = result.replace('$albumartist', album_artist_value)
-    result = result.replace('$albumtype', clean_context.get('albumtype', 'Album'))
+        result = held.fill(result, '$albumartisttheletter', album_artist_the_letter_value)
+        result = held.fill(result, '$albumartistthe', album_artist_the_value)
+    result = held.fill(result, '$albumartistletter', album_artist_letter_value)
+    result = held.fill(result, '$albumartist', album_artist_value)
+    result = held.fill(result, '$albumtype', clean_context.get('albumtype', 'Album'))
     # This replacer is a hand-maintained copy of core.imports.paths, so a new
     # variable has to be added here too or it survives into the folder name:
     # an album template of "[$year]$atypes $album" put the M3U in a directory
     # literally called "[2019]$atypes Tokyo".
-    result = result.replace('$atypes', clean_context.get('atypes', ''))
-    result = result.replace('$playlist', clean_context.get('playlist_name', ''))
+    result = held.fill(result, '$atypes', clean_context.get('atypes', ''))
+    result = held.fill(result, '$playlist', clean_context.get('playlist_name', ''))
 
     # Medium length variables
-    result = result.replace('$artistletter', artist_letter_value)
-    result = result.replace('$artist', artist_value)
-    result = result.replace('$album', clean_context.get('album', 'Unknown Album'))
-    result = result.replace('$title', clean_context.get('title', 'Unknown Track'))
+    result = held.fill(result, '$artistletter', artist_letter_value)
+    result = held.fill(result, '$artist', artist_value)
+    result = held.fill(result, '$album', clean_context.get('album', 'Unknown Album'))
+    result = held.fill(result, '$title', title_value)
     # $track_disambiguation must replace before $track: it starts with $track,
     # so the shorter replace would otherwise eat its prefix.
-    result = result.replace('$track_disambiguation', clean_context.get('track_disambiguation', ''))
+    result = held.fill(result, '$track_disambiguation', clean_context.get('track_disambiguation', ''))
     # $cdnum must replace before $track to avoid conflict with variables that
     # start with "$c" — no such variable exists today but this ordering
     # mirrors the "longest first" rule used throughout this function.
-    result = result.replace('$cdnum', cdnum_value)
-    result = result.replace('$track', f"{clean_context.get('track_number', 1):02d}")
-    result = result.replace('$year', str(clean_context.get('year', '')))  # Empty string instead of 'Unknown'
+    result = held.fill(result, '$cdnum', cdnum_value)
+    result = held.fill(result, '$track', f"{clean_context.get('track_number', 1):02d}")
+    result = held.fill(result, '$year', str(clean_context.get('year', '')))  # Empty string instead of 'Unknown'
 
     # Clean up extra spaces that might result from empty variables
-    import re
     result = re.sub(r'\s+', ' ', result)  # Multiple spaces to single space
     result = re.sub(r'\s*-\s*-\s*', ' - ', result)  # Clean up double dashes
     result = result.strip()  # Remove leading/trailing spaces
 
-    return result
+    return held.put_back(result) if own_held else result
 
 def _get_file_path_from_template(context: dict, template_type: str = 'album_path') -> tuple:
     """
@@ -16460,77 +16481,15 @@ def _get_file_path_from_template(context: dict, template_type: str = 'album_path
         }
         template = default_templates.get(template_type, '$artist/$album/$track - $title')
 
-    # Apply template
-    full_path = _apply_path_template(template, context)
+    # Apply template, its values held as marks until each component is tidied
+    held = _HeldValues()
+    # the always-on pair starts with $disc: strip it whole first (#2044)
+    template = template.replace('$discnumalways', '').replace('$discalways', '')
+    full_path = _apply_path_template(template, context, held)
 
-    # Split into folder and filename
-    path_parts = full_path.split('/')
-
-    # Handle $quality and $disc: only substituted in the filename (last component).
-    # In folder components they become empty string to prevent album splits
-    # when tracks arrive in mixed qualities or disc numbers in folder names.
-    import re
-    quality_value = context.get('quality', '')
-    disc_value = f"{context.get('disc_number', 1):02d}"
-    disc_value_raw = str(context.get('disc_number', 1))
-
-    if len(path_parts) > 1:
-        folder_parts = path_parts[:-1]
-        filename_base = path_parts[-1]
-
-        # Strip $quality, $discnum, $disc from folder parts and clean up artifacts
-        # $discnum before $disc — longer match first to prevent partial replacement
-        cleaned_folders = []
-        for part in folder_parts:
-            part = part.replace('$quality', '')
-            # the always-on pair starts with $disc: strip it whole first (#2044)
-            part = part.replace('$discnumalways', '').replace('$discalways', '')
-            part = part.replace('$discnum', '')
-            part = part.replace('$disc', '')
-            part = re.sub(r'\s*\[\s*\]', '', part)   # empty []
-            part = re.sub(r'\s*\(\s*\)', '', part)   # empty ()
-            part = re.sub(r'\s*\{\s*\}', '', part)   # empty {}
-            part = re.sub(r'\s*-\s*$', '', part)     # trailing dash
-            part = re.sub(r'^\s*-\s*', '', part)     # leading dash
-            part = re.sub(r'\s+', ' ', part).strip()
-            if part:
-                cleaned_folders.append(part)
-
-        # Substitute $quality, $discnum, $disc in filename only
-        # $discnum before $disc — longer match first
-        filename_base = filename_base.replace('$quality', quality_value)
-        filename_base = filename_base.replace('$discnum', disc_value_raw)
-        filename_base = filename_base.replace('$disc', disc_value)
-        # Clean up empty brackets/parens from any variable that resolved to empty
-        filename_base = re.sub(r'\s*\[\s*\]', '', filename_base)
-        filename_base = re.sub(r'\s*\(\s*\)', '', filename_base)
-        filename_base = re.sub(r'\s*\{\s*\}', '', filename_base)
-        filename_base = re.sub(r'\s*-\s*$', '', filename_base)
-        # Leading dash cleanup — lets $cdnum (and other optional vars) sit at
-        # the start of the filename without leaving a stray "- " when empty.
-        filename_base = re.sub(r'^\s*-\s*', '', filename_base)
-        filename_base = re.sub(r'\s+', ' ', filename_base).strip()
-
-        # Sanitize each folder component
-        sanitized_folders = [_sanitize_filename(part) for part in cleaned_folders]
-        folder_path = os.path.join(*sanitized_folders) if sanitized_folders else ''
-
-        # Sanitize filename
-        filename = _sanitize_filename(filename_base)
-
-        return folder_path, filename
-    else:
-        # Single component, treat as filename — substitute $quality, $discnum, $disc
-        full_path = full_path.replace('$quality', quality_value)
-        full_path = full_path.replace('$discnum', disc_value_raw)
-        full_path = full_path.replace('$disc', disc_value)
-        full_path = re.sub(r'\s*\[\s*\]', '', full_path)
-        full_path = re.sub(r'\s*\(\s*\)', '', full_path)
-        full_path = re.sub(r'\s*\{\s*\}', '', full_path)
-        full_path = re.sub(r'\s*-\s*$', '', full_path)
-        full_path = re.sub(r'^\s*-\s*', '', full_path)
-        full_path = re.sub(r'\s+', ' ', full_path).strip()
-        return '', _sanitize_filename(full_path)
+    # split and tidy as core.imports.paths does, so the m3u folder is the audio's folder
+    return _split_rendered_path(full_path, context, held,
+                                template_uses_disc_family(template), _naming_modes(), template)
 
 # METADATA & COVER ART HELPERS (Ported from downloads.py)
 # ===================================================================
