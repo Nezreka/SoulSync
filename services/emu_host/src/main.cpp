@@ -151,6 +151,8 @@ struct EncodeProfile {
     int b_frames = 0;
     int audio_frame_ms = 10;
     int stream_fps = 60;
+    // the console's exact frame rate (59.94, 50): the video clock runs on it
+    double frame_rate = 0.0;
     int scale_height = 720;
     int bitrate_kbps = 8000;
     bool hls_aac_transcode_active = false;
@@ -212,6 +214,10 @@ static std::vector<uint8_t> base64_decode(const std::string &in) {
 }
 
 /* ── WebRTC Bridge (libdatachannel) ────────────────────────────────────── */
+
+// the RTCP CNAME and stream id both tracks carry (see the track setup)
+static constexpr const char *kStreamCname = "soulsync";
+static constexpr const char *kStreamId = "soulsync-game";
 
 class WebRtcBridge {
 public:
@@ -329,10 +335,13 @@ public:
                     }
                 }
                 constexpr uint32_t kVideoSsrc = 4201;
-                desc.addSSRC(kVideoSsrc, "soulsync-video");
+                // one CNAME and one stream for picture and sound: a browser only
+                // lines up tracks that share both (with the sender reports below);
+                // two names played them apart, the sound behind the picture
+                desc.addSSRC(kVideoSsrc, std::string(kStreamCname), std::string(kStreamId), "video");
                 track->setDescription(desc);
                 auto cfg = std::make_shared<rtc::RtpPacketizationConfig>(
-                    kVideoSsrc, "soulsync-video", static_cast<uint8_t>(pt),
+                    kVideoSsrc, kStreamCname, static_cast<uint8_t>(pt),
                     rtc::H264RtpPacketizer::defaultClockRate);
                 auto h264_pkt = std::make_shared<rtc::H264RtpPacketizer>(
                     rtc::NalUnit::Separator::StartSequence, cfg);
@@ -352,10 +361,10 @@ public:
                     }
                 }
                 constexpr uint32_t kAudioSsrc = 4202;
-                desc.addSSRC(kAudioSsrc, "soulsync-audio");
+                desc.addSSRC(kAudioSsrc, std::string(kStreamCname), std::string(kStreamId), "audio");
                 track->setDescription(desc);
                 auto cfg = std::make_shared<rtc::RtpPacketizationConfig>(
-                    kAudioSsrc, "soulsync-audio", static_cast<uint8_t>(pt),
+                    kAudioSsrc, kStreamCname, static_cast<uint8_t>(pt),
                     rtc::OpusRtpPacketizer::DefaultClockRate);
                 auto opus_pkt = std::make_shared<rtc::OpusRtpPacketizer>(cfg);
                 opus_pkt->addToChain(std::make_shared<rtc::RtcpSrReporter>(cfg));
@@ -662,8 +671,11 @@ private:
 
         // the frame's own number from when it was emulated: a skipped frame
         // leaves a gap in time, not a stream running slow
-        const int64_t pts_90k = static_cast<int64_t>(
-            (index * 90000LL) / std::max(1, profile_.stream_fps));
+        // at the console's own rate (59.94, not 60): the picture's clock and
+        // the sound's (counted in samples) stay together over a long session
+        const double rate = profile_.frame_rate > 1.0 ? profile_.frame_rate
+                                                      : static_cast<double>(std::max(1, profile_.stream_fps));
+        const int64_t pts_90k = static_cast<int64_t>(std::llround(index * 90000.0 / rate));
         yuv_frame_->pts = index;
         frame_index_ = index + 1;
 
@@ -1557,6 +1569,7 @@ private:
             drc_.core_fps = av.timing.fps;
             drc_.stream_fps = av.timing.fps;  // paced at the core's rate: no audio skew to make up
             encode_.stream_fps = std::clamp(static_cast<int>(std::lround(av.timing.fps)), 25, 120);
+            encode_.frame_rate = av.timing.fps;
             frame_period_us_.store(static_cast<int64_t>(1000000.0 / av.timing.fps));
         }
         if (av.timing.sample_rate > 8000.0) core_audio_rate_ = av.timing.sample_rate;

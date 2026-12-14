@@ -18,6 +18,7 @@
 import { type RefObject, useEffect, useRef, useState } from 'react';
 
 import {
+  type GameHostStats,
   type GameHostUnavailable,
   fetchGameWebRtcConfig,
   postGameTelemetry,
@@ -33,6 +34,12 @@ export interface LiveTelemetry {
   jitterMs: number;
   packetLossPct: number;
   bitrateKbps: number;
+  /** frames the browser is getting a second, and how many it dropped or froze on */
+  fps: number;
+  framesDropped: number;
+  freezeCount: number;
+  /** the game host's side: emulation and sent frame rates, per-frame times */
+  host: GameHostStats | null;
 }
 
 // Libretro joypad button bit positions (matches services/emu_host/include/libretro_min.h)
@@ -77,6 +84,18 @@ const GAMEPAD_TO_RETRO_BIT: ReadonlyArray<readonly [number, number]> = [
 
 interface ChromiumReceiver extends RTCRtpReceiver {
   playoutDelayHint?: number;
+}
+
+/** the smallest buffer a receiver allows: a game is played, not watched.
+ *  jitterBufferTarget is the standard one (Firefox, newer Chromium);
+ *  Chromium's own hint alone left Firefox buffering the sound behind */
+function lowLatency(rx: ChromiumReceiver) {
+  rx.playoutDelayHint = 0;
+  try {
+    rx.jitterBufferTarget = 0;
+  } catch {
+    /* an older browser without it */
+  }
 }
 
 interface DualRumbleActuator {
@@ -240,13 +259,12 @@ export function useGamesWebRtc({
         // Recv-only video + audio tracks pinned by server to H.264 + 10ms Opus
         const vTrans = pc.addTransceiver('video', { direction: 'recvonly' });
         const aTrans = pc.addTransceiver('audio', { direction: 'recvonly' });
-        (vTrans.receiver as ChromiumReceiver).playoutDelayHint = 0;
-        (aTrans.receiver as ChromiumReceiver).playoutDelayHint = 0;
+        lowLatency(vTrans.receiver as ChromiumReceiver);
+        lowLatency(aTrans.receiver as ChromiumReceiver);
 
         const remoteStream = new MediaStream();
         pc.ontrack = (ev) => {
-          const rx = ev.receiver as ChromiumReceiver;
-          rx.playoutDelayHint = 0;
+          lowLatency(ev.receiver as ChromiumReceiver);
           remoteStream.addTrack(ev.track);
           const video = videoRef.current;
           if (video) {
@@ -338,6 +356,9 @@ export function useGamesWebRtc({
             let lossPct = 0;
             let decodeMs = 0;
             let bitrateKbps = 0;
+            let fps = 0;
+            let framesDropped = 0;
+            let freezeCount = 0;
 
             report.forEach((stat) => {
               const s = stat as Record<string, unknown>;
@@ -352,6 +373,9 @@ export function useGamesWebRtc({
                 if (lost + recv > 0) {
                   lossPct = Math.round((lost / (lost + recv)) * 1000) / 10;
                 }
+                fps = Math.round(Number(s.framesPerSecond ?? 0) * 10) / 10;
+                framesDropped = Number(s.framesDropped ?? 0);
+                freezeCount = Number(s.freezeCount ?? 0);
                 const totalDec = Number(s.totalDecodeTime ?? 0);
                 const framesDec = Number(s.framesDecoded ?? 0);
                 if (framesDec > 0) {
@@ -367,19 +391,32 @@ export function useGamesWebRtc({
               }
             });
 
-            setLiveTelemetry({
+            const browser = {
               rttMs,
               decodeMs,
               jitterMs,
               packetLossPct: lossPct,
               bitrateKbps,
-            });
+              fps,
+              framesDropped,
+              freezeCount,
+            };
+            setLiveTelemetry((prev) => ({ ...browser, host: prev?.host ?? null }));
+            // the answer carries the host's own numbers: both sides in the HUD
             void postGameTelemetry(sessionId, {
               rtt_ms: rttMs,
               decode_ms: decodeMs,
               jitter_ms: jitterMs,
               packet_loss_pct: lossPct,
-            }).catch(() => {});
+              fps,
+              bitrate_kbps: bitrateKbps,
+              frames_dropped: framesDropped,
+              freeze_count: freezeCount,
+            })
+              .then((res) => {
+                if (!cancelled) setLiveTelemetry({ ...browser, host: res.telemetry.host ?? null });
+              })
+              .catch(() => {});
           });
         }, 1000);
       } catch (err) {

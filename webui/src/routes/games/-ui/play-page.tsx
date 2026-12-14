@@ -29,6 +29,7 @@ import {
   saveGameSessionState,
   swapGameDisc,
 } from '../-games.api';
+import { GameHudLines } from './game-hud';
 import { GameStageMessage } from './game-stage-message';
 import styles from './games.module.css';
 import { useGamesWebRtc } from './use-games-webrtc';
@@ -232,16 +233,7 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
             </div>
             {hudOpen ? (
               <div className={styles.hudOverlay} data-games-telemetry-hud>
-                <span>RTT: {liveTelemetry?.rttMs ?? sess.telemetry.rtt_ms ?? 0} ms</span>
-                <span>Decode: {liveTelemetry?.decodeMs ?? sess.telemetry.decode_ms ?? 0} ms</span>
-                <span>Jitter: {liveTelemetry?.jitterMs ?? sess.telemetry.jitter_ms ?? 0} ms</span>
-                <span>
-                  Loss: {liveTelemetry?.packetLossPct ?? sess.telemetry.packet_loss_pct ?? 0}%
-                </span>
-                <span>
-                  Bitrate: {((liveTelemetry?.bitrateKbps || sess.bitrate_kbps) / 1000).toFixed(1)}{' '}
-                  Mbps
-                </span>
+                <GameHudLines telemetry={liveTelemetry} fallback={sess.telemetry} />
                 <span>
                   Server CPU: {sess.cpu_cost_pct}% · GPU enc: {sess.gpu_encode_pct}%
                 </span>

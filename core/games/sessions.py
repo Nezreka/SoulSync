@@ -136,6 +136,9 @@ class GamesSessionManager:
         self.cores = cores
         self.saves = saves
         self._allow_native_host = allow_native_host
+        # the last host sample per session (rates) and when it was last logged
+        self._stats_samples: dict[str, tuple[float, int, int]] = {}
+        self._stats_logged: dict[str, float] = {}
         self._lock = threading.Lock()
         self._hosts: dict[str, EmuHostHandle] = {}
         self._reaper: threading.Thread | None = None
@@ -1224,11 +1227,70 @@ class GamesSessionManager:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    # how often a session's numbers go to the log while it's watched, seconds
+    TELEMETRY_LOG_EVERY_S = 10.0
+
+    def host_stats(self, session_id: str) -> dict[str, Any] | None:
+        """the game host's own numbers, live: emulation and sent frame rates
+        (from the last sample), per-frame times, skipped frames, encoder and
+        renderer. None when the session isn't on a host."""
+        host = self.get_host(session_id)
+        if host is None or not host.is_native:
+            return None
+        try:
+            st = host.send_rpc("stats")
+        except Exception:  # noqa: BLE001 - a host between frames or gone: no numbers this time
+            return None
+        if not isinstance(st, dict) or not st.get("ok", True):
+            return None
+        now = time.monotonic()
+        prev = self._stats_samples.get(session_id)
+        self._stats_samples[session_id] = (now, int(st.get("frames_emulated") or 0),
+                                           int(st.get("frames_encoded") or 0))
+        emu_fps = sent_fps = None
+        if prev and now - prev[0] > 0.2:
+            span = now - prev[0]
+            emu_fps = round((int(st.get("frames_emulated") or 0) - prev[1]) / span, 1)
+            sent_fps = round((int(st.get("frames_encoded") or 0) - prev[2]) / span, 1)
+        return {
+            "emu_fps": emu_fps,
+            "sent_fps": sent_fps,
+            "target_fps": round(float(st.get("drc_core_fps") or 0), 2) or None,
+            "frame_ms": st.get("frame_ms"),
+            "readback_ms": st.get("readback_ms"),
+            "encode_ms": st.get("encode_ms"),
+            "frame_budget_ms": st.get("frame_budget_ms"),
+            "frames_skipped": st.get("frames_skipped"),
+            "encoder": st.get("encoder"),
+            "renderer": st.get("renderer"),
+            "paused": st.get("paused"),
+            "waiting_for_viewer": st.get("waiting_for_viewer"),
+            "webrtc_connected": st.get("webrtc_connected"),
+        }
+
     def update_telemetry(self, session_id: str, telemetry: dict[str, Any]) -> dict[str, Any]:
         sess = self.get_session(session_id)
         if sess is None:
             raise ValueError("session not found")
         merged = {**sess["telemetry"], **telemetry}
+        # the host's side, beside the browser's: the HUD shows both, and the
+        # log has them every few seconds for a game someone says runs slow
+        host = self.host_stats(session_id)
+        if host is not None:
+            merged["host"] = host
+            last = self._stats_logged.get(session_id, 0.0)
+            if time.monotonic() - last >= self.TELEMETRY_LOG_EVERY_S and host.get("emu_fps") is not None:
+                self._stats_logged[session_id] = time.monotonic()
+                logger.info(
+                    "game session %s: emulating %s of %s fps, sending %s fps (skipped %s), frame %s ms "
+                    "(readback %s, encode %s) on %s / %s; browser got %s fps, decode %s ms, %s kbps, "
+                    "rtt %s ms, loss %s%%, freezes %s",
+                    session_id[:8], host.get("emu_fps"), host.get("target_fps"), host.get("sent_fps"),
+                    host.get("frames_skipped"), host.get("frame_ms"), host.get("readback_ms"),
+                    host.get("encode_ms"), host.get("renderer"), host.get("encoder"),
+                    telemetry.get("fps"), telemetry.get("decode_ms"), telemetry.get("bitrate_kbps"),
+                    telemetry.get("rtt_ms"), telemetry.get("packet_loss_pct"), telemetry.get("freeze_count"),
+                )
         with self.db.connect() as conn:
             conn.execute(
                 "UPDATE game_sessions SET telemetry_json = ?, last_activity_at = CURRENT_TIMESTAMP "

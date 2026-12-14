@@ -34,6 +34,7 @@ import {
   swapGameDisc,
 } from '@/routes/games/-games.api';
 import { ConsoleLogo } from '@/routes/games/-ui/console-logos';
+import { GameHudLines } from '@/routes/games/-ui/game-hud';
 import { GameStageMessage } from '@/routes/games/-ui/game-stage-message';
 import { useGamesWebRtc } from '@/routes/games/-ui/use-games-webrtc';
 
@@ -487,15 +488,7 @@ function PlayerGamePlayPage() {
 
           {hudOpen && sess ? (
             <div className={st.telemetryBar} data-games-telemetry-hud>
-              <span>RTT {liveTelemetry?.rttMs ?? sess.telemetry.rtt_ms ?? 0} ms</span>
-              <span>Decode {liveTelemetry?.decodeMs ?? sess.telemetry.decode_ms ?? 0} ms</span>
-              <span>Jitter {liveTelemetry?.jitterMs ?? sess.telemetry.jitter_ms ?? 0} ms</span>
-              <span>
-                Loss {liveTelemetry?.packetLossPct ?? sess.telemetry.packet_loss_pct ?? 0}%
-              </span>
-              <span>
-                {((liveTelemetry?.bitrateKbps || sess.bitrate_kbps) / 1000).toFixed(1)} Mbps
-              </span>
+              <GameHudLines telemetry={liveTelemetry} fallback={sess.telemetry} />
             </div>
           ) : null}
 

@@ -911,10 +911,36 @@ export async function sendGameWebRtcIce(
   );
 }
 
+/** the game host's own numbers, live (the server asks the host each second) */
+export interface GameHostStats {
+  emu_fps: number | null;
+  sent_fps: number | null;
+  target_fps: number | null;
+  frame_ms: number | null;
+  readback_ms: number | null;
+  encode_ms: number | null;
+  frame_budget_ms: number | null;
+  frames_skipped: number | null;
+  encoder: string | null;
+  renderer: string | null;
+  paused?: boolean;
+  waiting_for_viewer?: boolean;
+  webrtc_connected?: boolean;
+}
+
 export async function postGameTelemetry(
   sessionId: string,
-  telemetry: { rtt_ms?: number; decode_ms?: number; jitter_ms?: number; packet_loss_pct?: number },
-): Promise<{ telemetry: Record<string, number> }> {
+  telemetry: {
+    rtt_ms?: number;
+    decode_ms?: number;
+    jitter_ms?: number;
+    packet_loss_pct?: number;
+    fps?: number;
+    bitrate_kbps?: number;
+    frames_dropped?: number;
+    freeze_count?: number;
+  },
+): Promise<{ telemetry: Record<string, unknown> & { host?: GameHostStats } }> {
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/telemetry`, {
       json: telemetry,
