@@ -195,7 +195,7 @@ from core.imports.paths import (
     title_the,
     unicode_substitution_enabled,
 )
-from core.text.colons import replace_colons
+from core.text.colons import lidarr_smart_colons, replace_colons
 from core.imports.collab_artist import collab_primary
 from core.library2.artist_lookup import credit_knowledge
 from core.imports.album import build_album_import_match_payload
@@ -15105,7 +15105,9 @@ def _sanitize_filename(filename: str) -> str:
     import re
     # the opt-in modes go first, same order as core.imports.paths
     colon = colon_replacement_mode()
-    if colon != 'underscore':
+    if colon == 'smart':
+        filename = lidarr_smart_colons(filename)
+    elif colon != 'underscore':
         filename = replace_colons(filename, colon)
     if illegal_character_replacement_mode() == 'lidarr':
         filename = replace_lidarr_characters(filename)

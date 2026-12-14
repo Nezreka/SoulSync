@@ -140,7 +140,8 @@ def test_path_holds_values(engine, modes, template, values, folders, name):
     ("$albumartist/x/$album ($disambiguation)", ["Artist", "x"], "{}"),
 ])
 def test_an_albums_edge_dashes_survive(engine, modes, template, folders, name):
-    album = ALFA
+    # lidarr-style symbols trim a component's trailing separators, as lidarr does
+    album = "-Alfa Collection" if modes else ALFA
     expected = ([f.format(album) for f in folders], name.format(album))
     assert _path(engine, template, _ctx(album=ALFA), modes) == expected
 

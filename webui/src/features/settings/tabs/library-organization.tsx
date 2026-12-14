@@ -666,9 +666,10 @@ export function MusicNaming({ store }: { store: SettingsStore }) {
               Underscore is how SoulSync has always named it (<code>Vol. 4_ Live</code>). Smart
               writes a colon followed by a space as a dash between spaces (
               <code>Vol. 4 - Live</code>) and any other colon as a dash (<code>12:30</code> becomes{' '}
-              <code>12-30</code>). With lookalike characters on, Underscore gives the lookalike
-              instead. Music video names keep their own rules. New downloads only; run Reorganize to
-              rename what&apos;s already there.
+              <code>12-30</code>), as Lidarr does, so a colon at the end gives <code>Title-</code>.
+              With lookalike characters on, Underscore gives the lookalike instead. Music video
+              names keep their own rules. New downloads only; run Reorganize to rename what&apos;s
+              already there.
             </>
           }
         >
@@ -696,7 +697,14 @@ export function MusicNaming({ store }: { store: SettingsStore }) {
               <code>!</code> and <code>*</code> as <code>-</code>, drops{' '}
               <code>&lt; &gt; | &quot;</code>, writes a run of the same dot, dash, underscore or
               space as one (<code>...</code> as <code>.</code>), trims leading dots and spaces, and
-              keeps a title&apos;s final dot inside a folder name (<code>DAMN. (2017)</code>). With
+              keeps a title&apos;s final dot inside a folder name (<code>DAMN. (2017)</code>). It
+              also follows Lidarr&apos;s other rules: a track title loses trailing spaces, dots and{' '}
+              <code>?</code> first; <code>$albumartisttheletter</code> uses Lidarr&apos;s letter
+              table (<code>Ø</code> as <code>O</code>, <code>Æ</code> as <code>A</code>;{' '}
+              <code>坂</code> and <code>웅</code> stay as they are; a name starting with a symbol
+              uses the next letter, else <code>_</code>); an artist-only folder is trimmed of spaces
+              and dots at both ends, and every other folder and the file name of a trailing{' '}
+              <code>-</code>, <code>.</code> or <code>_</code> (a leading dash stays). With
               lookalike characters on, Underscore gives the lookalike instead. Music video names
               keep their own rules. New downloads only; run Reorganize to rename what&apos;s already
               there.
