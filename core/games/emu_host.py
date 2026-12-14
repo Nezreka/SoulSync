@@ -83,7 +83,9 @@ def resolve_emu_host_binary() -> Path | None:
     if env_bin and Path(env_bin).is_file():
         return Path(env_bin)
     for name in _host_names():
-        for folder in (_HOST_DIR, _HOST_DIR / "bin" / "windows-x86_64", _HOST_DIR / "bin"):
+        # the bundled build first: the compiler's own output beside the
+        # source has no DLLs next to it and can't start on Windows
+        for folder in (_HOST_DIR / "bin" / "windows-x86_64", _HOST_DIR / "bin", _HOST_DIR):
             local = folder / name
             if local.is_file():
                 return local
@@ -427,6 +429,14 @@ def _drain_stderr(proc: subprocess.Popen, tail: deque, session_id: str) -> None:
         pass
 
 
+_WINDOWS_EXIT = {
+    0xC0000135: "a DLL it needs is missing (rebuild with build-windows.ps1, or reinstall the game host)",
+    0xC000007B: "a DLL it loaded is the wrong kind (32-bit beside 64-bit)",
+    0xC0000005: "it crashed (access violation)",
+    0xC0000409: "it crashed (stack buffer overrun)",
+}
+
+
 def _host_exit_reason(proc: subprocess.Popen, tail: deque, first_line: str = "") -> str:
     """the host stopped: its own error line, else its last words, else the code"""
     detail = ""
@@ -443,6 +453,10 @@ def _host_exit_reason(proc: subprocess.Popen, tail: deque, first_line: str = "")
     msg = "The game host stopped"
     if code is not None:
         msg += f" (exit {code})"
+        # Windows' own codes, in words (unsigned, as Popen reports them)
+        known = _WINDOWS_EXIT.get(code & 0xFFFFFFFF)
+        if known and not detail:
+            detail = known
     return f"{msg}: {detail}" if detail else msg + "."
 
 
