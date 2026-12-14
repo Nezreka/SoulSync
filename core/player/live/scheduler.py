@@ -14,7 +14,8 @@ from utils.logging_config import get_logger
 
 logger = get_logger("player.live.scheduler")
 
-REAP_EVERY = 30.0
+# a channel nobody is on stops ~20 s after (#2699): look often, it's cheap
+REAP_EVERY = 5.0
 REFRESH_CHECK_EVERY = 600.0
 
 _lock = threading.Lock()

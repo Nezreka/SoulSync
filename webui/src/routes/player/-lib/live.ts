@@ -146,19 +146,96 @@ export async function fetchLivePrograms(
   return res.programs ?? {};
 }
 
-export async function tuneLiveChannel(id: string): Promise<LiveTuneResult> {
-  return readJson(apiClient.post(`live/tune/${encodeURIComponent(id)}`, { json: {} }));
+/** the header the server tells viewers apart by (#2699) */
+export const LIVE_CLIENT_HEADER = 'X-SoulSync-Client-Id';
+
+/**
+ * this tab's id for live tv. the server counts viewers per tab: several
+ * browsers can reach it from one address (behind docker, every one can), and
+ * a viewer who tunes another channel lets go of the last one, so without its
+ * own id one tab's channel flip would cut another tab off (#2699)
+ */
+export function liveClientId(): string {
+  const key = 'soulsync.live.client';
+  try {
+    const kept = sessionStorage.getItem(key);
+    if (kept) return kept;
+    const made =
+      typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    sessionStorage.setItem(key, made);
+    return made;
+  } catch {
+    return 'web';
+  }
+}
+
+function liveHeaders(): Record<string, string> {
+  return { [LIVE_CLIENT_HEADER]: liveClientId() };
+}
+
+/**
+ * a tune waits on the server for the channel's first playlist, as long as the
+ * admin's startup timeout (up to 120 s) and answers then either way. the
+ * shared client's 10 s deadline gave up first on a cold converted channel
+ * while the server went on to answer 200 (#2698)
+ */
+export const LIVE_TUNE_TIMEOUT_MS = 130_000;
+
+export async function tuneLiveChannel(id: string, signal?: AbortSignal): Promise<LiveTuneResult> {
+  return readJson(
+    apiClient.post(`live/tune/${encodeURIComponent(id)}`, {
+      json: {},
+      timeout: LIVE_TUNE_TIMEOUT_MS,
+      headers: liveHeaders(),
+      signal,
+    }),
+  );
 }
 
 export async function leaveLiveChannel(id: string): Promise<void> {
-  await apiClient.post(`live/leave/${encodeURIComponent(id)}`, { json: {} }).catch(() => {});
+  await apiClient
+    .post(`live/leave/${encodeURIComponent(id)}`, { json: {}, headers: liveHeaders() })
+    .catch(() => {});
+}
+
+export interface LiveConvertResult {
+  success: boolean;
+  converted?: boolean;
+  /** why not: no_session, no_video (radio), already (converting already),
+   *  always_copy (the admin set video to always copy) */
+  reason?: string;
+  ready?: boolean;
+  message?: string;
+}
+
+/** the player got sound but no picture: ask the server to convert the
+ *  channel (once, for everyone on it) (#2697) */
+export async function convertLiveChannel(
+  id: string,
+  signal?: AbortSignal,
+): Promise<LiveConvertResult> {
+  return readJson(
+    apiClient.post(`live/convert/${encodeURIComponent(id)}`, {
+      json: {},
+      timeout: LIVE_TUNE_TIMEOUT_MS,
+      headers: liveHeaders(),
+      signal,
+    }),
+  );
 }
 
 export async function heartbeatLiveChannel(channelId: string): Promise<{
   success: boolean;
   session?: { timeshift_seconds?: number; timeshift_max_seconds?: number; viewers?: number };
 }> {
-  return readJson(apiClient.post(`live/heartbeat/${encodeURIComponent(channelId)}`, { json: {} }));
+  return readJson(
+    apiClient.post(`live/heartbeat/${encodeURIComponent(channelId)}`, {
+      json: {},
+      headers: liveHeaders(),
+    }),
+  );
 }
 
 export interface LiveDvrRule {
@@ -352,6 +429,11 @@ export interface LivePlayback {
   startup_timeout_seconds: number;
   reconnect: boolean;
   cache_dir: string;
+  /** the x264 preset when the cpu converts (#2701) */
+  cpu_preset: 'ultrafast' | 'superfast' | 'veryfast' | 'faster' | 'fast';
+  /** 0 = the source's; the cpu converts at most this tall / this fast */
+  cpu_max_height: number;
+  cpu_max_fps: number;
 }
 
 export interface LiveSettings {
@@ -386,6 +468,14 @@ export interface LiveDiagnostics {
   timeshift_seconds: number;
   timeshift_max_seconds: number;
   source: { video: string | null; audio: string | null; errors: string[] };
+  /** why auto copied or converted (#2700) */
+  reason?: string | null;
+  deinterlace?: boolean;
+  /** the cpu's preset and limits when it converts (#2701) */
+  limits?: { cpu_preset?: string; max_height?: number; max_fps?: number };
+  /** the encoder's running speed, 1 = live (#2701) */
+  speed?: number | null;
+  falling_behind?: boolean;
 }
 
 export async function fetchLiveDiagnostics(channelId: string): Promise<LiveDiagnostics | null> {

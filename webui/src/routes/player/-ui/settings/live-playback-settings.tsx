@@ -98,8 +98,9 @@ export function LivePlaybackSettings() {
       <div className={p.liveBody}>
         <h3 className={p.liveTitle}>Playback</h3>
         <p className={p.liveLead}>
-          How a channel becomes the stream browsers play. Left alone, playlists are passed through
-          and antenna channels are converted.
+          How a channel becomes the stream browsers play. Left alone, each channel is checked when
+          it starts: H.264 passes through untouched, anything a browser can&rsquo;t show (MPEG-2,
+          HEVC, interlaced) is converted.
         </p>
         {error ? <p className={p.liveError}>{error}</p> : null}
         <div className={p.liveList}>
@@ -115,7 +116,7 @@ export function LivePlaybackSettings() {
               onChange={(e) => void save({ video: e.target.value as LivePlayback['video'] })}
               data-nav
             >
-              <option value="auto">Automatic (convert antenna, pass playlists)</option>
+              <option value="auto">Automatic (pass H.264, convert the rest)</option>
               <option value="copy">Always direct (remux)</option>
               <option value="transcode">Always convert</option>
             </select>
@@ -135,6 +136,43 @@ export function LivePlaybackSettings() {
               <option value="inherit">Same as Converting ({data.converting_with})</option>
               <option value="cpu">CPU</option>
             </select>
+          </Field>
+          <Field
+            label="CPU speed"
+            note="When the CPU converts. Faster keeps up on smaller machines at a little more bandwidth; the Stats say when a channel falls behind live."
+          >
+            <select
+              className={p.field}
+              aria-label="CPU speed"
+              value={pb.cpu_preset}
+              disabled={busy}
+              onChange={(e) =>
+                void save({ cpu_preset: e.target.value as LivePlayback['cpu_preset'] })
+              }
+              data-nav
+            >
+              <option value="ultrafast">Fastest (ultrafast)</option>
+              <option value="superfast">Faster (superfast)</option>
+              <option value="veryfast">Balanced (veryfast)</option>
+              <option value="faster">Better picture (faster)</option>
+              <option value="fast">Best picture (fast)</option>
+            </select>
+          </Field>
+          <Field
+            label="CPU picture size"
+            note="The CPU converts at most this tall, when full size can't keep up live."
+          >
+            {num('cpu_max_height', [0, 480, 540, 720, 1080], (n) =>
+              n ? `Up to ${n}p` : 'As the channel sends it',
+            )}
+          </Field>
+          <Field
+            label="CPU frame rate"
+            note="The CPU converts at most this many frames a second. 30 halves the work on 60 fps sports."
+          >
+            {num('cpu_max_fps', [0, 24, 25, 30, 50, 60], (n) =>
+              n ? `Up to ${n} fps` : 'As the channel sends it',
+            )}
           </Field>
           <Field
             label="Browser buffer"

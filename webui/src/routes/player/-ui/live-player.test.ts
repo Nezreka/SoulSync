@@ -19,3 +19,13 @@ describe('the live overlay error (#2668)', () => {
     expect(liveErrorText('')).toMatch(/could not be started/);
   });
 });
+
+describe('sound with no picture (#2697)', () => {
+  it('stays quiet for radio and says why otherwise', async () => {
+    const { noPictureText } = await import('./live-player');
+    expect(noPictureText('no_video')).toBeNull();
+    expect(noPictureText('always_copy')).toMatch(/always copy video.*Auto/);
+    expect(noPictureText('already')).toMatch(/can’t play in this browser/);
+    expect(noPictureText(undefined)).toMatch(/can’t play in this browser/);
+  });
+});

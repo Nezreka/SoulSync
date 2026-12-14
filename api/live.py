@@ -37,9 +37,15 @@ def _db():
 
 
 def _viewer_id() -> str:
+    """who is watching: a paired device by its id, a browser tab by the id
+    the player sends (several people can reach the server from one address,
+    behind docker every browser can), else the address"""
     pid = getattr(g, "profile_id", None) or 1
-    sid = request.headers.get("X-SoulSync-Client-Id") or request.remote_addr or "web"
-    return f"p{pid}:{sid}"
+    dev = getattr(g, "device", None) or {}
+    if dev.get("id") is not None:
+        return f"p{pid}:d{dev['id']}"
+    sid = (request.headers.get("X-SoulSync-Client-Id") or "").strip()[:64]
+    return f"p{pid}:{sid or request.remote_addr or 'web'}"
 
 
 # ── admin: sources & discovery ───────────────────────────────────────────
@@ -301,6 +307,36 @@ def _tune_wait() -> float:
     return float(playback_settings.current()["startup_timeout_seconds"])
 
 
+@bp.route("/api/live/convert/<channel_id>", methods=["POST"])
+@device_playback
+@requires_any(*VIEWER_SECTIONS)
+def live_convert(channel_id):
+    """the player got sound but no picture (#2697): convert this channel for
+    everyone on it, once. {converted, reason}"""
+    out = relay.get_supervisor().convert_now(channel_id)
+    if out["converted"]:
+        state = relay.get_supervisor().wait_ready(channel_id, timeout=_tune_wait())
+        out["ready"] = state["ready"]
+        if state["failed"]:
+            return jsonify({"success": False, "error": "stream_failed", "message": state["message"]}), 502
+    return jsonify({"success": True, **out})
+
+
+@bp.route("/api/live/sessions", methods=["GET"])
+@admin_only
+def live_sessions():
+    """the relays running now (viewers, mode and why) and the last ones
+    stopped and why (#2699)"""
+    sup = relay.get_supervisor()
+    running = []
+    for s in sup.active_sessions():
+        diag = sup.diagnostics(s["channel_id"]) or s
+        running.append({k: diag.get(k) for k in (
+            "channel_id", "channel_name", "viewers", "started_at", "transcode", "encoder",
+            "reason", "speed", "falling_behind", "running")})
+    return jsonify({"success": True, "running": running, "stopped": sup.recent_stops()})
+
+
 @bp.route("/api/live/leave/<channel_id>", methods=["POST"])
 @device_playback
 @requires_any(*VIEWER_SECTIONS)
@@ -315,9 +351,13 @@ def live_leave(channel_id):
 def live_stream_file(channel_id, filename):
     if "/" in filename or "\\" in filename or ".." in filename:
         return jsonify({"success": False, "error": "Invalid segment name."}), 400
-    work_dir = relay.get_supervisor().touch(channel_id, _viewer_id())
+    sup = relay.get_supervisor()
+    work_dir = sup.touch(channel_id, _viewer_id())
     if not work_dir or not os.path.isdir(work_dir):
         return jsonify({"success": False, "error": "Channel session not running."}), 404
+    if filename.endswith(".m3u8") and sup.check_verify(channel_id):
+        # it was copied, and browsers can't play its picture: converting now
+        return jsonify({"success": False, "error": "Segment not ready yet."}), 404
     target = os.path.join(work_dir, filename)
     if not os.path.isfile(target):
         return jsonify({"success": False, "error": "Segment not ready yet."}), 404

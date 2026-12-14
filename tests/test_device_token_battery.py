@@ -324,6 +324,8 @@ OPTED_IN = {
     "live_tv.live_channels_list": A.PLAYBACK,
     "live_tv.live_programs_window": A.PLAYBACK,
     "live_tv.live_tune": A.PLAYBACK,
+    # sound but no picture: the player asks for a conversion (#2697)
+    "live_tv.live_convert": A.PLAYBACK,
     "live_tv.live_leave": A.PLAYBACK,
     "live_tv.live_stream_file": A.PLAYBACK,
     "live_tv.live_heartbeat": A.PLAYBACK,

@@ -15,6 +15,11 @@ stream browsers play, kept with the other live tv settings.
   startup_timeout_seconds  how long a tune waits for the first playlist.
   reconnect      ffmpeg picks a dropped source back up on its own.
   cache_dir      where segments are written; empty = beside the player db.
+  cpu_preset     the x264 preset when the cpu converts (#2701): faster
+                 presets keep up on smaller machines at a little more bitrate.
+  cpu_max_height / cpu_max_fps  0 = the source's; else the cpu converts at
+                 most this tall / this many frames a second, when full size
+                 can't keep up live (the stats say when it falls behind).
 
 Defaults keep the behaviour from before these settings existed.
 """
@@ -29,6 +34,9 @@ from typing import Any, Dict, Optional
 KEY = "playback"
 VIDEO_MODES = ("auto", "copy", "transcode")
 ENCODERS = ("inherit", "cpu")
+CPU_PRESETS = ("ultrafast", "superfast", "veryfast", "faster", "fast")
+CPU_MAX_HEIGHTS = (0, 480, 540, 720, 1080)
+CPU_MAX_FPS = (0, 24, 25, 30, 50, 60)
 DEFAULTS: Dict[str, Any] = {
     "video": "auto",
     "encoder": "inherit",
@@ -39,6 +47,9 @@ DEFAULTS: Dict[str, Any] = {
     "startup_timeout_seconds": 15,
     "reconnect": True,
     "cache_dir": "",
+    "cpu_preset": "veryfast",
+    "cpu_max_height": 0,
+    "cpu_max_fps": 0,
 }
 BOUNDS = {
     "segment_seconds": (1, 10),
@@ -71,6 +82,15 @@ def normalize(raw: Any) -> Dict[str, Any]:
         out["reconnect"] = bool(raw["reconnect"])
     if isinstance(raw.get("cache_dir"), str):
         out["cache_dir"] = raw["cache_dir"].strip()
+    if raw.get("cpu_preset") in CPU_PRESETS:
+        out["cpu_preset"] = raw["cpu_preset"]
+    for key, allowed in (("cpu_max_height", CPU_MAX_HEIGHTS), ("cpu_max_fps", CPU_MAX_FPS)):
+        try:
+            value = int(raw.get(key, out[key]))
+        except (TypeError, ValueError):
+            continue
+        if value in allowed:
+            out[key] = value
     return out
 
 

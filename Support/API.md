@@ -3934,6 +3934,8 @@ Admin source/channel management and shared-tuner HLS playback for HDHomeRun tune
 - `POST /api/live/tune/<channel_id>` — start or join the shared HLS relay for a channel (`{viewer_id?}`), enforcing per-source tuner limits.
 - `POST /api/live/heartbeat/<channel_id>` — keep a viewer's lease active (`{viewer_id}`).
 - `POST /api/live/leave/<channel_id>` — release a viewer's lease (`{viewer_id}`), tearing down the ffmpeg relay when the last viewer leaves.
+- `POST /api/live/convert/<channel_id>` — the player got sound but no picture: convert the channel for everyone on it, once. `{converted, reason, ready}`; `reason` is `no_video` (radio), `already` (converting already), `always_copy` (the admin set Video to always copy) or `no_session`. In Auto each channel's video is read from ffmpeg's own report and kept: only 8-bit progressive H.264 is copied, MPEG-2, HEVC, 10-bit and interlaced video is converted; a channel not seen before is copied and switched to converting before its first playlist if it needs to be.
+- `GET /api/live/sessions` (admin) — the relays running (viewers, mode, why, encoding speed, falling behind) and the last 20 stopped and why. A viewer is a paired device, a browser tab (the `X-SoulSync-Client-Id` header) or else an address; a viewer who tunes another channel leaves the last one, one not heard from for 45 s has gone, and a channel nobody is on stops 20 s later.
 - `GET /api/live/stream/<channel_id>/<filename>` — serve the live HLS manifest and `.ts` segments.
 - `GET /api/live/sessions` — list active live relay sessions and viewer counts.
 

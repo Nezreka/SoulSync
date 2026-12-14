@@ -10,14 +10,30 @@ import { useEffect, useRef, useState } from 'react';
 import { appURL } from '@/platform/url-base';
 
 import {
+  convertLiveChannel,
   fetchLiveDiagnostics,
   heartbeatLiveChannel,
+  LIVE_CLIENT_HEADER,
   leaveLiveChannel,
+  liveClientId,
   scheduleDvrRecording,
   tuneLiveChannel,
   type LiveChannel,
   type LiveDiagnostics,
 } from '../-lib/live';
+
+/** seconds of sound with no picture before the player asks for a conversion */
+const NO_PICTURE_SECONDS = 6;
+
+/** what to say when the server can't (or won't again) convert a channel the
+ *  browser shows no picture for */
+export function noPictureText(reason: string | undefined): string | null {
+  if (reason === 'no_video') return null; // radio: sound is all there is
+  if (reason === 'always_copy') {
+    return 'This channel’s picture can’t play in this browser, and Live TV is set to always copy video. An admin can set Video to Auto.';
+  }
+  return 'This channel’s picture can’t play in this browser. The sound keeps playing; the Stats show what the channel sends.';
+}
 
 export function LivePlayerModal({
   channel,
@@ -41,6 +57,9 @@ export function LivePlayerModal({
 
   // a retry runs the tune again from the error panel (#2668)
   const [attempt, setAttempt] = useState(0);
+  // sound with no picture (#2697): the server was asked to convert, once
+  const convertAsked = useRef<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   // the stream's numbers, the relay's and the browser's, kept apart (#2674)
   const [statsOpen, setStatsOpen] = useState(false);
   const [relayStats, setRelayStats] = useState<LiveDiagnostics | null>(null);
@@ -65,13 +84,50 @@ export function LivePlayerModal({
   useEffect(() => {
     let cancelled = false;
     let hbTimer: number | undefined;
+    let pictureTimer: number | undefined;
     let hlsInstance: { destroy: () => void } | null = null;
+    // closing or flipping channel mid-tune drops the wait (#2699); the
+    // cleanup's leave lets the server go of it
+    const aborter = new AbortController();
+
+    // sound but no picture (#2697): a video channel the browser decodes no
+    // frames of. ask the server to convert it once; then say so plainly
+    function watchPicture() {
+      let since: number | null = null;
+      pictureTimer = window.setInterval(() => {
+        const v = videoRef.current;
+        if (cancelled || !v) return;
+        if (v.videoWidth > 0) {
+          window.clearInterval(pictureTimer);
+          return;
+        }
+        if (v.paused || v.readyState < 2) return;
+        since ??= v.currentTime;
+        if (v.currentTime - since < NO_PICTURE_SECONDS) return;
+        window.clearInterval(pictureTimer);
+        if (convertAsked.current === channel.id) {
+          setNotice(noPictureText('already'));
+          return;
+        }
+        convertAsked.current = channel.id;
+        void convertLiveChannel(channel.id, aborter.signal)
+          .then((res) => {
+            if (cancelled) return;
+            if (res.converted) setAttempt((n) => n + 1);
+            else setNotice(noPictureText(res.reason));
+          })
+          .catch(() => {
+            if (!cancelled) setNotice(noPictureText(undefined));
+          });
+      }, 1000);
+    }
 
     async function start() {
       setStatus('tuning');
       setError(null);
+      setNotice(null);
       try {
-        const res = await tuneLiveChannel(channel.id);
+        const res = await tuneLiveChannel(channel.id, aborter.signal);
         if (cancelled) return;
         if (!res.success || !res.session?.playlist_url) {
           setStatus('error');
@@ -95,6 +151,7 @@ export function LivePlayerModal({
           }
         }
         setStatus('playing');
+        watchPicture();
         hbTimer = window.setInterval(() => {
           void heartbeatLiveChannel(channel.id)
             .then((hb) => {
@@ -118,7 +175,9 @@ export function LivePlayerModal({
     void start();
     return () => {
       cancelled = true;
+      aborter.abort();
       if (hbTimer) window.clearInterval(hbTimer);
+      if (pictureTimer) window.clearInterval(pictureTimer);
       hlsInstance?.destroy();
       void leaveLiveChannel(channel.id);
     };
@@ -232,6 +291,25 @@ export function LivePlayerModal({
             playsInline
             style={{ width: '100%', height: '100%', objectFit: 'contain' }}
           />
+          {status === 'playing' && notice ? (
+            <div
+              role="status"
+              style={{
+                position: 'absolute',
+                left: 12,
+                right: 12,
+                top: 12,
+                padding: '10px 12px',
+                borderRadius: 10,
+                background: 'rgba(0,0,0,0.78)',
+                color: '#fde68a',
+                fontSize: 13,
+                textAlign: 'center',
+              }}
+            >
+              {notice}
+            </div>
+          ) : null}
           {status === 'tuning' ? (
             <div
               style={{
@@ -344,6 +422,8 @@ async function attachLive(
       manifestLoadingRetryDelay: 1000,
       levelLoadingMaxRetry: 8,
       fragLoadingMaxRetry: 8,
+      // the segment fetches say which tab they are, like the tune did (#2699)
+      xhrSetup: (xhr: XMLHttpRequest) => xhr.setRequestHeader(LIVE_CLIENT_HEADER, liveClientId()),
     }) as unknown as HlsLike;
     let mediaRecoveries = 0;
     hls.on(Hls.Events.ERROR, (_event, data) => {
@@ -438,8 +518,30 @@ function StatsPanel({
             {row('Status', relay.running ? 'running' : `stopped (${relay.exit_code ?? '?'})`)}
             {row(
               'Mode',
-              relay.transcode ? `converting with ${relay.encoder ?? 'CPU'}` : 'direct (remux)',
+              relay.transcode
+                ? `converting with ${relay.encoder ?? 'CPU'}${relay.deinterlace ? ', deinterlacing' : ''}`
+                : 'direct (remux)',
             )}
+            {relay.reason ? row('Why', relay.reason) : null}
+            {relay.limits && Object.keys(relay.limits).length
+              ? row(
+                  'CPU settings',
+                  [
+                    relay.limits.cpu_preset,
+                    relay.limits.max_height ? `up to ${relay.limits.max_height}p` : '',
+                    relay.limits.max_fps ? `up to ${relay.limits.max_fps} fps` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(', '),
+                )
+              : null}
+            {relay.speed != null
+              ? row(
+                  'Encoding speed',
+                  `${relay.speed.toFixed(2)}x${relay.falling_behind ? ' (falling behind live)' : ''}`,
+                )
+              : null}
+            {row('Viewers', String(relay.viewers))}
             {row('Source video', relay.source.video ?? 'not reported yet')}
             {row('Source audio', relay.source.audio ?? 'not reported yet')}
             {row('Bitrate', relay.bitrate_kbps != null ? `${relay.bitrate_kbps} kbps` : '…')}

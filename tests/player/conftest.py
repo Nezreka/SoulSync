@@ -16,3 +16,13 @@ def _no_remembered_declarations(monkeypatch):
     (api.player_stream._DECLARED): never between tests"""
     from api import player_stream as PS
     monkeypatch.setattr(PS, "_DECLARED", {})
+
+
+@pytest.fixture(autouse=True)
+def _no_remembered_channel_facts():
+    """what live channels send is kept per channel (core.player.live.relay):
+    never between tests"""
+    from core.player.live import relay
+    relay.forget_facts()
+    yield
+    relay.forget_facts()
