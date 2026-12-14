@@ -139,6 +139,9 @@ class GamesSessionManager:
         self._lock = threading.Lock()
         self._hosts: dict[str, EmuHostHandle] = {}
         self._reaper: threading.Thread | None = None
+        # starts one at a time: a second start of a game already running
+        # joins it instead of racing it to a second emulator
+        self._start_lock = threading.RLock()
 
     # ── Permissions (§8) ────────────────────────────────────────────────
     def _central_permission_context(self, profile_id: int) -> dict[str, Any] | None:
@@ -425,7 +428,68 @@ class GamesSessionManager:
         client_kind: str = "desktop",
         instant_resume: bool = True,
     ) -> dict[str, Any]:
-        """Start (or Instant-Resume) a server-hosted play session."""
+        """Start (or Instant-Resume) a server-hosted play session.
+
+        One live session per profile and game: starting a game this profile
+        already has running returns that session (a double click, a page that
+        mounted twice, or a second tab), instead of a second emulator taking
+        the other concurrent-session slot."""
+        with self._start_lock:
+            self._end_orphans()
+            running = self._live_session_for(int(game_id), int(host_profile_id))
+            if running is not None:
+                host = self.get_host(running)
+                logger.info("game %s already running for profile %s: joining session %s",
+                            game_id, host_profile_id, running[:8])
+                return self._start_answer(running, host, resumed_from="running", toast=None)
+            return self._start_new_session(
+                game_id,
+                host_profile_id=host_profile_id,
+                client_kind=client_kind,
+                instant_resume=instant_resume,
+            )
+
+    def _live_session_for(self, game_id: int, profile_id: int) -> str | None:
+        """this profile's running session of this game, with its host up"""
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT id FROM game_sessions WHERE game_id = ? AND host_profile_id = ? "
+                "AND state = 'playing' ORDER BY started_at DESC",
+                (game_id, profile_id),
+            ).fetchall()
+        for r in rows:
+            host = self.get_host(r["id"])
+            if host is None:
+                continue
+            if host.native_proc is not None and not host.is_native:
+                continue  # its host died: the liveness pass ends it
+            return r["id"]
+        return None
+
+    def _start_answer(
+        self, session_id: str, host: EmuHostHandle | None, *, resumed_from: str, toast: str | None
+    ) -> dict[str, Any]:
+        return {
+            "session": self.get_session(session_id),
+            "resumed_from": resumed_from,
+            "toast": toast,
+            "encode": host.encode_config() if host is not None else None,
+            "ice_servers": self.settings.ice_servers(),
+            "webrtc": {
+                "signaling_mode": "p2p_connect_ssync",
+                "playout_delay_hint_s": 0.0,
+                "data_channel": {"label": "soulsync-input", "ordered": False, "maxRetransmits": 0},
+            },
+        }
+
+    def _start_new_session(
+        self,
+        game_id: int,
+        *,
+        host_profile_id: int,
+        client_kind: str,
+        instant_resume: bool,
+    ) -> dict[str, Any]:
         kind = require_play_capable(client_kind)
         perms = self.get_permissions(host_profile_id)
         if not perms["can_play"]:
@@ -548,19 +612,7 @@ class GamesSessionManager:
             )
             conn.commit()
 
-        session = self.get_session(session_id)
-        return {
-            "session": session,
-            "resumed_from": resumed_from,
-            "toast": resume_toast,
-            "encode": host.encode_config(),
-            "ice_servers": self.settings.ice_servers(),
-            "webrtc": {
-                "signaling_mode": "p2p_connect_ssync",
-                "playout_delay_hint_s": 0.0,
-                "data_channel": {"label": "soulsync-input", "ordered": False, "maxRetransmits": 0},
-            },
-        }
+        return self._start_answer(session_id, host, resumed_from=resumed_from, toast=resume_toast)
 
     def get_host(self, session_id: str) -> EmuHostHandle | None:
         with self._lock:

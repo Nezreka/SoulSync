@@ -153,3 +153,39 @@ def test_the_liveness_pass_stops_once_nothing_runs(two_games, monkeypatch):
     library.sessions.end_session(sid)
     reaper.join(2)
     assert not reaper.is_alive()
+
+
+def test_starting_a_running_game_again_joins_it(two_games):
+    # every launch made two sessions 2 s apart, and one game used both slots
+    library, alpha, _ = two_games
+    first = library.sessions.start_session(alpha)["session"]["id"]
+    again = library.sessions.start_session(alpha)
+    assert again["session"]["id"] == first
+    assert again["resumed_from"] == "running"
+    assert library.sessions.active_session_count() == 1
+
+
+def test_two_starts_at_once_make_one_session(two_games):
+    import threading
+
+    library, alpha, _ = two_games
+    library.settings.update({"max_concurrent_sessions": 4})
+    got: list[str] = []
+    threads = [
+        threading.Thread(target=lambda: got.append(library.sessions.start_session(alpha)["session"]["id"]))
+        for _ in range(4)
+    ]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert len(got) == 4 and len(set(got)) == 1
+    assert library.sessions.active_session_count() == 1
+
+
+def test_after_end_a_start_is_a_new_session(two_games):
+    library, alpha, _ = two_games
+    first = library.sessions.start_session(alpha)["session"]["id"]
+    library.sessions.end_session(first)
+    second = library.sessions.start_session(alpha)["session"]["id"]
+    assert second != first
