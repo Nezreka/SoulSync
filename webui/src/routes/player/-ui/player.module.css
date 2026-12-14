@@ -2587,7 +2587,13 @@
 /* ── the guide ───────────────────────────────────────────────────────── */
 
 .guide {
-  --g-chan: calc(var(--u) * 22);
+  /* the narrowest the channel column goes, in the layout's own unit: the
+     number, logo and star side by side and the Channels / Favorites switch
+     whole. a 200 px floor put the star over the logo and the switch against
+     the timeline on larger screens (#2729). a width the profile set
+     (--g-chan-want, #2713) never goes under it */
+  --g-chan-min: calc(var(--u) * 14);
+  --g-chan: max(var(--g-chan-min), var(--g-chan-want, calc(var(--u) * 22)));
   --g-row: calc(var(--u) * 4.4);
   --g-head: calc(var(--u) * 2.4);
 
@@ -2602,7 +2608,7 @@
 
 @media (max-width: 768px) {
   .guide {
-    --g-chan: calc(var(--u) * 15);
+    --g-chan: max(var(--g-chan-min), var(--g-chan-want, calc(var(--u) * 15)));
     max-height: none;
   }
 }
@@ -2786,6 +2792,9 @@
 .guideLogoBox {
   display: grid;
   flex: none;
+  /* tracks the box's own size: an auto track grows to the logo's natural
+     height and the bottom of FOX 2 / NBC 5 was cut off (#2728) */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   width: calc(var(--u) * 4.4);
   height: calc(var(--u) * 3);
@@ -4854,6 +4863,22 @@ a.crewRow:hover {
   font-size: calc(var(--u) * 0.85);
 }
 
+/* the note's own action: "Try again" when the TV listings didn't load */
+.guideNoteBtn {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--pl-text);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.guideNoteBtn:focus-visible {
+  outline: 2px solid var(--pl-ring);
+  outline-offset: 2px;
+}
+
 /* ── customize home ──────────────────────────────────────────────────── */
 
 .editor {
@@ -5635,9 +5660,12 @@ button.railMore {
 .stationLogo {
   display: grid;
   flex: none;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   width: 100%;
   height: 100%;
+  min-width: 0;
+  min-height: 0;
   padding: calc(var(--u) * 0.2);
   overflow: hidden;
   border-radius: var(--radius-sm);
@@ -5647,6 +5675,8 @@ button.railMore {
 .stationLogo img {
   width: 100%;
   height: 100%;
+  min-width: 0;
+  min-height: 0;
   object-fit: contain;
 }
 

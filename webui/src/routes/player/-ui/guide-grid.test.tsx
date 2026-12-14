@@ -87,14 +87,14 @@ describe('the guide grid (#2709-#2713)', () => {
     fireEvent.keyDown(edge, { key: 'ArrowRight' });
     const widened = Number(window.localStorage.getItem('ss.guide.chanWidth.7'));
     expect(widened).toBeGreaterThanOrEqual(CHANNEL_COL_MIN);
-    expect(box.style.getPropertyValue('--g-chan')).toBe(`${widened}px`);
+    expect(box.style.getPropertyValue('--g-chan-want')).toBe(`${widened}px`);
     // never past the limits
     for (let i = 0; i < 60; i++) fireEvent.keyDown(edge, { key: 'ArrowRight', shiftKey: true });
     expect(Number(window.localStorage.getItem('ss.guide.chanWidth.7'))).toBe(CHANNEL_COL_MAX);
     // Home resets, and so does a double-click on the edge
     fireEvent.keyDown(edge, { key: 'Home' });
     expect(window.localStorage.getItem('ss.guide.chanWidth.7')).toBeNull();
-    expect(box.style.getPropertyValue('--g-chan')).toBe('');
+    expect(box.style.getPropertyValue('--g-chan-want')).toBe('');
     fireEvent.keyDown(edge, { key: 'ArrowLeft' });
     fireEvent.doubleClick(edge);
     expect(window.localStorage.getItem('ss.guide.chanWidth.7')).toBeNull();
@@ -104,7 +104,9 @@ describe('the guide grid (#2709-#2713)', () => {
     window.localStorage.setItem('ss.guide.chanWidth.7', '400');
     const { container } = grid({ columnKey: 'ss.guide.chanWidth.7' });
     expect(
-      container.querySelector<HTMLElement>('[role="grid"]')!.style.getPropertyValue('--g-chan'),
+      container
+        .querySelector<HTMLElement>('[role="grid"]')!
+        .style.getPropertyValue('--g-chan-want'),
     ).toBe('400px');
   });
 

@@ -279,7 +279,7 @@ export function GuideGrid({
     width: stored.width,
     // a reset also drops what a drag set on the element directly
     setWidth: (next: number | null) => {
-      if (next === null) box.current?.style.removeProperty('--g-chan');
+      if (next === null) box.current?.style.removeProperty('--g-chan-want');
       stored.setWidth(next);
     },
   };
@@ -302,7 +302,7 @@ export function GuideGrid({
     const d = dragging.current;
     if (!d) return;
     const w = Math.min(CHANNEL_COL_MAX, Math.max(CHANNEL_COL_MIN, d.w + e.clientX - d.x));
-    e.currentTarget.style.setProperty('--g-chan', `${w}px`);
+    e.currentTarget.style.setProperty('--g-chan-want', `${w}px`);
   };
   const endDrag = (e: PointerEvent<HTMLDivElement>) => {
     const d = dragging.current;
@@ -367,7 +367,7 @@ export function GuideGrid({
       role="grid"
       aria-label={label}
       style={
-        column.width ? ({ '--g-chan': `${column.width}px` } as React.CSSProperties) : undefined
+        column.width ? ({ '--g-chan-want': `${column.width}px` } as React.CSSProperties) : undefined
       }
       onPointerDown={startDrag}
       onPointerMove={moveDrag}
