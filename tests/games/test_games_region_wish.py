@@ -131,3 +131,22 @@ def test_a_wish_left_on_the_other_region_settles_when_its_download_files(lib, tm
     after = lib.db.get_wishlist_item(wish["id"])
     assert (after["game_id"], after["status"]) == (us1, "wanted")
     assert "1 of 2 discs" in after["last_result"]
+
+
+def test_filing_sweeps_old_partial_copies(tmp_path):
+    import os
+    import time
+
+    from core.games.organization import _sweep_stale_temps
+
+    old = tmp_path / ".soulsync_tmp_old"
+    new = tmp_path / ".soulsync_tmp_new"
+    keep = tmp_path / "Chrono Cross (USA, Canada) (Disc 1).chd"
+    for f in (old, new, keep):
+        f.write_bytes(b"x")
+    past = time.time() - 7 * 3600
+    os.utime(old, (past, past))
+    os.utime(keep, (past, past))
+    _sweep_stale_temps(tmp_path)
+    assert not old.exists()
+    assert new.exists() and keep.exists()

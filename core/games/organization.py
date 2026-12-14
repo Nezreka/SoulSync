@@ -26,6 +26,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 import zipfile
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -162,9 +163,26 @@ def _copy_stream(source: BinaryIO, dest: Path, strip_header: bool) -> None:
         shutil.copyfileobj(source, out)
 
 
+def _sweep_stale_temps(folder: Path, older_than_s: float = 6 * 3600) -> None:
+    """a copy cut off by a restart leaves its temp file behind (a 400 MB
+    Chrono Cross disc did): this folder's old ones go before the next copy"""
+    cutoff = time.time() - older_than_s
+    try:
+        for stale in folder.glob(".soulsync_tmp_*"):
+            try:
+                if stale.is_file() and stale.stat().st_mtime < cutoff:
+                    stale.unlink()
+                    logger.info("Removed a leftover partial copy %s", stale)
+            except OSError:
+                continue
+    except OSError:
+        pass
+
+
 def _extract_result_to(result: ScanResult, dest: Path) -> None:
     """Stream one verified ScanResult's bytes to ``dest`` atomically."""
     dest.parent.mkdir(parents=True, exist_ok=True)
+    _sweep_stale_temps(dest.parent)
     fd, tmp_name = tempfile.mkstemp(prefix=".soulsync_tmp_", dir=str(dest.parent))
     os.close(fd)
     tmp_path = Path(tmp_name)
