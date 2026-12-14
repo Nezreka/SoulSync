@@ -216,8 +216,9 @@ function applyWorkerOrbsSetting(enabled) {
             window.workerOrbs.setPage('_disabled');
         }
     }
-    // the video orbs read the same flag and decide for themselves
+    // the video and games orbs read the same flag and decide for themselves
     if (window.videoWorkerOrbs) window.videoWorkerOrbs.refresh();
+    if (window.gamesWorkerOrbs) window.gamesWorkerOrbs.refresh();
 }
 
 // (initAccentColorListeners lived here. The Appearance tab is React now and
@@ -316,6 +317,7 @@ function applyMaxPerformance(enabled) {
         }
     }
     if (window.videoWorkerOrbs) window.videoWorkerOrbs.refresh();
+    if (window.gamesWorkerOrbs) window.gamesWorkerOrbs.refresh();
     _syncMaxPerfDependentToggles(enabled);
 }
 
@@ -695,6 +697,13 @@ function isPageAllowed(pageId) {
     if (normalizedPageId === 'help' || normalizedPageId === 'issues') return true;
     // the player app gates each section by its own media access
     if (normalizedPageId === 'player') return true;
+    // the games section is its own side, like the player: it is not one
+    // of the music/video pages an allowed_pages list names, and it gates
+    // itself (the finish-setup screen, its own API rules). Refusing it
+    // here would bounce the router home AFTER the side switcher has
+    // already flipped the chrome to games, leaving the shell showing
+    // one side and the page on another.
+    if (normalizedPageId === 'games') return true;
     // requests: admins answer them, profiles without download rights make them
     // (and moderators answer them, #2166: profile-nav.js holds the rule)
     if (normalizedPageId === 'requests') {
@@ -2101,8 +2110,12 @@ function updateProfileIndicator() {
     // reload before the profile has even been fetched.
     document.documentElement.classList.toggle('side-locked', sides !== 'both');
     try { localStorage.setItem('ss_allowed_sides', sides); } catch (e) { /* ignore */ }
+    // data-side="games" is exempt: the games section is not a music/video
+    // side, so a single-side profile reading it is not on the wrong side —
+    // the games page carries its own guard.
     if (sides !== 'both' &&
             document.body.getAttribute('data-side') !== sides &&
+            document.body.getAttribute('data-side') !== 'games' &&
             typeof window._switchAppSide === 'function') {
         window._switchAppSide(sides, { force: true });
     }
@@ -2134,11 +2147,15 @@ const SHARED_VIDEO_VIEWS = {
 };
 
 function isPageAccessAllowed(pageId, search) {
-    const view = SHARED_VIDEO_VIEWS[pageId];
     let media = null;
-    if (view) {
-        try { media = new URLSearchParams(search || '').get('media'); } catch (e) { media = null; }
+    try { media = new URLSearchParams(search || '').get('media'); } catch (e) { media = null; }
+    if (media === 'games' && (pageId === 'automations' || pageId === 'settings' || pageId === 'active-downloads')) {
+        if (!currentProfile || currentProfile.id === 1 || currentProfile.is_admin) return true;
+        if (pageId === 'automations' || pageId === 'settings') return false;
+        const nav = window.SoulSyncProfileNav;
+        return nav && nav.navButtonVisible ? nav.navButtonVisible(currentProfile, 'games-downloads', 'games') : true;
     }
+    const view = SHARED_VIDEO_VIEWS[pageId];
     if (!view || view.media.indexOf(media) === -1) return isPageAllowed(pageId);
     if (profileAllowedSides() === 'music') return false;
     if (view.adminOnly) return !currentProfile || !!currentProfile.is_admin || currentProfile.id === 1;

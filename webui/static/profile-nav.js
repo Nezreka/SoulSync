@@ -26,6 +26,16 @@
     var VIDEO_LANDING = ['video-discover', 'video-dashboard', 'video-search', 'video-library',
         'video-watchlist', 'video-wishlist', 'video-downloads', 'video-calendar', 'video-tools'];
     var VIDEO_ADMIN_ONLY = ['video-import', 'video-settings', 'video-automations'];
+    var GAMES_ADMIN_ONLY = ['games-import', 'games-settings', 'games-automations'];
+    var GAMES_PAGE_PERMS = {
+        'games-dashboard': 'games.dashboard',
+        'games-search': 'games.search',
+        'games-library': 'games.library',
+        'games-wishlist': 'games.wishlist',
+        'games-watchlist': 'games.watchlist',
+        'games-downloads': 'games.downloads',
+        'games-tools': 'admin.games_tools',
+    };
 
     function normalizePageId(pageId) {
         return ALIASES[pageId] || pageId;
@@ -72,11 +82,32 @@
         return (s === 'video' || s === 'both') ? s : 'music';
     }
 
+    function gamesAllowed(profile) {
+        if (!profile || profile.is_admin || isRoot(profile)) return true;
+        var p = livePerms(profile);
+        if (p) return p.on('games.access');
+        return true;
+    }
+
     /** whether a sidebar button shows for this profile. pageId is data-page
-     *  (music) or data-video-page (video). the server is the real gate, this
-     *  only keeps the nav honest. */
+     *  (music), data-video-page (video) or data-games-page (games). the server
+     *  is the real gate, this only keeps the nav honest. */
     function navButtonVisible(profile, pageId, video) {
         if (!profile) return true;
+        if (video === 'games') {
+            if (GAMES_ADMIN_ONLY.indexOf(pageId) > -1) return !!profile.is_admin;
+            if (isRoot(profile) || profile.is_admin) return true;
+            if (!gamesAllowed(profile)) return false;
+            var gp = livePerms(profile);
+            var permId = GAMES_PAGE_PERMS[pageId];
+            if (gp && permId) return gp.on(permId);
+            var gap = profile.allowed_pages;
+            if (Array.isArray(gap)) {
+                var hasAnyGames = gap.some(function (id) { return String(id).indexOf('games-') === 0; });
+                if (hasAnyGames) return gap.indexOf(pageId) > -1;
+            }
+            return true;
+        }
         if (video) {
             if (pageId === 'video-help' || pageId === 'video-issues') return true;
             if (VIDEO_ADMIN_ONLY.indexOf(pageId) > -1) return !!profile.is_admin;
@@ -123,20 +154,41 @@
             var btn = buttons[i];
             var music = btn.getAttribute('data-page');
             var video = btn.getAttribute('data-video-page');
+            var games = btn.getAttribute('data-games-page');
             if (music === 'hydrabase') continue; // the dev mode toggle owns it
-            if (!music && !video) continue;
-            btn.style.display = navButtonVisible(profile, music || video, !music) ? '' : 'none';
+            if (!music && !video && !games) continue;
+            var kind = games ? 'games' : !music;
+            btn.style.display = navButtonVisible(profile, music || video || games, kind) ? '' : 'none';
         }
         // the label hide rule only bites under data-features-off
         if (html && !html.hasAttribute('data-features-off')) html.setAttribute('data-features-off', '');
         refreshSectionLabels(root);
         var sides = allowedSides(profile);
+        var allowGames = gamesAllowed(profile);
+        var toggle = root.querySelector('.side-toggle');
+        if (toggle) {
+            var gBtn = toggle.querySelector('[data-side-target="games"]');
+            if (gBtn) gBtn.style.display = allowGames ? '' : 'none';
+            var tBtns = toggle.querySelectorAll('.side-toggle-btn');
+            if (tBtns.length) {
+                var shown = 0;
+                for (var j = 0; j < tBtns.length; j++) {
+                    if (!tBtns[j].classList.contains('nav-feature-hidden') && tBtns[j].style.display !== 'none') {
+                        shown++;
+                    }
+                }
+                toggle.setAttribute('data-visible-sides', String(shown));
+            }
+        }
         if (html) {
             html.classList.toggle('side-locked', sides !== 'both');
             html.classList.remove('nav-pending');
         }
         // a one-side profile is on that side from the first frame
         if (sides !== 'both' && root.body) root.body.setAttribute('data-side', sides);
+        if (!allowGames && root.body && root.body.getAttribute('data-side') === 'games') {
+            root.body.setAttribute('data-side', sides === 'video' ? 'video' : 'music');
+        }
     }
 
     /** pages the profile chose to hide (#1909): a preference, so it only

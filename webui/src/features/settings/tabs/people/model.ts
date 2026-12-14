@@ -38,6 +38,13 @@ const TV_RATING: Record<string, string> = {
   R: 'TV-MA',
   any: 'Any',
 };
+const GAME_RATING: Record<string, string> = {
+  G: 'E',
+  PG: 'E10+',
+  'PG-13': 'T',
+  R: 'M',
+  any: 'Any',
+};
 
 const WORDS = [
   'no',
@@ -128,9 +135,10 @@ export function modeLabel(row: CatalogueRow | undefined, mode: string, _layer: '
   );
 }
 
-export function ratingLabel(value: PermValue, tv = false): string {
+export function ratingLabel(value: PermValue, tv: boolean | 'games' = false): string {
   if (value === 'follow') return 'Same as movies';
   if (value === 'any' || value == null) return 'Any';
+  if (tv === 'games') return GAME_RATING[str(value)] || str(value);
   return tv ? TV_RATING[str(value)] || str(value) : str(value);
 }
 
@@ -159,7 +167,7 @@ export function valueText(
     case 'mode':
       return modeLabel(row, str(value), layer);
     case 'rating':
-      return ratingLabel(value, row.id.startsWith('tv.'));
+      return ratingLabel(value, row.id.startsWith('games.') ? 'games' : row.id.startsWith('tv.'));
     case 'count':
       return countText(value);
     case 'set':

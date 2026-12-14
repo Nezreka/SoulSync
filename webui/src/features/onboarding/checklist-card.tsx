@@ -60,6 +60,9 @@ export function runAction(item: Pick<ChecklistItem, 'id' | 'href'>) {
     case 'video':
       window.location.assign(appURL('/video-settings'));
       return;
+    case 'games':
+      window.location.assign(appURL('/settings?media=games&tab=connections&view=games'));
+      return;
     case 'invite':
       if (w.openInviteCreator) w.openInviteCreator();
       else w.openProfileManager?.();

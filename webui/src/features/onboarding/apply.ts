@@ -12,9 +12,11 @@ import type { Draft, FollowPick, StepId } from './types';
 
 import { checkPaths, probeService, searchArtists } from './api';
 import {
+  buildGamesSetupPayload,
   buildSettingsPatch,
   buildVideoDownloadConfig,
   folderRows,
+  hasGames,
   hasMusic,
   hasVideo,
   serverConfig,
@@ -31,6 +33,7 @@ export interface Effects {
   saveVideoKeys(keys: Record<string, string>): Promise<void>;
   saveVideoDownloads(config: Record<string, unknown>): Promise<void>;
   saveVideoLibraries(movies: string | null, tv: string | null): Promise<void>;
+  saveGamesSetup(config: Record<string, string>): Promise<void>;
   follow(artist: Required<Pick<FollowPick, 'id' | 'name'>> & { image?: string }): Promise<void>;
   complete(purposes: string[]): Promise<void>;
   lock(account: Draft['account']): Promise<void>;
@@ -68,6 +71,7 @@ export const realEffects: Effects = {
   saveVideoKeys: (keys) => postOk('video/enrichment/config', keys),
   saveVideoDownloads: (config) => postOk('video/downloads/config', config),
   saveVideoLibraries: (movies, tv) => postOk('video/libraries', { movies, tv }),
+  saveGamesSetup: (config) => postOk('games/settings', config),
   async follow(a) {
     const body = await readJson<{ success?: boolean; status?: string; error?: string }>(
       apiClient.post('watchlist/add', {
@@ -114,6 +118,7 @@ export function previewEffects(log: string[] = []): Effects & { log: string[] } 
     saveVideoKeys: note('video keys'),
     saveVideoDownloads: note('video downloads'),
     saveVideoLibraries: note('video libraries'),
+    saveGamesSetup: note('games setup'),
     follow: note('follow'),
     complete: note('complete'),
     lock: note('lock'),
@@ -173,6 +178,7 @@ export async function applyDraft(d: Draft, fx: Effects, emit: Emit): Promise<Rea
   };
   const music = hasMusic(d.purposes);
   const video = hasVideo(d.purposes);
+  const games = hasGames(d.purposes);
   const s = d.server;
 
   // everything that shows up as a row starts out checking
@@ -183,6 +189,7 @@ export async function applyDraft(d: Draft, fx: Effects, emit: Emit): Promise<Rea
   ];
   if (music) plan.push(['sources', 'Music sources'], ['catalogue', 'Catalogue']);
   if (video) plan.push(['video', 'Movies and TV']);
+  if (games) plan.push(['games', 'Games']);
   if (music && d.follows.length) plan.push(['follows', 'Following']);
   for (const [id, name] of plan) put({ id, name, state: 'checking', detail: 'Checking…' });
 
@@ -356,6 +363,29 @@ export async function applyDraft(d: Draft, fx: Effects, emit: Emit): Promise<Rea
       state: problem ? 'warn' : 'ok',
       detail: problem || joinNames(parts).replace(', then ', ' and '),
       fix: problem ? 'video' : undefined,
+    });
+  }
+
+  // games
+  if (games) {
+    const payload = buildGamesSetupPayload(d);
+    let problem = '';
+    try {
+      if (payload) await fx.saveGamesSetup(payload);
+    } catch (error) {
+      problem = error instanceof Error ? error.message : "Couldn't save the Games settings";
+    }
+    const missing: string[] = [];
+    if (!(d.games.igdbClientId.trim() && d.games.igdbClientSecret.trim())) missing.push('IGDB');
+    if (!(d.games.screenscraperUser.trim() && d.games.screenscraperPassword))
+      missing.push('ScreenScraper');
+    const warn = problem || (missing.length ? `Still needs ${missing.join(' and ')}` : '');
+    put({
+      id: 'games',
+      name: 'Games',
+      state: warn ? 'warn' : 'ok',
+      detail: warn || 'IGDB, ScreenScraper and DAT catalogs ready',
+      fix: warn ? 'games' : undefined,
     });
   }
 

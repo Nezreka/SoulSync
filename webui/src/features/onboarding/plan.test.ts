@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { Draft } from './types';
 
 import {
+  buildGamesSetupPayload,
   buildSettingsPatch,
   buildVideoDownloadConfig,
   canContinue,
@@ -22,6 +23,7 @@ const BARE = {
   youtube: '',
   podcasts: './podcasts',
   audiobooks: './audiobooks',
+  games: './games',
 };
 
 function draft(fn?: (d: Draft) => void): Draft {
@@ -233,6 +235,40 @@ describe('the settings the ready step saves', () => {
 
   it('nothing video-side is saved when video was not picked', () => {
     expect(buildVideoDownloadConfig(draft())).toBeNull();
+  });
+
+  it('games purpose adds games step, games folder last, setup payload, and strips secrets', () => {
+    expect(visibleSteps(['games'])).toEqual([
+      'account',
+      'purpose',
+      'server',
+      'folders',
+      'games',
+      'ready',
+    ]);
+    expect(folderRows(['music', 'video', 'games']).at(-1)).toBe('games');
+    const d = draft((x) => {
+      x.purposes = ['games'];
+      x.folders.games = '/media/games';
+      x.games = {
+        igdbClientId: 'cid',
+        igdbClientSecret: 'csecret',
+        screenscraperUser: 'ssu',
+        screenscraperPassword: 'ssp',
+      };
+    });
+    expect(buildGamesSetupPayload(d)).toEqual({
+      library_folder: '/media/games',
+      igdb_client_id: 'cid',
+      igdb_client_secret: 'csecret',
+      screenscraper_user: 'ssu',
+      screenscraper_password: 'ssp',
+    });
+    const stripped = stripSecrets(d);
+    expect(stripped.games.igdbClientId).toBe('cid');
+    expect(stripped.games.igdbClientSecret).toBe('');
+    expect(stripped.games.screenscraperUser).toBe('ssu');
+    expect(stripped.games.screenscraperPassword).toBe('');
   });
 });
 

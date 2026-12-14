@@ -15,10 +15,10 @@ function searchString(value: unknown): string | undefined {
 }
 
 /**
- * Which side's automations the page shows. Music and video share one engine,
- * one table and this one page; `owned_by` on the row says whose it is.
+ * Which side's automations the page shows. Music, video and games share one
+ * engine, one table and this one page; `owned_by` on the row says whose it is.
  */
-export type AutomationsSide = 'music' | 'video';
+export type AutomationsSide = 'music' | 'video' | 'games';
 
 // Which top-level view the page shows: the overview answers "is it working",
 // the library is every automation, activity is what they did lately.
@@ -65,9 +65,12 @@ function searchView(value: unknown): AutomationsViewName {
 // only adds state that used to be thrown away.
 export const automationsSearchSchema = z
   .object({
-    /** 'video' is the video side's automations. absent = music. */
+    /** 'video' or 'games' for those sides' automations. absent = music. */
     media: z
-      .preprocess((v) => (v === 'video' ? 'video' : undefined), z.literal('video').optional())
+      .preprocess(
+        (v) => (v === 'video' || v === 'games' ? v : undefined),
+        z.enum(['video', 'games']).optional(),
+      )
       .catch(undefined),
     /** 'overview' = status dashboard, 'library' = the browsable collection grid. */
     view: z
@@ -266,6 +269,7 @@ export type AutomationsListResponse = Automation[] | { error?: string };
 export interface AutomationsMasterState {
   music?: boolean;
   video?: boolean;
+  games?: boolean;
   error?: string;
 }
 

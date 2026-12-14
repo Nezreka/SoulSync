@@ -40,6 +40,7 @@ import {
   videoServerName,
 } from '../connections-video-server';
 import { ViewPanel } from '../downloads/downloads-page';
+import { GamesConnectionsView } from '../games-settings';
 import { NotificationsCard } from '../video-row-lists';
 import { useVideoServer, videoServer } from '../video-server';
 import { markVideoShown, useVideoShown } from '../video-shown';
@@ -207,6 +208,10 @@ export function ConnectionsPage(props: SettingsTabProps) {
 
       <ViewPanel tab={TAB} view="metasync" open={view === 'metasync'}>
         <MetaSyncSection opened={opened} />
+      </ViewPanel>
+
+      <ViewPanel tab={TAB} view="games" open={view === 'games'}>
+        <GamesConnectionsView open={here && view === 'games'} />
       </ViewPanel>
 
       <ViewPanel tab={TAB} view="giveback" open={view === 'giveback'}>

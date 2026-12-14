@@ -367,6 +367,28 @@ TRIGGERS: list[dict] = [
     {"type": "video_database_update_completed", "label": "Video Database Updated", "icon": "database", "scope": "video",
      "description": "When SoulSync finishes reading the server's library into its database", "available": True,
      "variables": ["media_type", "mode"]},
+    # ── Games side (scope='games') ──
+    {"type": "games_download_verified", "label": "Game Verified & Filed", "icon": "check-circle", "scope": "games",
+     "description": "When a downloaded ROM passes DAT hash verification and is filed into your library", "available": True,
+     "has_conditions": True, "condition_fields": ["title", "system", "source"],
+     "variables": ["title", "system", "source", "filename"]},
+    {"type": "games_download_failed", "label": "Game Download Failed", "icon": "x-circle", "scope": "games",
+     "description": "When a game download fails or fails DAT hash verification across all sources", "available": True,
+     "has_conditions": True, "condition_fields": ["title", "system", "reason"],
+     "variables": ["title", "system", "reason"]},
+    {"type": "games_rom_imported", "label": "ROM Folder Imported", "icon": "upload", "scope": "games",
+     "description": "When a ROM folder import completes", "available": True,
+     "has_conditions": True, "condition_fields": ["system"],
+     "variables": ["system", "verified", "unverified"]},
+    {"type": "games_wishlist_processed", "label": "Games Wishlist Processed", "icon": "check-circle", "scope": "games",
+     "description": "When an automatic Games wishlist search finishes", "available": True,
+     "variables": ["checked", "grabbed", "not_found", "fulfilled"]},
+    {"type": "games_watchlist_scan_completed", "label": "Games Watchlist Scan Done", "icon": "eye", "scope": "games",
+     "description": "When the Games watchlist scan finishes matching studios, series, scene and DAT rules", "available": True,
+     "variables": ["watches_checked", "matches_found", "wishlisted_new"]},
+    {"type": "games_save_backed_up", "label": "Game Saves Backed Up", "icon": "save", "scope": "games",
+     "description": "When a scheduled server-side SRAM save backup pass finishes", "available": True,
+     "variables": ["backed_up"]},
 ]
 
 
@@ -677,6 +699,29 @@ ACTIONS: list[dict] = [
                       {"value": "missing_subtitles", "label": "Missing Subtitles"}],
           "default": "all"}
      ]},
+    # ── Games side (scope='games') ──
+    {"type": "games_process_wishlist", "label": "Process Games Wishlist", "icon": "download", "scope": "games",
+     "description": "Search Prowlarr (Torrent/Usenet) and Soulseek in Download Hierarchy order for monitored wishlisted games, extract cartridge sets, and hash-verify every file against DATs before filing.", "available": True,
+     "config_fields": [
+         {"key": "system", "type": "text", "label": "System filter (optional)", "placeholder": "Blank = all systems, or e.g. snes, ps2"}
+     ]},
+    {"type": "games_clean_wishlist", "label": "Clean Up Games Wishlist", "icon": "filter", "scope": "games",
+     "description": "Remove owned and fulfilled games from the Games Wishlist (and optionally prune stale not-found entries).", "available": True,
+     "config_fields": [
+         {"key": "remove_not_found", "type": "checkbox", "label": "Also remove stale not-found entries", "default": False},
+         {"key": "max_not_found_days", "type": "number", "label": "Stale threshold (days)", "default": 30, "min": 1},
+     ]},
+    {"type": "games_scan_watchlist", "label": "Scan Games Watchlist", "icon": "eye", "scope": "games",
+     "description": "Scan watched developers, publishers, series, scene watches, and DAT rules, automatically wishlisting missing catalog titles.", "available": True,
+     "config_fields": [
+         {"key": "system", "type": "text", "label": "System filter (optional)", "placeholder": "Blank = all systems, or e.g. psx, gba"}
+     ]},
+    {"type": "games_seeding_sweep", "label": "Games Seeding Sweep", "icon": "download", "scope": "games",
+     "description": "Release completed game torrents (including extracted cartridge set packs) once they meet your seed ratio or seed time goals.", "available": True},
+    {"type": "games_backup_saves", "label": "Backup Game Saves", "icon": "save", "scope": "games",
+     "description": "Create timestamped server-side SRAM save backups for all games with save files.", "available": True},
+    {"type": "games_audit_health", "label": "Games Library Health Audit", "icon": "tool", "scope": "games",
+     "description": "Verify filed ROM hashes for bit-rot / drift and check required BIOS files across systems.", "available": True},
 ]
 
 
@@ -734,7 +779,7 @@ _CATEGORY_RULES: list[tuple[str, tuple[str, ...]]] = [
     ("Advanced", ("run_script",)),
     # Then keywords, most specific first.
     ("Maintenance", ("repair", "duplicate", "quality", "cleanup", "clean_", "_clean",
-                     "expired", "backup", "cache", "overlays", "plex_images",
+                     "expired", "backup", "backed_up", "cache", "overlays", "plex_images", "audit",
                      # emptying the recycle bin is cleanup; the EXT.to fresh-board
                      # refresh is a cache warmer (same family as refresh_beatport_cache)
                      "recycle", "extto_fresh")),

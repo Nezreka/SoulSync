@@ -100,6 +100,8 @@ const ORDER_HINT: Record<ChainKind, string> = {
     'Tried from the top. The next one only runs when the one above finds nothing. This order saves at once.',
   audiobooks:
     'Asked from the top. A book is fetched as a whole folder, so this decides who is asked first.',
+  games:
+    'Tried from the top. Every acquired ROM enters the DAT hash-verification gate before filing. This order saves at once.',
 };
 
 /** how many sources in the music order the server will skip until they are set up */
@@ -471,7 +473,7 @@ export function SourcesView({
 
       <SectionLabel
         title="Shared download infrastructure"
-        hint="Clients, indexers, and per-library overrides are configured once and shared across Music, Video, and Audiobooks"
+        hint="Clients, indexers, and per-library overrides are configured once and shared across Music, Video, Audiobooks, and Games"
       />
       <Card>
         <Row

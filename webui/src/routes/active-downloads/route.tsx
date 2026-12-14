@@ -15,8 +15,8 @@ import { UnifiedDownloadsPage } from './-ui/unified-downloads-page';
 export const Route = createFileRoute('/active-downloads')({
   validateSearch: (
     search: Record<string, unknown>,
-  ): { media: 'music' | 'video'; open?: 'recycle' } => ({
-    media: search.media === 'video' ? 'video' : 'music',
+  ): { media: 'music' | 'video' | 'games'; open?: 'recycle' } => ({
+    media: search.media === 'video' ? 'video' : search.media === 'games' ? 'games' : 'music',
     // #2128: the Library's recycle bin button lands straight on the bin
     ...(search.open === 'recycle' ? { open: 'recycle' as const } : {}),
   }),

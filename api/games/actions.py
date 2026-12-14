@@ -1,0 +1,253 @@
+"""Games action endpoints: import + enrichment runs.
+
+  POST /api/games/import            {folder, system} -> import report
+  POST /api/games/enrich            {system?, force?} -> catalog counts
+  POST /api/games/enrich/<game_id>  -> one game's enrichment outcome
+
+These mutate the library or spend the user's metadata-service quota,
+so they are admin-only, the posture the other sides use for management
+surfaces (api/video's access table; core.profile_context.admin_only).
+
+Import names its system outright: there is no auto-detection (a scan
+matches against ONE system's DAT), so a missing/empty system is a 400
+asking for one — never a silent default to some system the user did
+not pick. Bodies must be JSON objects when present; anything else is
+a 400, not a 500 from a .get() on a list.
+"""
+
+from __future__ import annotations
+
+import threading
+
+from flask import jsonify
+
+from core.profile_context import admin_only
+from utils.logging_config import get_logger
+
+logger = get_logger("games_api.actions")
+
+_VALID_WORKERS = ("igdb", "screenscraper")
+_worker_lock = threading.Lock()
+_worker_running: dict[str, bool] = {"igdb": False, "screenscraper": False}
+
+
+def _worker_status_payload(library) -> dict:
+    """Status snapshot for the Games enrichment workers (IGDB + ScreenScraper).
+
+    Mirrors Video's /api/video/enrichment/status-all shape so the dashboard
+    orbs, tooltips, pause/resume clicks, and Manage Workers modal behave
+    identically across Music, Video, and Games.
+    """
+    settings = library.settings
+    with library.db.connect() as conn:
+        total_games = int(conn.execute("SELECT COUNT(*) FROM games").fetchone()[0])
+        igdb_matched = int(
+            conn.execute("SELECT COUNT(*) FROM game_metadata WHERE igdb_id IS NOT NULL").fetchone()[0]
+        )
+        igdb_no_match = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM game_metadata WHERE enrichment_state = 'no_match'"
+            ).fetchone()[0]
+        )
+        igdb_errors = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM game_metadata WHERE enrichment_state = 'failed'"
+            ).fetchone()[0]
+        )
+        ss_matched = int(
+            conn.execute(
+                "SELECT COUNT(DISTINCT game_id) FROM game_art WHERE source = 'screenscraper'"
+            ).fetchone()[0]
+        )
+
+    def _entry(svc: str, enabled: bool, matched: int, not_found: int, errors: int) -> dict:
+        paused = library.db.get_setting(f"worker_paused_{svc}", "0") == "1"
+        with _worker_lock:
+            running = bool(_worker_running.get(svc, False))
+        complete = bool(enabled and not running and not paused and total_games > 0 and matched >= total_games)
+        return {
+            "service": svc,
+            "enabled": enabled,
+            "running": running,
+            "paused": paused,
+            "idle": complete,
+            "current_item": None,
+            "progress": {"games": {"matched": matched, "total": total_games}},
+            "stats": {"matched": matched, "not_found": not_found, "errors": errors},
+        }
+
+    return {
+        "services": {
+            "igdb": _entry("igdb", bool(settings.igdb_configured), igdb_matched, igdb_no_match, igdb_errors),
+            "screenscraper": _entry("screenscraper", bool(settings.screenscraper_configured), ss_matched, 0, 0),
+        }
+    }
+
+
+def register_routes(bp):
+    @bp.route("/import", methods=["POST"])
+    @admin_only
+    def games_import():
+        from . import get_games_library, json_object_body
+
+        body, error = json_object_body()
+        if error is not None:
+            return error
+        library = get_games_library()
+        folder = (body.get("folder") or library.settings.import_folder or "").strip()
+        if not folder:
+            return jsonify({
+                "error": "a folder to import from is required — set a ROM import folder in Settings or enter one here"
+            }), 400
+        system = (body.get("system") or "").strip()
+        if not system:
+            return jsonify({
+                "error": "a system is required — pick the system these roms belong to"
+            }), 400
+        try:
+            report = library.run_import(folder, system)
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 400
+        except Exception:
+            logger.exception("games import failed for %r", folder)
+            return jsonify({"error": "import failed"}), 500
+        return jsonify(report)
+
+    @bp.route("/import/scan", methods=["POST"])
+    @admin_only
+    def games_import_scan():
+        from . import get_games_library, json_object_body
+
+        body, error = json_object_body()
+        if error is not None:
+            return error
+        library = get_games_library()
+        folder = (body.get("folder") or library.settings.import_folder or "").strip()
+        if not folder:
+            return jsonify({
+                "error": "a folder to scan is required — set a ROM import folder in Settings or enter one here"
+            }), 400
+        system = (body.get("system") or "").strip()
+        if not system:
+            return jsonify({
+                "error": "a system is required — pick the system these roms belong to"
+            }), 400
+        try:
+            preview = library.preview_import(folder, system)
+        except ValueError as err:
+            return jsonify({"error": str(err)}), 400
+        except Exception:
+            logger.exception("games import scan failed for %r", folder)
+            return jsonify({"error": "scan failed"}), 500
+        return jsonify(preview)
+
+    @bp.route("/dats/sync", methods=["POST"])
+    @admin_only
+    def games_dats_sync():
+        from . import get_games_library, json_object_body
+
+        body, error = json_object_body()
+        if error is not None:
+            return error
+        system = (body.get("system") or "").strip() or None
+        force = bool(body.get("force", False))
+        try:
+            res = get_games_library().sync_dats(system=system, force=force)
+        except ValueError as err:
+            return jsonify({"error": str(err)}), 400
+        except Exception:
+            logger.exception("games DAT sync failed for %r", system)
+            return jsonify({"error": "DAT sync failed"}), 500
+        return jsonify(res)
+
+    @bp.route("/import/unverified", methods=["GET"])
+    @admin_only
+    def games_import_unverified_list():
+        from flask import request
+
+        from . import get_games_library
+
+        system = (request.args.get("system") or "").strip() or None
+        items = get_games_library().list_unverified_files(system=system)
+        return jsonify({"items": items, "count": len(items)})
+
+    @bp.route("/import/unverified/<int:item_id>", methods=["DELETE"])
+    @admin_only
+    def games_import_unverified_delete(item_id: int):
+        from . import get_games_library
+
+        deleted = get_games_library().delete_unverified_file(item_id)
+        if not deleted:
+            return jsonify({"error": "unverified file not found"}), 404
+        return jsonify({"deleted": True, "id": item_id})
+
+    @bp.route("/enrich", methods=["POST"])
+    @admin_only
+    def games_enrich_catalog():
+        from . import get_games_library, json_object_body
+
+        body, error = json_object_body()
+        if error is not None:
+            return error
+        try:
+            counts = get_games_library().enrich_catalog(
+                body.get("system") or None, force=bool(body.get("force"))
+            )
+        except Exception:
+            logger.exception("games catalog enrichment failed")
+            return jsonify({"error": "enrichment failed"}), 500
+        return jsonify(counts)
+
+    @bp.route("/enrich/<int:game_id>", methods=["POST"])
+    @admin_only
+    def games_enrich_game(game_id: int):
+        from . import get_games_library
+
+        try:
+            outcome = get_games_library().enrich_game(game_id)
+        except ValueError:
+            return jsonify({"error": "game not found"}), 404
+        except Exception:
+            logger.exception("games enrichment failed for game %s", game_id)
+            return jsonify({"error": "enrichment failed"}), 500
+        return jsonify(outcome)
+
+    @bp.route("/enrichment/status-all", methods=["GET"])
+    @admin_only
+    def games_enrichment_status_all():
+        from . import get_games_library
+
+        return jsonify(_worker_status_payload(get_games_library()))
+
+    @bp.route("/enrichment/<svc>/<action>", methods=["POST"])
+    @admin_only
+    def games_enrichment_worker_action(svc: str, action: str):
+        from . import get_games_library
+
+        if svc not in _VALID_WORKERS:
+            return jsonify({"error": f"unknown games enrichment worker: {svc}"}), 404
+        if action not in ("pause", "resume", "run"):
+            return jsonify({"error": f"unknown action: {action}"}), 400
+        library = get_games_library()
+        if action == "pause":
+            library.db.set_setting(f"worker_paused_{svc}", "1")
+        elif action == "resume":
+            library.db.set_setting(f"worker_paused_{svc}", "0")
+        elif action == "run":
+            library.db.set_setting(f"worker_paused_{svc}", "0")
+            with _worker_lock:
+                already = _worker_running.get(svc, False)
+                if not already:
+                    _worker_running[svc] = True
+            if not already:
+                def _run():
+                    try:
+                        library.enrich_catalog()
+                    except Exception:  # noqa: BLE001
+                        logger.exception("games background enrichment failed for %s", svc)
+                    finally:
+                        with _worker_lock:
+                            _worker_running[svc] = False
+
+                threading.Thread(target=_run, daemon=True, name=f"games-enrich-{svc}").start()
+        return jsonify(_worker_status_payload(library))

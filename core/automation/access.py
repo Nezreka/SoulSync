@@ -43,7 +43,7 @@ NOTE_STEPS = frozenset({"discord_webhook", "pushbullet", "telegram", "ntfy", "go
 # owned_by: who a row is filed under. "system:*" rows are the engine's own
 AUTO_SYNC = "auto_sync"
 MEMBER_OWNERS = frozenset({"", AUTO_SYNC})
-ADMIN_OWNERS = frozenset({"", "auto_sync", "video", "music"})
+ADMIN_OWNERS = frozenset({"", "auto_sync", "video", "music", "games"})
 
 
 def _owner(automation: Mapping[str, Any]) -> Optional[int]:

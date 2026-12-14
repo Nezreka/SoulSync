@@ -11,6 +11,7 @@ import { useHasAccess, useMyPermissions } from '@/platform/shell/my-permissions'
 
 import {
   BookIcon,
+  GamepadIcon,
   GuideIcon,
   HomeIcon,
   MovieIcon,
@@ -32,6 +33,7 @@ export interface SectionAccess {
   video: boolean;
   podcasts: boolean;
   audiobooks: boolean;
+  games: boolean;
   isAdmin: boolean;
 }
 
@@ -41,16 +43,18 @@ export function useSections(): SectionAccess {
   const tv = useHasAccess('tv');
   const podcasts = useHasAccess('podcasts');
   const audiobooks = useHasAccess('books');
+  const games = useHasAccess('games');
   const { isAdmin } = useMyPermissions();
-  return { music, movies, tv, video: movies || tv, podcasts, audiobooks, isAdmin };
+  return { music, movies, tv, video: movies || tv, podcasts, audiobooks, games, isAdmin };
 }
 
-export type NavGroup = 'main' | 'watch' | 'listen';
+export type NavGroup = 'main' | 'watch' | 'listen' | 'play';
 
 export const NAV_GROUPS: { id: NavGroup; label?: string }[] = [
   { id: 'main' },
   { id: 'watch', label: 'Watch' },
   { id: 'listen', label: 'Listen' },
+  { id: 'play', label: 'Play' },
 ];
 
 export interface NavEntry {
@@ -196,5 +200,12 @@ export const NAV: NavEntry[] = [
     short: 'Books',
     icon: <BookIcon />,
     visible: (a) => a.audiobooks,
+  },
+  {
+    to: '/player/games',
+    label: 'Games',
+    group: 'play',
+    icon: <GamepadIcon />,
+    visible: (a) => a.games,
   },
 ];

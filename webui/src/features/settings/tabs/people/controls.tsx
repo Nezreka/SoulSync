@@ -271,7 +271,9 @@ function policyHelp(row: CatalogueRow): string {
     case 'rating':
       return row.id.startsWith('tv.')
         ? 'Same as movies keeps shows at the movie limit for every member.'
-        : 'Titles above it, or with no rating, stay out of sight for every member.';
+        : row.id.startsWith('games.')
+          ? 'Same as movies keeps games at the movie limit for every member.'
+          : 'Titles above it, or with no rating, stay out of sight for every member.';
     case 'count':
       return 'No template or person can go above this. An album, a movie or a season is one ask.';
     case 'restrict':
@@ -334,7 +336,8 @@ function RowControl({
     }
     case 'rating': {
       const tv = row.id.startsWith('tv.');
-      const values = tv ? ['follow', ...RATINGS] : RATINGS;
+      const games = row.id.startsWith('games.');
+      const values = tv || games ? ['follow', ...RATINGS] : RATINGS;
       const shown = layer === 'T' ? heldAt(row, value ?? 'any', ceiling) : value;
       return (
         <select
@@ -350,7 +353,7 @@ function RowControl({
               value={r}
               disabled={layer === 'T' && ceiling !== undefined && aboveCeiling(row, r, ceiling)}
             >
-              {ratingLabel(r, tv)}
+              {ratingLabel(r, games ? 'games' : tv)}
             </option>
           ))}
         </select>

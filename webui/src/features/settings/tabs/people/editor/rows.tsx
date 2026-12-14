@@ -52,7 +52,7 @@ export interface EditorCtx {
 export function isCapped(ctx: EditorCtx, row: CatalogueRow): boolean {
   if (row.kind === 'choice') return false;
   let want = ctx.resolved.raw[row.id];
-  if (row.id === 'tv.max_rating' && want === FOLLOW)
+  if ((row.id === 'tv.max_rating' || row.id === 'games.max_rating') && want === FOLLOW)
     want = ctx.resolved.effective['movies.max_rating'];
   return !same(ctx.resolved.effective[row.id], want);
 }
@@ -180,7 +180,7 @@ function RatingControl({
       disabled={disabled}
       onChange={(e) => ctx.set(row.id, e.target.value)}
     >
-      {row.id === 'tv.max_rating' ? (
+      {row.id === 'tv.max_rating' || row.id === 'games.max_rating' ? (
         <option value={FOLLOW}>{ratingWord(row, FOLLOW, movies)}</option>
       ) : null}
       {options.map((r) => (

@@ -92,12 +92,18 @@ FEATURES: List[Dict[str, Any]] = [
     {"id": "chat", "label": "Chat & Arcade",
      "desc": "Talk with other SoulSync users and play games.",
      "group": "more", "pages": ["chat", "video-chat"]},
+    {"id": "games", "label": "Games",
+     "desc": "The whole games side: retro library, wishlist, downloads and server-hosted play.",
+     "group": "more", "pages": [
+         "games-dashboard", "games-search", "games-library", "games-wishlist",
+         "games-watchlist", "games-downloads", "games-import", "games-automations",
+         "games-tools", "games-settings"]},
     {"id": "automations", "label": "Automations",
      "desc": "Build your own schedules and triggers. The built-in jobs keep running either way.",
-     "group": "advanced", "pages": ["automations", "video-automations"]},
+     "group": "advanced", "pages": ["automations", "video-automations", "games-automations"]},
     {"id": "tools", "label": "Tools",
      "desc": "Library maintenance, repair jobs, backups and database tools.",
-     "group": "advanced", "pages": ["tools", "video-tools"]},
+     "group": "advanced", "pages": ["tools", "video-tools", "games-tools"]},
 ]
 
 FEATURE_IDS = tuple(f["id"] for f in FEATURES)
@@ -172,6 +178,8 @@ def off_from_purposes(purposes: Iterable[str]) -> List[str]:
         off.append("audiobooks")
     if "video" not in picked and "youtube" not in picked:
         off.append("video")
+    if "games" not in picked:
+        off.append("games")
     if "music" not in picked:
         off.extend(["discover", "charts", "news", "playlists", "explorer",
                     "import", "stats", "music_videos", "sample_studio"])
@@ -285,7 +293,8 @@ def offered(profile: Optional[Dict[str, Any]]) -> List[str]:
             continue
         # only the pages on a side this profile has
         pages = [p for p in f["pages"]
-                 if sides == "both" or ("video" if p.startswith("video-") else "music") == sides]
+                 if p.startswith("games-") or sides == "both"
+                 or ("video" if p.startswith("video-") else "music") == sides]
         if f["pages"] and not pages:
             continue
         # no pages = lives inside music pages (music videos)

@@ -47,6 +47,7 @@ import {
   artistsQuery,
   booksQuery,
   guideChannelsQuery,
+  playerGamesCatalogQuery,
   playlistsQuery,
   podcastSubsQuery,
   songsQuery,
@@ -208,6 +209,7 @@ export function Search() {
   const tmdb = useQuery({ ...tmdbSearchQuery(remote), enabled: searching && sections.video });
   const podcasts = useQuery({ ...podcastSubsQuery(), enabled: open && sections.podcasts });
   const books = useQuery({ ...booksQuery(), enabled: open && sections.audiobooks });
+  const gamesCat = useQuery({ ...playerGamesCatalogQuery(), enabled: open && sections.games });
 
   const genres = useMemo(() => {
     const cat = catalog.data;
@@ -520,6 +522,27 @@ export function Search() {
         }),
       ),
     );
+    if (sections.games) {
+      push(
+        'games',
+        'Games',
+        ranked(
+          gamesCat.data?.games ?? [],
+          q,
+          (g) => [g.name, [g.system_name, g.system, g.developer, g.publisher, ...g.genres], g.year],
+          (g) => ({
+            key: `gm${g.id}`,
+            title: g.name,
+            sub:
+              [g.system_name, g.year, g.developer].filter(Boolean).join(' · ') ||
+              g.system.toUpperCase(),
+            art: remoteImage(g.boxart_url),
+            href: `/player/games/${encodeURIComponent(g.system)}/${g.id}`,
+            type: 'Game',
+          }),
+        ),
+      );
+    }
     // the things that group titles: genres, studios, networks, franchises
     if (cat) {
       const cover = (
@@ -684,6 +707,7 @@ export function Search() {
     youtube.data,
     podcasts.data,
     books.data,
+    gamesCat.data,
     guideSaved.data,
     studioCols.data,
     liveTv.data,
@@ -824,7 +848,10 @@ export function Search() {
           className={big ? s.searchTopThumb : s.searchThumb}
           data-round={hit.round ? 'true' : undefined}
           data-poster={
-            hit.type.startsWith('Movie') || hit.type.startsWith('TV') || hit.type === 'Audiobook'
+            hit.type.startsWith('Movie') ||
+            hit.type.startsWith('TV') ||
+            hit.type === 'Audiobook' ||
+            hit.type === 'Game'
               ? 'true'
               : undefined
           }
@@ -840,7 +867,10 @@ export function Search() {
           className={big ? s.searchTopThumb : s.searchThumb}
           data-round={hit.round ? 'true' : undefined}
           data-poster={
-            hit.type.startsWith('Movie') || hit.type.startsWith('TV') || hit.type === 'Audiobook'
+            hit.type.startsWith('Movie') ||
+            hit.type.startsWith('TV') ||
+            hit.type === 'Audiobook' ||
+            hit.type === 'Game'
               ? 'true'
               : undefined
           }

@@ -1,0 +1,472 @@
+"""End-to-end P2 acquisition tests: wishlist, Prowlarr + Soulseek, cartridge set
+extraction, DAT hash-verification gate, auto-retry, seeding rules, disc single-title,
+multi-disc owned rule, and upgrades.
+"""
+
+from __future__ import annotations
+
+import binascii
+import hashlib
+import zipfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from core.games.acquisition import GamesAcquisition
+from core.games.search import GameSearchCandidate
+from core.games.service import GamesLibrary
+from tests.games.conftest import make_rom_bytes, rom_bytes_for
+
+
+def _setup_library(tmp_path: Path, library: GamesLibrary) -> Path:
+    lib_dir = tmp_path / "library"
+    library.settings.update({"library_folder": str(lib_dir)})
+    return lib_dir
+
+
+def test_p2_gate_wishlist_to_verified_filed_copy_and_truthful_not_found(
+    tmp_path: Path, library: GamesLibrary
+) -> None:
+    """P2 gate: wishlisting an unowned game ends in a verified, filed copy (or truthful not found)."""
+    lib_dir = _setup_library(tmp_path, library)
+    games = {g["name"]: g for g in library.db.list_games()}
+    alpha = games["Alpha Quest (USA)"]
+    gamma = games["Gamma Kart (Japan)"]
+
+    # Fake Prowlarr returns a candidate for Alpha Quest, nothing for Gamma Kart.
+    def fake_prowlarr(queries, system_code, sources=None):
+        if any("Alpha Quest" in q["query"] for q in queries):
+            return [
+                GameSearchCandidate(
+                    source="torrent",
+                    release_title="Alpha Quest (USA) SNES",
+                    ref_key="torrent:alpha",
+                    download_url="magnet:?xt=urn:btih:alpha",
+                    seeders=12,
+                )
+            ], []
+        return [], []
+
+    def fake_soulseek(queries, system_code):
+        return [], []
+
+    grabbed_refs: list[str] = []
+
+    def fake_torrent_grab(cand: GameSearchCandidate):
+        grabbed_refs.append(cand.ref_key)
+        return {"ok": True, "client_ref": "hash-alpha", "client_id": "default"}
+
+    acq = GamesAcquisition(
+        library.db,
+        library.settings,
+        prowlarr_searcher=fake_prowlarr,
+        soulseek_searcher=fake_soulseek,
+        torrent_grabber=fake_torrent_grab,
+    )
+
+    # 1. Wishlisting Alpha Quest -> grab -> verify -> file -> owned + fulfilled.
+    w_alpha = acq.add_wishlist_item(alpha["id"])
+    assert w_alpha["status"] == "wanted"
+    res = acq.search_and_grab(w_alpha["id"])
+    assert res["outcome"] == "grabbed"
+    assert grabbed_refs == ["torrent:alpha"]
+
+    dl_file = tmp_path / "downloads" / "Alpha Quest (USA).sfc"
+    dl_file.parent.mkdir(parents=True)
+    dl_file.write_bytes(rom_bytes_for("Alpha Quest (USA)"))
+
+    verdict = acq.verify_and_file_download(res["download"]["id"], dl_file)
+    assert verdict["outcome"] == "verified_and_filed"
+    assert library.game_is_owned(alpha["id"]) is True
+    assert (lib_dir / "snes" / "Alpha Quest (USA).sfc").read_bytes() == rom_bytes_for(
+        "Alpha Quest (USA)"
+    )
+    assert library.db.get_wishlist_item(w_alpha["id"])["status"] == "fulfilled"
+
+    # Hash verification job was recorded as passed.
+    jobs = library.db.list_download_jobs(job_type="hash_verification")
+    assert len(jobs) == 1 and jobs[0]["status"] == "passed"
+
+    # 2. Wishlisting Gamma Kart with no matches -> truthful not_found, nothing filed.
+    w_gamma = acq.add_wishlist_item(gamma["id"])
+    res_gamma = acq.search_and_grab(w_gamma["id"])
+    assert res_gamma["outcome"] == "not_found"
+    assert library.db.get_wishlist_item(w_gamma["id"])["status"] == "not_found"
+    assert library.game_is_owned(gamma["id"]) is False
+
+
+def test_failed_hash_never_files_and_auto_retries_from_soulseek(
+    tmp_path: Path, library: GamesLibrary
+) -> None:
+    """Bad dump from torrent fails DAT hash check -> NEVER filed -> auto-retries Soulseek -> verified."""
+    lib_dir = _setup_library(tmp_path, library)
+    alpha = next(g for g in library.db.list_games() if g["name"] == "Alpha Quest (USA)")
+
+    def fake_prowlarr(queries, system_code, sources=None):
+        return [
+            GameSearchCandidate(
+                source="torrent",
+                release_title="Alpha Quest (USA) SNES",
+                ref_key="torrent:bad-alpha",
+                download_url="magnet:?xt=urn:btih:bad",
+                seeders=20,
+            )
+        ], []
+
+    def fake_soulseek(queries, system_code):
+        return [
+            GameSearchCandidate(
+                source="soulseek",
+                release_title="Alpha Quest (USA)",
+                ref_key="soulseek:retro:Alpha Quest (USA).sfc",
+                username="retro",
+                filename="SNES/Alpha Quest (USA).sfc",
+                peer_score=10.0,
+            )
+        ], []
+
+    grabs: list[str] = []
+
+    def fake_torrent_grab(cand):
+        grabs.append(cand.ref_key)
+        return {"ok": True, "client_ref": "bad-hash", "client_id": "default"}
+
+    def fake_soulseek_grab(cand):
+        grabs.append(cand.ref_key)
+        return {"ok": True, "client_ref": f"{cand.username}:{cand.filename}", "client_id": "slskd"}
+
+    slskd_dir = tmp_path / "slskd_downloads"
+    slskd_dir.mkdir()
+
+    acq = GamesAcquisition(
+        library.db,
+        library.settings,
+        prowlarr_searcher=fake_prowlarr,
+        soulseek_searcher=fake_soulseek,
+        torrent_grabber=fake_torrent_grab,
+        soulseek_grabber=fake_soulseek_grab,
+        slskd_download_dir=slskd_dir,
+        soulseek_list_fn=lambda: [
+            {
+                "username": "retro",
+                "filename": "SNES/Alpha Quest (USA).sfc",
+                "state": "Completed, Succeeded",
+                "size": 65536,
+                "transferred": 65536,
+                "speed": 0,
+            }
+        ],
+    )
+
+    wish = acq.add_wishlist_item(alpha["id"])
+    grab1 = acq.search_and_grab(wish["id"])
+    assert grab1["outcome"] == "grabbed"
+    assert grab1["download"]["source"] == "torrent"
+
+    # Torrent delivers a BAD DUMP (wrong bytes with canonical filename!).
+    bad_file = tmp_path / "dl" / "Alpha Quest (USA).sfc"
+    bad_file.parent.mkdir(parents=True)
+    bad_file.write_bytes(b"\x00" * 65536)
+
+    v1 = acq.verify_and_file_download(grab1["download"]["id"], bad_file)
+    assert v1["outcome"] == "retrying"
+    # Ironclad invariant: unverified copy was NEVER filed and game is NOT owned.
+    assert not (lib_dir / "snes" / "Alpha Quest (USA).sfc").exists()
+    assert library.game_is_owned(alpha["id"]) is False
+    assert library.db.get_download(grab1["download"]["id"])["status"] == "hash_failed"
+
+    # Auto-retry dispatched Soulseek candidate #2!
+    assert grabs == ["torrent:bad-alpha", "soulseek:retro:Alpha Quest (USA).sfc"]
+    retry_dl = v1["retry"]["download"]
+    assert retry_dl["source"] == "soulseek"
+
+    # Soulseek transfer lands verified bytes -> poll_active_downloads verifies & files!
+    (slskd_dir / "Alpha Quest (USA).sfc").write_bytes(rom_bytes_for("Alpha Quest (USA)"))
+    poll = acq.poll_active_downloads()
+    assert poll["completed"] == 1
+    assert library.game_is_owned(alpha["id"]) is True
+    assert (lib_dir / "snes" / "Alpha Quest (USA).sfc").read_bytes() == rom_bytes_for(
+        "Alpha Quest (USA)"
+    )
+    assert library.db.get_wishlist_item(wish["id"])["status"] == "fulfilled"
+
+    # Both failed and passed hash-verification jobs are recorded for the Downloads surface.
+    verifs = library.db.list_download_jobs(job_type="hash_verification")
+    statuses = {j["status"] for j in verifs}
+    assert statuses == {"failed", "passed"}
+
+
+def test_all_candidates_failing_hash_leaves_nothing_filed_and_marks_not_found(
+    tmp_path: Path, library: GamesLibrary
+) -> None:
+    lib_dir = _setup_library(tmp_path, library)
+    beta = next(g for g in library.db.list_games() if g["name"] == "Beta Saga (Europe) (Rev 1)")
+
+    acq = GamesAcquisition(
+        library.db,
+        library.settings,
+        prowlarr_searcher=lambda q, s, sources=None: ([], []),
+        soulseek_searcher=lambda q, s: (
+            [
+                GameSearchCandidate(
+                    source="soulseek",
+                    release_title="Beta Saga (Europe) (Rev 1)",
+                    ref_key="soulseek:u:beta.sfc",
+                    username="u",
+                    filename="Beta Saga (Europe) (Rev 1).sfc",
+                    peer_score=5.0,
+                )
+            ],
+            [],
+        ),
+        soulseek_grabber=lambda c: {"ok": True, "client_ref": c.ref_key, "client_id": "slskd"},
+    )
+    wish = acq.add_wishlist_item(beta["id"])
+    grab = acq.search_and_grab(wish["id"])
+    assert grab["outcome"] == "grabbed"
+
+    corrupt = tmp_path / "corrupt.sfc"
+    corrupt.write_bytes(b"wrong bytes entirely")
+    verdict = acq.verify_and_file_download(grab["download"]["id"], corrupt)
+    assert verdict["outcome"] == "hash_failed"
+    assert not lib_dir.exists() or not any(lib_dir.rglob("*.sfc"))
+    assert library.game_is_owned(beta["id"]) is False
+    assert library.db.get_wishlist_item(wish["id"])["status"] == "not_found"
+
+
+def test_cartridge_set_extraction_extracts_only_wanted_and_honors_seeding_rules(
+    tmp_path: Path, library: GamesLibrary
+) -> None:
+    """Cartridge full set: extract ONLY wanted titles, skip unwanted, enforce seeding rules."""
+    lib_dir = _setup_library(tmp_path, library)
+    library.settings.update({
+        "seed_ratio_goal": 2.0,
+        "seed_time_goal_hours": 24,
+        "seed_remove_data": True,
+    })
+
+    games = {g["name"]: g for g in library.db.list_games()}
+    alpha = games["Alpha Quest (USA)"]
+    beta = games["Beta Saga (Europe) (Rev 1)"]
+    gamma = games["Gamma Kart (Japan)"]
+
+    removed_torrents: list[tuple[str, bool]] = []
+    torrent_state = {"ratio": 0.5, "seeding_time": 3600}
+
+    acq = GamesAcquisition(
+        library.db,
+        library.settings,
+        prowlarr_searcher=lambda q, s, sources=None: (
+            [
+                GameSearchCandidate(
+                    source="torrent",
+                    release_title="Nintendo - Super Nintendo No-Intro Full Set",
+                    ref_key="torrent:snes-set",
+                    download_url="magnet:?xt=urn:btih:set",
+                    seeders=30,
+                    is_set_pack=True,
+                )
+            ],
+            [],
+        ),
+        soulseek_searcher=lambda q, s: ([], []),
+        torrent_grabber=lambda c: {"ok": True, "client_ref": "set-infohash", "client_id": "default"},
+        torrent_status_fn=lambda ref, cid=None: SimpleNamespace(
+            state="seeding",
+            progress=1.0,
+            ratio=torrent_state["ratio"],
+            seeding_time=torrent_state["seeding_time"],
+        ),
+        torrent_remover=lambda ref, *, delete_files, client_id=None: (
+            removed_torrents.append((ref, delete_files)) or True
+        ),
+    )
+
+    # Only Alpha Quest is wishlisted — Beta and Gamma are NOT wanted.
+    wish = acq.add_wishlist_item(alpha["id"])
+    grab = acq.search_and_grab(wish["id"])
+    assert grab["outcome"] == "grabbed"
+    assert grab["download"]["is_set_pack"] is True
+
+    # Build a synthetic master zip containing nested zips for all 3 games!
+    set_zip = tmp_path / "SNES_No_Intro_Set.zip"
+    with zipfile.ZipFile(set_zip, "w") as outer:
+        for game_name, rom_name in (
+            ("Alpha Quest (USA)", "Alpha Quest (USA).sfc"),
+            ("Beta Saga (Europe) (Rev 1)", "Beta Saga (Europe) (Rev 1).sfc"),
+            ("Gamma Kart (Japan)", "Gamma Kart (Japan).sfc"),
+        ):
+            inner_path = tmp_path / f"{game_name}.zip"
+            with zipfile.ZipFile(inner_path, "w") as inner:
+                inner.writestr(rom_name, rom_bytes_for(game_name))
+            outer.write(inner_path, arcname=f"{game_name}.zip")
+            inner_path.unlink()
+
+    verdict = acq.verify_and_file_download(grab["download"]["id"], set_zip)
+    assert verdict["outcome"] == "verified_and_filed"
+    assert verdict["unwanted_skipped"] == 2
+    assert verdict["seeding_status"] == "seeding"
+
+    # ONLY Alpha Quest landed in the library — Beta and Gamma were NOT extracted!
+    assert library.game_is_owned(alpha["id"]) is True
+    assert library.game_is_owned(beta["id"]) is False
+    assert library.game_is_owned(gamma["id"]) is False
+    filed_files = list((lib_dir / "snes").glob("*.sfc"))
+    assert [p.name for p in filed_files] == ["Alpha Quest (USA).sfc"]
+
+    # Set extraction job was recorded with accurate stats.
+    set_jobs = library.db.list_download_jobs(job_type="set_extraction")
+    assert len(set_jobs) == 1 and set_jobs[0]["status"] == "completed"
+
+    # Seeding sweep while ratio 0.5 < 2.0 keeps torrent seeding.
+    sweep1 = acq.sweep_seeding()
+    assert sweep1 == {"checked": 1, "released": 0, "seeding": 1}
+    assert removed_torrents == []
+
+    # Once ratio meets 2.0, seeding sweep releases torrent (and removes client data).
+    torrent_state["ratio"] = 2.1
+    sweep2 = acq.sweep_seeding()
+    assert sweep2 == {"checked": 1, "released": 1, "seeding": 0}
+    assert removed_torrents == [("set-infohash", True)]
+    assert library.db.get_download(grab["download"]["id"])["seeding_status"] == "released"
+
+
+def test_upgrades_loose_to_verified_and_iso_to_chd(tmp_path: Path) -> None:
+    """Wishlist handles loose->verified and disc ISO->CHD upgrades cleanly."""
+    lib = GamesLibrary(str(tmp_path / "games.db"))
+    lib_dir = tmp_path / "library"
+    lib.settings.update({"library_folder": str(lib_dir), "disc_format_preference": "chd"})
+
+    # 1. Cartridge loose -> verified upgrade (unverified file never counts as owned).
+    snes_id = lib.db.upsert_system("snes", "Super Nintendo", dat_source="no-intro")
+    rom_data = make_rom_bytes(7, 32768)
+    lib.db.replace_system_catalog(snes_id, [{
+        "name": "Star Quest (USA)",
+        "region": "USA",
+        "revision": None,
+        "roms": [{
+            "name": "Star Quest (USA).sfc",
+            "size": len(rom_data),
+            "crc32": f"{binascii.crc32(rom_data) & 0xFFFFFFFF:08x}",
+            "md5": hashlib.md5(rom_data).hexdigest(),
+            "sha1": hashlib.sha1(rom_data).hexdigest(),
+        }],
+    }])
+    snes_game = lib.db.list_games(snes_id)[0]
+    lib.db.record_unverified_file(snes_game["id"], str(tmp_path / "loose.sfc"), "bad_dump")
+    assert lib.game_is_owned(snes_game["id"]) is False
+
+    acq = GamesAcquisition(
+        lib.db,
+        lib.settings,
+        prowlarr_searcher=lambda q, s, sources=None: ([], []),
+        soulseek_searcher=lambda q, s: (
+            [
+                GameSearchCandidate(
+                    source="soulseek",
+                    release_title="Star Quest (USA)",
+                    ref_key="s:star",
+                    username="u",
+                    filename="Star Quest (USA).sfc",
+                    peer_score=8.0,
+                )
+            ],
+            [],
+        ),
+        soulseek_grabber=lambda c: {"ok": True, "client_ref": c.ref_key, "client_id": "slskd"},
+    )
+    w_snes = acq.add_wishlist_item(snes_game["id"])
+    assert w_snes["upgrade_reason"] == "loose_to_verified"
+    g1 = acq.search_and_grab(w_snes["id"])
+    assert g1["download"]["is_upgrade"] is True
+    assert g1["download"]["upgrade_reason"] == "loose_to_verified"
+
+    good_snes = tmp_path / "Star Quest (USA).sfc"
+    good_snes.write_bytes(rom_data)
+    acq.verify_and_file_download(g1["download"]["id"], good_snes)
+    assert lib.game_is_owned(snes_game["id"]) is True
+    assert lib.db.list_unverified_files(snes_game["id"]) == []
+
+    # 2. Disc ISO -> CHD upgrade (owned ISO is replaced only after verified CHD lands).
+    psx_id = lib.db.upsert_system("psx", "Sony PlayStation", dat_source="redump")
+    chd_data = make_rom_bytes(99, 8192)
+    lib.db.replace_system_catalog(psx_id, [{
+        "name": "Ridge Racer (USA)",
+        "region": "USA",
+        "revision": None,
+        "roms": [{
+            "name": "Ridge Racer (USA).chd",
+            "size": len(chd_data),
+            "crc32": f"{binascii.crc32(chd_data) & 0xFFFFFFFF:08x}",
+            "md5": hashlib.md5(chd_data).hexdigest(),
+            "sha1": hashlib.sha1(chd_data).hexdigest(),
+        }],
+    }])
+    psx_game = lib.db.list_games(psx_id)[0]
+    psx_rom = lib.db.roms_for_game(psx_game["id"])[0]
+    old_iso = lib_dir / "psx" / "Ridge Racer (USA).iso"
+    old_iso.parent.mkdir(parents=True, exist_ok=True)
+    old_iso.write_bytes(b"old iso bytes")
+    lib.db.record_owned_file(psx_rom["id"], str(old_iso), size=13, sha1="old")
+
+    acq_disc = GamesAcquisition(
+        lib.db,
+        lib.settings,
+        prowlarr_searcher=lambda q, s, sources=None: (
+            [
+                GameSearchCandidate(
+                    source="torrent",
+                    release_title="Ridge Racer (USA) PS1 ISO",
+                    ref_key="t:rr-iso",
+                    download_url="magnet:?xt=urn:btih:iso",
+                    seeders=30,
+                ),
+                GameSearchCandidate(
+                    source="torrent",
+                    release_title="Ridge Racer (USA) PS1 CHD",
+                    ref_key="t:rr-chd",
+                    download_url="magnet:?xt=urn:btih:chd",
+                    seeders=10,
+                ),
+            ],
+            [],
+        ),
+        soulseek_searcher=lambda q, s: ([], []),
+        torrent_grabber=lambda c: {"ok": True, "client_ref": c.ref_key, "client_id": "default"},
+    )
+    w_psx = acq_disc.add_wishlist_item(psx_game["id"])
+    assert w_psx["status"] == "wanted"
+    assert w_psx["upgrade_reason"] == "iso_to_chd"
+    g_disc = acq_disc.search_and_grab(w_psx["id"])
+    assert g_disc["outcome"] == "grabbed"
+    # ISO candidate was rejected; CHD candidate was grabbed!
+    assert g_disc["download"]["release_title"] == "Ridge Racer (USA) PS1 CHD"
+
+    new_chd = tmp_path / "Ridge Racer (USA).chd"
+    new_chd.write_bytes(chd_data)
+    acq_disc.verify_and_file_download(g_disc["download"]["id"], new_chd)
+    assert (lib_dir / "psx" / "Ridge Racer (USA).chd").read_bytes() == chd_data
+    assert not old_iso.exists()
+    assert lib.db.get_wishlist_item(w_psx["id"])["status"] == "fulfilled"
+
+
+def test_unmonitored_wishlist_entries_skipped_by_process_wishlist(
+    tmp_path: Path, library: GamesLibrary
+) -> None:
+    _setup_library(tmp_path, library)
+    alpha = next(g for g in library.db.list_games() if g["name"] == "Alpha Quest (USA)")
+    searched: list[str] = []
+
+    acq = GamesAcquisition(
+        library.db,
+        library.settings,
+        prowlarr_searcher=lambda q, s, sources=None: (searched.append("hit") or [], []),
+        soulseek_searcher=lambda q, s: ([], []),
+    )
+    wish = acq.add_wishlist_item(alpha["id"], monitored=False)
+    assert wish["status"] == "paused"
+    summary = acq.process_wishlist()
+    assert summary["checked"] == 0
+    assert searched == []

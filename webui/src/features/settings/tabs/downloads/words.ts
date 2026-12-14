@@ -97,6 +97,7 @@ export const KIND_WORD: Record<ChainKind, string> = {
   music: 'music',
   video: 'video',
   audiobooks: 'audiobooks',
+  games: 'games',
 };
 
 const ORDINALS = ['first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'seventh', 'eighth'];
@@ -127,7 +128,9 @@ export function orderSentence(
       ? ['Music tries', 'Music downloads from']
       : kind === 'video'
         ? ['Movies and TV try', 'Movies and TV download from']
-        : ['Books ask', 'Books download from'];
+        : kind === 'games'
+          ? ['Games try', 'Games download from']
+          : ['Books ask', 'Books download from'];
   const name = (id: string): HeroPart => ({ text: nameOf(id), kind: 'name' });
   if (order.length === 0) return [{ text: 'No source is picked yet. Add one below.' }];
   const parts: HeroPart[] = [];
@@ -229,6 +232,7 @@ export const SAVES: Record<ChainKind, string> = {
   music: 'It saves with your other changes.',
   video: 'The video order saves at once.',
   audiobooks: 'It saves with your other changes.',
+  games: 'The games order saves at once.',
 };
 
 /** what a change to the order did, for the toast */

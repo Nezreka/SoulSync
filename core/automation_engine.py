@@ -597,6 +597,56 @@ SYSTEM_AUTOMATIONS = [
         'action_type': 'video_purge_recycle_bin',
         'owned_by': 'video',
     },
+    # ── Games side (isolated games_library.db, shared automation engine) ──────
+    # owned_by='games' keeps these off the music and video Automations pages and
+    # ON the Games Automations page (/automations?media=games). Mirrors the exact
+    # music/video cadence: wishlist drain, wishlist cleanup, watchlist scan,
+    # seeding sweep, scheduled save backups, and weekly health audit.
+    {
+        'name': 'Auto-Process Games Wishlist',
+        'trigger_type': 'schedule',
+        'trigger_config': {'interval': 1, 'unit': 'hours'},
+        'action_type': 'games_process_wishlist',
+        'initial_delay': 1800,
+        'owned_by': 'games',
+    },
+    {
+        'name': 'Auto-Clean Up Games Wishlist',
+        'trigger_type': 'daily_time',
+        'trigger_config': {'time': '04:15'},
+        'action_type': 'games_clean_wishlist',
+        'owned_by': 'games',
+    },
+    {
+        'name': 'Auto-Scan Games Watchlist',
+        'trigger_type': 'schedule',
+        'trigger_config': {'interval': 6, 'unit': 'hours'},
+        'action_type': 'games_scan_watchlist',
+        'initial_delay': 1260,
+        'owned_by': 'games',
+    },
+    {
+        'name': 'Games Seeding Sweep',
+        'trigger_type': 'schedule',
+        'trigger_config': {'interval': 30, 'unit': 'minutes'},
+        'action_type': 'games_seeding_sweep',
+        'initial_delay': 1140,
+        'owned_by': 'games',
+    },
+    {
+        'name': 'Backup Game Saves',
+        'trigger_type': 'daily_time',
+        'trigger_config': {'time': '03:30'},
+        'action_type': 'games_backup_saves',
+        'owned_by': 'games',
+    },
+    {
+        'name': 'Games Library Health Audit',
+        'trigger_type': 'weekly_time',
+        'trigger_config': {'time': '04:00', 'days': ['sun']},
+        'action_type': 'games_audit_health',
+        'owned_by': 'games',
+    },
 ]
 
 
@@ -662,29 +712,31 @@ class AutomationEngine:
     # Stored in the engine DB's `metadata` KV (music_library.db — the same DB
     # the automations themselves live in), NOT config.json.
     MASTER_KEYS = {'music': 'automation_master_music_enabled',
-                   'video': 'automation_master_video_enabled'}
-    # Video ships paused: most installs predate the video side and only asked
-    # for music automation. Music keeps its historic always-on behaviour.
-    MASTER_DEFAULTS = {'music': True, 'video': False}
+                   'video': 'automation_master_video_enabled',
+                   'games': 'automation_master_games_enabled'}
+    # Video and Games ship paused until turned on (most installs predate them).
+    # Music keeps its historic always-on behaviour.
+    MASTER_DEFAULTS = {'music': True, 'video': False, 'games': False}
 
     @staticmethod
     def automation_side(auto) -> str:
-        """Which side an automation belongs to — 'video' when the system row is
-        video-owned or a custom automation uses a video trigger/action."""
+        """Which side an automation belongs to — 'video', 'games', or 'music'."""
         auto = auto or {}
-        if auto.get('owned_by') == 'video':
+        owner = auto.get('owned_by')
+        if owner in ('video', 'games'):
+            return owner
+        action = str(auto.get('action_type') or '')
+        trigger = str(auto.get('trigger_type') or '')
+        if action.startswith('video_') or trigger.startswith('video_'):
             return 'video'
-        if str(auto.get('action_type') or '').startswith('video_'):
-            return 'video'
-        if str(auto.get('trigger_type') or '').startswith('video_'):
-            return 'video'
+        if action.startswith('games_') or trigger.startswith('games_'):
+            return 'games'
         return 'music'
 
-    # the database backups keep running when a side is paused (#2586): the
-    # pause is for downloads and media work, and a paused video side left the
-    # video database without a backup for days while its schedule said on.
-    # their own switch still turns them off
-    PAUSE_EXEMPT_ACTIONS = frozenset({'backup_database', 'video_backup_database'})
+    # the database & save backups keep running when a side is paused (#2586): the
+    # pause is for downloads and media work, and a paused side shouldn't skip
+    # backups while their own switch says on.
+    PAUSE_EXEMPT_ACTIONS = frozenset({'backup_database', 'video_backup_database', 'games_backup_saves'})
 
     def side_paused(self, auto, side: str | None = None) -> bool:
         """this automation's side is paused and it isn't one the pause leaves running"""

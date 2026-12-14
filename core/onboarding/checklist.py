@@ -26,6 +26,8 @@ _ITEMS = (
      "Get it"),
     ("invite", "Invite your household",
      "Everyone gets their own taste, playlists and history.", "Invite"),
+    ("games", "Finish setting up Games",
+     "Add your IGDB and ScreenScraper accounts so Games can enrich titles and fetch art.", "Set up"),
 )
 
 EXTENSION_URL = "https://github.com/Nezreka/soulsync-extension"
@@ -59,7 +61,7 @@ def uses_soulseek(get) -> bool:
 
 
 def build(get: Callable, *, profile_count: int, tmdb_key: str = "",
-          slskd_shared: bool = False) -> dict:
+          slskd_shared: bool = False, games_ready: bool = False) -> dict:
     """{"dismissed", "items": [{id, title, description, action, done, href?}]}.
     only items that apply to this install are listed"""
     purposes = get("setup.purposes", None)
@@ -70,6 +72,7 @@ def build(get: Callable, *, profile_count: int, tmdb_key: str = "",
     applies = {
         "slskd_shares": uses_soulseek(get),
         "video": "video" in purposes,
+        "games": "games" in purposes,
         "torrent": True,
         "spotify": True,
         "extension": True,
@@ -78,6 +81,7 @@ def build(get: Callable, *, profile_count: int, tmdb_key: str = "",
     detected = {
         "slskd_shares": bool(slskd_shared),
         "video": bool(str(tmdb_key or "").strip()),
+        "games": bool(games_ready),
         "torrent": bool(str(get("prowlarr.url", "") or "").strip()),
         "spotify": bool(str(get("spotify.client_id", "") or "").strip()),
         "extension": bool(get("setup.extension_seen", False)),

@@ -25,6 +25,7 @@ import { appURL } from '@/platform/url-base';
 
 import { posterSet } from '../-lib/images';
 import { moveNav } from '../-lib/nav-order';
+import { playerGamesCatalogQuery } from '../-player.api';
 import { HomeSourcesPanel } from './home-sources';
 import { styles as k } from './kit';
 import { NAV, NAV_GROUPS } from './sections';
@@ -113,6 +114,7 @@ const STEPS = [
   { label: 'Movies', group: 'Libraries' },
   { label: 'TV', group: 'Libraries' },
   { label: 'Home videos', group: 'Libraries' },
+  { label: 'Games', group: 'Libraries' },
   { label: 'Extras', group: '' },
   { label: 'Who sees what', group: '' },
   { label: 'Sidebar', group: '' },
@@ -241,6 +243,7 @@ function placesOf(data: SetupPayload): Record<string, string> {
 
 function PlayerSetup({ data, firstTime }: { data: SetupPayload; firstTime: boolean }) {
   const queryClient = useQueryClient();
+  const gamesCatalog = useQuery(playerGamesCatalogQuery());
   const [step, setStep] = useState(() => (firstTime ? 0 : wantedStep));
   const [name, setName] = useState(data.server_name);
   const [libs, setLibs] = useState<DraftLibrary[]>(() =>
@@ -928,6 +931,16 @@ function PlayerSetup({ data, firstTime }: { data: SetupPayload; firstTime: boole
                       </span>
                     </div>
                   ))}
+                {gamesCatalog.data?.readiness.owned_games ? (
+                  <div>
+                    <b>{gamesCatalog.data.readiness.owned_games.toLocaleString()}</b>
+                    <span>
+                      {gamesCatalog.data.readiness.owned_games === 1 ? 'game' : 'games'} across{' '}
+                      {gamesCatalog.data.readiness.systems_count}{' '}
+                      {gamesCatalog.data.readiness.systems_count === 1 ? 'console' : 'consoles'}
+                    </span>
+                  </div>
+                ) : null}
                 <div>
                   <b>{people.length}</b>
                   <span>{people.length === 1 ? 'person' : 'people'} besides the admins</span>
@@ -980,6 +993,82 @@ function PlayerSetup({ data, firstTime }: { data: SetupPayload; firstTime: boole
                   </label>
                 </>
               ) : null}
+            </div>
+          ) : null}
+
+          {step === setupStep('Games') ? (
+            <div className={s.body}>
+              <div className={s.eyebrow}>Libraries · Games</div>
+              <h1 className={s.title}>Your games library</h1>
+              <p className={s.lead}>
+                Play retro consoles right inside SoulSync Player with per-profile saves, instant
+                resume, live spectating, controller handoff, and couch co-op. Each person’s Games
+                access and age-rating cap stay in Settings, People.
+              </p>
+              <div className={s.found} aria-label="Games readiness">
+                <div>
+                  <b>{(gamesCatalog.data?.readiness.owned_games ?? 0).toLocaleString()}</b>
+                  <span>
+                    owned games across {gamesCatalog.data?.readiness.systems_count ?? 0}{' '}
+                    {(gamesCatalog.data?.readiness.systems_count ?? 0) === 1
+                      ? 'console'
+                      : 'consoles'}
+                  </span>
+                </div>
+                <div>
+                  <b>
+                    {gamesCatalog.data?.readiness.cores_installed ?? 0}/
+                    {gamesCatalog.data?.readiness.cores_total ?? 0}
+                  </b>
+                  <span>emulator cores installed</span>
+                </div>
+                <div>
+                  <b>{gamesCatalog.data?.readiness.ready ? 'Ready' : 'Setup needed'}</b>
+                  <span>
+                    {gamesCatalog.data?.readiness.ready
+                      ? gamesCatalog.data.readiness.bios_missing_systems
+                        ? `${gamesCatalog.data.readiness.bios_missing_systems} disc system${gamesCatalog.data.readiness.bios_missing_systems === 1 ? '' : 's'} missing BIOS`
+                        : 'IGDB, ScreenScraper & folders configured'
+                      : gamesCatalog.data?.readiness.missing?.length
+                        ? `Missing: ${gamesCatalog.data.readiness.missing.join(', ')}`
+                        : 'Configure IGDB, ScreenScraper & folders in Settings'}
+                  </span>
+                </div>
+              </div>
+              <label className={s.homeEditors}>
+                {toggle(!gone.includes('/player/games'), 'Show Games in the player sidebar', () =>
+                  setGone((g) =>
+                    g.includes('/player/games')
+                      ? g.filter((x) => x !== '/player/games')
+                      : [...g, '/player/games'],
+                  ),
+                )}
+                <span>
+                  Show Games in the player sidebar for everyone with Games access (you can still
+                  toggle or reorder it in the Sidebar step).
+                </span>
+              </label>
+              <div className={s.next}>
+                <div className={s.stepGroup}>Configure Games in SoulSync</div>
+                <a
+                  className={s.nextCard}
+                  href={appURL('/settings?media=games&tab=library&view=folders&kind=games')}
+                  data-nav
+                >
+                  <b>ROM &amp; BIOS folders</b>
+                  <span>
+                    Point SoulSync at your ROM library, import folder, BIOS directory, and saves.
+                  </span>
+                </a>
+                <a
+                  className={s.nextCard}
+                  href={appURL('/settings?media=games&tab=library&view=emulation')}
+                  data-nav
+                >
+                  <b>Emulator cores &amp; BIOS checklist</b>
+                  <span>Download libretro cores on demand and verify disc-console BIOS files.</span>
+                </a>
+              </div>
             </div>
           ) : null}
 

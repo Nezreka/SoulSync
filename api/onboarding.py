@@ -122,6 +122,14 @@ def _tmdb_key() -> str:
         return ""
 
 
+def _games_ready() -> bool:
+    try:
+        from api.games import get_games_library
+        return bool(get_games_library().setup_state().get("ready"))
+    except Exception:  # noqa: BLE001 - a missing games db just means not configured
+        return False
+
+
 def _profile_count() -> int:
     try:
         return len(get_database().get_all_profiles() or [])
@@ -164,7 +172,8 @@ def onboarding_checklist():
         except Exception as exc:  # noqa: BLE001 - slskd being down is not the card's problem
             logger.debug("slskd share check failed: %s", exc)
     return jsonify(checklist.build(config_manager.get, profile_count=_profile_count(),
-                                   tmdb_key=_tmdb_key(), slskd_shared=shared))
+                                   tmdb_key=_tmdb_key(), slskd_shared=shared,
+                                   games_ready=_games_ready()))
 
 
 @bp.route('/api/onboarding/checklist', methods=['POST'])
