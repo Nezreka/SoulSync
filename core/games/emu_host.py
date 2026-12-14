@@ -386,12 +386,25 @@ class EmuHostHandle:
     def capture_state_bytes(self) -> bytes:
         """Serialize core state (real libretro bytes when native, tagged bytes in simulator)."""
         if self.is_native:
-            res = self.send_rpc("save_state")
-            if res.get("ok") and res.get("data_b64"):
+            # through a file, not the pipe: a GameCube state is 160 MB, 213 MB
+            # of base64 on one line, and reading it hung End on Zelda
+            path = self._state_file("save")
+            if path is not None:
                 try:
-                    return base64.b64decode(res["data_b64"])
-                except Exception as exc:
-                    logger.warning("Failed decoding native save state for %s: %s", self.session_id, exc)
+                    res = self.send_rpc("save_state", path=str(path))
+                    if res.get("ok") and path.is_file():
+                        return path.read_bytes()
+                except OSError as exc:
+                    logger.warning("Reading the saved state for %s failed: %s", self.session_id[:8], exc)
+                finally:
+                    path.unlink(missing_ok=True)
+            else:
+                res = self.send_rpc("save_state")
+                if res.get("ok") and res.get("data_b64"):
+                    try:
+                        return base64.b64decode(res["data_b64"])
+                    except Exception as exc:
+                        logger.warning("Failed decoding native save state for %s: %s", self.session_id, exc)
             # no state from a real host: nothing, never placeholder bytes
             # that would replace the last real Instant Resume
             return b""
@@ -407,9 +420,25 @@ class EmuHostHandle:
         if not payload:
             return False
         if self.is_native:
-            res = self.send_rpc("load_state", data_b64=base64.b64encode(payload).decode("ascii"))
-            return bool(res.get("ok"))
+            path = self._state_file("load")
+            if path is None:
+                res = self.send_rpc("load_state", data_b64=base64.b64encode(payload).decode("ascii"))
+                return bool(res.get("ok"))
+            try:
+                path.write_bytes(payload)
+                return bool(self.send_rpc("load_state", path=str(path)).get("ok"))
+            except OSError as exc:
+                logger.warning("Writing the state to load for %s failed: %s", self.session_id[:8], exc)
+                return False
+            finally:
+                path.unlink(missing_ok=True)
         return True
+
+    def _state_file(self, what: str) -> Path | None:
+        """a file in the session's own folder to pass a state through"""
+        if self.hls_dir is None or not self.hls_dir.is_dir():
+            return None
+        return self.hls_dir / f"state_{what}_{time.monotonic_ns()}.bin"
 
     def swap_disc(self, disc_index: int) -> None:
         self.active_disc_index = max(0, int(disc_index))

@@ -22,6 +22,7 @@ typedef void (*retro_set_input_poll_fn)(retro_input_poll_t);
 typedef void (*retro_set_input_state_fn)(retro_input_state_t);
 typedef bool (*retro_load_game_fn)(const struct retro_game_info *);
 typedef void (*retro_unload_game_fn)(void);
+typedef void (*retro_set_controller_port_device_fn)(unsigned port, unsigned device);
 typedef void (*retro_run_fn)(void);
 typedef size_t (*retro_serialize_size_fn)(void);
 typedef bool (*retro_serialize_fn)(void *data, size_t size);

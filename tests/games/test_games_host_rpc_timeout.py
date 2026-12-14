@@ -72,3 +72,36 @@ def test_a_hung_host_is_ended_and_saves_nothing(monkeypatch):
     h.stop()
     assert time.monotonic() - t < 4
     assert proc.poll() is not None
+
+
+_FILE_HOST = r"""
+import json, sys
+for line in sys.stdin:
+    req = json.loads(line)
+    if req["cmd"] == "save_state":
+        if not req.get("path"):
+            print(json.dumps({"ok": False, "error": "expected a path"}), flush=True)
+            continue
+        open(req["path"], "wb").write(b"S" * 4096)
+        print(json.dumps({"ok": True, "size": 4096}), flush=True)
+    elif req["cmd"] == "load_state":
+        ok = bool(req.get("path")) and open(req["path"], "rb").read() == b"L" * 10
+        print(json.dumps({"ok": ok}), flush=True)
+    else:
+        print(json.dumps({"ok": True}), flush=True)
+"""
+
+
+def test_states_go_through_a_file_not_the_pipe(tmp_path):
+    """a GameCube state is 160 MB: 213 MB of base64 on one pipe line hung End"""
+    proc = subprocess.Popen([sys.executable, "-c", _FILE_HOST], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, bufsize=1)
+    h = EmuHostHandle(session_id="f" * 32, system_code="gc", core_id="dolphin", core_path="x",
+                      rom_launch_path="y", native_proc=proc, hls_dir=tmp_path)
+    try:
+        assert h.capture_state_bytes() == b"S" * 4096
+        assert h.load_state_bytes(b"L" * 10) is True
+        # the files passed through are gone
+        assert not list(tmp_path.glob("state_*"))
+    finally:
+        proc.kill()

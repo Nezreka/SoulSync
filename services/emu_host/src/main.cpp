@@ -38,6 +38,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <cstdlib>
 #include <utility>
 #include <vector>
 
@@ -1482,6 +1483,8 @@ private:
         run_fn_ = reinterpret_cast<retro_run_fn>(corelib::sym(handle_, "retro_run"));
         load_game_fn_ = reinterpret_cast<retro_load_game_fn>(corelib::sym(handle_, "retro_load_game"));
         unload_game_fn_ = reinterpret_cast<retro_unload_game_fn>(corelib::sym(handle_, "retro_unload_game"));
+        set_port_device_fn_ = reinterpret_cast<retro_set_controller_port_device_fn>(
+            corelib::sym(handle_, "retro_set_controller_port_device"));
         serialize_size_fn_ = reinterpret_cast<retro_serialize_size_fn>(corelib::sym(handle_, "retro_serialize_size"));
         serialize_fn_ = reinterpret_cast<retro_serialize_fn>(corelib::sym(handle_, "retro_serialize"));
         unserialize_fn_ = reinterpret_cast<retro_unserialize_fn>(corelib::sym(handle_, "retro_unserialize"));
@@ -1537,6 +1540,12 @@ private:
             return false;
         }
         game_loaded_.store(true);
+        // a controller in every port, as a frontend says after loading:
+        // Dolphin reads a port only once it's told what's plugged into it,
+        // and Zelda ignored every button without this
+        if (set_port_device_fn_) {
+            for (unsigned port = 0; port < 4; ++port) set_port_device_fn_(port, RETRO_DEVICE_JOYPAD);
+        }
 
         struct retro_system_av_info av{};
         if (get_av_info_fn_) get_av_info_fn_(&av);
@@ -1612,7 +1621,7 @@ private:
         handle_ = nullptr;
         // nothing may call into a library that's gone (a late save request)
         init_fn_ = nullptr; deinit_fn_ = nullptr; run_fn_ = nullptr; load_game_fn_ = nullptr;
-        unload_game_fn_ = nullptr; serialize_size_fn_ = nullptr; serialize_fn_ = nullptr;
+        unload_game_fn_ = nullptr; set_port_device_fn_ = nullptr; serialize_size_fn_ = nullptr; serialize_fn_ = nullptr;
         unserialize_fn_ = nullptr; get_mem_data_fn_ = nullptr; get_mem_size_fn_ = nullptr;
         has_disk_cb_ = false;
         game_loaded_.store(false);
@@ -2040,6 +2049,7 @@ private:
     int pending_state_frames_ = 0;
     retro_load_game_fn load_game_fn_ = nullptr;
     retro_unload_game_fn unload_game_fn_ = nullptr;
+    retro_set_controller_port_device_fn set_port_device_fn_ = nullptr;
     retro_serialize_size_fn serialize_size_fn_ = nullptr;
     retro_serialize_fn serialize_fn_ = nullptr;
     retro_unserialize_fn unserialize_fn_ = nullptr;
@@ -2205,6 +2215,21 @@ int main(int argc, char **argv) {
         }
         std::string cmd = req.value("cmd", "");
         if (cmd == "stop") {
+            // a core that never finishes unloading (Dolphin: its threads don't
+            // stop) kept the host alive for good. the game's save is written
+            // before the unload, so past 8 s the host just ends
+            std::thread([]() {
+                std::this_thread::sleep_for(std::chrono::seconds(8));
+                std::cerr << "[emu-host] the core didn't finish unloading in 8 s: ending" << std::endl;
+                std::cout << json({{"ok", true}, {"stopped", true}, {"forced", true}}).dump() << std::endl;
+                std::cout.flush();
+#ifdef _WIN32
+                // not _Exit: on Windows that runs every DLL's detach, and
+                // Dolphin's hangs there too
+                TerminateProcess(GetCurrentProcess(), 0);
+#endif
+                std::_Exit(0);
+            }).detach();
             session.stop();
             std::cout << json({{"ok", true}, {"stopped", true}}).dump() << std::endl;
             break;
