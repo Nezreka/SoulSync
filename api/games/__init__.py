@@ -15,10 +15,11 @@ import, enrichment) — no games business logic lives here.
 from __future__ import annotations
 
 import re
+import sqlite3
 import threading
 from pathlib import Path
 
-from flask import Blueprint
+from flask import Blueprint, jsonify
 
 from utils.logging_config import get_logger
 
@@ -194,4 +195,25 @@ def create_games_blueprint() -> Blueprint:
     reg_cores(bp)
     reg_saves(bp)
     reg_sessions(bp)
+
+    @bp.errorhandler(sqlite3.OperationalError)
+    def _games_db_unavailable(err):
+        # #2708: a games db that can't be opened (an unwritable folder,
+        # most often in Docker) said only "500". say what to fix.
+        if "unable to open database file" not in str(err):
+            raise err
+        from database.games_database import default_path
+
+        logger.error("Games database could not be opened at %s: %s", default_path(), err)
+        return (
+            jsonify(
+                {
+                    "error": "The games database could not be opened. SoulSync needs to write to its folder: "
+                    "set GAMES_DATABASE_PATH to a file in your data folder (in Docker, /app/data/games_library.db).",
+                    "code": "games_db_unavailable",
+                }
+            ),
+            503,
+        )
+
     return bp

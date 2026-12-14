@@ -70,6 +70,26 @@ def _require_bare_rom_name(name: str) -> None:
         raise ValueError(f"DAT rom name is not a bare filename: {name!r}")
 
 
+def default_path() -> str:
+    """Where the games db lives when nobody passed a path.
+
+    GAMES_DATABASE_PATH wins. Otherwise a games db already at the old
+    default keeps being used, and a new one goes beside the music db
+    (DATABASE_PATH), like player.db does. In Docker that is the /app/data
+    volume: the old default, /app/database, is inside the image, where the
+    app can't write and nothing survives a recreate (#2708).
+    """
+    explicit = os.environ.get("GAMES_DATABASE_PATH")
+    if explicit:
+        return explicit
+    if Path(_DEFAULT_DB_PATH).exists():
+        return _DEFAULT_DB_PATH
+    music = os.environ.get("DATABASE_PATH")
+    if music:
+        return str(Path(music).parent / "games_library.db")
+    return _DEFAULT_DB_PATH
+
+
 class GamesDatabase:
     """Connection + schema manager for the isolated games catalog DB."""
 
@@ -78,7 +98,7 @@ class GamesDatabase:
         # sides do, but under a DISTINCT variable so the databases never
         # collide.
         if database_path is None or database_path == _DEFAULT_DB_PATH:
-            database_path = os.environ.get("GAMES_DATABASE_PATH", _DEFAULT_DB_PATH)
+            database_path = default_path()
         self.database_path = Path(database_path)
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize_once()

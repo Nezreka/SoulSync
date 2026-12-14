@@ -6,8 +6,9 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { createFileRoute, Outlet, useRouterState } from '@tanstack/react-router';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 
+import { refusalText } from '@/app/api-client';
 import { PageFrame } from '@/components/page-header';
 import { Skeleton } from '@/components/primitives';
 import { guardPageAccess } from '@/platform/shell/route-guard';
@@ -30,6 +31,21 @@ function GamesRouteComponent() {
     refetchOnMount: 'always',
   });
   const href = useRouterState({ select: (s) => s.location.href });
+  // the server says why setup failed (an unwritable games db, #2708)
+  const [failure, setFailure] = useState<string | null>(null);
+  useEffect(() => {
+    if (!setup.error) {
+      setFailure(null);
+      return;
+    }
+    let live = true;
+    void refusalText(setup.error, '').then((words) => {
+      if (live) setFailure(words || null);
+    });
+    return () => {
+      live = false;
+    };
+  }, [setup.error]);
 
   useEffect(() => {
     const w = window as Window & { _syncGamesNav?: (path?: string) => void };
@@ -49,7 +65,7 @@ function GamesRouteComponent() {
       <GamesSetupScreen setup={setup.data} />
     ) : (
       <PageFrame>
-        <p className={styles.empty}>The games setup could not be loaded.</p>
+        <p className={styles.empty}>{failure ?? 'The games setup could not be loaded.'}</p>
       </PageFrame>
     );
   }

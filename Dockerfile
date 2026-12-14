@@ -333,6 +333,9 @@ ENV VIDEO_DATABASE_PATH=/app/data/video_library.db
 ENV AUDIOBOOK_DATABASE_PATH=/app/data/audiobooks.db
 # And the player's own db (watch progress, favorite channels, home layouts).
 ENV PLAYER_DATABASE_PATH=/app/data/player.db
+# And games (the catalog, wishlist, downloads, sessions). Without it the games
+# db fell back to /app/database inside the image and failed to open (#2708).
+ENV GAMES_DATABASE_PATH=/app/data/games_library.db
 ENV PUID=1000
 ENV PGID=1000
 ENV UMASK=022
