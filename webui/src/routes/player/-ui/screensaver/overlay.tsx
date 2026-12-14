@@ -110,7 +110,10 @@ export function ScreensaverOverlay({
     // the season is fixed by the local date at open; it filters the
     // cast (the sleigh, the bats) and dresses the scenes that take it
     renderer.setHoliday(holidayFor(new Date()));
-    renderer.setScene(scene, images);
+    // a fresh seed per open: the skyline, the jitter rolls and the
+    // sprite variants re-roll every time the saver starts, instead of
+    // every user getting the one skyline the default seed rolls
+    renderer.setScene(scene, images, Date.now() % 2147483647 || 1);
     renderer.setWeather(weather);
     if (reduced.current) renderer.renderStill();
     else renderer.start();
