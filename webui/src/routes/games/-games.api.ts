@@ -110,6 +110,14 @@ export function grabGameFile(body: {
   system: string;
   title: string;
   game_id?: number | null;
+  igdb_id?: number | null;
+  cover_url?: string | null;
+  release_year?: string | null;
+  developer?: string | null;
+  publisher?: string | null;
+  summary?: string | null;
+  rating?: number | null;
+  genres?: string[] | null;
 }): Promise<{
   outcome: string;
   reason: string;

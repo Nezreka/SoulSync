@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
-from core.games.hashing import SNES_HEADER_SIZE, hash_stream
+from core.games.hashing import SNES_HEADER_SIZE, extract_7z_member, hash_stream
 from core.games.scanner import STATUS_VERIFIED, ScanResult, scan_folder
 from database.games_database import GamesDatabase
 from utils.logging_config import get_logger
@@ -63,21 +63,29 @@ def _copy_content(source: BinaryIO, dest: Path, strip_header: bool) -> None:
         shutil.copyfileobj(source, out)
 
 
+def _canonical_filename(result: ScanResult) -> str:
+    if result.container_format == "chd":
+        return f"{result.game_name or Path(str(result.rom_name)).stem}.chd"
+    return str(result.rom_name)
+
+
+def _expected_file_hashes(result: ScanResult):
+    if result.container_format == "chd":
+        return result.container_hashes
+    return result.hashes
+
+
 def _file_verified_content(result: ScanResult, library_root: Path) -> Path:
     """Copy one verified result's ROM content under its canonical name.
 
-    A loose file is copied as-is. A rom that arrived inside a zip is
-    extracted to the canonical name — the library holds ROM contents
-    under DAT names (zipped-vs-loose library layout is a settings
-    concern for a later phase; P0 files the content). The zip entry is
-    opened by its infolist index, never by name: names are not unique
-    inside a zip, and the bytes filed must be the exact bytes the
-    scanner hashed. As a belt-and-braces check the filed copy is
-    re-hashed and compared against the verified hashes — a mismatch
-    removes the copy and fails the file rather than filing bytes that
-    never verified.
+    A loose file is copied as-is. A verified CHD is copied as
+    ``<game_name>.chd``. A rom that arrived inside a zip or 7z is
+    extracted to the canonical name. As a belt-and-braces check the
+    filed copy is re-hashed and compared against the verified hashes —
+    a mismatch removes the copy and fails the file rather than filing
+    bytes that never verified.
     """
-    dest = _destination(library_root, str(result.rom_name))
+    dest = _destination(library_root, _canonical_filename(result))
     if dest.exists():
         return dest
     try:
@@ -87,10 +95,10 @@ def _file_verified_content(result: ScanResult, library_root: Path) -> Path:
         # the destination, call it already present, and never re-file.
         dest.unlink(missing_ok=True)
         raise
-    if result.hashes is not None:
+    expected = _expected_file_hashes(result)
+    if expected is not None:
         with dest.open("rb") as filed:
             filed_hashes = hash_stream(filed)
-        expected = result.hashes
         if (filed_hashes.sha1, filed_hashes.md5, filed_hashes.crc32, filed_hashes.size) != (
             expected.sha1, expected.md5, expected.crc32, expected.size,
         ):
@@ -101,7 +109,17 @@ def _file_verified_content(result: ScanResult, library_root: Path) -> Path:
 
 def _extract(result: ScanResult, dest: Path) -> None:
     """Stream one verified result's content out to ``dest``."""
-    if zipfile.is_zipfile(result.path):
+    if result.container_format == "chd":
+        with result.path.open("rb") as source:
+            _copy_content(source, dest, False)
+    elif result.container_format == "7z" and result.archive_member:
+        extract_7z_member(
+            result.path,
+            result.archive_member,
+            dest,
+            strip_header=result.strip_header,
+        )
+    elif zipfile.is_zipfile(result.path):
         with zipfile.ZipFile(result.path) as archive:
             infos = archive.infolist()
             if result.entry_index is not None:
@@ -123,19 +141,22 @@ def _extract(result: ScanResult, dest: Path) -> None:
 def _record_owned(
     db: GamesDatabase, result: ScanResult, dest: Path, hashes=None
 ) -> None:
-    """Note the filed copy in the catalog DB (owned vs missing, P1a).
-
-    ``hashes`` are the hashes OF THE LIBRARY COPY (the just-filed copy
-    was re-verified by _file_verified_content; an already-present copy
-    is hashed and checked by _library_copy_hashes before it gets
-    here) — never the source file's hashes taken on faith. A
-    bookkeeping failure must not fail an import whose bytes are
-    already safely filed, so it is logged, not raised.
-    """
+    """Note the filed copy in the catalog DB (owned vs missing, P1a)."""
     if result.rom_id is None:
         return
-    hashes = hashes if hashes is not None else result.hashes
+    hashes = hashes if hashes is not None else _expected_file_hashes(result)
     try:
+        if result.container_format == "chd" and result.game_id is not None:
+            game_roms = db.roms_for_game(result.game_id)
+            if game_roms:
+                for rom_row in game_roms:
+                    db.record_owned_file(
+                        rom_row["id"],
+                        str(dest),
+                        size=hashes.size if hashes else None,
+                        sha1=hashes.sha1 if hashes else None,
+                    )
+                return
         db.record_owned_file(
             result.rom_id,
             str(dest),
@@ -147,22 +168,15 @@ def _record_owned(
 
 
 def _library_copy_hashes(result: ScanResult, dest: Path):
-    """The existing library copy's hashes, when they ARE the verified ones.
-
-    An already-present destination is only "owned" if the copy itself
-    hashes to the verified hashes of the scan result — a file that
-    merely sits at the canonical path (wrong bytes, a bad dump placed
-    there by hand) proves nothing. Returns the copy's RomHashes on a
-    match, else None.
-    """
-    if result.hashes is None:
+    """The existing library copy's hashes, when they ARE the verified ones."""
+    expected = _expected_file_hashes(result)
+    if expected is None:
         return None
     try:
         with dest.open("rb") as filed:
             copy_hashes = hash_stream(filed)
     except OSError:
         return None
-    expected = result.hashes
     if (copy_hashes.sha1, copy_hashes.md5, copy_hashes.crc32, copy_hashes.size) != (
         expected.sha1, expected.md5, expected.crc32, expected.size,
     ):
@@ -187,12 +201,18 @@ def import_folder(
     library_root = Path(library_root)
     library_root.mkdir(parents=True, exist_ok=True)
     report = ImportReport()
+    seen_chds: set[tuple[int | None, Path]] = set()
     for result in scan_folder(db, source_folder, system):
         if result.status != STATUS_VERIFIED:
             report.skipped.append(result)
             continue
+        if result.container_format == "chd":
+            chd_key = (result.game_id, result.path)
+            if chd_key in seen_chds:
+                continue
+            seen_chds.add(chd_key)
         try:
-            dest = _destination(library_root, str(result.rom_name))
+            dest = _destination(library_root, _canonical_filename(result))
             if dest.exists():
                 copy_hashes = _library_copy_hashes(result, dest)
                 if copy_hashes is None:

@@ -28,19 +28,60 @@ from utils.logging_config import get_logger
 logger = get_logger("games_api.downloads")
 
 
+def _parse_genres(raw) -> list[str]:
+    if isinstance(raw, list):
+        return [str(x).strip() for x in raw if str(x).strip()]
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                return [str(x).strip() for x in parsed if str(x).strip()]
+        except ValueError:
+            pass
+        return [part.strip() for part in raw.split(",") if part.strip()]
+    return []
+
+
+def _extract_release_year(release_date) -> str | None:
+    raw = str(release_date or "").strip()
+    if len(raw) >= 4 and raw[:4].isdigit():
+        return raw[:4]
+    return None
+
+
 def public_download(dl: dict) -> dict:
     """Whitelisted public projection of one ``game_downloads`` row."""
+    from . import art_url
+
     dest = dl.get("dest_path")
+    boxart_url = art_url(dl.get("boxart_path")) or dl.get("cover_url") or None
+    backdrop_url = art_url(dl.get("backdrop_path")) or None
+    release_date = dl.get("release_date") or None
+    rating = dl.get("rating")
     return {
         "id": dl.get("id"),
         "wishlist_id": dl.get("wishlist_id"),
         "game_id": dl.get("game_id"),
+        "igdb_id": dl.get("igdb_id"),
         "game_name": dl.get("game_name"),
+        "region": dl.get("region"),
+        "revision": dl.get("revision"),
         "system": dl.get("system_code"),
         "system_name": dl.get("system_name"),
+        "boxart_url": boxart_url,
+        "backdrop_url": backdrop_url,
+        "release_date": release_date,
+        "release_year": _extract_release_year(release_date),
+        "developer": dl.get("developer"),
+        "publisher": dl.get("publisher"),
+        "rating": round(float(rating), 1) if isinstance(rating, (int, float)) else None,
+        "age_rating": dl.get("age_rating"),
+        "summary": dl.get("summary"),
+        "genres": _parse_genres(dl.get("genres")),
         "source": dl.get("source"),
         "release_title": dl.get("release_title"),
         "indexer_name": dl.get("indexer_name"),
+        "username": dl.get("username"),
         "size_bytes": dl.get("size_bytes"),
         "is_set_pack": bool(dl.get("is_set_pack")),
         "is_upgrade": bool(dl.get("is_upgrade")),

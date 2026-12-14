@@ -66,6 +66,7 @@ class GamesLibrary:
         self._saves: GamesSaveManager | None = None
         self._sessions: GamesSessionManager | None = None
         self._file_candidate_cache: dict[str, dict] = {}
+        self._download_meta_attempted: set[int] = set()
 
     # ── credentials / setup ─────────────────────────────────────────────
     @property
@@ -671,6 +672,7 @@ class GamesLibrary:
         system: str,
         title: str,
         game_id: int | None = None,
+        metadata: dict | None = None,
     ) -> dict:
         """Grab one candidate returned by ``search_files`` through the configured client."""
         from core.games.acquisition import (
@@ -753,6 +755,25 @@ class GamesLibrary:
 
         download_row = None
         if resolved_game_id is not None:
+            if isinstance(metadata, dict):
+                meta_fields: dict[str, Any] = {}
+                for key in (
+                    "igdb_id",
+                    "cover_url",
+                    "release_date",
+                    "developer",
+                    "publisher",
+                    "summary",
+                    "rating",
+                ):
+                    val = metadata.get(key)
+                    if val is not None and val != "":
+                        meta_fields[key] = val
+                raw_genres = metadata.get("genres")
+                if isinstance(raw_genres, list) and raw_genres:
+                    meta_fields["genres"] = json.dumps(raw_genres)
+                if meta_fields:
+                    self.db.upsert_metadata(resolved_game_id, meta_fields)
             wish = self.db.get_wishlist_for_game(resolved_game_id)
             download_row = self.db.create_download({
                 "wishlist_id": wish["id"] if wish else None,
@@ -1286,6 +1307,117 @@ class GamesLibrary:
             max_not_found_days=max_not_found_days,
         )
 
+    def _backfill_download_metadata(self, downloads: list[dict]) -> None:
+        """Opportunistically attach boxart/metadata to downloads missing them.
+
+        Checks sibling rows (e.g. a DAT row vs a wishlist stub for the same
+        game) synchronously in SQLite, and kicks off a one-shot background
+        IGDB lookup for any row that still lacks cover art so the card lights
+        up on the next poll without blocking ``GET /api/games/downloads``.
+        """
+        from core.games.organization import clean_game_title
+
+        igdb_todo: list[tuple[int, str, str]] = []
+        for dl in downloads:
+            if dl.get("boxart_path") or dl.get("cover_url"):
+                continue
+            gid = dl.get("game_id")
+            gname = str(dl.get("game_name") or "").strip()
+            syscode = str(dl.get("system_code") or "").strip().lower()
+            if not gid or not gname or not syscode:
+                continue
+            base = clean_game_title(gname).casefold()
+            # 1. Check sibling catalog/wishlist row in the same system.
+            with self.db.connect() as conn:
+                siblings = conn.execute(
+                    "SELECT g.id, g.name, m.igdb_id, m.cover_url, m.summary, "
+                    "m.release_date, m.developer, m.publisher, m.genres, m.rating, "
+                    "m.age_rating, "
+                    "(SELECT a.local_path FROM game_art a "
+                    " WHERE a.game_id = g.id AND a.kind = 'boxart' LIMIT 1) AS boxart_path, "
+                    "(SELECT a.local_path FROM game_art a "
+                    " WHERE a.game_id = g.id AND a.kind IN ('fanart', 'screenshot') LIMIT 1) AS backdrop_path "
+                    "FROM games g "
+                    "JOIN game_systems s ON s.id = g.system_id "
+                    "LEFT JOIN game_metadata m ON m.game_id = g.id "
+                    "WHERE s.code = ? AND g.id != ? "
+                    "AND (m.cover_url IS NOT NULL OR EXISTS ("
+                    " SELECT 1 FROM game_art a WHERE a.game_id = g.id AND a.kind = 'boxart'"
+                    "))",
+                    (syscode, int(gid)),
+                ).fetchall()
+            matched_sib = None
+            for sib in siblings:
+                if clean_game_title(sib["name"]).casefold() == base:
+                    matched_sib = dict(sib)
+                    break
+            if matched_sib is not None:
+                copy_fields = {
+                    k: matched_sib[k]
+                    for k in (
+                        "igdb_id",
+                        "cover_url",
+                        "summary",
+                        "release_date",
+                        "developer",
+                        "publisher",
+                        "genres",
+                        "rating",
+                        "age_rating",
+                    )
+                    if matched_sib.get(k) not in (None, "")
+                }
+                if copy_fields:
+                    self.db.upsert_metadata(int(gid), copy_fields)
+                    dl.update(copy_fields)
+                if matched_sib.get("boxart_path"):
+                    dl["boxart_path"] = matched_sib["boxart_path"]
+                if matched_sib.get("backdrop_path") and not dl.get("backdrop_path"):
+                    dl["backdrop_path"] = matched_sib["backdrop_path"]
+                continue
+
+            # 2. Schedule a single non-blocking IGDB metadata backfill per game_id.
+            if int(gid) not in self._download_meta_attempted:
+                self._download_meta_attempted.add(int(gid))
+                igdb_todo.append((int(gid), clean_game_title(gname), syscode))
+
+        if igdb_todo and self.enrichment.igdb_client.enabled:
+            def _fetch_bg(items: list[tuple[int, str, str]]) -> None:
+                client = self.enrichment.igdb_client
+                for target_gid, title_q, sys_c in items:
+                    try:
+                        hit = client.match_game(title_q, sys_c)
+                        if not hit:
+                            continue
+                        fields: dict[str, Any] = {}
+                        for k in (
+                            "igdb_id",
+                            "cover_url",
+                            "summary",
+                            "release_date",
+                            "developer",
+                            "publisher",
+                            "rating",
+                            "age_rating",
+                        ):
+                            v = hit.get(k)
+                            if v not in (None, ""):
+                                fields[k] = v
+                        genres = hit.get("genres")
+                        if isinstance(genres, list) and genres:
+                            fields["genres"] = json.dumps(genres)
+                        if fields:
+                            self.db.upsert_metadata(target_gid, fields)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug("Download metadata backfill skipped for %s: %s", title_q, exc)
+
+            threading.Thread(
+                target=_fetch_bg,
+                args=(igdb_todo[:10],),
+                name="games-dl-meta",
+                daemon=True,
+            ).start()
+
     def games_downloads_overview(
         self,
         *,
@@ -1295,6 +1427,7 @@ class GamesLibrary:
         limit: int = 200,
     ) -> dict:
         downloads = self.db.list_downloads(status=status, system_code=system, limit=limit)
+        self._backfill_download_metadata(downloads)
         jobs = self.db.list_download_jobs(job_type=job_type, limit=limit)
         counts = self.db.download_counts()
         return {

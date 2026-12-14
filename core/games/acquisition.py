@@ -804,6 +804,25 @@ class GamesAcquisition:
                 if matched and matched[0].game_id is not None:
                     stub_game_id = game_id
                     game_id = int(matched[0].game_id)
+                    stub_meta = self.db.get_metadata(stub_game_id)
+                    if stub_meta:
+                        carry = {
+                            k: stub_meta[k]
+                            for k in (
+                                "igdb_id",
+                                "cover_url",
+                                "summary",
+                                "genres",
+                                "release_date",
+                                "developer",
+                                "publisher",
+                                "rating",
+                                "age_rating",
+                            )
+                            if stub_meta.get(k) not in (None, "")
+                        }
+                        if carry:
+                            self.db.upsert_metadata(game_id, carry)
                     self.db.update_download(download_id, {"game_id": game_id})
                     stub_wish = self.db.get_wishlist_for_game(stub_game_id)
                     if stub_wish is not None:
@@ -811,13 +830,29 @@ class GamesAcquisition:
 
         if not matched:
             if scan_results:
-                first = scan_results[0]
+                # Prefer an informative failure (wrong game, bad dump, or tool/CHD error)
+                # over an unrelated sidecar file like README.txt.
+                def _result_priority(r: ScanResult) -> int:
+                    if r.status == STATUS_VERIFIED and r.game_id != game_id:
+                        return 0
+                    if "chdman" in (r.reason or "").lower() or "chd" in (r.reason or "").lower():
+                        return 1
+                    if r.status != "unknown":
+                        return 2
+                    if "could not hash:" in (r.reason or "").lower():
+                        return 3
+                    return 4
+
+                first = min(scan_results, key=_result_priority)
                 if first.status == STATUS_VERIFIED and first.game_id != game_id:
                     reason = (
                         f"Hash verified for a different game ({first.game_name!r}), "
                         f"not the wanted title"
                     )
                     classification = "wrong_game"
+                elif first.status == "unknown" and first.reason.startswith("could not hash: "):
+                    reason = first.reason.removeprefix("could not hash: ")
+                    classification = "tool_or_container_error"
                 else:
                     reason = f"{first.status}: {first.reason}"
                     classification = first.status
@@ -856,29 +891,36 @@ class GamesAcquisition:
             ]
 
         filed_entries: list[dict[str, Any]] = []
+        filed_chds: dict[tuple[int | None, Path], tuple[Path, bool]] = {}
         for res in matched:
-            try:
-                dest, already = file_verified_rom(
-                    self.db,
-                    res,
-                    library_root,
-                    system_code,
-                    template=self.settings.organization_template,
-                    colon_replacement=self.settings.colon_replacement,
-                    replace_existing=bool(dl.get("is_upgrade")),
-                )
-            except Exception as exc:
-                self.db.record_download_job(
-                    download_id=download_id,
-                    game_id=game_id,
-                    system_code=system_code,
-                    job_type="hash_verification",
-                    source=dl["source"],
-                    title=res.rom_name or res.entry_name,
-                    status="failed",
-                    detail=f"Post-write integrity check failed: {exc}",
-                )
-                return self._fail_and_retry(download_id, str(exc), hash_failed=True)
+            chd_key = (res.game_id, res.path) if res.container_format == "chd" else None
+            if chd_key is not None and chd_key in filed_chds:
+                dest, already = filed_chds[chd_key]
+            else:
+                try:
+                    dest, already = file_verified_rom(
+                        self.db,
+                        res,
+                        library_root,
+                        system_code,
+                        template=self.settings.organization_template,
+                        colon_replacement=self.settings.colon_replacement,
+                        replace_existing=bool(dl.get("is_upgrade")),
+                    )
+                except Exception as exc:
+                    self.db.record_download_job(
+                        download_id=download_id,
+                        game_id=game_id,
+                        system_code=system_code,
+                        job_type="hash_verification",
+                        source=dl["source"],
+                        title=res.rom_name or res.entry_name,
+                        status="failed",
+                        detail=f"Post-write integrity check failed: {exc}",
+                    )
+                    return self._fail_and_retry(download_id, str(exc), hash_failed=True)
+                if chd_key is not None:
+                    filed_chds[chd_key] = (dest, already)
 
             filed_entries.append({
                 "game_id": res.game_id,

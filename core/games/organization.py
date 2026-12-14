@@ -30,7 +30,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from core.games.hashing import SNES_HEADER_SIZE, hash_stream
+from core.games.hashing import SNES_HEADER_SIZE, extract_7z_member, hash_stream
 from core.games.scanner import STATUS_VERIFIED, ScanResult
 from core.games.systems import get_system_spec, is_disc_system
 from core.text.colons import replace_colons
@@ -169,7 +169,17 @@ def _extract_result_to(result: ScanResult, dest: Path) -> None:
     os.close(fd)
     tmp_path = Path(tmp_name)
     try:
-        if zipfile.is_zipfile(result.path):
+        if result.container_format == "chd":
+            with result.path.open("rb") as src:
+                _copy_stream(src, tmp_path, False)
+        elif result.container_format == "7z" and result.archive_member:
+            extract_7z_member(
+                result.path,
+                result.archive_member,
+                tmp_path,
+                strip_header=result.strip_header,
+            )
+        elif zipfile.is_zipfile(result.path):
             with zipfile.ZipFile(result.path) as archive:
                 infos = archive.infolist()
                 if result.entry_index is not None:
@@ -187,10 +197,14 @@ def _extract_result_to(result: ScanResult, dest: Path) -> None:
             with result.path.open("rb") as src:
                 _copy_stream(src, tmp_path, result.strip_header)
 
-        if result.hashes is not None:
+        expected = (
+            result.container_hashes
+            if result.container_format == "chd"
+            else result.hashes
+        )
+        if expected is not None:
             with tmp_path.open("rb") as written:
                 filed_hashes = hash_stream(written)
-            expected = result.hashes
             if (filed_hashes.sha1, filed_hashes.md5, filed_hashes.crc32, filed_hashes.size) != (
                 expected.sha1,
                 expected.md5,
@@ -220,7 +234,7 @@ def maybe_write_multidisc_m3u(db: GamesDatabase, game_id: int) -> Path | None:
     owned = db.owned_files_for_game(game_id)
     if len(owned) < 2:
         return None
-    paths = [Path(row["path"]) for row in owned if row.get("path")]
+    paths = list(dict.fromkeys(Path(row["path"]) for row in owned if row.get("path")))
     if len(paths) < 2:
         return None
     parent = paths[0].parent
@@ -257,49 +271,75 @@ def file_verified_rom(
             f"refusing to file unverified ROM ({result.status}): {result.entry_name}"
         )
 
+    is_chd = result.container_format == "chd"
+    effective_rom_name = (
+        f"{result.game_name or Path(result.rom_name).stem}.chd"
+        if is_chd
+        else result.rom_name
+    )
     dest = render_game_path(
         library_root,
         system=system,
         game_name=result.game_name or result.rom_name,
-        rom_name=result.rom_name,
+        rom_name=effective_rom_name,
         region=result.region,
         revision=result.revision,
         template=template,
         colon_replacement=colon_replacement,
+        ext_override=".chd" if is_chd else None,
     )
 
+    expected_hashes = result.container_hashes if is_chd else result.hashes
+
+    def _record_all_owned(target_dest: Path) -> None:
+        rec_size = expected_hashes.size if expected_hashes else target_dest.stat().st_size
+        rec_sha1 = expected_hashes.sha1 if expected_hashes else None
+        if is_chd and result.game_id is not None:
+            # One verified CHD consolidates the full disc (CUE + all BIN tracks
+            # or ISO) for this Redump game entry.
+            game_roms = db.roms_for_game(result.game_id)
+            if game_roms:
+                for rom_row in game_roms:
+                    db.record_owned_file(
+                        rom_row["id"],
+                        str(target_dest),
+                        size=rec_size,
+                        sha1=rec_sha1,
+                    )
+                return
+        db.record_owned_file(
+            result.rom_id,
+            str(target_dest),
+            size=rec_size,
+            sha1=rec_sha1,
+        )
+
     if dest.exists() and not replace_existing:
-        if result.hashes is not None:
+        if expected_hashes is not None:
             with dest.open("rb") as existing:
                 existing_hashes = hash_stream(existing)
-            expected = result.hashes
             if (
                 existing_hashes.sha1,
                 existing_hashes.md5,
                 existing_hashes.crc32,
                 existing_hashes.size,
-            ) != (expected.sha1, expected.md5, expected.crc32, expected.size):
+            ) != (
+                expected_hashes.sha1,
+                expected_hashes.md5,
+                expected_hashes.crc32,
+                expected_hashes.size,
+            ):
                 raise ValueError(
                     f"existing library copy at {dest} does not match the verified hashes"
                 )
-        db.record_owned_file(
-            result.rom_id,
-            str(dest),
-            size=result.hashes.size if result.hashes else dest.stat().st_size,
-            sha1=result.hashes.sha1 if result.hashes else None,
-        )
+        _record_all_owned(dest)
         if result.game_id is not None:
             maybe_write_multidisc_m3u(db, result.game_id)
         return dest, True
 
     _extract_result_to(result, dest)
-    db.record_owned_file(
-        result.rom_id,
-        str(dest),
-        size=result.hashes.size if result.hashes else dest.stat().st_size,
-        sha1=result.hashes.sha1 if result.hashes else None,
-    )
+    _record_all_owned(dest)
     if result.game_id is not None:
         maybe_write_multidisc_m3u(db, result.game_id)
-    logger.info("Filed verified ROM %s -> %s", result.rom_name, dest)
+    logger.info("Filed verified ROM %s -> %s", effective_rom_name, dest)
     return dest, False

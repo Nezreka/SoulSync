@@ -408,8 +408,38 @@ def register_routes(bp):
         title = (body.get("title") or "").strip()
         raw_gid = body.get("game_id")
         game_id = int(raw_gid) if isinstance(raw_gid, int) or (isinstance(raw_gid, str) and raw_gid.isdigit()) else None
+        raw_igdb = body.get("igdb_id")
+        igdb_id = (
+            int(raw_igdb)
+            if isinstance(raw_igdb, int) or (isinstance(raw_igdb, str) and raw_igdb.isdigit())
+            else None
+        )
+        raw_rating = body.get("rating")
+        rating = float(raw_rating) if isinstance(raw_rating, (int, float)) else None
+        raw_genres = body.get("genres")
+        genres = (
+            [str(g).strip() for g in raw_genres if str(g).strip()]
+            if isinstance(raw_genres, list)
+            else None
+        )
+        metadata = {
+            "igdb_id": igdb_id,
+            "cover_url": (body.get("cover_url") or "").strip() or None,
+            "release_date": (body.get("release_date") or body.get("release_year") or "").strip() or None,
+            "developer": (body.get("developer") or "").strip() or None,
+            "publisher": (body.get("publisher") or "").strip() or None,
+            "summary": (body.get("summary") or "").strip() or None,
+            "rating": rating,
+            "genres": genres,
+        }
         try:
-            res = library.grab_file_candidate(ref_key, system=system, title=title, game_id=game_id)
+            res = library.grab_file_candidate(
+                ref_key,
+                system=system,
+                title=title,
+                game_id=game_id,
+                metadata=metadata,
+            )
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
         except Exception:

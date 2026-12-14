@@ -1135,10 +1135,19 @@ _WISHLIST_SELECT_SQL = (
 )
 
 _DOWNLOAD_SELECT_SQL = (
-    "SELECT d.*, g.name AS game_name, s.name AS system_name "
+    "SELECT d.*, g.name AS game_name, g.region AS region, g.revision AS revision, "
+    "s.name AS system_name, "
+    "m.igdb_id AS igdb_id, m.cover_url AS cover_url, m.summary AS summary, "
+    "m.release_date AS release_date, m.developer AS developer, m.publisher AS publisher, "
+    "m.genres AS genres, m.rating AS rating, m.age_rating AS age_rating, "
+    "(SELECT a.local_path FROM game_art a "
+    " WHERE a.game_id = g.id AND a.kind = 'boxart' LIMIT 1) AS boxart_path, "
+    "(SELECT a.local_path FROM game_art a "
+    " WHERE a.game_id = g.id AND a.kind IN ('fanart', 'screenshot') LIMIT 1) AS backdrop_path "
     "FROM game_downloads d "
     "JOIN games g ON g.id = d.game_id "
-    "JOIN game_systems s ON s.id = g.system_id"
+    "JOIN game_systems s ON s.id = g.system_id "
+    "LEFT JOIN game_metadata m ON m.game_id = g.id"
 )
 
 _JOB_SELECT_SQL = (

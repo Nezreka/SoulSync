@@ -1,24 +1,41 @@
 """Hashing candidate ROM files for exact DAT identification.
 
-Hashes are computed over the content the DAT describes. Two wrinkles,
-both settled in the plan (docs/design-games.md §9): a ROM inside a .zip
-is hashed by its contained bytes, and SNES dumps carrying a 512-byte
-copier header are hashed with the header stripped (the DAT lists the
-headerless dump) — the candidate records that the header was there.
+Hashes are computed over the content the DAT describes. Four container /
+header wrinkles are handled cleanly:
 
-Content is always streamed in chunks, never materialised whole: a zip
-entry is read through ``ZipFile.open`` and a loose file through its own
-handle, so a multi-gigabyte image costs a chunk of memory, not its size.
+1. A ROM inside a ``.zip`` is hashed by its contained bytes (streamed via
+   ``ZipFile.open``).
+2. A ROM inside a ``.7z`` archive is extracted to a temp workspace via
+   ``7z`` / ``bsdtar`` (when installed) and hashed by its contained bytes.
+3. SNES dumps carrying a 512-byte copier header are hashed with the header
+   stripped (the DAT lists the headerless dump) — the candidate records that
+   the header was present.
+4. Compressed MAME ``.chd`` disc images (Redump PS1/PS2/DC/Saturn/SegaCD/PSP)
+   are NEVER hashed as raw compressed container bytes (which would never match
+   a Redump ``.bin``/``.iso`` hash and falsely flag valid dumps as
+   ``bad_dump``). Instead, the CHD header is parsed, ``chdman verify``
+   confirms internal hunk integrity, DVD/ISO CHDs are matched by their
+   verified uncompressed ``rawsha1``, and CD-ROM/GD-ROM CHDs are extracted via
+   ``chdman extractcd`` so every individual track ``.bin`` is hashed against
+   the Redump DAT.
+
+Content is always streamed in chunks, never materialised whole in memory.
 """
 
 from __future__ import annotations
 
 import binascii
 import hashlib
+import os
+import re
+import shutil
+import struct
+import subprocess
+import tempfile
 import zipfile
 import zlib
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
@@ -33,13 +50,31 @@ _CHUNK_SIZE = 1024 * 1024
 SNES_HEADER_SIZE = 512
 SNES_BANK_SIZE = 32768
 
+_CHD_MAGIC = b"MComprHD"
+_SEVENZ_MAGIC = b"7z\xbc\xaf\x27\x1c"
+_CD_META_TAGS = frozenset({b"CHT2", b"CHTR", b"CHGD", b"CHGT"})
+
+# CUE track / index parser (fallback when chdman lacks --splitbin).
+_CUE_TRACK_RE = re.compile(r"^\s*TRACK\s+(\d+)\s+(\S+)", re.IGNORECASE)
+_CUE_INDEX_RE = re.compile(r"^\s*INDEX\s+(\d+)\s+(\d+):(\d+):(\d+)", re.IGNORECASE)
+
+# Cached probe for system 7z / bsdtar extractor.
+_7Z_EXTRACTOR_CACHE: tuple[str, str] | None | bool = False
+
 # The ways reading one file or zip entry can fail without the scan as a
 # whole being at fault: OS errors, a corrupt archive, an entry using a
 # compression scheme zipfile cannot decompress (NotImplementedError),
 # an encrypted entry (RuntimeError), a truncated stream (EOFError), a
 # corrupt deflate stream (zlib.error). One bad entry must classify as
 # unknown with a reason — never abort the walk.
-_ENTRY_ERRORS = (OSError, zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError, zlib.error)
+_ENTRY_ERRORS = (
+    OSError,
+    zipfile.BadZipFile,
+    NotImplementedError,
+    RuntimeError,
+    EOFError,
+    zlib.error,
+)
 
 
 @dataclass
@@ -53,17 +88,39 @@ class RomHashes:
 
 
 @dataclass
+class ChdHeader:
+    """Parsed MAME CHD container header (v3 / v4 / v5)."""
+
+    version: int
+    header_len: int
+    logical_bytes: int
+    hunk_bytes: int
+    unit_bytes: int
+    meta_offset: int
+    compressors: list[str] = field(default_factory=list)
+    raw_sha1: str = ""
+    sha1: str = ""
+    is_cd: bool = False
+    track_count: int = 0
+
+
+@dataclass
 class HashedCandidate:
     """One hashable ROM content found in a scanned file.
 
     ``entry_name`` is the file's own name, or the contained file's name
-    when the scanned file is a zip. ``entry_index`` is the entry's
-    position in the zip's infolist (None for a loose file) — names are
-    not unique inside a zip, so the importer re-opens the archive by
-    index to extract the exact entry that was hashed. ``hashes`` are
-    the primary identity (header-stripped when a copier header was
-    present); ``raw_hashes`` are the unstripped content's, kept so
+    when the scanned file is an archive or CHD track. ``entry_index`` is
+    the entry's position in a zip's infolist (None for loose/CHD/7z files).
+    ``hashes`` are the primary identity (header-stripped when a copier
+    header was present, or the uncompressed Redump track/ISO hashes for a
+    CHD); ``raw_hashes`` are the unstripped content's, kept so
     identification can also try the file exactly as it sits on disk.
+
+    For container formats where the library keeps the container (``"chd"``)
+    or extracts via an external tool (``"7z"``), ``container_format`` records
+    the format, ``container_hashes`` holds the container file's own on-disk
+    hashes (used for post-copy integrity checks), and ``archive_member``
+    identifies the member inside a ``.7z`` archive.
     """
 
     entry_name: str
@@ -71,21 +128,30 @@ class HashedCandidate:
     header_stripped: bool = False
     raw_hashes: RomHashes | None = None
     entry_index: int | None = None
+    container_format: str | None = None
+    container_hashes: RomHashes | None = None
+    archive_member: str | None = None
 
 
-def hash_stream(stream: BinaryIO, skip: int = 0) -> RomHashes:
-    """Hash a stream's content (after ``skip`` leading bytes) in chunks."""
+def hash_stream(stream: BinaryIO, skip: int = 0, limit: int | None = None) -> RomHashes:
+    """Hash a stream's content (after ``skip`` leading bytes, up to ``limit``) in chunks."""
     crc = 0
     md5 = hashlib.md5()
     sha1 = hashlib.sha1()
     size = 0
     if skip:
         stream.seek(skip)
+    remaining = limit
     while True:
-        chunk = stream.read(_CHUNK_SIZE)
+        to_read = _CHUNK_SIZE if remaining is None else min(_CHUNK_SIZE, remaining)
+        if to_read <= 0:
+            break
+        chunk = stream.read(to_read)
         if not chunk:
             break
         size += len(chunk)
+        if remaining is not None:
+            remaining -= len(chunk)
         crc = binascii.crc32(chunk, crc)
         md5.update(chunk)
         sha1.update(chunk)
@@ -107,6 +173,8 @@ def _candidate(
     size: int,
     system: str,
     entry_index: int | None = None,
+    container_format: str | None = None,
+    archive_member: str | None = None,
 ) -> HashedCandidate:
     if _has_copier_header(system, size):
         with open_stream() as stream:
@@ -114,13 +182,441 @@ def _candidate(
         with open_stream() as stream:
             raw = hash_stream(stream)
         return HashedCandidate(
-            entry_name=entry_name, hashes=stripped, header_stripped=True,
-            raw_hashes=raw, entry_index=entry_index,
+            entry_name=entry_name,
+            hashes=stripped,
+            header_stripped=True,
+            raw_hashes=raw,
+            entry_index=entry_index,
+            container_format=container_format,
+            archive_member=archive_member,
         )
     with open_stream() as stream:
         return HashedCandidate(
-            entry_name=entry_name, hashes=hash_stream(stream), entry_index=entry_index,
+            entry_name=entry_name,
+            hashes=hash_stream(stream),
+            entry_index=entry_index,
+            container_format=container_format,
+            archive_member=archive_member,
         )
+
+
+def is_chd_file(path: str | Path) -> bool:
+    """True when ``path`` carries the 8-byte ``MComprHD`` CHD container magic."""
+    p = Path(path)
+    if p.suffix.lower() != ".chd":
+        return False
+    try:
+        with p.open("rb") as fh:
+            return fh.read(8) == _CHD_MAGIC
+    except OSError:
+        return False
+
+
+def is_7z_file(path: str | Path) -> bool:
+    """True when ``path`` carries the 6-byte 7-Zip archive magic."""
+    p = Path(path)
+    if p.suffix.lower() != ".7z":
+        return False
+    try:
+        with p.open("rb") as fh:
+            return fh.read(6) == _SEVENZ_MAGIC
+    except OSError:
+        return False
+
+
+def read_chd_header(path: str | Path) -> ChdHeader | None:
+    """Parse a CHD v3/v4/v5 binary header and inspect its metadata tags."""
+    p = Path(path)
+    try:
+        with p.open("rb") as fh:
+            prefix = fh.read(16)
+            if len(prefix) < 16 or prefix[:8] != _CHD_MAGIC:
+                return None
+            header_len, version = struct.unpack(">II", prefix[8:16])
+            fh.seek(0)
+            raw = fh.read(max(header_len, 124))
+            if len(raw) < header_len:
+                return None
+
+            compressors: list[str] = []
+            logical_bytes = 0
+            meta_offset = 0
+            hunk_bytes = 0
+            unit_bytes = 0
+            raw_sha1 = ""
+            sha1 = ""
+
+            if version == 5 and len(raw) >= 124:
+                for i in range(4):
+                    fourcc = raw[16 + i * 4 : 20 + i * 4]
+                    if fourcc != b"\x00\x00\x00\x00":
+                        compressors.append(fourcc.decode("ascii", errors="replace"))
+                logical_bytes, _map_offset, meta_offset = struct.unpack(">QQQ", raw[32:56])
+                hunk_bytes, unit_bytes = struct.unpack(">II", raw[56:64])
+                raw_sha1 = raw[64:84].hex()
+                sha1 = raw[84:104].hex()
+            elif version == 4 and len(raw) >= 108:
+                logical_bytes, meta_offset = struct.unpack(">QQ", raw[28:44])
+                hunk_bytes = struct.unpack(">I", raw[44:48])[0]
+                sha1 = raw[48:68].hex()
+                raw_sha1 = raw[88:108].hex()
+            elif version == 3 and len(raw) >= 120:
+                logical_bytes, meta_offset = struct.unpack(">QQ", raw[28:44])
+                hunk_bytes = struct.unpack(">I", raw[76:80])[0]
+                sha1 = raw[80:100].hex()
+            else:
+                return None
+
+            # Walk metadata linked list to detect CD/GD-ROM tracks.
+            is_cd = False
+            track_count = 0
+            seen_offsets: set[int] = set()
+            cursor = meta_offset
+            while cursor and cursor not in seen_offsets and len(seen_offsets) < 256:
+                seen_offsets.add(cursor)
+                fh.seek(cursor)
+                mhdr = fh.read(16)
+                if len(mhdr) < 16:
+                    break
+                mtag = mhdr[0:4]
+                next_off = struct.unpack(">Q", mhdr[8:16])[0]
+                if mtag in _CD_META_TAGS:
+                    is_cd = True
+                    track_count += 1
+                cursor = next_off
+
+            return ChdHeader(
+                version=version,
+                header_len=header_len,
+                logical_bytes=logical_bytes,
+                hunk_bytes=hunk_bytes,
+                unit_bytes=unit_bytes,
+                meta_offset=meta_offset,
+                compressors=compressors,
+                raw_sha1="" if raw_sha1 == "0" * 40 else raw_sha1,
+                sha1="" if sha1 == "0" * 40 else sha1,
+                is_cd=is_cd,
+                track_count=track_count,
+            )
+    except (OSError, struct.error):
+        return None
+
+
+def find_chdman(explicit: str | None = None) -> str | None:
+    """Locate ``chdman`` on PATH or in local SoulSync tool folders."""
+    if explicit and Path(explicit).is_file():
+        return str(explicit)
+    found = shutil.which("chdman")
+    if found:
+        return found
+    for rel in (
+        Path("tools/chdman.exe"),
+        Path("tools/chdman"),
+        Path("config/tools/chdman.exe"),
+        Path("config/tools/chdman"),
+    ):
+        if rel.is_file():
+            return str(rel.resolve())
+    return None
+
+
+def find_7z_extractor() -> tuple[str, str] | None:
+    """Locate a ``.7z`` extractor (``7z``, ``7zz``, ``bsdtar``, or Windows ``tar``)."""
+    global _7Z_EXTRACTOR_CACHE
+    if _7Z_EXTRACTOR_CACHE is not False:
+        return _7Z_EXTRACTOR_CACHE
+    for name in ("7z", "7zz", "7za"):
+        found = shutil.which(name)
+        if found:
+            _7Z_EXTRACTOR_CACHE = ("7z", found)
+            return _7Z_EXTRACTOR_CACHE
+    bsdtar = shutil.which("bsdtar")
+    if bsdtar:
+        _7Z_EXTRACTOR_CACHE = ("bsdtar", bsdtar)
+        return _7Z_EXTRACTOR_CACHE
+    tar_bin = shutil.which("tar")
+    if tar_bin:
+        try:
+            proc = subprocess.run(
+                [tar_bin, "--version"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=5,
+            )
+            out = f"{proc.stdout or ''} {proc.stderr or ''}".lower()
+            if "bsdtar" in out or "libarchive" in out:
+                _7Z_EXTRACTOR_CACHE = ("bsdtar", tar_bin)
+                return _7Z_EXTRACTOR_CACHE
+        except (OSError, subprocess.SubprocessError):
+            pass
+    _7Z_EXTRACTOR_CACHE = None
+    return None
+
+
+def _slice_cue_bin_tracks(cue_path: Path, bin_path: Path) -> list[tuple[str, int, int]]:
+    """Compute per-track ``(label, start_byte, byte_length)`` slices from a CUE sheet."""
+    total_size = bin_path.stat().st_size
+    tracks: list[dict] = []
+    current: dict | None = None
+    try:
+        lines = cue_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+
+    for line in lines:
+        tm = _CUE_TRACK_RE.match(line)
+        if tm:
+            tnum = int(tm.group(1))
+            tmode = tm.group(2).upper()
+            sector_bytes = 2048 if "2048" in tmode else 2352
+            current = {"num": tnum, "sector_bytes": sector_bytes, "start_frame": None}
+            tracks.append(current)
+            continue
+        im = _CUE_INDEX_RE.match(line)
+        if im and current is not None:
+            mm, ss, ff = int(im.group(2)), int(im.group(3)), int(im.group(4))
+            frame = (mm * 60 + ss) * 75 + ff
+            # Redump splits tracks at their earliest index (INDEX 00 if present, else INDEX 01).
+            if current["start_frame"] is None or frame < current["start_frame"]:
+                current["start_frame"] = frame
+
+    valid = [t for t in tracks if t["start_frame"] is not None]
+    if not valid:
+        return []
+
+    slices: list[tuple[str, int, int]] = []
+    for idx, tr in enumerate(valid):
+        start_byte = tr["start_frame"] * tr["sector_bytes"]
+        if idx + 1 < len(valid):
+            end_byte = valid[idx + 1]["start_frame"] * valid[idx + 1]["sector_bytes"]
+        else:
+            end_byte = total_size
+        length = max(0, min(end_byte, total_size) - start_byte)
+        if length > 0:
+            slices.append((f"Track {tr['num']:02d}.bin", start_byte, length))
+    return slices
+
+
+def hash_chd_candidate(
+    path: Path,
+    system: str,
+    *,
+    chdman_bin: str | None = None,
+    runner=None,
+) -> tuple[list[HashedCandidate], list[tuple[str, str]]]:
+    """Verify and hash a ``.chd`` disc image against Redump DAT hashes.
+
+    1. Parses the CHD v3/v4/v5 header.
+    2. Runs ``chdman verify`` to confirm internal hunk integrity.
+    3. For single-track DVD/ISO CHDs, emits the verified uncompressed
+       ``raw_sha1`` directly (zero temp disk extraction for multi-GB ISOs).
+    4. For CD-ROM/GD-ROM CHDs (PS1, Saturn, Sega CD, Dreamcast, PCE-CD),
+       extracts individual tracks via ``chdman extractcd --splitbin`` (with
+       CUE-slicing fallback for older ``chdman`` versions) and hashes each
+       extracted ``.bin`` track so Redump per-track SHA1/MD5/CRC32 matches.
+    """
+    run_fn = runner or subprocess.run
+    header = read_chd_header(path)
+    if header is None:
+        return [], [(path.name, "invalid or corrupt CHD header")]
+
+    binary = find_chdman(chdman_bin)
+    if not binary:
+        return [], [(
+            path.name,
+            "chdman is required to verify .chd disc images against Redump DATs "
+            "(install mame-tools or put chdman on PATH)",
+        )]
+
+    try:
+        verify_proc = run_fn(
+            [binary, "verify", "-i", str(path)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=600,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return [], [(path.name, f"chdman verify could not run: {exc}")]
+
+    if getattr(verify_proc, "returncode", 1) != 0:
+        err = (getattr(verify_proc, "stderr", "") or getattr(verify_proc, "stdout", "")).strip()
+        snippet = err.splitlines()[-1][:200] if err else "internal checksum mismatch"
+        return [], [(path.name, f"CHD integrity check failed (chdman verify): {snippet}")]
+
+    with path.open("rb") as fh:
+        container_hashes = hash_stream(fh)
+
+    # Single-track DVD/ISO CHD (e.g. PS2, PSP, GameCube): raw_sha1 is the
+    # verified SHA-1 of the uncompressed ISO stream.
+    if not header.is_cd and header.raw_sha1:
+        return [
+            HashedCandidate(
+                entry_name=path.name,
+                hashes=RomHashes(
+                    size=header.logical_bytes,
+                    crc32="",
+                    md5="",
+                    sha1=header.raw_sha1,
+                ),
+                container_format="chd",
+                container_hashes=container_hashes,
+            )
+        ], []
+
+    # CD-ROM / GD-ROM CHD: extract tracks to a temp dir and hash every .bin track.
+    candidates: list[HashedCandidate] = []
+    with tempfile.TemporaryDirectory(prefix="soulsync_chd_verify_") as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        cue_out = tmp_path / "disc.cue"
+        try:
+            ext_proc = run_fn(
+                [binary, "extractcd", "-i", str(path), "-o", str(cue_out), "-sb"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=900,
+            )
+            if getattr(ext_proc, "returncode", 1) != 0:
+                # Older chdman builds (<0.254) do not accept -sb; extract single .bin + .cue.
+                for leftover in tmp_path.iterdir():
+                    leftover.unlink(missing_ok=True)
+                ext_proc = run_fn(
+                    [binary, "extractcd", "-i", str(path), "-o", str(cue_out)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=900,
+                )
+        except (OSError, subprocess.SubprocessError) as exc:
+            return [], [(path.name, f"chdman extractcd failed: {exc}")]
+
+        if getattr(ext_proc, "returncode", 1) != 0:
+            err = (getattr(ext_proc, "stderr", "") or getattr(ext_proc, "stdout", "")).strip()
+            snippet = err.splitlines()[-1][:200] if err else "extractcd failed"
+            return [], [(path.name, f"CHD track extraction failed: {snippet}")]
+
+        bin_files = sorted(
+            (p for p in tmp_path.iterdir() if p.is_file() and p.suffix.lower() == ".bin"),
+            key=lambda p: p.name,
+        )
+        if not bin_files:
+            return [], [(path.name, "chdman extractcd produced no track .bin files")]
+
+        if len(bin_files) == 1 and cue_out.is_file():
+            slices = _slice_cue_bin_tracks(cue_out, bin_files[0])
+            if len(slices) >= 2:
+                with bin_files[0].open("rb") as bin_fh:
+                    for label, start_byte, byte_len in slices:
+                        track_hashes = hash_stream(bin_fh, skip=start_byte, limit=byte_len)
+                        candidates.append(
+                            HashedCandidate(
+                                entry_name=f"{path.name}::{label}",
+                                hashes=track_hashes,
+                                container_format="chd",
+                                container_hashes=container_hashes,
+                            )
+                        )
+                return candidates, []
+
+        for bf in bin_files:
+            with bf.open("rb") as fh:
+                track_hashes = hash_stream(fh)
+            entry_label = path.name if len(bin_files) == 1 else f"{path.name}::{bf.name}"
+            candidates.append(
+                HashedCandidate(
+                    entry_name=entry_label,
+                    hashes=track_hashes,
+                    container_format="chd",
+                    container_hashes=container_hashes,
+                )
+            )
+
+    return candidates, []
+
+
+def _extract_7z_all(archive_path: Path, dest_dir: Path) -> None:
+    """Extract a ``.7z`` archive into ``dest_dir`` using ``7z`` or ``bsdtar``."""
+    extractor = find_7z_extractor()
+    if extractor is None:
+        raise RuntimeError(
+            "7z or bsdtar is required to inspect .7z archives "
+            "(install p7zip / libarchive-tools)"
+        )
+    kind, binary = extractor
+    if kind == "7z":
+        cmd = [binary, "x", "-y", f"-o{dest_dir}", str(archive_path)]
+    else:
+        cmd = [binary, "-xf", str(archive_path), "-C", str(dest_dir)]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=600)
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "").strip()
+        snippet = err.splitlines()[-1][:200] if err else "extraction failed"
+        raise RuntimeError(f"could not extract .7z archive: {snippet}")
+
+
+def extract_7z_member(
+    archive_path: Path,
+    member_rel: str,
+    dest_path: Path,
+    *,
+    strip_header: bool = False,
+) -> None:
+    """Extract one verified member from a ``.7z`` archive to ``dest_path``."""
+    with tempfile.TemporaryDirectory(prefix="soulsync_7z_file_") as tmp_dir:
+        root = Path(tmp_dir).resolve()
+        _extract_7z_all(archive_path, root)
+        target = (root / member_rel).resolve()
+        try:
+            target.relative_to(root)
+        except ValueError as err:
+            raise ValueError(f"archive member {member_rel!r} escapes temp root") from err
+        if not target.is_file():
+            raise FileNotFoundError(f"archive member {member_rel!r} not found in {archive_path.name}")
+        with target.open("rb") as src:
+            if strip_header:
+                skipped = src.read(SNES_HEADER_SIZE)
+                if len(skipped) != SNES_HEADER_SIZE:
+                    raise ValueError("content shorter than its copier header")
+            with dest_path.open("wb") as out:
+                shutil.copyfileobj(src, out)
+
+
+def hash_7z_candidate(
+    path: Path, system: str
+) -> tuple[list[HashedCandidate], list[tuple[str, str]]]:
+    """Extract a ``.7z`` archive to a temp dir and hash every contained ROM file."""
+    candidates: list[HashedCandidate] = []
+    failures: list[tuple[str, str]] = []
+    with tempfile.TemporaryDirectory(prefix="soulsync_7z_scan_") as tmp_dir:
+        root = Path(tmp_dir).resolve()
+        try:
+            _extract_7z_all(path, root)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            return [], [(path.name, str(exc))]
+
+        for item in sorted(p for p in root.rglob("*") if p.is_file()):
+            try:
+                rel = item.resolve().relative_to(root).as_posix()
+            except ValueError:
+                continue
+            try:
+                size = item.stat().st_size
+                candidates.append(
+                    _candidate(
+                        item.name,
+                        lambda p=item: p.open("rb"),
+                        size,
+                        system,
+                        container_format="7z",
+                        archive_member=rel,
+                    )
+                )
+            except (*_ENTRY_ERRORS, ValueError) as exc:
+                logger.warning("Could not hash %s inside %s: %s", rel, path, exc)
+                failures.append((rel, str(exc)))
+    return candidates, failures
 
 
 def hash_candidate(
@@ -129,16 +625,20 @@ def hash_candidate(
     """Hash one scanned file into identification candidates.
 
     Returns (candidates, failures). A plain file yields one candidate;
-    a zip yields one per contained file (No-Intro sets ship one rom per
-    zip, but the scanner does not assume it). A file or zip entry that
-    cannot be read lands in ``failures`` as (entry name, reason) so the
-    scanner can classify it unknown and carry on — one corrupt entry
-    never discards a zip's other candidates or aborts the walk.
+    a zip or 7z yields one per contained file; a CHD yields its verified
+    uncompressed ISO/track candidates. A file or entry that cannot be read
+    lands in ``failures`` as (entry name, reason) so the scanner can classify
+    it unknown and carry on — one corrupt entry never discards other
+    candidates or aborts the walk.
     """
     path = Path(path)
     candidates: list[HashedCandidate] = []
     failures: list[tuple[str, str]] = []
     try:
+        if is_chd_file(path):
+            return hash_chd_candidate(path, system)
+        if is_7z_file(path):
+            return hash_7z_candidate(path, system)
         if zipfile.is_zipfile(path):
             with zipfile.ZipFile(path) as archive:
                 for index, info in enumerate(archive.infolist()):
@@ -164,7 +664,9 @@ def hash_candidate(
                                 f"entry declares {info.file_size} bytes but streams {actual}"
                             )
                     except (*_ENTRY_ERRORS, ValueError) as error:
-                        logger.warning("Could not hash entry %s in %s: %s", info.filename, path, error)
+                        logger.warning(
+                            "Could not hash entry %s in %s: %s", info.filename, path, error
+                        )
                         failures.append((info.filename, str(error)))
                         continue
                     candidates.append(candidate)

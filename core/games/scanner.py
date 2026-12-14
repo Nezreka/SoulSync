@@ -64,6 +64,9 @@ class ScanResult:
     hashes: RomHashes | None = None
     entry_index: int | None = None
     strip_header: bool = False
+    container_format: str | None = None
+    container_hashes: RomHashes | None = None
+    archive_member: str | None = None
 
 
 def _classify_unmatched(db: GamesDatabase, system_id: int, entry_name: str) -> tuple[str, str]:
@@ -81,8 +84,11 @@ def _classify_unmatched(db: GamesDatabase, system_id: int, entry_name: str) -> t
         return STATUS_HACK, "filename carries a hack marker"
     if _BAD_DUMP_RE.search(entry_name):
         return STATUS_BAD_DUMP, "filename carries a bad-dump marker"
-    stem = Path(entry_name).stem
-    game = db.find_game_by_name(system_id, stem) or db.find_game_by_name(system_id, entry_name)
+    # For CHD track labels ("Game (USA).chd::Track 01.bin"), derive the
+    # filename stem from the CHD filename rather than the synthetic track label.
+    base_entry = entry_name.split("::", 1)[0]
+    stem = Path(base_entry).stem
+    game = db.find_game_by_name(system_id, stem) or db.find_game_by_name(system_id, base_entry)
     if game is not None:
         return STATUS_BAD_DUMP, f"named for catalog game {game['name']!r} but the hash does not verify"
     return STATUS_UNKNOWN, "hash not in the catalog and no classifying markers"
@@ -101,16 +107,24 @@ def _identify_candidate(
     if candidate.raw_hashes is not None:
         attempts.append((candidate.raw_hashes, False))
     for hashes, via_stripped in attempts:
+        # DVD/ISO CHD candidates carry chdman-verified uncompressed raw_sha1
+        # without per-file md5/crc32; match on the 160-bit SHA-1 without
+        # rejecting hunk-padded logical_bytes differences.
+        is_chd_sha1_only = (
+            candidate.container_format == "chd" and bool(hashes.sha1) and not hashes.md5 and not hashes.crc32
+        )
         match = db.find_rom(
             system_id,
-            sha1=hashes.sha1,
-            md5=hashes.md5,
-            crc32=hashes.crc32,
-            size=hashes.size,
+            sha1=hashes.sha1 or None,
+            md5=hashes.md5 or None,
+            crc32=hashes.crc32 or None,
+            size=None if is_chd_sha1_only else hashes.size,
         )
         if match is not None:
             reason = "hash verified against the DAT"
-            if via_stripped:
+            if candidate.container_format == "chd":
+                reason += " (CHD disc verified)"
+            elif via_stripped:
                 reason += "; 512-byte copier header stripped for hashing"
             return ScanResult(
                 path=path,
@@ -127,6 +141,9 @@ def _identify_candidate(
                 hashes=hashes,
                 entry_index=candidate.entry_index,
                 strip_header=via_stripped,
+                container_format=candidate.container_format,
+                container_hashes=candidate.container_hashes,
+                archive_member=candidate.archive_member,
             )
     status, reason = _classify_unmatched(db, system_id, candidate.entry_name)
     return ScanResult(
@@ -136,6 +153,9 @@ def _identify_candidate(
         reason=reason,
         hashes=candidate.hashes,
         entry_index=candidate.entry_index,
+        container_format=candidate.container_format,
+        container_hashes=candidate.container_hashes,
+        archive_member=candidate.archive_member,
     )
 
 

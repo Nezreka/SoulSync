@@ -13,6 +13,7 @@ import { useMemo, useState } from 'react';
 
 import type { GamesDownloadItem, GamesDownloadJob } from '@/routes/games/-games.types';
 
+import { appURL } from '@/platform/url-base';
 import {
   cancelGamesDownload,
   clearFailedGamesDownloads,
@@ -23,6 +24,7 @@ import {
   sweepGamesSeeding,
 } from '@/routes/games/-games.api';
 import { formatBytes } from '@/routes/games/-games.format';
+import { ConsoleLogo } from '@/routes/games/-ui/console-logos';
 
 import type { JourneyStep } from '../-dl.format';
 import type { ActionMenuItem } from '../../artist-detail/-ui/action-menu';
@@ -100,8 +102,15 @@ function downloadStatusMeta(status: string): { cls: string; label: string } {
   }
 }
 
+function resolveArtUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  if (raw.startsWith('http://') || raw.startsWith('https://')) return raw;
+  return appURL(raw);
+}
+
 function downloadRowSub(row: GamesDownloadItem): { text: string; tone?: 'bad' | 'live' } {
   const pct = clampPct(row.progress);
+  const peer = row.source === 'soulseek' && row.username ? `@${row.username}` : null;
   if (row.status === 'hash_failed' || FAILED_STATUSES.has(row.status)) {
     return {
       text: row.error || row.verification_detail || downloadStatusMeta(row.status).label,
@@ -110,7 +119,7 @@ function downloadRowSub(row: GamesDownloadItem): { text: string; tone?: 'bad' | 
   }
   if (row.status === 'queued') {
     return {
-      text: ['Waiting for a free slot', sourceLabel(row.source), row.indexer_name]
+      text: ['Waiting for a free slot', peer, sourceLabel(row.source), row.indexer_name]
         .filter(Boolean)
         .join(' · '),
       tone: 'live',
@@ -125,7 +134,9 @@ function downloadRowSub(row: GamesDownloadItem): { text: string; tone?: 'bad' | 
   if (row.status === 'downloading') {
     if (pct === 0 && !row.speed_bps) {
       return {
-        text: ['Connecting', sourceLabel(row.source), row.indexer_name].filter(Boolean).join(' · '),
+        text: ['Connecting', peer, sourceLabel(row.source), row.indexer_name]
+          .filter(Boolean)
+          .join(' · '),
         tone: 'live',
       };
     }
@@ -133,18 +144,56 @@ function downloadRowSub(row: GamesDownloadItem): { text: string; tone?: 'bad' | 
       ? `${formatBytes((row.size_bytes * pct) / 100)} of ${formatBytes(row.size_bytes)}`
       : '';
     return {
-      text: [sourceLabel(row.source), row.indexer_name, got].filter(Boolean).join(' · '),
+      text: [peer, sourceLabel(row.source), row.indexer_name, got].filter(Boolean).join(' · '),
       tone: 'live',
     };
   }
   if (row.status === 'completed') {
     return {
       text:
-        [row.filed_filename || row.release_title, 'In your library'].filter(Boolean).join(' · ') ||
-        'In your library',
+        [row.developer, row.filed_filename || row.release_title, 'In your library']
+          .filter(Boolean)
+          .join(' · ') || 'In your library',
     };
   }
-  return { text: row.release_title || '' };
+  return { text: [row.developer, row.release_title].filter(Boolean).join(' · ') };
+}
+
+function GameDownloadHero({ row }: { row: GamesDownloadItem }) {
+  const poster = resolveArtUrl(row.boxart_url);
+  const backdrop = resolveArtUrl(row.backdrop_url) || poster;
+  const bits = [
+    row.release_year,
+    row.rating != null ? `★ ${Math.round(row.rating)}/100` : '',
+    row.developer || row.publisher,
+    row.system_name || row.system.toUpperCase(),
+    row.age_rating,
+  ].filter(Boolean);
+  const genres = (row.genres ?? []).slice(0, 4).join(' · ');
+
+  if (!poster && !bits.length && !genres && !row.summary) {
+    return null;
+  }
+
+  return (
+    <div className="dlc-hero">
+      {backdrop ? (
+        <div className="dlc-hero-wash" style={{ backgroundImage: `url('${backdrop}')` }} />
+      ) : null}
+      {poster ? (
+        <div
+          className="dlc-still dlc-still-poster"
+          style={{ backgroundImage: `url('${poster}')` }}
+        />
+      ) : null}
+      <div className="dlc-hero-body">
+        <div className="dlc-hero-title">{row.game_name}</div>
+        {bits.length ? <div className="dlc-hero-line">{bits.join(' · ')}</div> : null}
+        {genres ? <div className="dlc-hero-line">{genres}</div> : null}
+        {row.summary ? <p className="dlc-hero-text">{row.summary}</p> : null}
+      </div>
+    </div>
+  );
 }
 
 function gameJourney(row: GamesDownloadItem): JourneyStep[] {
@@ -375,9 +424,17 @@ function DownloadRow({
       : []),
   ];
 
+  const posterUrl = resolveArtUrl(row.boxart_url);
+  const titleShowsYear = Boolean(row.release_year && row.game_name.includes(row.release_year));
+  const peerLabel = row.source === 'soulseek' && row.username ? `@${row.username}` : '';
+
   const facts: DlFact[] = [
     ['System', row.system_name || row.system.toUpperCase()],
-    ['Source', [sourceLabel(row.source), row.indexer_name].filter(Boolean).join(' · ')],
+    ['Year', row.release_year || ''],
+    ['Developer', row.developer || ''],
+    ['Publisher', row.publisher && row.publisher !== row.developer ? row.publisher : ''],
+    ['Rating', row.rating != null ? `★ ${Math.round(row.rating)}/100` : ''],
+    ['Source', [sourceLabel(row.source), row.indexer_name, peerLabel].filter(Boolean).join(' · ')],
     ['Release', row.release_title, { mono: true }],
     ['Size', row.size_bytes ? formatBytes(row.size_bytes) : ''],
     [
@@ -427,6 +484,8 @@ function DownloadRow({
         }}
       >
         <DlLead
+          art={posterUrl}
+          poster
           progress={downloading ? pct : null}
           busy={
             row.status === 'queued' || row.status === 'extracting' || row.status === 'verifying'
@@ -445,6 +504,11 @@ function DownloadRow({
             >
               {row.game_name}
             </Link>
+            {row.release_year && !titleShowsYear ? (
+              <span className="dlc-tag" title="Release year">
+                {row.release_year}
+              </span>
+            ) : null}
             {row.is_set_pack ? (
               <span className="dlc-tag dlc-tag-watch" title="Cartridge full-set selective extract">
                 cartridge set
@@ -464,7 +528,14 @@ function DownloadRow({
 
         <div className="dlc-meta">
           <span className="dlc-tags">
-            <span className="dlc-tag">{row.system.toUpperCase()}</span>
+            <span
+              className="dlc-tag"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+              title={row.system_name || row.system.toUpperCase()}
+            >
+              <ConsoleLogo code={row.system} size={13} />
+              {row.system.toUpperCase()}
+            </span>
             <span className="dlc-tag dlc-tag-lang">{sourceLabel(row.source)}</span>
           </span>
           {downloading ? (
@@ -537,6 +608,7 @@ function DownloadRow({
       {open ? (
         <div data-gdl-drawer>
           <DlSheet
+            hero={<GameDownloadHero row={row} />}
             stepsTitle="Acquisition"
             steps={gameJourney(row)}
             factsTitle="Details"

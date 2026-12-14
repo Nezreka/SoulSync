@@ -251,6 +251,13 @@ export function GameGetModal({
           system: sysCode,
           title: target.title,
           game_id: target.catalogGameId ?? null,
+          igdb_id: target.igdbId ?? null,
+          cover_url: target.coverUrl ?? null,
+          release_year: target.releaseYear ?? null,
+          developer: target.developer ?? null,
+          summary: target.summary ?? null,
+          rating: target.rating ?? null,
+          genres: target.genres ?? null,
         });
         if (res.outcome === 'grabbed') {
           setGrabbedRefs((prev) => new Set(prev).add(cand.ref_key));
