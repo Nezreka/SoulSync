@@ -3957,6 +3957,39 @@ Manage multiple simultaneous torrent/usenet client instances and per-library rou
 - `PUT /api/download-clients/routing/<library_key>` — save per-library overrides (`torrent_client_id`, `usenet_client_id`, `torrent_category`, `usenet_category`, `torrent_save_path`, `completed_path`, `prowlarr_indexer_ids`, `download_source_priority`).
 - `DELETE /api/download-clients/routing/<library_key>` — reset a library back to global defaults.
 
+### Games (`api/games/`, all under `/api/games`)
+
+The games side keeps its own database (`database/games_library.db`, `GAMES_DATABASE_PATH`). Play is server-hosted: each session runs one native game host (`services/emu_host`) that streams over WebRTC.
+
+**Setup and library**
+- `GET /setup`, `POST /settings` — what's configured, and the games settings (folders, region preference order, disc format, session limit, sources).
+- `GET /library` (`?q=&system=&owned=&page=&per_page=`), `GET /library/<game_id>` — the catalog (DAT entries) and one game with its ROMs, ownership and art. A game shown before a metadata provider is set up is enriched once one is.
+- `GET /search` (catalog + IGDB), `GET /browse`, `GET /console/<system>`, `GET /company/<ref>`, `GET /title/<system>/<title_id>`, `GET /player/catalog`.
+- `POST /import` / `POST /import/scan` — file every DAT-verified dump from a folder; `GET /import/unverified`. Fires the `games_rom_imported` trigger.
+- `POST /dats/sync`, `POST /enrich`, `POST /enrich/<game_id>`, `GET /enrichment/status-all`, `GET /art/<key>`.
+
+**Finding and downloading**
+- `POST /search/files` `{query, system, sources?, game_id?}` — search Prowlarr (torrent/usenet) and Soulseek. With a catalog `game_id` the game's own system is searched whatever `system` says. Results are ranked: a file named like a DAT entry of the game first, then the region preference order, disc format, and source health. A numbered sequel must carry its number (2 or II), a disc system never takes a cartridge file, a No-Intro set or a file too small to be a disc image, and a file that already failed verification for the game is refused.
+- `POST /search/grab` `{ref_key, system, title, game_id?}` — grab one result. A result found under another system than the game's is refused (`"Search again"`).
+- `GET /downloads`, `POST /downloads/<id>/retry` (next untried candidate), `POST /downloads/<id>/cancel` (stops the torrent or the slskd transfer too), `DELETE /downloads/<id>`, `POST /downloads/clear-failed`, `POST /downloads/poll`, `POST /downloads/seeding/sweep`.
+- Every download is checked against the DAT before it's filed. A file that verifies as another region or revision of the same title is filed under that entry and fulfils the wish; another game is refused. A download that stalls (30 min in a Soulseek peer's queue, 15 min without progress on Soulseek, 2 h on torrent/usenet) is stopped and the next candidate tried. Triggers: `games_download_verified`, `games_download_failed` (every source tried).
+
+**Wishlist and watchlist**
+- `GET/POST /wishlist`, `PATCH/DELETE /wishlist/<id>`, `POST /wishlist/<id>/search` (now, always), `POST /wishlist/search-all`, `POST /wishlist/cleanup`, `DELETE /wishlist/clear`. The scheduled pass backs off on a game it hasn't found: hourly its first day, every 6 hours its first week, then daily. Trigger: `games_wishlist_processed`.
+- `GET/POST /watchlist`, `PATCH/DELETE /watchlist/<id>`, `POST /watchlist/scan`, `POST /watchlist/<id>/scan`, `GET/PUT /watchlist/config`, `POST /watchlist/config/reset`. A watch matches whole words (publisher "EA" isn't in "Team17"). Trigger: `games_watchlist_scan_completed`.
+
+**Playing**
+- `POST /sessions/start` `{game_id, client_kind?, instant_resume?}` — start (or Instant Resume) a session as the signed-in profile; `profile_id` in the body counts only for an admin. Starting a game this profile already has running returns that session. At the session limit it answers `429` `{code: "concurrency_limit", sessions: [{id, game_name, started_at, mine, can_control}]}` so the page can offer Park or End. A missing core answers `{code: "core_missing", core_id}`.
+- `GET /sessions`, `GET /sessions/<id>`; `POST /sessions/<id>/end` and `/park` (its host or an admin), `/pause`, `/disc`, `/load-state`, `/insurance/restore` (also whoever is driving); `/input`, `/save-state`, `/telemetry`, `/help`, `/preflight/*`, `/idle-check`, `/coop/join|leave`, `/watch/join|leave`, `/chat`.
+- `GET /sessions/<id>/webrtc/ice-config`, `POST /sessions/<id>/webrtc/offer` `{sdp, type}` (`503` `{simulated: true, reason: "no_host" | "no_core" | "host_failed", error}` when the session can't stream, with the host's own words), `POST /sessions/<id>/webrtc/ice`; watchers: `GET /sessions/<id>/hls/index.m3u8`.
+- Sessions with no host behind them (a server restart) end as soon as sessions are counted. While any session runs, a pass every 30 s keeps one with a connected stream alive, parks one nobody has been on for 3 minutes (Instant Resume saved), and ends one whose host stopped.
+- `GET /saves/<game_id>`, `POST /saves/<game_id>/backup`, `POST /saves/backups/<id>/restore`, `DELETE /saves/states/<id>`, `GET /continue-playing`. Trigger: `games_save_backed_up`.
+
+**Cores, BIOS and the game host (admin)**
+- `GET /cores`, `POST /cores/<core_id>/install`, `DELETE /cores/<core_id>`; `GET /bios`, `POST /bios/upload`, `POST /bios/organize`; `GET/POST /overrides/<game_id>`; `GET/POST /permissions/<profile_id>`; `GET/POST /controllers`; `GET /clients`.
+- `GET /host` — the game host: `{installed, path, fingerprint, installed_fingerprint, outdated, can_install, download_url}`. `POST /host/install` (a Windows x64 server) downloads the host built for this server's own source (CI release `emu-host-<fingerprint>`, `.github/workflows/emu-host-windows.yml`), checks its sha256, and swaps it in (`502` with the reason on failure; a running game must end first). Docker images have the host built in.
+- `GET /tools/audit`, `GET /tools/1g1r`, `GET /tools/duplicates`, `GET /tools/chdman`, `POST /tools/chdman/install`, `POST /tools/chd/<game_id>`, `POST /tools/migrate`; `GET /dashboard`; `GET /automations/blocks`.
+
 ## The other SoulSync projects (web UI route)
 
 - `GET /api/support/projects`: the newest stable release of the player app and the browser companion, for the Support SoulSync sheet's download buttons. `{player, companion}`, each `{version, published_at, release_url, files}` where `files` maps a file ending (`.apk`, `-chrome.zip`, `-firefox.zip`) to its download URL, or `null` when GitHub can't be reached. Looked up at most once an hour.

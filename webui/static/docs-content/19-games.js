@@ -1,0 +1,108 @@
+registerDocsSection({
+    id: 'games',
+    needs: 'games.access',
+    title: 'Games',
+    icon: '🎮',
+    pages: [
+        {
+            id: 'games-overview',
+            title: 'Games in SoulSync',
+            lede: 'Build a verified retro library, find what you are missing, and play it in the player: the server runs the game and streams it to your screen.',
+            body: `
+## The short version
+
+SoulSync's **Games** side works like music and video. A **catalog** (the No-Intro and Redump DATs) says which games exist and exactly what a good copy looks like. **Search**, the **Wishlist** and the **Watchlist** find what you're missing through Prowlarr (torrent and Usenet) and Soulseek. Every download is **checked against the catalog** before it is filed, so only real, intact copies reach your library. **Play** runs the game on your server and streams it, with your controller, to any player.
+
+SoulSync never ships ROMs, BIOS files or emulator cores. You bring your own sources and BIOS files, and cores download in one click from the libretro buildbot.
+
+## Setting it up
+
+::: steps
+1. **Games settings → Connections.** Turn on the sources you use (Prowlarr, Soulseek).
+2. **Library → Folders.** Pick your games library folder and, for systems that need one, your BIOS folder.
+3. **Emulation & BIOS.** Download the cores for the systems you play, and install the **Game host** if it isn't Ready (see below).
+4. **Quality → Games.** Set your **region preference order** (USA, World, Europe, Japan by default) and your preferred disc format (CHD is recommended).
+:::
+`
+        },
+        {
+            id: 'games-getting',
+            title: 'Getting games',
+            lede: 'How search picks a release, and why some files are refused.',
+            body: `
+## How a release is picked
+
+When SoulSync searches for a game it reads every result and throws out the ones that can't be it:
+
+- **Another game in the series.** "Twisted Metal 2" only takes releases that say 2 (or II).
+- **Another system.** A PlayStation game is searched as a PlayStation game, and never takes a cartridge ROM, a No-Intro (cartridge) set, or a file too small to be a disc image.
+- **A file that already failed.** A file that failed the catalog check for a game is never downloaded for it again.
+
+Of what's left, a file **named exactly like a catalog entry** ranks first (properly named dumps nearly always pass the check), then your **region order**, your disc format, and how healthy the source is.
+
+## The check before filing
+
+Every download is hashed and compared with the catalog. If it matches the game you wanted, it is filed. If it matches **another region or revision of the same game**, it is filed as that one and your wish counts as done. If it matches nothing, or another game, it is refused, and SoulSync tries the next release.
+
+## When a download stalls
+
+A Soulseek peer that leaves you queued for 30 minutes, or stops sending for 15, and a torrent or Usenet job with no progress for 2 hours, are stopped and the next release is tried.
+
+## Wishlist and Watchlist
+
+The **Wishlist** searches automatically every hour. A game it hasn't found yet waits a little longer each time: hourly on its first day, every 6 hours for its first week, then once a day. **Search now** always searches straight away.
+
+The **Watchlist** follows series, studios and publishers and wishlists their games. It matches whole words, so a watch on the publisher **EA** doesn't pick up a studio like Team17.
+`
+        },
+        {
+            id: 'games-playing',
+            title: 'Playing',
+            lede: 'The server runs each game and streams it to you with very low delay.',
+            body: `
+## The game host
+
+Play needs the **game host**, the program that runs a game on your server and streams it. **Games settings → Library → Emulation & BIOS → Game host** shows whether it's Ready.
+
+- **Docker:** it's built into the image. Nothing to do.
+- **Windows (running SoulSync directly):** press **Install game host**. SoulSync downloads the build made for its own version, checks it, and puts it in place. After a SoulSync update it may say **Update ready**; press it again.
+- It uses your graphics card's video encoder when there is one (NVIDIA, AMD or Intel) and the processor otherwise.
+
+## Sessions
+
+Each game you play is a **session** on the server.
+
+- Starting a game that's already running for you **joins** it rather than starting it twice.
+- Walk away without ending it and, after 3 minutes with nobody watching, it is **parked**: your place is saved (Instant Resume) and the server stops running it. Press Play to pick up where you were.
+- The server runs at most **N games at once** (Quality → Games → Max concurrent play sessions, 2 by default). At the limit, the play screen lists what's running with **Park** and **End**, and starts your game once a slot is free.
+- Only the person who started a session (or an admin) can end or park it.
+`
+        },
+        {
+            id: 'games-troubleshooting',
+            title: 'Troubleshooting',
+            lede: 'What the play screen means when there is no picture.',
+            body: `
+## "This server can't run games yet"
+
+The game host isn't installed. An admin can install it in **Emulation & BIOS → Game host** (Windows), or run SoulSync from the Docker image.
+
+## "This system's emulator isn't downloaded"
+
+The core for that system isn't installed. **Open Games settings** goes to the core list.
+
+## "The game couldn't start"
+
+The game host started but the game didn't. The message under it is the host's own reason, for example a core that failed to load or a missing BIOS file.
+
+## "Maximum concurrent sessions reached"
+
+Park or End one of the games listed, or raise the limit (Quality → Games).
+
+## A download says "Not <game>: this file's checksum isn't in the catalog"
+
+The file wasn't a good copy of the game you wanted: another game, a ROM for another system, or a bad dump. It isn't filed, and SoulSync tries the next release.
+`
+        },
+    ],
+});
