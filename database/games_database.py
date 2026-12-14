@@ -49,7 +49,9 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 # v9: games.disc_set / disc_number (a multi-disc game is one game: owned when
 #     every disc is, listed once) and game_roms.alt_group (an N64 cart's
 #     .z64 / .v64 / .n64 are one rom: GoldenEye with its .z64 read "partial").
-SCHEMA_VERSION = 9
+# v10: Instant Resume rows that hold a placeholder, not a state (a failed
+#      save wrote one; it was the newest, so the game started fresh) go
+SCHEMA_VERSION = 10
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
@@ -204,6 +206,8 @@ class GamesDatabase:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_games_disc_set ON games(system_id, disc_set)")
         if prev_version < 9:
             refresh_catalog_groups(conn)
+        if prev_version < 10:
+            _drop_placeholder_states(conn)
         if "catalog_source" not in game_cols:
             conn.execute(
                 "ALTER TABLE games ADD COLUMN catalog_source TEXT NOT NULL DEFAULT 'dat'"
@@ -1224,6 +1228,37 @@ class GamesDatabase:
 # count_search_games, system_stats and game_is_owned so the verdict can
 # never drift between surfaces. They interpolate into SQL as constants —
 # they are this module's own text, never user input.
+def _drop_placeholder_states(conn: sqlite3.Connection) -> int:
+    """a failed state save wrote ~100 bytes of JSON in place of a state,
+    saved as the game's newest Instant Resume: every launch tried it and
+    started fresh. those rows and files go, so the game starts from its
+    in-game save"""
+    gone = 0
+    try:
+        rows = conn.execute(
+            "SELECT id, state_path FROM game_save_states WHERE COALESCE(size, 0) < 1024"
+        ).fetchall()
+    except sqlite3.OperationalError:
+        return 0
+    for row in rows:
+        path = Path(str(row["state_path"] or ""))
+        try:
+            head = path.read_bytes()[:16] if path.is_file() else b""
+        except OSError:
+            continue
+        if not head.startswith(b'{"session_id"'):
+            continue
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        conn.execute("DELETE FROM game_save_states WHERE id = ?", (int(row["id"]),))
+        gone += 1
+    if gone:
+        logger.info("Removed %s placeholder Instant Resume state(s)", gone)
+    return gone
+
+
 _DISC_TOKEN_RE = re.compile(r"\s*\(Disc\s*(\d+)\)", re.IGNORECASE)
 # one cartridge image in another byte order: any one of them is the game
 _ALT_EXTS = {"z64", "v64", "n64"}
