@@ -616,6 +616,42 @@ export async function saveGameOverride(
 
 // ── Play Sessions, Handoff, Co-op & Spectating (§6, §8) ───────────────────
 
+/** a session the cap counted: the page offers to park or end it right there */
+export interface RunningGameSession {
+  id: string;
+  game_id: number;
+  game_name: string | null;
+  system_code: string | null;
+  started_at: string | null;
+  state: string;
+  mine: boolean;
+  can_control: boolean;
+}
+
+/** what a refused start says beyond its words: why (code), the core to
+ *  install, or what's running when the cap is reached */
+export interface GameStartError {
+  message: string;
+  code?: string;
+  coreId?: string;
+  sessions?: RunningGameSession[];
+}
+
+export function gameStartError(
+  err: unknown,
+  fallback = 'Could not launch game session.',
+): GameStartError {
+  const message = err instanceof Error && err.message ? err.message : fallback;
+  if (!(err instanceof HTTPError) || !err.data || typeof err.data !== 'object') return { message };
+  const data = err.data as { code?: unknown; core_id?: unknown; sessions?: unknown };
+  return {
+    message,
+    code: typeof data.code === 'string' ? data.code : undefined,
+    coreId: typeof data.core_id === 'string' ? data.core_id : undefined,
+    sessions: Array.isArray(data.sessions) ? (data.sessions as RunningGameSession[]) : undefined,
+  };
+}
+
 export async function startGameSession(body: {
   game_id: number;
   client_kind?: string;

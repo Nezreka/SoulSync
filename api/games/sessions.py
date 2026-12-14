@@ -15,16 +15,49 @@ from utils.logging_config import get_logger
 logger = get_logger("games_api.sessions")
 
 
+def _central_admin() -> bool | None:
+    """the request's admin flag; None outside SoulSync's request context
+    (the standalone blueprint tests), where every request sets it"""
+    from flask import g, has_request_context
+
+    if not has_request_context() or not hasattr(g, "is_admin"):
+        return None
+    return bool(g.is_admin)
+
+
 def _profile_id(body: dict | None = None) -> int:
-    if body and body.get("profile_id") is not None:
+    """the signed-in profile. A profile_id in the body is honoured only for an
+    admin acting for someone: anyone else could start a game as another
+    profile (playing on their saves) by naming it"""
+    try:
+        own = int(get_current_profile_id() or 1)
+    except Exception:
+        own = 1
+    if body and body.get("profile_id") is not None and _central_admin() is not False:
         try:
             return int(body["profile_id"])
         except (TypeError, ValueError):
-            return 1
-    try:
-        return int(get_current_profile_id() or 1)
-    except Exception:
-        return 1
+            return own
+    return own
+
+
+def _control_denied(lib, session_id: str, *, allow_driver: bool = False):
+    """a session is stopped or changed by its host, an admin, or (for the
+    in-game controls) whoever is driving it; None when allowed"""
+    sess = lib.sessions.get_session(session_id)
+    if sess is None:
+        return jsonify({"error": "session not found"}), 404
+    if _central_admin() is not False:
+        return None
+    pid = _profile_id()
+    if int(sess.get("host_profile_id") or 0) == pid:
+        return None
+    if allow_driver and int(sess.get("driver_profile_id") or 0) == pid:
+        return None
+    return jsonify({
+        "error": "This is someone else's game session.",
+        "code": "not_your_session",
+    }), 403
 
 
 def public_session(sess: dict | None) -> dict | None:
@@ -100,7 +133,23 @@ def register_routes(bp):
         except SessionPermissionError as exc:
             return jsonify({"error": str(exc), "code": "permission_denied"}), 403
         except ConcurrencyLimitError as exc:
-            return jsonify({"error": str(exc), "code": "concurrency_limit"}), 429
+            # what's running, so the page can offer to park or end one right there
+            me = _profile_id(body)
+            admin = _central_admin() is not False
+            running = [
+                {
+                    "id": s["id"],
+                    "game_id": s["game_id"],
+                    "game_name": s.get("game_name"),
+                    "system_code": s.get("system_code"),
+                    "started_at": s.get("started_at"),
+                    "state": s.get("state"),
+                    "mine": int(s.get("host_profile_id") or 0) == me,
+                    "can_control": admin or int(s.get("host_profile_id") or 0) == me,
+                }
+                for s in lib.sessions.list_sessions(active_only=True)
+            ]
+            return jsonify({"error": str(exc), "code": "concurrency_limit", "sessions": running}), 429
         except CoreNotInstalledError as exc:
             return jsonify({
                 "error": str(exc),
@@ -155,6 +204,9 @@ def register_routes(bp):
         gate = setup_gate(lib)
         if gate is not None:
             return gate
+        denied = _control_denied(lib, session_id, allow_driver=True)
+        if denied is not None:
+            return denied
         try:
             return jsonify({"session": public_session(lib.sessions.pause_or_park(session_id, park=False))})
         except ValueError as exc:
@@ -169,6 +221,9 @@ def register_routes(bp):
         gate = setup_gate(lib)
         if gate is not None:
             return gate
+        denied = _control_denied(lib, session_id)
+        if denied is not None:
+            return denied
         try:
             return jsonify({"session": public_session(lib.sessions.pause_or_park(session_id, park=True))})
         except ValueError as exc:
@@ -183,6 +238,9 @@ def register_routes(bp):
         gate = setup_gate(lib)
         if gate is not None:
             return gate
+        denied = _control_denied(lib, session_id)
+        if denied is not None:
+            return denied
         try:
             return jsonify({"session": public_session(lib.sessions.end_session(session_id))})
         except ValueError as exc:
@@ -197,6 +255,9 @@ def register_routes(bp):
         gate = setup_gate(lib)
         if gate is not None:
             return gate
+        denied = _control_denied(lib, session_id, allow_driver=True)
+        if denied is not None:
+            return denied
         body, err = json_object_body()
         if err is not None:
             return err
@@ -282,6 +343,9 @@ def register_routes(bp):
         gate = setup_gate(lib)
         if gate is not None:
             return gate
+        denied = _control_denied(lib, session_id, allow_driver=True)
+        if denied is not None:
+            return denied
         body, err = json_object_body()
         if err is not None:
             return err
@@ -412,6 +476,9 @@ def register_routes(bp):
         gate = setup_gate(lib)
         if gate is not None:
             return gate
+        denied = _control_denied(lib, session_id, allow_driver=True)
+        if denied is not None:
+            return denied
         body, err = json_object_body()
         if err is not None:
             return err

@@ -16,7 +16,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { appURL } from '@/platform/url-base';
 import {
+  type GameStartError,
   endGameSession,
+  gameStartError,
   fetchGameChat,
   fetchGameSession,
   installGamesCore,
@@ -73,11 +75,7 @@ function PlayerGamePlayPage() {
   const { session: initialSessionId, slot: initialSlot } = Route.useSearch();
 
   const [sessionId, setSessionId] = useState<string | null>(initialSessionId ?? null);
-  const [startError, setStartError] = useState<{
-    message: string;
-    code?: string;
-    coreId?: string;
-  } | null>(null);
+  const [startError, setStartError] = useState<GameStartError | null>(null);
   const [starting, setStarting] = useState(!initialSessionId);
   const [hudOpen, setHudOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(true);
@@ -89,6 +87,21 @@ function PlayerGamePlayPage() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const seenMsgIds = useRef<Set<number>>(new Set());
   const startedForGame = useRef<number | null>(null);
+  // a new launch after parking or ending what filled the cap
+  const [launchNonce, setLaunchNonce] = useState(0);
+  const relaunch = () => {
+    startedForGame.current = null;
+    setLaunchNonce((n) => n + 1);
+  };
+  const freeSlotMut = useMutation({
+    mutationFn: ({ id, how }: { id: string; how: 'park' | 'end' }) =>
+      how === 'park' ? parkGameSession(id) : endGameSession(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['player', 'games'] });
+      relaunch();
+    },
+    onError: (err: unknown) => setStartError(gameStartError(err)),
+  });
 
   const { activeController, selectedIndex } = useGameControllers();
   const profilesQ = useQuery(profilesQuery());
@@ -110,12 +123,11 @@ function PlayerGamePlayPage() {
         setSessionId(res.session.id);
         if (res.toast) setBannerMsg(res.toast);
       })
-      .catch((err: unknown) => {
-        const msg = err instanceof Error ? err.message : 'Could not launch game session.';
-        setStartError({ message: msg });
-      })
+      // the server's reasons, not just its words: the core to install, what's
+      // running when the cap is reached (the button for them was never shown)
+      .catch((err: unknown) => setStartError(gameStartError(err)))
       .finally(() => setStarting(false));
-  }, [sections.games, gameId, initialSessionId]);
+  }, [sections.games, gameId, initialSessionId, launchNonce]);
 
   const sessionQ = useQuery({
     queryKey: ['games', 'session', sessionId],
@@ -260,9 +272,7 @@ function PlayerGamePlayPage() {
       setStarting(true);
       void startGameSession({ game_id: gameId, client_kind: 'desktop', instant_resume: true })
         .then((res) => setSessionId(res.session.id))
-        .catch((err: unknown) =>
-          setStartError({ message: err instanceof Error ? err.message : 'Launch failed.' }),
-        )
+        .catch((err: unknown) => setStartError(gameStartError(err, 'Launch failed.')))
         .finally(() => setStarting(false));
     },
   });
@@ -300,6 +310,39 @@ function PlayerGamePlayPage() {
             }}
           >
             <span>{startError?.message ?? 'This game could not be launched right now.'}</span>
+            {startError?.code === 'concurrency_limit' && startError.sessions?.length ? (
+              <ul className={st.capList} aria-label="Games running now">
+                {startError.sessions.map((s) => (
+                  <li key={s.id} className={st.capRow}>
+                    <span className={st.capName}>
+                      {s.game_name ?? 'A game'}
+                      {s.mine ? '' : ' (someone else)'}
+                    </span>
+                    {s.can_control ? (
+                      <span className={st.capActions}>
+                        <button
+                          type="button"
+                          className={k.btn}
+                          disabled={freeSlotMut.isPending}
+                          onClick={() => freeSlotMut.mutate({ id: s.id, how: 'park' })}
+                          title="Save your place and stop it; Play picks up there"
+                        >
+                          Park
+                        </button>
+                        <button
+                          type="button"
+                          className={k.btn}
+                          disabled={freeSlotMut.isPending}
+                          onClick={() => freeSlotMut.mutate({ id: s.id, how: 'end' })}
+                        >
+                          End
+                        </button>
+                      </span>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
             <div
               style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', justifyContent: 'center' }}
             >

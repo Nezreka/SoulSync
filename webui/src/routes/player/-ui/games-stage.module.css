@@ -388,3 +388,39 @@
     max-height: 44vh;
   }
 }
+
+/* the cap was reached: what's running, each with Park and End */
+.capList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  width: min(100%, 30rem);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.capRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--white-a12);
+  border-radius: var(--radius-md);
+  background: var(--white-a06);
+}
+
+.capName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.capActions {
+  display: flex;
+  flex: none;
+  gap: 0.4rem;
+}
