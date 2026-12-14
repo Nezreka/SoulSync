@@ -876,13 +876,16 @@
                 // doesn't bounce back onto the redirecting URL.
                 var rstate = { videoDetail: { kind: d.kind, id: d.id, source: d.source || 'library',
                                               layer: _backStack.length } };
-                try { history.replaceState(rstate, '', buildDetailPath(d.source, d.kind, d.id)); } catch (e2) { /* ignore */ }
+                // the season the redirected link asked for goes along
+                try { history.replaceState(rstate, '', buildDetailPath(d.source, d.kind, d.id) + (window.location.search || '')); } catch (e2) { /* ignore */ }
             } else if (!d._restore) {
                 _backStack.push(origin);
                 var state = { videoDetail: { kind: d.kind, id: d.id, source: d.source || 'library',
                                              layer: _backStack.length } };
-                var path = buildDetailPath(d.source, d.kind, d.id);
-                if ((window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname) !== path) history.pushState(state, '', path);
+                // a season it was opened for stays in the address (#2716): a reload or Back lands on it
+                var path = buildDetailPath(d.source, d.kind, d.id) +
+                    (d.season != null && !isNaN(+d.season) ? '?season=' + (+d.season) : '');
+                if ((window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname) + window.location.search !== path) history.pushState(state, '', path);
                 else history.replaceState(state, '', path);
             }
             updateBackLabels();
