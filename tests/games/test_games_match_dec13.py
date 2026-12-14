@@ -125,3 +125,14 @@ def test_a_revision_loses_to_the_original_release():
         _row(9099, "Tomb Raider (USA)", "USA", system="psx"),
     ]
     assert min(rows, key=lambda r: _catalog_pick_rank(r, "psx", prefs))["game_id"] == 9099
+
+
+def test_a_file_named_exactly_like_the_catalog_entry_ranks_first():
+    # the repack's peer is far better: only the exact name puts the dump first
+    repack = _cand("Twisted Metal 2 [PSX] [USA] repack", "tm2 repack.chd", 470_000_000)
+    repack.peer_score = 15.0
+    ranked = _rank(
+        [repack, _cand("Twisted Metal 2 (USA)", r"roms\psx\Twisted Metal 2 (USA).chd", 477_447_016)],
+        "Twisted Metal 2 (USA)", "psx",
+    )
+    assert ranked[0].filename == r"roms\psx\Twisted Metal 2 (USA).chd"

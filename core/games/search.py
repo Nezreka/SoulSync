@@ -114,6 +114,8 @@ _EDITION_NOISE = frozenset({
     "chd", "iso", "bin", "cue", "img", "pbp", "rvz", "zip", "7z", "rar", "rom", "roms",
     "ps1", "psx", "psone", "ps2", "psp", "snes", "nes", "n64", "gba", "gbc", "gb", "nds",
     "gc", "gcn", "gamecube", "dc", "dreamcast", "saturn", "genesis", "megadrive", "mega",
+    # scene release tags: not a subtitle ("Twisted Metal 2 repack" isn't a spin-off)
+    "repack", "proper", "rerip", "internal",
     "drive", "sega", "sony", "playstation", "nintendo", "greatest", "hits", "platinum",
     "classics", "edition", "collection", "complete", "retail", "dump", "verified", "slus",
     "scus", "sles", "slps", "sces", "ucus", "ulus", "full", "eng", "english",
@@ -400,6 +402,23 @@ _DISC_MIN_BYTES = {
 _DISC_MIN_DEFAULT = 20_000_000
 
 
+def _is_canonical_name(cand: GameSearchCandidate, game_name: str) -> bool:
+    """the file (or release) is named like a DAT entry of this game: its title
+    then only (tags) - "Alpha Quest (Europe)", "Twisted Metal 2 (USA) (Rev 1)".
+    Any region of the game counts (a verified copy of another region is filed
+    under that entry); the region preference orders them"""
+    title = _strip_brackets_and_ext(clean_game_title(game_name)).strip()
+    if not title:
+        return False
+    pat = re.compile(rf"^{re.escape(title)}(?:\s*\([^()]+\))+$", re.IGNORECASE)
+    for raw in (cand.filename or "", cand.release_title or ""):
+        base = re.split(r"[\\/]", raw)[-1].strip()
+        stem = re.sub(r"\.(?:chd|iso|bin|cue|rvz|gdi|cso|pbp|zip|7z|rar|[a-z0-9]{2,4})$", "", base, flags=re.IGNORECASE)
+        if pat.match(stem.strip()):
+            return True
+    return False
+
+
 def _not_a_disc_image(cand: GameSearchCandidate, system_code: str) -> str | None:
     """why this release can't be a disc system's game, or None"""
     names = [cand.filename or "", cand.release_title or ""]
@@ -636,6 +655,11 @@ def evaluate_and_rank_candidates(
         else:
             if "no-intro" in cand.release_title.lower():
                 score += 10.0
+
+        # Named exactly like the catalog entry: Redump / No-Intro dumps carry
+        # those names, so it's the likeliest to pass the checksum
+        if not cand.is_set_pack and _is_canonical_name(cand, game_name):
+            score += 30.0
 
         # Source health (seeders for torrent, peer_score for Soulseek, reliable for usenet).
         if _confirms_target_platform(cand.release_title, cand.filename, system_code):
