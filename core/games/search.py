@@ -382,6 +382,33 @@ def _extra_sequel(release_title: str, game_name: str) -> bool:
     return False
 
 
+# a disc or cartridge that isn't the game itself: Majora's Mask (Demo) (Kiosk)
+# was grabbed for the game
+_NOT_THE_GAME_RE = re.compile(
+    r"[\(\[][^)\]]*\b(?:demo|kiosk|preview|sample|beta|proto(?:type)?|trial|taikenban|debug|"
+    r"press disc|promo|not for resale)\b[^)\]]*[\)\]]",
+    re.IGNORECASE,
+)
+# a PC release or a repack group: SpongeBob (PC) and "Tony Hawk's Pro Skater
+# 3 HD [Ru, En] RePack By R.G. Mechanics" were grabbed for GameCube wishes
+_PC_RELEASE_RE = re.compile(
+    r"[\(\[]\s*(?:pc|win(?:dows)?|win32|win64)\s*[\)\]]|\brepack\b|\br\.\s?g\.|\bfitgirl\b|"
+    r"\bdodi\b|\bgog\b|\bsteam(?:rip)?\b|\belamigos\b|[-.](?:codex|skidrow|plaza|cpy|empress)\b|\.exe\b",
+    re.IGNORECASE,
+)
+
+
+def _not_the_game_itself(text: str, game_name: str) -> bool:
+    """a demo / kiosk / preview / prototype release, for a wish that isn't one"""
+    return bool(_NOT_THE_GAME_RE.search(text or "")) and not _NOT_THE_GAME_RE.search(game_name or "")
+
+
+def is_nkit(text: str) -> bool:
+    """an NKit image: trimmed of the disc's padding, it can never match the
+    Redump checksum the catalog verifies against"""
+    return bool(re.search(r"\bnkit\b", text or "", re.IGNORECASE))
+
+
 def _title_matches_game(release_title: str, game_name: str, system_code: str) -> bool:
     """Check whether a single-title release plausibly refers to the wanted game."""
     clean = clean_game_title(game_name)
@@ -594,6 +621,23 @@ def evaluate_and_rank_candidates(
             deduped.append(cand)
             continue
 
+        if not cand.is_set_pack and (
+            _not_the_game_itself(cand.release_title, game_name)
+            or _not_the_game_itself(cand.filename or "", game_name)
+        ):
+            cand.accepted = False
+            cand.reject_reason = "a demo, kiosk, preview or prototype release, not the game"
+            deduped.append(cand)
+            continue
+
+        if not cand.is_set_pack and (
+            _PC_RELEASE_RE.search(cand.release_title) or _PC_RELEASE_RE.search(cand.filename or "")
+        ):
+            cand.accepted = False
+            cand.reject_reason = f"a PC release, not {system_code.upper()}"
+            deduped.append(cand)
+            continue
+
         if not cand.is_set_pack and _conflicts_with_platform(
             cand.release_title, cand.filename, system_code
         ):
@@ -650,6 +694,10 @@ def evaluate_and_rank_candidates(
             # Full sets typically include all regions; slight base preference when
             # single-title matches exist, but still very viable.
             score += 12.0
+
+        # an NKit image can't verify against Redump: last resort only
+        if is_nkit(cand.release_title) or is_nkit(cand.filename or ""):
+            score -= 45.0
 
         # Disc format scoring (CHD preferred over ISO when configured).
         if disc:

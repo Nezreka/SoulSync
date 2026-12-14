@@ -636,6 +636,18 @@ class GamesAcquisition:
         hours its first week, then daily): every source searched for every
         missing game each hour only strains indexers and Soulseek. Search now
         always searches."""
+        # wishes on stubs (no ROMs: wished before the catalog had the game,
+        # or under IGDB's name for it) move onto the catalog game first: a
+        # stub never verifies and its wish is never fulfilled
+        try:
+            from core.games.catalog_match import repair_stub_wishes
+
+            repaired = repair_stub_wishes(self.db, region_prefs=self.settings.region_preference_list)
+            if repaired["moved"] or repaired["systems_merged"]:
+                logger.info("games wishlist: %s wish(es) moved onto their catalog games, %s stub(s) "
+                            "into their catalog's system", repaired["moved"], repaired["systems_merged"])
+        except Exception as e:  # noqa: BLE001 - the wishlist runs as it did
+            logger.warning("games wishlist: stub repair failed: %s", e)
         items = self.list_wishlist(system=system, monitored=True)
         summary = {"checked": 0, "grabbed": 0, "not_found": 0, "fulfilled": 0, "skipped": 0,
                    "waiting": 0, "results": []}

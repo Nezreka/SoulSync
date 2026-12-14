@@ -633,9 +633,25 @@ class GamesWatchlist:
             # Auto-wishlist IGDB-discovered studio games not yet in local DATs
             for ig in new_igdb:
                 try:
-                    sys_code = ig["system"]
+                    from core.games.catalog_match import canonical_system, resolve_catalog_game
                     from core.games.igdb import PLATFORM_LABELS
                     from core.games.systems import dat_source_for, get_system_spec
+
+                    sys_code = canonical_system(ig["system"])
+                    # the catalog game it is, when the catalog has it: a stub
+                    # never verifies and its wish is never fulfilled
+                    found = resolve_catalog_game(self.db, ig["name"], sys_code,
+                                                 region_prefs=self.acquisition.settings.region_preference_list)
+                    if found is not None:
+                        if not self.db.game_is_owned(found) and self.db.get_wishlist_for_game(found) is None:
+                            self.acquisition.add_wishlist_item(
+                                int(found),
+                                region_preference=region_pref,
+                                monitored=True,
+                                upgrade_policy=upgrade_policy,
+                            )
+                            wishlisted_new += 1
+                        continue
 
                     spec_alias = {"gamecube": "gc", "dreamcast": "dc"}.get(sys_code, sys_code)
                     spec = get_system_spec(spec_alias) or get_system_spec(sys_code)

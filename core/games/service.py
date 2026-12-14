@@ -768,13 +768,12 @@ class GamesLibrary:
             # Ensure a tracking row exists so direct Get-modal grabs for IGDB titles
             # ALWAYS land in game_downloads, show on Downloads -> Games, and get
             # polled, DAT hash-verified, and filed automatically.
+            from core.games.catalog_match import resolve_catalog_game
+
             clean_title = title.strip()
-            hits = self.search_catalog(clean_title, canonical_system)
-            low = clean_title.casefold()
-            for h in hits:
-                if h["name"].strip().casefold().startswith(low):
-                    resolved_game_id = int(h["id"])
-                    break
+            resolved_game_id = resolve_catalog_game(
+                self.db, clean_title, canonical_system,
+                region_prefs=self.settings.region_preference_list)
             if resolved_game_id is None:
                 from core.games.igdb import PLATFORM_LABELS
 
@@ -870,18 +869,25 @@ class GamesLibrary:
         from core.games.igdb import PLATFORM_LABELS
         from core.games.systems import get_system_spec
 
+        from core.games.catalog_match import canonical_system, resolve_catalog_game
+
         sys_code = (system or "").strip().lower() or "snes"
         if sys_code == "retro":
             sys_code = "snes"
+        # the catalog's code (IGDB's "gamecube" is the catalog's "gc"): a
+        # second system with no catalog made every download fail to verify
+        sys_code = canonical_system(sys_code)
         catalog_id: int | None = None
 
         if igdb_id is not None:
             with self.db.connect() as conn:
+                # a stub (no ROMs) carrying this IGDB id is not the game
                 rows = conn.execute(
                     "SELECT g.id, s.code AS system FROM game_metadata m "
                     "JOIN games g ON g.id = m.game_id "
                     "JOIN game_systems s ON s.id = g.system_id "
-                    "WHERE m.igdb_id = ?",
+                    "WHERE m.igdb_id = ? "
+                    "AND EXISTS (SELECT 1 FROM game_roms r WHERE r.game_id = g.id)",
                     (int(igdb_id),),
                 ).fetchall()
             for r in rows:
@@ -892,14 +898,10 @@ class GamesLibrary:
                 catalog_id = int(rows[0]["id"])
 
         if catalog_id is None and name:
-            hits = self.search_catalog(name, sys_code or None)
-            wanted_low = name.strip().casefold()
-            for h in hits:
-                if h["name"].strip().casefold().startswith(wanted_low):
-                    catalog_id = int(h["id"])
-                    break
-            if catalog_id is None and hits:
-                catalog_id = int(hits[0]["id"])
+            # the catalog game the title is, by its words and the region
+            # preference (core/games/catalog_match.py)
+            catalog_id = resolve_catalog_game(
+                self.db, name, sys_code, region_prefs=self.settings.region_preference_list)
 
         igdb_meta: dict | None = None
         if igdb_id is not None and not cover_url and self.enrichment.igdb_client.enabled:
