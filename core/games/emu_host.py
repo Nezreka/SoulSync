@@ -456,6 +456,12 @@ _WINDOWS_EXIT = {
 }
 
 
+def _whole(path: str | Path) -> str:
+    """a path from the server's own folder, made whole for a host that runs
+    from its own (a UNC share or a drive path is already whole)"""
+    return os.path.abspath(str(path))
+
+
 def _core_renders_3d(core_id: str) -> bool:
     from core.games.cores import get_core_spec
 
@@ -550,19 +556,22 @@ def spawn_emu_host(
             reason = NO_CORE_REASON
         if binary is not None and Path(core_path).is_file():
             hls_dir = Path(tempfile.mkdtemp(prefix=f"soulsync_hls_{session_id[:12]}_"))
+            # every path whole: the host runs from its own folder (its DLLs sit
+            # beside it), where a relative one points nowhere. the PS2 core
+            # looked for its BIOS under the host's folder and refused FF X
             cmd = [
                 str(binary),
-                "--core", core_path,
-                "--rom", rom_launch_path,
+                "--core", _whole(core_path),
+                "--rom", _whole(rom_launch_path),
                 "--hls-dir", str(hls_dir),
                 "--run-ahead", str(max(0, int(requested_run_ahead))),
             ]
             if system_dir:
-                cmd.extend(["--system-dir", str(system_dir)])
+                cmd.extend(["--system-dir", _whole(system_dir)])
             if save_dir:
-                cmd.extend(["--save-dir", str(save_dir)])
+                cmd.extend(["--save-dir", _whole(save_dir)])
             if sram_path:
-                cmd.extend(["--sram-path", str(sram_path)])
+                cmd.extend(["--sram-path", _whole(sram_path)])
             if stream_height:
                 cmd.extend(["--scale-height", str(int(stream_height))])
             if bitrate_kbps:

@@ -82,8 +82,11 @@ def status() -> dict[str, Any]:
         "path": str(binary) if binary else None,
         "fingerprint": fp,
         "installed_fingerprint": installed_fp,
-        # a host built from other source: the server and host may not agree
-        "outdated": bool(installed_fp and installed_fp != fp),
+        # a host built from other source: the server and host may not agree.
+        # one with no fingerprint at all (built by hand, or from before the
+        # stamp) can't be shown to match: it's offered the update too, or the
+        # card said Ready over a host without 3D and nothing could replace it
+        "outdated": binary is not None and installed_fp != fp,
         "can_install": supported(),
         "download_url": asset_urls(fp)[0],
     }

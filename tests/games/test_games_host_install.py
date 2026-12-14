@@ -105,6 +105,29 @@ def test_the_status_reports_an_outdated_host(tmp_path, monkeypatch):
     dest.mkdir(parents=True)
     (dest / "FINGERPRINT").write_text("not-this-source")
     monkeypatch.setattr(host_install, "INSTALL_DIR", dest)
+    monkeypatch.setattr("core.games.emu_host.resolve_emu_host_binary", lambda: dest / "soulsync-emu-host.exe")
     st = host_install.status()
     assert st["outdated"] is True and st["fingerprint"] != "not-this-source"
     assert st["download_url"].endswith(f"emu-host-{st['fingerprint']}/{host_install.ASSET}")
+
+
+def test_a_host_of_unknown_version_is_offered_the_update(tmp_path, monkeypatch):
+    """a host built by hand has no FINGERPRINT: the card said Ready over a
+    host without 3D, and offered nothing to replace it"""
+    dest = tmp_path / "bin" / "windows-x86_64"
+    dest.mkdir(parents=True)
+    monkeypatch.setattr(host_install, "INSTALL_DIR", dest)
+    monkeypatch.setattr("core.games.emu_host.resolve_emu_host_binary", lambda: dest / "soulsync-emu-host.exe")
+    st = host_install.status()
+    assert st["installed"] is True and st["installed_fingerprint"] is None
+    assert st["outdated"] is True
+    # the matching build is Ready
+    (dest / "FINGERPRINT").write_text(host_install.source_fingerprint())
+    assert host_install.status()["outdated"] is False
+
+
+def test_no_host_is_not_outdated_but_missing(tmp_path, monkeypatch):
+    monkeypatch.setattr(host_install, "INSTALL_DIR", tmp_path / "none")
+    monkeypatch.setattr("core.games.emu_host.resolve_emu_host_binary", lambda: None)
+    st = host_install.status()
+    assert st["installed"] is False and st["outdated"] is False

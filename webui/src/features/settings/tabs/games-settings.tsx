@@ -1540,7 +1540,11 @@ function GameHostCard() {
         ) : ready ? (
           'Ready: games play on this server.'
         ) : host.installed && host.outdated ? (
-          'This game host was built for another version of SoulSync. Update it so the two match.'
+          host.installed_fingerprint ? (
+            'This game host was built for another version of SoulSync. Update it so the two match.'
+          ) : (
+            "This game host's version can't be checked (it was built by hand or before versions were stamped). Update it to the one made for this SoulSync."
+          )
         ) : host.can_install ? (
           'Install downloads the game host built for this version of SoulSync (about 60 MB) and checks it before putting it in place.'
         ) : (

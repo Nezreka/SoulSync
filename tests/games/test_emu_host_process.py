@@ -37,6 +37,8 @@ mode = core.rsplit("/", 1)[-1]
 if mode.startswith("fail"):
     print(json.dumps({"ok": False, "error": "failed to load core: bad core"}), flush=True)
     sys.exit(2)
+if mode.startswith("args"):
+    open(core + ".args.json", "w").write(json.dumps(args))
 if mode.startswith("refuse3d"):
     print(json.dumps({"ok": False, "error": "retro_load_game returned false",
                       "caps": {"hw_render": ["opengl"]}}), flush=True)
@@ -248,3 +250,33 @@ def test_a_host_with_3d_that_still_fails_is_not_called_3d_less(fake_host, tmp_pa
     h = _spawn(tmp_path, _core(tmp_path, "refuse3d_core.so"), system_code="ps2", core_id="lrps2")
     assert "retro_load_game returned false" in h.unavailable_reason
     assert h.negotiate_webrtc_offer("v=0")["reason"] == "host_failed"
+
+
+def test_every_path_reaches_the_host_whole(fake_host, tmp_path, monkeypatch):
+    """the host runs from its own folder: a relative system folder sent the
+    PS2 core looking for its BIOS there, and FF X wouldn't load"""
+    import json as _json
+
+    core = _core(tmp_path, "args_core.so")
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "config" / "bios").mkdir(parents=True)
+    h = spawn_emu_host(
+        session_id="s" * 32,
+        system_code="ps2",
+        core_id="lrps2",
+        core_path="args_core.so",
+        rom_launch_path="roms/game.iso",
+        serialization_verified=True,
+        requested_run_ahead=0,
+        system_dir="config/bios",
+        save_dir="config/saves",
+        sram_path="config/saves/game.srm",
+    )
+    try:
+        args = _json.loads((tmp_path / "args_core.so.args.json").read_text())
+        for flag in ("--core", "--rom", "--system-dir", "--save-dir", "--sram-path"):
+            value = args[args.index(flag) + 1]
+            assert Path(value).is_absolute(), (flag, value)
+        assert args[args.index("--system-dir") + 1] == str(tmp_path / "config" / "bios")
+    finally:
+        _stop(h)
