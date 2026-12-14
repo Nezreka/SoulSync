@@ -22,8 +22,31 @@ import styles from './games.module.css';
 
 type OwnedFilter = 'all' | 'owned' | 'missing';
 
+function resolveArt(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  if (raw.startsWith('http://') || raw.startsWith('https://')) return raw;
+  return appURL(raw);
+}
+
+function yearOf(dateStr: string | null | undefined): string | null {
+  if (!dateStr) return null;
+  const m = /^(\d{4})/.exec(dateStr);
+  return m ? m[1] : null;
+}
+
 function GameCard({ item }: { item: GamesLibraryItem }) {
+  const [imgFailed, setImgFailed] = useState(false);
   const state = ownedState(item);
+  const art = resolveArt(item.boxart_url || item.cover_url);
+  const year = yearOf(item.release_date);
+  const metaParts = [
+    item.system.toUpperCase(),
+    year,
+    item.developer || item.region || null,
+    item.rating != null ? `★ ${Math.round(item.rating)}` : null,
+    item.wishlisted ? 'Wishlisted' : null,
+  ].filter(Boolean);
+
   return (
     <Link
       className={styles.card}
@@ -31,8 +54,8 @@ function GameCard({ item }: { item: GamesLibraryItem }) {
       params={{ system: item.system, titleId: String(item.id) }}
     >
       <div className={`${styles.cardArt} ${state === 'missing' ? styles.cardArtMissing : ''}`}>
-        {item.boxart_url ? (
-          <img src={appURL(item.boxart_url)} alt="" loading="lazy" />
+        {art && !imgFailed ? (
+          <img src={art} alt="" loading="lazy" onError={() => setImgFailed(true)} />
         ) : (
           <div className={styles.cardPlaceholder}>{initialsFor(item.name)}</div>
         )}
@@ -43,12 +66,7 @@ function GameCard({ item }: { item: GamesLibraryItem }) {
         </span>
       </div>
       <span className={styles.cardName}>{item.name}</span>
-      <span className={styles.cardMeta}>
-        {item.system.toUpperCase()}
-        {item.region ? ` · ${item.region}` : ''}
-        {item.wishlisted ? ' · Wishlisted' : ''}
-        {item.enrichment_state === 'failed' ? ' · enrichment failed' : ''}
-      </span>
+      <span className={styles.cardMeta}>{metaParts.join(' · ')}</span>
     </Link>
   );
 }

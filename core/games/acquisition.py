@@ -741,6 +741,7 @@ class GamesAcquisition:
             for gid in filed_game_ids:
                 self.db.clear_unverified_files(gid)
                 self._refresh_wishlist_after_filing(gid)
+            self._schedule_post_import_enrichment(list(filed_game_ids))
 
             self.db.update_download(download_id, {
                 "status": "completed",
@@ -969,12 +970,42 @@ class GamesAcquisition:
             "completed_at": _utc_now_iso(),
         })
         self._refresh_wishlist_after_filing(game_id)
+        self._schedule_post_import_enrichment([game_id])
         return {
             "outcome": "verified_and_filed",
             "filed": filed_entries,
             "seeding_status": seeding_status,
             "download": self.db.get_download(download_id),
         }
+
+    def _schedule_post_import_enrichment(self, game_ids: list[int]) -> None:
+        """Fire a non-blocking enrichment pass (IGDB + ScreenScraper) for newly filed games."""
+        if not game_ids:
+            return
+        try:
+            from core.games.enrichment import GamesEnrichment
+
+            enricher = GamesEnrichment(self.db, self.settings)
+            if not (enricher.igdb_client.enabled or enricher.screenscraper_client.enabled):
+                return
+        except Exception:  # noqa: BLE001
+            return
+
+        import threading
+
+        def _run(ids: list[int]) -> None:
+            for gid in ids:
+                try:
+                    enricher.enrich_game(gid)
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Post-import enrichment skipped for game %s: %s", gid, exc)
+
+        threading.Thread(
+            target=_run,
+            args=(list(dict.fromkeys(int(x) for x in game_ids))[:12],),
+            name="games-post-import-enrich",
+            daemon=True,
+        ).start()
 
     # ── Auto-Retry from Another Source ──────────────────────────────────
     def _fail_and_retry(

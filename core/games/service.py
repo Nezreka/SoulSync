@@ -69,6 +69,7 @@ class GamesLibrary:
         self._sessions: GamesSessionManager | None = None
         self._file_candidate_cache: dict[str, dict] = {}
         self._download_meta_attempted: set[int] = set()
+        self._auto_enrich_queued: set[int] = set()
 
     # ── credentials / setup ─────────────────────────────────────────────
     @property
@@ -1775,6 +1776,7 @@ class GamesLibrary:
             owned=owned,
         )
         wish_map = self.db.wishlist_map_for_games([item["id"] for item in items])
+        to_enrich: list[int] = []
         for item in items:
             boxart = self.db.art_for(item["id"], "boxart")
             item["boxart_path"] = boxart["local_path"] if boxart else None
@@ -1782,6 +1784,36 @@ class GamesLibrary:
             item["wishlisted"] = wish is not None
             item["wishlist_id"] = wish["wishlist_id"] if wish else None
             item["wishlist_status"] = wish["status"] if wish else None
+            # Auto-enrich newly owned games that have not been enriched yet so
+            # boxart, screenshots, developer, rating, and summary appear without
+            # manual intervention.
+            if (
+                item.get("owned")
+                and (
+                    item.get("enrichment_state") in (None, "", "pending")
+                    or (not item["boxart_path"] and not item.get("cover_url"))
+                )
+                and int(item["id"]) not in self._auto_enrich_queued
+            ):
+                self._auto_enrich_queued.add(int(item["id"]))
+                to_enrich.append(int(item["id"]))
+
+        if to_enrich and (
+            self.enrichment.igdb_client.enabled or self.enrichment.screenscraper_client.enabled
+        ):
+            def _bg_enrich(gids: list[int]) -> None:
+                for gid in gids:
+                    try:
+                        self.enrich_game(gid)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug("Auto-enrich skipped for game %s: %s", gid, exc)
+
+            threading.Thread(
+                target=_bg_enrich,
+                args=(to_enrich[:12],),
+                name="games-auto-enrich",
+                daemon=True,
+            ).start()
         pages = (total + per_page - 1) // per_page if total else 0
         return {
             "items": items,

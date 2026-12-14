@@ -144,8 +144,13 @@ export interface GamesLibraryItem {
   wishlist_id?: number | null;
   wishlist_status?: string | null;
   enrichment_state: string;
-  /** the /api/games/art URL for the cached boxart — the server never
-   * sends the cached file's filesystem path */
+  igdb_id?: number | null;
+  cover_url?: string | null;
+  release_date?: string | null;
+  developer?: string | null;
+  publisher?: string | null;
+  rating?: number | null;
+  /** the /api/games/art URL (or IGDB cover fallback) — never a local filesystem path */
   boxart_url: string | null;
 }
 

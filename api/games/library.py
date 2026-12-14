@@ -117,7 +117,7 @@ def register_routes(bp):
                 "pages": pages,
             }
         for item in page["items"]:
-            item["boxart_url"] = art_url(item.pop("boxart_path", None))
+            item["boxart_url"] = art_url(item.pop("boxart_path", None)) or item.get("cover_url")
         return jsonify(page)
 
     @bp.route("/library/<int:game_id>", methods=["GET"])
@@ -232,7 +232,7 @@ def register_routes(bp):
         if cap is not None:
             results = [h for h in results if game_rating_allowed(h.get("age_rating"), cap)]
         for hit in results:
-            hit["boxart_url"] = art_url(hit.pop("boxart_path", None))
+            hit["boxart_url"] = art_url(hit.pop("boxart_path", None)) or hit.get("cover_url")
         payload: dict = {"results": results, "query": q}
         if include_igdb:
             try:
