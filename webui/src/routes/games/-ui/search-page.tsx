@@ -100,9 +100,65 @@ interface UnifiedCardItem {
   romsOwned: number;
   romsTotal: number;
   wishlisted: boolean;
+  datAvailable?: boolean;
+  linkedIgdbCatalog?: boolean;
   catalogGameId: number | null;
   igdbHit?: GamesIgdbSearchHit;
   catalogHit?: GamesLibraryItem;
+}
+
+function normalizeTitleKey(name: string): string {
+  return name
+    .replace(/\s*\([^)]*\)/g, '')
+    .replace(/\s*\[[^\]]*\]/g, '')
+    .replace(/[^a-z0-9]+/gi, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function regionRank(region: string | null | undefined): number {
+  const low = (region ?? '').toLowerCase();
+  if (!low) return 5;
+  if (low.includes('usa')) return 0;
+  if (low.includes('world')) return 1;
+  if (low.includes('europe')) return 2;
+  if (low.includes('japan')) return 3;
+  return 4;
+}
+
+function canonicalSysCode(code: string | null | undefined): string {
+  const c = (code ?? '').trim().toLowerCase();
+  if (c === 'ps1') return 'psx';
+  if (c === 'gc' || c === 'gcn') return 'gamecube';
+  if (c === 'dc') return 'dreamcast';
+  return c;
+}
+
+function hydrateCatalogCard(hit: GamesLibraryItem): UnifiedCardItem {
+  return {
+    key: `cat-${hit.id}`,
+    source: 'catalog',
+    name: hit.name,
+    summary: null,
+    coverUrl: hit.boxart_url ? appURL(hit.boxart_url) : null,
+    systemLabel: hit.system.toUpperCase(),
+    systemCode: hit.system,
+    systems: [{ code: hit.system, label: hit.system.toUpperCase() }],
+    releaseDate: null,
+    releaseYear: null,
+    developer: hit.region || null,
+    genres: [],
+    rating: null,
+    ageRating: null,
+    coop: false,
+    owned: hit.owned,
+    romsOwned: hit.roms_owned,
+    romsTotal: hit.roms_total,
+    wishlisted: Boolean(hit.wishlisted),
+    datAvailable: true,
+    catalogGameId: hit.id,
+    catalogHit: hit,
+  };
 }
 
 function initials(name: string): string {
@@ -398,11 +454,13 @@ export function GamesSearchPage() {
   const openGetModal = (item: UnifiedCardItem) => {
     const targetSystem = item.systemCode || item.systems[0]?.code || system || 'snes';
     const titleId =
-      item.catalogGameId != null
-        ? String(item.catalogGameId)
-        : item.igdbHit
-          ? `igdb-${item.igdbHit.igdb_id}`
-          : null;
+      item.igdbHit && !item.linkedIgdbCatalog
+        ? `igdb-${item.igdbHit.igdb_id}`
+        : item.catalogGameId != null
+          ? String(item.catalogGameId)
+          : item.igdbHit
+            ? `igdb-${item.igdbHit.igdb_id}`
+            : null;
     setGetModalTarget({
       title: item.name,
       system: targetSystem,
@@ -554,80 +612,124 @@ export function GamesSearchPage() {
     },
   });
 
-  const unifiedItems: UnifiedCardItem[] = useMemo(() => {
-    const localHits = catalogSearch.data?.results ?? [];
+  const { unifiedItems, datCatalogItems } = useMemo(() => {
+    const localHits = [...(catalogSearch.data?.results ?? [])].sort((a, b) => {
+      if (a.owned !== b.owned) return a.owned ? -1 : 1;
+      if (Boolean(a.wishlisted) !== Boolean(b.wishlisted)) return a.wishlisted ? -1 : 1;
+      const rDiff = regionRank(a.region) - regionRank(b.region);
+      if (rDiff !== 0) return rDiff;
+      return a.name.localeCompare(b.name);
+    });
     const igdbHits = catalogSearch.data?.igdb_results ?? [];
-    const matchedCatalogIds = new Set<number>();
+
+    // Raw DAT entries (for the explicit "DAT Entries" filter tab).
+    const datCards = localHits.map(hydrateCatalogCard);
+
+    if (igdbHits.length === 0) {
+      // Offline / no-IGDB fallback: collapse un-owned regional DAT clones 1G1R
+      // by clean title + system (preferring owned, wishlisted, then USA -> World -> Europe -> Japan).
+      const collapsed: UnifiedCardItem[] = [];
+      const seenKey = new Set<string>();
+      for (const card of datCards) {
+        if (card.owned || card.wishlisted) {
+          collapsed.push(card);
+          seenKey.add(`${canonicalSysCode(card.systemCode)}:${normalizeTitleKey(card.name)}`);
+          continue;
+        }
+        const k = `${canonicalSysCode(card.systemCode)}:${normalizeTitleKey(card.name)}`;
+        if (seenKey.has(k)) continue;
+        seenKey.add(k);
+        collapsed.push(card);
+      }
+      return { unifiedItems: collapsed, datCatalogItems: datCards };
+    }
+
+    // Index local DAT hits by id and by normalized clean title so we can merge
+    // ownership, wishlist, and DAT availability directly onto rich IGDB cards
+    // without polluting the primary grid with blank regional DAT clones.
+    const localById = new Map<number, GamesLibraryItem>();
+    const localByTitle = new Map<string, GamesLibraryItem[]>();
+    for (const hit of localHits) {
+      localById.set(hit.id, hit);
+      const tKey = normalizeTitleKey(hit.name);
+      const bucket = localByTitle.get(tKey);
+      if (bucket) bucket.push(hit);
+      else localByTitle.set(tKey, [hit]);
+    }
+
+    const mergedLocalIds = new Set<number>();
     const out: UnifiedCardItem[] = [];
 
-    for (const hit of localHits) {
-      matchedCatalogIds.add(hit.id);
-      out.push({
-        key: `cat-${hit.id}`,
-        source: 'catalog',
-        name: hit.name,
-        summary: null,
-        coverUrl: hit.boxart_url ? appURL(hit.boxart_url) : null,
-        systemLabel: hit.system.toUpperCase(),
-        systemCode: hit.system,
-        systems: [{ code: hit.system, label: hit.system.toUpperCase() }],
-        releaseDate: null,
-        releaseYear: null,
-        developer: hit.region || null,
-        genres: [],
-        rating: null,
-        ageRating: null,
-        coop: false,
-        owned: hit.owned,
-        romsOwned: hit.roms_owned,
-        romsTotal: hit.roms_total,
-        wishlisted: Boolean(hit.wishlisted),
-        catalogGameId: hit.id,
-        catalogHit: hit,
-      });
-    }
-
     for (const hit of igdbHits) {
-      if (hit.catalog_game_id != null && matchedCatalogIds.has(hit.catalog_game_id)) {
-        const existing = out.find((c) => c.catalogGameId === hit.catalog_game_id);
-        if (existing) {
-          if (!existing.coverUrl && hit.cover_url) existing.coverUrl = hit.cover_url;
-          existing.summary = hit.summary;
-          existing.rating = hit.rating;
-          existing.releaseDate = hit.release_date;
-          existing.releaseYear = yearOf(hit.release_date);
-          existing.developer = hit.developer;
-          existing.genres = hit.genres;
-          existing.ageRating = hit.age_rating;
-          existing.coop = hit.coop;
-          existing.igdbHit = hit;
-        }
-        continue;
+      const card = hydrateIgdbCard(hit);
+      const igdbSysSet = new Set(hit.systems.map((s) => canonicalSysCode(s.code)));
+
+      let matchedLocal: GamesLibraryItem | undefined;
+      if (hit.catalog_game_id != null) {
+        matchedLocal = localById.get(hit.catalog_game_id);
+        card.linkedIgdbCatalog = Boolean(matchedLocal);
       }
-      out.push(hydrateIgdbCard(hit));
+      if (!matchedLocal) {
+        const candidates = localByTitle.get(normalizeTitleKey(hit.name)) ?? [];
+        matchedLocal = candidates.find(
+          (c) => igdbSysSet.size === 0 || igdbSysSet.has(canonicalSysCode(c.system)),
+        );
+      }
+
+      if (matchedLocal) {
+        mergedLocalIds.add(matchedLocal.id);
+        if (matchedLocal.owned || card.owned) {
+          card.owned = true;
+          card.romsOwned = Math.max(card.romsOwned, matchedLocal.roms_owned);
+          card.romsTotal = Math.max(card.romsTotal, matchedLocal.roms_total);
+        }
+        if (matchedLocal.wishlisted) card.wishlisted = true;
+        if (!card.coverUrl && matchedLocal.boxart_url) {
+          card.coverUrl = appURL(matchedLocal.boxart_url);
+        }
+        card.datAvailable = true;
+        card.catalogHit = matchedLocal;
+        if (card.catalogGameId == null) {
+          card.catalogGameId = matchedLocal.id;
+        }
+        if (!card.systemCode) {
+          card.systemCode = matchedLocal.system;
+        }
+      }
+      out.push(card);
     }
 
-    return out;
+    // Always surface any owned or wishlisted local library games that didn't match IGDB.
+    const extraLocal: UnifiedCardItem[] = [];
+    for (const hit of localHits) {
+      if (mergedLocalIds.has(hit.id)) continue;
+      if (!hit.owned && !hit.wishlisted) continue;
+      extraLocal.push(hydrateCatalogCard(hit));
+    }
+
+    return {
+      unifiedItems: [...extraLocal, ...out],
+      datCatalogItems: datCards,
+    };
   }, [catalogSearch.data]);
 
   const filterCounts = useMemo(
     () => ({
       all: unifiedItems.length,
-      catalog: unifiedItems.filter((i) => i.source === 'catalog' || i.catalogGameId != null).length,
+      catalog: datCatalogItems.length,
       igdb: unifiedItems.filter((i) => i.source === 'igdb').length,
       owned: unifiedItems.filter((i) => i.owned).length,
       missing: unifiedItems.filter((i) => !i.owned).length,
       wishlisted: unifiedItems.filter((i) => i.wishlisted).length,
       coop: unifiedItems.filter((i) => i.coop).length,
     }),
-    [unifiedItems],
+    [unifiedItems, datCatalogItems],
   );
 
   const visibleItems = useMemo(() => {
-    let list = unifiedItems;
+    let list = catalogFilter === 'catalog' ? datCatalogItems : unifiedItems;
     switch (catalogFilter) {
       case 'catalog':
-        list = list.filter((i) => i.source === 'catalog' || i.catalogGameId != null);
         break;
       case 'igdb':
         list = list.filter((i) => i.source === 'igdb');
@@ -659,7 +761,7 @@ export function GamesSearchPage() {
       copy.sort((a, b) => a.name.localeCompare(b.name));
     }
     return copy;
-  }, [unifiedItems, catalogFilter, sortBy]);
+  }, [unifiedItems, datCatalogItems, catalogFilter, sortBy]);
 
   const systemOptions = useMemo(() => {
     const installed = dashboard.data?.systems ?? [];
@@ -676,7 +778,12 @@ export function GamesSearchPage() {
 
   const openTitlePage = (item: UnifiedCardItem) => {
     const targetSystem = item.systemCode || item.systems[0]?.code || system || 'retro';
-    if (item.catalogGameId != null) {
+    if (item.igdbHit && !item.linkedIgdbCatalog) {
+      void navigate({
+        to: '/games/$system/$titleId',
+        params: { system: targetSystem, titleId: `igdb-${item.igdbHit.igdb_id}` },
+      });
+    } else if (item.catalogGameId != null) {
       void navigate({
         to: '/games/$system/$titleId',
         params: { system: targetSystem, titleId: String(item.catalogGameId) },
@@ -1076,12 +1183,12 @@ export function GamesSearchPage() {
               {(
                 [
                   ['all', 'All', filterCounts.all],
-                  ['catalog', 'In DAT Catalog', filterCounts.catalog],
                   ['igdb', 'IGDB', filterCounts.igdb],
                   ['owned', 'Owned', filterCounts.owned],
                   ['missing', 'Missing', filterCounts.missing],
                   ['wishlisted', 'Wishlisted', filterCounts.wishlisted],
                   ['coop', 'Co-op', filterCounts.coop],
+                  ['catalog', 'DAT Entries', filterCounts.catalog],
                 ] as Array<[CatalogFilter, string, number]>
               )
                 .filter(([key, , count]) => key === 'all' || count > 0)
