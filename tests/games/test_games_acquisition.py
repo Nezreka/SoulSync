@@ -656,3 +656,83 @@ def test_the_scheduled_games_runs_fire_their_triggers(monkeypatch) -> None:
         ("games_watchlist_scan_completed", {"watches_checked": 2, "matches_found": 5, "wishlisted_new": 1}),
         ("games_save_backed_up", {"backed_up": 4}),
     ]
+
+
+def _slskd_acq(library, transfers, cancelled, grabbed):
+    def cand(user: str) -> GameSearchCandidate:
+        return GameSearchCandidate(source="soulseek", release_title="Beta Saga (Europe) (Rev 1)",
+                                   ref_key=f"soulseek:{user}:beta.sfc", username=user,
+                                   filename="Beta Saga (Europe) (Rev 1).sfc", peer_score=9.0 if user == "slow" else 1.0)
+    return GamesAcquisition(
+        library.db, library.settings,
+        prowlarr_searcher=lambda q, s, sources=None: ([], []),
+        soulseek_searcher=lambda q, s: ([cand("slow"), cand("next")], []),
+        soulseek_grabber=lambda c: grabbed.append(c.ref_key) or {"ok": True, "client_ref": c.ref_key, "client_id": "slskd"},
+        soulseek_list_fn=lambda: transfers,
+        soulseek_canceller=lambda u, f: cancelled.append((u, f)) or True,
+    )
+
+
+def test_a_download_stuck_in_a_peers_queue_moves_on(tmp_path: Path, library: GamesLibrary, monkeypatch) -> None:
+    """a peer that leaves us queued for hours kept the wish "downloading" forever"""
+    import core.games.acquisition as acq_mod
+
+    _setup_library(tmp_path, library)
+    beta = next(g for g in library.db.list_games() if g["name"] == "Beta Saga (Europe) (Rev 1)")
+    transfers = [{"id": "t1", "username": "slow", "filename": "Beta Saga (Europe) (Rev 1).sfc",
+                  "state": "Queued, Remotely", "size": 100, "transferred": 0, "speed": 0}]
+    cancelled: list = []
+    grabbed: list = []
+    acq = _slskd_acq(library, transfers, cancelled, grabbed)
+    acq.search_and_grab(acq.add_wishlist_item(beta["id"])["id"])
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(acq_mod.time, "monotonic", lambda: clock["t"])
+    acq.poll_active_downloads()                      # the clock starts
+    clock["t"] += 20 * 60
+    acq.poll_active_downloads()                      # 20 minutes queued: still waiting
+    assert cancelled == [] and grabbed == ["soulseek:slow:beta.sfc"]
+    clock["t"] += 11 * 60
+    acq.poll_active_downloads()                      # 31 minutes: give up, try the next
+    assert cancelled == [("slow", "Beta Saga (Europe) (Rev 1).sfc")]
+    assert grabbed[-1] == "soulseek:next:beta.sfc"
+    stalled = [d for d in library.db.list_downloads() if d["ref_key"] == "soulseek:slow:beta.sfc"][0]
+    assert stalled["status"] == "failed" and "queue for 31 minutes" in stalled["error"]
+
+
+def test_progress_is_never_a_stall(tmp_path: Path, library: GamesLibrary, monkeypatch) -> None:
+    import core.games.acquisition as acq_mod
+
+    _setup_library(tmp_path, library)
+    beta = next(g for g in library.db.list_games() if g["name"] == "Beta Saga (Europe) (Rev 1)")
+    transfers = [{"id": "t1", "username": "slow", "filename": "Beta Saga (Europe) (Rev 1).sfc",
+                  "state": "InProgress", "size": 1000, "transferred": 0, "speed": 10}]
+    cancelled: list = []
+    acq = _slskd_acq(library, transfers, cancelled, [])
+    acq.search_and_grab(acq.add_wishlist_item(beta["id"])["id"])
+    clock = {"t": 0.0}
+    monkeypatch.setattr(acq_mod.time, "monotonic", lambda: clock["t"])
+    for step in range(1, 10):                        # slow but moving, for 90 minutes
+        transfers[0]["transferred"] = step * 10
+        clock["t"] += 10 * 60
+        acq.poll_active_downloads()
+    assert cancelled == []
+
+
+def test_a_cancel_stops_soulseek_and_hands_the_wish_back(tmp_path: Path, library: GamesLibrary) -> None:
+    _setup_library(tmp_path, library)
+    beta = next(g for g in library.db.list_games() if g["name"] == "Beta Saga (Europe) (Rev 1)")
+    transfers = [{"id": "t1", "username": "slow", "filename": "Beta Saga (Europe) (Rev 1).sfc",
+                  "state": "InProgress", "size": 100, "transferred": 10, "speed": 1}]
+    cancelled: list = []
+    acq = _slskd_acq(library, transfers, cancelled, [])
+    wish = acq.add_wishlist_item(beta["id"])
+    first = acq.search_and_grab(wish["id"])
+    # cancelled from SoulSync: slskd stops too
+    acq.cancel_download(first["download"]["id"])
+    assert cancelled == [("slow", "Beta Saga (Europe) (Rev 1).sfc")]
+    assert library.db.get_wishlist_item(wish["id"])["status"] == "wanted"
+    # cancelled on Soulseek's side: the wish isn't left "downloading" forever
+    second = acq.search_and_grab(wish["id"])
+    transfers[0].update({"username": second["download"]["username"], "state": "Completed, Cancelled"})
+    acq.poll_active_downloads()
+    assert library.db.get_wishlist_item(wish["id"])["status"] == "wanted"

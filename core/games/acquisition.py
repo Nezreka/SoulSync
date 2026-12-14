@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -228,6 +229,7 @@ def default_soulseek_list() -> list[dict[str, Any]] | None:
         for directory in user.get("directories") or []:
             for f in directory.get("files") or []:
                 out.append({
+                    "id": str(f.get("id") or ""),
                     "username": uname,
                     "filename": str(f.get("filename") or ""),
                     "state": str(f.get("state") or ""),
@@ -236,6 +238,30 @@ def default_soulseek_list() -> list[dict[str, Any]] | None:
                     "speed": int(f.get("averageSpeed", 0) or 0),
                 })
     return out
+
+
+def default_soulseek_canceller(username: str, filename: str) -> bool:
+    """stop one slskd transfer (and drop it from slskd's list); True when slskd
+    took it. a cancelled or stalled games download must not keep pulling"""
+    from core.settings import config_manager
+
+    base = str(config_manager.get("soulseek.slskd_url", "") or "").rstrip("/")
+    key = config_manager.get("soulseek.api_key", "") or ""
+    if not base:
+        return False
+    for t in default_soulseek_list() or []:
+        if t["username"].lower() == str(username or "").lower() and t["filename"] == filename and t.get("id"):
+            headers = {"X-API-Key": key} if key else {}
+            try:
+                resp = requests.delete(
+                    f"{base}/api/v0/transfers/downloads/{t['username']}/{t['id']}",
+                    params={"remove": "true"}, headers=headers, timeout=20,
+                )
+                return resp.ok
+            except Exception as exc:
+                logger.debug("slskd cancel failed: %s", exc)
+                return False
+    return False
 
 
 def default_path_resolver(reported_path: str | None, source: str, client_id: str | None = None) -> Path | None:
@@ -282,6 +308,12 @@ def _due_for_search(item: dict, now: datetime) -> bool:
     return now - last >= wait - timedelta(minutes=5)
 
 
+# how long a download may make no progress before the next candidate is tried
+STALL_SOULSEEK_QUEUED_MIN = 30   # waiting in a Soulseek peer's upload queue
+STALL_SOULSEEK_MIN = 15          # started, then nothing arrives
+STALL_CLIENT_MIN = 120           # torrent / usenet: no progress at all
+
+
 def _base_title_key(name: str | None) -> str:
     """Normalize a game title for IGDB-stub -> DAT-entry matching (strip region/rev tags)."""
     raw = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", str(name or ""))
@@ -307,6 +339,7 @@ class GamesAcquisition:
         torrent_remover: Callable | None = None,
         usenet_status_fn: Callable | None = None,
         soulseek_list_fn: Callable | None = None,
+        soulseek_canceller: Callable[[str, str], bool] | None = None,
         path_resolver: Callable | None = None,
         slskd_download_dir: str | Path | None = None,
         ensure_dat_fn: Callable[[str], dict] | None = None,
@@ -322,6 +355,10 @@ class GamesAcquisition:
         self._torrent_remover = torrent_remover or default_torrent_remover
         self._usenet_status_fn = usenet_status_fn or default_usenet_status
         self._soulseek_list_fn = soulseek_list_fn or default_soulseek_list
+        self._soulseek_cancel_fn = soulseek_canceller or default_soulseek_canceller
+        # each active download's last progress and since when (stall detection;
+        # a restart starts the clock again, which only errs toward patience)
+        self._progress_marks: dict[int, tuple[float, str, float]] = {}
         self._path_resolver = path_resolver or default_path_resolver
         self._slskd_download_dir = Path(slskd_download_dir) if slskd_download_dir else None
         self._ensure_dat_fn = ensure_dat_fn
@@ -1073,6 +1110,43 @@ class GamesAcquisition:
         ).start()
 
     # ── Auto-Retry from Another Source ──────────────────────────────────
+    def _stop_transfer(self, dl: dict) -> None:
+        """stop the client's transfer of a download we're done with (cancelled
+        or stalled): a torrent is removed (its data too unless adopted), a
+        Soulseek transfer cancelled. best-effort"""
+        try:
+            if dl["source"] == "torrent" and dl.get("client_ref"):
+                self._torrent_remover(
+                    str(dl["client_ref"]),
+                    delete_files=not bool(dl.get("adopted")),
+                    client_id=dl.get("client_id"),
+                )
+            elif dl["source"] == "soulseek" and dl.get("username") and dl.get("filename"):
+                self._soulseek_cancel_fn(str(dl["username"]), str(dl["filename"]))
+        except Exception:
+            logger.warning("couldn't stop the transfer of games download %s", dl.get("id"), exc_info=True)
+
+    def _stalled(self, dl: dict, pct: float, state: str, *, now: float | None = None) -> str | None:
+        """why this download has stalled, or None: no progress (or stuck in a
+        Soulseek peer's queue) for longer than its source's patience"""
+        now = time.monotonic() if now is None else now
+        did = int(dl["id"])
+        mark = self._progress_marks.get(did)
+        if mark is None or abs(mark[0] - pct) >= 0.1 or mark[1] != state:
+            self._progress_marks[did] = (pct, state, now)
+            return None
+        waited = (now - mark[2]) / 60.0
+        if dl["source"] == "soulseek":
+            limit = STALL_SOULSEEK_QUEUED_MIN if state == "queued" else STALL_SOULSEEK_MIN
+        else:
+            limit = STALL_CLIENT_MIN
+        if waited < limit:
+            return None
+        self._progress_marks.pop(did, None)
+        if dl["source"] == "soulseek" and state == "queued":
+            return f"Stuck in the peer's queue for {int(waited)} minutes"
+        return f"No progress for {int(waited)} minutes"
+
     def _fail_and_retry(
         self, download_id: int, reason: str, *, hash_failed: bool
     ) -> dict[str, Any]:
@@ -1331,6 +1405,10 @@ class GamesAcquisition:
         pct = raw_progress * 100.0 if raw_progress <= 1.0 else raw_progress
         pct = max(0.0, min(100.0, pct))
         if state not in _CLIENT_COMPLETE_STATES and pct < 100.0:
+            stalled = self._stalled(dl, pct, "downloading")
+            if stalled:
+                self._stop_transfer(dl)
+                return self._fail_and_retry(dl["id"], stalled, hash_failed=False)
             self.db.update_download(dl["id"], {
                 "status": "downloading",
                 "progress": pct,
@@ -1387,13 +1465,23 @@ class GamesAcquisition:
             return self._fail_and_retry(dl["id"], f"Soulseek transfer {match.get('state')}", hash_failed=False)
         if "cancelled" in state_low:
             self.db.update_download(dl["id"], {"status": "cancelled", "error": "Cancelled on Soulseek"})
+            # back in the wishlist's hands: left "downloading", it was never searched again
+            if dl.get("wishlist_id") is not None:
+                self.db.update_wishlist_item(
+                    dl["wishlist_id"], {"status": "wanted", "last_result": "Download cancelled on Soulseek"}
+                )
             return {"outcome": "failed"}
 
         size = int(match.get("size") or 0)
         done = int(match.get("transferred") or 0)
         pct = round((done / size) * 100.0, 1) if size > 0 else 0.0
+        status = "queued" if "queued" in state_low else "downloading"
+        stalled = self._stalled(dl, pct, status)
+        if stalled:
+            self._stop_transfer(dl)
+            return self._fail_and_retry(dl["id"], stalled, hash_failed=False)
         self.db.update_download(dl["id"], {
-            "status": "queued" if "queued" in state_low else "downloading",
+            "status": status,
             "progress": pct,
             "speed_bps": int(match.get("speed") or 0),
         })
@@ -1425,13 +1513,7 @@ class GamesAcquisition:
         dl = self.db.get_download(download_id)
         if dl is None:
             return None
-        if dl["source"] == "torrent" and dl.get("client_ref"):
-            delete_data = not bool(dl.get("adopted"))
-            self._torrent_remover(
-                str(dl["client_ref"]),
-                delete_files=delete_data,
-                client_id=dl.get("client_id"),
-            )
+        self._stop_transfer(dl)
         updated = self.db.update_download(
             download_id, {"status": "cancelled", "error": "Cancelled by user"}
         )
