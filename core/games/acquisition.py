@@ -22,7 +22,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import quote
@@ -250,6 +250,35 @@ def default_path_resolver(reported_path: str | None, source: str, client_id: str
         except Exception as exc:
             logger.debug("Client path resolver fallback for %s: %s", reported_path, exc)
     return Path(reported_path)
+
+
+def _parse_ts(raw: str | None) -> datetime | None:
+    """an ISO stamp or SQLite's CURRENT_TIMESTAMP, as UTC"""
+    if not raw:
+        return None
+    try:
+        ts = datetime.fromisoformat(str(raw).replace("Z", "+00:00").replace(" ", "T", 1))
+    except ValueError:
+        return None
+    return ts if ts.tzinfo else ts.replace(tzinfo=timezone.utc)
+
+
+def _due_for_search(item: dict, now: datetime) -> bool:
+    """a not-found wish is searched again once its wait is over: an hour in its
+    first day, 6 hours in its first week, a day after that"""
+    last = _parse_ts(item.get("last_searched_at"))
+    if last is None:
+        return True
+    added = _parse_ts(item.get("added_at")) or last
+    age = now - added
+    if age < timedelta(days=1):
+        wait = timedelta(hours=1)
+    elif age < timedelta(days=7):
+        wait = timedelta(hours=6)
+    else:
+        wait = timedelta(hours=24)
+    # a few minutes' slack: the hourly run shouldn't miss by seconds
+    return now - last >= wait - timedelta(minutes=5)
 
 
 def _base_title_key(name: str | None) -> str:
@@ -562,13 +591,23 @@ class GamesAcquisition:
             "wishlist": self._decorate_wishlist_item(updated),
         }
 
-    def process_wishlist(self, *, system: str | None = None) -> dict[str, Any]:
-        """Run acquisition across all monitored wanted/upgrade wishlist entries."""
+    def process_wishlist(self, *, system: str | None = None, now: datetime | None = None) -> dict[str, Any]:
+        """Run acquisition across all monitored wanted/upgrade wishlist entries.
+
+        A game not found yet backs off (searched hourly its first day, every 6
+        hours its first week, then daily): every source searched for every
+        missing game each hour only strains indexers and Soulseek. Search now
+        always searches."""
         items = self.list_wishlist(system=system, monitored=True)
-        summary = {"checked": 0, "grabbed": 0, "not_found": 0, "fulfilled": 0, "skipped": 0, "results": []}
+        summary = {"checked": 0, "grabbed": 0, "not_found": 0, "fulfilled": 0, "skipped": 0,
+                   "waiting": 0, "results": []}
+        clock = now or datetime.now(timezone.utc)
         for item in items:
             if item["status"] in ("downloading", "paused"):
                 summary["skipped"] += 1
+                continue
+            if item["status"] == "not_found" and not item.get("upgrade_reason") and not _due_for_search(item, clock):
+                summary["waiting"] += 1
                 continue
             if item["owned"] and not item["upgrade_reason"]:
                 if item["status"] != "fulfilled":

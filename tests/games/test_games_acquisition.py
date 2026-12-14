@@ -526,3 +526,45 @@ def test_an_old_download_row_without_a_key_still_counts(tmp_path: Path, library:
         "release_title": "Beta", "username": "old", "filename": r"x\Beta.sfc", "status": "hash_failed",
     })
     assert library.db.failed_refs_for_game(beta["id"]) == {r"soulseek:old:x\Beta.sfc"}
+
+
+def test_a_wish_not_found_backs_off(tmp_path: Path, library: GamesLibrary) -> None:
+    """every missing game searched on every source every hour strained
+    indexers and Soulseek: a not-found wish waits longer the older it is"""
+    from datetime import datetime, timedelta, timezone
+
+    from core.games.acquisition import _due_for_search
+
+    now = datetime(2026, 12, 14, 12, 0, tzinfo=timezone.utc)
+
+    def item(added_days_ago: float, searched_hours_ago: float) -> dict:
+        return {
+            "added_at": (now - timedelta(days=added_days_ago)).strftime("%Y-%m-%d %H:%M:%S"),
+            "last_searched_at": (now - timedelta(hours=searched_hours_ago)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+
+    assert _due_for_search(item(0.2, 1), now)          # first day: hourly
+    assert not _due_for_search(item(0.2, 0.5), now)
+    assert not _due_for_search(item(3, 2), now)        # first week: every 6 hours
+    assert _due_for_search(item(3, 6), now)
+    assert not _due_for_search(item(30, 12), now)      # then daily
+    assert _due_for_search(item(30, 24), now)
+    assert _due_for_search({"added_at": None, "last_searched_at": None}, now)
+
+    _setup_library(tmp_path, library)
+    beta = next(g for g in library.db.list_games() if g["name"] == "Beta Saga (Europe) (Rev 1)")
+    searched: list[str] = []
+    acq = GamesAcquisition(
+        library.db,
+        library.settings,
+        prowlarr_searcher=lambda q, s, sources=None: searched.append(q) or ([], []),
+        soulseek_searcher=lambda q, s: ([], []),
+    )
+    wish = acq.add_wishlist_item(beta["id"])
+    first = acq.process_wishlist()
+    assert first["not_found"] == 1 and searched
+    searched.clear()
+    again = acq.process_wishlist()       # minutes later: waits
+    assert again["waiting"] == 1 and not searched
+    # Search now still searches
+    assert acq.search_and_grab(wish["id"])["outcome"] == "not_found" and searched
