@@ -290,6 +290,7 @@ export function GameGetModal({
           query: effectiveQuery,
           system: sysCode,
           sources: [source],
+          game_id: target.catalogGameId ?? null,
         });
         const list = res.candidates ?? [];
         const errs = res.errors ?? [];

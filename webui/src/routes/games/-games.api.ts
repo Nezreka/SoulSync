@@ -88,6 +88,8 @@ export function searchGamesFiles(body: {
   query: string;
   system: string;
   sources?: string[];
+  /** a catalog game: the server searches that game's own system */
+  game_id?: number | null;
 }): Promise<GamesFileSearchResponse> {
   return readJson<GamesFileSearchResponse>(
     apiClient.post('games/search/files', { json: body, timeout: 60_000 }),

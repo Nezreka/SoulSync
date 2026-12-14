@@ -13,6 +13,7 @@ are thin adapters over this layer.
 from __future__ import annotations
 
 import json
+import re
 import threading
 from pathlib import Path
 from typing import Any
@@ -46,6 +47,22 @@ from utils.logging_config import get_logger
 
 logger = get_logger("games_service")
 _DAT_SYNC_LOCK = threading.Lock()
+
+
+def _catalog_pick_rank(row: dict, preferred_system: str | None, region_prefs: list[str]) -> tuple:
+    """lower is the better pick among one title's catalog entries"""
+    system_miss = 0 if (preferred_system and str(row.get("system") or "").lower() == preferred_system.lower()) else 1
+    region = str(row.get("region") or "").lower()
+    names_regions = [r.strip() for r in region.replace(",", " ").split()] if region else []
+    region_rank = min(
+        (region_prefs.index(r) for r in names_regions if r in region_prefs),
+        default=len(region_prefs) + (0 if "world" in names_regions else 1),
+    )
+    name = str(row.get("name") or "")
+    tagged = 1 if row.get("revision") or re.search(
+        r"\((?:Rev|Beta|Proto|Demo|Sample|Kiosk|LodgeNet|Virtual Console|Aftermarket)\b", name, re.IGNORECASE
+    ) else 0
+    return (system_miss, region_rank, tagged, len(name), int(row.get("game_id") or 0))
 
 
 class GamesLibrary:
@@ -143,23 +160,31 @@ class GamesLibrary:
             placeholders = ", ".join("?" for _ in igdb_ids)
             with self.db.connect() as conn:
                 rows = conn.execute(
-                    "SELECT m.igdb_id, g.id AS game_id, g.name, s.code AS system "
+                    "SELECT m.igdb_id, g.id AS game_id, g.name, g.region, g.revision, s.code AS system "
                     "FROM game_metadata m "
                     "JOIN games g ON g.id = m.game_id "
                     "JOIN game_systems s ON s.id = g.system_id "
                     f"WHERE m.igdb_id IN ({placeholders})",
                     igdb_ids,
                 ).fetchall()
+            # one title has an entry per region and revision: the one a pick
+            # means is the preferred system's, then the preferred region's, then
+            # the plain release (no revision, no kiosk/LodgeNet/demo tags).
+            # taking the first row wishlisted "Super Mario 64 (Europe)" and then
+            # refused the USA file as "a different game"
+            best: dict[int, tuple] = {}
+            prefs = [p.lower() for p in (self.settings.region_preference_list or [])]
             for row in rows:
                 iid = int(row["igdb_id"])
-                if iid not in local_by_igdb or (
-                    preferred_system and str(row["system"]).lower() == preferred_system.lower()
-                ):
-                    local_by_igdb[iid] = {
-                        "game_id": int(row["game_id"]),
-                        "name": row["name"],
-                        "system": row["system"],
-                    }
+                rank = _catalog_pick_rank(dict(row), preferred_system, prefs)
+                if iid not in best or rank < best[iid][0]:
+                    best[iid] = (rank, row)
+            for iid, (_, row) in best.items():
+                local_by_igdb[iid] = {
+                    "game_id": int(row["game_id"]),
+                    "name": row["name"],
+                    "system": row["system"],
+                }
 
         matched_ids = [v["game_id"] for v in local_by_igdb.values()]
         wish_map = self.db.wishlist_map_for_games(matched_ids) if matched_ids else {}
@@ -615,9 +640,18 @@ class GamesLibrary:
         *,
         system: str = "snes",
         sources: list[str] | None = None,
+        game_id: int | None = None,
     ) -> dict:
-        """Direct file/release search across Prowlarr (Torrent/Usenet) and Soulseek."""
+        """Direct file/release search across Prowlarr (Torrent/Usenet) and Soulseek.
+
+        For a catalog game the game's own system is searched, whatever the page
+        sent: a card linked by name could carry another platform's system (a
+        PlayStation Tomb Raider searched as N64 took a Game Boy Color ROM)."""
         from core.games.search import search_all_sources
+
+        game = self.db.get_game(int(game_id)) if game_id is not None else None
+        if game is not None:
+            system = str(game["system"])
 
         configured_order = self.settings.acquisition_sources or ["torrent", "usenet", "soulseek"]
         if sources:
@@ -643,7 +677,8 @@ class GamesLibrary:
             self._file_candidate_cache.clear()
         public = []
         for c in candidates[:80]:
-            self._file_candidate_cache[c.ref_key] = c.to_dict()
+            # the system it was judged for rides with it, checked again at grab
+            self._file_candidate_cache[c.ref_key] = {**c.to_dict(), "_searched_system": system}
             public.append({
                 "source": c.source,
                 "release_title": c.release_title,
@@ -691,6 +726,13 @@ class GamesLibrary:
         cand = GameSearchCandidate.from_dict(raw)
         if not cand.accepted:
             raise ValueError(cand.reject_reason or "release was rejected by quality rules")
+        searched = str(raw.get("_searched_system") or "").lower()
+        game_row = self.db.get_game(int(game_id)) if game_id is not None else None
+        if game_row is not None and searched and searched != str(game_row["system"]).lower():
+            raise ValueError(
+                f"This release was found searching {searched.upper()}, but {game_row['name']} is a "
+                f"{str(game_row['system']).upper()} game. Search again."
+            )
 
         if cand.source == "torrent":
             dispatch = default_torrent_grabber(cand)
@@ -710,6 +752,10 @@ class GamesLibrary:
 
         from core.games.systems import get_system_spec
 
+        # a catalog game's own system wins over the page's
+        wanted_game = self.db.get_game(int(game_id)) if game_id is not None else None
+        if wanted_game is not None:
+            system = str(wanted_game["system"])
         spec = get_system_spec(system)
         canonical_system = spec.code if spec is not None else (system or "snes").strip().lower()
 

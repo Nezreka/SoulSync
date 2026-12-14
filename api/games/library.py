@@ -292,7 +292,11 @@ def register_routes(bp):
             else None
         )
         try:
-            result = library.search_files(q, system=system, sources=sources)
+            game_id = int(body["game_id"]) if body.get("game_id") is not None else None
+        except (TypeError, ValueError):
+            game_id = None
+        try:
+            result = library.search_files(q, system=system, sources=sources, game_id=game_id)
         except Exception:
             logger.exception("games file search failed for %r (%s)", q, system)
             return jsonify({"error": "file search failed"}), 500

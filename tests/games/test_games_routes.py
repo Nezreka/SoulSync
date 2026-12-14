@@ -482,7 +482,7 @@ def test_search_include_igdb_and_files(client, tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(
         lib,
         "search_files",
-        lambda q, system="snes", sources=None: {
+        lambda q, system="snes", sources=None, game_id=None: {
             "query": q,
             "system": system,
             "sources": sources or ["torrent", "usenet", "soulseek"],

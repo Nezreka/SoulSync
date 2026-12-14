@@ -791,10 +791,13 @@ class GamesAcquisition:
             r for r in scan_results
             if r.status == STATUS_VERIFIED and r.game_id == game_id
         ]
-        # If the download targeted a 0-ROM IGDB wishlist/Get-modal stub (e.g.
-        # "Chrono Trigger"), accept a DAT-verified ROM whose canonical base title
-        # matches (e.g. "Chrono Trigger (USA)") while still rejecting wrong games.
-        if not matched and not self.db.roms_for_game(game_id):
+        # The same game under another catalog entry: a 0-ROM IGDB wishlist/Get
+        # stub ("Chrono Trigger") or another region / revision of the wanted
+        # entry ("Super Mario 64 (Europe)" wanted, "Super Mario 64 (USA)"
+        # downloaded). A DAT-verified ROM whose base title (tags off, sequel
+        # numbers kept) matches is filed under the entry it verified as, and
+        # the wish is fulfilled; a different game is still refused.
+        if not matched:
             target_game = self.db.get_game(game_id)
             target_key = _base_title_key((target_game or {}).get("name"))
             if target_key:
@@ -805,6 +808,10 @@ class GamesAcquisition:
                 if matched and matched[0].game_id is not None:
                     stub_game_id = game_id
                     game_id = int(matched[0].game_id)
+                    logger.info(
+                        "download %s: verified as %r, the same game as the wanted %r; filing it there",
+                        download_id, matched[0].game_name, (target_game or {}).get("name"),
+                    )
                     stub_meta = self.db.get_metadata(stub_game_id)
                     if stub_meta:
                         carry = {
@@ -854,6 +861,14 @@ class GamesAcquisition:
                 elif first.status == "unknown" and first.reason.startswith("could not hash: "):
                     reason = first.reason.removeprefix("could not hash: ")
                     classification = "tool_or_container_error"
+                elif first.status == "unknown":
+                    wanted_name = (self.db.get_game(game_id) or {}).get("name") or "the wanted game"
+                    reason = (
+                        f"Not {wanted_name}: this file's checksum isn't in the "
+                        f"{system_code.upper()} catalog (another game, another system's ROM, "
+                        f"or a bad dump)"
+                    )
+                    classification = "unknown"
                 else:
                     reason = f"{first.status}: {first.reason}"
                     classification = first.status

@@ -691,8 +691,10 @@ export function GamesSearchPage() {
         card.catalogHit = matchedLocal;
         if (card.catalogGameId == null) {
           card.catalogGameId = matchedLocal.id;
-        }
-        if (!card.systemCode) {
+          // the catalog game's system, not IGDB's first platform: a card linked
+          // to a PlayStation game by name kept "n64" and searched as N64
+          card.systemCode = matchedLocal.system;
+        } else if (!card.systemCode) {
           card.systemCode = matchedLocal.system;
         }
       }

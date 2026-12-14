@@ -336,6 +336,34 @@ def _has_wrong_sequel(release_title: str, game_name: str) -> bool:
     return False
 
 
+_ROMAN = {"ii": 2, "iii": 3, "iv": 4, "v": 5, "vi": 6, "vii": 7, "viii": 8, "ix": 9, "x": 10,
+          "xi": 11, "xii": 12, "xiii": 13}
+
+
+def _sequel_value(tok: str) -> int | None:
+    """a title word as a sequel number: 2..19 or II..XIII"""
+    t = tok.lower()
+    if t.isdigit():
+        n = int(t)
+        return n if 2 <= n <= 19 else None
+    return _ROMAN.get(t)
+
+
+def _missing_wanted_sequel(release_title: str, game_name: str) -> bool:
+    """the wanted title is a numbered sequel ("Twisted Metal 2") and the
+    release doesn't carry that number (2 or II): it's another game in the
+    series. The plain title-word check can't see it, single characters
+    aren't words there, so "Twisted Metal (USA)" matched every word"""
+    wanted_words = re.findall(r"[a-z0-9]+", _strip_brackets_and_ext(clean_game_title(game_name)).lower())
+    # the number after the first word is the sequel's ("Final Fantasy X", "Twisted Metal 2")
+    wanted_nums = {v for w in wanted_words[1:] if (v := _sequel_value(w)) is not None}
+    if not wanted_nums:
+        return False
+    rel_words = re.findall(r"[a-z0-9]+", _strip_brackets_and_ext(release_title).lower())
+    have = {v for w in rel_words if (v := _sequel_value(w)) is not None}
+    return not wanted_nums <= have
+
+
 def _title_matches_game(release_title: str, game_name: str, system_code: str) -> bool:
     """Check whether a single-title release plausibly refers to the wanted game."""
     clean = clean_game_title(game_name)
@@ -350,7 +378,39 @@ def _title_matches_game(release_title: str, game_name: str, system_code: str) ->
             return False
     elif (len(overlap) / len(wanted)) < 0.75:
         return False
+    if _missing_wanted_sequel(release_title, game_name):
+        return False
     return not _has_wrong_sequel(release_title, game_name)
+
+
+# cartridge ROM files, never a disc system's game
+_CART_EXT_RE = re.compile(
+    r"\.(?:gb|gbc|gba|nes|fds|sfc|smc|n64|z64|v64|md|gen|smd|sms|gg|nds|3ds|pce|ngp|ngc|ws|wsc|a26|lnx|32x)$",
+    re.IGNORECASE,
+)
+# No-Intro is the cartridge preservation group; disc dumps are Redump's
+_NO_INTRO_RE = re.compile(r"no[\s._-]?intro", re.IGNORECASE)
+# a disc game image smaller than this is something else (CHD compresses
+# empty space, so the floors are low, but a 1.6 MB "PlayStation game" is a
+# handheld ROM). by system; others use the default
+_DISC_MIN_BYTES = {
+    "psx": 3_000_000, "saturn": 3_000_000, "segacd": 3_000_000,
+    "psp": 5_000_000, "gc": 5_000_000, "dc": 10_000_000,
+}
+_DISC_MIN_DEFAULT = 20_000_000
+
+
+def _not_a_disc_image(cand: GameSearchCandidate, system_code: str) -> str | None:
+    """why this release can't be a disc system's game, or None"""
+    names = [cand.filename or "", cand.release_title or ""]
+    if any(_CART_EXT_RE.search(n.strip()) for n in names):
+        return "a cartridge ROM file, not a disc image"
+    if any(_NO_INTRO_RE.search(n) for n in names):
+        return "from a No-Intro (cartridge) set, not a disc dump"
+    floor = _DISC_MIN_BYTES.get(_canonical_sys(system_code), _DISC_MIN_DEFAULT)
+    if cand.size_bytes and 0 < int(cand.size_bytes) < floor:
+        return f"too small for a {system_code.upper()} disc image ({int(cand.size_bytes) / 1_000_000:.1f} MB)"
+    return None
 
 
 def _set_matches_system(release_title: str, system_code: str, system_name: str | None = None) -> bool:
@@ -506,6 +566,14 @@ def evaluate_and_rank_candidates(
             cand.reject_reason = f"release is for a different platform (wanted {system_code.upper()})"
             deduped.append(cand)
             continue
+
+        if disc and not cand.is_set_pack:
+            why = _not_a_disc_image(cand, system_code)
+            if why:
+                cand.accepted = False
+                cand.reject_reason = why
+                deduped.append(cand)
+                continue
 
         if cand.is_set_pack:
             if disc or not can_set:
