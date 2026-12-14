@@ -18,12 +18,14 @@ from __future__ import annotations
 import base64
 import json
 import os
+import queue
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -103,6 +105,17 @@ class SlotInput:
     bound: bool = False
 
 
+# how long one answer from the host may take. a host that doesn't answer
+# (Dolphin hung on End) held every request thread that asked it anything:
+# 42 of 48 were stuck and the rest of the server was turned away
+_RPC_TIMEOUT_S = {"save_state": 45.0, "load_state": 45.0, "webrtc_offer": 20.0, "stop": 10.0}
+_RPC_DEFAULT_TIMEOUT_S = 8.0
+
+
+def _rpc_timeout(cmd: str) -> float:
+    return _RPC_TIMEOUT_S.get(cmd, _RPC_DEFAULT_TIMEOUT_S)
+
+
 @dataclass
 class EmuHostHandle:
     """Control handle for one isolated game session's emulator host."""
@@ -122,6 +135,15 @@ class EmuHostHandle:
     unavailable_reason: str = ""
     _rpc_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     _stderr_tail: deque = field(default_factory=lambda: deque(maxlen=40), repr=False)
+    # the host's answers, read by one thread so a request can stop waiting
+    _answers: queue.Queue = field(default_factory=queue.Queue, repr=False)
+    _reader: threading.Thread | None = field(default=None, repr=False)
+    _late_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    # answers still owed to requests that stopped waiting: they're dropped
+    # when they come, so the next request never reads one of them
+    _late: int = 0
+    # since when the host hasn't answered (None: it answers)
+    hung_since: float | None = None
     slots: dict[int, SlotInput] = field(
         default_factory=lambda: {i: SlotInput(bound=(i == 1)) for i in range(1, 5)}
     )
@@ -177,25 +199,72 @@ class EmuHostHandle:
             "data_channel": {"ordered": False, "maxRetransmits": 0},
         }
 
+    def _ensure_reader(self) -> None:
+        if self._reader is not None or self.native_proc is None or self.native_proc.stdout is None:
+            return
+        out = self.native_proc.stdout
+
+        def read() -> None:
+            while True:
+                try:
+                    line = out.readline()
+                except (OSError, ValueError):
+                    line = ""
+                if not line:
+                    self._answers.put(None)
+                    return
+                with self._late_lock:
+                    if self._late > 0:
+                        # the answer to a request that gave up: the host is
+                        # answering again
+                        self._late -= 1
+                        if self._late == 0:
+                            self.hung_since = None
+                        continue
+                self._answers.put(line)
+
+        self._reader = threading.Thread(target=read, name=f"emu-host-rpc-{self.session_id[:8]}", daemon=True)
+        self._reader.start()
+
     def send_rpc(self, cmd: str, **payload: Any) -> dict[str, Any]:
         # one request and its answer at a time: the page's stats poll, its
         # input and its ICE arrive on different server threads, and two
-        # interleaved would each read the other's answer
-        with self._rpc_lock:
+        # interleaved would each read the other's answer. none waits past its
+        # time limit: a host that stops answering costs a request a few
+        # seconds, never a server thread for good
+        timeout = _rpc_timeout(cmd)
+        if not self._rpc_lock.acquire(timeout=timeout):
+            return {"ok": False, "error": "The game host is busy.", "timed_out": True}
+        try:
             if self.is_native and self.native_proc and self.native_proc.stdin and self.native_proc.stdout:
+                if self.hung_since is not None and cmd != "stop":
+                    return {"ok": False, "error": "The game host isn't answering.", "timed_out": True}
+                self._ensure_reader()
                 msg = json.dumps({"cmd": cmd, **payload}) + "\n"
                 try:
                     self.native_proc.stdin.write(msg)
                     self.native_proc.stdin.flush()
-                    raw = self.native_proc.stdout.readline()
+                    try:
+                        raw = self._answers.get(timeout=timeout)
+                    except queue.Empty:
+                        with self._late_lock:
+                            self._late += 1
+                            if self.hung_since is None:
+                                self.hung_since = time.monotonic()
+                        logger.warning("emu-host for %s didn't answer %s within %.0f s",
+                                       self.session_id[:8], cmd, timeout)
+                        return {"ok": False, "error": "The game host isn't answering.", "timed_out": True}
                     if raw:
                         return json.loads(raw)
+                    self._answers.put(None)  # its output ended: every later request sees that too
                 except Exception as exc:
                     logger.warning("Native emu-host RPC %s failed for %s: %s", cmd, self.session_id, exc)
             # the host stopped under a running session: say so once, with its last words
             if self.native_proc is not None and self.native_proc.poll() is not None and not self.unavailable_reason:
                 self.unavailable_reason = _host_exit_reason(self.native_proc, self._stderr_tail)
                 logger.warning("emu-host for %s stopped: %s", self.session_id[:8], self.unavailable_reason)
+        finally:
+            self._rpc_lock.release()
         return {"ok": True, "simulated": True}
 
     def native_stats(self) -> dict[str, Any]:
@@ -323,6 +392,9 @@ class EmuHostHandle:
                     return base64.b64decode(res["data_b64"])
                 except Exception as exc:
                     logger.warning("Failed decoding native save state for %s: %s", self.session_id, exc)
+            # no state from a real host: nothing, never placeholder bytes
+            # that would replace the last real Instant Resume
+            return b""
         self._state_counter += 1
         return json.dumps({
             "session_id": self.session_id,
@@ -386,7 +458,9 @@ class EmuHostHandle:
         return candidate
 
     def stop(self) -> None:
-        self.send_rpc("stop")
+        # a host that isn't answering won't answer stop either: end it
+        if self.hung_since is None:
+            self.send_rpc("stop")
         if self.native_proc is not None and self.native_proc.poll() is None:
             try:
                 self.native_proc.terminate()

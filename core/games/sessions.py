@@ -752,17 +752,20 @@ class GamesSessionManager:
         if host is not None:
             # Snapshot Instant Resume state on pause/park (§6).
             payload = host.capture_state_bytes()
-            self.saves.save_state(
-                profile_id=int(sess["host_profile_id"]),
-                game_id=int(sess["game_id"]),
-                core_id=sess["core_id"],
-                core_version_hash=sess["core_version_hash"],
-                payload=payload,
-                kind="instant_resume",
-                slot=0,
-                session_id=session_id,
-                label="Instant Resume",
-            )
+            # a host that couldn't save (hung, or the core refused) keeps the
+            # last real Instant Resume instead of writing an empty one
+            if payload:
+                self.saves.save_state(
+                    profile_id=int(sess["host_profile_id"]),
+                    game_id=int(sess["game_id"]),
+                    core_id=sess["core_id"],
+                    core_version_hash=sess["core_version_hash"],
+                    payload=payload,
+                    kind="instant_resume",
+                    slot=0,
+                    session_id=session_id,
+                    label="Instant Resume",
+                )
             host.save_sram()
             host.pause()
             if park:
@@ -788,17 +791,20 @@ class GamesSessionManager:
         host = self.get_host(session_id)
         if host is not None:
             payload = host.capture_state_bytes()
-            self.saves.save_state(
-                profile_id=int(sess["host_profile_id"]),
-                game_id=int(sess["game_id"]),
-                core_id=sess["core_id"],
-                core_version_hash=sess["core_version_hash"],
-                payload=payload,
-                kind="instant_resume",
-                slot=0,
-                session_id=session_id,
-                label="Session End Resume",
-            )
+            # a host that couldn't save (hung, or the core refused) keeps the
+            # last real Instant Resume instead of writing an empty one
+            if payload:
+                self.saves.save_state(
+                    profile_id=int(sess["host_profile_id"]),
+                    game_id=int(sess["game_id"]),
+                    core_id=sess["core_id"],
+                    core_version_hash=sess["core_version_hash"],
+                    payload=payload,
+                    kind="instant_resume",
+                    slot=0,
+                    session_id=session_id,
+                    label="Session End Resume",
+                )
             host.stop()
             with self._lock:
                 self._hosts.pop(session_id, None)
