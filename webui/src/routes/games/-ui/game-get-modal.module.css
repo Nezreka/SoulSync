@@ -509,6 +509,102 @@
   background: rgba(var(--success-rgb), 0.08);
 }
 
+.resultCardAuto {
+  border-color: rgba(var(--brand-rgb, var(--accent-rgb)), 0.72);
+  box-shadow: 0 0 0 1px rgba(var(--brand-rgb, var(--accent-rgb)), 0.45);
+}
+
+.rfBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line-a08);
+}
+
+.rfInput {
+  flex: 1 1 140px;
+  min-width: 110px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-a12);
+  background: rgb(var(--c12-rgb));
+  color: var(--text-1);
+  font-size: 12px;
+}
+
+.rfSelect {
+  min-height: 28px;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-a12);
+  background: rgb(var(--c12-rgb));
+  color: var(--text-1);
+  font-size: 11.5px;
+}
+
+.rfDirBtn {
+  min-width: 28px;
+  min-height: 28px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-a12);
+  background: var(--elev-a06);
+  color: var(--text-1);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.rfDirBtn:hover {
+  background: var(--elev-a12);
+}
+
+.ownedBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: rgba(var(--success-rgb), 0.1);
+  border: 1px solid rgba(var(--success-rgb), 0.3);
+  font-size: 12.5px;
+  color: var(--text-1);
+}
+
+.scorePill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: rgba(var(--brand-rgb, var(--accent-rgb)), 0.18);
+  color: var(--text-1);
+}
+
+.inlineTrack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  min-width: 110px;
+}
+
+.inlineTrackBar {
+  width: 100%;
+  height: 4px;
+  border-radius: var(--radius-pill);
+  background: var(--elev-a10);
+  overflow: hidden;
+}
+
+.inlineTrackFill {
+  height: 100%;
+  background: rgb(var(--success-rgb));
+  transition: width var(--dur-fast);
+}
+
 .resultMain {
   min-width: 0;
   flex: 1;

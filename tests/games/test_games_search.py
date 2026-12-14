@@ -274,6 +274,13 @@ def test_twisted_metal_ps1_rejects_tv_show_wrong_platform_and_sequels_while_keep
         ),
         GameSearchCandidate(
             source="torrent",
+            release_title="Twisted Metal 1, 2, 3, 4, and Small Brawl (PSX PS1) (Full Collection)",
+            ref_key="t:bundle",
+            download_url="magnet:?xt=urn:btih:bundle",
+            seeders=80,
+        ),
+        GameSearchCandidate(
+            source="torrent",
             release_title="Twisted Metal 2 (USA) PSX CHD",
             ref_key="t:tm2",
             download_url="magnet:?xt=urn:btih:tm2",
@@ -307,6 +314,7 @@ def test_twisted_metal_ps1_rejects_tv_show_wrong_platform_and_sequels_while_keep
     assert accepted_refs == ["s:psx-chd", "t:psx-bin"]
     assert "non-game" in (rejected["t:tv"] or "").lower()
     assert "different platform" in (rejected["t:ps2"] or "").lower()
+    assert "disc" in (rejected["t:bundle"] or "").lower()
     assert "does not match" in (rejected["t:tm2"] or "").lower()
 
 

@@ -47,10 +47,19 @@ _UNSAFE_EXTS = frozenset({
 })
 
 _SET_PACK_RE = re.compile(
-    r"(?i)\b(?:no[-.\s_]?intro|redump|rom\s*set|romset|full\s*set|complete\s*set|"
+    r"(?i)(?:\b(?:no[-.\s_]?intro|redump|rom\s*set|romset|full\s*set|complete\s*set|"
     r"complete\s*rom|goodset|good(?:snes|nes|gba|gbx|n64|gen)|all\s*roms|"
-    r"1g1r\s*(?:set|pack|collection)|full\s*collection|mega\s*pack)\b"
+    r"1g1r\s*(?:set|pack|collection)|full\s*collection|complete\s*collection|"
+    r"mega\s*pack|rom\s*pack|game\s*pack|series\s*pack|franchise\s*pack|"
+    r"complete\s*series|all\s*games|anthology|trilogy|quadrilogy|collection\s*pack)\b|"
+    # Multi-title numbered bundles like "Twisted Metal 1, 2, 3, 4", "1-4", "1 + 2 + 3", "1 & 2"
+    r"\b1\s*,\s*2\b|\b1\s*[-–]\s*[2-9]\b|\b1\s*[+&]\s*2\b|\b[2-9]\s*in\s*1\b|"
+    r"\(\s*(?:full|complete)\s+colle)"
 )
+
+# Standalone "collection" or "bundle" tag (applied only when the wanted game's own
+# title doesn't legitimately include the word, e.g. "Namco Museum Collection").
+_SOFT_BUNDLE_RE = re.compile(r"(?i)\b(?:collection|bundle|pack)\b")
 
 _BAD_DUMP_TITLE_RE = re.compile(r"\[(?:b\d*|h[^\]]*|t\d*|T[+-][^\]]*)\]", re.IGNORECASE)
 _CHD_HINT_RE = re.compile(r"(?i)(?:\.chd\b|\bchd\b)")
@@ -179,9 +188,16 @@ def search_words(text: str) -> str:
     return " ".join(_SEARCH_PUNCT_RE.sub(" ", raw).split()) or raw
 
 
-def detect_set_pack(title: str) -> bool:
-    """True when a release title describes a multi-game ROM set / pack."""
-    return bool(_SET_PACK_RE.search(str(title or "")))
+def detect_set_pack(title: str, *, game_name: str | None = None) -> bool:
+    """True when a release title describes a multi-game ROM set / franchise bundle."""
+    text = str(title or "")
+    if _SET_PACK_RE.search(text):
+        return True
+    if _SOFT_BUNDLE_RE.search(text):
+        # Don't flag when the game's own canonical name includes "Collection" / "Pack".
+        if not game_name or not _SOFT_BUNDLE_RE.search(str(game_name)):
+            return True
+    return False
 
 
 def detect_region(title: str) -> str | None:
@@ -301,6 +317,9 @@ def _has_wrong_sequel(release_title: str, game_name: str) -> bool:
             tail = rel_non_year[idx + 1 :]
             if tail:
                 nxt = tail[0]
+                # Multi-game numbered bundle like "Twisted Metal 1, 2, 3, 4"
+                if nxt == "1" and len(tail) >= 2 and tail[1] == "2":
+                    return True
                 # "Twisted Metal 2" / "Twisted Metal III" / "Twisted Metal 4" when wanted has no sequel number
                 if _SEQUEL_NUM_RE.match(nxt) and nxt not in wanted_nums:
                     # Don't confuse "Disc 2" / "Rev 2" / "Track 2" (already handled because nxt follows title directly)
@@ -442,7 +461,9 @@ def evaluate_and_rank_candidates(
             continue
         seen_refs.add(cand.ref_key)
 
-        cand.is_set_pack = cand.is_set_pack or detect_set_pack(cand.release_title)
+        cand.is_set_pack = cand.is_set_pack or detect_set_pack(
+            cand.release_title, game_name=game_name
+        )
         if cand.region is None:
             cand.region = detect_region(cand.release_title) or detect_region(cand.filename or "")
         if cand.format_hint is None:

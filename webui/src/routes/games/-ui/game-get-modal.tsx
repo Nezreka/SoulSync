@@ -122,7 +122,11 @@ export function GameGetModal({
   const [upgradePolicy, setUpgradePolicy] = useState('verified_and_chd');
   const [sourceStates, setSourceStates] = useState<Record<string, SourceSearchState>>({});
   const [searchQuery, setSearchQuery] = useState('');
+  const [resultFilter, setResultFilter] = useState('');
+  const [resultSort, setResultSort] = useState<'rank' | 'seeders' | 'size' | 'title'>('rank');
+  const [resultDir, setResultDir] = useState<'desc' | 'asc'>('desc');
   const [showRejected, setShowRejected] = useState<Record<string, boolean>>({});
+  const [autoPickedRef, setAutoPickedRef] = useState<string | null>(null);
   const [grabbingRef, setGrabbingRef] = useState<string | null>(null);
   const [grabbedRefs, setGrabbedRefs] = useState<Set<string>>(() => new Set());
   const [autoAllBusy, setAutoAllBusy] = useState(false);
@@ -134,7 +138,11 @@ export function GameGetModal({
     setRegionPref('');
     setUpgradePolicy('verified_and_chd');
     setSearchQuery(target.title);
+    setResultFilter('');
+    setResultSort('rank');
+    setResultDir('desc');
     setShowRejected({});
+    setAutoPickedRef(null);
     setSourceStates({});
     setGrabbingRef(null);
     setGrabbedRefs(new Set());
@@ -285,6 +293,7 @@ export function GameGetModal({
         if (autoGrab) {
           const best = list.find((c) => c.accepted);
           if (best) {
+            setAutoPickedRef(best.ref_key);
             await grabCandidate(best);
           } else {
             window.showToast?.(
@@ -309,18 +318,25 @@ export function GameGetModal({
   const runAutoBestAcrossSources = useCallback(async () => {
     if (!target || orderedSources.length === 0) return;
     setAutoAllBusy(true);
+    setAutoPickedRef(null);
     try {
-      // Search sources in Download Hierarchy order; grab the single best accepted
-      // candidate from the highest-priority source that has one.
-      let winner: GamesFileSearchCandidate | null = null;
+      // Video Get Modal parity: search every configured source in parallel, compare
+      // every accepted release by global server rank + Download Hierarchy priority,
+      // highlight the winning card, and grab the single best release.
       const results = await Promise.all(orderedSources.map((src) => searchSource(src, false)));
-      for (const list of results) {
-        const accepted = list.find((c) => c.accepted);
-        if (accepted) {
-          winner = accepted;
-          break;
+      let winner: GamesFileSearchCandidate | null = null;
+      let winnerRank = -Infinity;
+      results.forEach((list, srcIdx) => {
+        const hierarchyBonus = (orderedSources.length - srcIdx) * 18;
+        for (const cand of list) {
+          if (!cand.accepted) continue;
+          const composite = (cand.score || 0) + hierarchyBonus;
+          if (!winner || composite > winnerRank) {
+            winner = cand;
+            winnerRank = composite;
+          }
         }
-      }
+      });
       if (!winner) {
         window.showToast?.(
           'Auto: no accepted release matched your Games settings across configured sources',
@@ -328,7 +344,10 @@ export function GameGetModal({
         );
         return;
       }
-      await grabCandidate(winner);
+      const picked = winner as GamesFileSearchCandidate;
+      setAutoPickedRef(picked.ref_key);
+      window.showToast?.(`Auto-picked best release: ${picked.release_title}`, 'info');
+      await grabCandidate(picked);
     } finally {
       setAutoAllBusy(false);
     }
@@ -504,6 +523,20 @@ export function GameGetModal({
               </div>
             ) : null}
 
+            {target.owned ? (
+              <div className={styles.ownedBanner}>
+                <span>
+                  <strong>✓ In your library</strong> ·{' '}
+                  {ownedLabel({
+                    owned: Boolean(target.owned),
+                    roms_owned: target.romsOwned ?? 0,
+                    roms_total: target.romsTotal ?? 0,
+                  })}
+                </span>
+                <Badge tone="success">DAT Verified</Badge>
+              </div>
+            ) : null}
+
             <div className={styles.sec}>
               <div className={styles.secLabel}>Acquisition target</div>
               <div className={styles.targetChips}>
@@ -565,11 +598,37 @@ export function GameGetModal({
                   const rejectedList = st.candidates.filter((c) => !c.accepted);
                   const acceptedCount = acceptedList.length;
                   const showingRejected = Boolean(showRejected[src]);
-                  const visibleList = showingRejected
+                  const baseList = showingRejected
                     ? [...acceptedList, ...rejectedList]
                     : acceptedList.length > 0
                       ? acceptedList
                       : rejectedList;
+                  const rfNeedle = resultFilter.trim().toLowerCase();
+                  const filteredList = rfNeedle
+                    ? baseList.filter((c) =>
+                        [
+                          c.release_title,
+                          c.indexer_name ?? '',
+                          c.username ?? '',
+                          c.region ?? '',
+                          c.format_hint ?? '',
+                        ]
+                          .join(' ')
+                          .toLowerCase()
+                          .includes(rfNeedle),
+                      )
+                    : baseList;
+                  const dirSign = resultDir === 'asc' ? 1 : -1;
+                  const visibleList = [...filteredList].sort((a, b) => {
+                    if (a.accepted !== b.accepted) return a.accepted ? -1 : 1;
+                    if (resultSort === 'seeders')
+                      return ((a.seeders || 0) - (b.seeders || 0)) * dirSign;
+                    if (resultSort === 'size')
+                      return ((a.size_bytes || 0) - (b.size_bytes || 0)) * dirSign;
+                    if (resultSort === 'title')
+                      return a.release_title.localeCompare(b.release_title) * dirSign;
+                    return ((a.score || 0) - (b.score || 0)) * dirSign;
+                  });
                   const firstErr = st.errors?.[0];
                   const statusText =
                     st.status === 'searching'
@@ -629,17 +688,75 @@ export function GameGetModal({
                             </div>
                           ) : (
                             <>
-                              {visibleList.slice(0, 15).map((cand) => {
+                              <div className={styles.rfBar}>
+                                <input
+                                  type="search"
+                                  className={styles.rfInput}
+                                  value={resultFilter}
+                                  onChange={(e) => setResultFilter(e.target.value)}
+                                  placeholder="Filter by title, indexer, @user, region…"
+                                  aria-label={`Filter ${meta.label} releases`}
+                                />
+                                <select
+                                  className={styles.rfSelect}
+                                  value={resultSort}
+                                  aria-label={`Sort ${meta.label} releases`}
+                                  onChange={(e) =>
+                                    setResultSort(
+                                      e.target.value as 'rank' | 'seeders' | 'size' | 'title',
+                                    )
+                                  }
+                                >
+                                  <option value="rank">Sort: Best match</option>
+                                  <option value="seeders">Sort: Seeders</option>
+                                  <option value="size">Sort: Size</option>
+                                  <option value="title">Sort: Title</option>
+                                </select>
+                                <button
+                                  type="button"
+                                  className={styles.rfDirBtn}
+                                  aria-label="Reverse sort order"
+                                  title={resultDir === 'desc' ? 'Highest first' : 'Lowest first'}
+                                  onClick={() =>
+                                    setResultDir((d) => (d === 'desc' ? 'asc' : 'desc'))
+                                  }
+                                >
+                                  {resultDir === 'desc' ? '↓' : '↑'}
+                                </button>
+                              </div>
+                              {visibleList.length === 0 ? (
+                                <div className={styles.resultEmpty}>
+                                  No releases match "{resultFilter}".
+                                </div>
+                              ) : null}
+                              {visibleList.slice(0, 20).map((cand) => {
                                 const isGrabbed = grabbedRefs.has(cand.ref_key);
+                                const isAutoWin = autoPickedRef === cand.ref_key;
                                 const isBusy = grabbingRef === cand.ref_key;
+                                const liveDl =
+                                  isGrabbed &&
+                                  activeDownload &&
+                                  activeDownload.release_title === cand.release_title
+                                    ? activeDownload
+                                    : null;
                                 return (
                                   <div
                                     key={cand.ref_key}
-                                    className={`${styles.resultCard} ${!cand.accepted ? styles.resultCardRejected : ''} ${isGrabbed ? styles.resultCardGrabbed : ''}`}
+                                    className={`${styles.resultCard} ${!cand.accepted ? styles.resultCardRejected : ''} ${isGrabbed ? styles.resultCardGrabbed : ''} ${isAutoWin ? styles.resultCardAuto : ''}`}
                                   >
                                     <div className={styles.resultMain}>
-                                      <div className={styles.resultTitle}>{cand.release_title}</div>
+                                      <div
+                                        className={styles.resultTitle}
+                                        title={cand.release_title}
+                                      >
+                                        {cand.release_title}
+                                      </div>
                                       <div className={styles.resultBadges}>
+                                        {cand.accepted && cand.score > 0 ? (
+                                          <span className={styles.scorePill}>
+                                            Score {Math.round(cand.score)}
+                                          </span>
+                                        ) : null}
                                         {cand.indexer_name ? (
                                           <span>{cand.indexer_name}</span>
                                         ) : null}
@@ -659,7 +776,7 @@ export function GameGetModal({
                                           </Badge>
                                         ) : null}
                                         {cand.is_set_pack ? (
-                                          <Badge tone="warning">Set Pack</Badge>
+                                          <Badge tone="warning">Pack</Badge>
                                         ) : null}
                                         {!cand.accepted && cand.reject_reason ? (
                                           <Badge tone="danger">{cand.reject_reason}</Badge>
@@ -668,14 +785,31 @@ export function GameGetModal({
                                     </div>
                                     <div>
                                       {isGrabbed ? (
-                                        <Link
-                                          to="/active-downloads"
-                                          search={{ media: 'games' } as never}
-                                          className={styles.trackLink}
-                                          onClick={onClose}
-                                        >
-                                          In Downloads →
-                                        </Link>
+                                        <div className={styles.inlineTrack}>
+                                          {liveDl ? (
+                                            <>
+                                              <span className={styles.sourceStatus}>
+                                                {liveDl.status} · {Math.round(liveDl.progress)}%
+                                              </span>
+                                              <div className={styles.inlineTrackBar}>
+                                                <div
+                                                  className={styles.inlineTrackFill}
+                                                  style={{
+                                                    width: `${Math.min(100, Math.round(liveDl.progress))}%`,
+                                                  }}
+                                                />
+                                              </div>
+                                            </>
+                                          ) : null}
+                                          <Link
+                                            to="/active-downloads"
+                                            search={{ media: 'games' } as never}
+                                            className={styles.trackLink}
+                                            onClick={onClose}
+                                          >
+                                            Track on Downloads ↗
+                                          </Link>
+                                        </div>
                                       ) : (
                                         <Button
                                           size="sm"
