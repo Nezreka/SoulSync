@@ -27,7 +27,9 @@ describe('the game screen without a picture says why', () => {
     // nothing about controllers: they aren't the problem
     expect(screen.queryByText('Controller connected')).toBeNull();
     // the way out: where an admin installs it
-    expect(screen.getByRole('link', { name: 'Install the game host' }).getAttribute('href')).toBe(SETTINGS);
+    expect(screen.getByRole('link', { name: 'Install the game host' }).getAttribute('href')).toBe(
+      SETTINGS,
+    );
   });
 
   it('a missing core links to where cores are downloaded', () => {
@@ -43,6 +45,24 @@ describe('the game screen without a picture says why', () => {
     expect(screen.getByRole('link', { name: 'Open Games settings' }).getAttribute('href')).toBe(
       SETTINGS,
     );
+  });
+
+  it('a 3D system on a host without 3D says so, and where updates are', () => {
+    render(
+      <GameStageMessage
+        state="simulator"
+        unavailable="needs_3d"
+        message="PlayStation 2 games draw in 3D, and this server's game host can't render 3D yet."
+        controller="Controller connected"
+        settingsHref={SETTINGS}
+      />,
+    );
+    expect(screen.getByRole('alert').textContent).toBe('This game needs 3D rendering');
+    expect(screen.getByText(/PlayStation 2 games draw in 3D/)).toBeTruthy();
+    expect(screen.queryByText(/binary not present/)).toBeNull();
+    expect(
+      screen.getByRole('link', { name: 'Check for a game host update' }).getAttribute('href'),
+    ).toBe(SETTINGS);
   });
 
   it('a host that failed shows its own words', () => {

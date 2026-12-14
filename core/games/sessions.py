@@ -34,7 +34,7 @@ from typing import Any
 from core.games.bios import stage_verified_bios
 from core.games.clients import normalize_client_kind, require_play_capable
 from core.games.cores import GamesCoreManager
-from core.games.emu_host import EmuHostHandle, spawn_emu_host
+from core.games.emu_host import NO_HOST_REASON, EmuHostHandle, reason_code, spawn_emu_host
 from core.games.organization import clean_game_title, maybe_write_multidisc_m3u, sanitize_component
 from core.games.saves import GamesSaveManager
 from core.games.settings import GamesSettings
@@ -626,6 +626,11 @@ class GamesSessionManager:
         return {
             "session_id": session_id,
             "native_host": bool(host and host.is_native),
+            # why not, in words and as a code the play page titles (#black
+            # screen with "binary not present" while the host was there)
+            **({"unavailable_reason": host.unavailable_reason or NO_HOST_REASON,
+                "reason": reason_code(host.unavailable_reason)}
+               if host is not None and not host.is_native else {}),
             "ice_servers": self.settings.ice_servers(),
             "encode": host.encode_config() if host else None,
             "webrtc": {

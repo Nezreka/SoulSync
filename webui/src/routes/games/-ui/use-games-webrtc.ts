@@ -227,10 +227,11 @@ export function useGamesWebRtc({
         const cfg = await fetchGameWebRtcConfig(sessionId);
         if (cancelled) return;
         if (!cfg.native_host) {
+          // the server's own reason: a 3D system, a missing core, the host's
+          // start error. never a guess that the host isn't installed
           setStreamState('simulator');
-          setStatusMessage(
-            'Control simulator active (native soulsync-emu-host binary not present).',
-          );
+          setUnavailable(cfg.reason ?? 'no_host');
+          setStatusMessage(cfg.unavailable_reason ?? null);
           return;
         }
 

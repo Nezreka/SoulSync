@@ -56,6 +56,9 @@ class CoreSpec:
     default_run_ahead_frames: int = 1
     libretro_stem: str = ""
     notes: str = ""
+    # draws through OpenGL / Vulkan (RETRO_ENVIRONMENT_SET_HW_RENDER), never
+    # into a plain framebuffer: it needs a game host with 3D rendering
+    renders_3d: bool = False
 
 
 CORE_CATALOG: tuple[CoreSpec, ...] = (
@@ -103,6 +106,7 @@ CORE_CATALOG: tuple[CoreSpec, ...] = (
         supports_run_ahead=False,
         default_run_ahead_frames=0,
         libretro_stem="mupen64plus_next_libretro",
+        renders_3d=True,
     ),
     CoreSpec(
         core_id="gambatte",
@@ -203,6 +207,7 @@ CORE_CATALOG: tuple[CoreSpec, ...] = (
         supports_run_ahead=False,
         default_run_ahead_frames=0,
         libretro_stem="ppsspp_libretro",
+        renders_3d=True,
     ),
     CoreSpec(
         core_id="flycast",
@@ -214,6 +219,7 @@ CORE_CATALOG: tuple[CoreSpec, ...] = (
         supports_run_ahead=False,
         default_run_ahead_frames=0,
         libretro_stem="flycast_libretro",
+        renders_3d=True,
     ),
     CoreSpec(
         core_id="dolphin",
@@ -225,6 +231,7 @@ CORE_CATALOG: tuple[CoreSpec, ...] = (
         supports_run_ahead=False,
         default_run_ahead_frames=0,
         libretro_stem="dolphin_libretro",
+        renders_3d=True,
     ),
     CoreSpec(
         core_id="lrps2",
@@ -238,6 +245,7 @@ CORE_CATALOG: tuple[CoreSpec, ...] = (
         default_run_ahead_frames=0,
         libretro_stem="pcsx2_libretro",
         notes="x86-64 only; requires headless Vulkan GPU (ParaLLEl-GS) per §12.",
+        renders_3d=True,
     ),
 )
 

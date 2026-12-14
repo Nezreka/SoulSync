@@ -37,6 +37,13 @@ mode = core.rsplit("/", 1)[-1]
 if mode.startswith("fail"):
     print(json.dumps({"ok": False, "error": "failed to load core: bad core"}), flush=True)
     sys.exit(2)
+if mode.startswith("refuse3d"):
+    print(json.dumps({"ok": False, "error": "retro_load_game returned false",
+                      "caps": {"hw_render": ["opengl"]}}), flush=True)
+    sys.exit(2)
+if mode.startswith("refuse"):
+    print(json.dumps({"ok": False, "error": "retro_load_game returned false"}), flush=True)
+    sys.exit(2)
 if mode.startswith("crash"):
     sys.stderr.write("segfault in core init\n")
     sys.stderr.flush()
@@ -74,11 +81,11 @@ def _core(tmp_path: Path, name: str) -> str:
     return str(core)
 
 
-def _spawn(tmp_path: Path, core: str):
+def _spawn(tmp_path: Path, core: str, system_code: str = "snes", core_id: str = "snes9x"):
     return spawn_emu_host(
         session_id="s" * 32,
-        system_code="snes",
-        core_id="snes9x",
+        system_code=system_code,
+        core_id=core_id,
         core_path=core,
         rom_launch_path=str(tmp_path / "game.sfc"),
         serialization_verified=True,
@@ -219,3 +226,25 @@ def test_the_env_override_wins(tmp_path, monkeypatch):
     monkeypatch.setenv("SOULSYNC_EMU_HOST_BIN", str(custom))
     assert resolve_emu_host_binary() == custom
 
+
+
+def test_a_3d_core_on_a_host_without_3d_says_so(fake_host, tmp_path):
+    """FF X on PS2 showed "binary not present": the host was there, the
+    core just can't draw without OpenGL / Vulkan"""
+    h = _spawn(tmp_path, _core(tmp_path, "refuse_core.so"), system_code="ps2", core_id="lrps2")
+    assert not h.is_native
+    assert "PlayStation 2 games draw in 3D" in h.unavailable_reason
+    offer = h.negotiate_webrtc_offer("v=0")
+    assert offer["reason"] == "needs_3d"
+
+
+def test_a_2d_core_that_refuses_the_game_keeps_its_own_words(fake_host, tmp_path):
+    h = _spawn(tmp_path, _core(tmp_path, "refuse_core.so"))
+    assert "retro_load_game returned false" in h.unavailable_reason
+    assert h.negotiate_webrtc_offer("v=0")["reason"] == "host_failed"
+
+
+def test_a_host_with_3d_that_still_fails_is_not_called_3d_less(fake_host, tmp_path):
+    h = _spawn(tmp_path, _core(tmp_path, "refuse3d_core.so"), system_code="ps2", core_id="lrps2")
+    assert "retro_load_game returned false" in h.unavailable_reason
+    assert h.negotiate_webrtc_offer("v=0")["reason"] == "host_failed"

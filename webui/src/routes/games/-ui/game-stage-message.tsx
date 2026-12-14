@@ -11,7 +11,14 @@ import type { WebRtcStreamState } from './use-games-webrtc';
 const TITLES: Record<GameHostUnavailable, string> = {
   no_host: "This server can't run games yet",
   no_core: "This system's emulator isn't downloaded",
+  needs_3d: 'This game needs 3D rendering',
   host_failed: "The game couldn't start",
+};
+
+const LINKS: Record<Exclude<GameHostUnavailable, 'host_failed'>, string> = {
+  no_host: 'Install the game host',
+  no_core: 'Open Games settings',
+  needs_3d: 'Check for a game host update',
 };
 
 export function gameStageTitle(
@@ -45,9 +52,9 @@ export function GameStageMessage({
         {gameStageTitle(state, unavailable)}
       </strong>
       {state !== 'connecting' && message ? <span>{message}</span> : null}
-      {unavailable === 'no_core' || unavailable === 'no_host' ? (
+      {unavailable && unavailable !== 'host_failed' ? (
         <a href={settingsHref} data-nav>
-          {unavailable === 'no_host' ? 'Install the game host' : 'Open Games settings'}
+          {LINKS[unavailable]}
         </a>
       ) : null}
       {state === 'connecting' || !unavailable ? <span>{controller}</span> : null}

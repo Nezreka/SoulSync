@@ -108,6 +108,8 @@ def test_bios_smart_detection_root_alt_names_rom_signature_zip_and_upload(
     staged = stage_verified_bios("ps2", bios_root, tmp_path / "stage_ps2")
     assert len(staged) == 1
     assert staged[0].name == "scph39001.bin"
+    # where the PS2 core reads it: <system>/pcsx2/bios, not the folder's top
+    assert staged[0] == tmp_path / "stage_ps2" / "pcsx2" / "bios" / "scph39001.bin"
 
     # Upload endpoint helper verifies valid dumps and rejects bad ones with MD5
     up_res = upload_user_bios_files(
@@ -272,6 +274,10 @@ def test_webrtc_signaling_and_hls_segment_serving(
     cfg = client.get(f"/api/games/sessions/{sid}/webrtc/ice-config")
     assert cfg.status_code == 200
     assert cfg.get_json()["webrtc"]["data_channel"]["ordered"] is False
+    # a session on the simulator says why, so the page never guesses
+    assert cfg.get_json()["native_host"] is False
+    assert cfg.get_json()["reason"] in ("no_host", "no_core", "needs_3d", "host_failed")
+    assert cfg.get_json()["unavailable_reason"]
 
     bad_offer = client.post(f"/api/games/sessions/{sid}/webrtc/offer", json={})
     assert bad_offer.status_code == 400

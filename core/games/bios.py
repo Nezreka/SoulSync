@@ -72,6 +72,9 @@ class SystemBiosSpec:
     files: tuple[BiosFileSpec, ...]
     any_verified_satisfies: bool = False
     folder_aliases: tuple[str, ...] = ()
+    # where its core looks inside the system folder it's given: the PS2 core
+    # (pcsx2_libretro) reads pcsx2/bios, Flycast reads dc. "" is the folder
+    core_dir: str = ""
 
 
 # Expected BIOS filenames and verified MD5 hashes (documentation ONLY — never content).
@@ -128,6 +131,7 @@ SYSTEM_BIOS_SPECS: dict[str, SystemBiosSpec] = {
         system_code="ps2",
         subfolder="PS2",
         any_verified_satisfies=True,
+        core_dir="pcsx2/bios",
         folder_aliases=("ps2", "playstation 2", "pcsx2", "lrps2"),
         files=(
             BiosFileSpec(
@@ -164,6 +168,7 @@ SYSTEM_BIOS_SPECS: dict[str, SystemBiosSpec] = {
     "dc": SystemBiosSpec(
         system_code="dc",
         subfolder="DC",
+        core_dir="dc",
         folder_aliases=("dc", "dreamcast", "sega dreamcast"),
         files=(
             BiosFileSpec(
@@ -876,7 +881,7 @@ def stage_verified_bios(
     root_path = Path(bios_root)
     entries = _scan_bios_root(root_path)
     entries_by_rel = {e.rel_path: e for e in entries}
-    dest_dir = Path(staging_dir)
+    dest_dir = Path(staging_dir) / spec.core_dir if spec.core_dir else Path(staging_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
     staged: list[Path] = []
 

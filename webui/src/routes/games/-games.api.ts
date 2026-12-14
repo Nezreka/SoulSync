@@ -844,6 +844,9 @@ export async function leaveGameWatch(sessionId: string): Promise<{ session: Game
 export function fetchGameWebRtcConfig(sessionId: string): Promise<{
   session_id: string;
   native_host: boolean;
+  /** why there's no native host for this session, when there isn't */
+  unavailable_reason?: string;
+  reason?: GameHostUnavailable;
   ice_servers: RTCIceServer[];
   encode: Record<string, unknown> | null;
   webrtc: {
@@ -859,7 +862,7 @@ export function fetchGameWebRtcConfig(sessionId: string): Promise<{
 
 /** why a session can't stream: no game host on this server, the system's
  *  core not downloaded, or the host failed to start (its own words in error) */
-export type GameHostUnavailable = 'no_host' | 'no_core' | 'host_failed';
+export type GameHostUnavailable = 'no_host' | 'no_core' | 'needs_3d' | 'host_failed';
 
 export interface GameWebRtcAnswer {
   ok: boolean;

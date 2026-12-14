@@ -220,7 +220,7 @@ class EmuHostHandle:
                 "ok": False,
                 "simulated": True,
                 "error": self.unavailable_reason or NO_HOST_REASON,
-                "reason": _reason_code(self.unavailable_reason),
+                "reason": reason_code(self.unavailable_reason),
             }
         return self.send_rpc(
             "webrtc_offer",
@@ -404,12 +404,31 @@ NO_HOST_REASON = (
 )
 NO_CORE_REASON = "The emulator core for this system isn't downloaded. Get it in Games settings."
 
+_SYSTEM_WORDS = {
+    "ps2": "PlayStation 2", "n64": "Nintendo 64", "dc": "Dreamcast",
+    "gc": "GameCube", "psp": "PSP",
+}
 
-def _reason_code(reason: str) -> str:
+
+def needs_3d_reason(system_code: str) -> str:
+    """the words for a 3D system on a host that can't render one"""
+    name = _SYSTEM_WORDS.get(str(system_code or "").lower(), "This system's")
+    games = f"{name} games" if name != "This system's" else "This system's games"
+    return (f"{games} draw in 3D, and this server's game host can't render 3D yet. "
+            "Update the game host in Games settings, under Emulation & BIOS, when a new one is out.")
+
+
+# the host's words when a core wouldn't take the game
+_LOAD_REFUSED = "retro_load_game returned false"
+
+
+def reason_code(reason: str) -> str:
     if not reason or reason == NO_HOST_REASON:
         return "no_host"
     if reason == NO_CORE_REASON:
         return "no_core"
+    if "can't render 3D" in reason:
+        return "needs_3d"
     return "host_failed"
 
 
@@ -435,6 +454,23 @@ _WINDOWS_EXIT = {
     0xC0000005: "it crashed (access violation)",
     0xC0000409: "it crashed (stack buffer overrun)",
 }
+
+
+def _core_renders_3d(core_id: str) -> bool:
+    from core.games.cores import get_core_spec
+
+    spec = get_core_spec(core_id)
+    return bool(spec and spec.renders_3d)
+
+
+def _host_has_3d(first_line: str) -> bool:
+    """a host with 3D rendering says so in its answer ({"caps": {"hw_render": [...]}})"""
+    try:
+        got = json.loads(first_line) if first_line else None
+    except ValueError:
+        return False
+    caps = got.get("caps") if isinstance(got, dict) else None
+    return bool(isinstance(caps, dict) and caps.get("hw_render"))
 
 
 def _host_exit_reason(proc: subprocess.Popen, tail: deque, first_line: str = "") -> str:
@@ -560,6 +596,10 @@ def spawn_emu_host(
                         # its last stderr words read before they're quoted
                         drain.join(2.0)
                         reason = _host_exit_reason(proc, tail, first)
+                        # a 3D core refuses the game on a host that has no 3D
+                        # to give it: say that, not the core's bare refusal
+                        if _LOAD_REFUSED in reason and _core_renders_3d(core_id) and not _host_has_3d(first):
+                            reason = needs_3d_reason(system_code)
                     else:
                         proc.kill()
                         try:
