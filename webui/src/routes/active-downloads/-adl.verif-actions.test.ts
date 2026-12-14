@@ -191,13 +191,25 @@ describe('nothing destructive happens without a confirmation', () => {
 // ── Single actions ────────────────────────────────────────────────────────
 
 describe('single unverified actions', () => {
-  it('fills the player before requesting playback', async () => {
+  it('fills the player before requesting playback and tags review plays so stats ignore them', async () => {
     ok('/api/verification/:id/play');
     await unverifiedPlay(dl(), '42');
     expect(window.setTrackInfo).toHaveBeenCalledWith(
-      expect.objectContaining({ title: 'Xtal', artist: 'Aphex Twin', is_library: true }),
+      expect.objectContaining({
+        title: 'Xtal',
+        artist: 'Aphex Twin',
+        is_library: true,
+        play_context: { type: 'review' },
+      }),
     );
     expect(window.startAudioPlayback).toHaveBeenCalled();
+  });
+
+  it('omits review play_context when playing a normal verified download row', async () => {
+    ok('/api/verification/:id/play');
+    await unverifiedPlay(dl(), '42', { review: false });
+    const info = vi.mocked(window.setTrackInfo!).mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(info.play_context).toBeUndefined();
   });
 
   it('hides the loader and says so when playback fails', async () => {
@@ -216,11 +228,14 @@ describe('single unverified actions', () => {
     );
   });
 
-  it('streams a comparison candidate and releases the busy flag', async () => {
+  it('streams a comparison candidate with review context and releases the busy flag', async () => {
     ok('/api/verification/:id/compare-stream', { success: true, result: { filename: 'a.mp3' } });
     const setBusy = vi.fn();
     await unverifiedCompare('42', setBusy);
-    expect(window.startStream).toHaveBeenCalledWith({ filename: 'a.mp3' });
+    expect(window.startStream).toHaveBeenCalledWith({
+      filename: 'a.mp3',
+      play_context: { type: 'review' },
+    });
     expect(setBusy).toHaveBeenNthCalledWith(1, true);
     expect(setBusy).toHaveBeenLastCalledWith(false);
   });
@@ -254,19 +269,26 @@ describe('single unverified actions', () => {
 });
 
 describe('single quarantine actions', () => {
-  it('marks the player title as quarantined', async () => {
+  it('marks the player title as quarantined and tags quarantine play_context so stats ignore it', async () => {
     // So it cannot be mistaken for the imported copy.
     ok('/api/quarantine/:id/play');
     await quarantinePlayEntry(entry());
     expect(window.setTrackInfo).toHaveBeenCalledWith(
-      expect.objectContaining({ title: 'Xtal (quarantined)' }),
+      expect.objectContaining({
+        title: 'Xtal (quarantined)',
+        play_context: { type: 'quarantine' },
+      }),
     );
   });
 
-  it('names the track it is searching for', async () => {
-    ok('/api/quarantine/:id/compare-stream', { success: true, result: {} });
+  it('names the track it is searching for and tags quarantine compare stream context', async () => {
+    ok('/api/quarantine/:id/compare-stream', { success: true, result: { filename: 'cmp.flac' } });
     await quarantineCompare(entry(), vi.fn());
     expect(toasts[0].message).toContain('Xtal');
+    expect(window.startStream).toHaveBeenCalledWith({
+      filename: 'cmp.flac',
+      play_context: { type: 'quarantine' },
+    });
   });
 
   it('opens the audit modal for a never-imported file', async () => {

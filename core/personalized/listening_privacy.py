@@ -15,7 +15,9 @@ history.
 
 a playlist can do the same for itself ("don't count plays from this
 playlist", mirrored_playlists.private_plays): a play that says it came from
-one is kept out the same way (private_context).
+one is kept out the same way (private_context). verification plays from
+quarantine or unverified review are kept out the same way so checking whether
+a downloaded file is the right song never pollutes stats or scrobbles.
 """
 
 from __future__ import annotations
@@ -155,13 +157,23 @@ def playlist_of(context: Any) -> Optional[int]:
     return pid if pid and pid > 0 else None
 
 
+NON_COUNTING_CONTEXT_TYPES = frozenset({"quarantine", "review"})
+
+
 def private_context(database, profile_id: Any, context: Any) -> bool:
-    """a play started from a playlist set to "don't count plays from this
-    playlist" (a sleep or a kids playlist): kept out like a private session.
+    """a play that must stay out of listening history, stats and scrobbles:
+    - a quarantine or review playback (checking whether a downloaded file is
+      the right song), or
+    - a play started from a playlist set to "don't count plays from this
+      playlist" (a sleep or a kids playlist).
 
     only a playlist this profile can open counts (its own, or one shared with
     it), so a made-up id can't be used to ask about someone else's. can't
     tell: the play counts, as before the switch existed."""
+    if isinstance(context, dict):
+        ctx_type = str(context.get("type") or "").strip().lower()
+        if ctx_type in NON_COUNTING_CONTEXT_TYPES:
+            return True
     playlist_id = playlist_of(context)
     if playlist_id is None:
         return False
