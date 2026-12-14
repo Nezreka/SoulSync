@@ -296,7 +296,7 @@
             : '/api/video/detail/' + o.kind + '/' + o.id;
         fetch(url, { headers: { Accept: 'application/json' } })
             .then(function (r) { return r.ok ? r.json() : null; })
-            .then(function (d) { if (modalEl && d) fill(d, o); })
+            .then(function (d) { if (modalEl === ov && d) fill(d, o); })
             .catch(function () { /* keep the title-only shell */ });
     }
 
@@ -628,16 +628,18 @@
             renderOwned(d);
         }
         updateFooter();
-        // Wishlist state — a movie already on the wishlist flips the footer
+        // Wishlist state — a wishlisted movie updates the plan and flips the footer
         // button to '✓ Already in Wishlist'; a show's wishlisted episodes get
         // badged + de-selected (re-adding them is a silent no-op).
         if (d.tmdb_id) {
+            var current = modalEl;
             postJSON('/api/video/wishlist/check',
                 o.kind === 'movie' ? { movie_ids: [d.tmdb_id] } : { show_tmdb_id: d.tmdb_id })
                 .then(function (res) {
-                    if (!res || !res.success || !modalState || !modalEl) return;
+                    if (!res || !res.success || !modalState || modalEl !== current) return;
                     if (o.kind === 'movie') {
                         modalState.wished = (res.movies || []).indexOf(Number(d.tmdb_id)) > -1;
+                        renderPlan(d, o, modalState.wished);
                         updateFooter();
                     } else {
                         var set = {};
@@ -653,7 +655,7 @@
         if (o && o.startDownload && o.kind === 'show') enterDownload(modalEl, o);
     }
 
-    function renderPlan(d, o) {
+    function renderPlan(d, o, wished) {
         var box = modalEl && modalEl.querySelector('[data-vgm-plan]'); if (!box) return;
         function metric(label, value, cls) {
             return '<span class="vgm-plan-metric ' + (cls || '') + '">' +
@@ -661,13 +663,23 @@
                 '<span class="vgm-plan-label">' + esc(label) + '</span></span>';
         }
         if (o.kind === 'movie') {
-            var owned = !!d.owned;
-            var f = d.file || {};
-            var bits = [resLabel(f.resolution), f.quality].filter(Boolean).join(' · ');
+            var title = 'Ready to get', hint = 'Add it to the wishlist or open the download picker';
+            var badge = metric('wanted', '+', 'vgm-plan-want');
+            if (d.owned) {
+                var f = d.file || {};
+                var bits = [resLabel(f.resolution), f.quality].filter(Boolean).join(' · ');
+                title = 'Library copy';
+                hint = 'Re-download or search for an upgrade' + (bits ? ' · ' + esc(bits) : '');
+                badge = metric('owned', '✓', 'vgm-plan-ok');
+            } else if (wished) {
+                title = 'On Wishlist';
+                hint = 'You can still choose a release';
+                badge = metric('wishlisted', '✓', 'vgm-plan-ok');
+            }
             box.innerHTML = '<div class="vgm-plan-copy">' +
-                '<span class="vgm-plan-k">' + (owned ? 'Library copy' : 'Ready to get') + '</span>' +
-                '<span class="vgm-plan-v">' + (owned ? ('Re-download or search for an upgrade' + (bits ? ' · ' + esc(bits) : '')) : 'Add it to the wishlist or open the download picker') + '</span>' +
-                '</div>' + metric(owned ? 'owned' : 'wanted', owned ? '✓' : '+', owned ? 'vgm-plan-ok' : 'vgm-plan-want');
+                '<span class="vgm-plan-k">' + title + '</span>' +
+                '<span class="vgm-plan-v">' + hint + '</span>' +
+                '</div>' + badge;
             box.hidden = false;
             return;
         }
