@@ -180,11 +180,46 @@ def expired_wishes(conn, profile_ids: Iterable[int], *, now: Optional[datetime] 
     expired = []
     for row_id, track_id, added in wishes:
         attempt = attempts.get(track_id) if track_id else None
-        if attempt is None or added is None or attempt["at"] > cutoff:
+        if attempt is None:
+            # an automatic row from before attempts were remembered (#2725):
+            # nothing would ever end it, and every Wishlist run searched it.
+            # past its window it goes; the reconcile asks again when it's due
+            if track_id and added is not None and added <= cutoff:
+                expired.append(row_id)
+            continue
+        if added is None or attempt["at"] > cutoff:
             continue
         if abs((added - attempt["at"]).total_seconds()) <= 600:
             expired.append(row_id)
     return expired
+
+
+def settle_refused(conn, track_id: int, *, now: Optional[datetime] = None) -> int:
+    """An automatic upgrade attempt whose search found only copies no better
+    than the file (the start gate refused them all) is over: its Wishlist rows
+    step aside now instead of being searched on every Wishlist run until the
+    window ends, and the track's wait doubles (#2725). A row a person asked
+    for (Enhance Quality, added well apart from the attempt) stays.
+    Returns the rows removed."""
+    track_id = int(track_id)
+    row = conn.execute(f"SELECT {COLUMN} FROM lib2_tracks WHERE id = ?", (track_id,)).fetchone()
+    if row is None:
+        return 0
+    attempt = read(row[0])
+    removed = 0
+    for wid, source_info, added in conn.execute(
+            "SELECT id, source_info, date_added FROM wishlist_tracks "
+            "WHERE source_info LIKE '%upgrade_check%'").fetchall():
+        if is_upgrade_wish(source_info) != track_id:
+            continue
+        made_at = _parse(added)
+        automatic = attempt is None or (
+            made_at is not None and abs((made_at - attempt["at"]).total_seconds()) <= 600)
+        if automatic:
+            conn.execute("DELETE FROM wishlist_tracks WHERE id = ?", (int(wid),))
+            removed += 1
+    stamp_tracks(conn, [track_id], now=now)
+    return removed
 
 
 def upgrade_basis(conn, track_id: int) -> Optional[Dict[str, Any]]:
@@ -245,5 +280,6 @@ def candidate_refusal(basis: Optional[Dict[str, Any]], candidate: Any, *,
 __all__ = [
     "COLUMN", "MAX_WAIT_DAYS", "SAME_SOURCE_DAYS", "WINDOW_HOURS",
     "candidate_refusal", "due_tracks", "expired_wishes", "is_due", "is_upgrade_wish",
+    "settle_refused",
     "next_stamp", "read", "stamp_tracks", "upgrade_basis", "wait_days",
 ]

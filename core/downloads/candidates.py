@@ -659,6 +659,7 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
 
     # what an upgrade has to beat, worked out once on the first candidate
     upgrade_basis = _UNSET_BASIS
+    upgrade_refusals = 0
     # Endpoint fallback happens WITHIN each ranked release slot. A failed
     # fetch may use another indexer, without spending extra candidate slots.
     walk = []
@@ -766,6 +767,7 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
             if refusal:
                 logger.info("[Modal Worker] Skipping %s for the upgrade: %s", source_key, refusal)
                 _note_start_failure(task_id, refusal)
+                upgrade_refusals += 1
                 continue
 
         # a source with a download cooldown that can't start a track now
@@ -1315,4 +1317,20 @@ def attempt_download_with_candidates(task_id, candidates, track, batch_id=None,
 
     # All candidates failed
     logger.error(f"[Modal Worker] All {len(candidates)} candidates failed for '{track.name}'")
+    # #2725: an automatic upgrade whose search turned up only copies no
+    # better than the file is done for now: its row leaves the Wishlist and
+    # the track waits longer, instead of the same search every Wishlist run
+    if server_upgrade_intent is not None and upgrade_refusals and not user_manual_pick:
+        try:
+            from core.library2 import upgrade_attempts
+            _conn = deps.get_database()._get_connection()
+            try:
+                removed = upgrade_attempts.settle_refused(_conn, server_upgrade_intent.track_id)
+                _conn.commit()
+            finally:
+                _conn.close()
+            logger.info("[Modal Worker] Upgrade for '%s' found nothing better: %d wishlist row(s) "
+                        "step aside until its next turn", track.name, removed)
+        except Exception as e:  # noqa: BLE001 - the next run asks again, as before
+            logger.debug("upgrade attempt settle failed: %s", e)
     return False
