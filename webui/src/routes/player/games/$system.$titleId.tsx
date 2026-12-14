@@ -211,7 +211,7 @@ function PlayerGameDetailPage() {
                 className={k.btn}
                 data-nav
               >
-                {liveSession.coop_supported ? 'Watch or Join Co-op' : 'Watch Live'}
+                {liveSession.coop_available ? 'Watch or Join Co-op' : 'Watch Live'}
               </PlayerLink>
             ) : null}
             <button

@@ -499,7 +499,7 @@ function PlayerHome() {
         gamesCat.data.live_sessions.map((sess) => ({
           key: `glive:${sess.id}`,
           title: sess.game_name,
-          subtitle: `${sess.system.toUpperCase()} · ${sess.viewer_count} watching${sess.coop_supported ? ' · Co-op' : ''}`,
+          subtitle: `${sess.system_code.toUpperCase()} · ${sess.viewer_count} watching${sess.coop_available ? ' · Co-op' : ''}`,
           art: remoteImage(sess.boxart_url),
           href: `/player/games/watch/${encodeURIComponent(sess.id)}`,
           shape: 'wide' as const,

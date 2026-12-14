@@ -2429,17 +2429,17 @@ export interface PlayerLiveGameSession {
   id: string;
   game_id: number;
   game_name: string;
-  system: string;
+  system_code: string;
+  system_name?: string;
   core_id: string;
   host_profile_id: number;
-  controller_profile_id: number;
-  status: string;
+  driver_profile_id: number;
   state: string;
   hls_url: string | null;
   viewer_count: number;
-  coop_supported: boolean;
-  max_players_offline: number;
-  coop_players?: Array<{ profile_id: number; port: number }>;
+  coop_available: boolean;
+  max_players: number;
+  slots?: Record<string, { profile_id: number; client_kind: string; local: boolean }>;
   started_at: string;
   boxart_url: string | null;
 }

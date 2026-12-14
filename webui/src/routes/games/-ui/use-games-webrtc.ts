@@ -85,9 +85,9 @@ interface DualRumbleActuator {
   ) => Promise<string>;
 }
 
-function quantizeAxis(v: number | undefined): number {
+function quantizeAxis(v: number | undefined, deadzone = 0.08): number {
   const clamped = Math.max(-1, Math.min(1, v ?? 0));
-  if (Math.abs(clamped) < 0.08) return 0; // deadzone
+  if (Math.abs(clamped) < deadzone) return 0; // deadzone
   return Math.round(clamped * 32767);
 }
 
@@ -95,11 +95,17 @@ export function useGamesWebRtc({
   sessionId,
   handoffEpoch,
   slot = 1,
+  gamepadIndex = null,
+  deadzone = 0.08,
+  rumbleEnabled = true,
   videoRef,
 }: {
   sessionId: string;
   handoffEpoch: number;
   slot?: number;
+  gamepadIndex?: number | null;
+  deadzone?: number;
+  rumbleEnabled?: boolean;
   videoRef: RefObject<HTMLVideoElement | null>;
 }) {
   const [streamState, setStreamState] = useState<WebRtcStreamState>('connecting');
@@ -111,6 +117,12 @@ export function useGamesWebRtc({
   epochRef.current = handoffEpoch;
   const slotRef = useRef(slot);
   slotRef.current = slot;
+  const padIndexRef = useRef(gamepadIndex);
+  padIndexRef.current = gamepadIndex;
+  const deadzoneRef = useRef(deadzone);
+  deadzoneRef.current = deadzone;
+  const rumbleRef = useRef(rumbleEnabled);
+  rumbleRef.current = rumbleEnabled;
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof RTCPeerConnection === 'undefined') {
@@ -157,39 +169,52 @@ export function useGamesWebRtc({
       let axes: [number, number, number, number] = [0, 0, 0, 0];
       let hasPad = false;
       const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
-      for (const pad of pads) {
-        if (!pad || !pad.connected) continue;
+      const preferred =
+        padIndexRef.current !== null && padIndexRef.current !== undefined
+          ? pads[padIndexRef.current]
+          : null;
+      const chosen =
+        preferred && preferred.connected
+          ? preferred
+          : (Array.from(pads).find((p) => Boolean(p && p.connected)) ?? null);
+      if (chosen) {
         hasPad = true;
         for (const [gpIdx, retroBit] of GAMEPAD_TO_RETRO_BIT) {
-          if (pad.buttons[gpIdx]?.pressed) mask |= 1 << retroBit;
+          if (chosen.buttons[gpIdx]?.pressed) mask |= 1 << retroBit;
         }
+        const dz = deadzoneRef.current;
         axes = [
-          quantizeAxis(pad.axes[0]),
-          quantizeAxis(pad.axes[1]),
-          quantizeAxis(pad.axes[2]),
-          quantizeAxis(pad.axes[3]),
+          quantizeAxis(chosen.axes[0], dz),
+          quantizeAxis(chosen.axes[1], dz),
+          quantizeAxis(chosen.axes[2], dz),
+          quantizeAxis(chosen.axes[3], dz),
         ];
-        break;
       }
       return { mask, axes, pad: hasPad };
     };
 
     const triggerRumble = (strong: number, weak: number) => {
+      if (!rumbleRef.current) return;
       const pads = typeof navigator.getGamepads === 'function' ? navigator.getGamepads() : [];
-      for (const pad of pads) {
-        if (!pad?.connected) continue;
-        const actuator = (pad as Gamepad & { vibrationActuator?: DualRumbleActuator })
-          .vibrationActuator;
-        if (actuator?.playEffect) {
-          void actuator
-            .playEffect('dual-rumble', {
-              duration: 120,
-              strongMagnitude: Math.max(0, Math.min(1, strong)),
-              weakMagnitude: Math.max(0, Math.min(1, weak)),
-            })
-            .catch(() => {});
-          break;
-        }
+      const preferred =
+        padIndexRef.current !== null && padIndexRef.current !== undefined
+          ? pads[padIndexRef.current]
+          : null;
+      const chosen =
+        preferred && preferred.connected
+          ? preferred
+          : (Array.from(pads).find((p) => Boolean(p && p.connected)) ?? null);
+      if (!chosen) return;
+      const actuator = (chosen as Gamepad & { vibrationActuator?: DualRumbleActuator })
+        .vibrationActuator;
+      if (actuator?.playEffect) {
+        void actuator
+          .playEffect('dual-rumble', {
+            duration: 120,
+            strongMagnitude: Math.max(0, Math.min(1, strong)),
+            weakMagnitude: Math.max(0, Math.min(1, weak)),
+          })
+          .catch(() => {});
       }
     };
 

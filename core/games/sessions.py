@@ -63,8 +63,13 @@ IDLE_RETURN_SECONDS = 60.0
 QUICK_ACTIONS = (
     {"id": "ask_help", "label": "Ask for help"},
     {"id": "can_help", "label": "I can help"},
-    {"id": "gg", "label": "GG!"},
+    {"id": "pass_ctrl", "label": "Pass the controller!"},
+    {"id": "coop", "label": "Co-op?"},
     {"id": "nice", "label": "Nice move!"},
+    {"id": "clutch", "label": "Clutch!"},
+    {"id": "watch_out", "label": "Watch out!"},
+    {"id": "save_it", "label": "Save it!"},
+    {"id": "gg", "label": "GG!"},
 )
 
 

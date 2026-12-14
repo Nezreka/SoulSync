@@ -448,7 +448,7 @@ function PlayerGamesPage() {
                       className={k.btn}
                       data-nav
                     >
-                      {activeSpotlightLive.coop_supported ? 'Watch or Join Co-op' : 'Watch Live'}
+                      {activeSpotlightLive.coop_available ? 'Watch or Join Co-op' : 'Watch Live'}
                     </PlayerLink>
                   ) : null}
                   <PlayerLink
@@ -498,7 +498,7 @@ function PlayerGamesPage() {
                 {liveSessions.map((sess) => (
                   <article key={sess.id} className={g.liveCard}>
                     <div className={g.liveTop}>
-                      <span className={g.liveBadge}>● LIVE · {sess.system.toUpperCase()}</span>
+                      <span className={g.liveBadge}>● LIVE · {sess.system_code.toUpperCase()}</span>
                       <span
                         style={{ fontSize: 'calc(var(--u) * 0.78)', color: 'var(--pl-text-3)' }}
                       >
@@ -510,8 +510,8 @@ function PlayerGamesPage() {
                         {sess.game_name}
                       </div>
                       <div style={{ fontSize: 'calc(var(--u) * 0.8)', color: 'var(--pl-text-2)' }}>
-                        {sess.coop_supported
-                          ? `Up to ${sess.max_players_offline || 2}P co-op · Live chat & handoff`
+                        {sess.coop_available
+                          ? `Up to ${sess.max_players || 2}P co-op · Live chat & handoff`
                           : 'Spectator stream · Live chat & controller handoff'}
                       </div>
                     </div>
@@ -522,10 +522,10 @@ function PlayerGamesPage() {
                         data-nav
                       >
                         <PlayIcon />
-                        {sess.coop_supported ? 'Watch / Join Co-op' : 'Watch Live'}
+                        {sess.coop_available ? 'Watch / Join Co-op' : 'Watch Live'}
                       </PlayerLink>
                       <PlayerLink
-                        href={`/player/games/${encodeURIComponent(sess.system)}/${sess.game_id}`}
+                        href={`/player/games/${encodeURIComponent(sess.system_code)}/${sess.game_id}`}
                         className={k.btn}
                         data-nav
                       >

@@ -106,6 +106,8 @@ import { Route as PlayerMusicArtistArtistIdRouteImport } from './routes/player/m
 import { Route as PlayerMusicAlbumAlbumIdRouteImport } from './routes/player/music/album.$albumId'
 import { Route as PlayerMoviesStudioNameRouteImport } from './routes/player/movies/studio.$name'
 import { Route as PlayerMoviesCollectionCollectionIdRouteImport } from './routes/player/movies/collection.$collectionId'
+import { Route as PlayerGamesWatchSessionIdRouteImport } from './routes/player/games/watch.$sessionId'
+import { Route as PlayerGamesPlayGameIdRouteImport } from './routes/player/games/play.$gameId'
 import { Route as PlayerGamesSystemTitleIdRouteImport } from './routes/player/games/$system.$titleId'
 import { Route as PlayerTvShowIdEpisodeEpisodeIdRouteImport } from './routes/player/tv/$showId_.episode.$episodeId'
 
@@ -598,6 +600,17 @@ const PlayerMoviesCollectionCollectionIdRoute =
     path: '/movies/collection/$collectionId',
     getParentRoute: () => PlayerRouteRoute,
   } as any)
+const PlayerGamesWatchSessionIdRoute =
+  PlayerGamesWatchSessionIdRouteImport.update({
+    id: '/games/watch/$sessionId',
+    path: '/games/watch/$sessionId',
+    getParentRoute: () => PlayerRouteRoute,
+  } as any)
+const PlayerGamesPlayGameIdRoute = PlayerGamesPlayGameIdRouteImport.update({
+  id: '/games/play/$gameId',
+  path: '/games/play/$gameId',
+  getParentRoute: () => PlayerRouteRoute,
+} as any)
 const PlayerGamesSystemTitleIdRoute =
   PlayerGamesSystemTitleIdRouteImport.update({
     id: '/games/$system/$titleId',
@@ -700,6 +713,8 @@ export interface FileRoutesByFullPath {
   '/player/tv/': typeof PlayerTvIndexRoute
   '/player/youtube/': typeof PlayerYoutubeIndexRoute
   '/player/games/$system/$titleId': typeof PlayerGamesSystemTitleIdRoute
+  '/player/games/play/$gameId': typeof PlayerGamesPlayGameIdRoute
+  '/player/games/watch/$sessionId': typeof PlayerGamesWatchSessionIdRoute
   '/player/movies/collection/$collectionId': typeof PlayerMoviesCollectionCollectionIdRoute
   '/player/movies/studio/$name': typeof PlayerMoviesStudioNameRoute
   '/player/music/album/$albumId': typeof PlayerMusicAlbumAlbumIdRoute
@@ -796,6 +811,8 @@ export interface FileRoutesByTo {
   '/player/tv': typeof PlayerTvIndexRoute
   '/player/youtube': typeof PlayerYoutubeIndexRoute
   '/player/games/$system/$titleId': typeof PlayerGamesSystemTitleIdRoute
+  '/player/games/play/$gameId': typeof PlayerGamesPlayGameIdRoute
+  '/player/games/watch/$sessionId': typeof PlayerGamesWatchSessionIdRoute
   '/player/movies/collection/$collectionId': typeof PlayerMoviesCollectionCollectionIdRoute
   '/player/movies/studio/$name': typeof PlayerMoviesStudioNameRoute
   '/player/music/album/$albumId': typeof PlayerMusicAlbumAlbumIdRoute
@@ -898,6 +915,8 @@ export interface FileRoutesById {
   '/player/tv/': typeof PlayerTvIndexRoute
   '/player/youtube/': typeof PlayerYoutubeIndexRoute
   '/player/games/$system/$titleId': typeof PlayerGamesSystemTitleIdRoute
+  '/player/games/play/$gameId': typeof PlayerGamesPlayGameIdRoute
+  '/player/games/watch/$sessionId': typeof PlayerGamesWatchSessionIdRoute
   '/player/movies/collection/$collectionId': typeof PlayerMoviesCollectionCollectionIdRoute
   '/player/movies/studio/$name': typeof PlayerMoviesStudioNameRoute
   '/player/music/album/$albumId': typeof PlayerMusicAlbumAlbumIdRoute
@@ -1001,6 +1020,8 @@ export interface FileRouteTypes {
     | '/player/tv/'
     | '/player/youtube/'
     | '/player/games/$system/$titleId'
+    | '/player/games/play/$gameId'
+    | '/player/games/watch/$sessionId'
     | '/player/movies/collection/$collectionId'
     | '/player/movies/studio/$name'
     | '/player/music/album/$albumId'
@@ -1097,6 +1118,8 @@ export interface FileRouteTypes {
     | '/player/tv'
     | '/player/youtube'
     | '/player/games/$system/$titleId'
+    | '/player/games/play/$gameId'
+    | '/player/games/watch/$sessionId'
     | '/player/movies/collection/$collectionId'
     | '/player/movies/studio/$name'
     | '/player/music/album/$albumId'
@@ -1198,6 +1221,8 @@ export interface FileRouteTypes {
     | '/player/tv/'
     | '/player/youtube/'
     | '/player/games/$system/$titleId'
+    | '/player/games/play/$gameId'
+    | '/player/games/watch/$sessionId'
     | '/player/movies/collection/$collectionId'
     | '/player/movies/studio/$name'
     | '/player/music/album/$albumId'
@@ -1926,6 +1951,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayerMoviesCollectionCollectionIdRouteImport
       parentRoute: typeof PlayerRouteRoute
     }
+    '/player/games/watch/$sessionId': {
+      id: '/player/games/watch/$sessionId'
+      path: '/games/watch/$sessionId'
+      fullPath: '/player/games/watch/$sessionId'
+      preLoaderRoute: typeof PlayerGamesWatchSessionIdRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
+    '/player/games/play/$gameId': {
+      id: '/player/games/play/$gameId'
+      path: '/games/play/$gameId'
+      fullPath: '/player/games/play/$gameId'
+      preLoaderRoute: typeof PlayerGamesPlayGameIdRouteImport
+      parentRoute: typeof PlayerRouteRoute
+    }
     '/player/games/$system/$titleId': {
       id: '/player/games/$system/$titleId'
       path: '/games/$system/$titleId'
@@ -2054,6 +2093,8 @@ interface PlayerRouteRouteChildren {
   PlayerTvIndexRoute: typeof PlayerTvIndexRoute
   PlayerYoutubeIndexRoute: typeof PlayerYoutubeIndexRoute
   PlayerGamesSystemTitleIdRoute: typeof PlayerGamesSystemTitleIdRoute
+  PlayerGamesPlayGameIdRoute: typeof PlayerGamesPlayGameIdRoute
+  PlayerGamesWatchSessionIdRoute: typeof PlayerGamesWatchSessionIdRoute
   PlayerMoviesCollectionCollectionIdRoute: typeof PlayerMoviesCollectionCollectionIdRoute
   PlayerMoviesStudioNameRoute: typeof PlayerMoviesStudioNameRoute
   PlayerMusicAlbumAlbumIdRoute: typeof PlayerMusicAlbumAlbumIdRoute
@@ -2098,6 +2139,8 @@ const PlayerRouteRouteChildren: PlayerRouteRouteChildren = {
   PlayerTvIndexRoute: PlayerTvIndexRoute,
   PlayerYoutubeIndexRoute: PlayerYoutubeIndexRoute,
   PlayerGamesSystemTitleIdRoute: PlayerGamesSystemTitleIdRoute,
+  PlayerGamesPlayGameIdRoute: PlayerGamesPlayGameIdRoute,
+  PlayerGamesWatchSessionIdRoute: PlayerGamesWatchSessionIdRoute,
   PlayerMoviesCollectionCollectionIdRoute:
     PlayerMoviesCollectionCollectionIdRoute,
   PlayerMoviesStudioNameRoute: PlayerMoviesStudioNameRoute,

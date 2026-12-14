@@ -50,13 +50,6 @@ export function classifyController(rawId: string): {
   if (low.includes('dualsense') || (low.includes('054c') && low.includes('0ce6'))) {
     brand = 'playstation';
     name = low.includes('edge') ? 'DualSense Edge' : 'DualSense Wireless';
-  } else if (
-    low.includes('dualshock') ||
-    low.includes('wireless controller') ||
-    (low.includes('054c') && (low.includes('09cc') || low.includes('05c4')))
-  ) {
-    brand = 'playstation';
-    name = 'DualShock 4';
   } else if (low.includes('xbox') || low.includes('xinput') || low.includes('045e')) {
     brand = 'xbox';
     name = low.includes('elite')
@@ -64,6 +57,13 @@ export function classifyController(rawId: string): {
       : low.includes('360')
         ? 'Xbox 360 Controller'
         : 'Xbox Wireless Controller';
+  } else if (
+    low.includes('dualshock') ||
+    (low.includes('054c') && (low.includes('09cc') || low.includes('05c4'))) ||
+    low.startsWith('wireless controller')
+  ) {
+    brand = 'playstation';
+    name = 'DualShock 4';
   } else if (low.includes('pro controller') || low.includes('057e')) {
     brand = 'nintendo';
     name = low.includes('joy-con') ? 'Nintendo Joy-Con' : 'Switch Pro Controller';

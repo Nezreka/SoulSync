@@ -1855,9 +1855,9 @@ function WatchingPage() {
           <div className={wp.cinemaGrid}>
             {liveGames.map((sess) => {
               const art = remoteImage(sess.boxart_url);
+              const boundCount = Object.keys(sess.slots ?? {}).length || 1;
               const coopOpen =
-                sess.coop_supported &&
-                (sess.coop_players?.length ?? 0) + 1 < Math.max(2, sess.max_players_offline || 2);
+                sess.coop_available && boundCount < Math.max(2, sess.max_players || 2);
               return (
                 <article key={sess.id} className={wp.cinemaCard}>
                   {art ? <img className={wp.cinemaBg} src={art} alt="" loading="lazy" /> : null}
@@ -1865,20 +1865,18 @@ function WatchingPage() {
                   <div className={wp.cinemaTop}>
                     <span className={wp.livePill}>
                       <span className={`${wp.liveDot} ${wp.liveDotActive}`} aria-hidden="true" />
-                      PLAYING · {sess.system.toUpperCase()}
+                      PLAYING · {sess.system_code.toUpperCase()}
                     </span>
                     <span className={wp.whoChip}>
-                      <span>
-                        {sess.viewer_count} {sess.viewer_count === 1 ? 'watching' : 'watching'}
-                      </span>
+                      <span>{sess.viewer_count} watching</span>
                     </span>
                   </div>
                   <div className={wp.cinemaBody}>
                     <h3 className={wp.cinemaTitle}>{sess.game_name}</h3>
                     <p className={wp.cinemaSub}>
-                      {sess.coop_supported
-                        ? `Up to ${sess.max_players_offline || 2}P co-op · Controller handoff ready`
-                        : 'Live stream · Controller handoff ready'}
+                      {sess.coop_available
+                        ? `Up to ${sess.max_players || 2}P co-op · Live chat & handoff`
+                        : 'Live stream · Live chat & controller handoff'}
                     </p>
                     <div className={wp.cardActions}>
                       <PlayerLink
@@ -1890,7 +1888,7 @@ function WatchingPage() {
                         {coopOpen ? 'Watch or Join Co-op' : 'Watch Live'}
                       </PlayerLink>
                       <PlayerLink
-                        href={`/player/games/${encodeURIComponent(sess.system)}/${sess.game_id}`}
+                        href={`/player/games/${encodeURIComponent(sess.system_code)}/${sess.game_id}`}
                         className={wp.glassBtn}
                         data-nav
                       >

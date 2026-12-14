@@ -648,9 +648,42 @@ export async function saveGameSessionState(
   );
 }
 
+export async function loadGameSessionState(
+  sessionId: string,
+  stateId: number,
+): Promise<{ loaded: boolean; toast?: string; error?: string }> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/load-state`, {
+      json: { state_id: stateId },
+    }),
+  );
+}
+
 export async function openGameHelp(sessionId: string): Promise<{ session: GamesSession }> {
   return readJson(
     apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/help`, { json: {} }),
+  );
+}
+
+export async function beginGamePreflight(
+  sessionId: string,
+  clientKind = 'desktop',
+): Promise<{ session: GamesSession }> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/preflight/start`, {
+      json: { client_kind: clientKind },
+    }),
+  );
+}
+
+export async function completeGamePreflight(
+  sessionId: string,
+  body: { controller_confirmed: boolean; rtt_ms?: number },
+): Promise<{ ok?: boolean; handed_off?: boolean; session: GamesSession }> {
+  return readJson(
+    apiClient.post(`games/sessions/${encodeURIComponent(sessionId)}/preflight/complete`, {
+      json: body,
+    }),
   );
 }
 
