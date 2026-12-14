@@ -302,6 +302,9 @@ class DatabaseUpdateWorker:
 
     def _emit_signal(self, signal_name: str, *args):
         """Emit a signal through the callback registry."""
+        if signal_name == 'error':
+            # the run's history says why it failed (#2721)
+            self._history_error = str(args[0]) if args else 'failed'
         for callback in self.callbacks.get(signal_name, []):
             try:
                 callback(*args)
@@ -403,7 +406,52 @@ class DatabaseUpdateWorker:
         return safe
 
     def run(self):
-        """Main worker thread execution"""
+        """Main worker thread execution: a Quick Scan, or a Full Refresh"""
+        self._with_history(
+            lambda: 'full' if getattr(self, 'full_refresh', False) else 'quick', self._run_update)
+
+    def run_deep_scan(self):
+        """Deep scan: map all known content and detach stale server identities."""
+        self._with_history(lambda: 'deep', self._run_deep_scan)
+
+    def _with_history(self, kind_now, body) -> None:
+        """run a scan and keep its history (core.library.scan_history): when
+        each kind last finished for this server, and how the newest run went.
+        a failed or stopped run leaves the last success where it was"""
+        from core.library import scan_history
+
+        self._history_error = None
+        kind = kind_now()
+        server = getattr(self, 'server_type', None)
+        db = None
+        try:
+            db = get_database(self.database_path)
+        except Exception as e:
+            logger.debug("scan history: no database (%s)", e)
+        started = scan_history.record_start(db, server, kind) if db is not None else None
+        outcome = 'failed'
+        try:
+            body()
+            if self._history_error:
+                outcome = 'failed'
+            elif getattr(self, 'should_stop', False):
+                outcome = 'stopped'
+            else:
+                outcome = 'success'
+        finally:
+            if db is not None and started is not None:
+                ended_as = kind_now()
+                if ended_as != kind:
+                    # a quick scan on a near-empty library turns itself into a
+                    # full refresh: the quick attempt ends there, the run is a
+                    # full refresh from the same start
+                    scan_history.record_end(db, server, kind, started, 'stopped',
+                                            'became a Full Refresh')
+                    scan_history.record_start(db, server, ended_as)
+                scan_history.record_end(db, server, ended_as, started, outcome,
+                                        self._history_error if outcome == 'failed' else None)
+
+    def _run_update(self):
         try:
             self._detach_blocked_by_rescan = False
             # Initialize database
@@ -670,8 +718,7 @@ class DatabaseUpdateWorker:
         """Kept for callers and tests; the work lives in NavidromeClient.post_scan."""
         return self._post_scan()
 
-    def run_deep_scan(self):
-        """Deep scan: map all known content and detach stale server identities."""
+    def _run_deep_scan(self):
         try:
             self._detach_blocked_by_rescan = False
             # Initialize database

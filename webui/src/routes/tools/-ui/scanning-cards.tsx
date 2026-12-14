@@ -12,6 +12,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { scanHistoryRows } from '@/routes/dashboard/-dash.library';
+
 import type {
   DatabaseStats,
   DbRefreshType,
@@ -181,22 +183,30 @@ export function DbUpdaterCard() {
       title={serverName ? `${serverName} Database Updater` : 'Database Updater'}
       helpTool="db-updater"
       info={
-        <>
-          Last Full Refresh:{' '}
-          <span id="db-last-refresh">
-            {/* Naive LOCAL time from `datetime.now()` — parsed as local, which
-                is already correct. Do NOT normalise this one to UTC. */}
-            {stats?.last_full_refresh
-              ? new Date(stats.last_full_refresh).toLocaleString()
-              : 'Never'}
-          </span>
-          {stats?.last_deep_scan && (
-            <>
-              {' · '}Last deep scan:{' '}
-              <span id="db-last-deep-scan">{new Date(stats.last_deep_scan).toLocaleString()}</span>
-            </>
-          )}
-        </>
+        // each scan kind's last success, and how its newest run went
+        // (#2721). naive LOCAL times from `datetime.now()`: parsed as local,
+        // which is already correct. Do NOT normalise them to UTC.
+        <span className="db-scan-history" id="db-last-refresh">
+          {scanHistoryRows(
+            stats?.scan_history ?? {
+              deep: {
+                last_success: stats?.last_deep_scan ? { finished_at: stats.last_deep_scan } : null,
+              },
+              full: {
+                last_success: stats?.last_full_refresh
+                  ? { finished_at: stats.last_full_refresh }
+                  : null,
+              },
+            },
+            new Date(),
+          ).map((row, i) => (
+            <span key={row.kind} data-scan-kind={row.kind}>
+              {i ? ' · ' : ''}
+              {row.label}: <span title={row.exact ?? undefined}>{row.when}</span>
+              {row.attempt ? ` (${row.attempt})` : ''}
+            </span>
+          ))}
+        </span>
       }
       stats={[
         {

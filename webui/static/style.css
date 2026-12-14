@@ -68745,6 +68745,15 @@ body.src-modal-open { overflow: hidden; }
 #dashboard-page .library-status-menu-item:hover,
 #dashboard-page .library-status-menu-item:focus-visible { background: var(--elev-a07); outline: none; }
 #dashboard-page .library-status-menu-hint { margin-left: auto; font-size: 12px; color: rgba(var(--text-bright-rgb), 0.45); }
+/* #2721: when each scan kind last finished, under the menu's actions */
+#dashboard-page .library-status-history { margin-top: 6px; padding: 8px 12px 4px; border-top: 1px solid var(--line-a08); display: flex; flex-direction: column; gap: 7px; }
+#dashboard-page .library-status-history-title { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: rgba(var(--text-bright-rgb), 0.45); }
+#dashboard-page .library-status-history-row { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; row-gap: 2px; font-size: 13px; }
+#dashboard-page .library-status-history-kind { color: var(--text-bright); font-weight: 600; }
+#dashboard-page .library-status-history-when { text-align: right; color: rgba(var(--text-bright-rgb), 0.65); font-variant-numeric: tabular-nums; }
+#dashboard-page .library-status-history-attempt { grid-column: 1 / -1; font-size: 12px; overflow-wrap: anywhere; }
+#dashboard-page .library-status-history-attempt.is-running { color: var(--accent-light-ink); }
+#dashboard-page .library-status-history-attempt.is-bad { color: var(--danger-light); }
 #dashboard-page .library-status-menu-item .library-status-btn-badge {
     margin-left: auto;
     min-width: 20px;

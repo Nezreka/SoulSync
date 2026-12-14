@@ -30,7 +30,7 @@ import { getShellBridge } from '@/platform/shell/bridge';
 import { fetchReviewQueueSummary } from '@/routes/active-downloads/-adl.api';
 
 import type { ServiceStatusPayload } from '../-dash.api';
-import type { DbStats, LibraryCardView } from '../-dash.library';
+import type { DbStats, LibraryCardView, ScanHistory } from '../-dash.library';
 
 import {
   fetchDatabaseStats,
@@ -40,7 +40,7 @@ import {
   stopLibraryScan,
 } from '../-dash.api';
 import { useDashboardDbStatsEvent, useServiceStatusEvent } from '../-dash.events';
-import { libraryCardView, publishDbStats } from '../-dash.library';
+import { libraryCardView, publishDbStats, scanHistoryRows } from '../-dash.library';
 
 interface ScanProgress {
   phase: string;
@@ -428,6 +428,37 @@ function MemberLibraryCard() {
   );
 }
 
+/** When each scan kind last finished for this server, and how its newest
+ * run went (#2721). Information, not menu items. */
+function ScanHistoryList({ history }: { history: ScanHistory | null | undefined }) {
+  if (history === undefined) return null; // a member's stats carry none
+  const rows = scanHistoryRows(history, new Date());
+  return (
+    <div className="library-status-history" role="group" aria-label="Scan history">
+      <div className="library-status-history-title">Scan history</div>
+      {rows.map((row) => (
+        <div className="library-status-history-row" key={row.kind} data-scan-kind={row.kind}>
+          <span className="library-status-history-kind">{row.label}</span>
+          <span className="library-status-history-when" title={row.exact ?? undefined}>
+            {row.when}
+          </span>
+          {row.attempt ? (
+            <span
+              className={
+                row.attemptTone === 'running'
+                  ? 'library-status-history-attempt is-running'
+                  : 'library-status-history-attempt is-bad'
+              }
+            >
+              {row.attempt}
+            </span>
+          ) : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /**
  * The library, as the hero's status line: whose library, how fresh, one
  * primary action (Scan) and everything else behind "⋯". The page links that
@@ -563,6 +594,7 @@ function AdminLibraryCard() {
                   <span className="library-status-btn-badge">{reviewCount}</span>
                 ) : null}
               </button>
+              <ScanHistoryList history={dbStats?.scan_history} />
             </div>
           </div>
         </div>

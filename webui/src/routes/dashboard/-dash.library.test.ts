@@ -109,7 +109,7 @@ describe('libraryCardView — the five states', () => {
     expect(view.cardClass).toBe('library-status-card has-data');
     expect(view.title).toBe('Plex Library');
     expect(view.subtitle).toBe(
-      `Last refreshed 5m ago · ${(3400).toLocaleString()} albums · 42.5 MB db`,
+      `Database activity 5m ago · ${(3400).toLocaleString()} albums · 42.5 MB db`,
     );
     expect(view.scanLabel).toBe('Quick Scan');
     expect(view.deepVisible).toBe(true);
@@ -124,11 +124,11 @@ describe('libraryCardView — the five states', () => {
 
   it('healthy without last_update reads Never; invalid dates too', () => {
     expect(libraryCardView(stats, connected, false, NOW).subtitle).toContain(
-      'Last refreshed Never',
+      'Database activity never',
     );
     expect(
       libraryCardView({ ...stats, last_update: 'garbage' }, connected, false, NOW).subtitle,
-    ).toContain('Last refreshed Never');
+    ).toContain('Database activity never');
   });
 });
 

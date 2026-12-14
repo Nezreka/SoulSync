@@ -88,7 +88,9 @@ describe('DbUpdaterCard', () => {
       expect(container.querySelector('#db-stat-artists')?.textContent).toBe('1,234'),
     );
     expect(container.querySelector('#db-stat-size')?.textContent).toBe('42 MB');
-    expect(container.querySelector('#db-last-refresh')?.textContent).toBe('Never');
+    expect(container.querySelector('#db-last-refresh')?.textContent).toBe(
+      'Quick Scan: No recorded run · Deep Scan: No recorded run · Full Refresh: No recorded run',
+    );
   });
 
   it('confirms before a full refresh and does nothing when declined', async () => {
