@@ -141,3 +141,47 @@ def test_analysing_one_song_on_demand_never_waits_on_the_governor(tmp_path):
         assert out["r"]["duration_s"] > 5.0
     finally:
         paused.stop()  # ends anything it froze
+
+
+def test_a_played_song_is_analysed_now_one_at_a_time(monkeypatch):
+    """the player's scrubber draws the song's real waveform: a song the
+    background job hasn't reached (it waits while the server is busy) is
+    analysed when the player asks with now=1, one song at a time server-wide"""
+    import inspect
+    import threading
+
+    import api.media_analysis as MA
+    import core.analysis.worker as W
+
+    started, release = [], threading.Event()
+
+    def fake_analyze_now(db, track_id, **_):
+        started.append(track_id)
+        release.wait(5)
+        return True
+    monkeypatch.setattr(W, "analyze_now", fake_analyze_now)
+    monkeypatch.setattr(MA, "_now_running", set())
+    monkeypatch.setattr(MA, "_music_db", lambda: object())
+    monkeypatch.setattr(MA, "_track_visible", lambda db, tid: True)
+    monkeypatch.setattr(MA.music_analysis, "get_track_analysis", lambda db, tid: None)
+    route = inspect.unwrap(MA.get_track_analysis)
+    app = Flask(__name__)
+    with app.test_request_context("/api/analysis/track/7"):
+        assert route(7).get_json()["pending"] is False           # no now=1: nothing starts
+    with app.test_request_context("/api/analysis/track/7?now=1"):
+        assert route(7).get_json()["pending"] is True
+    with app.test_request_context("/api/analysis/track/7?now=1"):
+        assert route(7).get_json()["pending"] is True            # the same one, still running
+    with app.test_request_context("/api/analysis/track/8?now=1"):
+        assert route(8).get_json()["pending"] is False           # one at a time
+    for _ in range(100):
+        if started:
+            break
+        threading.Event().wait(0.02)
+    assert started == [7]
+    release.set()
+    for _ in range(100):
+        if not MA._now_running:
+            break
+        threading.Event().wait(0.02)
+    assert MA._now_running == set()                              # the slot is free again
