@@ -608,7 +608,7 @@ def _lib2_artists_by_name(conn, names: list[str]) -> dict[str, tuple[int, Any]]:
 
 
 def _enrich_wishlist_images(
-    tracks: list[dict[str, Any]], db: Any,
+    tracks: list[dict[str, Any]], db: Any, *, artists: bool = True,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Make wishlist art browser-renderable using the library data we already have.
 
@@ -688,6 +688,10 @@ def _enrich_wishlist_images(
 
     artist_images: dict[str, str] = {}
     artist_fallbacks: dict[str, str] = {}
+    if not artists:
+        # the covers only (#2690): the artist photos are their own request
+        # now, for the artists on screen (artist_images_for_names)
+        artist_names, album_artist_names, lib2_track_ids = set(), set(), []
     if not artist_names and not album_artist_names and not lib2_album_rows:
         return artist_images, artist_fallbacks
 
@@ -710,6 +714,8 @@ def _enrich_wishlist_images(
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Could not backfill Library wishlist covers: %s", exc)
 
+            if not artists:
+                return artist_images, artist_fallbacks
             artist_id_by_track = (
                 _lib2_artist_ids_for_tracks(conn, sorted(set(lib2_track_ids)))
                 if lib2_track_ids else {}
@@ -763,11 +769,43 @@ def _enrich_wishlist_images(
     return artist_images, artist_fallbacks
 
 
+# artist names one artist-images request may ask for (#2690)
+ARTIST_IMAGES_MAX_NAMES = 300
+
+
+def artist_images_for_names(runtime: WishlistRouteRuntime, names: list) -> tuple[Dict[str, Any], int]:
+    """the artist photo map of /api/wishlist/tracks for some artists only
+    (#2690): the page asks for the artists on screen, a chunk at a time,
+    while the list is already up. the same resolution (the wishlist rows'
+    own Library-v2 track -> artist edge, else the name), over just their rows"""
+    try:
+        wanted = {str(n).strip().casefold() for n in (names or [])[:ARTIST_IMAGES_MAX_NAMES]
+                  if str(n or '').strip()}
+        if not wanted:
+            return {"success": True, "artist_images": {}, "artist_images_fallback": {}}, 200
+        from core.wishlist.selection import wishlist_track_names
+        rows = [t for t in _display_tracks(int(runtime.profile_id or 1))
+                if any(n.casefold() in wanted for n in wishlist_track_names(t)[1::2] if n)]
+        photos, fallbacks = _enrich_wishlist_images(rows, runtime.get_music_database())
+        return {"success": True,
+                "artist_images": {k: v for k, v in photos.items() if k in wanted},
+                "artist_images_fallback": {k: v for k, v in fallbacks.items() if k in wanted}}, 200
+    except Exception as exc:  # noqa: BLE001 - photos are decoration
+        runtime.logger.error("Error getting wishlist artist images: %s", exc)
+        return {"success": False, "error": str(exc)}, 500
+
+
 def get_wishlist_tracks(
     runtime: WishlistRouteRuntime,
     *,
     category: str | None = None,
     limit: int | None = None,
+    offset: int = 0,
+    q: str | None = None,
+    failing: bool = False,
+    artist: str | None = None,
+    compact: bool = False,
+    images: bool = True,
 ) -> tuple[Dict[str, Any], int]:
     """Return wishlist tracks for the modal UI.
 
@@ -785,25 +823,33 @@ def get_wishlist_tracks(
         db = runtime.get_music_database()
 
         raw_tracks = _display_tracks(int(runtime.profile_id or 1))
-        prepared = prepare_wishlist_tracks_for_display(raw_tracks, category=category, limit=limit)
+        prepared = prepare_wishlist_tracks_for_display(
+            raw_tracks, category=category, limit=limit, offset=offset, q=q, failing=failing,
+            artist=artist)
 
         # Rows the API drops are reported, not just logged. The production
         # report saw `/api/wishlist/count` = 614 and this endpoint = 611 with
         # no way to tell which stage ate the difference; `hidden_rows` names it
         # in the response itself so the next such gap explains itself.
         stored_rows = len(raw_tracks)
-        hidden_rows = stored_rows - len(prepared["tracks"]) if not (category or limit) else 0
+        hidden_rows = (stored_rows - len(prepared["tracks"])
+                       if not (category or limit or offset or q or failing or artist) else 0)
         if prepared["duplicates_found"] > 0:
             runtime.logger.warning(
                 "[API-Wishlist-Tracks] Hid %s duplicate track id(s) during sanitization",
                 prepared["duplicates_found"],
             )
 
-        # Make library-sourced art renderable + supply artist photos (see _enrich_wishlist_images).
-        artist_images, artist_fallbacks = _enrich_wishlist_images(prepared["tracks"], db)
+        # Make library-sourced art renderable + supply artist photos (see
+        # _enrich_wishlist_images; the rows are this request's own copy)
+        tracks = prepared["tracks"]
+        artist_images, artist_fallbacks = _enrich_wishlist_images(tracks, db, artists=images)
+        if compact:
+            from core.wishlist.selection import compact_wishlist_track
+            tracks = [compact_wishlist_track(t) for t in tracks]
 
         payload: Dict[str, Any] = {
-            "tracks": prepared["tracks"],
+            "tracks": tracks,
             "total": prepared["total"],
             "artist_images": artist_images,
             # The CDN stand-in a client paints while a cold local build runs —
@@ -813,6 +859,9 @@ def get_wishlist_tracks(
             "stored_rows": stored_rows,
             "hidden_rows": hidden_rows,
             "duplicates_found": prepared["duplicates_found"],
+            # the page this is (#2690): total counts every match
+            "offset": int(offset or 0),
+            "returned": len(tracks),
         }
         if category:
             runtime.logger.info(

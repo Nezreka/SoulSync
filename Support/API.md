@@ -1991,6 +1991,11 @@ Cancel all active downloads and clear completed ones.
 
 Tracks that failed to download, queued for retry. Profile-scoped via `X-Profile-Id`.
 
+The web page's own session routes for a big wishlist (#2689, #2690):
+
+- `GET /api/wishlist/tracks` takes, beside `category` and `limit`: `offset` (paging in the stored order; `total` counts every match, `offset` and `returned` say which page this is), `q` (track, artist or album name, any case), `failing=1` (stuck tracks only), `artist` (a track's lead or its album's artist), `view=compact` (only what the page draws: the ids, retry state, upgrade marks, and the name, artists, album name, album artist and first two covers; the stored provider objects made 50 tracks 15 MB) and `images=0` (no artist photo map: ask for it separately). Without them the answer is as before.
+- `POST /api/wishlist/artist-images` `{names: [...]}` (up to 300): `{artist_images, artist_images_fallback}` for those artists only, resolved as the tracks route does. The page asks for the biggest orbs first, a chunk at a time, while the list is already up.
+
 #### `GET /api/v1/wishlist`
 
 List wishlist tracks with standardized format.
