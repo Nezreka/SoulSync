@@ -8,7 +8,7 @@ import type { HolidayId } from './holidays';
  */
 import type { SaverWeather } from './weather';
 
-import { Journey } from './journey';
+import { Journey, type Banner } from './journey';
 import {
   MAX_SCENE_DIM,
   SCENE_HEIGHT,
@@ -2499,6 +2499,7 @@ const DPR_CAP = 1.5;
 export class SceneRenderer {
   private journey?: Journey;
   marquee = '';
+  banners: Banner[] = [];
   private ctx: CanvasRenderingContext2D | null;
   private raf = 0;
   private last = 0;
@@ -3596,6 +3597,7 @@ export class SceneRenderer {
     this.drawStars(ctx, sceneW);
     if (scene.id === 'city' && this.journey && !scene.layers.length) {
       this.journey.title = this.marquee;
+      this.journey.banners = this.banners;
       this.journey.city(sceneW, this.time, this.holiday, now.getHours());
     }
     if (scene.moon) this.drawMoon(ctx, sceneW);

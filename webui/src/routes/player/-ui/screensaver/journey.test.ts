@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 
 import plan from '../../../../../static/screensaver/journey.json';
-import { district, Journey } from './journey';
+import { district, Journey, vehicle } from './journey';
 import { BUILTIN_SCENES, playbackImages, playbackScene } from './scenes';
 
 it('visits both shores and wraps after the last district', () => {
@@ -40,4 +40,42 @@ it('gives one clue at a time with a quiet interval between searches', () => {
     expect(calls).toHaveLength(plan.find[id].length);
     expect(new Set(calls).size).toBe(calls.length);
   }
+});
+
+it('deals every vehicle without changing a slot between frames', () => {
+  const seen = new Set<string>();
+  let specials = 0;
+  for (let slot = -240; slot < 240; slot++) {
+    const car = vehicle(slot, 1, 341);
+    expect(vehicle(slot, 1, 341)).toEqual(car);
+    expect(plan.art).toContain(car.sheet + '.png');
+    expect(car.rect).toHaveLength(4);
+    expect(car.scale).toBeGreaterThan(0);
+    if (car.sheet === 'visitors') specials++;
+    seen.add(car.sheet + car.index);
+  }
+  expect(seen.size).toBe(32);
+  expect(specials).toBe(32);
+});
+
+it('draws the selected banner and leaves the rooftop free when offline', () => {
+  const calls: unknown[] = [];
+  const context = new Proxy(
+    {
+      createRadialGradient: () => ({ addColorStop: () => undefined }),
+      createLinearGradient: () => ({ addColorStop: () => undefined }),
+      drawImage: (img: unknown) => calls.push(img),
+    },
+    { get: (obj, key) => Reflect.get(obj, key) ?? (() => undefined) },
+  );
+  const world = new Journey(context as unknown as CanvasRenderingContext2D, new Map(), 1);
+  world.billboard(0, 465, 0, 650);
+  expect(calls).toHaveLength(0);
+  const image = { width: 110, height: 180 } as HTMLImageElement;
+  world.banners = [{ image, title: 'A film' }];
+  world.billboard(0, 465, 2, 650);
+  const landscape = { width: 340, height: 190 } as HTMLImageElement;
+  world.banners.push({ image: landscape, title: 'A show' });
+  world.billboard(0, 524, 1, 947);
+  expect(calls).toEqual([image, landscape]);
 });

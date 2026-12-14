@@ -8,6 +8,8 @@
 import { QueryClientContext } from '@tanstack/react-query';
 import { useContext, useCallback, useEffect, useRef, useState } from 'react';
 
+import { remoteImage } from '../../-lib/images';
+import { continueQuery } from '../../-player.api';
 import { ChevronIcon, MoonIcon, SoundIcon, SoundOffIcon, XIcon } from '../icons';
 import { AmbientAudio } from './audio';
 import { SceneRenderer } from './engine';
@@ -139,6 +141,41 @@ export function ScreensaverOverlay({
       active?.sessions.find((s) => s.playing && s.you)?.meta?.title ||
       recent?.[0]?.meta?.title ||
       '';
+    if (client && scene.id === 'city') {
+      void client
+        .fetchQuery(continueQuery())
+        .then(async (rows) => {
+          if (rendererRef.current !== renderer) return;
+          const unique = new Map<string, string>();
+          for (const row of rows) {
+            if (row.finished || !row.meta) continue;
+            const url = remoteImage(row.meta.backdrop) ?? remoteImage(row.meta.artwork);
+            if (url && !unique.has(url))
+              unique.set(url, row.meta.parent_title || row.meta.title || 'Continue Watching');
+            if (unique.size === 6) break;
+          }
+          const loaded = new Map<number, { title: string; image: HTMLImageElement }>();
+          await Promise.all(
+            [...unique].map(async ([url, title], i) => {
+              const image = new Image();
+              image.src = url;
+              try {
+                await image.decode();
+              } catch {
+                return;
+              }
+              if (rendererRef.current !== renderer) return;
+              loaded.set(i, { image, title });
+              renderer.banners = [...loaded.entries()].sort(([a], [b]) => a - b).map(([, b]) => b);
+              if (!renderer.marquee) renderer.marquee = title;
+              if (reduced.current) renderer.renderStill();
+            }),
+          );
+        })
+        .catch(() => {
+          /* Offline playback keeps the town's own signage. */
+        });
+    }
     renderer.setWeather(weather);
     if (reduced.current) renderer.renderStill();
     else renderer.start();

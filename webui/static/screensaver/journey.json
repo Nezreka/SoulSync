@@ -3,14 +3,7 @@
   "height": 1080,
   "block": 4320,
   "speed": 36,
-  "route": [
-    "downtown",
-    "neighborhood",
-    "beacon",
-    "valley",
-    "highway",
-    "cruise"
-  ],
+  "route": ["downtown", "neighborhood", "beacon", "valley", "highway", "cruise"],
   "art": [
     "palace.png",
     "homes.png",
@@ -22,7 +15,14 @@
     "fleet.png",
     "light.png",
     "ridge.png",
-    "estate.png"
+    "estate.png",
+    "visitors.png",
+    "workday.png",
+    "commuters.png",
+    "shore.png",
+    "porches.png",
+    "corner.png",
+    "orchard.png"
   ],
   "lanes": [
     {
@@ -39,13 +39,7 @@
   "sea": ["reef-wreck.png", "reef-ruins.png"],
   "voyage": ["orbit.png", "saturn.png"],
   "find": {
-    "city": [
-      "the paper plane",
-      "the red kite",
-      "the balloon",
-      "the little airship",
-      "the owl"
-    ],
+    "city": ["the paper plane", "the red kite", "the balloon", "the little airship", "the owl"],
     "sea": [
       "the pearl",
       "the sea star",
@@ -106,7 +100,8 @@
       "bottom": 970,
       "width": 2196,
       "parallax": 1,
-      "opacity": 1
+      "opacity": 1,
+      "alternate": "corner"
     },
     {
       "district": "neighborhood",
@@ -128,9 +123,9 @@
     },
     {
       "district": "neighborhood",
-      "asset": "homes",
+      "asset": "porches",
       "left": 2880,
-      "bottom": 1047,
+      "bottom": 1013,
       "width": 1440,
       "parallax": 1,
       "opacity": 1
@@ -138,5 +133,42 @@
   ],
   "findPeriod": 53,
   "findStart": 13,
-  "findDuration": 25
+  "findDuration": 25,
+  "coastOverlap": 780,
+  "commuters": [
+    [23, 138, 504, 175],
+    [565, 122, 493, 199],
+    [25, 430, 499, 253],
+    [561, 478, 505, 194],
+    [18, 789, 502, 237],
+    [561, 811, 504, 202],
+    [99, 1163, 333, 223],
+    [523, 1187, 561, 177]
+  ],
+  "workday": [
+    [25, 117, 491, 224],
+    [549, 118, 529, 222],
+    [14, 456, 518, 241],
+    [556, 442, 521, 254],
+    [10, 799, 519, 232],
+    [545, 804, 535, 227],
+    [17, 1135, 517, 259],
+    [547, 1132, 530, 258]
+  ],
+  "visitors": [
+    [8, 147, 517, 174],
+    [549, 128, 526, 194],
+    [9, 414, 523, 255],
+    [565, 406, 508, 274],
+    [11, 728, 509, 313],
+    [553, 788, 521, 248],
+    [10, 1153, 518, 230],
+    [563, 1090, 493, 320]
+  ],
+  "sizes": {
+    "fleet": [1, 1, 1, 1.25, 1, 1, 0.77, 1.25],
+    "commuters": [1, 0.9, 1, 1, 1.08, 0.93, 0.69, 1.38],
+    "workday": [1.12, 1.59, 1.48, 1.23, 1.5, 1.33, 1.35, 1.57],
+    "visitors": [1.12, 1, 1, 1.09, 1.04, 0.92, 1.02, 0.91]
+  }
 }
