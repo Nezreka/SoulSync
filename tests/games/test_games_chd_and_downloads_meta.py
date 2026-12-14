@@ -447,3 +447,80 @@ def test_grab_file_candidate_persists_metadata_and_overview_backfills_sibling(
     assert by_id[older_dl["id"]]["boxart_url"] == "https://images.igdb.com/cover/tm.jpg"
     assert by_id[older_dl["id"]]["developer"] == "SingleTrac"
     assert by_id[older_dl["id"]]["release_year"] == "1995"
+
+
+def test_chdman_status_and_install_from_mame_sfx(tmp_path: Path, monkeypatch):
+    from core.games.tools import _pick_mame_windows_asset, chdman_status, install_chdman
+
+    # Asset picker selects official x64 .exe and rejects source .s.exe
+    assets = [
+        {"name": "mame0289s.exe", "browser_download_url": "https://example/src.exe"},
+        {"name": "mame0289b_x64.exe", "browser_download_url": "https://example/mame0289b_x64.exe"},
+        {"name": "mame0289b_arm64.exe", "browser_download_url": "https://example/mame0289b_arm64.exe"},
+    ]
+    picked = _pick_mame_windows_asset(assets, "amd64")
+    assert picked is not None and picked["name"] == "mame0289b_x64.exe"
+    picked_arm = _pick_mame_windows_asset(assets, "arm64")
+    assert picked_arm is not None and picked_arm["name"] == "mame0289b_arm64.exe"
+
+    # Missing status reports installed=False and never exposes raw paths
+    monkeypatch.setattr("core.games.tools.find_chdman", lambda explicit=None: None)
+    monkeypatch.setattr("core.games.tools.platform.system", lambda: "Windows")
+    monkeypatch.setattr("core.games.tools.platform.machine", lambda: "AMD64")
+    st = chdman_status()
+    assert st["installed"] is False
+    assert st["can_install"] is True
+    assert "path" not in st
+
+    # Mocked MAME GitHub release + 7z SFX extraction installs chdman.exe into dest_dir
+    class _FakeResp:
+        def __init__(self, json_data=None, chunks=None):
+            self._json = json_data
+            self._chunks = chunks or []
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self._json
+
+        def iter_content(self, chunk_size=1024):
+            yield from self._chunks
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class _FakeHttp:
+        def get(self, url, **kwargs):
+            if "releases/latest" in url:
+                return _FakeResp(json_data={"assets": assets})
+            return _FakeResp(chunks=[b"MZ-stub" + b"7z\xbc\xaf\x27\x1c" + b"payload"])
+
+    monkeypatch.setattr("core.games.tools.find_7z_extractor", lambda: ("7z", "7z"))
+
+    def fake_runner(cmd, **kwargs):
+        if cmd[0] == "7z":
+            out_arg = next(a for a in cmd if a.startswith("-o"))
+            out_dir = Path(out_arg[2:])
+            (out_dir / "chdman.exe").write_bytes(b"MZ" + b"\x00" * 2048)
+            return SimpleNamespace(returncode=0, stdout="Everything is Ok", stderr="")
+        return SimpleNamespace(
+            returncode=0,
+            stdout="chdman - MAME Compressed Hunks of Data (CHD) manager 0.289 (mame0289)\n",
+            stderr="",
+        )
+
+    dest_dir = tmp_path / "config" / "tools"
+    monkeypatch.setattr(
+        "core.games.tools.find_chdman",
+        lambda explicit=None: explicit if explicit and Path(explicit).is_file() else None,
+    )
+    res = install_chdman(dest_dir=dest_dir, http=_FakeHttp(), runner=fake_runner)
+    assert res["ok"] is True
+    assert res["installed"] is True
+    assert res["version"] == "0.289"
+    assert (dest_dir / "chdman.exe").is_file()
+

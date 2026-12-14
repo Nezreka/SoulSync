@@ -384,6 +384,18 @@ export interface GamesWatchItem {
   created_at: string;
 }
 
+export interface GamesChdmanStatus {
+  installed: boolean;
+  source: 'system' | 'managed' | null;
+  version: string | null;
+  platform: string;
+  can_install: boolean;
+  install_hint: string;
+  ok?: boolean;
+  already_installed?: boolean;
+  error?: string;
+}
+
 export interface GamesCoreItem {
   core_id: string;
   display_name: string;

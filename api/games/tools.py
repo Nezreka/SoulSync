@@ -53,6 +53,23 @@ def register_routes(bp):
             return gate
         return jsonify(lib.find_duplicates(system=request.args.get("system") or None))
 
+    @bp.route("/tools/chdman", methods=["GET"])
+    @signed_in
+    def games_tools_chdman_status():
+        from . import get_games_library
+
+        lib = get_games_library()
+        return jsonify(lib.chdman_status())
+
+    @bp.route("/tools/chdman/install", methods=["POST"])
+    @admin_only
+    def games_tools_chdman_install():
+        from . import get_games_library
+
+        lib = get_games_library()
+        res = lib.install_chdman()
+        return jsonify(res), (200 if res.get("ok") else 400)
+
     @bp.route("/tools/chd/<int:game_id>", methods=["POST"])
     @admin_only
     def games_tools_chd(game_id: int):

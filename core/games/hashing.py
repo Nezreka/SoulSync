@@ -426,7 +426,7 @@ def hash_chd_candidate(
         return [], [(
             path.name,
             "chdman is required to verify .chd disc images against Redump DATs "
-            "(install mame-tools or put chdman on PATH)",
+            "(install it in Settings → Library → Emulation & BIOS, or add chdman to PATH)",
         )]
 
     try:

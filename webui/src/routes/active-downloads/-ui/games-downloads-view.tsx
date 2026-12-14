@@ -108,6 +108,12 @@ function resolveArtUrl(raw: string | null | undefined): string | null {
   return appURL(raw);
 }
 
+function isChdmanMissing(row: GamesDownloadItem): boolean {
+  if (row.status !== 'hash_failed') return false;
+  const text = `${row.error ?? ''} ${row.verification_detail ?? ''}`.toLowerCase();
+  return text.includes('chdman') && (text.includes('required') || text.includes('not installed'));
+}
+
 function downloadRowSub(row: GamesDownloadItem): { text: string; tone?: 'bad' | 'live' } {
   const pct = clampPct(row.progress);
   const peer = row.source === 'soulseek' && row.username ? `@${row.username}` : null;
@@ -387,13 +393,30 @@ function DownloadRow({
   const info = downloadStatusMeta(row.status);
   const isActive = ACTIVE_STATUSES.has(row.status);
   const isFailed = row.status === 'hash_failed' || FAILED_STATUSES.has(row.status);
+  const needsChdman = isChdmanMissing(row);
   const canRetry = row.status === 'failed' || row.status === 'hash_failed';
   const downloading = row.status === 'downloading';
   const pct = clampPct(row.progress);
   const sub = downloadRowSub(row);
   const when = row.status === 'completed' ? clockTime(parseStamp(row.completed_at)) : '';
 
+  const openChdmanSettings = () => {
+    void navigate({
+      to: '/settings',
+      search: { media: 'games', tab: 'library', view: 'emulation' },
+    });
+  };
+
   const menu: ActionMenuItem[] = [
+    ...(needsChdman
+      ? [
+          {
+            key: 'setup-chdman',
+            label: 'Set up chdman in Settings',
+            onSelect: openChdmanSettings,
+          },
+        ]
+      : []),
     {
       key: 'open',
       label: 'Open game',
@@ -581,7 +604,16 @@ function DownloadRow({
               {DlIcon.x}
             </button>
           ) : null}
-          {canRetry ? (
+          {needsChdman ? (
+            <DlButton
+              primary
+              icon={DlIcon.open}
+              title="Open Settings → Library → Emulation & BIOS to install chdman"
+              onClick={openChdmanSettings}
+            >
+              Set up chdman
+            </DlButton>
+          ) : canRetry ? (
             <DlButton
               primary
               icon={DlIcon.retry}
@@ -626,8 +658,17 @@ function DownloadRow({
                 >
                   Open game
                 </DlButton>
+                {needsChdman ? (
+                  <DlButton primary icon={DlIcon.open} onClick={openChdmanSettings}>
+                    Set up chdman in Settings
+                  </DlButton>
+                ) : null}
                 {canRetry ? (
-                  <DlButton primary icon={DlIcon.retry} onClick={() => onRetry(row.id)}>
+                  <DlButton
+                    primary={!needsChdman}
+                    icon={DlIcon.retry}
+                    onClick={() => onRetry(row.id)}
+                  >
                     Retry next source
                   </DlButton>
                 ) : null}

@@ -17,7 +17,9 @@ import type { GamesBiosUploadResult } from '../-games.types';
 
 import {
   fetchGamesBios,
+  fetchGamesChdmanStatus,
   fetchGamesCores,
+  installGamesChdman,
   installGamesCore,
   organizeGamesBios,
   removeGamesCore,
@@ -66,6 +68,26 @@ export function GamesCoresAndBiosPanels() {
     queryKey: ['games', 'bios'],
     queryFn: fetchGamesBios,
     retry: false,
+  });
+  const chdmanQuery = useQuery({
+    queryKey: ['games', 'chdman'],
+    queryFn: fetchGamesChdmanStatus,
+    retry: false,
+  });
+
+  const chdmanInstallMut = useMutation({
+    mutationFn: installGamesChdman,
+    onSuccess: (res) => {
+      queryClient.setQueryData(['games', 'chdman'], res);
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      window.showToast?.(
+        res.version ? `Installed chdman ${res.version}.` : 'Installed chdman.',
+        'success',
+      );
+    },
+    onError: (err) => {
+      window.showToast?.(err instanceof Error ? err.message : 'Could not install chdman.', 'error');
+    },
   });
 
   const installMut = useMutation({
@@ -143,8 +165,70 @@ export function GamesCoresAndBiosPanels() {
   const readyCount = biosSystems.filter((s) => s.ready).length;
   const unrecognized = bios?.unrecognized_files ?? [];
 
+  const chdman = chdmanQuery.data;
+
   return (
     <div className={styles.stack}>
+      {/* ── Disc Verification & Compression (chdman) ──────────────────── */}
+      {chdman ? (
+        <section className={styles.section} id="chdman-tools">
+          <div className={styles.sectionHead}>
+            <div className={styles.headLeft}>
+              <h3 className={styles.title}>Disc Tools (chdman)</h3>
+              <Badge tone={chdman.installed ? 'success' : 'warning'}>
+                {chdman.installed ? 'Ready' : 'Not installed'}
+              </Badge>
+              {chdman.installed && chdman.version ? (
+                <Badge tone="neutral">v{chdman.version}</Badge>
+              ) : null}
+              {chdman.installed && chdman.source ? (
+                <Badge tone="neutral">
+                  {chdman.source === 'managed' ? 'SoulSync managed' : 'System PATH'}
+                </Badge>
+              ) : null}
+            </div>
+            <div className={styles.headActions}>
+              {!chdman.installed && chdman.can_install ? (
+                <Button
+                  variant="primary"
+                  disabled={chdmanInstallMut.isPending}
+                  onClick={() => chdmanInstallMut.mutate()}
+                >
+                  {chdmanInstallMut.isPending ? 'Downloading chdman…' : 'Download chdman'}
+                </Button>
+              ) : null}
+              <Button
+                variant="secondary"
+                disabled={chdmanQuery.isFetching}
+                onClick={() => void chdmanQuery.refetch()}
+              >
+                {chdmanQuery.isFetching ? 'Checking…' : 'Recheck'}
+              </Button>
+            </div>
+          </div>
+
+          <p className={styles.sub}>
+            Required to verify compressed <code>.chd</code> disc images (PlayStation, PS2,
+            Dreamcast, Saturn, Sega CD, PSP) against Redump DATs and to convert loose ISO/BIN discs
+            into lossless CHD. Docker installs include <code>chdman</code> automatically; bare-metal
+            Windows installs can download it on demand into <code>config/tools/</code>.
+          </p>
+
+          {!chdman.installed && !chdman.can_install && chdman.install_hint ? (
+            <Notice tone="info">
+              Install on {chdman.platform}: <code>{chdman.install_hint}</code>
+            </Notice>
+          ) : null}
+          {chdmanInstallMut.isError ? (
+            <Notice tone="danger">
+              {chdmanInstallMut.error instanceof Error
+                ? chdmanInstallMut.error.message
+                : 'Could not download chdman.'}
+            </Notice>
+          ) : null}
+        </section>
+      ) : null}
+
       {/* ── BIOS Verification Manager ─────────────────────────────────── */}
       {bios ? (
         <section className={styles.section}>

@@ -11,6 +11,7 @@ import type {
   GamesBiosChecklist,
   GamesBiosUploadResult,
   GamesChatMessage,
+  GamesChdmanStatus,
   GamesClientCapability,
   GamesCompanyDetail,
   GamesConsoleHub,
@@ -528,6 +529,16 @@ export async function migrateGamesFrontend(body: {
   counts: { imported: number; already_present: number; skipped: number; failed: number };
 }> {
   return readJson(apiClient.post('games/tools/migrate', { json: body }));
+}
+
+export function fetchGamesChdmanStatus(): Promise<GamesChdmanStatus> {
+  return readJson<GamesChdmanStatus>(apiClient.get('games/tools/chdman'));
+}
+
+export async function installGamesChdman(): Promise<GamesChdmanStatus> {
+  return readJson<GamesChdmanStatus>(
+    apiClient.post('games/tools/chdman/install', { json: {}, timeout: 240_000 }),
+  );
 }
 
 // ── Cores, BIOS, LRPS2 Spike, Saves & Clients (§7, §9, §10, §12) ──────────

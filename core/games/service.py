@@ -33,9 +33,11 @@ from core.games.settings import GamesSettings
 from core.games.systems import dat_source_for
 from core.games.tools import (
     audit_library,
+    chdman_status,
     compute_1g1r,
     convert_game_to_chd,
     find_duplicates,
+    install_chdman,
     migrate_frontend_library,
 )
 from core.games.watchlist import GamesWatchlist
@@ -1476,6 +1478,12 @@ class GamesLibrary:
 
     def convert_to_chd(self, game_id: int) -> dict:
         return convert_game_to_chd(self.db, game_id)
+
+    def chdman_status(self) -> dict:
+        return chdman_status()
+
+    def install_chdman(self) -> dict:
+        return install_chdman()
 
     def migrate_frontend(self, xml_path: str | Path, system: str, frontend: str = "emulationstation") -> dict:
         return migrate_frontend_library(

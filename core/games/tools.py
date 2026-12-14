@@ -15,15 +15,20 @@ Implements the manager Tools surface from docs/design-games.md §4:
 
 from __future__ import annotations
 
+import os
+import platform
 import re
 import shutil
 import subprocess
+import tempfile
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from core.games.hashing import hash_stream
+import requests
+
+from core.games.hashing import find_7z_extractor, find_chdman, hash_stream
 from core.games.importer import import_folder
 from core.games.organization import clean_game_title
 from core.games.settings import GamesSettings
@@ -220,11 +225,14 @@ def convert_game_to_chd(
         raise ValueError(f"game {game_id} not found")
     if not is_disc_system(game["system"]):
         raise ValueError(f"system {game['system']!r} is not a disc system")
-    binary = chdman_bin or shutil.which("chdman")
+    binary = find_chdman(chdman_bin)
     if not binary:
         return {
             "ok": False,
-            "error": "chdman is not installed on this server (install mame-tools to enable CHD conversion)",
+            "error": (
+                "chdman is not installed on this server "
+                "(install it in Settings -> Library -> Emulation & BIOS or install mame-tools)"
+            ),
         }
 
     owned = db.owned_files_for_game(game_id)
@@ -260,6 +268,258 @@ def convert_game_to_chd(
         converted += 1
 
     return {"ok": not errors, "converted": converted, "errors": errors}
+
+
+_MAME_LATEST_RELEASE_URL = "https://api.github.com/repos/mamedev/mame/releases/latest"
+_CHDMAN_VER_RE = re.compile(r"manager\s+([0-9]+(?:\.[0-9]+)+)", re.IGNORECASE)
+_SEVENZ_SIG = b"7z\xbc\xaf\x27\x1c"
+
+
+def _platform_key() -> str:
+    sys_name = platform.system().lower()
+    if sys_name == "windows":
+        return "windows"
+    if sys_name == "darwin":
+        return "macos"
+    return "linux"
+
+
+def _chdman_install_hint(plat: str) -> str:
+    if plat == "windows":
+        return "scoop bucket add games && scoop install games/chdman"
+    if plat == "macos":
+        return "brew install rom-tools"
+    return "sudo apt install mame-tools"
+
+
+def _probe_chdman_version(binary: str, runner=None) -> str | None:
+    run_fn = runner or subprocess.run
+    try:
+        proc = run_fn(
+            [binary],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+        banner = f"{getattr(proc, 'stdout', '') or ''}\n{getattr(proc, 'stderr', '') or ''}"
+        m = _CHDMAN_VER_RE.search(banner)
+        if m:
+            return m.group(1)
+        for line in banner.splitlines():
+            clean = line.strip()
+            if "chdman" in clean.lower():
+                return clean[:80]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def chdman_status(
+    *,
+    chdman_bin: str | None = None,
+    runner=None,
+) -> dict[str, Any]:
+    """Return safe, path-free ``chdman`` readiness status for the UI."""
+    plat = _platform_key()
+    binary = find_chdman(chdman_bin)
+    source: str | None = None
+    version: str | None = None
+    if binary:
+        resolved = Path(binary).resolve()
+        managed_roots = (
+            Path("config/tools").resolve(),
+            Path("tools").resolve(),
+        )
+        if any(resolved.parent == root for root in managed_roots):
+            source = "managed"
+        else:
+            source = "system"
+        version = _probe_chdman_version(binary, runner=runner)
+
+    arch = platform.machine().lower()
+    can_install = plat == "windows" and arch in ("amd64", "x86_64", "arm64", "aarch64")
+    return {
+        "installed": bool(binary),
+        "source": source,
+        "version": version,
+        "platform": plat,
+        "can_install": can_install,
+        "install_hint": _chdman_install_hint(plat),
+    }
+
+
+def _pick_mame_windows_asset(assets: list[dict[str, Any]], arch: str) -> dict[str, Any] | None:
+    """Pick the official MAME Windows binary SFX asset matching host architecture."""
+    is_arm = arch in ("arm64", "aarch64")
+    candidates: list[dict[str, Any]] = []
+    for asset in assets:
+        name = str(asset.get("name") or "").lower()
+        url = str(asset.get("browser_download_url") or "")
+        if not url or not name.endswith(".exe"):
+            continue
+        if name.endswith(".s.exe") or "src" in name or "source" in name:
+            continue
+        if not name.startswith("mame"):
+            continue
+        if is_arm and "arm64" in name:
+            candidates.append(asset)
+        elif not is_arm and ("x64" in name or "64bit" in name):
+            candidates.append(asset)
+    return candidates[0] if candidates else None
+
+
+def _extract_chdman_from_sfx(sfx_path: Path, out_dir: Path, runner=None) -> Path:
+    """Extract only ``chdman.exe`` from a MAME 7z-SFX ``.exe`` without executing it."""
+    run_fn = runner or subprocess.run
+    extractor = find_7z_extractor()
+    if extractor is None:
+        raise RuntimeError(
+            "Neither 7z nor Windows tar/bsdtar is available to extract chdman.exe from MAME release"
+        )
+    kind, binary = extractor
+    if kind == "7z":
+        proc = run_fn(
+            [binary, "e", "-y", f"-o{out_dir}", str(sfx_path), "chdman.exe"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=180,
+        )
+        if getattr(proc, "returncode", 1) != 0:
+            err = (getattr(proc, "stderr", "") or getattr(proc, "stdout", "")).strip()
+            raise RuntimeError(f"7z failed extracting chdman.exe: {err[-200:]}")
+    else:
+        # Strip the PE SFX stub up to the 7z signature so bsdtar/Windows tar reads it natively.
+        with sfx_path.open("rb") as fh:
+            head = fh.read(4 * 1024 * 1024)
+            sig_offset = head.find(_SEVENZ_SIG)
+            if sig_offset < 0:
+                raise RuntimeError("Downloaded MAME package does not contain a 7z archive header")
+            sliced = out_dir / "_mame_payload.7z"
+            fh.seek(sig_offset)
+            with sliced.open("wb") as out_fh:
+                shutil.copyfileobj(fh, out_fh, length=1024 * 1024)
+        try:
+            proc = run_fn(
+                [binary, "-xf", str(sliced), "-C", str(out_dir), "chdman.exe"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=180,
+            )
+            if getattr(proc, "returncode", 1) != 0:
+                err = (getattr(proc, "stderr", "") or getattr(proc, "stdout", "")).strip()
+                raise RuntimeError(f"tar/bsdtar failed extracting chdman.exe: {err[-200:]}")
+        finally:
+            sliced.unlink(missing_ok=True)
+
+    extracted = out_dir / "chdman.exe"
+    if not extracted.is_file() or extracted.stat().st_size < 1024:
+        # Check nested subdirectory just in case
+        nested = next((p for p in out_dir.rglob("chdman.exe") if p.is_file()), None)
+        if nested is None or nested.stat().st_size < 1024:
+            raise RuntimeError("chdman.exe was not found inside the MAME release archive")
+        extracted = nested
+    return extracted
+
+
+def install_chdman(
+    dest_dir: str | Path = Path("config/tools"),
+    *,
+    http=None,
+    runner=None,
+) -> dict[str, Any]:
+    """Download official ``chdman.exe`` on demand into persistent ``config/tools/`` (Windows).
+
+    Mirrors SoulSync's on-demand Emulator Cores / yt-dlp pattern: zero bundled
+    binaries, never runs silently at startup, and leaves the repo root clean.
+    """
+    existing = chdman_status(runner=runner)
+    if existing["installed"]:
+        return {"ok": True, "already_installed": True, **existing}
+
+    plat = _platform_key()
+    if plat != "windows":
+        return {
+            "ok": False,
+            "error": (
+                f"Automatic chdman install is only supported on Windows; "
+                f"on {plat}, run: {existing['install_hint']}"
+            ),
+            **existing,
+        }
+
+    arch = platform.machine().lower()
+    if arch not in ("amd64", "x86_64", "arm64", "aarch64"):
+        return {
+            "ok": False,
+            "error": f"Unsupported Windows architecture for automatic chdman install: {arch}",
+            **existing,
+        }
+
+    client = http or requests
+    headers = {"User-Agent": "SoulSync-Games/1.0", "Accept": "application/vnd.github+json"}
+    try:
+        rel_resp = client.get(_MAME_LATEST_RELEASE_URL, headers=headers, timeout=20)
+        rel_resp.raise_for_status()
+        release = rel_resp.json()
+    except Exception as exc:
+        return {"ok": False, "error": f"Could not query latest MAME release: {exc}", **existing}
+
+    asset = _pick_mame_windows_asset(release.get("assets") or [], arch)
+    if asset is None:
+        return {
+            "ok": False,
+            "error": "No matching Windows binary asset found in the latest MAME release",
+            **existing,
+        }
+
+    download_url = str(asset["browser_download_url"])
+    target_dir = Path(dest_dir)
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target_bin = target_dir / "chdman.exe"
+
+    with tempfile.TemporaryDirectory(prefix="soulsync_chdman_dl_") as tmp_dir:
+        tmp_path = Path(tmp_dir)
+        sfx_path = tmp_path / str(asset.get("name") or "mame_release.exe")
+        try:
+            with client.get(download_url, headers=headers, stream=True, timeout=180) as dl_resp:
+                dl_resp.raise_for_status()
+                with sfx_path.open("wb") as out_fh:
+                    for chunk in dl_resp.iter_content(chunk_size=1024 * 1024):
+                        if chunk:
+                            out_fh.write(chunk)
+        except Exception as exc:
+            return {"ok": False, "error": f"Failed downloading MAME release: {exc}", **existing}
+
+        try:
+            extracted = _extract_chdman_from_sfx(sfx_path, tmp_path, runner=runner)
+        except Exception as exc:
+            return {"ok": False, "error": str(exc), **existing}
+
+        # Verify the extracted binary responds like chdman before moving it into place.
+        ver = _probe_chdman_version(str(extracted), runner=runner)
+        if not ver:
+            return {
+                "ok": False,
+                "error": "Extracted chdman.exe failed self-check",
+                **existing,
+            }
+
+        fd, stage_name = tempfile.mkstemp(prefix=".chdman_tmp_", suffix=".exe", dir=str(target_dir))
+        os.close(fd)
+        stage_path = Path(stage_name)
+        try:
+            shutil.copy2(str(extracted), str(stage_path))
+            os.replace(str(stage_path), str(target_bin))
+        except Exception as exc:
+            stage_path.unlink(missing_ok=True)
+            return {"ok": False, "error": f"Could not save chdman.exe: {exc}", **existing}
+
+    status = chdman_status(chdman_bin=str(target_bin), runner=runner)
+    logger.info("Installed chdman %s into %s", status.get("version") or "unknown", target_bin)
+    return {"ok": True, "already_installed": False, **status}
 
 
 def migrate_frontend_library(
