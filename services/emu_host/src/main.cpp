@@ -1321,11 +1321,21 @@ public:
             } else if (!data_b64.empty()) {
                 buf = base64_decode(data_b64);
             }
+            if (buf.empty()) return {{"ok", false}, {"error", "empty state"}};
             size_t expected = serialize_size_fn_();
-            if (buf.empty() || (expected > 0 && buf.size() != expected)) {
+            bool ok = !(expected > 0 && buf.size() != expected) && unserialize_fn_(buf.data(), buf.size());
+            if (!ok && frames_emulated_ == 0) {
+                // some cores start their emulator inside the first retro_run
+                // (mupen64plus_next): until then a state is refused, or its
+                // size reads wrong. Instant Resume loads before the first
+                // frame, so keep it and try again after each frame
+                pending_state_ = std::move(buf);
+                pending_state_frames_ = 0;
+                return {{"ok", true}, {"deferred", true}};
+            }
+            if (!ok && expected > 0 && buf.size() != expected) {
                 return {{"ok", false}, {"error", "state size mismatch"}};
             }
-            bool ok = unserialize_fn_(buf.data(), buf.size());
             return {{"ok", ok}};
         });
     }
@@ -1662,6 +1672,7 @@ private:
                 }
                 frames_emulated_++;
                 tick_force_zero_input_ = false;
+                apply_pending_state();
                 return;
             }
         }
@@ -1672,6 +1683,28 @@ private:
         note_ms(frame_ms_, t0);
         frames_emulated_++;
         tick_force_zero_input_ = false;
+        apply_pending_state();
+    }
+
+    // a state the core refused before its first frame (load_state_rpc):
+    // tried after each frame until it takes, for up to ~10 s of frames
+    void apply_pending_state() {
+        if (pending_state_.empty() || !unserialize_fn_ || !serialize_size_fn_) return;
+        size_t expected = serialize_size_fn_();
+        if ((expected == 0 || pending_state_.size() == expected) &&
+            unserialize_fn_(pending_state_.data(), pending_state_.size())) {
+            std::cerr << "[emu-host] resume state loaded after " << (pending_state_frames_ + 1)
+                      << " frame(s)" << std::endl;
+            pending_state_.clear();
+            pending_state_.shrink_to_fit();
+            return;
+        }
+        if (++pending_state_frames_ >= 600) {
+            std::cerr << "[emu-host] resume state refused by the core (size " << pending_state_.size()
+                      << ", core wants " << expected << "): starting fresh" << std::endl;
+            pending_state_.clear();
+            pending_state_.shrink_to_fit();
+        }
     }
 
     void load_sram_now() {
@@ -2003,6 +2036,8 @@ private:
     retro_set_input_poll_fn set_input_poll_fn_ = nullptr;
     retro_set_input_state_fn set_input_state_fn_ = nullptr;
     retro_run_fn run_fn_ = nullptr;
+    std::vector<uint8_t> pending_state_;   // a resume state waiting for the core's first frame
+    int pending_state_frames_ = 0;
     retro_load_game_fn load_game_fn_ = nullptr;
     retro_unload_game_fn unload_game_fn_ = nullptr;
     retro_serialize_size_fn serialize_size_fn_ = nullptr;

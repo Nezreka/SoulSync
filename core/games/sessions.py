@@ -586,9 +586,14 @@ class GamesSessionManager:
                 current_core_id=core_id,
                 current_core_version_hash=version_hash,
             )
-            if res.get("loaded") and res.get("payload"):
-                host.load_state_bytes(res["payload"])
+            if res.get("loaded") and res.get("payload") and host.load_state_bytes(res["payload"]):
                 resumed_from = "instant_resume"
+            elif res.get("loaded") and res.get("payload"):
+                # the core refused the state: say so, and the game starts from
+                # its in-game save instead of pretending it resumed
+                logger.warning("game %s: the core refused the Instant Resume state, starting fresh", game_id)
+                resume_toast = "Couldn't resume where you left off, so the game started fresh."
+                resumed_from = "sram" if self.saves.read_sram(host_profile_id, game_id) is not None else "cold_boot"
             elif res.get("skipped_version_mismatch"):
                 resume_toast = res.get("toast")
                 resumed_from = "sram_after_core_update"

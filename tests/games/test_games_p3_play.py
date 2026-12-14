@@ -219,7 +219,23 @@ def test_session_launch_instant_resume_core_update_mismatch_and_concurrency_cap(
     assert after_update["resumed_from"] == "sram_after_core_update"
     assert after_update["toast"] == CORE_MISMATCH_TOAST
     assert library.saves.read_sram(1, alpha["id"]) == b"DURABLE-SRAM-DATA"
-    library.sessions.end_session(after_update["session"]["id"])
+    parked2 = library.sessions.pause_or_park(after_update["session"]["id"], park=True)
+    assert parked2["state"] == "parked"
+
+    # a core that refuses the state (the N64 core before its first frame,
+    # on an older host) starts from the in-game save and says so: the
+    # session used to report "instant_resume" over a fresh boot
+    import core.games.emu_host as emu_host_mod
+
+    refused = pytest.MonkeyPatch()
+    refused.setattr(emu_host_mod.EmuHostHandle, "load_state_bytes", lambda self, payload: False)
+    try:
+        cold = library.sessions.start_session(alpha["id"], host_profile_id=1, instant_resume=True)
+    finally:
+        refused.undo()
+    assert cold["resumed_from"] == "sram"
+    assert cold["toast"] and "started fresh" in cold["toast"]
+    library.sessions.end_session(cold["session"]["id"])
 
 
 def test_webrtc_signaling_and_hls_segment_serving(
