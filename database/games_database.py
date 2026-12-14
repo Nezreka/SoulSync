@@ -667,6 +667,24 @@ class GamesDatabase:
                 files.append({**f, "disc_number": disc["disc_number"]})
         return files
 
+    def ownership(self, game_id: int) -> dict:
+        """one game by the library's rule: {owned, roms_owned, roms_total,
+        disc_count, discs_owned}. a disc of a set answers for the set, an alt
+        group (.z64 / .v64) counts once. every surface asks this, so the
+        detail page and the library can't disagree"""
+        with self.connect() as conn:
+            row = conn.execute(
+                f"SELECT {_ROMS_TOTAL_SQL} AS roms_total, {_ROMS_OWNED_SQL} AS roms_owned, "
+                f"{_DISCS_TOTAL_SQL} AS disc_count, {_DISCS_OWNED_SQL} AS discs_owned "
+                "FROM games g WHERE g.id = ?",
+                (int(game_id),),
+            ).fetchone()
+        if row is None:
+            return {"owned": False, "roms_owned": 0, "roms_total": 0, "disc_count": 0, "discs_owned": 0}
+        total, have = int(row["roms_total"] or 0), int(row["roms_owned"] or 0)
+        return {"owned": total > 0 and have >= total, "roms_owned": have, "roms_total": total,
+                "disc_count": int(row["disc_count"] or 0), "discs_owned": int(row["discs_owned"] or 0)}
+
     def disc_is_owned(self, game_id: int) -> bool:
         """this one catalog game's roms are all filed (one disc of a set on
         its own; game_is_owned answers for the whole set)"""

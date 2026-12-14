@@ -1024,6 +1024,8 @@ class GamesLibrary:
             None,
         )
 
+        from database.games_database import _ROMS_OWNED_SQL, _ROMS_TOTAL_SQL
+
         # Build ownership & wishlist lookups from local games_library.db
         owned_by_igdb: dict[int, dict] = {}
         local_company_games: list[dict] = []
@@ -1035,9 +1037,8 @@ class GamesLibrary:
                 "SELECT g.id, g.name, g.region, s.code AS system, s.name AS system_name, "
                 "m.igdb_id, m.summary, m.release_date, m.developer, m.publisher, "
                 "m.rating, m.age_rating, m.genres, m.coop, "
-                "(SELECT COUNT(*) FROM game_roms r WHERE r.game_id = g.id) AS roms_total, "
-                "(SELECT COUNT(DISTINCT ofi.rom_id) FROM game_owned_files ofi "
-                " JOIN game_roms r ON r.id = ofi.rom_id WHERE r.game_id = g.id) AS roms_owned, "
+                f"{_ROMS_TOTAL_SQL} AS roms_total, "
+                f"{_ROMS_OWNED_SQL} AS roms_owned, "
                 "(SELECT a.local_path FROM game_art a WHERE a.game_id = g.id AND a.kind = 'boxart' LIMIT 1) "
                 " AS boxart_path "
                 "FROM games g "
@@ -1906,13 +1907,13 @@ class GamesLibrary:
         if game is None:
             return None
         roms = []
-        roms_owned = 0
         for rom in self.db.roms_for_game(game_id):
             owned_file = self.db.owned_file_for_rom(rom["id"])
-            if owned_file is not None:
-                roms_owned += 1
             roms.append({**rom, "owned": owned_file is not None, "owned_file": owned_file})
-        roms_total = len(roms)
+        # owned by the library's rule (a set's discs, one of a cart's byte
+        # orders): this counted every rom, so GoldenEye filed as .z64 was in
+        # the library and "not in library" here, with no Play button
+        own = self.db.ownership(game_id)
         metadata = self.db.get_metadata(game_id)
         wish = self.db.get_wishlist_for_game(game_id)
         upgrade_reason = self.acquisition.upgrade_reason_for_game(
@@ -1921,9 +1922,7 @@ class GamesLibrary:
         )
         return {
             **game,
-            "owned": roms_total > 0 and roms_owned == roms_total,
-            "roms_owned": roms_owned,
-            "roms_total": roms_total,
+            **own,
             "wishlisted": wish is not None,
             "wishlist_id": wish["id"] if wish else None,
             "wishlist_status": wish["status"] if wish else None,

@@ -145,3 +145,16 @@ def test_the_player_lists_what_the_library_owns(lib, tmp_path):
     assert names == ["Final Fantasy IX (USA, Canada)", "GoldenEye 007 (USA)"]
     library = sorted(i["name"] for i in lib.library_page(owned=True, page=1, per_page=50)["items"])
     assert names == library
+
+
+def test_the_detail_page_agrees_with_the_library(lib, tmp_path):
+    """GoldenEye (its .z64 filed) was in the library and its page said not
+    in library, with no Play button"""
+    ge = _gid(lib, "GoldenEye 007 (USA)")
+    _own(lib, ge, tmp_path, only=".z64")
+    detail = lib.game_detail(ge)
+    assert (detail["owned"], detail["roms_owned"], detail["roms_total"]) == (True, 1, 1)
+    d1 = _gid(lib, "Final Fantasy IX (USA, Canada) (Disc 1)")
+    _own(lib, d1, tmp_path)
+    ff9 = lib.game_detail(d1)
+    assert (ff9["owned"], ff9["disc_count"], ff9["discs_owned"]) == (False, 4, 1)
