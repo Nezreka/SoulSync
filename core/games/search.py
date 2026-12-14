@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import re
 import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from typing import Any, Callable
 
@@ -52,8 +54,61 @@ _SET_PACK_RE = re.compile(
 
 _BAD_DUMP_TITLE_RE = re.compile(r"\[(?:b\d*|h[^\]]*|t\d*|T[+-][^\]]*)\]", re.IGNORECASE)
 _CHD_HINT_RE = re.compile(r"(?i)(?:\.chd\b|\bchd\b)")
-_ISO_HINT_RE = re.compile(r"(?i)(?:\.(?:iso|bin|cue|img|gdi|gcm)\b|\b(?:iso|bin/cue|bin\+cue)\b)")
+_ISO_HINT_RE = re.compile(r"(?i)(?:\.(?:iso|bin|cue|img|gdi|gcm|pbp|ccd|ecm|mdf|mds)\b|\b(?:iso|bin/cue|bin\+cue|pbp)\b)")
 _RVZ_HINT_RE = re.compile(r"(?i)(?:\.rvz\b|\brvz\b)")
+
+# Non-game media releases that frequently share titles with classic games (e.g.
+# "Twisted Metal" TV series, soundtracks/OSTs, movies, comics/books).
+_NON_GAME_MEDIA_RE = re.compile(
+    r"(?i)(?:\bS\d{1,2}E\d{1,2}\b|\bS\d{2}\b|\bSeason\s*\d+\b|\bComplete\s+Series\b|"
+    r"\b(?:2160p|1080p|720p|480p|WEB-DL|WEBRip|BluRay|BDRip|BRRip|HDRip|HDTV|DVDRip|"
+    r"x264|x265|H\.?264|H\.?265|HEVC|REMUX|AMZN|NF|DSNP|HMAX|PCOK|ATVP)\b|"
+    r"\b(?:OST|Original\s+Soundtrack|Soundtrack|FLAC|320kbps|V0|MP3|Audiobook|EPUB|PDF|CBR|CBZ)\b|"
+    r"\.(?:mkv|mp4|avi|mov|m4v|flac|mp3|ogg|wav|m4a|epub|pdf|cbr|cbz)\b)"
+)
+
+# Platform fingerprints used to reject releases explicitly tagged for a DIFFERENT
+# platform (e.g. PS2/PS3/PSP/PC repacks when searching for a PS1 game).
+_PLATFORM_MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("psx", re.compile(r"(?i)(?<![a-z0-9])(?:ps1|psx|psone|playstation\s*1|sony\s*-\s*playstation(?![\s0-9]*[2345p])|slus[-_]\d|scus[-_]\d|sles[-_]\d|slps[-_]\d)(?![a-z0-9])")),
+    ("ps2", re.compile(r"(?i)(?<![a-z0-9])(?:ps2|playstation\s*2|pcsx2)(?![a-z0-9])")),
+    ("ps3", re.compile(r"(?i)(?<![a-z0-9])(?:ps3|playstation\s*3|rpcs3|blus\d|bles\d|bcus\d)(?![a-z0-9])")),
+    ("ps4", re.compile(r"(?i)(?<![a-z0-9])(?:ps4|playstation\s*4|cusa\d)(?![a-z0-9])")),
+    ("ps5", re.compile(r"(?i)(?<![a-z0-9])(?:ps5|playstation\s*5)(?![a-z0-9])")),
+    ("psp", re.compile(r"(?i)(?<![a-z0-9])(?:psp|playstation\s*portable|ppsspp|ulus\d|ucus\d)(?![a-z0-9])")),
+    ("vita", re.compile(r"(?i)(?<![a-z0-9])(?:ps\s*vita|psvita|vita)(?![a-z0-9])")),
+    ("xbox", re.compile(r"(?i)(?<![a-z0-9])(?:xbox|x360|xbox\s*360|xbox\s*one|xsx)(?![a-z0-9])")),
+    ("switch", re.compile(r"(?i)(?<![a-z0-9])(?:nintendo\s*switch|nsw|nsp|xci|ryujinx|yuzu)(?![a-z0-9])")),
+    ("wiiu", re.compile(r"(?i)(?<![a-z0-9])(?:wii\s*u|wiiu|cemu)(?![a-z0-9])")),
+    ("wii", re.compile(r"(?i)(?<![a-z0-9])(?:wii|wbfs)(?![a-z0-9])")),
+    ("3ds", re.compile(r"(?i)(?<![a-z0-9])(?:3ds|cia|citra)(?![a-z0-9])")),
+    ("gc", re.compile(r"(?i)(?<![a-z0-9])(?:gamecube|gcn|ngc)(?![a-z0-9])")),
+    ("dc", re.compile(r"(?i)(?<![a-z0-9])(?:dreamcast)(?![a-z0-9])")),
+    ("saturn", re.compile(r"(?i)(?<![a-z0-9])(?:sega\s*saturn|saturn)(?![a-z0-9])")),
+    ("snes", re.compile(r"(?i)(?<![a-z0-9])(?:snes|super\s*nintendo|super\s*famicom)(?![a-z0-9])")),
+    ("nes", re.compile(r"(?i)(?<![a-z0-9])(?:nes|famicom)(?![a-z0-9])")),
+    ("n64", re.compile(r"(?i)(?<![a-z0-9])(?:n64|nintendo\s*64)(?![a-z0-9])")),
+    ("gba", re.compile(r"(?i)(?<![a-z0-9])(?:gba|game\s*boy\s*advance)(?![a-z0-9])")),
+    ("gbc", re.compile(r"(?i)(?<![a-z0-9])(?:gbc|game\s*boy\s*color)(?![a-z0-9])")),
+    ("nds", re.compile(r"(?i)(?<![a-z0-9])(?:nds|nintendo\s*ds)(?![a-z0-9])")),
+    ("genesis", re.compile(r"(?i)(?<![a-z0-9])(?:sega\s*genesis|genesis|mega\s*drive|megadrive)(?![a-z0-9])")),
+    ("pc", re.compile(r"(?i)(?<![a-z0-9])(?:fitgirl|dodi|elamigos|codex|skidrow|tenoke|rune|plaza|flt|gog|steamrip|pc\s*repack|windows\s*pc)(?![a-z0-9])")),
+)
+
+# Tokens that are harmless release metadata (not sequel/spin-off words) when checking
+# if a release adds a sequel number or subtitle that wasn't in the wanted game title.
+_SEQUEL_NUM_RE = re.compile(r"^(?:[2-9]|1[0-9]|ii|iii|iv|vi|vii|viii|ix|x)$", re.IGNORECASE)
+_EDITION_NOISE = frozenset({
+    "usa", "us", "eur", "eu", "europe", "jpn", "jp", "japan", "world", "aus", "australia",
+    "ntsc", "pal", "en", "fr", "de", "es", "it", "pt", "multi", "multi5", "multi3",
+    "rev", "v1", "v2", "disc", "disk", "cd", "track", "redump", "nointro", "intro",
+    "chd", "iso", "bin", "cue", "img", "pbp", "rvz", "zip", "7z", "rar", "rom", "roms",
+    "ps1", "psx", "psone", "ps2", "psp", "snes", "nes", "n64", "gba", "gbc", "gb", "nds",
+    "gc", "gcn", "gamecube", "dc", "dreamcast", "saturn", "genesis", "megadrive", "mega",
+    "drive", "sega", "sony", "playstation", "nintendo", "greatest", "hits", "platinum",
+    "classics", "edition", "collection", "complete", "retail", "dump", "verified", "slus",
+    "scus", "sles", "slps", "sces", "ucus", "ulus", "full", "eng", "english",
+})
 
 _REGION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("USA", re.compile(r"(?i)(?:\((?:[^)]*\b)?(?:USA|US|U)(?:\b[^)]*)?\)|\[(?:USA|U)\]|\bNTSC-U\b|\bUSA\b)")),
@@ -170,6 +225,98 @@ def _title_tokens(text: str) -> set[str]:
     return {tok for tok in cleaned.split() if len(tok) >= 2}
 
 
+def _canonical_sys(system_code: str) -> str:
+    raw = str(system_code or "").strip().lower()
+    return {
+        "ps1": "psx",
+        "playstation": "psx",
+        "gamecube": "gc",
+        "gcn": "gc",
+        "dreamcast": "dc",
+        "megadrive": "genesis",
+        "md": "genesis",
+    }.get(raw, raw)
+
+
+def _detected_platforms(text: str) -> set[str]:
+    found: set[str] = set()
+    for code, pat in _PLATFORM_MARKERS:
+        if pat.search(text):
+            found.add(code)
+    return found
+
+
+def _conflicts_with_platform(release_title: str, filename: str | None, system_code: str) -> bool:
+    """True when the release/path explicitly names a DIFFERENT console/PC platform."""
+    target = _canonical_sys(system_code)
+    combined = f"{release_title or ''} {filename or ''}"
+    found = _detected_platforms(combined)
+    if not found or target in found:
+        return False
+    # Special case: "Sony - PlayStation" folder sometimes matches only via full name
+    if target == "psx" and re.search(r"(?i)\bplaystation\b(?!\s*[2345p]|\s*portable|\s*vita)", combined):
+        return False
+    return True
+
+
+def _confirms_target_platform(release_title: str, filename: str | None, system_code: str) -> bool:
+    target = _canonical_sys(system_code)
+    combined = f"{release_title or ''} {filename or ''}"
+    found = _detected_platforms(combined)
+    if target in found:
+        return True
+    if target == "psx" and re.search(r"(?i)\bplaystation\b(?!\s*[2345p]|\s*portable|\s*vita)", combined):
+        return True
+    return False
+
+
+def _strip_brackets_and_ext(text: str) -> str:
+    s = str(text or "")
+    s = re.sub(r"\.[a-z0-9]{2,4}$", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"\([^)]*\)|\[[^\]]*\]|\{[^}]*\}", " ", s)
+    return s
+
+
+def _has_wrong_sequel(release_title: str, game_name: str) -> bool:
+    """True when release is clearly a DIFFERENT sequel (e.g. 'Twisted Metal 2' or
+    'Twisted Metal Black' when the user asked for 'Twisted Metal')."""
+    wanted_clean = _strip_brackets_and_ext(clean_game_title(game_name))
+    rel_clean = _strip_brackets_and_ext(release_title)
+
+    wanted_words = [w.lower() for w in re.findall(r"[a-z0-9]+", wanted_clean)]
+    rel_words = [w.lower() for w in re.findall(r"[a-z0-9]+", rel_clean)]
+    if not wanted_words or not rel_words:
+        return False
+
+    # Check if the wanted title itself has a sequel number (e.g. "Twisted Metal 2")
+    wanted_nums = {w for w in wanted_words if _SEQUEL_NUM_RE.match(w)}
+    # Strip trailing 4-digit release years (1980-2030) from release words
+    rel_non_year = [w for w in rel_words if not (len(w) == 4 and w.isdigit() and 1975 <= int(w) <= 2035)]
+
+    # Find where the wanted title ends inside the release title and inspect the
+    # immediately following token(s).
+    last_wanted = wanted_words[-1]
+    for idx, tok in enumerate(rel_non_year):
+        if tok == last_wanted and set(wanted_words).issubset(set(rel_non_year[: idx + 1])):
+            tail = rel_non_year[idx + 1 :]
+            if tail:
+                nxt = tail[0]
+                # "Twisted Metal 2" / "Twisted Metal III" / "Twisted Metal 4" when wanted has no sequel number
+                if _SEQUEL_NUM_RE.match(nxt) and nxt not in wanted_nums:
+                    # Don't confuse "Disc 2" / "Rev 2" / "Track 2" (already handled because nxt follows title directly)
+                    return True
+                # Major spin-off/subtitle right after a short base title (e.g. "Twisted Metal Black",
+                # "Twisted Metal Head On", "Twisted Metal Small Brawl")
+                if nxt not in _EDITION_NOISE and not nxt.isdigit() and len(nxt) >= 3:
+                    # Allow serial codes like "slus00062" or "scus94..."
+                    if not re.match(r"^(?:slus|scus|sles|slps|sces|slpm)\d+", nxt):
+                        # Only reject if it's a clearly distinct subtitle word (not a system alias/format)
+                        if nxt not in wanted_words:
+                            return True
+            break
+    return False
+
+
 def _title_matches_game(release_title: str, game_name: str, system_code: str) -> bool:
     """Check whether a single-title release plausibly refers to the wanted game."""
     clean = clean_game_title(game_name)
@@ -180,8 +327,11 @@ def _title_matches_game(release_title: str, game_name: str, system_code: str) ->
     overlap = wanted & have
     # Require strong token overlap (all tokens for short 1-2 word titles, >=75% for longer).
     if len(wanted) <= 2:
-        return overlap == wanted
-    return (len(overlap) / len(wanted)) >= 0.75
+        if overlap != wanted:
+            return False
+    elif (len(overlap) / len(wanted)) < 0.75:
+        return False
+    return not _has_wrong_sequel(release_title, game_name)
 
 
 def _set_matches_system(release_title: str, system_code: str, system_name: str | None = None) -> bool:
@@ -229,6 +379,10 @@ def build_search_queries(
 
     if is_disc_system(system_code):
         _add(f"{clean} {primary_alias}")
+        # Include the strongest alternate scene tag (e.g. "PSX" for PS1, "GC" for GameCube,
+        # "DC" for Dreamcast) right up front so torrent & usenet releases tagged [PSX] aren't missed.
+        if len(aliases) > 1 and aliases[1].lower() != primary_alias.lower():
+            _add(f"{clean} {aliases[1]}")
         if prefer_chd:
             _add(f"{clean} {primary_alias} CHD")
         if region_preferences:
@@ -238,6 +392,8 @@ def build_search_queries(
 
     # Cartridge system: single-title queries + full-set queries for set extraction.
     _add(f"{clean} {primary_alias}")
+    if len(aliases) > 1 and aliases[1].lower() != primary_alias.lower():
+        _add(f"{clean} {aliases[1]}")
     if region_preferences:
         _add(f"{clean} {primary_alias} {region_preferences[0]}")
     _add(clean)
@@ -310,9 +466,23 @@ def evaluate_and_rank_candidates(
             deduped.append(cand)
             continue
 
+        if _NON_GAME_MEDIA_RE.search(cand.release_title) or _NON_GAME_MEDIA_RE.search(cand.filename or ""):
+            cand.accepted = False
+            cand.reject_reason = "non-game media release (TV, movie, music, or ebook)"
+            deduped.append(cand)
+            continue
+
         if _BAD_DUMP_TITLE_RE.search(cand.release_title) or _BAD_DUMP_TITLE_RE.search(cand.filename or ""):
             cand.accepted = False
             cand.reject_reason = "title carries bad-dump, hack, trainer, or translation tag"
+            deduped.append(cand)
+            continue
+
+        if not cand.is_set_pack and _conflicts_with_platform(
+            cand.release_title, cand.filename, system_code
+        ):
+            cand.accepted = False
+            cand.reject_reason = f"release is for a different platform (wanted {system_code.upper()})"
             deduped.append(cand)
             continue
 
@@ -379,6 +549,9 @@ def evaluate_and_rank_candidates(
                 score += 10.0
 
         # Source health (seeders for torrent, peer_score for Soulseek, reliable for usenet).
+        if _confirms_target_platform(cand.release_title, cand.filename, system_code):
+            score += 22.0
+
         if cand.source == "torrent":
             score += min(15.0, cand.seeders * 0.5)
         elif cand.source == "usenet":
@@ -410,6 +583,27 @@ def _prowlarr_indexer_ids() -> list[int]:
     return [int(p) for p in (x.strip() for x in raw.split(",")) if p.isdigit()]
 
 
+def _protocol_indexer_ids(prowlarr_client, wanted_protocols: set[str]) -> list[int]:
+    """Filter Prowlarr indexer IDs down to enabled indexers matching ``wanted_protocols``."""
+    configured = _prowlarr_indexer_ids()
+    try:
+        known = prowlarr_client._get_indexers_sync()
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Prowlarr indexer lookup skipped: %s", exc)
+        return configured
+    if not known:
+        return configured
+    allowed_set = set(configured) if configured else None
+    matched = [
+        int(idx.id)
+        for idx in known
+        if getattr(idx, "enable", False)
+        and str(getattr(idx, "protocol", "") or "").strip().lower() in wanted_protocols
+        and (allowed_set is None or int(idx.id) in allowed_set)
+    ]
+    return matched if matched else configured
+
+
 def search_prowlarr(
     queries: list[dict[str, Any]],
     system_code: str,
@@ -418,7 +612,7 @@ def search_prowlarr(
     prowlarr_client=None,
     interactive: bool = False,
 ) -> tuple[list[GameSearchCandidate], list[str]]:
-    """Query Prowlarr for torrent and/or usenet game releases.
+    """Query Prowlarr for torrent and/or usenet game releases in parallel.
 
     Returns ``(candidates, errors)``. Never raises on network/config errors.
     """
@@ -433,36 +627,48 @@ def search_prowlarr(
         return [], ["Prowlarr is not configured"]
 
     cats = newznab_categories_for(system_code)
-    indexer_ids = _prowlarr_indexer_ids()
+    indexer_ids = _protocol_indexer_ids(prowlarr_client, wanted_protocols)
     candidates: list[GameSearchCandidate] = []
     errors: list[str] = []
 
-    # In interactive UI searches (Get Modal), cap queries and stop as soon as we
-    # have solid matches so the modal responds in seconds instead of running 4+
-    # sequential multi-indexer Prowlarr sweeps.
     single_qs = [q for q in queries if not q.get("is_set_query")]
     set_qs = [q for q in queries if q.get("is_set_query")]
-    if interactive:
-        run_queries = single_qs[:2] + set_qs[:1]
-        per_query_timeout = 18
-        max_wait = 8.0
-    else:
-        run_queries = queries
-        per_query_timeout = 25
-        max_wait = 15.0
 
-    single_hits = 0
-    for q_idx, q_spec in enumerate(run_queries):
-        query_text = q_spec["query"]
-        is_set_query = bool(q_spec.get("is_set_query"))
-        if not is_set_query and single_hits >= (3 if interactive else 8):
-            continue
-        if is_set_query and interactive and single_hits >= 3:
-            continue
-        # On the fallback single-title query when the first query returned 0
-        # protocol matches, drop strict category filtering so indexers that
-        # classify retro ROMs under Other/PC Games still return hits.
-        use_cats = [] if (not is_set_query and q_idx > 0 and single_hits == 0) else cats
+    # Build a focused parallel search batch:
+    # 1. Primary alias query (e.g. "Twisted Metal PS1") — uncategorized so public retro
+    #    trackers that don't tag Console/1090 still return hits.
+    # 2. Secondary alias query (e.g. "Twisted Metal PSX") — uncategorized.
+    # 3. Clean broad title (e.g. "Twisted Metal") — with Console/Games categories first.
+    # Plus 1 cartridge set query when allowed (SNES/NES/GBA/etc.).
+    plan: list[tuple[str, list[int], bool]] = []
+    seen_plan: set[tuple[str, tuple[int, ...]]] = set()
+
+    def _add_plan(qtext: str, use_cats: list[int], is_set: bool = False) -> None:
+        key = (qtext.strip().lower(), tuple(use_cats))
+        if qtext.strip() and key not in seen_plan:
+            seen_plan.add(key)
+            plan.append((qtext.strip(), use_cats, is_set))
+
+    if single_qs:
+        # First alias query (e.g. "Twisted Metal PS1") without restrictive category filter
+        _add_plan(single_qs[0]["query"], [], False)
+    if len(single_qs) >= 2:
+        # Second alias query (e.g. "Twisted Metal PSX") without restrictive category filter
+        _add_plan(single_qs[1]["query"], [], False)
+    if single_qs:
+        # Broad clean title (last single query in build_search_queries) with Console/Games cats
+        broad_q = single_qs[-1]["query"]
+        _add_plan(broad_q, list(cats), False)
+    if set_qs:
+        _add_plan(set_qs[0]["query"], [], True)
+        if not interactive and len(set_qs) > 1:
+            _add_plan(set_qs[1]["query"], [], True)
+
+    per_query_timeout = 18 if interactive else 25
+    max_wait = 10.0 if interactive else 15.0
+
+    def _run_one(item: tuple[str, list[int], bool]) -> tuple[list[GameSearchCandidate], str | None]:
+        query_text, use_cats, is_set_query = item
         try:
             raw_results = prowlarr_client._search_sync(
                 query_text,
@@ -477,38 +683,62 @@ def search_prowlarr(
             )
         except Exception as exc:
             logger.warning("Prowlarr games search failed for %r: %s", query_text, exc)
-            errors.append(f"Prowlarr search error for {query_text!r}: {exc}")
-            continue
+            return [], f"Prowlarr search error for {query_text!r}: {exc}"
 
-        for item in raw_results or []:
-            protocol = str(getattr(item, "protocol", "") or "").strip().lower()
+        out_cands: list[GameSearchCandidate] = []
+        for res in raw_results or []:
+            protocol = str(getattr(res, "protocol", "") or "").strip().lower()
             if protocol not in wanted_protocols:
                 continue
-            title = str(getattr(item, "title", "") or "").strip()
+            title = str(getattr(res, "title", "") or "").strip()
             if not title:
                 continue
-            dl_url = getattr(item, "download_url", None) or None
-            magnet = getattr(item, "magnet_url", None) or None
+            dl_url = getattr(res, "download_url", None) or None
+            # ProwlarrSearchResult uses `magnet_uri`; support `magnet_url` too for mocks.
+            magnet = getattr(res, "magnet_uri", None) or getattr(res, "magnet_url", None) or None
             if not dl_url and not magnet:
                 continue
-            guid = str(getattr(item, "guid", "") or dl_url or magnet or title)
+            guid = str(getattr(res, "guid", "") or dl_url or magnet or title)
+            idx_name = getattr(res, "indexer_name", None) or getattr(res, "indexer", None)
             is_pack = is_set_query or detect_set_pack(title)
-            if not is_pack:
-                single_hits += 1
-            candidates.append(
+            out_cands.append(
                 GameSearchCandidate(
                     source=protocol,
                     release_title=title,
                     ref_key=f"{protocol}:{guid}",
-                    size_bytes=int(getattr(item, "size", 0) or 0),
+                    size_bytes=int(getattr(res, "size", 0) or 0),
                     download_url=dl_url or magnet,
                     magnet_url=magnet,
-                    indexer_id=getattr(item, "indexer_id", None),
-                    indexer_name=getattr(item, "indexer", None),
-                    seeders=int(getattr(item, "seeders", 0) or 0),
+                    indexer_id=getattr(res, "indexer_id", None),
+                    indexer_name=idx_name,
+                    seeders=int(getattr(res, "seeders", 0) or 0),
                     is_set_pack=is_pack,
                 )
             )
+        return out_cands, None
+
+    if len(plan) <= 1:
+        for item in plan:
+            cands, err = _run_one(item)
+            candidates.extend(cands)
+            if err:
+                errors.append(err)
+    else:
+        with ThreadPoolExecutor(max_workers=min(4, len(plan))) as pool:
+            for cands, err in pool.map(_run_one, plan):
+                candidates.extend(cands)
+                if err:
+                    errors.append(err)
+
+    # Last-chance uncategorized broad fallback when every targeted query returned 0 hits
+    if not candidates and single_qs:
+        broad_q = single_qs[-1]["query"]
+        if (broad_q.strip().lower(), ()) not in seen_plan:
+            cands, err = _run_one((broad_q, [], False))
+            candidates.extend(cands)
+            if err:
+                errors.append(err)
+
     return candidates, errors
 
 
@@ -582,6 +812,7 @@ def parse_slskd_responses(
                     username=username,
                     filename=filename,
                     peer_score=pscore,
+                    region=detect_region(base) or detect_region(filename),
                     is_set_pack=detect_set_pack(base),
                     format_hint=detect_format_hint(base, filename),
                 )
@@ -594,13 +825,17 @@ def search_soulseek(
     system_code: str,
     *,
     http_session=None,
-    poll_seconds: float = 5.0,
+    poll_seconds: float = 8.0,
     interactive: bool = False,
 ) -> tuple[list[GameSearchCandidate], list[str]]:
     """Search Soulseek (slskd) for matching game ROM/disc files.
 
-    Reuses the shared ``core.slskd_throttle`` budget so games searches never
-    storm slskd alongside music/video searches.
+    Soulseek requires EVERY word in ``searchText`` to appear in a peer's full
+    file path. Because most ROM shares live in folders named e.g.
+    ``Sony - PlayStation\\Twisted Metal (USA).chd`` or ``PSX\\...`` (not
+    ``PS1``), we search the clean game title FIRST and filter strictly by valid
+    system extensions + platform markers, falling back to an alias-qualified
+    query only when the broad search yields nothing.
     """
     base, headers = _slskd_conn()
     if not base:
@@ -610,13 +845,26 @@ def search_soulseek(
     candidates: list[GameSearchCandidate] = []
     errors: list[str] = []
 
-    # Soulseek works best with single-title queries (not full-set torrent packs).
-    single_queries = [q for q in queries if not q.get("is_set_query")][:2]
-    max_wait = 6.0 if interactive else _SLSKD_DEFAULT_WAIT_SECONDS
-    for q_spec in single_queries:
+    single_queries = [q for q in queries if not q.get("is_set_query")]
+    if not single_queries:
+        return [], []
+
+    # Broad clean title first (last single query from build_search_queries), then
+    # primary alias fallback if broad returns zero valid files.
+    slskd_plan: list[str] = []
+    broad_first = single_queries[-1]["query"]
+    slskd_plan.append(broad_first)
+    for q_spec in single_queries[:2]:
+        qt = q_spec["query"]
+        if qt.lower() != broad_first.lower():
+            slskd_plan.append(qt)
+            if len(slskd_plan) >= 2:
+                break
+
+    max_wait = 8.0 if interactive else _SLSKD_DEFAULT_WAIT_SECONDS
+    for query_text in slskd_plan:
         if candidates:
             break
-        query_text = q_spec["query"]
         slot = reserve_search_slot(_SLSKD_MIN_GAP_SECONDS, max_wait_seconds=max_wait)
         if slot is None:
             errors.append("Soulseek search skipped — shared slskd rate-limit budget busy")
@@ -624,27 +872,46 @@ def search_soulseek(
         wait = slot - time.monotonic()
         if wait > 0:
             time.sleep(wait)
+
+        search_id = str(uuid.uuid4())
+        created_id: str | None = None
         try:
+            payload = {
+                "id": search_id,
+                "searchText": query_text,
+                "timeout": int(max(10, poll_seconds + 6) * 1000),
+                "filterResponses": True,
+                "minimumResponseFileCount": 1,
+            }
             create = http.post(
                 f"{base}/api/v0/searches",
-                json={"searchText": query_text},
+                json=payload,
                 headers=headers,
-                timeout=10,
+                timeout=12,
             )
             if getattr(create, "status_code", 0) == 429:
-                note_rate_limited()
+                retry_after = getattr(create, "headers", {}).get("Retry-After")
+                note_rate_limited(retry_after)
                 errors.append("Soulseek rate-limited (HTTP 429)")
                 break
             create.raise_for_status()
-            search_id = (create.json() or {}).get("id")
-            if not search_id:
-                continue
-            deadline = time.monotonic() + max(0.5, float(poll_seconds))
-            responses: list[dict[str, Any]] = []
+            try:
+                body = create.json()
+                if isinstance(body, dict) and body.get("id"):
+                    created_id = str(body["id"])
+                elif isinstance(body, str) and body.strip():
+                    created_id = body.strip().strip('"')
+            except Exception:  # noqa: BLE001
+                created_id = None
+            active_id = created_id or search_id
+
+            deadline = time.monotonic() + max(1.0, float(poll_seconds))
+            first_hit_at: float | None = None
+            best_parsed: list[GameSearchCandidate] = []
             while time.monotonic() < deadline:
-                time.sleep(min(0.8, max(0.1, deadline - time.monotonic())))
+                time.sleep(min(0.75, max(0.1, deadline - time.monotonic())))
                 resp = http.get(
-                    f"{base}/api/v0/searches/{search_id}/responses",
+                    f"{base}/api/v0/searches/{active_id}/responses",
                     headers=headers,
                     timeout=10,
                 )
@@ -653,12 +920,27 @@ def search_soulseek(
                     if isinstance(data, list) and data:
                         parsed = parse_slskd_responses(data, system_code)
                         if parsed:
-                            responses = data
-                            break
-            candidates.extend(parse_slskd_responses(responses, system_code))
+                            best_parsed = parsed
+                            if first_hit_at is None:
+                                first_hit_at = time.monotonic()
+                            # Once we have plenty of hits or waited 2.2s after the first hit
+                            # so faster peers with free slots could reply, return immediately.
+                            if len(best_parsed) >= 15 or (time.monotonic() - first_hit_at) >= 2.2:
+                                break
+            candidates.extend(best_parsed)
         except Exception as exc:
             logger.warning("Soulseek games search failed for %r: %s", query_text, exc)
             errors.append(f"Soulseek search error for {query_text!r}: {exc}")
+        finally:
+            try:
+                if hasattr(http, "delete"):
+                    http.delete(
+                        f"{base}/api/v0/searches/{created_id or search_id}",
+                        headers=headers,
+                        timeout=5,
+                    )
+            except Exception:  # noqa: BLE001
+                pass
     return candidates, errors
 
 

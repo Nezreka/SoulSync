@@ -202,3 +202,177 @@ def test_parse_slskd_responses_filters_extensions_and_scores_peers() -> None:
     by_user = {c.username: c for c in parsed}
     assert set(by_user) == {"fast_peer", "queued_peer"}
     assert by_user["fast_peer"].peer_score > by_user["queued_peer"].peer_score
+
+
+def test_prowlarr_reads_magnet_uri_and_indexer_name_and_searches_psx_alias() -> None:
+    from types import SimpleNamespace
+    from core.games.search import search_prowlarr
+
+    queries = build_search_queries("Twisted Metal", "psx", prefer_chd=True)
+    qtexts = [q["query"] for q in queries]
+    assert "Twisted Metal PS1" in qtexts
+    assert "Twisted Metal PSX" in qtexts
+    assert "Twisted Metal" in qtexts
+
+    seen_calls: list[tuple[str, list[int], list[int]]] = []
+
+    class FakeProwlarr:
+        def is_configured(self) -> bool:
+            return True
+
+        def _get_indexers_sync(self):
+            return [
+                SimpleNamespace(id=10, enable=True, protocol="torrent"),
+                SimpleNamespace(id=20, enable=True, protocol="usenet"),
+            ]
+
+        def _search_sync(self, query, cats, indexer_ids, *args):
+            seen_calls.append((query, list(cats), list(indexer_ids)))
+            if "PSX" in query:
+                return [
+                    SimpleNamespace(
+                        protocol="torrent",
+                        title="Twisted Metal (USA) [PSX] [CHD]",
+                        download_url=None,
+                        magnet_uri="magnet:?xt=urn:btih:twistedmetalpsx",
+                        guid="guid-tm-psx",
+                        indexer_id=10,
+                        indexer_name="1337x",
+                        size=320_000_000,
+                        seeders=14,
+                    )
+                ]
+            return []
+
+    cands, errors = search_prowlarr(
+        queries, "psx", sources=["torrent"], prowlarr_client=FakeProwlarr(), interactive=True
+    )
+    assert errors == []
+    # Only queried torrent indexer (10), never usenet indexer (20)
+    assert all(ids == [10] for _, _, ids in seen_calls)
+    assert len(cands) == 1
+    assert cands[0].magnet_url == "magnet:?xt=urn:btih:twistedmetalpsx"
+    assert cands[0].download_url == "magnet:?xt=urn:btih:twistedmetalpsx"
+    assert cands[0].indexer_name == "1337x"
+
+
+def test_twisted_metal_ps1_rejects_tv_show_wrong_platform_and_sequels_while_keeping_ps1() -> None:
+    candidates = [
+        GameSearchCandidate(
+            source="torrent",
+            release_title="Twisted.Metal.S01E01.1080p.WEB-DL.x265",
+            ref_key="t:tv",
+            download_url="magnet:?xt=urn:btih:tv",
+            seeders=100,
+        ),
+        GameSearchCandidate(
+            source="torrent",
+            release_title="Twisted Metal Black (USA) PS2 ISO",
+            ref_key="t:ps2",
+            download_url="magnet:?xt=urn:btih:ps2",
+            seeders=40,
+        ),
+        GameSearchCandidate(
+            source="torrent",
+            release_title="Twisted Metal 2 (USA) PSX CHD",
+            ref_key="t:tm2",
+            download_url="magnet:?xt=urn:btih:tm2",
+            seeders=35,
+        ),
+        GameSearchCandidate(
+            source="soulseek",
+            release_title="Twisted Metal (USA)",
+            ref_key="s:psx-chd",
+            username="retro_vault",
+            filename="ROMs\\Sony - PlayStation\\Twisted Metal (USA).chd",
+            peer_score=11.0,
+        ),
+        GameSearchCandidate(
+            source="torrent",
+            release_title="Twisted Metal (USA) [SLUS-00062] PSX",
+            ref_key="t:psx-bin",
+            download_url="magnet:?xt=urn:btih:psx",
+            seeders=9,
+        ),
+    ]
+    ranked = evaluate_and_rank_candidates(
+        candidates,
+        game_name="Twisted Metal",
+        system_code="psx",
+        region_preferences=["USA", "World", "Europe"],
+        disc_format_preference="chd",
+    )
+    accepted_refs = [c.ref_key for c in ranked if c.accepted]
+    rejected = {c.ref_key: c.reject_reason for c in ranked if not c.accepted}
+    assert accepted_refs == ["s:psx-chd", "t:psx-bin"]
+    assert "non-game" in (rejected["t:tv"] or "").lower()
+    assert "different platform" in (rejected["t:ps2"] or "").lower()
+    assert "does not match" in (rejected["t:tm2"] or "").lower()
+
+
+def test_soulseek_searches_clean_title_first_for_folder_organized_rom_shares() -> None:
+    from core.games.search import search_soulseek
+
+    posted: list[dict] = []
+    deleted: list[str] = []
+
+    class FakeResp:
+        ok = True
+        status_code = 200
+        headers = {}
+
+        def __init__(self, payload):
+            self._payload = payload
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return self._payload
+
+    class FakeHttp:
+        def post(self, url, json=None, headers=None, timeout=None):
+            posted.append(dict(json or {}))
+            return FakeResp({"id": (json or {}).get("id")})
+
+        def get(self, url, headers=None, timeout=None):
+            return FakeResp([
+                {
+                    "username": "psx_keeper",
+                    "hasFreeUploadSlot": True,
+                    "uploadSpeed": 2_500_000,
+                    "queueLength": 0,
+                    "files": [
+                        {
+                            "filename": "Sony - PlayStation\\Twisted Metal (USA).chd",
+                            "size": 310_000_000,
+                        },
+                        {
+                            "filename": "Sony - PlayStation\\Twisted Metal (USA).img",
+                            "size": 450_000_000,
+                        },
+                    ],
+                }
+            ])
+
+        def delete(self, url, headers=None, timeout=None):
+            deleted.append(url)
+            return FakeResp({})
+
+    from unittest.mock import patch
+
+    queries = build_search_queries("Twisted Metal", "psx", prefer_chd=True)
+    with (
+        patch("core.games.search._slskd_conn", return_value=("http://slskd:5030", {})),
+        patch("core.games.search.reserve_search_slot", return_value=0.0),
+    ):
+        cands, errs = search_soulseek(
+            queries, "psx", http_session=FakeHttp(), poll_seconds=1.2, interactive=True
+        )
+
+    assert errs == []
+    assert posted[0]["searchText"] == "Twisted Metal"
+    assert posted[0]["id"]
+    assert len(cands) == 2
+    assert {c.format_hint for c in cands} == {"chd", "iso"}
+    assert len(deleted) == 1

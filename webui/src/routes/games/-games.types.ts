@@ -685,6 +685,7 @@ export interface GamesFileSearchResponse {
   system: string;
   sources: string[];
   candidates: GamesFileSearchCandidate[];
+  errors?: string[];
 }
 
 export interface GamesImportScanItem {

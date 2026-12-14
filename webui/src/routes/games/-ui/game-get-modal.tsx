@@ -99,6 +99,7 @@ const UPGRADE_POLICIES: Array<{ value: string; label: string }> = [
 interface SourceSearchState {
   status: 'idle' | 'searching' | 'done' | 'error';
   candidates: GamesFileSearchCandidate[];
+  errors?: string[];
   error?: string;
 }
 
@@ -120,6 +121,8 @@ export function GameGetModal({
   const [regionPref, setRegionPref] = useState('');
   const [upgradePolicy, setUpgradePolicy] = useState('verified_and_chd');
   const [sourceStates, setSourceStates] = useState<Record<string, SourceSearchState>>({});
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showRejected, setShowRejected] = useState<Record<string, boolean>>({});
   const [grabbingRef, setGrabbingRef] = useState<string | null>(null);
   const [grabbedRefs, setGrabbedRefs] = useState<Set<string>>(() => new Set());
   const [autoAllBusy, setAutoAllBusy] = useState(false);
@@ -130,6 +133,8 @@ export function GameGetModal({
     setDownloadMode(Boolean(target.startDownload));
     setRegionPref('');
     setUpgradePolicy('verified_and_chd');
+    setSearchQuery(target.title);
+    setShowRejected({});
     setSourceStates({});
     setGrabbingRef(null);
     setGrabbedRefs(new Set());
@@ -265,15 +270,17 @@ export function GameGetModal({
         [source]: { status: 'searching', candidates: prev[source]?.candidates ?? [] },
       }));
       try {
+        const effectiveQuery = searchQuery.trim() || target.title;
         const res = await searchGamesFiles({
-          query: target.title,
+          query: effectiveQuery,
           system: sysCode,
           sources: [source],
         });
         const list = res.candidates ?? [];
+        const errs = res.errors ?? [];
         setSourceStates((prev) => ({
           ...prev,
-          [source]: { status: 'done', candidates: list },
+          [source]: { status: 'done', candidates: list, errors: errs },
         }));
         if (autoGrab) {
           const best = list.find((c) => c.accepted);
@@ -281,7 +288,7 @@ export function GameGetModal({
             await grabCandidate(best);
           } else {
             window.showToast?.(
-              `No accepted release found on ${SOURCE_META[source]?.label ?? source}`,
+              errs[0] || `No accepted release found on ${SOURCE_META[source]?.label ?? source}`,
               'info',
             );
           }
@@ -296,7 +303,7 @@ export function GameGetModal({
         return [];
       }
     },
-    [grabCandidate, sysCode, target],
+    [grabCandidate, searchQuery, sysCode, target],
   );
 
   const runAutoBestAcrossSources = useCallback(async () => {
@@ -514,6 +521,29 @@ export function GameGetModal({
             </div>
 
             <div className={styles.sec}>
+              <div className={styles.secLabel}>Search query</div>
+              <form
+                className={styles.queryBar}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void Promise.all(orderedSources.map((src) => searchSource(src, false)));
+                }}
+              >
+                <input
+                  type="text"
+                  className={styles.queryInput}
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Title or serial (e.g. Twisted Metal, SLUS-00062)"
+                  aria-label="Release search query"
+                />
+                <Button size="sm" variant="secondary" type="submit" disabled={autoAllBusy}>
+                  Search all
+                </Button>
+              </form>
+            </div>
+
+            <div className={styles.sec}>
               <div className={styles.secHead}>
                 <div className={styles.secLabel}>Sources (Download Hierarchy)</div>
                 <button
@@ -531,7 +561,16 @@ export function GameGetModal({
                 {orderedSources.map((src, idx) => {
                   const meta = SOURCE_META[src] ?? { label: src, icon: '📦' };
                   const st = sourceStates[src] ?? { status: 'idle', candidates: [] };
-                  const acceptedCount = st.candidates.filter((c) => c.accepted).length;
+                  const acceptedList = st.candidates.filter((c) => c.accepted);
+                  const rejectedList = st.candidates.filter((c) => !c.accepted);
+                  const acceptedCount = acceptedList.length;
+                  const showingRejected = Boolean(showRejected[src]);
+                  const visibleList = showingRejected
+                    ? [...acceptedList, ...rejectedList]
+                    : acceptedList.length > 0
+                      ? acceptedList
+                      : rejectedList;
+                  const firstErr = st.errors?.[0];
                   const statusText =
                     st.status === 'searching'
                       ? 'Searching…'
@@ -539,7 +578,7 @@ export function GameGetModal({
                         ? st.error || 'Search failed'
                         : st.status === 'done'
                           ? st.candidates.length === 0
-                            ? 'No releases found'
+                            ? firstErr || 'No releases found'
                             : `${acceptedCount} accepted of ${st.candidates.length} release${st.candidates.length === 1 ? '' : 's'}`
                           : 'Ready';
 
@@ -580,69 +619,98 @@ export function GameGetModal({
 
                       {st.status === 'done' ? (
                         <div className={styles.resultsPanel}>
+                          {firstErr && st.candidates.length === 0 ? (
+                            <div className={styles.errorNote}>{firstErr}</div>
+                          ) : null}
                           {st.candidates.length === 0 ? (
                             <div className={styles.resultEmpty}>
-                              No matching releases returned by {meta.label}.
+                              No matching releases returned by {meta.label}. Try editing the search
+                              query above or checking your indexers / slskd connection.
                             </div>
                           ) : (
-                            st.candidates.slice(0, 12).map((cand) => {
-                              const isGrabbed = grabbedRefs.has(cand.ref_key);
-                              const isBusy = grabbingRef === cand.ref_key;
-                              return (
-                                <div
-                                  key={cand.ref_key}
-                                  className={`${styles.resultCard} ${!cand.accepted ? styles.resultCardRejected : ''} ${isGrabbed ? styles.resultCardGrabbed : ''}`}
-                                >
-                                  <div className={styles.resultMain}>
-                                    <div className={styles.resultTitle}>{cand.release_title}</div>
-                                    <div className={styles.resultBadges}>
-                                      {cand.indexer_name ? <span>{cand.indexer_name}</span> : null}
-                                      {cand.size_bytes > 0 ? (
-                                        <span>{formatBytes(cand.size_bytes)}</span>
-                                      ) : null}
-                                      {cand.seeders > 0 ? (
-                                        <span>{cand.seeders} seeders</span>
-                                      ) : null}
-                                      {cand.region ? (
-                                        <Badge tone="neutral">{cand.region}</Badge>
-                                      ) : null}
-                                      {cand.format_hint ? (
-                                        <Badge tone="neutral">
-                                          {cand.format_hint.replace(/^\./, '').toUpperCase()}
-                                        </Badge>
-                                      ) : null}
-                                      {cand.is_set_pack ? (
-                                        <Badge tone="warning">Set Pack</Badge>
-                                      ) : null}
-                                      {!cand.accepted && cand.reject_reason ? (
-                                        <Badge tone="danger">{cand.reject_reason}</Badge>
-                                      ) : null}
+                            <>
+                              {visibleList.slice(0, 15).map((cand) => {
+                                const isGrabbed = grabbedRefs.has(cand.ref_key);
+                                const isBusy = grabbingRef === cand.ref_key;
+                                return (
+                                  <div
+                                    key={cand.ref_key}
+                                    className={`${styles.resultCard} ${!cand.accepted ? styles.resultCardRejected : ''} ${isGrabbed ? styles.resultCardGrabbed : ''}`}
+                                  >
+                                    <div className={styles.resultMain}>
+                                      <div className={styles.resultTitle}>{cand.release_title}</div>
+                                      <div className={styles.resultBadges}>
+                                        {cand.indexer_name ? (
+                                          <span>{cand.indexer_name}</span>
+                                        ) : null}
+                                        {cand.username ? <span>@{cand.username}</span> : null}
+                                        {cand.size_bytes > 0 ? (
+                                          <span>{formatBytes(cand.size_bytes)}</span>
+                                        ) : null}
+                                        {cand.seeders > 0 ? (
+                                          <span>{cand.seeders} seeders</span>
+                                        ) : null}
+                                        {cand.region ? (
+                                          <Badge tone="neutral">{cand.region}</Badge>
+                                        ) : null}
+                                        {cand.format_hint ? (
+                                          <Badge tone="neutral">
+                                            {cand.format_hint.replace(/^\./, '').toUpperCase()}
+                                          </Badge>
+                                        ) : null}
+                                        {cand.is_set_pack ? (
+                                          <Badge tone="warning">Set Pack</Badge>
+                                        ) : null}
+                                        {!cand.accepted && cand.reject_reason ? (
+                                          <Badge tone="danger">{cand.reject_reason}</Badge>
+                                        ) : null}
+                                      </div>
+                                    </div>
+                                    <div>
+                                      {isGrabbed ? (
+                                        <Link
+                                          to="/active-downloads"
+                                          search={{ media: 'games' } as never}
+                                          className={styles.trackLink}
+                                          onClick={onClose}
+                                        >
+                                          In Downloads →
+                                        </Link>
+                                      ) : (
+                                        <Button
+                                          size="sm"
+                                          variant={cand.accepted ? 'primary' : 'ghost'}
+                                          disabled={!cand.accepted || isBusy}
+                                          onClick={() => void grabCandidate(cand)}
+                                        >
+                                          {isBusy
+                                            ? 'Grabbing…'
+                                            : cand.accepted
+                                              ? 'Grab'
+                                              : 'Rejected'}
+                                        </Button>
+                                      )}
                                     </div>
                                   </div>
-                                  <div>
-                                    {isGrabbed ? (
-                                      <Link
-                                        to="/active-downloads"
-                                        search={{ media: 'games' } as never}
-                                        className={styles.trackLink}
-                                        onClick={onClose}
-                                      >
-                                        In Downloads →
-                                      </Link>
-                                    ) : (
-                                      <Button
-                                        size="sm"
-                                        variant={cand.accepted ? 'primary' : 'ghost'}
-                                        disabled={!cand.accepted || isBusy}
-                                        onClick={() => void grabCandidate(cand)}
-                                      >
-                                        {isBusy ? 'Grabbing…' : cand.accepted ? 'Grab' : 'Rejected'}
-                                      </Button>
-                                    )}
-                                  </div>
-                                </div>
-                              );
-                            })
+                                );
+                              })}
+                              {acceptedList.length > 0 && rejectedList.length > 0 ? (
+                                <button
+                                  type="button"
+                                  className={styles.rejectedToggle}
+                                  onClick={() =>
+                                    setShowRejected((prev) => ({
+                                      ...prev,
+                                      [src]: !prev[src],
+                                    }))
+                                  }
+                                >
+                                  {showingRejected
+                                    ? 'Hide rejected releases'
+                                    : `Show ${rejectedList.length} rejected release${rejectedList.length === 1 ? '' : 's'}`}
+                                </button>
+                              ) : null}
+                            </>
                           )}
                         </div>
                       ) : null}

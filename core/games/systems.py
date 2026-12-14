@@ -189,8 +189,9 @@ SYSTEM_SPECS: tuple[GameSystemSpec, ...] = (
         media_kind=MEDIA_DISC,
         dat_source=DAT_REDUMP,
         dat_headers=("Sony - PlayStation",),
-        extensions=(".chd", ".bin", ".cue", ".iso", ".pbp"),
+        extensions=(".chd", ".bin", ".cue", ".iso", ".pbp", ".img", ".ccd", ".ecm", ".mdf", ".mds"),
         aliases=("PS1", "PSX", "PlayStation", "Sony PlayStation"),
+        newznab_categories=(1000, 1080, 1090, 4050),
     ),
     GameSystemSpec(
         code="ps2",
@@ -198,8 +199,9 @@ SYSTEM_SPECS: tuple[GameSystemSpec, ...] = (
         media_kind=MEDIA_DISC,
         dat_source=DAT_REDUMP,
         dat_headers=("Sony - PlayStation 2",),
-        extensions=(".chd", ".iso", ".bin", ".cue"),
+        extensions=(".chd", ".iso", ".bin", ".cue", ".mdf", ".mds", ".img"),
         aliases=("PS2", "PlayStation 2", "Sony PlayStation 2"),
+        newznab_categories=(1000, 1080, 1090, 4050),
     ),
     GameSystemSpec(
         code="gc",
@@ -225,7 +227,7 @@ SYSTEM_SPECS: tuple[GameSystemSpec, ...] = (
         media_kind=MEDIA_DISC,
         dat_source=DAT_REDUMP,
         dat_headers=("Sega - Saturn",),
-        extensions=(".chd", ".bin", ".cue", ".iso"),
+        extensions=(".chd", ".bin", ".cue", ".iso", ".img", ".mdf", ".mds"),
         aliases=("Saturn", "Sega Saturn"),
     ),
     GameSystemSpec(
@@ -234,7 +236,7 @@ SYSTEM_SPECS: tuple[GameSystemSpec, ...] = (
         media_kind=MEDIA_DISC,
         dat_source=DAT_REDUMP,
         dat_headers=("Sega - Mega-CD - Sega CD",),
-        extensions=(".chd", ".bin", ".cue", ".iso"),
+        extensions=(".chd", ".bin", ".cue", ".iso", ".img", ".mdf", ".mds"),
         aliases=("Sega CD", "Mega-CD", "Mega CD"),
     ),
     GameSystemSpec(

@@ -326,6 +326,52 @@
   color: rgb(var(--success-rgb));
 }
 
+.queryBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.queryInput {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: var(--radius-md);
+  background: rgb(var(--c12-rgb));
+  border: 1px solid var(--line-a14);
+  color: var(--text-1);
+  font-size: 13px;
+}
+
+.queryInput::placeholder {
+  color: var(--text-secondary);
+}
+
+.rejectedToggle {
+  align-self: flex-start;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 2px;
+  cursor: pointer;
+}
+
+.rejectedToggle:hover {
+  color: var(--text-1);
+}
+
+.errorNote {
+  font-size: 12px;
+  color: rgb(var(--danger-rgb));
+  padding: 6px 10px;
+  border-radius: var(--radius-md);
+  background: rgba(var(--danger-rgb), 0.1);
+  border: 1px solid rgba(var(--danger-rgb), 0.25);
+}
+
 .sources {
   display: flex;
   flex-direction: column;
