@@ -1,0 +1,142 @@
+{
+  "version": 1,
+  "height": 1080,
+  "block": 4320,
+  "speed": 36,
+  "route": [
+    "downtown",
+    "neighborhood",
+    "beacon",
+    "valley",
+    "highway",
+    "cruise"
+  ],
+  "art": [
+    "palace.png",
+    "homes.png",
+    "shops.png",
+    "barn.png",
+    "towers.png",
+    "harbor.png",
+    "cirrus.png",
+    "fleet.png",
+    "light.png",
+    "ridge.png",
+    "estate.png"
+  ],
+  "lanes": [
+    {
+      "width": 142,
+      "groundOffset": 68,
+      "speed": -153
+    },
+    {
+      "width": 163,
+      "groundOffset": 10,
+      "speed": 193
+    }
+  ],
+  "sea": ["reef-wreck.png", "reef-ruins.png"],
+  "voyage": ["orbit.png", "saturn.png"],
+  "find": {
+    "city": [
+      "the paper plane",
+      "the red kite",
+      "the balloon",
+      "the little airship",
+      "the owl"
+    ],
+    "sea": [
+      "the pearl",
+      "the sea star",
+      "the anchor",
+      "the message in a bottle",
+      "the golden shell"
+    ],
+    "voyage": [
+      "the lost ring",
+      "the crystal",
+      "the lunar lander",
+      "the golden record",
+      "the signal buoy"
+    ]
+  },
+  "fleet": [
+    [18, 135, 510, 176],
+    [559, 110, 509, 202],
+    [20, 450, 511, 225],
+    [558, 412, 515, 277],
+    [20, 839, 510, 175],
+    [556, 813, 518, 199],
+    [76, 1188, 394, 202],
+    [558, 1137, 500, 260]
+  ],
+  "strips": [
+    {
+      "district": "downtown",
+      "asset": "towers",
+      "left": -285,
+      "bottom": 933,
+      "width": 2490,
+      "parallax": 0.56,
+      "opacity": 0.84
+    },
+    {
+      "district": "downtown",
+      "asset": "towers",
+      "left": 2185,
+      "bottom": 938,
+      "width": 1450,
+      "parallax": 0.56,
+      "opacity": 0.68
+    },
+    {
+      "district": "downtown",
+      "asset": "palace",
+      "left": 0,
+      "bottom": 1032,
+      "width": 2160,
+      "parallax": 1,
+      "opacity": 1
+    },
+    {
+      "district": "downtown",
+      "asset": "shops",
+      "left": 2124,
+      "bottom": 970,
+      "width": 2196,
+      "parallax": 1,
+      "opacity": 1
+    },
+    {
+      "district": "neighborhood",
+      "asset": "homes",
+      "left": 0,
+      "bottom": 1047,
+      "width": 1440,
+      "parallax": 1,
+      "opacity": 1
+    },
+    {
+      "district": "neighborhood",
+      "asset": "estate",
+      "left": 1440,
+      "bottom": 1028,
+      "width": 1440,
+      "parallax": 1,
+      "opacity": 1
+    },
+    {
+      "district": "neighborhood",
+      "asset": "homes",
+      "left": 2880,
+      "bottom": 1047,
+      "width": 1440,
+      "parallax": 1,
+      "opacity": 1
+    }
+  ],
+  "findPeriod": 53,
+  "findStart": 13,
+  "findDuration": 25
+}

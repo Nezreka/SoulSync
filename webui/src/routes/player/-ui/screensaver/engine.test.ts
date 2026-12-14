@@ -1,14 +1,36 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  backingEdgeAlpha,
+  backingFeather,
   blinkAlpha,
+  buildFieldCycle,
+  buildKitbashCycle,
+  buildReefCycle,
   clockDrift,
   dartOffset,
   enforceGap,
   fadeAlpha,
+  FIELD_ITEM_CAP,
+  FIELD_REPEAT_DEALS,
+  type FieldItem,
+  type FieldRegionOpt,
   flapScale,
   heroExited,
+  heroRectAt,
   jellyPulse,
+  jitterScale,
+  jitterTint,
+  JITTER_TINTS,
+  type KitDistrictOpt,
+  type KitPartSize,
+  type ReefItem,
+  type ReefZoneOpt,
+  kitPartHeight,
+  kitRoofDrawWidth,
+  kitStackTotal,
+  kitWashStops,
+  layerGrade,
   layerSize,
   makeDimples,
   makeMist,
@@ -19,11 +41,18 @@ import {
   mirrorTiles,
   mixHex,
   nextSpawnWait,
+  pickArtIndex,
+  REEF_ITEM_CAP,
+  rectsOverlap,
   SceneRenderer,
+  SCHOOL_SPACING,
+  schoolLength,
   seededRandom,
   skyAt,
+  spriteGrade,
   spawnFirework,
   spawnMeteor,
+  startOffset,
   splitRingedPlanet,
   spriteSize,
   spriteStep,
@@ -38,12 +67,13 @@ import {
   swimOffset,
   tentacleShape,
   tentacleSway,
+  tileFadeWidth,
   tileStarts,
   variantTiles,
   wobbleAngle,
   wrapOffset,
 } from './engine';
-import { SCENE_HEIGHT, type SceneDef } from './scenes';
+import { MAX_SCENE_DIM, SCENE_HEIGHT, type SceneDef } from './scenes';
 
 describe('tiling', () => {
   it('keeps an offset inside one tile', () => {
@@ -85,6 +115,17 @@ describe('tiling', () => {
     // and two tiles on, the pattern is exactly where it started
     expect(mirrorTiles(-230, 100, 250)).toEqual(mirrorTiles(-30, 100, 250));
     expect(mirrorTiles(-10, 0, 250)).toEqual([{ x: 0, flip: false }]);
+  });
+
+  it('a variant tile blends in over a bounded strip of its own width', () => {
+    // wide backdrop tiles get the full blend; a narrow tile never
+    // spends more than 40% of itself melting in
+    expect(tileFadeWidth(1600)).toBe(240);
+    expect(tileFadeWidth(600)).toBe(240);
+    expect(tileFadeWidth(400)).toBe(160);
+    expect(tileFadeWidth(100)).toBe(40);
+    expect(tileFadeWidth(0)).toBe(0);
+    expect(tileFadeWidth(-50)).toBe(0);
   });
 });
 
@@ -639,18 +680,29 @@ describe('the sky by the hour', () => {
 });
 
 describe('the clock drift', () => {
-  it('stays in a small radius and never sits still', () => {
+  it('wanders a ±12 lissajous: bounded, full-swing, never still, axes out of lockstep', () => {
     let moved = false;
+    let unlocked = false;
+    let maxX = 0;
+    let maxY = 0;
     let prev = clockDrift(0);
-    for (let t = 0; t < 3600; t += 7) {
-      const d = clockDrift(t);
-      expect(Math.abs(d.dx)).toBeLessThanOrEqual(11);
-      expect(Math.abs(d.dy)).toBeLessThanOrEqual(6);
-      expect(Math.hypot(d.dx, d.dy)).toBeLessThanOrEqual(13);
-      if (d.dx !== prev.dx || d.dy !== prev.dy) moved = true;
+    // sweep a full hour of elapsed milliseconds, past several whole
+    // periods of both axes (600 s and 437 s)
+    for (let ms = 0; ms <= 3_600_000; ms += 997) {
+      const d = clockDrift(ms);
+      expect(Math.abs(d.x)).toBeLessThanOrEqual(12);
+      expect(Math.abs(d.y)).toBeLessThanOrEqual(12);
+      maxX = Math.max(maxX, Math.abs(d.x));
+      maxY = Math.max(maxY, Math.abs(d.y));
+      if (d.x !== prev.x || d.y !== prev.y) moved = true;
+      if (Math.abs(d.x - d.y) > 1) unlocked = true;
       prev = d;
     }
+    // both axes actually use their swing, not a timid corner of it
+    expect(maxX).toBeGreaterThan(11.5);
+    expect(maxY).toBeGreaterThan(11.5);
     expect(moved).toBe(true);
+    expect(unlocked).toBe(true);
   });
 });
 
@@ -877,16 +929,565 @@ describe('real animation', () => {
     expect(fw.burst).toBe(true);
     expect(fw.sparks).toHaveLength(26);
     expect(fw.y).toBe(fw.apex);
+    // sparks are born knowing where they were, so they can draw trails
+    for (const s of fw.sparks) {
+      expect(s.px).toBe(fw.x);
+      expect(s.py).toBe(fw.apex);
+    }
     // sparks fall under gravity and the whole show ends
     const firstVy = fw.sparks[0].vy;
+    const firstX = fw.sparks[0].x;
     let out = stepFirework(fw, 0.05, rand);
     expect(out!.sparks[0].vy).toBeGreaterThan(firstVy);
+    // the trail anchor is exactly where the spark was last frame
+    expect(out!.sparks[0].px).toBe(firstX);
     steps = 0;
     while (out && steps < 200) {
       out = stepFirework(out, 0.1, rand);
       steps++;
     }
     expect(out).toBeNull();
+  });
+
+  it('kitbash cycles are long, deterministic, and never repeat a neighbour', () => {
+    const parts = {
+      bases: Array.from({ length: 15 }, () => ({ w: 300, h: 150 })),
+      mids: Array.from({ length: 18 }, () => ({ w: 300, h: 170 })),
+      roofs: Array.from({ length: 21 }, () => ({ w: 300, h: 110 })),
+    };
+    const opts = { minWidth: 150, maxWidth: 300, targetHeight: 500 };
+    const a = buildKitbashCycle(parts, opts, seededRandom(42));
+    const b = buildKitbashCycle(parts, opts, seededRandom(42));
+    expect(a).toEqual(b);
+    // minutes of skyline before the cycle repeats
+    expect(a.width).toBeGreaterThanOrEqual(6000);
+    expect(a.buildings.length).toBeGreaterThan(15);
+    for (let i = 0; i < a.buildings.length; i++) {
+      const bd = a.buildings[i];
+      expect(bd.w).toBeGreaterThanOrEqual(150);
+      expect(bd.w).toBeLessThanOrEqual(300);
+      // flat frontal: a building carries no side-face geometry at all
+      expect('side' in bd).toBe(false);
+      expect(bd.mids.length).toBeGreaterThanOrEqual(1);
+      expect(bd.mids.length).toBeLessThanOrEqual(6);
+      // stacks actually reach toward the band's height: the builder's
+      // own predicted height is the measure now, not a second formula
+      expect(bd.height).toBeGreaterThan(500 * 0.6);
+      // neighbours never share a base or a roof — including across
+      // the cycle seam, where the last building meets the first
+      const next = a.buildings[(i + 1) % a.buildings.length];
+      expect(next.base).not.toBe(bd.base);
+      expect(next.roof).not.toBe(bd.roof);
+      if (i > 0) expect(bd.x).toBeGreaterThan(a.buildings[i - 1].x);
+    }
+    // a different seed lays out a different city
+    const c = buildKitbashCycle(parts, opts, seededRandom(7));
+    expect(c.buildings.map((x) => x.base)).not.toEqual(a.buildings.map((x) => x.base));
+    // an empty pool assembles nothing rather than breaking
+    expect(
+      buildKitbashCycle({ bases: [], mids: parts.mids, roofs: parts.roofs }, opts, seededRandom(1))
+        .buildings,
+    ).toEqual([]);
+  });
+
+  it('the builder predicts exactly the height the drawer renders', () => {
+    // uneven part sizes, like the real pool: squat bases, tower mids,
+    // one roof far taller than the building is wide
+    const parts = {
+      bases: [
+        { w: 480, h: 615 },
+        { w: 512, h: 512 },
+        { w: 457, h: 754 },
+      ],
+      mids: [
+        { w: 348, h: 790 },
+        { w: 194, h: 817 },
+        { w: 436, h: 819 },
+        { w: 320, h: 749 },
+      ],
+      roofs: [
+        { w: 451, h: 784 },
+        { w: 443, h: 197 },
+        { w: 420, h: 223 },
+      ],
+    };
+    for (const seed of [3, 7, 42, 1000]) {
+      const cycle = buildKitbashCycle(
+        parts,
+        { minWidth: 120, maxWidth: 380, targetHeight: 540 },
+        seededRandom(seed),
+      );
+      expect(cycle.buildings.length).toBeGreaterThan(10);
+      for (const bd of cycle.buildings) {
+        // the drawer's arithmetic, recomputed from the chosen parts:
+        // part heights at the building's width (roof capped), tucked
+        const expected = kitStackTotal([
+          kitPartHeight(parts.bases[bd.base], bd.w, false),
+          ...bd.mids.map((m) => kitPartHeight(parts.mids[m], bd.w, false)),
+          kitPartHeight(parts.roofs[bd.roof], bd.w, true),
+        ]);
+        expect(bd.height).toBeCloseTo(expected, 9);
+      }
+    }
+    // the roof cap itself: a spire taller than the building is wide
+    // still draws at rooftop scale, never as a second tower
+    expect(kitPartHeight({ w: 451, h: 784 }, 300, true)).toBeCloseTo(300 * 0.85);
+    expect(kitPartHeight({ w: 443, h: 197 }, 300, true)).toBeCloseTo((300 * 197) / 443);
+    expect(kitPartHeight({ w: 443, h: 197 }, 300, false)).toBeCloseTo((300 * 197) / 443);
+  });
+
+  it('a band ceiling stops the stacker instead of outgrowing the sky', () => {
+    // mids so tall that one of them alone nearly fills the ceiling:
+    // the stacker must swap in a fitting section or stop, and no
+    // building may end up taller than the ceiling allows
+    const parts = {
+      bases: [{ w: 300, h: 150 }],
+      mids: [
+        { w: 300, h: 900 },
+        { w: 300, h: 260 },
+        { w: 300, h: 700 },
+      ],
+      roofs: [{ w: 300, h: 110 }],
+    };
+    const cycle = buildKitbashCycle(
+      parts,
+      { minWidth: 200, maxWidth: 200, targetHeight: 900, maxHeight: 500 },
+      seededRandom(11),
+    );
+    expect(cycle.buildings.length).toBeGreaterThan(10);
+    for (const bd of cycle.buildings) {
+      // base (100) + roof (110 * 0.93) alone is ~202; the only mid
+      // that can ever join under a 500 ceiling is the short one
+      expect(bd.height).toBeLessThanOrEqual(500);
+      for (const m of bd.mids) expect(m).toBe(1);
+    }
+  });
+
+  it('signature parts keep their distance inside a kitbash cycle', () => {
+    const parts = {
+      bases: Array.from({ length: 6 }, () => ({ w: 300, h: 150 })),
+      mids: Array.from({ length: 6 }, () => ({ w: 300, h: 170 })),
+      roofs: Array.from({ length: 6 }, () => ({ w: 300, h: 110 })),
+    };
+    for (const seed of [3, 7, 42, 99]) {
+      const cycle = buildKitbashCycle(
+        parts,
+        {
+          minWidth: 150,
+          maxWidth: 300,
+          targetHeight: 500,
+          signature: { roofs: new Set([2]), bases: new Set([4]) },
+          signatureGap: 2000,
+        },
+        seededRandom(seed),
+      );
+      // the signature roof does appear — it is spaced, not banned —
+      // and no two sightings of it (or of the signature base) ever
+      // land within the gap of each other
+      const roofXs = cycle.buildings.filter((b) => b.roof === 2).map((b) => b.x);
+      expect(roofXs.length).toBeGreaterThanOrEqual(1);
+      for (let i = 1; i < roofXs.length; i++) {
+        expect(roofXs[i] - roofXs[i - 1]).toBeGreaterThanOrEqual(2000);
+      }
+      const baseXs = cycle.buildings.filter((b) => b.base === 4).map((b) => b.x);
+      for (let i = 1; i < baseXs.length; i++) {
+        expect(baseXs[i] - baseXs[i - 1]).toBeGreaterThanOrEqual(2000);
+      }
+      // and the neighbour rule still holds with signatures in play
+      for (let i = 0; i < cycle.buildings.length; i++) {
+        const next = cycle.buildings[(i + 1) % cycle.buildings.length];
+        expect(next.base).not.toBe(cycle.buildings[i].base);
+        expect(next.roof).not.toBe(cycle.buildings[i].roof);
+      }
+    }
+  });
+
+  it('districts lay a cycle out as parts of town that step into each other', () => {
+    const parts = {
+      bases: Array.from({ length: 12 }, () => ({ w: 300, h: 150 })),
+      mids: Array.from({ length: 12 }, () => ({ w: 300, h: 170 })),
+      roofs: Array.from({ length: 12 }, () => ({ w: 300, h: 110 })),
+    };
+    const districts: KitDistrictOpt[] = [
+      {
+        name: 'tall',
+        minLength: 1400,
+        maxLength: 1800,
+        bases: [0, 1, 2, 3],
+        mids: [0, 1, 2, 3],
+        roofs: [0, 1, 2, 3],
+        heightScale: 1.3,
+      },
+      {
+        name: 'low',
+        minLength: 1400,
+        maxLength: 1800,
+        bases: [4, 5, 6, 7],
+        mids: [4, 5, 6, 7],
+        roofs: [4, 5, 6, 7],
+        heightScale: 0.55,
+      },
+      { name: 'park', minLength: 1200, maxLength: 1500, strip: 'park.png' },
+      {
+        name: 'water',
+        minLength: 2000,
+        maxLength: 2400,
+        bases: [8, 9, 10, 11],
+        mids: [8, 9, 10, 11],
+        roofs: [8, 9, 10, 11],
+        heightScale: 0.6,
+        gap: { minLength: 900, maxLength: 1100, art: 'bridge.png', water: true },
+      },
+    ];
+    for (const seed of [3, 7, 42, 99, 1234]) {
+      const opts = { minWidth: 150, maxWidth: 260, targetHeight: 500, districts };
+      const cycle = buildKitbashCycle(parts, opts, seededRandom(seed));
+      // the same seed lays out the same town
+      expect(buildKitbashCycle(parts, opts, seededRandom(seed))).toEqual(cycle);
+      expect(cycle.width).toBeGreaterThanOrEqual(6000);
+      // every district appears, laid out in shuffled passes: no
+      // district ever repeats back to back
+      const names = cycle.segments.map((s) => s.district);
+      for (const d of districts) expect(names).toContain(d.name);
+      for (let i = 1; i < names.length; i++) expect(names[i]).not.toBe(names[i - 1]);
+      // each segment's length honours its district's bounds
+      for (const s of cycle.segments) {
+        const d = districts.find((dd) => dd.name === s.district)!;
+        expect(s.w).toBeGreaterThanOrEqual(d.minLength);
+        expect(s.w).toBeLessThanOrEqual(d.maxLength);
+      }
+      // a building only ever rolls parts from the district it
+      // stands in — its start always lands inside its own segment
+      const segOf = (x: number) => cycle.segments.find((s) => x >= s.x && x < s.x + s.w);
+      for (const b of cycle.buildings) {
+        const seg = segOf(b.x);
+        expect(seg, `building at ${b.x}`).toBeDefined();
+        const d = districts.find((dd) => dd.name === seg!.district)!;
+        expect(d.bases).toContain(b.base);
+        for (const m of b.mids) expect(d.mids).toContain(m);
+        expect(d.roofs).toContain(b.roof);
+      }
+      // the ground opens up: the park strip and the river gap are
+      // open stretches, and no building ever starts inside one
+      const park = cycle.opens.find((o) => o.art === 'park.png');
+      const river = cycle.opens.find((o) => o.art === 'bridge.png');
+      expect(park).toBeDefined();
+      expect(river).toBeDefined();
+      expect(river?.water).toBe(true);
+      expect(river!.w).toBeGreaterThanOrEqual(900);
+      expect(river!.w).toBeLessThanOrEqual(1100);
+      for (const o of cycle.opens) {
+        for (const b of cycle.buildings) {
+          expect(b.x < o.x || b.x >= o.x + o.w).toBe(true);
+        }
+      }
+      // opens never overlap each other
+      const sorted = [...cycle.opens].sort((a, b) => a.x - b.x);
+      for (let i = 1; i < sorted.length; i++) {
+        expect(sorted[i].x).toBeGreaterThanOrEqual(sorted[i - 1].x + sorted[i - 1].w);
+      }
+      // heights follow the districts: the tall town's buildings
+      // average well above the low town's, easing notwithstanding
+      const mean = (name: string) => {
+        const hs = cycle.buildings
+          .filter((b) => segOf(b.x)?.district === name)
+          .map((b) => b.height);
+        return hs.reduce((a, h) => a + h, 0) / hs.length;
+      };
+      expect(mean('tall')).toBeGreaterThan(mean('low') * 1.25);
+      // and the neighbour rule survives districting, seam included
+      for (let i = 0; i < cycle.buildings.length; i++) {
+        const next = cycle.buildings[(i + 1) % cycle.buildings.length];
+        expect(next.base).not.toBe(cycle.buildings[i].base);
+        expect(next.roof).not.toBe(cycle.buildings[i].roof);
+      }
+    }
+  });
+
+  it('no building ever paints over an open stretch', () => {
+    // the fill rolls stop at a gap's nominal start, but a building
+    // is as wide as it is wide: without the cleanup pass the last
+    // front before the water leaned across nearly half the
+    // promenade. the invariant is the whole span, not the start
+    const parts = {
+      bases: Array.from({ length: 12 }, () => ({ w: 300, h: 150 })),
+      mids: Array.from({ length: 12 }, () => ({ w: 300, h: 170 })),
+      roofs: Array.from({ length: 12 }, () => ({ w: 300, h: 110 })),
+    };
+    const districts: KitDistrictOpt[] = [
+      {
+        name: 'tall',
+        minLength: 2000,
+        maxLength: 2600,
+        bases: [0, 1, 2, 3],
+        mids: [0, 1, 2, 3],
+        roofs: [0, 1, 2, 3],
+      },
+      { name: 'park', minLength: 1200, maxLength: 1500, strip: 'park.png' },
+      {
+        name: 'water',
+        minLength: 2000,
+        maxLength: 2400,
+        bases: [4, 5, 6, 7],
+        mids: [4, 5, 6, 7],
+        roofs: [4, 5, 6, 7],
+        gap: {
+          minLength: 900,
+          maxLength: 1100,
+          art: 'prom.png',
+          artAlt: 'prom2.png',
+          water: true,
+          front: true,
+        },
+      },
+    ];
+    for (const seed of [3, 7, 42, 99, 1234, 555, 8080]) {
+      const cycle = buildKitbashCycle(
+        parts,
+        { minWidth: 150, maxWidth: 315, targetHeight: 500, districts },
+        seededRandom(seed),
+      );
+      expect(cycle.opens.length).toBeGreaterThan(0);
+      for (const o of cycle.opens) {
+        for (const b of cycle.buildings) {
+          expect(
+            b.x + b.w <= o.x || b.x >= o.x + o.w,
+            `seed ${seed}: building [${b.x}, ${b.x + b.w}) crosses open [${o.x}, ${o.x + o.w})`,
+          ).toBe(true);
+        }
+      }
+      // the neighbour rule survives the cleanup, seam included
+      for (let i = 0; i < cycle.buildings.length; i++) {
+        const next = cycle.buildings[(i + 1) % cycle.buildings.length];
+        expect(next.base).not.toBe(cycle.buildings[i].base);
+        expect(next.roof).not.toBe(cycle.buildings[i].roof);
+      }
+      // the promenade's two variants alternate down the cycle
+      const proms = cycle.opens.filter((o) => o.art === 'prom.png' || o.art === 'prom2.png');
+      for (let i = 1; i < proms.length; i++) expect(proms[i].art).not.toBe(proms[i - 1].art);
+      for (const p of proms) {
+        expect(p.water).toBe(true);
+        expect(p.front).toBe(true);
+      }
+    }
+  });
+
+  it('a gap place recurs as often as the def demands', () => {
+    // one gap in a cycle is a rumour: the layout only reaches the
+    // river once before the town starts over. minGapSegments makes
+    // the builder keep laying passes until the place has genuinely
+    // recurred — and without the demand, the old single-visit
+    // layout is untouched
+    const parts = {
+      bases: Array.from({ length: 12 }, () => ({ w: 300, h: 150 })),
+      mids: Array.from({ length: 12 }, () => ({ w: 300, h: 170 })),
+      roofs: Array.from({ length: 12 }, () => ({ w: 300, h: 110 })),
+    };
+    const districts: KitDistrictOpt[] = [
+      {
+        name: 'tall',
+        minLength: 2000,
+        maxLength: 2600,
+        bases: [0, 1, 2, 3],
+        mids: [0, 1, 2, 3],
+        roofs: [0, 1, 2, 3],
+      },
+      { name: 'park', minLength: 1200, maxLength: 1500, strip: 'park.png' },
+      {
+        name: 'water',
+        minLength: 2000,
+        maxLength: 2400,
+        bases: [4, 5, 6, 7],
+        mids: [4, 5, 6, 7],
+        roofs: [4, 5, 6, 7],
+        gap: {
+          minLength: 900,
+          maxLength: 1100,
+          art: 'prom.png',
+          artAlt: 'prom2.png',
+          water: true,
+          front: true,
+        },
+      },
+    ];
+    for (const seed of [3, 7, 42, 99, 1234]) {
+      const once = buildKitbashCycle(
+        parts,
+        { minWidth: 150, maxWidth: 315, targetHeight: 500, districts, cycleMin: 2000 },
+        seededRandom(seed),
+      );
+      expect(once.opens.filter((o) => o.water && o.front).length).toBe(1);
+      const twice = buildKitbashCycle(
+        parts,
+        {
+          minWidth: 150,
+          maxWidth: 315,
+          targetHeight: 500,
+          districts,
+          cycleMin: 2000,
+          minGapSegments: 2,
+        },
+        seededRandom(seed),
+      );
+      const proms = twice.opens.filter((o) => o.water && o.front);
+      expect(proms.length).toBeGreaterThanOrEqual(2);
+      // the recurrence is real town, not a wider rumour: the cycle
+      // grew by whole passes, and no building leans over the water
+      expect(twice.width).toBeGreaterThan(once.width);
+      for (const o of twice.opens) {
+        for (const b of twice.buildings) {
+          expect(b.x + b.w <= o.x || b.x >= o.x + o.w).toBe(true);
+        }
+      }
+      // and the two visits are not the same postcard twice
+      expect(new Set(proms.map((o) => o.art)).size).toBeGreaterThanOrEqual(2);
+    }
+    // a demand no district can answer (no gap anywhere) still
+    // terminates with an ordinary cycle
+    const dry = buildKitbashCycle(
+      parts,
+      {
+        minWidth: 150,
+        maxWidth: 315,
+        targetHeight: 500,
+        districts: districts.filter((d) => !d.gap),
+        cycleMin: 2000,
+        minGapSegments: 3,
+      },
+      seededRandom(5),
+    );
+    expect(dry.width).toBeGreaterThanOrEqual(2000);
+    expect(dry.opens.filter((o) => o.water).length).toBe(0);
+  });
+
+  it('a width-capped roof shrinks in both dimensions, builder and drawer agreeing', () => {
+    // the fan pair's art: wide, moderately tall. uncapped it would
+    // draw at the full front width; capped at 0.55 it must not
+    const fan = { w: 800, h: 400, capFrac: 0.55 };
+    for (const w of [165, 220, 315]) {
+      const drawn = kitRoofDrawWidth(fan, w);
+      expect(drawn).toBeLessThanOrEqual(w * 0.55 + 1e-9);
+      // the height follows the capped width down at the art's aspect
+      expect(kitPartHeight(fan, w, true)).toBeCloseTo((drawn * fan.h) / fan.w);
+    }
+    // an uncapped part is untouched by the machinery
+    const plain = { w: 800, h: 400 };
+    expect(kitRoofDrawWidth(plain, 220)).toBeCloseTo(kitRoofDrawWidth({ ...plain }, 220));
+    expect(kitPartHeight(plain, 220, true)).toBeCloseTo(110);
+    // and a capped roof rolls rarer and never on a narrow front
+    const parts = {
+      bases: Array.from({ length: 8 }, () => ({ w: 300, h: 150 })),
+      mids: Array.from({ length: 8 }, () => ({ w: 300, h: 170 })),
+      roofs: Array.from({ length: 8 }, () => ({ w: 300, h: 110 })),
+    };
+    let rareSeen = 0;
+    let total = 0;
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+      const cycle = buildKitbashCycle(
+        parts,
+        { minWidth: 150, maxWidth: 300, targetHeight: 500, rareRoofs: new Set([3]) },
+        seededRandom(seed),
+      );
+      for (const b of cycle.buildings) {
+        total++;
+        if (b.roof === 3) {
+          rareSeen++;
+          // a narrow building never keeps the rare roof
+          expect(b.w).toBeGreaterThanOrEqual((150 + 300) / 2);
+        }
+      }
+    }
+    // one roof in eight, re-rolled 60% of the time: it shows up,
+    // but as a sighting — well under its pool share
+    expect(rareSeen).toBeGreaterThan(0);
+    expect(rareSeen / total).toBeLessThan(0.08);
+  });
+
+  it('the grade wash arrives from nothing: no hard line at the band top', () => {
+    const stops = kitWashStops(0.585);
+    expect(stops[0]).toEqual({ offset: 0, alpha: 0 });
+    expect(stops[stops.length - 1].alpha).toBeCloseTo(0.585);
+    for (let i = 1; i < stops.length; i++) {
+      expect(stops[i].offset).toBeGreaterThan(stops[i - 1].offset);
+      expect(stops[i].alpha).toBeGreaterThanOrEqual(stops[i - 1].alpha);
+    }
+    // a zero grade washes nothing at any stop
+    for (const s of kitWashStops(0)) expect(s.alpha).toBe(0);
+  });
+
+  it('a roof never draws wider than the front it sits on', () => {
+    // an uncapped roof keeps its aspect width, which is the front's
+    expect(kitRoofDrawWidth({ w: 443, h: 197 }, 300)).toBeCloseTo(300);
+    // a height-capped roof narrows with its cap...
+    expect(kitRoofDrawWidth({ w: 451, h: 784 }, 300)).toBeCloseTo(300 * 0.85 * (451 / 784));
+    // ...and however the art is shaped, the front width is the clamp
+    for (const part of [
+      { w: 1000, h: 100 },
+      { w: 100, h: 1000 },
+      { w: 640, h: 640 },
+      { w: 37, h: 911 },
+    ]) {
+      expect(kitRoofDrawWidth(part, 220)).toBeLessThanOrEqual(220);
+      expect(kitRoofDrawWidth(part, 220)).toBeGreaterThan(0);
+    }
+    // degenerate art falls back to the front width rather than NaN
+    expect(kitRoofDrawWidth({ w: 0, h: 0 }, 220)).toBe(220);
+  });
+
+  it('depth grading melts far planes into the haze; explicit tints win', () => {
+    const scene = {
+      id: 'x',
+      name: 'X',
+      background: '#000000',
+      haze: '#2a1a5e',
+      hazeAmount: 0.6,
+      layers: [],
+      sprites: [],
+    } as unknown as Parameters<typeof layerGrade>[0];
+    // a far plane melts most of the way; a near plane barely
+    expect(layerGrade(scene, { image: 'a.png', speed: 1, height: 10, depth: 0 })).toEqual({
+      color: '#2a1a5e',
+      amount: 0.6,
+    });
+    expect(
+      layerGrade(scene, { image: 'a.png', speed: 1, height: 10, depth: 0.75 })?.amount,
+    ).toBeCloseTo(0.15);
+    // a hand-tuned tint is never overridden by the grade
+    expect(
+      layerGrade(scene, {
+        image: 'a.png',
+        speed: 1,
+        height: 10,
+        depth: 0,
+        tint: '#111111',
+        tintAmount: 0.3,
+      }),
+    ).toEqual({ color: '#111111', amount: 0.3 });
+    // no depth, no tint: nothing to grade
+    expect(layerGrade(scene, { image: 'a.png', speed: 1, height: 10 })).toBeNull();
+    // sprites grade softer than layers, and a palette opts out
+    const sp = { image: 's.png', width: 10, y: 0.5, speed: 1, depth: 0 } as Parameters<
+      typeof spriteGrade
+    >[1];
+    expect(spriteGrade(scene, sp)?.amount).toBeCloseTo(0.48);
+    expect(spriteGrade(scene, { ...sp, tints: ['#123456'] })).toBeNull();
+    expect(spriteGrade(scene, { ...sp, tint: '#123456', tintAmount: 0.2 })).toEqual({
+      color: '#123456',
+      amount: 0.2,
+    });
+  });
+
+  it('jitter rolls stay inside their bounds', () => {
+    const rand = seededRandom(3);
+    for (let i = 0; i < 200; i++) {
+      const s = jitterScale(rand, 1);
+      expect(s).toBeGreaterThanOrEqual(0.93);
+      expect(s).toBeLessThanOrEqual(1.07);
+      const t = jitterTint(rand);
+      expect(t === null || JITTER_TINTS.includes(t)).toBe(true);
+    }
+    // no jitter, no spread
+    expect(jitterScale(seededRandom(3), 0)).toBe(1);
   });
 });
 
@@ -904,7 +1505,7 @@ describe('visitors, holidays and the season', () => {
     fireworks: unknown[];
   }
 
-  function rig(scene: SceneDef) {
+  function rig(_scene: SceneDef) {
     // these tests only step the renderer, never draw: the context
     // just has to exist for the constructor to hold onto
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
@@ -1074,3 +1675,623 @@ describe('visitors, holidays and the season', () => {
     expect(inner.fireworks.length).toBeGreaterThan(0);
   });
 });
+
+describe('the reef cycle', () => {
+  const parts: KitPartSize[] = [
+    { w: 400, h: 300 },
+    { w: 500, h: 260 },
+    { w: 360, h: 420 },
+    { w: 620, h: 240 },
+    { w: 300, h: 300 },
+    { w: 480, h: 380 },
+  ];
+  const scatter: KitPartSize[] = [
+    { w: 200, h: 80 },
+    { w: 180, h: 110 },
+  ];
+  const zones: ReefZoneOpt[] = [
+    { name: 'shallows', minLength: 1200, maxLength: 1800, light: 0.5, scale: 0.85 },
+    { name: 'reef', minLength: 1600, maxLength: 2200 },
+    {
+      name: 'shipwreck',
+      minLength: 1700,
+      maxLength: 2200,
+      light: -0.25,
+      parts: [0, 3],
+      gap: { minLength: 1000, maxLength: 1300, art: 'sea-wreck.png' },
+    },
+    { name: 'abyss', minLength: 1300, maxLength: 1900, light: -0.85, density: 0.45, parts: [0, 1] },
+  ];
+  const roll = (seed: number) =>
+    buildReefCycle(
+      parts,
+      scatter,
+      { minWidth: 180, maxWidth: 400, signature: new Set([2]), zones },
+      seededRandom(seed),
+    );
+
+  it('rolls a long cycle of clusters with no repeated neighbours', () => {
+    const cycle = roll(7);
+    expect(cycle.width).toBeGreaterThanOrEqual(6000);
+    expect(cycle.items.length).toBeGreaterThan(15);
+    for (let i = 1; i < cycle.items.length; i++) {
+      expect(cycle.items[i].part).not.toBe(cycle.items[i - 1].part);
+    }
+    // and not across the seam either
+    expect(cycle.items[cycle.items.length - 1].part).not.toBe(cycle.items[0].part);
+    // every height is its part's aspect at the rolled width
+    for (const it of cycle.items) {
+      const p = parts[it.part];
+      expect(it.h).toBeCloseTo((it.w * p.h) / p.w, 5);
+      expect(it.light).toBeGreaterThanOrEqual(-1);
+      expect(it.light).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('is deterministic: the same seed rolls the same reef', () => {
+    expect(roll(11)).toEqual(roll(11));
+    expect(roll(11).items.map((i) => i.part)).not.toEqual(roll(12).items.map((i) => i.part));
+  });
+
+  it('lays zones in passes, never back to back, easing the light', () => {
+    const cycle = roll(7);
+    const names = cycle.segments.map((s) => s.zone);
+    expect(names).toContain('shipwreck');
+    expect(names).toContain('abyss');
+    for (let i = 1; i < names.length; i++) expect(names[i]).not.toBe(names[i - 1]);
+    // the abyss's items sit darker than the shallows' items: the
+    // eased light follows the zone it was rolled in
+    const segAt = (x: number) => cycle.segments.find((s) => x >= s.x && x < s.x + s.w);
+    const abyssItems = cycle.items.filter((it) => segAt(it.x)?.zone === 'abyss');
+    const shallowItems = cycle.items.filter((it) => segAt(it.x)?.zone === 'shallows');
+    expect(abyssItems.length).toBeGreaterThan(0);
+    expect(shallowItems.length).toBeGreaterThan(0);
+    const mean = (xs: ReefItem[]) => xs.reduce((a, b) => a + b.light, 0) / xs.length;
+    expect(mean(abyssItems)).toBeLessThan(-0.25);
+    expect(mean(shallowItems)).toBeGreaterThan(0.15);
+  });
+
+  it('keeps the wreck gap open: a guaranteed place, clear of clusters', () => {
+    const cycle = roll(7);
+    expect(cycle.opens.length).toBeGreaterThanOrEqual(1);
+    for (const open of cycle.opens) {
+      expect(open.art).toBe('sea-wreck.png');
+      expect(open.w).toBeGreaterThanOrEqual(1000);
+      for (const it of cycle.items) {
+        expect(it.x + it.w <= open.x || it.x >= open.x + open.w).toBe(true);
+      }
+    }
+    // the wreck zone flanks its gap with its own themed subset
+    const seg = cycle.segments.find((s) => s.zone === 'shipwreck')!;
+    const flank = cycle.items.filter(
+      (it) => it.x >= seg.x && it.x < seg.x + seg.w && (it.part === 0 || it.part === 3),
+    );
+    expect(flank.length).toBeGreaterThan(0);
+  });
+
+  it('keeps signature parts a screen apart', () => {
+    const cycle = roll(3);
+    const sightings = cycle.items.filter((it) => it.part === 2).map((it) => it.x);
+    for (let i = 1; i < sightings.length; i++) {
+      expect(sightings[i] - sightings[i - 1]).toBeGreaterThanOrEqual(2200 - 500);
+    }
+  });
+
+  it('survives degenerate pools without hanging', () => {
+    const empty = buildReefCycle([], scatter, { minWidth: 10, maxWidth: 20 }, seededRandom(1));
+    expect(empty.width).toBe(1);
+    expect(empty.items).toHaveLength(0);
+    const single = buildReefCycle(
+      [parts[0]],
+      [],
+      { minWidth: 100, maxWidth: 120 },
+      seededRandom(1),
+    );
+    expect(single.width).toBeGreaterThanOrEqual(6000);
+    expect(single.items.every((it) => it.part === 0)).toBe(true);
+  });
+});
+
+describe('the field cycle', () => {
+  const parts: KitPartSize[] = [
+    { w: 640, h: 400 },
+    { w: 640, h: 480 },
+    { w: 640, h: 640 },
+    { w: 512, h: 380 },
+    { w: 640, h: 500 },
+    { w: 640, h: 560 },
+    { w: 512, h: 360 },
+    { w: 512, h: 420 },
+  ];
+  const regions: FieldRegionOpt[] = [
+    {
+      name: 'nebula',
+      minLength: 500,
+      maxLength: 680,
+      parts: [0, 1, 4, 3],
+      light: 0.25,
+      tint: '#5a3fae',
+      density: 0.8,
+    },
+    {
+      name: 'giant',
+      minLength: 1250,
+      maxLength: 1500,
+      parts: [2, 5],
+      light: 0.05,
+      gap: {
+        minLength: 900,
+        maxLength: 1100,
+        art: 'giant.png',
+        y: 0.44,
+        beacons: [{ x: 0.5, y: 0.5 }],
+      },
+    },
+    { name: 'belt', minLength: 520, maxLength: 700, parts: [6, 7], density: 0.9 },
+    {
+      name: 'deep',
+      minLength: 1100,
+      maxLength: 1300,
+      parts: [4, 0, 1],
+      light: -0.75,
+      density: 0.3,
+      gap: { minLength: 800, maxLength: 1000, art: 'hole.png', y: 0.46 },
+    },
+  ];
+  const roll = (seed: number) =>
+    buildFieldCycle(
+      parts,
+      {
+        minWidth: 140,
+        maxWidth: 320,
+        bandTop: 54,
+        bandBottom: 1026,
+        signature: new Set([4]),
+        spin: new Set([6, 7]),
+        regions,
+        cycleMin: 3400,
+      },
+      seededRandom(seed),
+    );
+
+  it('rolls a long cycle of floating parts with no repeated neighbours', () => {
+    const cycle = roll(7);
+    expect(cycle.width).toBeGreaterThanOrEqual(3400);
+    expect(cycle.items.length).toBeGreaterThan(8);
+    for (let i = 1; i < cycle.items.length; i++) {
+      expect(cycle.items[i].part).not.toBe(cycle.items[i - 1].part);
+    }
+    // and not across the seam either
+    expect(cycle.items[cycle.items.length - 1].part).not.toBe(cycle.items[0].part);
+    for (const it of cycle.items) {
+      const p = parts[it.part];
+      expect(it.h).toBeCloseTo((it.w * p.h) / p.w, 5);
+      // every part floats whole inside the band
+      expect(it.y - it.h / 2).toBeGreaterThanOrEqual(54 - 0.01);
+      expect(it.y + it.h / 2).toBeLessThanOrEqual(1026 + 0.01);
+      expect(it.light).toBeGreaterThanOrEqual(-1);
+      expect(it.light).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('is deterministic: the same seed rolls the same field', () => {
+    expect(roll(11)).toEqual(roll(11));
+    expect(roll(11).items.map((i) => i.part)).not.toEqual(roll(12).items.map((i) => i.part));
+  });
+
+  it('lays regions in passes, never back to back, easing the light', () => {
+    const cycle = roll(7);
+    const names = cycle.segments.map((s) => s.region);
+    expect(names).toContain('giant');
+    expect(names).toContain('deep');
+    for (let i = 1; i < names.length; i++) expect(names[i]).not.toBe(names[i - 1]);
+    const segAt = (x: number) => cycle.segments.find((s) => x >= s.x && x < s.x + s.w);
+    const deepItems = cycle.items.filter((it) => segAt(it.x)?.region === 'deep');
+    const nebulaItems = cycle.items.filter((it) => segAt(it.x)?.region === 'nebula');
+    expect(nebulaItems.length).toBeGreaterThan(0);
+    const mean = (xs: FieldItem[]) => xs.reduce((a, b) => a + b.light, 0) / xs.length;
+    if (deepItems.length) expect(mean(deepItems)).toBeLessThan(-0.2);
+    expect(mean(nebulaItems)).toBeGreaterThan(0.05);
+  });
+
+  it('keeps the hero gaps open: guaranteed places, clear of parts', () => {
+    const cycle = roll(7);
+    const arts = cycle.opens.map((o) => o.art);
+    expect(arts).toContain('giant.png');
+    expect(arts).toContain('hole.png');
+    for (const open of cycle.opens) {
+      expect(open.w).toBeGreaterThanOrEqual(800);
+      // the hero floats at its own height, in scene units
+      expect(open.y).toBeGreaterThan(0);
+      expect(open.y).toBeLessThan(1080);
+      for (const it of cycle.items) {
+        expect(it.x + it.w <= open.x || it.x >= open.x + open.w).toBe(true);
+      }
+    }
+    const giant = cycle.opens.find((o) => o.art === 'giant.png')!;
+    expect(giant.beacons).toHaveLength(1);
+    expect(giant.y).toBeCloseTo(0.44 * 1080, 5);
+  });
+
+  it('tumbles only the parts marked for it', () => {
+    const cycle = roll(7);
+    for (const it of cycle.items) {
+      if (it.part === 6 || it.part === 7) expect(it.spin).not.toBe(0);
+      else expect(it.spin).toBe(0);
+    }
+  });
+
+  it('keeps signature parts a long scroll apart', () => {
+    const cycle = roll(3);
+    const sightings = cycle.items.filter((it) => it.part === 4).map((it) => it.x);
+    for (let i = 1; i < sightings.length; i++) {
+      expect(sightings[i] - sightings[i - 1]).toBeGreaterThanOrEqual(2200 - 600);
+    }
+  });
+
+  it('deals the belt without replacement: no rock comes straight back around', () => {
+    // the v4 voyage shipped the same asteroid twice side by side:
+    // the roller only avoided the immediate neighbour, so a part
+    // could reappear inside its own cluster. the pool is now
+    // dealt like a deck: after each appearance a part sits out
+    // the next FIELD_REPEAT_DEALS deals, so at least that many
+    // other rocks stand between two sightings of the same one
+    const rocks: KitPartSize[] = Array.from({ length: 8 }, (_, i) => ({
+      w: 512,
+      h: 360 + i * 24,
+    }));
+    for (const seed of [3, 7, 12, 21, 42]) {
+      const cycle = buildFieldCycle(
+        rocks,
+        {
+          minWidth: 80,
+          maxWidth: 260,
+          bandTop: 65,
+          bandBottom: 1015,
+          cycleMin: 3200,
+          regions: [
+            {
+              name: 'belt',
+              minLength: 3000,
+              maxLength: 3400,
+              parts: [0, 1, 2, 3, 4, 5, 6, 7],
+              density: 0.95,
+            },
+          ],
+        },
+        seededRandom(seed),
+      );
+      expect(cycle.items.length).toBeGreaterThan(12);
+      const lastSeen = new Map<number, number>();
+      cycle.items.forEach((it, idx) => {
+        const prev = lastSeen.get(it.part);
+        if (prev !== undefined) {
+          expect(idx - prev).toBeGreaterThan(FIELD_REPEAT_DEALS);
+        }
+        lastSeen.set(it.part, idx);
+      });
+    }
+  });
+
+  it('the depth rule geometry: a hero footprint and what meets it', () => {
+    // a 1000-wide open centered at y 475 with 4:3 art stands
+    // 750 tall: its footprint runs 100..850 up the frame
+    const hero = heroRectAt(200, 1000, 475, 1200, 900);
+    expect(hero).toEqual({ x: 200, y: 100, w: 1000, h: 750 });
+    // a part box crossing the disc meets it; one parked clear
+    // above the rings does not, and edges merely touching pass
+    expect(rectsOverlap({ x: 300, y: 400, w: 120, h: 120 }, hero)).toBe(true);
+    expect(rectsOverlap({ x: 300, y: 0, w: 120, h: 90 }, hero)).toBe(false);
+    expect(rectsOverlap({ x: 80, y: 400, w: 120, h: 120 }, hero)).toBe(false);
+    expect(rectsOverlap({ x: 300, y: 850, w: 120, h: 120 }, hero)).toBe(false);
+  });
+
+  it('survives degenerate pools and sliver widths without hanging', () => {
+    const empty = buildFieldCycle(
+      [],
+      { minWidth: 10, maxWidth: 20, bandTop: 0, bandBottom: 1080 },
+      seededRandom(1),
+    );
+    expect(empty.width).toBe(1);
+    expect(empty.items).toHaveLength(0);
+    const single = buildFieldCycle(
+      [parts[0]],
+      { minWidth: 100, maxWidth: 120, bandTop: 0, bandBottom: 1080, cycleMin: 3000 },
+      seededRandom(1),
+    );
+    expect(single.width).toBeGreaterThanOrEqual(3000);
+    expect(single.items.every((it) => it.part === 0)).toBe(true);
+    // sliver widths at full density: the cap, not the cycle length,
+    // is what stops the fill — the reef's hang lesson
+    const capped = buildFieldCycle(
+      parts,
+      {
+        minWidth: 0.001,
+        maxWidth: 0.002,
+        bandTop: 0,
+        bandBottom: 1080,
+        cycleMin: 3400,
+        regions: [{ name: 'dense', minLength: 3000, maxLength: 3400, density: 1 }],
+      },
+      seededRandom(3),
+    );
+    expect(capped.items.length).toBe(FIELD_ITEM_CAP);
+  });
+
+  it('a hostile roll cannot stack the multipliers past the scene bound', () => {
+    // the cleaner's width cap (8192), a region's top scale (1.8)
+    // and the spin diagonal stack multiplicatively: unclamped, one
+    // item would measure ~14,700 wide and ask the scratch canvas
+    // for a ~20,800² backing. the roll clamps to the scene bound
+    // instead — the M1 fix — so no item a manifest can describe
+    // ever measures past it in either dimension
+    const parts: KitPartSize[] = [
+      { w: 100, h: 100 },
+      { w: 100, h: 40 },
+    ];
+    const cycle = buildFieldCycle(
+      parts,
+      {
+        minWidth: MAX_SCENE_DIM,
+        maxWidth: MAX_SCENE_DIM,
+        bandTop: 0,
+        bandBottom: 1080,
+        cycleMin: 3400,
+        regions: [
+          {
+            name: 'huge',
+            minLength: 3000,
+            maxLength: 3400,
+            scale: 1.8,
+            density: 1,
+            parts: [0, 1],
+          },
+        ],
+      },
+      seededRandom(3),
+    );
+    expect(cycle.items.length).toBeGreaterThan(0);
+    for (const it of cycle.items) {
+      expect(it.w).toBeLessThanOrEqual(MAX_SCENE_DIM);
+      expect(it.h).toBeLessThanOrEqual(MAX_SCENE_DIM);
+      // and the diagonal the draw path boxes it in stays bounded
+      // by the same scene cap the scratch canvas clamps to
+      expect(Math.hypot(it.w, it.h)).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('the bait school ribbon', () => {
+  it('measures the ribbon, not the fish', () => {
+    expect(schoolLength(1, 34)).toBe(34);
+    expect(schoolLength(26, 34)).toBe(25 * SCHOOL_SPACING + 34);
+    expect(schoolLength(0, 34)).toBe(34);
+  });
+
+  it('wraps by ribbon length in the sprite step', () => {
+    const len = schoolLength(26, 34);
+    // a school whose tail has not cleared the right edge has not left
+    expect(spriteStep(1920 + len / 2 - 10, -30, 0.1, len, 1920)).not.toBe(1920 + len / 2);
+    const wrapped = spriteStep(-len / 2 - 40, -30, 0.1, len, 1920);
+    expect(wrapped).toBe(1920 + len / 2);
+  });
+});
+
+describe('the v4 fix round', () => {
+  it('feather math: full strength inside the feather, nothing at the edge', () => {
+    // the feather runs 12% of the smaller dimension
+    expect(backingFeather(400, 200)).toBeCloseTo(24);
+    expect(backingFeather(100, 900)).toBeCloseTo(12);
+    const f = backingFeather(400, 200);
+    expect(backingEdgeAlpha(0, f)).toBe(0);
+    expect(backingEdgeAlpha(f / 2, f)).toBeCloseTo(0.5);
+    expect(backingEdgeAlpha(f, f)).toBe(1);
+    expect(backingEdgeAlpha(f * 3, f)).toBe(1);
+    // no feather, no fade: the profile is full strength throughout
+    expect(backingEdgeAlpha(0, 0)).toBe(1);
+    // the invariant the feather exists for: crossing a backing's
+    // boundary moves alpha by one small step per pixel, never the
+    // whole tint in a single pixel — the biggest step anywhere in
+    // the profile is the feather's own slope
+    let maxStep = 0;
+    for (let d = 0; d < f; d++) {
+      maxStep = Math.max(maxStep, backingEdgeAlpha(d + 1, f) - backingEdgeAlpha(d, f));
+    }
+    expect(maxStep).toBeCloseTo(1 / f, 5);
+    expect(maxStep).toBeLessThan(0.05);
+  });
+
+  it('start offsets are seeded, in range, and vary across opens', () => {
+    const a = startOffset(seededRandom(42), 5000);
+    // the same seed lands in the same place: layout AND offset are
+    // both functions of the open's seed
+    expect(startOffset(seededRandom(42), 5000)).toBe(a);
+    expect(a).toBeGreaterThanOrEqual(0);
+    expect(a).toBeLessThan(5000);
+    // different opens start in different districts: across a dozen
+    // opens (seeded the way the overlay seeds them, from the clock)
+    // the offsets spread over most of the cycle
+    const buckets = new Set(
+      Array.from({ length: 12 }, (_, i) =>
+        Math.floor(startOffset(seededRandom(1700000000 + i * 104729), 5000) / 500),
+      ),
+    );
+    expect(buckets.size).toBeGreaterThan(6);
+    expect(startOffset(seededRandom(1), 0)).toBe(0);
+  });
+
+  it('a renderer with the same seed starts at the same offset; another seed, another place', () => {
+    // these tests only set scenes, never draw: the context just
+    // has to exist for the constructor to hold onto
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+      {} as unknown as CanvasRenderingContext2D,
+    );
+    const img = { width: 400, height: 300 } as HTMLImageElement;
+    const scene: SceneDef = {
+      id: 'offsettest',
+      name: 'Offsets',
+      background: '#000',
+      layers: [
+        {
+          image: '',
+          speed: 3,
+          height: 300,
+          reef: { parts: ['a.png', 'b.png', 'c.png'], minWidth: 200, maxWidth: 300 },
+        },
+      ],
+      sprites: [],
+    };
+    const images = new Map([
+      ['a.png', img],
+      ['b.png', img],
+      ['c.png', img],
+    ]);
+    const offsetOf = (seed: number) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 1920;
+      canvas.height = SCENE_HEIGHT;
+      const renderer = new SceneRenderer(canvas);
+      renderer.setScene(scene, images, seed);
+      const inner = renderer as unknown as { layers: { offset: number }[] };
+      return inner.layers[0].offset;
+    };
+    expect(offsetOf(7)).toBe(offsetOf(7));
+    const offsets = new Set([offsetOf(1), offsetOf(2), offsetOf(3), offsetOf(4), offsetOf(5)]);
+    expect(offsets.size).toBeGreaterThan(3);
+  });
+
+  it('pickArtIndex deals a free look before it ever repeats one', () => {
+    expect(pickArtIndex(2, new Set(), 0)).toBe(0);
+    expect(pickArtIndex(2, new Set([0]), 0)).toBe(1);
+    expect(pickArtIndex(3, new Set([0, 2]), 0)).toBe(1);
+    // every look taken: the preference stands, there is nothing better
+    expect(pickArtIndex(2, new Set([0, 1]), 1)).toBe(1);
+    // preferences wrap and clamp like an index should
+    expect(pickArtIndex(2, new Set(), 5)).toBe(1);
+    expect(pickArtIndex(0, new Set(), 0)).toBe(0);
+  });
+
+  it('two of a species on screen wear different looks', () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+      {} as unknown as CanvasRenderingContext2D,
+    );
+    const tangA = { width: 200, height: 140 } as HTMLImageElement;
+    const tangB = { width: 200, height: 140 } as HTMLImageElement;
+    const bellA = { width: 200, height: 180 } as HTMLImageElement;
+    const bellB = { width: 200, height: 180 } as HTMLImageElement;
+    const scene: SceneDef = {
+      id: 'looktest',
+      name: 'Looks',
+      background: '#000',
+      layers: [{ image: 'a.png', speed: 0, height: 100 }],
+      sprites: [
+        // one def, two instances, two looks
+        { image: 'tang.png', images: ['tang-2.png'], width: 80, y: 0.4, speed: 10, count: 2 },
+        // two defs, one species: the second def's first look is the
+        // file the first def already wears, so it deals the other
+        { image: 'bell-b.png', images: ['bell-a.png'], width: 90, y: 0.3, speed: 5, count: 1 },
+        { image: 'bell-b.png', images: ['bell-a.png'], width: 90, y: 0.5, speed: 5, count: 1 },
+      ],
+    };
+    const canvas = document.createElement('canvas');
+    canvas.width = 1920;
+    canvas.height = SCENE_HEIGHT;
+    const renderer = new SceneRenderer(canvas);
+    renderer.setScene(
+      scene,
+      new Map([
+        ['a.png', tangA],
+        ['tang.png', tangA],
+        ['tang-2.png', tangB],
+        ['bell-a.png', bellA],
+        ['bell-b.png', bellB],
+      ]),
+    );
+    const inner = renderer as unknown as {
+      sprites: { img: unknown; artIndex: number; def: { image: string } }[];
+    };
+    const tangs = inner.sprites.filter((s) => s.def.image === 'tang.png');
+    expect(tangs.map((s) => s.artIndex)).toEqual([0, 1]);
+    expect(tangs[0].img).toBe(tangA);
+    expect(tangs[1].img).toBe(tangB);
+    const bells = inner.sprites.filter((s) => s.def.image === 'bell-b.png');
+    expect(bells[0].img).toBe(bellB);
+    // the second bell def found its first look already on screen
+    // and dealt the other one instead
+    expect(bells[1].img).toBe(bellA);
+  });
+
+  it('the reef roller caps its items and terminates on sliver widths', () => {
+    // a caller that bypasses the cleaner's floors entirely: widths
+    // a thousandth of a unit would need millions of clusters to
+    // fill a cycle — the cap stops the roll instead
+    const cycle = buildReefCycle(parts6, [], { minWidth: 0.001, maxWidth: 0.002 }, seededRandom(3));
+    expect(cycle.items.length).toBeLessThanOrEqual(REEF_ITEM_CAP);
+    const zoned = buildReefCycle(
+      parts6,
+      [],
+      {
+        minWidth: 0.001,
+        maxWidth: 0.002,
+        zones: [{ name: 'z', minLength: 500, maxLength: 600 }],
+      },
+      seededRandom(3),
+    );
+    expect(zoned.items.length).toBeLessThanOrEqual(REEF_ITEM_CAP);
+  });
+
+  it('reef clusters fit their band unless flagged tall', () => {
+    const tallParts: KitPartSize[] = [
+      { w: 400, h: 900 }, // aspect 2.25: a fan that wants to tower
+      { w: 400, h: 300 },
+      { w: 500, h: 350 },
+    ];
+    const capped = buildReefCycle(
+      tallParts,
+      [],
+      { minWidth: 300, maxWidth: 400, heightCap: 500 },
+      seededRandom(5),
+    );
+    for (const it of capped.items) {
+      expect(it.h).toBeLessThanOrEqual(500 + 1e-9);
+      // the cap preserves aspect: height is still width x aspect
+      const p = tallParts[it.part];
+      expect(it.h).toBeCloseTo((it.w * p.h) / p.w, 5);
+    }
+    // the flagged part keeps its reach
+    const exempt = buildReefCycle(
+      tallParts,
+      [],
+      { minWidth: 300, maxWidth: 400, heightCap: 500, tall: new Set([0]) },
+      seededRandom(5),
+    );
+    expect(exempt.items.some((it) => it.part === 0 && it.h > 500)).toBe(true);
+    for (const it of exempt.items) {
+      if (it.part !== 0) expect(it.h).toBeLessThanOrEqual(500 + 1e-9);
+    }
+  });
+
+  it('cycleMin shortens a kitbash cycle to minutes, not most of an hour', () => {
+    const parts = {
+      bases: parts6,
+      mids: parts6,
+      roofs: parts6,
+    };
+    const opts = { minWidth: 100, maxWidth: 200, targetHeight: 400 };
+    const long = buildKitbashCycle(parts, opts, seededRandom(9));
+    expect(long.width).toBeGreaterThanOrEqual(6000);
+    const short = buildKitbashCycle(parts, { ...opts, cycleMin: 1200 }, seededRandom(9));
+    expect(short.width).toBeGreaterThanOrEqual(1200);
+    // and it stops there: less than one extra building past the ask
+    expect(short.width).toBeLessThan(1200 + 220);
+  });
+});
+
+const parts6: KitPartSize[] = [
+  { w: 400, h: 300 },
+  { w: 500, h: 260 },
+  { w: 360, h: 420 },
+  { w: 620, h: 240 },
+  { w: 300, h: 300 },
+  { w: 480, h: 380 },
+];

@@ -5,13 +5,14 @@
  * screensaver's weight, and the first load of every page carried it.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { QueryClientContext } from '@tanstack/react-query';
+import { useContext, useCallback, useEffect, useRef, useState } from 'react';
 
 import { ChevronIcon, MoonIcon, SoundIcon, SoundOffIcon, XIcon } from '../icons';
 import { AmbientAudio } from './audio';
 import { SceneRenderer } from './engine';
 import { holidayFor } from './holidays';
-import { loadImage, loadScenes, sceneImages, type SceneDef } from './scenes';
+import { loadImage, loadScenes, playbackScene, playbackImages, type SceneDef } from './scenes';
 import s from './screensaver.module.css';
 import { closeScreensaver, IDLE_CHOICES, type ScreensaverPrefs } from './store';
 import { fetchSaverWeather, WEATHER_REFRESH_MS, type SaverWeather } from './weather';
@@ -25,6 +26,7 @@ export function ScreensaverOverlay({
   prefs: ScreensaverPrefs;
   onPrefs: (patch: Partial<ScreensaverPrefs>) => void;
 }) {
+  const client = useContext(QueryClientContext);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<SceneRenderer | null>(null);
   const audioRef = useRef<AmbientAudio | null>(null);
@@ -42,36 +44,43 @@ export function ScreensaverOverlay({
     },
     [prefs.sceneId],
   );
-  const [sceneIdx, setSceneIdx] = useState(0);
+  const sceneIdx = scenes?.length ? sceneAt(scenes) : 0;
 
-  // load the manifest and every scene's art once per open
+  // Fetch only the selected world. Keep the previous canvas until its successor is ready.
   useEffect(() => {
     let gone = false;
-    void (async () => {
-      const list = await loadScenes();
-      const files = new Set<string>();
-      for (const sc of list) for (const f of sceneImages(sc)) files.add(f);
-      const map = new Map<string, HTMLImageElement>();
-      await Promise.all(
-        [...files].map(async (f) => {
-          try {
-            map.set(f, await loadImage(f));
-          } catch {
-            // a missing piece drops its layer/sprite, never the saver
-          }
-        }),
-      );
-      if (gone) return;
-      setScenes(list);
-      setImages(map);
-      setSceneIdx(sceneAt(list));
-    })();
+    void loadScenes().then((list) => {
+      if (!gone) setScenes(list.map(playbackScene));
+    });
     return () => {
       gone = true;
     };
-    // sceneAt reads the pref at open; a later scene switch is local state
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const [readyScene, setReadyScene] = useState<SceneDef | null>(null);
+  useEffect(() => {
+    if (!scenes) return;
+    const next = scenes[sceneAt(scenes)];
+    if (!next) return;
+    let gone = false;
+    const map = new Map<string, HTMLImageElement>();
+    void Promise.all(
+      [...new Set(playbackImages(next))].map(async (f) => {
+        try {
+          map.set(f, await loadImage(f));
+        } catch {
+          /* Missing art is optional. */
+        }
+      }),
+    ).then(() => {
+      if (!gone) {
+        setImages(map);
+        setReadyScene(next);
+      }
+    });
+    return () => {
+      gone = true;
+    };
+  }, [scenes, sceneAt]);
 
   // the sky outside, read once per open and refreshed while it stays
   // up; null (not set up, disabled, unreachable) leaves the saver
@@ -95,7 +104,7 @@ export function ScreensaverOverlay({
     rendererRef.current?.setWeather(weather);
   }, [weather]);
 
-  const scene = scenes?.[sceneIdx] ?? null;
+  const scene = readyScene;
   const reduced = useRef(
     typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   );
@@ -110,7 +119,26 @@ export function ScreensaverOverlay({
     // the season is fixed by the local date at open; it filters the
     // cast (the sleigh, the bats) and dresses the scenes that take it
     renderer.setHoliday(holidayFor(new Date()));
-    renderer.setScene(scene, images);
+    // a fresh seed per open: the skyline, the jitter rolls and the
+    // sprite variants re-roll every time the saver starts, instead of
+    // every user getting the one skyline the default seed rolls
+    renderer.setScene(scene, images, Date.now() % 2147483647 || 1);
+    const active = client?.getQueryData<{
+      sessions: {
+        playing: boolean;
+        you?: boolean;
+        meta?: { title?: string };
+      }[];
+    }>(['player', 'watching-now']);
+    const recent = client?.getQueryData<{ meta?: { title?: string } }[]>([
+      'player',
+      'continue',
+      '',
+    ]);
+    renderer.marquee =
+      active?.sessions.find((s) => s.playing && s.you)?.meta?.title ||
+      recent?.[0]?.meta?.title ||
+      '';
     renderer.setWeather(weather);
     if (reduced.current) renderer.renderStill();
     else renderer.start();
@@ -124,7 +152,7 @@ export function ScreensaverOverlay({
       renderer.stop();
       rendererRef.current = null;
     };
-  }, [scene, images]);
+  }, [scene, images, client]);
 
   // the strip and the pointer show on any movement and hide together after
   // a few still seconds (#2714). never while the pointer rests on the strip
@@ -215,7 +243,7 @@ export function ScreensaverOverlay({
   const stepScene = (dir: 1 | -1) => {
     if (!scenes?.length) return;
     const next = (sceneIdx + dir + scenes.length) % scenes.length;
-    setSceneIdx(next);
+
     onPrefs({ sceneId: scenes[next].id });
     pokeStrip();
   };
@@ -260,7 +288,7 @@ export function ScreensaverOverlay({
             <ChevronIcon />
           </span>
         </button>
-        <span className={s.sceneName}>{scene?.name ?? 'Screensaver'}</span>
+        <span className={s.sceneName}>{scenes?.[sceneIdx]?.name ?? 'Screensaver'}</span>
         <button
           type="button"
           className={s.stripButton}
