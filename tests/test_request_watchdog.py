@@ -118,3 +118,68 @@ def test_the_reserve_grows_with_the_pool(monkeypatch):
     assert rw.reserve() == 1
     monkeypatch.setenv("SOULSYNC_REQUEST_THREADS", "2")
     assert rw.reserve() == 0 and not rw.should_shed("/api/x", 1)
+
+
+# ── requests the server sends itself ────────────────────────────────────
+
+def _flask_app():
+    from flask import Flask, jsonify
+    app = Flask(__name__)
+
+    @app.route("/api/thing")
+    def thing():
+        return jsonify({"ok": True})
+
+    app.wsgi_app = rw.track_requests(app.wsgi_app)
+    return app
+
+
+def test_an_unclosed_test_client_response_stays_counted():
+    """the trap: a test client's response is closed only when the caller
+    closes it, so a counted in-process read never left the list (the
+    guide's inputs took the count to the shed line, Dec 13)"""
+    app = _flask_app()
+    for _ in range(5):
+        app.test_client().get("/api/thing")
+    assert len(rw.snapshot()) == 5
+
+
+def test_in_process_reads_are_not_counted():
+    app = _flask_app()
+    for _ in range(50):
+        assert rw.in_process_client(app).get("/api/thing").status_code == 200
+    assert rw.snapshot() == []
+
+
+def test_in_process_reads_are_not_turned_away_when_busy(monkeypatch):
+    """a busy server still answers its own reads: they hold no thread"""
+    monkeypatch.setenv("SOULSYNC_REQUEST_THREADS", "8")
+    app = _flask_app()
+    for i in range(rw.capacity()):
+        rw._active[10_000 + i] = {"path": "/x", "method": "GET", "since": 0, "thread": "t"}
+    assert app.test_client().get("/api/thing").status_code == 503
+    assert rw.in_process_client(app).get("/api/thing").status_code == 200
+
+
+def test_server_code_sends_itself_requests_only_through_the_in_process_client():
+    """every app.test_client() outside the tests goes through
+    in_process_client: a plain one is counted and, unclosed, never let go"""
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    files = list(root.glob("*.py"))
+    for folder in ("api", "core", "database", "services", "utils"):
+        files += (root / folder).rglob("*.py")
+    offenders = []
+    for path in files:
+        rel = path.relative_to(root).as_posix()
+        if rel == "core/request_watchdog.py":
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for n, line in enumerate(text.splitlines(), 1):
+            code = line.split("#", 1)[0]
+            if ".test_client(" in code:
+                offenders.append(f"{rel}:{n}")
+    assert offenders == [], offenders

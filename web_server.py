@@ -24159,7 +24159,8 @@ def _discover_warm_sweep(paths=None, recompute=True):
             epoch = int((db.get_profile(pid) or {}).get('session_epoch') or 0)
         except Exception:
             epoch = 0
-        with app.test_client() as client:
+        from core.request_watchdog import in_process_client
+        with in_process_client(app) as client:
             with client.session_transaction() as sess:
                 sess['profile_id'] = pid
                 sess['profile_epoch'] = epoch

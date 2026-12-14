@@ -131,11 +131,30 @@ def _finish(key) -> None:
         _active.pop(key, None)
 
 
+IN_PROCESS = "soulsync.in_process"
+
+
+def in_process_client(app, **kwargs):
+    """app.test_client() for a request the server sends itself (the guide's
+    inputs, MCP tools, the Discover warmer): marked, so the watchdog neither
+    counts nor sheds it. it holds no server thread of its own, and a test
+    client's response is not closed unless the caller closes it: counted,
+    each one stayed in the list for good, and the guide's ~15 reads a build
+    took the count to the shed line in minutes (every api call refused)"""
+    client = app.test_client(**kwargs)
+    base = getattr(client, "environ_base", None)  # flask's own client always has it
+    if isinstance(base, dict):
+        base[IN_PROCESS] = True
+    return client
+
+
 def track_requests(app: Callable) -> Callable:
     """WSGI middleware: record each request while it holds a thread."""
     counter = iter(range(1, 1 << 62))
 
     def wrapped(environ, start_response):
+        if environ.get(IN_PROCESS):
+            return app(environ, start_response)
         _ensure_watchdog()
         key = next(counter)
         path = environ.get("PATH_INFO") or "/"
@@ -230,4 +249,5 @@ def _ensure_watchdog() -> None:
     threading.Thread(target=run, name="RequestWatchdog", daemon=True).start()
 
 
-__all__ = ["track_requests", "check", "snapshot", "capacity", "reserve", "should_shed"]
+__all__ = ["IN_PROCESS", "in_process_client", "track_requests", "check", "snapshot", "capacity",
+           "reserve", "should_shed"]

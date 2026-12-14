@@ -209,7 +209,8 @@ def auto_refresh_beatport_cache(config: Dict[str, Any], deps: AutomationDeps) ->
     refreshed = 0
     errors = []
     app = deps.get_app()
-    with app.test_client() as client:
+    from core.request_watchdog import in_process_client
+    with in_process_client(app) as client:
         for idx, (_, endpoint, label) in enumerate(_BEATPORT_SECTIONS):
             deps.update_progress(
                 automation_id,

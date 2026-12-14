@@ -119,10 +119,12 @@ def visible_tools(scope):
 
 def _call_api(tool, args, raw_key):
     method, path, query, body = build_request(tool, args)
-    resp = current_app.test_client().open(
+    from core.request_watchdog import in_process_client
+    resp = in_process_client(current_app).open(
         path, method=method, query_string=query, json=body,
         headers={"Authorization": f"Bearer {raw_key}"},
-        environ_base={"REMOTE_ADDR": request.remote_addr or "127.0.0.1"})
+        environ_base={"REMOTE_ADDR": request.remote_addr or "127.0.0.1"}, buffered=True)
+    resp.close()
     data = resp.get_json(silent=True)
     if not isinstance(data, dict):
         return protocol.tool_result(f"soulsync answered {resp.status_code} with no json", is_error=True)
