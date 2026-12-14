@@ -67,6 +67,17 @@ Play needs the **game host**, the program that runs a game on your server and st
 - **Docker:** it's built into the image. Nothing to do.
 - **Windows (running SoulSync directly):** press **Install game host**. SoulSync downloads the build made for its own version, checks it, and puts it in place. After a SoulSync update it may say **Update ready**; press it again.
 - It uses your graphics card's video encoder when there is one (NVIDIA, AMD or Intel) and the processor otherwise.
+- **3D systems** (PlayStation, N64, PlayStation 2, Dreamcast, GameCube, PSP) draw on your graphics card through OpenGL. On Windows that's the card's own driver. In Docker it needs the card passed to the container (the NVIDIA runtime, or \`/dev/dri\` for Intel and AMD).
+
+## How a game looks
+
+**Quality → Games** sets it for every game:
+
+- **Stream quality:** 720p, 1080p (the default) or 1440p. The bandwidth follows: 8, 15 or 25 Mbps.
+- **Enhanced 3D graphics:** 3D games draw sharper than the console did, matched to the stream (a PS2 game at twice its resolution for 1080p), and PlayStation polygons stop wobbling. Off draws them at the console's own resolution.
+- **Console start-up intro:** the PlayStation logo or the PS2 towers play before the game, as on the real console. The first time a PS2 starts it asks for a language once, like a new console. Off goes straight to the game.
+
+A game waits at its first frame until you're watching, so nothing (the intro included) plays before your screen is ready.
 
 ## Sessions
 
@@ -90,6 +101,10 @@ The game host isn't installed. An admin can install it in **Emulation & BIOS →
 ## "This system's emulator isn't downloaded"
 
 The core for that system isn't installed. **Open Games settings** goes to the core list.
+
+## "This game needs 3D rendering"
+
+The game's system draws in 3D and this server's game host can't yet. Update the game host (**Emulation & BIOS → Game host**). In Docker, pass the graphics card to the container.
 
 ## "The game couldn't start"
 

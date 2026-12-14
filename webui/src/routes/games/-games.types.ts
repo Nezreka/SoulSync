@@ -21,6 +21,12 @@ export interface GamesPlaySettings {
   saves_folder: string | null;
   max_concurrent_sessions: number;
   default_run_ahead_tier1: boolean;
+  /** the stream's height: 720, 1080 or 1440 (its bitrate follows) */
+  stream_resolution?: number;
+  /** 3D cores render above their console's resolution, matched to the stream */
+  enhanced_graphics?: boolean;
+  /** the console's own start-up intro (the PlayStation logo), not skipped */
+  console_intro?: boolean;
   turn_url: string | null;
   turn_username: string | null;
   turn_credential_configured: boolean;
@@ -77,6 +83,9 @@ export interface GamesSettingsBody {
   saves_folder?: string;
   max_concurrent_sessions?: number;
   default_run_ahead_tier1?: boolean;
+  stream_resolution?: number;
+  enhanced_graphics?: boolean;
+  console_intro?: boolean;
   turn_url?: string;
   turn_username?: string;
   turn_credential?: string;

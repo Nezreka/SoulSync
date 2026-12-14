@@ -27,6 +27,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libavcodec-dev \
     libavformat-dev \
     libavutil-dev \
+    libegl-dev \
+    libgl-dev \
     libnice-dev \
     libopus-dev \
     libplog-dev \
@@ -152,6 +154,10 @@ FROM python:3.11-slim
 # libarchive-tools: bsdtar, for the RAR/7z subtitle archives subsource still
 # serves (zip is read in python; without bsdtar a RAR is just a miss).
 # libnice10 / libsrtp2-1 / libusrsctp2: runtime libs for soulsync-emu-host WebRTC.
+# libegl1 / libgl1 / libegl-mesa0 / libgl1-mesa-dri: the game host's 3D (N64,
+# PS2, Dreamcast, GameCube, PSP, upscaled PS1) through EGL. an NVIDIA card
+# brings its own driver through the nvidia runtime; Intel and AMD use mesa's
+# over /dev/dri. without a GPU the host says 3D isn't available here.
 # mame-tools: chdman, used by Games Tools for lossless disc -> CHD conversion.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \
@@ -160,6 +166,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     flac \
     libarchive-tools \
     libchromaprint-tools \
+    libegl1 \
+    libegl-mesa0 \
+    libgl1 \
+    libgl1-mesa-dri \
     libnice10 \
     libsrtp2-1 \
     libusrsctp2 \

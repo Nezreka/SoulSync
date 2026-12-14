@@ -57,6 +57,12 @@ KEY_DEFAULT_RUN_AHEAD = "default_run_ahead_tier1"
 KEY_TURN_URL = "turn_url"
 KEY_TURN_USERNAME = "turn_username"
 KEY_TURN_CREDENTIAL = "turn_credential"
+# how a game looks and starts: the stream's height (its bitrate follows),
+# 3D cores rendering above their console's resolution, the console's own
+# start-up intro (PlayStation logo, PS2 towers) instead of skipping it
+KEY_STREAM_RESOLUTION = "stream_resolution"
+KEY_ENHANCED_GRAPHICS = "enhanced_graphics"
+KEY_CONSOLE_INTRO = "console_intro"
 
 DEFAULT_REGION_PREFERENCE = "USA,World,Europe,Japan"
 DEFAULT_ORGANIZATION_TEMPLATE = "$system/$rom"
@@ -64,6 +70,10 @@ DEFAULT_COLON_REPLACEMENT = "delete"
 DEFAULT_DISC_FORMAT_PREFERENCE = "chd"
 DEFAULT_ACQUISITION_SOURCES = "torrent,usenet,soulseek"
 DEFAULT_MAX_CONCURRENT_SESSIONS = 2
+DEFAULT_STREAM_RESOLUTION = 1080
+VALID_STREAM_RESOLUTIONS = (720, 1080, 1440)
+# the stream's bitrate for each height: GeForce NOW-class at 1080p60
+STREAM_BITRATE_KBPS = {720: 8000, 1080: 15000, 1440: 25000}
 VALID_ACQUISITION_SOURCES = ("torrent", "usenet", "soulseek")
 VALID_DISC_FORMATS = ("chd", "iso")
 
@@ -113,6 +123,9 @@ _API_FIELDS = {
     "turn_url": KEY_TURN_URL,
     "turn_username": KEY_TURN_USERNAME,
     "turn_credential": KEY_TURN_CREDENTIAL,
+    "stream_resolution": KEY_STREAM_RESOLUTION,
+    "enhanced_graphics": KEY_ENHANCED_GRAPHICS,
+    "console_intro": KEY_CONSOLE_INTRO,
 }
 
 
@@ -256,6 +269,33 @@ class GamesSettings:
         return raw.strip().lower() not in ("0", "false", "no", "off")
 
     @property
+    def stream_resolution(self) -> int:
+        raw = self._get(KEY_STREAM_RESOLUTION)
+        try:
+            value = int(float(raw)) if raw else DEFAULT_STREAM_RESOLUTION
+        except (TypeError, ValueError):
+            return DEFAULT_STREAM_RESOLUTION
+        return value if value in VALID_STREAM_RESOLUTIONS else DEFAULT_STREAM_RESOLUTION
+
+    @property
+    def stream_bitrate_kbps(self) -> int:
+        return STREAM_BITRATE_KBPS[self.stream_resolution]
+
+    def _flag(self, key: str, default: bool) -> bool:
+        raw = self._get(key)
+        if raw is None or not raw.strip():
+            return default
+        return raw.strip().lower() not in ("0", "false", "no", "off")
+
+    @property
+    def enhanced_graphics(self) -> bool:
+        return self._flag(KEY_ENHANCED_GRAPHICS, True)
+
+    @property
+    def console_intro(self) -> bool:
+        return self._flag(KEY_CONSOLE_INTRO, True)
+
+    @property
     def turn_url(self) -> str | None:
         return self._get(KEY_TURN_URL)
 
@@ -274,6 +314,9 @@ class GamesSettings:
             "saves_folder": self.saves_folder,
             "max_concurrent_sessions": self.max_concurrent_sessions,
             "default_run_ahead_tier1": self.default_run_ahead_tier1,
+            "stream_resolution": self.stream_resolution,
+            "enhanced_graphics": self.enhanced_graphics,
+            "console_intro": self.console_intro,
             "turn_url": self.turn_url,
             "turn_username": self.turn_username,
             "turn_credential_configured": bool(self.turn_credential),
@@ -453,11 +496,18 @@ def _normalize_setting_value(field: str, raw) -> str:
     """Normalise one settings field for storage in ``game_settings``."""
     if field in _CREDENTIAL_FIELDS:
         return "" if raw is None else str(raw)
-    if field in ("seed_remove_data", "auto_clear_extracted_sets", "default_run_ahead_tier1"):
+    if field in ("seed_remove_data", "auto_clear_extracted_sets", "default_run_ahead_tier1",
+                 "enhanced_graphics", "console_intro"):
         if isinstance(raw, bool):
             return "true" if raw else "false"
         s = str(raw or "").strip().lower()
         return "false" if s in ("0", "false", "no", "off") else "true"
+    if field == "stream_resolution":
+        try:
+            value = int(float(raw))
+        except (TypeError, ValueError):
+            return str(DEFAULT_STREAM_RESOLUTION)
+        return str(value if value in VALID_STREAM_RESOLUTIONS else DEFAULT_STREAM_RESOLUTION)
     if field == "max_concurrent_sessions":
         try:
             return str(max(1, min(16, int(float(raw or DEFAULT_MAX_CONCURRENT_SESSIONS)))))

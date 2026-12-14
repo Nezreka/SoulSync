@@ -43,6 +43,21 @@ ifeq ($(HAS_WEBRTC),1)
   endif
 endif
 
+# 3D rendering (cores that draw through OpenGL: N64, PS2, Dreamcast, GameCube,
+# PSP). Windows: the driver's OpenGL through WGL, always there. Linux: EGL, when
+# its development files are (libegl-dev libgl-dev); without them the host
+# builds and runs 2D cores, and says it has no 3D
+ifeq ($(WINDOWS),1)
+  LDFLAGS += -lopengl32 -lgdi32 -lwinmm
+  HAS_GL := 1
+else
+  HAS_GL := $(shell $(PKG_CONFIG) --exists egl gl 2>/dev/null && echo 1 || echo 0)
+  ifeq ($(HAS_GL),1)
+    CXXFLAGS += -DSOULSYNC_WITH_EGL=1 $(shell $(PKG_CONFIG) --cflags egl gl)
+    LDFLAGS  += $(shell $(PKG_CONFIG) --libs egl gl)
+  endif
+endif
+
 TARGET := soulsync-emu-host$(EXE)
 TEST_CORE := test_core/libtest_retro$(CORE_EXT)
 
@@ -51,9 +66,9 @@ TEST_CORE := test_core/libtest_retro$(CORE_EXT)
 all: $(TARGET)
 
 info:
-	@echo "WINDOWS=$(WINDOWS) HAS_FFMPEG=$(HAS_FFMPEG) HAS_WEBRTC=$(HAS_WEBRTC) TARGET=$(TARGET)"
+	@echo "WINDOWS=$(WINDOWS) HAS_FFMPEG=$(HAS_FFMPEG) HAS_WEBRTC=$(HAS_WEBRTC) HAS_GL=$(HAS_GL) TARGET=$(TARGET)"
 
-$(TARGET): src/main.cpp include/libretro_min.h
+$(TARGET): src/main.cpp src/hw_gl.hpp src/core_options.hpp include/libretro_host.h include/libretro.h
 	$(CXX) $(CXXFLAGS) -o $@ src/main.cpp $(LDFLAGS)
 
 test-core: $(TEST_CORE)

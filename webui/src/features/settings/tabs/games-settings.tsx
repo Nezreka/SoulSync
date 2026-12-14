@@ -735,6 +735,9 @@ export function GamesQualityView({ open }: { open: boolean }) {
   const [discFormat, setDiscFormat] = useState('chd');
   const [maxSessions, setMaxSessions] = useState(2);
   const [runAhead, setRunAhead] = useState(true);
+  const [streamRes, setStreamRes] = useState('1080');
+  const [enhanced, setEnhanced] = useState(true);
+  const [intro, setIntro] = useState(true);
 
   useEffect(() => {
     if (acq) {
@@ -744,12 +747,18 @@ export function GamesQualityView({ open }: { open: boolean }) {
     if (play) {
       setMaxSessions(play.max_concurrent_sessions ?? 2);
       setRunAhead(play.default_run_ahead_tier1 ?? true);
+      setStreamRes(String(play.stream_resolution ?? 1080));
+      setEnhanced(play.enhanced_graphics ?? true);
+      setIntro(play.console_intro ?? true);
     }
   }, [
     acq?.region_preference_order,
     acq?.disc_format_preference,
     play?.max_concurrent_sessions,
     play?.default_run_ahead_tier1,
+    play?.stream_resolution,
+    play?.enhanced_graphics,
+    play?.console_intro,
   ]);
 
   if (!open) return null;
@@ -821,8 +830,43 @@ export function GamesQualityView({ open }: { open: boolean }) {
           />
         </Row>
         <Row
+          label="Stream quality"
+          htmlFor="games-stream-res"
+          help="The picture a game streams at, and the bandwidth it takes. 1080p suits most screens and connections; 720p for a slow connection or a phone."
+          field
+        >
+          <Select
+            id="games-stream-res"
+            value={streamRes}
+            onChange={(e) => setStreamRes(e.target.value)}
+            options={[
+              { value: '720', label: '720p · 8 Mbps' },
+              { value: '1080', label: '1080p · 15 Mbps (recommended)' },
+              { value: '1440', label: '1440p · 25 Mbps' },
+            ]}
+          />
+        </Row>
+        <Row
+          label="Enhanced 3D graphics"
+          htmlFor="games-enhanced"
+          help="3D games (PlayStation, N64, PS2, Dreamcast, GameCube, PSP) draw sharper than the console did, matched to the stream quality, and PlayStation polygons stop wobbling. Off draws them at the console's own resolution."
+        >
+          <Switch
+            id="games-enhanced"
+            checked={enhanced}
+            onChange={(e) => setEnhanced(e.target.checked)}
+          />
+        </Row>
+        <Row
+          label="Console start-up intro"
+          htmlFor="games-intro"
+          help="Play the console's own start-up (the PlayStation logo, the PS2 towers) before the game, as the real console does. Off goes straight to the game."
+        >
+          <Switch id="games-intro" checked={intro} onChange={(e) => setIntro(e.target.checked)} />
+        </Row>
+        <Row
           label="Stream encode profile"
-          help="Pinned H.264 4:2:0, fixed 2 s IDR, 0 B-frames, 10 ms Opus for players, and lazy AAC remux for LL-HLS watchers."
+          help="H.264 with no B-frames and a 2 s keyframe, encoded on the GPU where there is one (NVIDIA, AMD, Intel), 10 ms Opus audio for players, and AAC for watchers."
         >
           <Tag accent>H.264 · 2 s IDR · 0 B-frames</Tag>
         </Row>
@@ -838,6 +882,9 @@ export function GamesQualityView({ open }: { open: boolean }) {
               disc_format_preference: discFormat,
               max_concurrent_sessions: maxSessions,
               default_run_ahead_tier1: runAhead,
+              stream_resolution: Number(streamRes) || 1080,
+              enhanced_graphics: enhanced,
+              console_intro: intro,
             })
           }
         >

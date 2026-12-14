@@ -533,6 +533,24 @@ class GamesSessionManager:
         sram_dir.mkdir(parents=True, exist_ok=True)
         sram_file = (sram_dir / f"game_{int(game_id)}.srm").resolve()
 
+        # the core's settings: OpenGL for a 3D core, its resolution matched to
+        # the stream, the console's intro on or off (core/games/core_options.py)
+        from core.games.core_options import declared_options, overrides_for
+
+        stream_height = self.settings.stream_resolution
+        options: dict[str, str] = {}
+        if self._allow_native_host:
+            try:
+                options = overrides_for(
+                    core_id,
+                    declared_options(core_info["installed_path"], system_dir=staging_dir),
+                    stream_height=stream_height,
+                    enhanced=self.settings.enhanced_graphics,
+                    intro=self.settings.console_intro,
+                )
+            except Exception as exc:  # noqa: BLE001 - a game still starts on the core's own defaults
+                logger.warning("game settings for %s not built: %s", core_id, exc)
+
         session_id = uuid.uuid4().hex
         host = spawn_emu_host(
             session_id=session_id,
@@ -546,6 +564,9 @@ class GamesSessionManager:
             save_dir=sram_dir,
             sram_path=sram_file,
             allow_native=self._allow_native_host,
+            stream_height=stream_height,
+            bitrate_kbps=self.settings.stream_bitrate_kbps,
+            core_options=options,
         )
 
         # Instant Resume (§6 + §7): check core version tag before loading state!

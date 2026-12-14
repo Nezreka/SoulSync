@@ -533,6 +533,9 @@ def spawn_emu_host(
     save_dir: str | Path | None = None,
     sram_path: str | Path | None = None,
     allow_native: bool = True,
+    stream_height: int | None = None,
+    bitrate_kbps: int | None = None,
+    core_options: dict[str, str] | None = None,
 ) -> EmuHostHandle:
     """Spawn a per-session native emu-host binary when available, else control simulator."""
     proc: subprocess.Popen | None = None
@@ -560,6 +563,15 @@ def spawn_emu_host(
                 cmd.extend(["--save-dir", str(save_dir)])
             if sram_path:
                 cmd.extend(["--sram-path", str(sram_path)])
+            if stream_height:
+                cmd.extend(["--scale-height", str(int(stream_height))])
+            if bitrate_kbps:
+                cmd.extend(["--bitrate-kbps", str(int(bitrate_kbps))])
+            if core_options:
+                # the core's settings for this session (core/games/core_options.py)
+                options_file = hls_dir / "core_options.json"
+                options_file.write_text(json.dumps(core_options), encoding="utf-8")
+                cmd.extend(["--options", str(options_file)])
             try:
                 proc = subprocess.Popen(
                     cmd,

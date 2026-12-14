@@ -15,7 +15,7 @@
  *     frames NEVER cross into Python.
  */
 
-#include "libretro_min.h"
+#include "libretro_host.h"
 
 #include <algorithm>
 #include <array>
@@ -27,14 +27,18 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
+#include <functional>
+#include <future>
 #include <iostream>
 #include <memory>
 #include <mutex>
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -51,6 +55,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <timeapi.h>
 #include <fcntl.h>
 #include <io.h>
 namespace corelib {
@@ -107,6 +112,9 @@ extern "C" {
 #ifdef SOULSYNC_WITH_WEBRTC
 #include <rtc/rtc.hpp>
 #endif
+
+#include "core_options.hpp"
+#include "hw_gl.hpp"
 
 using json = nlohmann::json;
 namespace fs = std::filesystem;
@@ -508,6 +516,28 @@ public:
         core_audio_rate_ = (core_audio_rate > 8000.0) ? core_audio_rate : 48000.0;
     }
 
+    // the size a 3D picture streams at (the GPU scales to it before readback):
+    // the open encoder's, else the stream height at the core's display aspect
+    std::pair<unsigned, unsigned> smooth_output_size(unsigned src_w, unsigned src_h) {
+        std::lock_guard<std::mutex> lk(video_mu_);
+#ifdef SOULSYNC_WITH_FFMPEG
+        if (vcodec_ctx_ && smooth_) return {static_cast<unsigned>(out_w_), static_cast<unsigned>(out_h_)};
+#endif
+        double aspect = display_aspect_ > 0.1 ? display_aspect_
+                                               : static_cast<double>(src_w) / std::max(1u, src_h);
+        int h = profile_.scale_height & ~1;
+        int w = static_cast<int>(std::lround(h * aspect)) & ~1;
+        return {static_cast<unsigned>(std::max(64, w)), static_cast<unsigned>(std::max(64, h))};
+    }
+
+    double encode_ms() const { return encode_ms_.load(); }
+
+    // the core's display aspect (geometry.aspect_ratio), for a 3D picture's size
+    void set_display_aspect(double aspect) {
+        std::lock_guard<std::mutex> lk(video_mu_);
+        display_aspect_ = aspect;
+    }
+
     void set_hls_audio_enabled(bool enabled) {
         std::lock_guard<std::mutex> lk(mu_);
         hls_aac_enabled_.store(enabled);
@@ -519,15 +549,79 @@ public:
 #endif
     }
 
+    // a 3D core's frame (smooth): scaled to the stream height at the core's
+    // display aspect with a smooth filter. a 2D core's: integer upscaled,
+    // nearest neighbour, crisp pixels. a negative pitch is rows bottom up
+    //
+    // the emulation thread only copies the frame into a one-frame mailbox and
+    // goes on: the encoder thread converts, encodes and sends it. a 3D frame's
+    // encode (7 ms on NVENC at 1080p) inside the frame's own time dropped FF X
+    // to 52 fps. a frame the encoder hasn't taken yet is replaced by the newer
+    // one, never queued: the stream stays at the newest picture
     void push_video_frame(const void *data, unsigned width, unsigned height,
-                          size_t pitch, enum retro_pixel_format pix_fmt) {
+                          ptrdiff_t pitch, enum retro_pixel_format pix_fmt, bool smooth = false) {
 #ifndef SOULSYNC_WITH_FFMPEG
-        (void)data; (void)width; (void)height; (void)pitch; (void)pix_fmt;
+        (void)data; (void)width; (void)height; (void)pitch; (void)pix_fmt; (void)smooth;
         encoded_frames_++;
         return;
 #else
         if (!data || width == 0 || height == 0) return;
-        std::lock_guard<std::mutex> lk(mu_);
+        size_t bpp = pix_fmt == RETRO_PIXEL_FORMAT_XRGB8888 ? 4 : 2;
+        size_t row = static_cast<size_t>(width) * bpp;
+        {
+            std::lock_guard<std::mutex> lk(box_mu_);
+            if (box_pending_) box_dropped_++;
+            box_.resize(row * height);
+            const auto *src = static_cast<const uint8_t *>(data);
+            for (unsigned y = 0; y < height; ++y) {
+                std::memcpy(box_.data() + row * y, src + static_cast<ptrdiff_t>(y) * pitch, row);
+            }
+            box_w_ = width;
+            box_h_ = height;
+            box_fmt_ = pix_fmt;
+            box_smooth_ = smooth;
+            box_index_ = push_index_++;
+            box_pending_ = true;
+            if (!encoder_thread_.joinable()) {
+                encoder_run_.store(true);
+                encoder_thread_ = std::thread([this]() { encoder_loop(); });
+            }
+        }
+        box_cv_.notify_one();
+#endif
+    }
+
+    uint64_t frames_dropped() const { return box_dropped_.load(); }
+
+#ifdef SOULSYNC_WITH_FFMPEG
+private:
+    void encoder_loop() {
+        std::vector<uint8_t> frame;
+        while (true) {
+            unsigned w = 0, h = 0;
+            enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
+            bool smooth = false;
+            int64_t index = 0;
+            {
+                std::unique_lock<std::mutex> lk(box_mu_);
+                box_cv_.wait(lk, [this]() { return box_pending_ || !encoder_run_.load(); });
+                if (!encoder_run_.load()) return;
+                frame.swap(box_);
+                w = box_w_;
+                h = box_h_;
+                fmt = box_fmt_;
+                smooth = box_smooth_;
+                index = box_index_;
+                box_pending_ = false;
+            }
+            size_t bpp = fmt == RETRO_PIXEL_FORMAT_XRGB8888 ? 4 : 2;
+            encode_video(frame.data(), w, h, static_cast<ptrdiff_t>(w * bpp), fmt, smooth, index);
+        }
+    }
+
+    void encode_video(const void *data, unsigned width, unsigned height,
+                      ptrdiff_t pitch, enum retro_pixel_format pix_fmt, bool smooth, int64_t index) {
+        std::lock_guard<std::mutex> lk(video_mu_);
 
         AVPixelFormat src_fmt = AV_PIX_FMT_0RGB;
         if (pix_fmt == RETRO_PIXEL_FORMAT_XRGB8888) {
@@ -538,27 +632,49 @@ public:
             src_fmt = AV_PIX_FMT_RGB555LE;
         }
 
+        auto t0 = std::chrono::steady_clock::now();
+        smooth_ = smooth;
         if (!ensure_video_encoder_locked(width, height)) return;
 
-        sws_ctx_ = sws_getCachedContext(
-            sws_ctx_,
-            static_cast<int>(width), static_cast<int>(height), src_fmt,
-            out_w_, out_h_, AV_PIX_FMT_YUV420P,
-            SWS_POINT,  // Integer nearest-neighbor crisp pixel-art upscale (§6)
-            nullptr, nullptr, nullptr);
-        if (!sws_ctx_) return;
-
         av_frame_make_writable(yuv_frame_);
-        const uint8_t *src_slices[1] = {static_cast<const uint8_t *>(data)};
-        int src_strides[1] = {static_cast<int>(pitch)};
-        sws_scale(sws_ctx_, src_slices, src_strides, 0, static_cast<int>(height),
-                  yuv_frame_->data, yuv_frame_->linesize);
+        if (enc_pix_fmt_ == src_fmt && static_cast<int>(width) == out_w_ && static_cast<int>(height) == out_h_ &&
+            pitch > 0) {
+            // already the encoder's size and layout (a GPU-scaled 3D frame into
+            // NVENC, which turns RGB into YUV on the GPU): one copy, no swscale
+            av_image_copy_plane(yuv_frame_->data[0], yuv_frame_->linesize[0],
+                                static_cast<const uint8_t *>(data), static_cast<int>(pitch),
+                                static_cast<int>(width) * 4, static_cast<int>(height));
+        } else {
+            sws_ctx_ = sws_getCachedContext(
+                sws_ctx_,
+                static_cast<int>(width), static_cast<int>(height), src_fmt,
+                out_w_, out_h_, enc_pix_fmt_,
+                // 3D: bicubic (a 1344-line render to 1080 stays sharp, no shimmer);
+                // 2D: integer nearest-neighbor crisp pixel-art upscale (§6)
+                smooth ? SWS_BICUBIC : SWS_POINT,
+                nullptr, nullptr, nullptr);
+            if (!sws_ctx_) return;
+            const uint8_t *src_slices[1] = {static_cast<const uint8_t *>(data)};
+            int src_strides[1] = {static_cast<int>(pitch)};
+            sws_scale(sws_ctx_, src_slices, src_strides, 0, static_cast<int>(height),
+                      yuv_frame_->data, yuv_frame_->linesize);
+        }
 
+        // the frame's own number from when it was emulated: a skipped frame
+        // leaves a gap in time, not a stream running slow
         const int64_t pts_90k = static_cast<int64_t>(
-            (frame_index_ * 90000LL) / std::max(1, profile_.stream_fps));
-        yuv_frame_->pts = frame_index_;
-        frame_index_++;
+            (index * 90000LL) / std::max(1, profile_.stream_fps));
+        yuv_frame_->pts = index;
+        frame_index_ = index + 1;
 
+        struct EncodeTimer {
+            std::chrono::steady_clock::time_point t0;
+            std::atomic<double> *out;
+            ~EncodeTimer() {
+                double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+                out->store(out->load() * 0.95 + ms * 0.05);
+            }
+        } timer{t0, &encode_ms_};
         if (avcodec_send_frame(vcodec_ctx_, yuv_frame_) < 0) return;
         while (avcodec_receive_packet(vcodec_ctx_, vpkt_) == 0) {
             encoded_frames_++;
@@ -567,6 +683,8 @@ public:
                               static_cast<uint32_t>(pts_90k));
 
             // Consumer 2: fMP4 / LL-HLS remux (zero video re-encode, active ONLY while watchers > 0!)
+            // the muxer is shared with the audio path: its lock, after video's
+            std::lock_guard<std::mutex> hls_lk(mu_);
             if (hls_aac_enabled_.load() && !hls_dir_.empty()) {
                 if (!hls_ctx_ && (vpkt_->flags & AV_PKT_FLAG_KEY)) {
                     init_hls_muxer_locked(vpkt_->data, vpkt_->size);
@@ -592,8 +710,10 @@ public:
             }
             av_packet_unref(vpkt_);
         }
-#endif
     }
+
+public:
+#endif
 
     void push_audio_batch(const int16_t *pcm_stereo, size_t frames, double drc_ratio) {
 #ifndef SOULSYNC_WITH_FFMPEG
@@ -669,6 +789,15 @@ public:
     }
 
     void shutdown() {
+#ifdef SOULSYNC_WITH_FFMPEG
+        {
+            std::lock_guard<std::mutex> lk(box_mu_);
+            encoder_run_.store(false);
+        }
+        box_cv_.notify_all();
+        if (encoder_thread_.joinable()) encoder_thread_.join();
+        std::lock_guard<std::mutex> vlk(video_mu_);
+#endif
         std::lock_guard<std::mutex> lk(mu_);
 #ifdef SOULSYNC_WITH_FFMPEG
         close_hls_muxer_locked();
@@ -698,10 +827,19 @@ private:
     bool ensure_video_encoder_locked(unsigned src_w, unsigned src_h) {
         if (vcodec_ctx_) return true;
 
-        // Integer pixel-art upscale keeping aspect ratio, even dimensions for YUV420P.
-        int factor = std::max(1, profile_.scale_height / std::max(1, static_cast<int>(src_h)));
-        out_w_ = (static_cast<int>(src_w) * factor) & ~1;
-        out_h_ = (static_cast<int>(src_h) * factor) & ~1;
+        if (smooth_) {
+            // a 3D picture: the stream's height, the core's display aspect
+            // (a PS2's 640x448 is 4:3 on a TV, not 10:7)
+            double aspect = display_aspect_ > 0.1 ? display_aspect_
+                                                   : static_cast<double>(src_w) / std::max(1u, src_h);
+            out_h_ = profile_.scale_height & ~1;
+            out_w_ = static_cast<int>(std::lround(out_h_ * aspect)) & ~1;
+        } else {
+            // Integer pixel-art upscale keeping aspect ratio, even dimensions for YUV420P.
+            int factor = std::max(1, profile_.scale_height / std::max(1, static_cast<int>(src_h)));
+            out_w_ = (static_cast<int>(src_w) * factor) & ~1;
+            out_h_ = (static_cast<int>(src_h) * factor) & ~1;
+        }
         if (out_w_ < 64) out_w_ = 640;
         if (out_h_ < 64) out_h_ = 480;
 
@@ -716,7 +854,10 @@ private:
             if (!ctx) continue;
             ctx->width = out_w_;
             ctx->height = out_h_;
-            ctx->pix_fmt = AV_PIX_FMT_YUV420P;
+            // NVENC takes a 3D frame as it comes off the GPU (BGR0) and makes
+            // the YUV itself, on the GPU; everything else gets YUV 4:2:0
+            bool rgb_in = smooth_ && std::strcmp(name, "h264_nvenc") == 0;
+            ctx->pix_fmt = rgb_in ? AV_PIX_FMT_BGR0 : AV_PIX_FMT_YUV420P;
             ctx->time_base = AVRational{1, std::max(1, profile_.stream_fps)};
             ctx->framerate = AVRational{std::max(1, profile_.stream_fps), 1};
             ctx->bit_rate = static_cast<int64_t>(profile_.bitrate_kbps) * 1000LL;
@@ -753,6 +894,7 @@ private:
             if (avcodec_open2(ctx, codec, &opts) == 0) {
                 av_dict_free(&opts);
                 vcodec_ctx_ = ctx;
+                enc_pix_fmt_ = ctx->pix_fmt;
                 profile_.encoder_name = name;
                 break;
             }
@@ -765,7 +907,7 @@ private:
         }
 
         yuv_frame_ = av_frame_alloc();
-        yuv_frame_->format = AV_PIX_FMT_YUV420P;
+        yuv_frame_->format = enc_pix_fmt_;
         yuv_frame_->width = out_w_;
         yuv_frame_->height = out_h_;
         if (av_frame_get_buffer(yuv_frame_, 32) < 0) return false;
@@ -928,6 +1070,26 @@ private:
     OpusEncoder *opus_enc_ = nullptr;
     int out_w_ = 640;
     int out_h_ = 480;
+    bool smooth_ = false;
+    double display_aspect_ = 0.0;
+    std::atomic<double> encode_ms_{0.0};
+#ifdef SOULSYNC_WITH_FFMPEG
+    AVPixelFormat enc_pix_fmt_ = AV_PIX_FMT_YUV420P;
+#endif
+    // the encoder's state (video_mu_), and the one-frame mailbox to it
+    mutable std::mutex video_mu_;
+    std::mutex box_mu_;
+    std::condition_variable box_cv_;
+    std::vector<uint8_t> box_;
+    unsigned box_w_ = 0, box_h_ = 0;
+    enum retro_pixel_format box_fmt_ = RETRO_PIXEL_FORMAT_XRGB8888;
+    bool box_smooth_ = false;
+    bool box_pending_ = false;
+    int64_t box_index_ = 0;
+    int64_t push_index_ = 0;
+    std::atomic<uint64_t> box_dropped_{0};
+    std::atomic<bool> encoder_run_{false};
+    std::thread encoder_thread_;
     int64_t frame_index_ = 0;
     int64_t hls_vpts_base_ = 0;
     int64_t opus_pts_48k_ = 0;
@@ -979,10 +1141,308 @@ public:
         drc_.stream_fps = static_cast<double>(encode_.stream_fps);
     }
 
-    bool load_core_and_rom(const std::string &core_path, const std::string &rom_path) {
-        std::lock_guard<std::mutex> lk(emu_mu_);
-        active_instance_ = this;
+    void set_option_overrides(const json &overrides) { options_.set_overrides(overrides); }
 
+    // hold the game at its first frame until someone is watching (the default):
+    // a console's boot intro played out while the browser was still connecting
+    void set_wait_for_viewer(bool wait) { awaiting_viewer_.store(wait); }
+    void set_emulate(bool emulate) { emulate_ = emulate; }
+
+    // the core and game load on the emulation thread, which then owns every
+    // call into the core: an OpenGL context is current on one thread, and a
+    // 3D core's save states and its frames touch it. this waits for the load
+    bool start(const std::string &core_path, const std::string &rom_path, bool list_only = false) {
+        std::promise<bool> loaded;
+        auto ready = loaded.get_future();
+        running_.store(true);
+        emu_thread_ = std::thread([this, core_path, rom_path, list_only, &loaded]() {
+            bool ok = list_only ? load_core_only(core_path) : load_core_and_rom(core_path, rom_path);
+            loaded.set_value(ok);
+            if (!ok || list_only) {
+                unload();
+                running_.store(false);
+                return;
+            }
+            emulation_loop();
+            unload();
+        });
+        bool ok = ready.get();
+        if (!ok || list_only) {
+            if (emu_thread_.joinable()) emu_thread_.join();
+        }
+        return ok;
+    }
+
+    void stop() {
+        if (stopped_.exchange(true)) return;
+        running_.store(false);
+        tasks_cv_.notify_all();
+        if (emu_thread_.joinable()) emu_thread_.join();
+        webrtc_.close();
+        media_.shutdown();
+    }
+
+    void set_paused(bool p) {
+        paused_.store(p);
+        if (p) on_emu<bool>([this]() { save_sram_now(); return true; });
+    }
+
+    // the viewer is here (or the server says go): let the game run
+    void release_hold() {
+        awaiting_viewer_.store(false);
+        tasks_cv_.notify_all();
+    }
+
+    bool apply_input(int slot, uint32_t buttons, const std::array<int16_t, 4> &axes,
+                     uint64_t seq, uint64_t epoch) {
+        std::lock_guard<std::mutex> lk(input_mu_);
+        if (slot < 1 || slot > 4) return false;
+        if (epoch != handoff_epoch_.load()) {
+            dropped_stale_epoch_++;
+            return false;
+        }
+        auto &st = slots_[slot - 1];
+        if (!st.bound) return false;
+        if (seq <= st.last_seq && st.last_seq != 0) {
+            dropped_stale_seq_++;
+            return false;
+        }
+        st.buttons_mask = buttons;
+        st.axes = axes;
+        st.last_seq = seq;
+        return true;
+    }
+
+    void advance_handoff_epoch(uint64_t explicit_epoch = 0) {
+        std::lock_guard<std::mutex> lk(input_mu_);
+        uint64_t next = (explicit_epoch > handoff_epoch_.load())
+                            ? explicit_epoch
+                            : (handoff_epoch_.load() + 1);
+        handoff_epoch_.store(next);
+        for (auto &st : slots_) {
+            st.buttons_mask = 0;
+            st.axes = {0, 0, 0, 0};
+            st.last_seq = 0;
+        }
+        pending_zero_frame_.store(true);
+        zero_frames_injected_++;
+    }
+
+    int effective_run_ahead(int requested_frames) const {
+        // a 3D core's state save reads the GPU: run-ahead would do it every frame
+        if (!serialization_ok_ || requested_frames <= 0 || hw_active_) return 0;
+        std::lock_guard<std::mutex> lk(input_mu_);
+        int bound_slots = 0;
+        for (const auto &st : slots_) {
+            if (st.bound) bound_slots++;
+        }
+        if (bound_slots > 1) return 0;
+        return std::min(4, requested_frames);
+    }
+
+    void set_watcher_count(int watchers) {
+        watcher_count_.store(std::max(0, watchers));
+        media_.set_hls_audio_enabled(watcher_count_.load() > 0);
+        if (watchers > 0) release_hold();
+    }
+
+    void set_slot_bound(int slot, bool bound) {
+        std::lock_guard<std::mutex> lk(input_mu_);
+        if (slot >= 1 && slot <= 4) {
+            slots_[slot - 1].bound = bound;
+            if (!bound) {
+                slots_[slot - 1].buttons_mask = 0;
+                slots_[slot - 1].axes = {0, 0, 0, 0};
+            }
+        }
+    }
+
+    bool swap_disc(unsigned disc_index) {
+        return on_emu<bool>([this, disc_index]() {
+            active_disc_index_ = disc_index;
+            if (has_disk_cb_ && disk_cb_.set_eject_state && disk_cb_.set_image_index) {
+                disk_cb_.set_eject_state(true);
+                bool ok = disk_cb_.set_image_index(disc_index);
+                disk_cb_.set_eject_state(false);
+                return ok;
+            }
+            return true;
+        });
+    }
+
+    json save_state_rpc(const std::string &out_path) {
+        return on_emu<json>([this, out_path]() -> json {
+            if (!serialize_size_fn_ || !serialize_fn_) {
+                return {{"ok", false}, {"error", "core does not support serialization"}};
+            }
+            size_t sz = serialize_size_fn_();
+            if (sz == 0) return {{"ok", false}, {"error", "serialize size is 0"}};
+            std::vector<uint8_t> buf(sz);
+            if (!serialize_fn_(buf.data(), sz)) {
+                return {{"ok", false}, {"error", "retro_serialize failed"}};
+            }
+            if (!out_path.empty()) {
+                std::string tmp = out_path + ".tmp";
+                std::ofstream f(tmp, std::ios::binary);
+                if (!f) return {{"ok", false}, {"error", "cannot open state output file"}};
+                f.write(reinterpret_cast<const char *>(buf.data()), static_cast<std::streamsize>(sz));
+                f.close();
+                std::error_code ec;
+                fs::rename(tmp, out_path, ec);
+                if (ec) return {{"ok", false}, {"error", ec.message()}};
+                return {{"ok", true}, {"size", sz}};
+            }
+            return {{"ok", true}, {"size", sz}, {"data_b64", base64_encode(buf.data(), sz)}};
+        });
+    }
+
+    json load_state_rpc(const std::string &in_path, const std::string &data_b64) {
+        return on_emu<json>([this, in_path, data_b64]() -> json {
+            if (!serialize_size_fn_ || !unserialize_fn_) {
+                return {{"ok", false}, {"error", "core does not support unserialize"}};
+            }
+            std::vector<uint8_t> buf;
+            if (!in_path.empty()) {
+                std::ifstream f(in_path, std::ios::binary);
+                if (!f) return {{"ok", false}, {"error", "state file not found"}};
+                buf.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+            } else if (!data_b64.empty()) {
+                buf = base64_decode(data_b64);
+            }
+            size_t expected = serialize_size_fn_();
+            if (buf.empty() || (expected > 0 && buf.size() != expected)) {
+                return {{"ok", false}, {"error", "state size mismatch"}};
+            }
+            bool ok = unserialize_fn_(buf.data(), buf.size());
+            return {{"ok", ok}};
+        });
+    }
+
+    json save_sram_rpc() {
+        size_t bytes = on_emu<size_t>([this]() { return save_sram_now(); });
+        return {{"ok", true}, {"bytes", bytes}};
+    }
+
+    // the next frame as a picture (a binary PPM): to see what a core draws, and
+    // for a paused game's thumbnail. waits up to 3 s for a frame to come
+    json snapshot_rpc(const std::string &path) {
+        if (path.empty()) return {{"ok", false}, {"error", "no path"}};
+        auto done = std::make_shared<std::promise<bool>>();
+        auto answer = done->get_future();
+        {
+            std::lock_guard<std::mutex> lk(snap_mu_);
+            snap_path_ = path;
+            snap_done_ = done;
+        }
+        if (answer.wait_for(std::chrono::seconds(3)) != std::future_status::ready) {
+            std::lock_guard<std::mutex> lk(snap_mu_);
+            snap_path_.clear();
+            snap_done_.reset();
+            return {{"ok", false}, {"error", "no frame within 3 s (paused, or waiting for a viewer?)"}};
+        }
+        return {{"ok", answer.get()}, {"path", path}};
+    }
+
+    json core_options_rpc() {
+        return on_emu<json>([this]() -> json { return {{"ok", true}, {"options", options_.describe()}}; });
+    }
+
+    json webrtc_offer_rpc(const std::string &sdp, const std::string &type,
+                          const json &ice_servers) {
+        return webrtc_.handle_offer(sdp, type, ice_servers);
+    }
+
+    json webrtc_ice_rpc(const std::string &candidate, const std::string &mid) {
+        return webrtc_.add_ice_candidate(candidate, mid);
+    }
+
+    // what this build can give a core, for the server (a 3D core on a host without 3D)
+    static json caps() {
+#ifdef SOULSYNC_HAS_GL
+        return {{"hw_render", json::array({"opengl"})}};
+#else
+        return {{"hw_render", json::array()}};
+#endif
+    }
+
+    json stats_json() const {
+        return {
+            {"ok", true},
+            {"native", true},
+            {"core_loaded", game_loaded_.load()},
+            {"video_codec", encode_.video_codec},
+            {"encoder", encode_.encoder_name},
+            {"renderer", hw_active_ ? renderer_name_ : std::string("software")},
+            {"idr_interval_s", encode_.idr_interval_seconds},
+            {"b_frames", encode_.b_frames},
+            {"audio_frame_ms", encode_.audio_frame_ms},
+            {"drc_core_fps", drc_.core_fps},
+            {"drc_stream_fps", drc_.stream_fps},
+            {"drc_ratio", drc_.compute_audio_ratio(0.5)},
+            {"handoff_epoch", handoff_epoch_.load()},
+            {"zero_frames_injected", zero_frames_injected_.load()},
+            {"dropped_stale_epoch", dropped_stale_epoch_.load()},
+            {"dropped_stale_seq", dropped_stale_seq_.load()},
+            {"watchers", watcher_count_.load()},
+            {"hls_aac_transcode", encode_.hls_aac_transcode_active},
+            {"run_ahead_effective", effective_run_ahead(requested_run_ahead_.load())},
+            {"frames_emulated", frames_emulated_.load()},
+            {"frames_encoded", media_.encoded_frames()},
+            // frames the encoder skipped to stay on the newest (it fell behind)
+            {"frames_skipped", media_.frames_dropped()},
+            {"opus_frames", media_.opus_frames_encoded()},
+            {"aac_frames", media_.aac_frames_encoded()},
+            {"hls_packets", media_.hls_packets_written()},
+            {"webrtc_available", webrtc_.is_available()},
+            {"webrtc_connected", webrtc_.connected()},
+            {"rtp_video_packets", webrtc_.rtp_video_packets()},
+            {"rtp_audio_packets", webrtc_.rtp_audio_packets()},
+            {"rumble_events", rumble_events_.load()},
+            {"active_disc_index", active_disc_index_.load()},
+            {"paused", paused_.load()},
+            {"waiting_for_viewer", awaiting_viewer_.load()},
+            // per frame, averaged: the whole frame (the core's work, the
+            // readback and the encode all happen inside it), and the two parts
+            {"frame_ms", std::round(frame_ms_.load() * 100) / 100},
+            {"readback_ms", std::round(readback_ms_.load() * 100) / 100},
+            {"encode_ms", std::round(media_.encode_ms() * 100) / 100},
+            {"frame_budget_ms", std::round(frame_period_us_.load() / 10.0) / 100},
+        };
+    }
+
+    std::string last_error() const { return last_error_; }
+    json options_json() const { return options_.describe(); }
+    std::string renderer_name() const { return hw_active_ ? renderer_name_ : std::string("software"); }
+    void set_requested_run_ahead(int frames) { requested_run_ahead_.store(std::max(0, frames)); }
+
+private:
+    // run fn on the emulation thread, between frames, and wait for its answer
+    template <class R>
+    R on_emu(std::function<R()> fn) {
+        if (!running_.load() || std::this_thread::get_id() == emu_thread_.get_id()) {
+            return fn();  // the thread is gone (or this is it): nothing else touches the core
+        }
+        auto task = std::make_shared<std::packaged_task<R()>>(std::move(fn));
+        auto answer = task->get_future();
+        {
+            std::lock_guard<std::mutex> lk(tasks_mu_);
+            tasks_.push_back([task]() { (*task)(); });
+        }
+        tasks_cv_.notify_all();
+        return answer.get();
+    }
+
+    void run_tasks() {
+        std::deque<std::function<void()>> todo;
+        {
+            std::lock_guard<std::mutex> lk(tasks_mu_);
+            todo.swap(tasks_);
+        }
+        for (auto &t : todo) t();
+    }
+
+    bool open_core(const std::string &core_path) {
+        active_instance_ = this;
         handle_ = corelib::open(core_path);
         if (!handle_) {
             last_error_ = corelib::error();
@@ -1022,6 +1482,15 @@ public:
         if (set_input_state_fn_) set_input_state_fn_(&EmuHostSession::s_input_state_cb);
 
         init_fn_();
+        inited_ = true;
+        return true;
+    }
+
+    // --list-options: the core's declared settings, without a game
+    bool load_core_only(const std::string &core_path) { return open_core(core_path); }
+
+    bool load_core_and_rom(const std::string &core_path, const std::string &rom_path) {
+        if (!open_core(core_path)) return false;
 
         struct retro_system_info sys_info{};
         if (get_sys_info_fn_) get_sys_info_fn_(&sys_info);
@@ -1040,26 +1509,38 @@ public:
 
         if (!load_game_fn_(&game_info)) {
             last_error_ = "retro_load_game returned false";
-            if (deinit_fn_) deinit_fn_();
-            corelib::close(handle_);
-            handle_ = nullptr;
+            if (!hw_wanted_api_.empty()) {
+                last_error_ += " (the core asked for " + hw_wanted_api_ + " rendering, which this game host can't give)";
+            }
             return false;
         }
-        game_loaded_ = true;
+        game_loaded_.store(true);
 
-        if (get_av_info_fn_) {
-            struct retro_system_av_info av{};
-            get_av_info_fn_(&av);
-            if (av.timing.fps > 10.0) drc_.core_fps = av.timing.fps;
-            if (av.timing.sample_rate > 8000.0) core_audio_rate_ = av.timing.sample_rate;
+        struct retro_system_av_info av{};
+        if (get_av_info_fn_) get_av_info_fn_(&av);
+        apply_av_info(av);
+
+        // a 3D core: its OpenGL context and framebuffer, then its own GL setup
+        if (hw_requested_) {
+            if (!hw_.create(hw_cb_, std::max(av.geometry.max_width, av.geometry.base_width),
+                            std::max(av.geometry.max_height, av.geometry.base_height))) {
+                last_error_ = "3D rendering couldn't start: " + hw_.error();
+                return false;
+            }
+            renderer_name_ = hw_.renderer();
+            hw_active_ = true;
+            std::fprintf(stderr, "emu-host: 3D rendering on %s\n", renderer_name_.c_str());
+            if (hw_cb_.context_reset) hw_cb_.context_reset();
         }
+
         media_.configure(hls_dir_, core_audio_rate_);
 
         // Load existing SRAM if present.
-        load_sram_locked();
+        load_sram_now();
 
         // Verify clean core serialization once so Run-Ahead gating is truthful (§6).
-        if (serialize_size_fn_ && serialize_fn_ && unserialize_fn_) {
+        // not for a 3D core: its state save reads the GPU, and run-ahead is off for it
+        if (!hw_active_ && serialize_size_fn_ && serialize_fn_ && unserialize_fn_) {
             size_t sz = serialize_size_fn_();
             if (sz > 0) {
                 std::vector<uint8_t> probe(sz);
@@ -1069,234 +1550,81 @@ public:
         return true;
     }
 
-    void start_emulation_thread() {
-        if (!game_loaded_ || running_.exchange(true)) return;
-        emu_thread_ = std::thread([this]() { emulation_loop(); });
+    // the console's own timing: frames paced at its rate (a PAL game's 50,
+    // not the stream's 60), the picture's aspect and size, its audio rate
+    void apply_av_info(const struct retro_system_av_info &av) {
+        if (av.timing.fps > 10.0 && av.timing.fps < 240.0) {
+            drc_.core_fps = av.timing.fps;
+            drc_.stream_fps = av.timing.fps;  // paced at the core's rate: no audio skew to make up
+            encode_.stream_fps = std::clamp(static_cast<int>(std::lround(av.timing.fps)), 25, 120);
+            frame_period_us_.store(static_cast<int64_t>(1000000.0 / av.timing.fps));
+        }
+        if (av.timing.sample_rate > 8000.0) core_audio_rate_ = av.timing.sample_rate;
+        apply_geometry(av.geometry);
     }
 
-    void stop() {
-        running_.store(false);
-        if (emu_thread_.joinable()) emu_thread_.join();
-        webrtc_.close();
-        media_.shutdown();
-
-        std::lock_guard<std::mutex> lk(emu_mu_);
-        if (handle_) {
-            save_sram_locked();
-            if (game_loaded_ && unload_game_fn_) unload_game_fn_();
-            if (deinit_fn_) deinit_fn_();
-            corelib::close(handle_);
-            handle_ = nullptr;
-            game_loaded_ = false;
+    void apply_geometry(const struct retro_game_geometry &g) {
+        double aspect = g.aspect_ratio > 0.0f
+                            ? static_cast<double>(g.aspect_ratio)
+                            : (g.base_height ? static_cast<double>(g.base_width) / g.base_height : 0.0);
+        if (aspect > 0.1) media_.set_display_aspect(aspect);
+        if (hw_active_) {
+            hw_.make_current();
+            hw_.resize(std::max(g.max_width, g.base_width), std::max(g.max_height, g.base_height));
         }
     }
 
-    void set_paused(bool p) {
-        paused_.store(p);
-        if (p) {
-            std::lock_guard<std::mutex> lk(emu_mu_);
-            save_sram_locked();
+    void unload() {
+        if (!handle_) return;
+        if (game_loaded_.load()) save_sram_now();
+        if (hw_active_) {
+            hw_.make_current();
+            if (hw_cb_.context_destroy) hw_cb_.context_destroy();
         }
+        if (game_loaded_.load() && unload_game_fn_) unload_game_fn_();
+        if (inited_ && deinit_fn_) deinit_fn_();
+        hw_.destroy();
+        hw_active_ = false;
+        corelib::close(handle_);
+        handle_ = nullptr;
+        // nothing may call into a library that's gone (a late save request)
+        init_fn_ = nullptr; deinit_fn_ = nullptr; run_fn_ = nullptr; load_game_fn_ = nullptr;
+        unload_game_fn_ = nullptr; serialize_size_fn_ = nullptr; serialize_fn_ = nullptr;
+        unserialize_fn_ = nullptr; get_mem_data_fn_ = nullptr; get_mem_size_fn_ = nullptr;
+        has_disk_cb_ = false;
+        game_loaded_.store(false);
+        inited_ = false;
     }
 
-    bool apply_input(int slot, uint32_t buttons, const std::array<int16_t, 4> &axes,
-                     uint64_t seq, uint64_t epoch) {
-        std::lock_guard<std::mutex> lk(input_mu_);
-        if (slot < 1 || slot > 4) return false;
-        if (epoch != handoff_epoch_.load()) {
-            dropped_stale_epoch_++;
-            return false;
-        }
-        auto &st = slots_[slot - 1];
-        if (!st.bound) return false;
-        if (seq <= st.last_seq && st.last_seq != 0) {
-            dropped_stale_seq_++;
-            return false;
-        }
-        st.buttons_mask = buttons;
-        st.axes = axes;
-        st.last_seq = seq;
-        return true;
-    }
-
-    void advance_handoff_epoch(uint64_t explicit_epoch = 0) {
-        std::lock_guard<std::mutex> lk(input_mu_);
-        uint64_t next = (explicit_epoch > handoff_epoch_.load())
-                            ? explicit_epoch
-                            : (handoff_epoch_.load() + 1);
-        handoff_epoch_.store(next);
-        for (auto &st : slots_) {
-            st.buttons_mask = 0;
-            st.axes = {0, 0, 0, 0};
-            st.last_seq = 0;
-        }
-        pending_zero_frame_.store(true);
-        zero_frames_injected_++;
-    }
-
-    int effective_run_ahead(int requested_frames) const {
-        if (!serialization_ok_ || requested_frames <= 0) return 0;
-        std::lock_guard<std::mutex> lk(input_mu_);
-        int bound_slots = 0;
-        for (const auto &st : slots_) {
-            if (st.bound) bound_slots++;
-        }
-        if (bound_slots > 1) return 0;
-        return std::min(4, requested_frames);
-    }
-
-    void set_watcher_count(int watchers) {
-        watcher_count_.store(std::max(0, watchers));
-        media_.set_hls_audio_enabled(watcher_count_.load() > 0);
-    }
-
-    void set_slot_bound(int slot, bool bound) {
-        std::lock_guard<std::mutex> lk(input_mu_);
-        if (slot >= 1 && slot <= 4) {
-            slots_[slot - 1].bound = bound;
-            if (!bound) {
-                slots_[slot - 1].buttons_mask = 0;
-                slots_[slot - 1].axes = {0, 0, 0, 0};
-            }
-        }
-    }
-
-    bool swap_disc(unsigned disc_index) {
-        std::lock_guard<std::mutex> lk(emu_mu_);
-        active_disc_index_ = disc_index;
-        if (has_disk_cb_ && disk_cb_.set_eject_state && disk_cb_.set_image_index) {
-            disk_cb_.set_eject_state(true);
-            bool ok = disk_cb_.set_image_index(disc_index);
-            disk_cb_.set_eject_state(false);
-            return ok;
-        }
-        return true;
-    }
-
-    json save_state_rpc(const std::string &out_path) {
-        std::lock_guard<std::mutex> lk(emu_mu_);
-        if (!serialize_size_fn_ || !serialize_fn_) {
-            return {{"ok", false}, {"error", "core does not support serialization"}};
-        }
-        size_t sz = serialize_size_fn_();
-        if (sz == 0) return {{"ok", false}, {"error", "serialize size is 0"}};
-        std::vector<uint8_t> buf(sz);
-        if (!serialize_fn_(buf.data(), sz)) {
-            return {{"ok", false}, {"error", "retro_serialize failed"}};
-        }
-        if (!out_path.empty()) {
-            std::string tmp = out_path + ".tmp";
-            std::ofstream f(tmp, std::ios::binary);
-            if (!f) return {{"ok", false}, {"error", "cannot open state output file"}};
-            f.write(reinterpret_cast<const char *>(buf.data()), static_cast<std::streamsize>(sz));
-            f.close();
-            std::error_code ec;
-            fs::rename(tmp, out_path, ec);
-            if (ec) return {{"ok", false}, {"error", ec.message()}};
-            return {{"ok", true}, {"size", sz}};
-        }
-        return {{"ok", true}, {"size", sz}, {"data_b64", base64_encode(buf.data(), sz)}};
-    }
-
-    json load_state_rpc(const std::string &in_path, const std::string &data_b64) {
-        std::lock_guard<std::mutex> lk(emu_mu_);
-        if (!serialize_size_fn_ || !unserialize_fn_) {
-            return {{"ok", false}, {"error", "core does not support unserialize"}};
-        }
-        std::vector<uint8_t> buf;
-        if (!in_path.empty()) {
-            std::ifstream f(in_path, std::ios::binary);
-            if (!f) return {{"ok", false}, {"error", "state file not found"}};
-            buf.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
-        } else if (!data_b64.empty()) {
-            buf = base64_decode(data_b64);
-        }
-        size_t expected = serialize_size_fn_();
-        if (buf.empty() || (expected > 0 && buf.size() != expected)) {
-            return {{"ok", false}, {"error", "state size mismatch"}};
-        }
-        bool ok = unserialize_fn_(buf.data(), buf.size());
-        return {{"ok", ok}};
-    }
-
-    json save_sram_rpc() {
-        std::lock_guard<std::mutex> lk(emu_mu_);
-        size_t bytes = save_sram_locked();
-        return {{"ok", true}, {"bytes", bytes}};
-    }
-
-    json webrtc_offer_rpc(const std::string &sdp, const std::string &type,
-                          const json &ice_servers) {
-        return webrtc_.handle_offer(sdp, type, ice_servers);
-    }
-
-    json webrtc_ice_rpc(const std::string &candidate, const std::string &mid) {
-        return webrtc_.add_ice_candidate(candidate, mid);
-    }
-
-    json stats_json() const {
-        return {
-            {"ok", true},
-            {"native", true},
-            {"core_loaded", game_loaded_},
-            {"video_codec", encode_.video_codec},
-            {"encoder", encode_.encoder_name},
-            {"idr_interval_s", encode_.idr_interval_seconds},
-            {"b_frames", encode_.b_frames},
-            {"audio_frame_ms", encode_.audio_frame_ms},
-            {"drc_core_fps", drc_.core_fps},
-            {"drc_stream_fps", drc_.stream_fps},
-            {"drc_ratio", drc_.compute_audio_ratio(0.5)},
-            {"handoff_epoch", handoff_epoch_.load()},
-            {"zero_frames_injected", zero_frames_injected_.load()},
-            {"dropped_stale_epoch", dropped_stale_epoch_.load()},
-            {"dropped_stale_seq", dropped_stale_seq_.load()},
-            {"watchers", watcher_count_.load()},
-            {"hls_aac_transcode", encode_.hls_aac_transcode_active},
-            {"run_ahead_effective", effective_run_ahead(requested_run_ahead_.load())},
-            {"frames_emulated", frames_emulated_.load()},
-            {"frames_encoded", media_.encoded_frames()},
-            {"opus_frames", media_.opus_frames_encoded()},
-            {"aac_frames", media_.aac_frames_encoded()},
-            {"hls_packets", media_.hls_packets_written()},
-            {"webrtc_available", webrtc_.is_available()},
-            {"webrtc_connected", webrtc_.connected()},
-            {"rtp_video_packets", webrtc_.rtp_video_packets()},
-            {"rtp_audio_packets", webrtc_.rtp_audio_packets()},
-            {"rumble_events", rumble_events_.load()},
-            {"active_disc_index", active_disc_index_},
-            {"paused", paused_.load()},
-        };
-    }
-
-    std::string last_error() const { return last_error_; }
-    void set_requested_run_ahead(int frames) { requested_run_ahead_.store(std::max(0, frames)); }
-
-private:
     void emulation_loop() {
         using clock = std::chrono::steady_clock;
-        const auto frame_period = std::chrono::microseconds(
-            static_cast<int64_t>(1000000.0 / std::max(1, encode_.stream_fps)));
         auto next_tick = clock::now();
 
         while (running_.load()) {
-            if (!paused_.load()) {
-                step_one_frame();
-            }
-            next_tick += frame_period;
+            run_tasks();
+            // the first viewer lets it go: the boot intro is theirs to see
+            if (awaiting_viewer_.load() && webrtc_.connected()) awaiting_viewer_.store(false);
+            bool holding = awaiting_viewer_.load() || paused_.load() || !emulate_;
+            if (!holding) step_one_frame();
+
+            next_tick += std::chrono::microseconds(frame_period_us_.load());
             auto now = clock::now();
-            if (next_tick > now) {
-                std::this_thread::sleep_until(next_tick);
-            } else {
-                // Prevent runaway catch-up bursts after stalls.
-                next_tick = now;
+            // a sleep that ran a little long is made up on the next frames (FF X
+            // ran 57.5 fps of 59.94 dropping that time); only a real stall (a
+            // save, a disc swap: 100 ms behind) starts the clock again, no burst
+            if (holding || now - next_tick > std::chrono::milliseconds(100)) {
+                if (next_tick <= now) next_tick = now;
             }
+            std::unique_lock<std::mutex> lk(tasks_mu_);
+            // a task (a save, a disc swap) or the stop wakes it early
+            tasks_cv_.wait_until(lk, holding ? now + std::chrono::milliseconds(20) : next_tick,
+                                 [this]() { return !tasks_.empty() || !running_.load(); });
         }
+        run_tasks();  // anything still waiting gets its answer
     }
 
     void step_one_frame() {
-        std::lock_guard<std::mutex> lk(emu_mu_);
-        if (!run_fn_ || !game_loaded_) return;
+        if (!run_fn_ || !game_loaded_.load()) return;
 
         // Snapshot zero-input frame flag for this tick (§8 Invariant #1).
         tick_force_zero_input_ = pending_zero_frame_.exchange(false);
@@ -1326,12 +1654,14 @@ private:
         }
 
         suppress_av_ = false;
+        auto t0 = std::chrono::steady_clock::now();
         run_fn_();
+        note_ms(frame_ms_, t0);
         frames_emulated_++;
         tick_force_zero_input_ = false;
     }
 
-    void load_sram_locked() {
+    void load_sram_now() {
         if (sram_path_.empty() || !get_mem_data_fn_ || !get_mem_size_fn_) return;
         size_t sz = get_mem_size_fn_(RETRO_MEMORY_SAVE_RAM);
         void *ptr = get_mem_data_fn_(RETRO_MEMORY_SAVE_RAM);
@@ -1341,8 +1671,8 @@ private:
         f.read(reinterpret_cast<char *>(ptr), static_cast<std::streamsize>(sz));
     }
 
-    size_t save_sram_locked() {
-        if (sram_path_.empty() || !get_mem_data_fn_ || !get_mem_size_fn_) return 0;
+    size_t save_sram_now() {
+        if (sram_path_.empty() || !get_mem_data_fn_ || !get_mem_size_fn_ || !game_loaded_.load()) return 0;
         size_t sz = get_mem_size_fn_(RETRO_MEMORY_SAVE_RAM);
         void *ptr = get_mem_data_fn_(RETRO_MEMORY_SAVE_RAM);
         if (!ptr || sz == 0) return 0;
@@ -1356,6 +1686,20 @@ private:
         f.close();
         fs::rename(tmp, sram_path_, ec);
         return sz;
+    }
+
+    static const char *api_name(enum retro_hw_context_type t) {
+        switch (t) {
+            case RETRO_HW_CONTEXT_OPENGL: return "OpenGL";
+            case RETRO_HW_CONTEXT_OPENGL_CORE: return "OpenGL core";
+            case RETRO_HW_CONTEXT_OPENGLES2: return "OpenGL ES 2";
+            case RETRO_HW_CONTEXT_OPENGLES3: return "OpenGL ES 3";
+            case RETRO_HW_CONTEXT_OPENGLES_VERSION: return "OpenGL ES";
+            case RETRO_HW_CONTEXT_VULKAN: return "Vulkan";
+            case RETRO_HW_CONTEXT_D3D11: return "Direct3D 11";
+            case RETRO_HW_CONTEXT_D3D12: return "Direct3D 12";
+            default: return "3D";
+        }
     }
 
     /* ── Static libretro callbacks bound to active_instance_ ───────────── */
@@ -1376,6 +1720,13 @@ private:
         active_instance_->webrtc_.send_rumble(static_cast<int>(port) + 1, strong, weak);
         return true;
     }
+
+    static uintptr_t s_get_framebuffer() {
+        auto *self = active_instance_;
+        return self ? self->hw_.framebuffer() : 0;
+    }
+
+    static retro_proc_address_t s_get_proc_address(const char *sym) { return HwGlRenderer::proc(sym); }
 
     static bool s_env_cb(unsigned cmd, void *data) {
         auto *self = active_instance_;
@@ -1423,8 +1774,95 @@ private:
                     return true;
                 }
                 return false;
+
+            // ── core options: declared, then read back ──
+            case RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION:
+                if (data) *reinterpret_cast<unsigned *>(data) = 2;
+                return true;
+            case RETRO_ENVIRONMENT_SET_VARIABLES:
+                self->options_.declare_variables(reinterpret_cast<const struct retro_variable *>(data));
+                return true;
+            case RETRO_ENVIRONMENT_SET_CORE_OPTIONS:
+                self->options_.declare_v1(reinterpret_cast<const struct retro_core_option_definition *>(data));
+                return true;
+            case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_INTL:
+                if (data) self->options_.declare_v1(reinterpret_cast<const struct retro_core_options_intl *>(data)->us);
+                return true;
+            case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2:
+                self->options_.declare_v2(reinterpret_cast<const struct retro_core_options_v2 *>(data));
+                return true;
+            case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_V2_INTL:
+                if (data) self->options_.declare_v2(reinterpret_cast<const struct retro_core_options_v2_intl *>(data)->us);
+                return true;
+            case RETRO_ENVIRONMENT_GET_VARIABLE:
+                if (data) {
+                    auto *var = reinterpret_cast<struct retro_variable *>(data);
+                    var->value = self->options_.get(var->key);
+                    return var->value != nullptr;
+                }
+                return false;
             case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
                 if (data) *reinterpret_cast<bool *>(data) = false;
+                return true;
+            case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY:
+            case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_UPDATE_DISPLAY_CALLBACK:
+                return true;  // no options menu to show or hide
+
+            // ── 3D rendering ──
+            case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER:
+#ifdef SOULSYNC_HAS_GL
+                if (data) *reinterpret_cast<unsigned *>(data) = RETRO_HW_CONTEXT_OPENGL_CORE;
+                return true;
+#else
+                return false;
+#endif
+            case RETRO_ENVIRONMENT_SET_HW_RENDER: {
+                if (!data) return false;
+                auto *cb = reinterpret_cast<struct retro_hw_render_callback *>(data);
+                if (!HwGlRenderer::supports(cb->context_type)) {
+                    // remembered for the error: the core may still try another API
+                    self->hw_wanted_api_ = api_name(cb->context_type);
+                    return false;
+                }
+                cb->get_current_framebuffer = &EmuHostSession::s_get_framebuffer;
+                cb->get_proc_address = &EmuHostSession::s_get_proc_address;
+                self->hw_cb_ = *cb;
+                self->hw_requested_ = true;
+                self->hw_wanted_api_.clear();
+                return true;
+            }
+            case RETRO_ENVIRONMENT_SET_HW_SHARED_CONTEXT:
+                return true;  // one context, on the one thread that runs the core
+            case RETRO_ENVIRONMENT_SET_GEOMETRY:
+                if (data) self->apply_geometry(*reinterpret_cast<const struct retro_game_geometry *>(data));
+                return true;
+            case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO:
+                if (data) self->apply_av_info(*reinterpret_cast<const struct retro_system_av_info *>(data));
+                return true;
+
+            // ── small answers cores ask before they'll run ──
+            case RETRO_ENVIRONMENT_GET_LANGUAGE:
+                if (data) *reinterpret_cast<unsigned *>(data) = RETRO_LANGUAGE_ENGLISH;
+                return true;
+            case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS:
+                return true;  // RETRO_DEVICE_ID_JOYPAD_MASK answers every button at once
+            case RETRO_ENVIRONMENT_SET_CONTROLLER_INFO:
+            case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
+            case RETRO_ENVIRONMENT_SET_PERFORMANCE_LEVEL:
+            case RETRO_ENVIRONMENT_SET_SUPPORT_ACHIEVEMENTS:
+            case RETRO_ENVIRONMENT_SET_SUBSYSTEM_INFO:
+                return true;
+            case RETRO_ENVIRONMENT_SET_MESSAGE:
+                if (data) {
+                    auto *m = reinterpret_cast<const struct retro_message *>(data);
+                    if (m->msg) std::fprintf(stderr, "core: %s\n", m->msg);
+                }
+                return true;
+            case RETRO_ENVIRONMENT_SET_MESSAGE_EXT:
+                if (data) {
+                    auto *m = reinterpret_cast<const struct retro_message_ext *>(data);
+                    if (m->msg) std::fprintf(stderr, "core: %s\n", m->msg);
+                }
                 return true;
             default:
                 return false;
@@ -1434,7 +1872,71 @@ private:
     static void s_video_cb(const void *data, unsigned width, unsigned height, size_t pitch) {
         auto *self = active_instance_;
         if (!self || self->suppress_av_ || !data) return;
-        self->media_.push_video_frame(data, width, height, pitch, self->pixel_format_);
+        if (data == RETRO_HW_FRAME_BUFFER_VALID) {
+            // a 3D core's frame sits in our framebuffer: read it back once
+            // at the stream's size: the GPU scales it, the CPU never does
+            const uint8_t *pixels = nullptr;
+            ptrdiff_t stride = 0;
+            auto size = self->media_.smooth_output_size(width, height);
+            auto t0 = std::chrono::steady_clock::now();
+            if (self->hw_active_ && self->hw_.read_frame(width, height, &pixels, &stride, size.first, size.second)) {
+                self->note_ms(self->readback_ms_, t0);
+                unsigned w = stride > 0 && size.first ? size.first : width;
+                unsigned h = stride > 0 && size.second ? size.second : height;
+                self->maybe_snapshot(pixels, w, h, stride, RETRO_PIXEL_FORMAT_XRGB8888);
+                self->media_.push_video_frame(pixels, w, h, stride, RETRO_PIXEL_FORMAT_XRGB8888, true);
+            }
+            return;
+        }
+        self->maybe_snapshot(static_cast<const uint8_t *>(data), width, height, static_cast<ptrdiff_t>(pitch),
+                             self->pixel_format_);
+        self->media_.push_video_frame(data, width, height, static_cast<ptrdiff_t>(pitch), self->pixel_format_);
+    }
+
+    // a running average of how long a step takes, in ms
+    static void note_ms(std::atomic<double> &avg, std::chrono::steady_clock::time_point since) {
+        double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - since).count();
+        double prev = avg.load();
+        avg.store(prev <= 0.0 ? ms : prev * 0.95 + ms * 0.05);
+    }
+
+    void maybe_snapshot(const uint8_t *data, unsigned w, unsigned h, ptrdiff_t stride, enum retro_pixel_format fmt) {
+        std::string path;
+        std::shared_ptr<std::promise<bool>> done;
+        {
+            std::lock_guard<std::mutex> lk(snap_mu_);
+            if (snap_path_.empty()) return;
+            path.swap(snap_path_);
+            done.swap(snap_done_);
+        }
+        std::ofstream f(path, std::ios::binary);
+        bool ok = static_cast<bool>(f);
+        if (ok) {
+            f << "P6\n" << w << " " << h << "\n255\n";
+            std::vector<uint8_t> row(static_cast<size_t>(w) * 3);
+            for (unsigned y = 0; y < h; ++y) {
+                const uint8_t *src = data + static_cast<ptrdiff_t>(y) * stride;
+                for (unsigned x = 0; x < w; ++x) {
+                    uint8_t *o = &row[static_cast<size_t>(x) * 3];
+                    if (fmt == RETRO_PIXEL_FORMAT_XRGB8888) {
+                        o[0] = src[x * 4 + 2]; o[1] = src[x * 4 + 1]; o[2] = src[x * 4];
+                    } else {
+                        uint16_t px = static_cast<uint16_t>(src[x * 2] | (src[x * 2 + 1] << 8));
+                        if (fmt == RETRO_PIXEL_FORMAT_RGB565) {
+                            o[0] = static_cast<uint8_t>(((px >> 11) & 0x1F) * 255 / 31);
+                            o[1] = static_cast<uint8_t>(((px >> 5) & 0x3F) * 255 / 63);
+                        } else {
+                            o[0] = static_cast<uint8_t>(((px >> 10) & 0x1F) * 255 / 31);
+                            o[1] = static_cast<uint8_t>(((px >> 5) & 0x1F) * 255 / 31);
+                        }
+                        o[2] = static_cast<uint8_t>((px & 0x1F) * 255 / 31);
+                    }
+                }
+                f.write(reinterpret_cast<const char *>(row.data()), static_cast<std::streamsize>(row.size()));
+            }
+            ok = static_cast<bool>(f);
+        }
+        if (done) done->set_value(ok);
     }
 
     static void s_audio_sample_cb(int16_t left, int16_t right) {
@@ -1460,6 +1962,7 @@ private:
         const auto &st = self->slots_[port];
         if (!st.bound) return 0;
         if (device == RETRO_DEVICE_JOYPAD) {
+            if (id == RETRO_DEVICE_ID_JOYPAD_MASK) return static_cast<int16_t>(st.buttons_mask & 0xFFFFu);
             if (id < 32) return ((st.buttons_mask >> id) & 1u) ? 1 : 0;
             return 0;
         }
@@ -1475,7 +1978,8 @@ private:
     static inline EmuHostSession *active_instance_ = nullptr;
 
     void *handle_ = nullptr;
-    bool game_loaded_ = false;
+    bool inited_ = false;
+    std::atomic<bool> game_loaded_{false};
     retro_init_fn init_fn_ = nullptr;
     retro_deinit_fn deinit_fn_ = nullptr;
     retro_get_system_info_fn get_sys_info_fn_ = nullptr;
@@ -1497,20 +2001,37 @@ private:
 
     struct retro_disk_control_callback disk_cb_{};
     bool has_disk_cb_ = false;
-    unsigned active_disc_index_ = 0;
+    std::atomic<unsigned> active_disc_index_{0};
+
+    CoreOptions options_;
+    HwGlRenderer hw_;
+    struct retro_hw_render_callback hw_cb_{};
+    bool hw_requested_ = false;
+    bool hw_active_ = false;
+    std::string hw_wanted_api_;
+    std::string renderer_name_;
 
     std::string system_dir_;
     std::string save_dir_;
     std::string sram_path_;
     std::string hls_dir_;
-    enum retro_pixel_format pixel_format_ = RETRO_PIXEL_FORMAT_XRGB8888;
+    enum retro_pixel_format pixel_format_ = RETRO_PIXEL_FORMAT_0RGB1555;  // libretro's default until a core says
     double core_audio_rate_ = 48000.0;
 
-    mutable std::mutex emu_mu_;
     mutable std::mutex input_mu_;
     std::thread emu_thread_;
+    std::mutex tasks_mu_;
+    std::condition_variable tasks_cv_;
+    std::deque<std::function<void()>> tasks_;
+    std::mutex snap_mu_;
+    std::string snap_path_;
+    std::shared_ptr<std::promise<bool>> snap_done_;
     std::atomic<bool> running_{false};
+    std::atomic<bool> stopped_{false};
     std::atomic<bool> paused_{false};
+    std::atomic<bool> awaiting_viewer_{true};
+    bool emulate_ = true;
+    std::atomic<int64_t> frame_period_us_{16667};
     std::atomic<bool> pending_zero_frame_{false};
     bool tick_force_zero_input_ = false;
     bool suppress_av_ = false;
@@ -1530,6 +2051,8 @@ private:
     std::atomic<uint64_t> dropped_stale_seq_{0};
     std::atomic<uint64_t> frames_emulated_{0};
     std::atomic<uint64_t> rumble_events_{0};
+    std::atomic<double> frame_ms_{0.0};
+    std::atomic<double> readback_ms_{0.0};
     std::string last_error_;
 };
 
@@ -1547,6 +2070,9 @@ int main(int argc, char **argv) {
     int scale_height = 720;
     int bitrate_kbps = 8000;
     bool no_emulate = false;
+    bool list_options = false;
+    bool wait_for_viewer = true;
+    std::string options_path;
 
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -1564,31 +2090,58 @@ int main(int argc, char **argv) {
         else if (arg == "--scale-height") scale_height = std::stoi(next_val());
         else if (arg == "--bitrate-kbps") bitrate_kbps = std::stoi(next_val());
         else if (arg == "--no-emulate") no_emulate = true;
+        else if (arg == "--options") options_path = next_val();
+        else if (arg == "--list-options") list_options = true;
+        else if (arg == "--no-wait") wait_for_viewer = false;
     }
 
     soulsync::EmuHostSession session;
     session.set_directories(system_dir, save_dir, sram_path, hls_dir);
     session.set_stream_config(stream_fps, scale_height, bitrate_kbps);
     session.set_requested_run_ahead(run_ahead);
-
-    if (!core_path.empty()) {
-        if (!session.load_core_and_rom(core_path, rom_path)) {
-            std::cout << json({{"ok", false}, {"error", session.last_error()}}).dump() << std::endl;
-            return 2;
-        }
-        if (!no_emulate) {
-            session.start_emulation_thread();
+    session.set_emulate(!no_emulate);
+    session.set_wait_for_viewer(wait_for_viewer);
+    if (!options_path.empty()) {
+        // the server's settings for this core ({"key": "value"}); a bad file is no settings
+        std::ifstream of(options_path);
+        if (of) {
+            try {
+                session.set_option_overrides(json::parse(of));
+            } catch (...) {
+                std::fprintf(stderr, "emu-host: couldn't read the options file %s\n", options_path.c_str());
+            }
         }
     }
 #ifdef _WIN32
     // the pipes as bytes: no CRLF rewriting of the NDJSON either way
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
+    // 1 ms timers while a game runs: Windows' default 15.6 ms tick made each
+    // frame's sleep overshoot (games run a little slow, frames arrive uneven)
+    timeBeginPeriod(1);
 #endif
+
+    if (list_options) {
+        // the settings a core declares, for the server to set real keys
+        bool ok = !core_path.empty() && session.start(core_path, "", true);
+        std::cout << json({{"ok", ok}, {"options", session.options_json()},
+                           {"error", ok ? "" : session.last_error()}}).dump() << std::endl;
+        return ok ? 0 : 2;
+    }
+
+    if (!core_path.empty()) {
+        if (!session.start(core_path, rom_path)) {
+            std::cout << json({{"ok", false}, {"error", session.last_error()},
+                               {"caps", soulsync::EmuHostSession::caps()}}).dump() << std::endl;
+            return 2;
+        }
+    }
     // the first line out says the host is up (the core and game loaded, when
     // given): the server waits for it, so a host that can't start is known at
-    // once, with its reason, instead of a black screen
-    std::cout << json({{"ok", true}, {"ready", true}}).dump() << std::endl;
+    // once, with its reason, instead of a black screen. it says what it can
+    // render too (3D), and on what
+    std::cout << json({{"ok", true}, {"ready", true}, {"caps", soulsync::EmuHostSession::caps()},
+                       {"renderer", session.renderer_name()}}).dump() << std::endl;
 
     // NDJSON-RPC control loop over stdin/stdout (control plane only; frames stay in-process).
     std::string line;
@@ -1609,6 +2162,13 @@ int main(int argc, char **argv) {
             break;
         } else if (cmd == "stats") {
             std::cout << session.stats_json().dump() << std::endl;
+        } else if (cmd == "go") {
+            session.release_hold();
+            std::cout << json({{"ok", true}, {"waiting_for_viewer", false}}).dump() << std::endl;
+        } else if (cmd == "snapshot") {
+            std::cout << session.snapshot_rpc(req.value("path", "")).dump() << std::endl;
+        } else if (cmd == "core_options") {
+            std::cout << session.core_options_rpc().dump() << std::endl;
         } else if (cmd == "pause") {
             session.set_paused(true);
             std::cout << json({{"ok", true}, {"paused", true}}).dump() << std::endl;

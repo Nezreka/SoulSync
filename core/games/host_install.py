@@ -28,7 +28,16 @@ from typing import Any, Callable
 
 HOST_DIR = Path(__file__).resolve().parents[2] / "services" / "emu_host"
 INSTALL_DIR = HOST_DIR / "bin" / "windows-x86_64"
-SOURCE_FILES = ("src/main.cpp", "include/libretro_min.h", "Makefile", "build-windows.ps1")
+SOURCE_FILES = (
+    "src/main.cpp",
+    "src/hw_gl.hpp",
+    "src/core_options.hpp",
+    "include/libretro_host.h",
+    "include/libretro.h",
+    "include/libretro_min.h",
+    "Makefile",
+    "build-windows.ps1",
+)
 RELEASES = "https://github.com/Nezreka/SoulSync/releases/download"
 ASSET = "soulsync-emu-host-windows-x86_64.zip"
 # the bundle is ~60 MB; anything far past that isn't ours
