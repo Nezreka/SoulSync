@@ -556,6 +556,8 @@ def build_bulk_override_lookup(
         durable_map = {}
 
     dead_ids: set = set()
+    names_by_id = {str(s.get("source_track_id")): _row_names(s)
+                   for s in (source_tracks or []) if isinstance(s, dict) and s.get("source_track_id")}
 
     def _lookup(source_track_id):
         sid = str(source_track_id)
@@ -574,6 +576,8 @@ def build_bulk_override_lookup(
                 sid, server_source, cached_id,
             )
         match = durable_map.get(sid)
+        if not match and sid.startswith("file:"):
+            match = _match_by_names(db, profile_id, server_source, names_by_id.get(sid))
         if not match:
             return None
         lib_id = match.get("library_track_id")
@@ -614,6 +618,41 @@ def build_bulk_override_lookup(
 
     _lookup.dead_match_source_ids = dead_ids
     return _lookup
+
+
+def _row_names(track: Dict[str, Any]) -> tuple:
+    """(artist, title, album) of a playlist row, read the way its ``file:`` id
+    was made (core/playlists/source_refs.py)"""
+    artist = track.get("artist_name") or track.get("artist") or ""
+    if not artist and isinstance(track.get("artists"), list) and track["artists"]:
+        first = track["artists"][0]
+        artist = first.get("name", "") if isinstance(first, dict) else str(first)
+    return (str(artist).strip(), str(track.get("track_name") or track.get("name") or "").strip(),
+            str(track.get("album_name") or track.get("album") or "").strip())
+
+
+def _match_by_names(db: Any, profile_id: int, server_source: str, names: Optional[tuple]):
+    """a manual match saved for the same song under another album (#2678).
+
+    a ``file:`` id hashes artist|title|album, so a match saved from a row
+    with a different album (or none) never applied to this one, and the
+    playlist kept the wrong recording however often it was corrected. the
+    same artist and title apply it, when that's unambiguous: one match, or
+    every match naming one library track, or the one saved for this album."""
+    finder = getattr(db, "find_manual_library_matches_by_names", None)
+    if not names or finder is None or not names[1]:
+        return None
+    try:
+        found = finder(profile_id, names[0], names[1], server_source or "") or []
+    except Exception:
+        return None
+    if not found:
+        return None
+    if len({str(m.get("library_track_id")) for m in found}) == 1:
+        return found[0]
+    album = (names[2] or "").strip().lower()
+    same_album = [m for m in found if str(m.get("source_album") or "").strip().lower() == album]
+    return same_album[0] if len(same_album) == 1 else None
 
 
 def resolve_durable_match_server_id(

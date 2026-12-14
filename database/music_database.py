@@ -10252,6 +10252,29 @@ class MusicDatabase:
             logger.error(f"get_manual_library_match_by_id error: {e}")
             return None
 
+    def find_manual_library_matches_by_names(self, profile_id: int, artist: str, title: str,
+                                             server_source: str = '') -> list:
+        """manual matches this profile saved for a playlist entry with no
+        provider id (a ``file:`` id, a hash of artist|title|album), by its
+        artist and title, whatever album it was saved under (#2678)."""
+        if not title:
+            return []
+        try:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute("""
+                    SELECT * FROM manual_library_track_matches
+                    WHERE profile_id = ?
+                      AND source_track_id LIKE 'file:%'
+                      AND lower(trim(source_title)) = ?
+                      AND lower(trim(COALESCE(source_artist, ''))) = ?
+                      AND (server_source = ? OR server_source = '')
+                """, (profile_id, title.strip().lower(), (artist or '').strip().lower(), server_source))
+                return [dict(row) for row in cursor.fetchall()]
+        except Exception as e:
+            logger.error(f"find_manual_library_matches_by_names error: {e}")
+            return []
+
     def find_all_manual_library_matches_by_source_track_id(
         self, profile_id: int, source_track_id: str
     ) -> list:
