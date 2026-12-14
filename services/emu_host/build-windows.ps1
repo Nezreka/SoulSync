@@ -77,6 +77,8 @@ if ($RebuildWebrtc -or -not $haveRtc) {
         "https://github.com/paullouisageneau/libdatachannel.git '$src'")
     Invoke-Msys ("cmake -S '$src' -B '$src/out' -G Ninja -DCMAKE_BUILD_TYPE=Release " +
         "-DCMAKE_INSTALL_PREFIX=`$MINGW_PREFIX -DNO_WEBSOCKET=ON -DNO_EXAMPLES=ON -DNO_TESTS=ON " +
+        # CMake 4 refuses the bundled plog/usrsctp's old cmake_minimum_required
+        "-DCMAKE_POLICY_VERSION_MINIMUM=3.5 " +
         "-DUSE_SYSTEM_JSON=ON && cmake --build '$src/out' && cmake --install '$src/out'")
 } else {
     Write-Host "== libdatachannel already in MSYS2 (-RebuildWebrtc to rebuild)" -ForegroundColor Cyan
