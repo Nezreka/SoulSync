@@ -314,7 +314,13 @@ def live_programs_window():
     ids = None
     if rule:
         ids = [c["id"] for c in access.filter_channels(store.list_channels(_db()), rule)]
+    began = time.monotonic()
     programs = store.programs_window(_db(), start_ts, end_ts, channel_ids=ids)
+    took = time.monotonic() - began
+    if took > 1.0:
+        # the guide sat blank while this ran (#2727): say how long, and for what
+        logger.warning("live guide listings took %.1f s: %d channels, %d airings",
+                       took, len(programs), sum(len(v) for v in programs.values()))
     return jsonify({"success": True, "start": start_ts, "end": end_ts, "programs": programs})
 
 

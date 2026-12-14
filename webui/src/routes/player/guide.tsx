@@ -1,4 +1,10 @@
-import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { createFileRoute, useNavigate, useRouteContext } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -73,6 +79,7 @@ import { SearchIcon } from './-ui/icons';
 import { Empty, PageTitle, Tabs, styles as s } from './-ui/kit';
 import { LineupEditor } from './-ui/lineup-editor';
 import { LiveGuideFilters, useLiveFilters } from './-ui/live-guide-filters';
+import { LiveListingsNote } from './-ui/live-listings-note';
 import { LivePlayerModal } from './-ui/live-player';
 import { notifyError } from './-ui/notice';
 import { setLineup } from './-ui/playback/tuner';
@@ -316,7 +323,13 @@ function GuidePage() {
     },
     enabled: (liveChannelsQuery.data?.length ?? 0) > 0,
     staleTime: 60_000,
-    retry: false,
+    // the window moves every 5 minutes: the listings on screen stay until the
+    // next ones are in, instead of the grid going blank each time (#2727)
+    placeholderData: keepPreviousData,
+    // a failed fetch (a busy server turns calls away) is tried again in
+    // seconds: with no retry the grid stayed blank until the next window
+    retry: 3,
+    retryDelay: (attempt) => Math.min(8000, 1000 * 2 ** attempt),
   });
   // the program it was picked from: the card pops in beside it
   const [pickedAt, setPickedAt] = useState<HTMLElement | null>(null);
@@ -918,6 +931,14 @@ function GuidePage() {
           <div className={s.guideNote} role="status">
             Tuning in the music channels…
           </div>
+        ) : null}
+        {showLive && groups.length ? (
+          <LiveListingsNote
+            hasListings={Boolean(liveProgramsQuery.data)}
+            fetching={liveProgramsQuery.isFetching}
+            failed={liveProgramsQuery.isError}
+            onRetry={() => void liveProgramsQuery.refetch()}
+          />
         ) : null}
 
         {!loading && !tuningMusic && !groups.length && liveOn ? (

@@ -93,6 +93,11 @@ def ensure_schema(db: Any) -> None:
             )""")
         conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{PROGRAMS}_chan_time "
                      f"ON {PROGRAMS} (epg_channel_id, start_ts, end_ts)")
+        # the guide's window (what airs from now to six hours on) reads by
+        # time: the channel-first index couldn't serve it, so every guide
+        # load read the whole week of listings (#2727)
+        conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{PROGRAMS}_window "
+                     f"ON {PROGRAMS} (start_ts, end_ts)")
         # live tv's own few settings: the guide refresh interval (#2675)
         conn.execute(f"CREATE TABLE IF NOT EXISTS {SETTINGS} (key TEXT PRIMARY KEY, value TEXT)")
         # the guide feed's own channel list: its icons are a station's logo
