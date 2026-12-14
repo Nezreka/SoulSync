@@ -19470,7 +19470,9 @@ class MusicDatabase:
 
     def stamp_wishlist_owned_checked(self, row_ids: Iterable[Any]) -> int:
         """Record that the already-in-the-library check just looked at these
-        wishlist rows and kept them (#2221). one write for the lot."""
+        wishlist rows and kept them (#2221). each chunk of 500 is committed on
+        its own: as one transaction a 15k-row wishlist held the write lock ~7 s
+        under load, and a stamp is only a hint, so a partial one is fine."""
         ids = sorted({int(i) for i in (row_ids or []) if str(i).strip().lstrip('-').isdigit()})
         if not ids:
             return 0
@@ -19483,7 +19485,7 @@ class MusicDatabase:
                         f"UPDATE wishlist_tracks SET owned_checked_at = CURRENT_TIMESTAMP "
                         f"WHERE id IN ({','.join('?' * len(chunk))})", chunk)
                     changed += cur.rowcount
-                conn.commit()
+                    conn.commit()
             return changed
         except Exception as e:
             logger.warning("owned_checked_at stamp failed: %s", e)
@@ -21667,13 +21669,28 @@ class MusicDatabase:
         try:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
-                cursor.execute(
-                    "UPDATE similar_artists SET popularity = ? "
+                # no index serves LOWER(name): found with a plain read first,
+                # then updated by id. as one UPDATE it read the whole profile
+                # (~1M rows on a big library) with the write lock held, 8-10 s
+                # under load, for every artist the backfill stored
+                ids = [row[0] for row in cursor.execute(
+                    "SELECT id FROM similar_artists "
                     "WHERE LOWER(similar_artist_name) = LOWER(?) AND profile_id = ?",
-                    (pop, name, profile_id),
-                )
-                conn.commit()
-                return cursor.rowcount
+                    (name, profile_id),
+                ).fetchall()]
+                updated = 0
+                for start in range(0, len(ids), 500):
+                    chunk = ids[start:start + 500]
+                    cursor.execute(
+                        f"UPDATE similar_artists SET popularity = ? "
+                        f"WHERE id IN ({','.join('?' for _ in chunk)}) "
+                        "AND LOWER(similar_artist_name) = LOWER(?) AND profile_id = ?",
+                        (pop, *chunk, name, profile_id),
+                    )
+                    updated += cursor.rowcount
+                if ids:
+                    conn.commit()
+                return updated
         except Exception as e:
             logger.debug(f"update_similar_artist_popularity failed: {e}")
             return 0
