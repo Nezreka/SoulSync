@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -57,6 +58,11 @@ ANALOG_AXIS_MAX = 32767
 ANALOG_RECLAIM_THRESHOLD = int(ANALOG_AXIS_MAX * 0.5)  # 50% deflection
 ANALOG_RECLAIM_HOLD_MS = 120
 # Guest idle thresholds (§8 step 5).
+# a session nobody is connected to is parked after this long (its Instant
+# Resume state saved), and the liveness pass runs this often while any runs
+IDLE_PARK_SECONDS = 180
+REAP_EVERY_SECONDS = 30.0
+
 IDLE_WARNING_SECONDS = 45.0
 IDLE_RETURN_SECONDS = 60.0
 
@@ -132,6 +138,7 @@ class GamesSessionManager:
         self._allow_native_host = allow_native_host
         self._lock = threading.Lock()
         self._hosts: dict[str, EmuHostHandle] = {}
+        self._reaper: threading.Thread | None = None
 
     # ── Permissions (§8) ────────────────────────────────────────────────
     def _central_permission_context(self, profile_id: int) -> dict[str, Any] | None:
@@ -294,8 +301,100 @@ class GamesSessionManager:
             return 2
         return 1
 
+    # ── Liveness: what's really running ────────────────────────────────
+    def _end_orphans(self) -> list[str]:
+        """sessions marked playing or paused with no host behind them (the
+        server restarted, or the host is gone) aren't running: they end, so
+        they stop counting against the concurrent-session cap"""
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                "SELECT id FROM game_sessions WHERE state IN ('playing', 'paused')"
+            ).fetchall()
+            with self._lock:
+                orphans = [r["id"] for r in rows if r["id"] not in self._hosts]
+            for sid in orphans:
+                conn.execute(
+                    "UPDATE game_sessions SET state = 'ended', ended_at = CURRENT_TIMESTAMP, "
+                    "last_activity_at = CURRENT_TIMESTAMP WHERE id = ? AND state IN ('playing', 'paused')",
+                    (sid,),
+                )
+            if orphans:
+                conn.commit()
+        for sid in orphans:
+            logger.info("game session %s had no host behind it (server restart?): ended", sid[:8])
+        return orphans
+
+    def reap_idle(self, *, idle_seconds: int = IDLE_PARK_SECONDS) -> dict[str, list[str]]:
+        """one pass: orphans end, a host that died ends, a session whose
+        stream is connected is alive, and one nobody has been on for
+        idle_seconds is parked (its Instant Resume state saved first)"""
+        out: dict[str, list[str]] = {"ended": self._end_orphans(), "parked": [], "died": []}
+        with self._lock:
+            hosts = dict(self._hosts)
+        for sid, host in hosts.items():
+            if host.native_proc is not None and not host.is_native:
+                # the host process stopped under the session: nothing to save from it
+                with self._lock:
+                    self._hosts.pop(sid, None)
+                with self.db.connect() as conn:
+                    conn.execute(
+                        "UPDATE game_sessions SET state = 'ended', ended_at = CURRENT_TIMESTAMP "
+                        "WHERE id = ? AND state IN ('playing', 'paused')",
+                        (sid,),
+                    )
+                    conn.commit()
+                logger.warning("game session %s: its host stopped (%s)", sid[:8], host.unavailable_reason)
+                out["died"].append(sid)
+                continue
+            if host.is_native and host.send_rpc("stats").get("webrtc_connected"):
+                # someone's watching the stream: alive, whatever the tab's timers do
+                with self.db.connect() as conn:
+                    conn.execute(
+                        "UPDATE game_sessions SET last_activity_at = CURRENT_TIMESTAMP WHERE id = ?",
+                        (sid,),
+                    )
+                    conn.commit()
+                continue
+            with self.db.connect() as conn:
+                row = conn.execute(
+                    "SELECT state FROM game_sessions WHERE id = ? AND state IN ('playing', 'paused') "
+                    "AND last_activity_at < datetime('now', ?)",
+                    (sid, f"-{int(idle_seconds)} seconds"),
+                ).fetchone()
+            if row is None:
+                continue
+            try:
+                self.pause_or_park(sid, park=True)
+                out["parked"].append(sid)
+                logger.info("game session %s: nobody on it for %d s, parked", sid[:8], idle_seconds)
+            except Exception:
+                logger.warning("game session %s: couldn't park the idle session", sid[:8], exc_info=True)
+        return out
+
+    def _ensure_reaper(self) -> None:
+        """the liveness pass every REAP_EVERY_SECONDS while any session runs;
+        the thread ends once none do"""
+        with self._lock:
+            if self._reaper is not None and self._reaper.is_alive():
+                return
+            t = threading.Thread(target=self._reap_loop, name="games-session-reaper", daemon=True)
+            self._reaper = t
+        t.start()
+
+    def _reap_loop(self) -> None:
+        while True:
+            time.sleep(REAP_EVERY_SECONDS)
+            try:
+                self.reap_idle()
+            except Exception:
+                logger.warning("games session reaper pass failed", exc_info=True)
+            with self._lock:
+                if not self._hosts:
+                    return
+
     # ── Launch / Pause / Park / Resume / End (§6, §7, §8, §9) ───────────
     def active_session_count(self) -> int:
+        self._end_orphans()
         with self.db.connect() as conn:
             row = conn.execute(
                 "SELECT COUNT(*) AS n FROM game_sessions WHERE state IN ('playing', 'paused')"
@@ -418,6 +517,7 @@ class GamesSessionManager:
 
         with self._lock:
             self._hosts[session_id] = host
+        self._ensure_reaper()
 
         with self.db.connect() as conn:
             conn.execute(
@@ -526,6 +626,7 @@ class GamesSessionManager:
             "JOIN game_systems sys ON sys.id = g.system_id "
         )
         if active_only:
+            self._end_orphans()
             sql += "WHERE s.state IN ('playing', 'paused') "
         sql += "ORDER BY s.started_at DESC"
         with self.db.connect() as conn:
