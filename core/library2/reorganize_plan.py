@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 from typing import Any, Callable, Dict, List, Optional
 
@@ -199,6 +200,35 @@ def _tagged_disambiguation(tracks: List[Dict[str, Any]],
         if resolved and os.path.isfile(resolved):
             return (read_release_identity(resolved)[1] or "").strip()
     return ""
+
+
+def _tagged_year(conn, album_id: int) -> Optional[int]:
+    """the year the album's files are tagged with (year, else original date):
+    the most common one, when any file has one"""
+    from collections import Counter
+
+    counts: Counter = Counter()
+    try:
+        rows = conn.execute(
+            """SELECT tf.tags_json FROM lib2_track_files tf
+                 JOIN lib2_tracks t ON t.id = tf.track_id
+                WHERE t.album_id = ? AND tf.tags_json IS NOT NULL AND tf.tags_json <> '{}'
+                  AND COALESCE(tf.file_state,'active') NOT IN ('missing_confirmed','deleted')""",
+            (int(album_id),),
+        ).fetchall()
+    except Exception:  # noqa: BLE001 - no tags to go on
+        return None
+    for (raw,) in rows:
+        try:
+            tags = json.loads(raw or "{}") or {}
+        except (TypeError, ValueError):
+            continue
+        for key in ("year", "date", "original_date", "originaldate"):
+            m = re.match(r"\s*(\d{4})", str(tags.get(key) or ""))
+            if m and 1000 <= int(m.group(1)) <= 2999:
+                counts[int(m.group(1))] += 1
+                break
+    return counts.most_common(1)[0][0] if counts else None
 
 
 def _album_row(conn, album_id: int):
@@ -445,6 +475,13 @@ def plan_album_reorganize(
         "explicit": album_row["explicit"],
     })
     album["spotify_id"] = album_row["spotify_id"]
+    # #2676: a release with no date in the catalogue (a single no provider
+    # dated) planned its path with an empty $year, and a template's ($year)
+    # dropped out of every name. its files' own tagged year stands in
+    if not album.get("year") and not album_release_date(album.get("release_date"), None):
+        tagged = _tagged_year(conn, album_id)
+        if tagged:
+            album["year"] = tagged
     album_title = album.get("title") or "Unknown Album"
     # ARCH-04: the same effective name the artist page shows, so a corrected
     # name reaches the folder on disk instead of only the UI.
