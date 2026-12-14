@@ -22,7 +22,13 @@
     "shore.png",
     "porches.png",
     "corner.png",
-    "orchard.png"
+    "orchard.png",
+    "flotilla.png",
+    "herd.png",
+    "curios.png",
+    "mast.png",
+    "cove.png",
+    "pasture.png"
   ],
   "lanes": [
     {
@@ -39,7 +45,14 @@
   "sea": ["reef-wreck.png", "reef-ruins.png"],
   "voyage": ["orbit.png", "saturn.png"],
   "find": {
-    "city": ["the paper plane", "the red kite", "the balloon", "the little airship", "the owl"],
+    "city": [
+      "the ginger cat",
+      "the turquoise scooter",
+      "the picnic basket",
+      "the fox",
+      "the red wagon",
+      "the sleeping dog"
+    ],
     "sea": [
       "the pearl",
       "the sea star",
@@ -134,7 +147,7 @@
   "findPeriod": 53,
   "findStart": 13,
   "findDuration": 25,
-  "coastOverlap": 780,
+  "coastOverlap": 620,
   "commuters": [
     [23, 138, 504, 175],
     [565, 122, 493, 199],
@@ -170,5 +183,28 @@
     "commuters": [1, 0.9, 1, 1, 1.08, 0.93, 0.69, 1.38],
     "workday": [1.12, 1.59, 1.48, 1.23, 1.5, 1.33, 1.35, 1.57],
     "visitors": [1.12, 1, 1, 1.09, 1.04, 0.92, 1.02, 0.91]
-  }
+  },
+  "curios": [
+    [72, 0, 325, 480],
+    [480, 8, 540, 474],
+    [1075, 24, 445, 454],
+    [34, 500, 362, 508],
+    [475, 527, 530, 482],
+    [1020, 608, 516, 295]
+  ],
+  "curioSizes": [24, 58, 27, 33, 39, 46],
+  "flotilla": [
+    [16, 4, 606, 420],
+    [677, 0, 532, 423],
+    [23, 449, 598, 351],
+    [664, 608, 525, 181],
+    [3, 888, 623, 352],
+    [639, 806, 581, 434]
+  ],
+  "boatSizes": [94, 101, 142, 91, 182, 149],
+  "herd": [
+    [0, 40, 816, 636],
+    [825, 0, 743, 673],
+    [1594, 224, 578, 447]
+  ]
 }

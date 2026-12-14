@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 
 import plan from '../../../../../static/screensaver/journey.json';
-import { district, Journey, vehicle } from './journey';
+import { beaconSweep, streetFind, district, Journey, vehicle } from './journey';
 import { BUILTIN_SCENES, playbackImages, playbackScene } from './scenes';
 
 it('visits both shores and wraps after the last district', () => {
@@ -28,7 +28,11 @@ it('gives one clue at a time with a quiet interval between searches', () => {
     { fillText: (s: string) => calls.push(s) },
     { get: (obj, key) => Reflect.get(obj, key) ?? (() => undefined) },
   );
-  const world = new Journey(context as unknown as CanvasRenderingContext2D, new Map(), 12);
+  const world = new Journey(
+    context as unknown as CanvasRenderingContext2D,
+    new Map([['curios.png', {} as HTMLImageElement]]),
+    12,
+  );
   for (const id of ['city', 'sea', 'voyage'] as const) {
     calls.length = 0;
     for (let i = 0; i < plan.find[id].length; i++) {
@@ -78,4 +82,21 @@ it('draws the selected banner and leaves the rooftop free when offline', () => {
   world.banners.push({ image: landscape, title: 'A show' });
   world.billboard(0, 524, 1, 947);
   expect(calls).toEqual([image, landscape]);
+});
+
+it('sweeps both sides of the beacon and holds the fifth pass for two seconds', () => {
+  expect(beaconSweep(241).depth).toBeGreaterThan(0);
+  expect(beaconSweep(244).depth).toBeLessThan(0);
+  expect(beaconSweep(270).dx).toBeCloseTo(beaconSweep(271.9).dx);
+  expect(beaconSweep(272).y).toBeCloseTo(beaconSweep(270).y);
+});
+it('keeps a city find planted on its surface as the camera moves', () => {
+  for (const w of [480, 1920, 2560]) {
+    const first = streetFind(w, 18, 12),
+      second = streetFind(w, 19, 12);
+    expect(first.visible).toBe(true);
+    expect(first.x - second.x).toBeCloseTo(plan.speed);
+    expect(second.y).toBe(first.y);
+    expect(second.y).toBeGreaterThan(880);
+  }
 });
