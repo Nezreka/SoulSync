@@ -13,9 +13,9 @@
  *   this device
  */
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react';
 
 import { appURL } from '@/platform/url-base';
 
@@ -148,7 +148,9 @@ export function Search() {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [active, setActive] = useState(0);
   const [recent, setRecent] = useState<string[]>(() => readRecent());
-  const raw = useDebounced(text.trim(), 160);
+  // the results work from the deferred text: a keystroke paints the box at
+  // once and the results follow, instead of each key waiting on them
+  const raw = useDeferredValue(useDebounced(text.trim(), 120));
   const q = useMemo(() => parseQuery(raw), [raw]);
   const ref = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -210,11 +212,46 @@ export function Search() {
   const podcasts = useQuery({ ...podcastSubsQuery(), enabled: open && sections.podcasts });
   const books = useQuery({ ...booksQuery(), enabled: open && sections.audiobooks });
   const gamesCat = useQuery({ ...playerGamesCatalogQuery(), enabled: open && sections.games });
+  // the games and video catalogs are fetched once the page is idle, not when
+  // the box is focused: on a busy server the games one took seconds, and a
+  // quick search found no games because they weren't in yet
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    const warm = () => {
+      if (sections.games) void queryClient.prefetchQuery(playerGamesCatalogQuery());
+      if (sections.video) void queryClient.prefetchQuery(videoCatalogQuery());
+    };
+    const idle = window.requestIdleCallback
+      ? window.requestIdleCallback(warm, { timeout: 4000 })
+      : window.setTimeout(warm, 1500);
+    return () => {
+      if (window.cancelIdleCallback) window.cancelIdleCallback(idle);
+      else window.clearTimeout(idle);
+    };
+  }, [queryClient, sections.games, sections.video]);
 
   const genres = useMemo(() => {
     const cat = catalog.data;
     return cat ? { movie: genresOf(cat.movies), show: genresOf(cat.shows) } : null;
   }, [catalog.data]);
+
+  // the guide's channels come from the whole catalog: built once when it
+  // loads, not on every keystroke (it was inside the results' memo)
+  const guideChannels = useMemo(() => {
+    const cat = catalog.data;
+    const list: Channel[] = [];
+    if (cat && sections.video) {
+      list.push(...autoChannels(cat));
+      if (studioCols.data?.length) {
+        list.push(...studioCollectionChannels(studioCols.data, cat));
+      }
+      for (const saved of [...(guideSaved.data?.server ?? []), ...(guideSaved.data?.mine ?? [])]) {
+        const ch = specChannel(saved, cat, Date.now());
+        if (ch) list.push(ch);
+      }
+    }
+    return numberChannels(list);
+  }, [catalog.data, sections.video, studioCols.data, guideSaved.data]);
 
   const groups = useMemo<Group[]>(() => {
     if (!searching) return [];
@@ -222,24 +259,6 @@ export function Search() {
     const push = (id: string, label: string, hits: Hit[]) =>
       hits.length && out.push({ id, label, hits });
     const cat = catalog.data;
-    const guideChannels = (() => {
-      const list: Channel[] = [];
-      if (cat && sections.video) {
-        list.push(...autoChannels(cat));
-        if (studioCols.data?.length) {
-          list.push(...studioCollectionChannels(studioCols.data, cat));
-        }
-        for (const saved of [
-          ...(guideSaved.data?.server ?? []),
-          ...(guideSaved.data?.mine ?? []),
-        ]) {
-          const ch = specChannel(saved, cat, Date.now());
-          if (ch) list.push(ch);
-        }
-      }
-      const numbered = numberChannels(list);
-      return numbered;
-    })();
     const liveHits: Hit[] = [
       ...ranked(
         guideChannels,
@@ -708,8 +727,7 @@ export function Search() {
     podcasts.data,
     books.data,
     gamesCat.data,
-    guideSaved.data,
-    studioCols.data,
+    guideChannels,
     liveTv.data,
     musicPlaylists.data,
     videoPlaylists.data,
@@ -767,7 +785,8 @@ export function Search() {
       albums.isFetching ||
       songs.isFetching ||
       tmdb.isFetching ||
-      catalog.isLoading);
+      catalog.isLoading ||
+      gamesCat.isLoading);
 
   useEffect(() => {
     if (!open) return;
