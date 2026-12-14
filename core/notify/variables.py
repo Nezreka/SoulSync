@@ -144,6 +144,17 @@ CATALOGUE: Dict[str, str] = {
     'dest_path': 'Where the file landed',
     'media_type': 'Movies, shows or both',
     'mode': 'How it ran',
+    # games
+    'system': 'The game system, e.g. psx, snes, n64',
+    'filename': 'The file name it was filed under',
+    'verified': 'How many files matched the catalog and were filed',
+    'unverified': "How many files didn't match the catalog (left where they were)",
+    'fulfilled': 'How many wished-for games were already owned',
+    'not_found': 'How many found nothing this time',
+    'watches_checked': 'How many watchlist rules were checked',
+    'matches_found': 'How many games matched them',
+    'wishlisted_new': 'How many of those were added to the wishlist',
+    'backed_up': 'How many save files were backed up',
 }
 
 

@@ -31,6 +31,7 @@ import requests
 
 from core.downloads import seed_rules
 from core.games.hashing import hash_candidate
+from core.games import events as game_events
 from core.games.organization import file_verified_rom
 from core.games.scanner import STATUS_VERIFIED, ScanResult, _identify_candidate
 from core.games.search import GameSearchCandidate, search_all_sources
@@ -1029,6 +1030,12 @@ class GamesAcquisition:
         })
         self._refresh_wishlist_after_filing(game_id)
         self._schedule_post_import_enrichment([game_id])
+        game_events.publish("games_download_verified", {
+            "title": (self.db.get_game(game_id) or {}).get("name") or dl.get("release_title") or "",
+            "system": system_code,
+            "source": dl.get("source") or "",
+            "filename": Path(filed_entries[0]["dest_path"]).name if filed_entries else "",
+        })
         return {
             "outcome": "verified_and_filed",
             "filed": filed_entries,
@@ -1079,6 +1086,15 @@ class GamesAcquisition:
             patch["verification_detail"] = reason
         self.db.update_download(download_id, patch)
         retry = self.retry_from_next_source(download_id)
+        if retry.get("outcome") != "grabbed":
+            # every source tried: that's the failure the trigger is for
+            dl = self.db.get_download(download_id) or {}
+            game_events.publish("games_download_failed", {
+                "title": (self.db.get_game(int(dl.get("game_id") or 0)) or {}).get("name")
+                or dl.get("release_title") or "",
+                "system": dl.get("system_code") or "",
+                "reason": reason,
+            })
         return {
             "outcome": "retrying" if retry.get("outcome") == "grabbed" else status,
             "reason": reason,

@@ -16,6 +16,7 @@ import threading
 from typing import Any, Dict
 
 from core.automation.deps import AutomationDeps
+from core.games import events as game_events
 from utils.logging_config import get_logger
 
 logger = get_logger("automation.games")
@@ -72,6 +73,9 @@ def auto_games_process_wishlist(config: Dict[str, Any], deps: AutomationDeps) ->
             ),
             log_type="success" if res.get("grabbed") else "info",
         )
+        game_events.publish("games_wishlist_processed", {
+            k: res.get(k, 0) for k in ("checked", "grabbed", "not_found", "fulfilled")
+        })
         return {"status": "completed", **res, "_manages_own_progress": True}
     finally:
         with _locks["wishlist"]:
@@ -155,6 +159,9 @@ def auto_games_scan_watchlist(config: Dict[str, Any], deps: AutomationDeps) -> D
             ),
             log_type="success" if res.get("wishlisted_new") else "info",
         )
+        game_events.publish("games_watchlist_scan_completed", {
+            k: res.get(k, 0) for k in ("watches_checked", "matches_found", "wishlisted_new")
+        })
         return {"status": "completed", **res, "_manages_own_progress": True}
     finally:
         with _locks["watchlist"]:
@@ -178,6 +185,7 @@ def auto_games_backup_saves(config: Dict[str, Any], deps: AutomationDeps) -> Dic
             log_line=f"Backed up {res.get('backed_up', 0)} save file(s)",
             log_type="success" if res.get("backed_up") else "info",
         )
+        game_events.publish("games_save_backed_up", {"backed_up": res.get("backed_up", 0)})
         return {"status": "completed", **res, "_manages_own_progress": True}
     finally:
         with _locks["saves"]:

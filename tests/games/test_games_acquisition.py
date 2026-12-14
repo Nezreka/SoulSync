@@ -568,3 +568,91 @@ def test_a_wish_not_found_backs_off(tmp_path: Path, library: GamesLibrary) -> No
     assert again["waiting"] == 1 and not searched
     # Search now still searches
     assert acq.search_and_grab(wish["id"])["outcome"] == "not_found" and searched
+
+
+def test_the_games_triggers_fire(tmp_path: Path, library: GamesLibrary) -> None:
+    """six games triggers were declared and nothing fired them: an automation
+    on "Game Verified & Filed" never ran"""
+    from core import app_events
+
+    events: list[tuple[str, dict]] = []
+    app_events._reset_for_tests()
+    app_events.register_forwarder(lambda t, d: events.append((t, d)))
+    try:
+        _setup_library(tmp_path, library)
+        alpha = next(g for g in library.db.list_games() if g["name"] == "Alpha Quest (USA)")
+        beta = next(g for g in library.db.list_games() if g["name"] == "Beta Saga (Europe) (Rev 1)")
+
+        def cand(name: str) -> GameSearchCandidate:
+            return GameSearchCandidate(source="soulseek", release_title=name, ref_key=f"soulseek:u:{name}",
+                                       username="u", filename=f"{name}.sfc", peer_score=5.0)
+
+        acq = GamesAcquisition(
+            library.db, library.settings,
+            prowlarr_searcher=lambda q, s, sources=None: ([], []),
+            soulseek_searcher=lambda q, s: ([cand("Alpha Quest (USA)"), cand("Beta Saga (Europe) (Rev 1)")], []),
+            soulseek_grabber=lambda c: {"ok": True, "client_ref": c.ref_key, "client_id": "slskd"},
+        )
+        # verified and filed
+        good = acq.search_and_grab(acq.add_wishlist_item(alpha["id"])["id"])
+        rom = tmp_path / "dl" / "Alpha Quest (USA).sfc"
+        rom.parent.mkdir(parents=True)
+        rom.write_bytes(rom_bytes_for("Alpha Quest (USA)"))
+        acq.verify_and_file_download(good["download"]["id"], rom)
+        verified = [d for t, d in events if t == "games_download_verified"]
+        assert verified == [{"title": "Alpha Quest (USA)", "system": "snes", "source": "soulseek",
+                             "filename": "Alpha Quest (USA).sfc"}]
+        # failed with nothing left to try
+        bad = acq.search_and_grab(acq.add_wishlist_item(beta["id"])["id"])
+        junk = tmp_path / "dl" / "junk.sfc"
+        junk.write_bytes(b"not the game")
+        library.db.update_download(bad["download"]["id"], {"candidate_pool_json": "[]"})
+        acq.verify_and_file_download(bad["download"]["id"], junk)
+        failed = [d for t, d in events if t == "games_download_failed"]
+        assert len(failed) == 1 and failed[0]["title"] == "Beta Saga (Europe) (Rev 1)"
+        assert failed[0]["system"] == "snes" and failed[0]["reason"]
+        # a folder import
+        src = tmp_path / "import"
+        src.mkdir()
+        (src / "x.sfc").write_bytes(rom_bytes_for("Gamma Kart (Japan)"))
+        (src / "y.sfc").write_bytes(b"unknown bytes")
+        library.import_folder(src, tmp_path / "library", "snes")
+        imported = [d for t, d in events if t == "games_rom_imported"]
+        assert imported == [{"system": "snes", "verified": 1, "unverified": 1}]
+    finally:
+        app_events._reset_for_tests()
+
+
+def test_the_scheduled_games_runs_fire_their_triggers(monkeypatch) -> None:
+    from core import app_events
+    from core.automation.handlers import games_automation as handlers
+
+    class Lib:
+        def setup_state(self):
+            return {"ready": True}
+
+        def process_wishlist(self, system=None):
+            return {"checked": 3, "grabbed": 1, "not_found": 2, "fulfilled": 0, "skipped": 0, "results": []}
+
+        def scan_watchlist(self, system=None):
+            return {"watches_checked": 2, "matches_found": 5, "wishlisted_new": 1}
+
+        def backup_all_saves(self, reason=""):
+            return {"backed_up": 4}
+
+    monkeypatch.setattr(handlers, "_get_library", lambda: Lib())
+    deps = SimpleNamespace(update_progress=lambda *a, **k: None)
+    events: list[tuple[str, dict]] = []
+    app_events._reset_for_tests()
+    app_events.register_forwarder(lambda t, d: events.append((t, d)))
+    try:
+        handlers.auto_games_process_wishlist({}, deps)
+        handlers.auto_games_scan_watchlist({}, deps)
+        handlers.auto_games_backup_saves({}, deps)
+    finally:
+        app_events._reset_for_tests()
+    assert events == [
+        ("games_wishlist_processed", {"checked": 3, "grabbed": 1, "not_found": 2, "fulfilled": 0}),
+        ("games_watchlist_scan_completed", {"watches_checked": 2, "matches_found": 5, "wishlisted_new": 1}),
+        ("games_save_backed_up", {"backed_up": 4}),
+    ]

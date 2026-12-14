@@ -719,7 +719,8 @@ PAGE_OWNER: Dict[str, str] = {pg: r.id for r in PAGE_ROWS for pg in r.pages}
 # pages a page list never decides: always there, admin only, or derived
 UNGATED_PAGES = frozenset({"help", "issues", "settings", "artist-detail", "label-detail", "requests",
                            "video-help", "video-issues", "video-requests", "video-settings",
-                           "video-import", "video-automations", "games-import", "games-settings"})
+                           "video-import", "video-automations", "games-import", "games-settings",
+                           "games-automations"})
 # old rows still carry retired page ids (webui/static/profile-nav.js ALIASES)
 PAGE_ALIASES = {"downloads": "search", "artists": "search", "library-v2": "library"}
 

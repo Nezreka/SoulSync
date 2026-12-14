@@ -320,7 +320,10 @@ def test_hub_is_side_aware_with_video_content():
         assert getter in _MUSIC_JS, getter
     # deploys from the video page tag ownership; recipes open the video builder
     assert "if (_hubIsVideo()) payload.owned_by = 'video';" in _MUSIC_JS
-    assert "_hubIsVideo() ? showVideoAutomationBuilder() : showAutomationBuilder()" in _MUSIC_JS
+    # three sides since games: video, games, else music
+    assert ("_hubIsVideo() ? showVideoAutomationBuilder() : _hubIsGames() ? "
+            "showGamesAutomationBuilder() : showAutomationBuilder()") in _MUSIC_JS
+    assert "else if (_hubIsGames()) payload.owned_by = 'games';" in _MUSIC_JS
 
 
 def test_video_hub_never_redeploys_the_system_processors():

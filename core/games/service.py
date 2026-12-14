@@ -2493,7 +2493,15 @@ class GamesLibrary:
         self, source_folder: str | Path, library_root: str | Path, system: str = "snes"
     ) -> ImportReport:
         """File every verified dump from a folder into the library."""
-        return import_folder(self.db, source_folder, library_root, system)
+        report = import_folder(self.db, source_folder, library_root, system)
+        from core.games import events as game_events
+
+        game_events.publish("games_rom_imported", {
+            "system": system,
+            "verified": len(report.imported) + len(report.already_present),
+            "unverified": len(report.skipped) + len(report.failed),
+        })
+        return report
 
     def catalog_counts(self, system: str = "snes") -> dict:
         """Known-universe size for a system (games/roms in the catalog)."""
