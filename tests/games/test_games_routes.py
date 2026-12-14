@@ -626,3 +626,19 @@ def test_console_hub_route(client, tmp_path, monkeypatch):
     assert c.get("/api/games/console/gc").get_json()["console"]["code"] == "gamecube"
     assert c.get("/api/games/console/ps1").get_json()["console"]["code"] == "psx"
     assert c.get("/api/games/console/unknown_xyz").status_code == 404
+
+
+def test_a_game_seen_before_enrichment_is_set_up_is_still_enriched_after(library, monkeypatch):
+    """the library page marked games queued before checking there was a
+    provider: a game seen before IGDB was set up was never enriched"""
+    calls: list[int] = []
+    monkeypatch.setattr(library, "enrich_game", lambda gid: calls.append(gid))
+    gid = library.db.list_games()[0]["id"]
+    monkeypatch.setattr(library.db, "search_games", lambda *a, **k: [{"id": gid, "owned": True, "enrichment_state": "pending"}])
+    monkeypatch.setattr(library.db, "count_search_games", lambda *a, **k: 1)
+    monkeypatch.setattr(library, "_enrichment_available", lambda: False)
+    library.library_page()
+    assert gid not in library._auto_enrich_queued
+    monkeypatch.setattr(library, "_enrichment_available", lambda: True)
+    library.library_page()
+    assert gid in library._auto_enrich_queued

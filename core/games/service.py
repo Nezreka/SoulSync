@@ -1826,6 +1826,9 @@ class GamesLibrary:
         )
         wish_map = self.db.wishlist_map_for_games([item["id"] for item in items])
         to_enrich: list[int] = []
+        # queued only when there's a provider to enrich with: marked queued
+        # before that check, a game seen before IGDB was set up never was
+        can_enrich = self._enrichment_available()
         for item in items:
             boxart = self.db.art_for(item["id"], "boxart")
             item["boxart_path"] = boxart["local_path"] if boxart else None
@@ -1842,12 +1845,13 @@ class GamesLibrary:
                     item.get("enrichment_state") in (None, "", "pending")
                     or (not item["boxart_path"] and not item.get("cover_url"))
                 )
+                and can_enrich
                 and int(item["id"]) not in self._auto_enrich_queued
             ):
                 self._auto_enrich_queued.add(int(item["id"]))
                 to_enrich.append(int(item["id"]))
 
-        if to_enrich and self._enrichment_available():
+        if to_enrich:
             def _bg_enrich(gids: list[int]) -> None:
                 for gid in gids:
                     try:
