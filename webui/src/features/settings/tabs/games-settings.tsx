@@ -17,6 +17,7 @@ import type {
   GamesBiosChecklist,
   GamesBiosSystem,
   GamesBiosUploadResult,
+  GamesChdmanStatus,
   GamesCoreItem,
   GamesSetup,
 } from '@/routes/games/-games.types';
@@ -53,12 +54,15 @@ interface GamesSettingsSnapshot {
   saving: boolean;
   uploadingBios: boolean;
   organizingBios: boolean;
+  installingChdman: boolean;
   error: string | null;
+  chdmanError: string | null;
   setup: GamesSetup | null;
   cores: GamesCoreItem[];
   bios: GamesBiosSystem[];
   biosChecklist: GamesBiosChecklist | null;
   biosFolder: string | null;
+  chdman: GamesChdmanStatus | null;
   installingCore: string | null;
   lastBiosUpload: GamesBiosUploadResult | null;
 }
@@ -69,12 +73,15 @@ const initial: GamesSettingsSnapshot = {
   saving: false,
   uploadingBios: false,
   organizingBios: false,
+  installingChdman: false,
   error: null,
+  chdmanError: null,
   setup: null,
   cores: [],
   bios: [],
   biosChecklist: null,
   biosFolder: null,
+  chdman: null,
   installingCore: null,
   lastBiosUpload: null,
 };
@@ -94,10 +101,11 @@ function createGamesSettingsStore() {
     if (state.loading || (state.loaded && !force)) return;
     set({ loading: true, error: null });
     try {
-      const [setupRes, coresRes, biosRes] = await Promise.all([
+      const [setupRes, coresRes, biosRes, chdmanRes] = await Promise.all([
         fetch(appURL('/api/games/setup'), { credentials: 'same-origin' }),
         fetch(appURL('/api/games/cores'), { credentials: 'same-origin' }),
         fetch(appURL('/api/games/bios'), { credentials: 'same-origin' }),
+        fetch(appURL('/api/games/tools/chdman'), { credentials: 'same-origin' }),
       ]);
       const setup = setupRes.ok ? ((await setupRes.json()) as GamesSetup) : null;
       const coresJson = coresRes.ok
@@ -106,6 +114,7 @@ function createGamesSettingsStore() {
       const biosJson = biosRes.ok
         ? ((await biosRes.json()) as GamesBiosChecklist & { bios_folder?: string | null })
         : null;
+      const chdmanJson = chdmanRes.ok ? ((await chdmanRes.json()) as GamesChdmanStatus) : null;
       set({
         loaded: true,
         loading: false,
@@ -114,6 +123,10 @@ function createGamesSettingsStore() {
         bios: biosJson?.systems ?? [],
         biosChecklist: biosJson,
         biosFolder: setup?.folders?.bios_folder ?? biosJson?.bios_folder ?? null,
+        chdman: chdmanJson,
+        chdmanError: chdmanRes.ok
+          ? null
+          : 'Could not reach /api/games/tools/chdman (restart SoulSync if you just updated).',
       });
     } catch (err) {
       set({
@@ -260,6 +273,33 @@ function createGamesSettingsStore() {
     }
   }
 
+  async function installChdman(): Promise<void> {
+    set({ installingChdman: true, chdmanError: null });
+    try {
+      const res = await fetch(appURL('/api/games/tools/chdman/install'), {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      });
+      const body = (await res.json().catch(() => ({}))) as GamesChdmanStatus & { error?: string };
+      if (!res.ok || body.ok === false) {
+        throw new Error(body.error || 'Could not download chdman.');
+      }
+      set({ chdman: body, chdmanError: null });
+      window.showToast?.(
+        body.version ? `Installed chdman v${body.version}.` : 'Installed chdman.',
+        'success',
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not download chdman.';
+      set({ chdmanError: msg });
+      window.showToast?.(msg, 'error');
+    } finally {
+      set({ installingChdman: false });
+    }
+  }
+
   return {
     subscribe: (listener: () => void) => {
       listeners.add(listener);
@@ -274,6 +314,7 @@ function createGamesSettingsStore() {
     removeCore,
     uploadBios,
     organizeBios,
+    installChdman,
     reset: () => {
       state = initial;
       emit();
@@ -1399,8 +1440,64 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
     void gamesSettingsStore.uploadBios(Array.from(list));
   };
 
+  const chdman = snap.chdman;
+
   return (
     <div className={s.cards} data-games-settings="library-emulation">
+      <Card
+        title="Disc tools (chdman)"
+        hint="Verifies compressed .chd disc images (PlayStation, PS2, Dreamcast, Saturn, Sega CD, PSP) against Redump DATs and converts loose ISO/BIN discs into lossless CHD."
+        actions={
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <Tag accent={Boolean(chdman?.installed)}>
+              {chdman
+                ? chdman.installed
+                  ? chdman.version
+                    ? `Ready · v${chdman.version}`
+                    : 'Ready'
+                  : 'Not installed'
+                : snap.loading
+                  ? 'Checking…'
+                  : 'Unavailable'}
+            </Tag>
+            {chdman?.installed && chdman.source ? (
+              <Tag>{chdman.source === 'managed' ? 'SoulSync managed' : 'System PATH'}</Tag>
+            ) : null}
+            {chdman && !chdman.installed && chdman.can_install ? (
+              <Btn
+                small
+                kind="primary"
+                busy={snap.installingChdman}
+                onClick={() => void gamesSettingsStore.installChdman()}
+              >
+                {snap.installingChdman ? 'Downloading chdman…' : 'Download chdman'}
+              </Btn>
+            ) : null}
+            <Btn small busy={snap.loading} onClick={() => void gamesSettingsStore.load(true)}>
+              Recheck
+            </Btn>
+          </div>
+        }
+      >
+        <div
+          style={{ padding: '12px 16px 16px', display: 'flex', flexDirection: 'column', gap: 10 }}
+        >
+          <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+            {chdman?.installed
+              ? 'chdman is ready — Redump .chd disc verification and ISO/BIN → CHD conversion are enabled automatically.'
+              : chdman?.can_install
+                ? 'Click Download chdman above to fetch the official MAME release and extract only chdman.exe into config/tools/. Docker installs include mame-tools automatically.'
+                : chdman?.install_hint
+                  ? `Install mame-tools on this host to enable .chd verification: `
+                  : 'Checking whether chdman is available on this server…'}
+            {chdman && !chdman.installed && !chdman.can_install && chdman.install_hint ? (
+              <code>{chdman.install_hint}</code>
+            ) : null}
+          </div>
+          {snap.chdmanError ? <Note>{snap.chdmanError}</Note> : null}
+        </div>
+      </Card>
+
       <Card
         title="BIOS verification"
         hint="SoulSync never downloads or links to BIOS files. Drop your self-dumped BIOS files anywhere inside your BIOS folder (root, system subfolder, or .zip) — or upload them directly below."
