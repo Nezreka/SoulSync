@@ -139,6 +139,12 @@ export const chatApi = {
       apiClient.post(`chat/user/${encodeURIComponent(user)}/download`, { json: { files } }),
       'Could not queue shared download',
     ),
+  /** someone's shared folders (the browse drawer) */
+  shares: (user: string) =>
+    call<{ directories?: { name: string; file_count: number }[] }>(
+      apiClient.get(`chat/user/${encodeURIComponent(user)}/shares`, { timeout: 60_000 }),
+      'Could not browse',
+    ),
   /** the files in one of someone's shared folders */
   shareFolder: (user: string, dir: string) =>
     call<{ files?: { filename: string; size?: number }[] }>(

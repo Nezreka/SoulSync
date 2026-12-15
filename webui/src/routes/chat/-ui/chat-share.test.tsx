@@ -60,6 +60,7 @@ function renderAs(self: string, protocol: ChatProtocolEvent[] = []) {
     })),
     downloadFrom: vi.fn(async () => ({ queued: 1 })),
     shareFolder: vi.fn(async () => ({ files: [] })),
+    shares: vi.fn(async () => ({ directories: [] })),
   };
   render(<ChatView options={{ api: api as unknown as ChatApi, pollMs: 0 }} />);
   return api;

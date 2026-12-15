@@ -59,6 +59,7 @@ export function ChatUserCard({
   api = chatApi,
   onClose,
   onMessage,
+  onBrowse,
   onListsChanged,
 }: {
   name: string;
@@ -66,6 +67,8 @@ export function ChatUserCard({
   api?: Pick<ChatApi, 'user' | 'saveNote'>;
   onClose: () => void;
   onMessage: (name: string) => void;
+  /** open their shares (the browse drawer) */
+  onBrowse?: (name: string) => void;
   /** a list changed: the page re-reads who's hidden, muted and a friend */
   onListsChanged: () => void;
 }) {
@@ -259,6 +262,15 @@ export function ChatUserCard({
           >
             {onList('bookmarks', name) ? '★ Bookmarked' : '⭐ Bookmark'}
           </button>
+          {!self && onBrowse ? (
+            <button
+              type="button"
+              className="modal-button modal-button--secondary"
+              onClick={() => onBrowse(name)}
+            >
+              📁 Browse shares
+            </button>
+          ) : null}
           {!self ? (
             <button
               type="button"

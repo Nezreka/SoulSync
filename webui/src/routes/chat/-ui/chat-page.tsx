@@ -25,6 +25,7 @@ import { chatProtocol } from '../-chat.protocol';
 import { offerFiles, offerFrom, offerPayload, type ShareOffer } from '../-chat.share';
 import { problemShown, reconnecting } from '../-chat.store';
 import { store, useChat, type UseChatOptions } from '../-use-chat';
+import { ChatShareBrowser } from './chat-browse';
 import { ChatComposer, setDraft, type ChatComposerHandle } from './chat-composer';
 import { ChatMessages, type LineHandlers } from './chat-messages';
 import styles from './chat-page.module.css';
@@ -87,6 +88,8 @@ export function ChatView(props: {
   const [searchText, setSearchText] = useState('');
   const [closedCats, setClosedCats] = useState<Record<string, boolean>>({});
   const [cardUser, setCardUser] = useState<string | null>(null);
+  // whose shares are open in the browse drawer
+  const [browseUser, setBrowseUser] = useState<string | null>(null);
   // friends, blocks and mutes live in this browser; a change re-reads them
   const [listsVersion, setListsVersion] = useState(0);
 
@@ -463,6 +466,22 @@ export function ChatView(props: {
           onClose={() => setCardUser(null)}
           onMessage={(n) => {
             setCardUser(null);
+            actions.openPm(n);
+          }}
+          onListsChanged={() => setListsVersion((v) => v + 1)}
+          onBrowse={(n) => {
+            setCardUser(null);
+            setBrowseUser(n);
+          }}
+        />
+      ) : null}
+      {browseUser ? (
+        <ChatShareBrowser
+          user={browseUser}
+          api={props.options?.api}
+          onClose={() => setBrowseUser(null)}
+          onMessage={(n) => {
+            setBrowseUser(null);
             actions.openPm(n);
           }}
           onListsChanged={() => setListsVersion((v) => v + 1)}

@@ -63,6 +63,7 @@ function fakeApi(over: Partial<Record<keyof ChatApi, FakeFn>> = {}) {
     resolveShare: vi.fn(async () => ({ found: false })),
     downloadFrom: vi.fn(async () => ({ queued: 0 })),
     shareFolder: vi.fn(async () => ({ files: [] })),
+    shares: vi.fn(async () => ({ directories: [] })),
     ...over,
   };
   return {

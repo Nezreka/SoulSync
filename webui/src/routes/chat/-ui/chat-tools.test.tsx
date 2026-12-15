@@ -45,6 +45,7 @@ function chatApi(messages: ChatMessage[] = []) {
     resolveShare: vi.fn(async () => ({ found: false })),
     downloadFrom: vi.fn(async () => ({ queued: 0 })),
     shareFolder: vi.fn(async () => ({ files: [] })),
+    shares: vi.fn(async () => ({ directories: [] })),
   };
   return api;
 }
