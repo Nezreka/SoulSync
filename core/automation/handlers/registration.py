@@ -75,6 +75,7 @@ from core.automation.handlers.video_sync_collections import auto_video_sync_coll
 from core.automation.handlers.video_run_repair import auto_video_run_repair_job
 from core.automation.handlers.games_automation import (
     auto_games_audit_health,
+    auto_games_sync_dats,
     auto_games_backup_saves,
     auto_games_clean_downloads,
     auto_games_clean_wishlist,
@@ -539,6 +540,11 @@ def register_all(deps: AutomationDeps) -> None:
         'games_backup_saves',
         lambda config: auto_games_backup_saves(config, deps),
         lambda: is_games_automation_running('saves'),
+    )
+    engine.register_action_handler(
+        'games_sync_dats',
+        lambda config: auto_games_sync_dats(config, deps),
+        lambda: is_games_automation_running('dats'),
     )
     engine.register_action_handler(
         'games_audit_health',

@@ -97,6 +97,7 @@ export const MAINTENANCE_ACTIONS = new Set([
   'games_clean_downloads',
   'games_backup_saves',
   'games_audit_health',
+  'games_sync_dats',
 ]);
 
 export function isMaintenanceAutomation(a: Automation): boolean {

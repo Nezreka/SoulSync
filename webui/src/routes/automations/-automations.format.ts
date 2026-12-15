@@ -379,6 +379,13 @@ const ACTION_SENTENCES: Record<string, Sentence> = {
     num(r.backed_up)
       ? `Backed up ${plural(num(r.backed_up), 'save file')}`
       : 'No save files to back up',
+  // synced / failed (the consoles whose catalog didn't come)
+  games_sync_dats: (r) => {
+    const synced = num(r.synced);
+    const failed = Array.isArray(r.failed) ? r.failed.length : 0;
+    const head = synced ? `Synced ${plural(synced, 'catalog')}` : 'No catalogs synced';
+    return failed ? `${head}, ${plural(failed, 'console')} failed` : head;
+  },
   // hash_drift / missing_bios_systems
   games_audit_health: (r) => {
     const drift = num(r.hash_drift);

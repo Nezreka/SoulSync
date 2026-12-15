@@ -8,6 +8,7 @@ automation idiom:
 - ``games_scan_watchlist``    — match series/dev/publisher/scene/DAT watches
 - ``games_backup_saves``      — scheduled server-side SRAM backup pass
 - ``games_audit_health``      — hash-drift + missing-BIOS health audit
+- ``games_sync_dats``         — refresh the No-Intro / Redump catalogs
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ _locks: dict[str, threading.Lock] = {
     "watchlist": threading.Lock(),
     "saves": threading.Lock(),
     "health": threading.Lock(),
+    "dats": threading.Lock(),
 }
 _running: dict[str, bool] = {k: False for k in _locks}
 
@@ -219,6 +221,47 @@ def auto_games_backup_saves(config: Dict[str, Any], deps: AutomationDeps) -> Dic
     finally:
         with _locks["saves"]:
             _running["saves"] = False
+
+
+def auto_games_sync_dats(config: Dict[str, Any], deps: AutomationDeps) -> Dict[str, Any]:
+    """refresh the DAT catalogs (No-Intro, Redump) a console at a time: new
+    dumps and fixed entries arrive, the way the manual Sync does it. one
+    console failing never stops the rest"""
+    automation_id = config.get("_automation_id")
+    with _locks["dats"]:
+        if _running["dats"]:
+            return {"status": "completed", "skipped": "already_running", "_manages_own_progress": True}
+        _running["dats"] = True
+    try:
+        from core.games.systems import SYSTEM_SPECS
+
+        lib = _get_library()
+        only = str(config.get("system") or "").strip().lower()
+        systems = [s.code for s in SYSTEM_SPECS if not only or s.code == only]
+        if not systems:
+            deps.update_progress(automation_id, status="finished", progress=100, phase="Skipped",
+                                 log_line=f"no supported console called {only!r}", log_type="warning")
+            return {"status": "completed", "skipped": "unknown_system", "_manages_own_progress": True}
+        force = bool(config.get("refresh", True))
+        done, failed = 0, []
+        for i, code in enumerate(systems):
+            deps.update_progress(automation_id, status="running",
+                                 progress=int(100 * i / len(systems)), phase=f"Syncing {code}")
+            try:
+                lib.ensure_system_dat(code, force=force)
+                done += 1
+            except Exception as exc:  # noqa: BLE001 - said, and the next console goes on
+                logger.warning("DAT sync for %s failed: %s", code, exc)
+                failed.append(code)
+        deps.update_progress(
+            automation_id, status="finished", progress=100, phase="Complete",
+            log_line=f"synced {done} catalog(s)" + (f", failed: {', '.join(failed)}" if failed else ""),
+            log_type="warning" if failed else "success",
+        )
+        return {"status": "completed", "synced": done, "failed": failed, "_manages_own_progress": True}
+    finally:
+        with _locks["dats"]:
+            _running["dats"] = False
 
 
 def auto_games_audit_health(config: Dict[str, Any], deps: AutomationDeps) -> Dict[str, Any]:

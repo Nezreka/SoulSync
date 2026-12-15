@@ -110,6 +110,7 @@ EXPECTED_ACTION_NAMES = frozenset({
     'games_scan_watchlist',
     'games_backup_saves',
     'games_audit_health',
+    'games_sync_dats',
 })
 
 # Action names that MUST register a guard (duplicate-run prevention).
@@ -148,6 +149,7 @@ EXPECTED_GUARDED_ACTIONS = frozenset({
     'games_scan_watchlist',
     'games_backup_saves',
     'games_audit_health',
+    'games_sync_dats',
 })
 
 

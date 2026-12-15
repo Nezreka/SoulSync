@@ -2155,6 +2155,7 @@ const GAMES_HUB_REFERENCE = {
             group: 'Games Maintenance', items: [
                 { type: 'games_backup_saves', label: 'Backup Game Saves', desc: 'Create timestamped server-side SRAM save backups.' },
                 { type: 'games_audit_health', label: 'Games Library Health Audit', desc: 'Check filed ROMs for hash drift and verify required BIOS files.' },
+                { type: 'games_sync_dats', label: 'Sync Game Catalogs (DATs)', desc: 'Fetch fresh No-Intro and Redump catalogs; one console failing never stops the rest.' },
             ]
         },
     ],
@@ -2218,7 +2219,7 @@ const _autoIcons = {
     clear_quarantine: '\uD83D\uDDD1\uFE0F', library_cleanup: '\uD83D\uDDD1\uFE0F', cleanup_wishlist: '\uD83E\uDDF9',
     games_process_wishlist: '\uD83C\uDFAE', games_clean_wishlist: '\uD83E\uDDF9',
     games_scan_watchlist: '\uD83D\uDC41\uFE0F', games_seeding_sweep: '\uD83C\uDF31', games_clean_downloads: '\u2705',
-    games_backup_saves: '\uD83D\uDCBE', games_audit_health: '\uD83D\uDEE1\uFE0F',
+    games_backup_saves: '\uD83D\uDCBE', games_audit_health: '\uD83D\uDEE1\uFE0F', games_sync_dats: '\uD83D\uDCDA',
     games_download_verified: '\u2705', games_download_failed: '\u274C',
     games_rom_imported: '\uD83D\uDCE5', games_wishlist_processed: '\u2705',
     games_watchlist_scan_completed: '\u2705', games_save_backed_up: '\uD83D\uDCBE',

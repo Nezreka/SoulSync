@@ -80,6 +80,7 @@ export const AUTOMATION_ICONS: Record<string, string> = {
   games_clean_downloads: '\u2705',
   games_backup_saves: '\uD83D\uDCBE',
   games_audit_health: '\uD83D\uDEE1\uFE0F',
+  games_sync_dats: '\uD83D\uDCDA',
   games_download_verified: '\u2705',
   games_download_failed: '\u274C',
   games_rom_imported: '\uD83D\uDCE5',

@@ -725,6 +725,12 @@ ACTIONS: list[dict] = [
      ]},
     {"type": "games_backup_saves", "label": "Backup Game Saves", "icon": "save", "scope": "games",
      "description": "Create timestamped server-side SRAM save backups for all games with save files.", "available": True},
+    {"type": "games_sync_dats", "label": "Sync Game Catalogs (DATs)", "icon": "refresh", "scope": "games",
+     "description": "Fetch fresh No-Intro and Redump catalogs, so new dumps and corrected entries are known to the library. One console failing never stops the rest.", "available": True,
+     "config_fields": [
+         {"key": "system", "type": "text", "label": "System filter (optional)", "placeholder": "Blank = every console, or e.g. snes, psx"},
+         {"key": "refresh", "type": "checkbox", "label": "Fetch fresh catalogs, not only missing ones", "default": True},
+     ]},
     {"type": "games_audit_health", "label": "Games Library Health Audit", "icon": "tool", "scope": "games",
      "description": "Verify filed ROM hashes for bit-rot / drift and check required BIOS files across systems.", "available": True},
 ]
@@ -796,6 +802,8 @@ _CATEGORY_RULES: list[tuple[str, tuple[str, ...]]] = [
     ("Downloads", ("download", "grab", "batch", "import", "rss", "seeding", "deezer_signin", "soulseek_logged",
                    "quarantine", "request", "search_and", "upgrade")),
     ("Library", ("scan", "database", "library", "enrich", "airing", "retag", "youtube", "issue",
+                 # the games side's DAT catalogs
+                 "sync_dats",
                  # filling out albums you already own (#1711)
                  "incomplete_albums")),
 ]
