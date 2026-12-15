@@ -7,12 +7,13 @@ import { getShellRouteByPageId } from '@/platform/shell/route-manifest';
 import { ChatPage } from './-ui/chat-page';
 
 /**
- * Chat. The React page is built and tested but not live yet: the manifest
- * still says legacy, so /chat keeps opening chat.js's page. The jukebox,
- * arcade, watch together, polls, pins, file and card shares, uploads, GIFs,
- * user cards and the settings cog are still only on chat.js (see
- * scrap/CHAT_REACT_PORT.md); the manifest flips to 'react' once they're
- * here too, following the library route's handover pattern.
+ * Chat. Every part of chat.js's page is ported (scrap/CHAT_REACT_PORT.md),
+ * but the manifest still says legacy, so /chat keeps opening chat.js's page.
+ * The handover is one step, not one word: chat.js's #chat-page section has
+ * to leave index.html so the React root can take that id (about 100 rules in
+ * style.css are scoped to it, the phone layout among them), and chat.js has
+ * to start cleanly without its page markup (it keeps its app-wide parts:
+ * mention toasts, unread badges, messageUser, renderRich). Then 'react'.
  */
 function isReactOwned(): boolean {
   return getShellRouteByPageId('chat')?.kind === 'react';
