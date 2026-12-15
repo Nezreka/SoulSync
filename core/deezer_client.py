@@ -1999,7 +1999,6 @@ class DeezerClient:
             logger.error(f"Error getting track {track_id}: {e}")
             return None
 
-    @rate_limited
     def get_track_preview_url(self, track_id) -> Optional[str]:
         """the track's 30s preview url, fresh from /track/{id}.
 
@@ -2008,6 +2007,7 @@ class DeezerClient:
         info = self.get_track_preview(track_id)
         return info['url'] if info else None
 
+    @rate_limited
     def get_track_preview(self, track_id) -> Optional[Dict[str, Any]]:
         """the track's fresh preview url and whether deezer marks the song
         explicit ({'url', 'explicit'}), from one /track/{id}; None when deezer
