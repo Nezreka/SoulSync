@@ -142,7 +142,8 @@
     max-width: 96vw;
     flex-wrap: wrap;
     justify-content: center;
-    border-radius: 1.25rem;
+    /* wrapped onto two rows it can't be a pill */
+    border-radius: var(--radius-card);
   }
   .idlePick select {
     max-width: 28vw;
