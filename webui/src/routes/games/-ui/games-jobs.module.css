@@ -1,0 +1,359 @@
+/* Games: collections indexed in place, the setup steps and their jobs
+   (#2766 #2768 #2770 #2773). Same grammar as games-import.module.css. */
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.spread {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.sub {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.muted {
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.mono {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* ── steps ─────────────────────────────────────────────────────────────── */
+
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.step {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px 6px 8px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-pill);
+  font-size: 12.5px;
+  color: var(--text-3);
+  counter-increment: step;
+}
+
+.step::before {
+  content: counter(step);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-circle);
+  background: var(--elev-a08);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.step[data-state='current'] {
+  border-color: var(--accent);
+  color: var(--text-1);
+}
+
+.step[data-state='current']::before {
+  background: var(--accent);
+  color: var(--bg-surface);
+}
+
+.step[data-state='done'] {
+  color: var(--fg-a70);
+}
+
+.next {
+  padding: 10px 14px;
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+  background: var(--elev-a04);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--fg-a85);
+}
+
+.input {
+  flex: 1 1 320px;
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-control);
+  background: var(--elev-a04);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13px;
+}
+
+.input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.select {
+  max-width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-sm);
+  background: var(--elev-a04);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+/* ── console review (#2770) ────────────────────────────────────────────── */
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--fg-a70);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.pill[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--text-1);
+  background: var(--elev-a08);
+}
+
+.pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.count {
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.tableWrap {
+  max-height: min(60vh, 640px);
+  overflow: auto;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-md);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.table th {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  padding: 8px 10px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--line-a10);
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line-a08);
+  vertical-align: middle;
+}
+
+.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.folderCell {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.stickyBar {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+
+.totals {
+  font-size: 12.5px;
+  color: var(--fg-a85);
+}
+
+.totals strong {
+  color: var(--text-1);
+}
+
+/* ── a job: progress and report (#2766 #2773) ──────────────────────────── */
+
+.job {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-card);
+  background: var(--elev-a035);
+}
+
+.bar {
+  height: 8px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--elev-a08);
+}
+
+.barFill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  transition: width var(--dur-fast);
+}
+
+.bar[data-indeterminate='true'] .barFill {
+  width: 30%;
+  opacity: 0.5;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 8px;
+}
+
+.fact {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-md);
+  background: var(--elev-a04);
+}
+
+.factValue {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.factLabel {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.details summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  color: var(--fg-a85);
+}
+
+.samples {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+/* ── saved collections (#2774) ─────────────────────────────────────────── */
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-card);
+  background: var(--elev-a035);
+}
+
+@media (max-width: 768px) {
+  .hideNarrow {
+    display: none;
+  }
+
+  .stickyBar {
+    padding: 8px 10px;
+  }
+}

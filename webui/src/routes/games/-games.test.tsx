@@ -146,11 +146,17 @@ describe('games routes', () => {
       counts: { imported: 0, already_present: 0, skipped: 0, failed: 0 },
     });
 
+    vi.spyOn(gamesApi, 'fetchGamesJobs').mockResolvedValue({ jobs: [] });
+    window.localStorage.removeItem('games.import.mode');
+
     renderGamesRoute(['/games/import']);
 
     await waitFor(() => {
       expect(screen.getByRole('heading', { name: 'Import' })).toBeInTheDocument();
     });
+    // #2768: the two ways in come first; organizing new games is one of them
+    expect(screen.queryByLabelText('System')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Organize new games into my library/ }));
     const select = screen.getByLabelText('System') as HTMLSelectElement;
     // M3: the old "Auto-detect system" option promised detection that
     // does not exist; the picker names the system, starting at SNES.

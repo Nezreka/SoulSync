@@ -83,9 +83,16 @@ def parse_exclusions(raw: str | Iterable[str] | None) -> tuple[set[str], set[str
     return dirs, exts, globs
 
 
-def iter_rom_files(root: str | Path, exclusions: str | Iterable[str] | None = None) -> Iterator[Path]:
+def iter_rom_files(
+    root: str | Path,
+    exclusions: str | Iterable[str] | None = None,
+    *,
+    errors: list[str] | None = None,
+) -> Iterator[Path]:
     """every file under ``root`` a ROM scan should open, sorted, pruning
-    excluded folders before descending (a single file is yielded as is)"""
+    excluded folders before descending (a single file is yielded as is).
+    ``errors`` collects the folders that couldn't be listed (permission,
+    I/O, a stale network handle): without it they're skipped silently"""
     root = Path(root)
     if root.is_file():
         yield root
@@ -94,7 +101,12 @@ def iter_rom_files(root: str | Path, exclusions: str | Iterable[str] | None = No
         return
     user_dirs, user_exts, user_globs = parse_exclusions(exclusions)
     found: list[Path] = []
-    for dirpath, dirnames, filenames in os.walk(root):
+    def onerror(err: OSError) -> None:
+        if errors is not None:
+            where = os.path.relpath(err.filename, root) if err.filename else "."
+            errors.append(f"{where.replace(os.sep, '/')}: {err.strerror or err}")
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=onerror):
         rel_dir = os.path.relpath(dirpath, root).replace(os.sep, "/")
         rel_dir = "" if rel_dir == "." else rel_dir + "/"
         dirnames[:] = [
@@ -111,6 +123,10 @@ def iter_rom_files(root: str | Path, exclusions: str | Iterable[str] | None = No
             if any(fnmatch.fnmatch(rel, g) for g in user_globs):
                 continue
             path = Path(dirpath) / name
-            if path.is_file():
-                found.append(path)
+            try:
+                if path.is_file():
+                    found.append(path)
+            except OSError as err:  # a stale handle or an I/O error on one file
+                if errors is not None:
+                    errors.append(f"{(rel_dir + name)}: {err.strerror or err}")
     yield from sorted(found)

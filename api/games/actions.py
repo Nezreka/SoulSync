@@ -157,6 +157,14 @@ def register_routes(bp):
 
         job = get_job(job_id)
         if job is None:
+            # an index job lives in the database now (#2766)
+            from core.games import jobs
+
+            from . import get_games_library
+
+            durable = jobs.get_job(get_games_library(), job_id)
+            if durable is not None:
+                return jsonify(durable)
             return jsonify({"error": "that scan is gone (the server restarted): start it again"}), 404
         return jsonify(job.public(with_result=job.status == "done"))
 
@@ -173,19 +181,23 @@ def register_routes(bp):
     @bp.route("/dats/sync/<job_id>", methods=["GET"])
     @admin_only
     def games_dats_sync_job(job_id: str):
-        from core.games.dat_jobs import get_job
+        from core.games import jobs
 
-        job = get_job(job_id)
+        from . import get_games_library
+
+        job = jobs.get_job(get_games_library(), job_id, with_report=False)
         if job is None:
-            return jsonify({"error": "that sync is gone (the server restarted)"}), 404
+            return jsonify({"error": "that sync is gone"}), 404
         return jsonify(job)
 
     @bp.route("/library/index-in-place", methods=["POST"])
     @admin_only
     def games_index_in_place():
         """record a collection's verified roms where they sit, read-only
-        (#2738 #2739). a job followed at /import/scan/<job_id>"""
-        from core.games.scan_jobs import start_index
+        (#2738 #2739). the folder's saved collection is indexed as a durable
+        job (#2766), followed at /jobs/<job_id>"""
+        from core.games import jobs
+        from core.games.game_collections import get_or_create
 
         from . import get_games_library, json_object_body
 
@@ -197,8 +209,9 @@ def register_routes(bp):
             return jsonify({"error": "pick the collection's folder"}), 400
         if not Path(root).is_dir():
             return jsonify({"error": f"not a folder: {root}"}), 400
-        job = start_index(get_games_library(), root)
-        return jsonify(job.public(with_result=False)), 202
+        library = get_games_library()
+        job = jobs.start_index(library, get_or_create(library, root))
+        return jsonify(job), 202
 
     @bp.route("/platforms/detect", methods=["POST"])
     @admin_only
@@ -232,7 +245,7 @@ def register_routes(bp):
         force = bool(body.get("force", False))
         if body.get("background") or isinstance(body.get("systems"), list):
             # several catalogs: a job with a row per console (#2742)
-            from core.games.dat_jobs import start_sync
+            from core.games.jobs import start_dat_sync
             from core.games.systems import SYSTEM_SPECS
 
             known = [spec.code for spec in SYSTEM_SPECS]
@@ -242,7 +255,7 @@ def register_routes(bp):
             wanted = [str(c) for c in wanted if str(c) in known]
             if not wanted:
                 return jsonify({"error": "pick at least one supported console"}), 400
-            return jsonify(start_sync(get_games_library(), wanted, force=force)), 202
+            return jsonify(start_dat_sync(get_games_library(), wanted, force=force)), 202
         try:
             res = get_games_library().sync_dats(system=system, force=force)
         except ValueError as err:

@@ -196,6 +196,53 @@ def _candidates_from_json(payload: str) -> list[HashedCandidate]:
     return out
 
 
+def identify_path(
+    db: GamesDatabase,
+    system_id: int,
+    system: str,
+    path: Path,
+    cached: tuple[int, int, str] | None = None,
+) -> tuple[list[ScanResult], tuple[str, str, int, int, str] | None, bool]:
+    """identify one file: (its results, a scan-cache row to store or None,
+    whether its stored hashes were reused). ``cached`` is the file's
+    scan-cache entry (size, mtime_ns, payload), used only while the file's
+    size and modified time are unchanged (#2735)"""
+    try:
+        st = path.stat()
+    except OSError:
+        st = None
+    candidates: list[HashedCandidate] | None = None
+    failures: list[tuple[str, str]] = []
+    reused = False
+    fresh_row = None
+    if st is not None and cached is not None and cached[0] == st.st_size and cached[1] == st.st_mtime_ns:
+        try:
+            candidates = _candidates_from_json(cached[2])
+            reused = True
+        except (TypeError, ValueError, KeyError):
+            candidates = None
+    if candidates is None:
+        candidates, failures = hash_candidate(path, system)
+        # a failed read or an unchecked disc is tried again next time
+        if st is not None and candidates and not failures and not any(c.unchecked for c in candidates):
+            fresh_row = (str(path), system, st.st_size, st.st_mtime_ns, _candidates_to_json(candidates))
+    results: list[ScanResult] = []
+    if not candidates and not failures:
+        results.append(ScanResult(
+            path=path, entry_name=path.name, status=STATUS_UNKNOWN,
+            reason="file could not be read or hashed",
+        ))
+    else:
+        for candidate in candidates:
+            results.append(_identify_candidate(db, system_id, path, candidate))
+        for entry_name, failure_reason in failures:
+            results.append(ScanResult(
+                path=path, entry_name=entry_name, status=STATUS_UNKNOWN,
+                reason=f"file could not be read or hashed: {failure_reason}",
+            ))
+    return results, fresh_row, reused
+
+
 def scan_folder(
     db: GamesDatabase,
     folder: str | Path,
@@ -234,40 +281,14 @@ def scan_folder(
         if should_stop is not None and should_stop():
             db.scan_cache_put(fresh)
             raise ScanCancelled(f"cancelled after {done - 1} of {total} files")
-        try:
-            st = path.stat()
-        except OSError:
-            st = None
-        hit = cached.get(str(path))
-        candidates: list[HashedCandidate] | None = None
-        failures: list[tuple[str, str]] = []
-        if st is not None and hit is not None and hit[0] == st.st_size and hit[1] == st.st_mtime_ns:
-            try:
-                candidates = _candidates_from_json(hit[2])
-                hits += 1
-            except (TypeError, ValueError, KeyError):
-                candidates = None
-        if candidates is None:
-            candidates, failures = hash_candidate(path, system)
-            # a failed read or an unchecked disc is tried again next time
-            if st is not None and candidates and not failures and not any(c.unchecked for c in candidates):
-                fresh.append((str(path), system, st.st_size, st.st_mtime_ns, _candidates_to_json(candidates)))
-                if len(fresh) >= 200:
-                    db.scan_cache_put(fresh)
-                    fresh = []
-        if not candidates and not failures:
-            results.append(ScanResult(
-                path=path, entry_name=path.name, status=STATUS_UNKNOWN,
-                reason="file could not be read or hashed",
-            ))
-        else:
-            for candidate in candidates:
-                results.append(_identify_candidate(db, system_id, path, candidate))
-            for entry_name, failure_reason in failures:
-                results.append(ScanResult(
-                    path=path, entry_name=entry_name, status=STATUS_UNKNOWN,
-                    reason=f"file could not be read or hashed: {failure_reason}",
-                ))
+        found, fresh_row, reused = identify_path(db, system_id, system, path, cached.get(str(path)))
+        results.extend(found)
+        hits += int(reused)
+        if fresh_row is not None:
+            fresh.append(fresh_row)
+            if len(fresh) >= 200:
+                db.scan_cache_put(fresh)
+                fresh = []
         if progress is not None:
             progress(done, total)
     db.scan_cache_put(fresh)
