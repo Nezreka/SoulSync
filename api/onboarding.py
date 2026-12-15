@@ -140,6 +140,10 @@ def _profile_count() -> int:
 # slskd is asked about its shares at most this often while the answer is no
 _SHARES_RECHECK_SECONDS = 120
 _shares_checked_at = 0.0
+# the clock the shares re-check reads: its own name, so a test can fake it
+# without faking time.monotonic for every thread in the process (a worker
+# another test left running ate the fake clock's values in CI)
+_monotonic = time.monotonic
 
 
 def _slskd_shares_now() -> bool:
@@ -150,7 +154,7 @@ def _slskd_shares_now() -> bool:
     if 'slskd_shares' in done:
         return True
     url = config_manager.get('soulseek.slskd_url', '') or ''
-    now = time.monotonic()
+    now = _monotonic()
     if not url or now - _shares_checked_at < _SHARES_RECHECK_SECONDS:
         return False
     _shares_checked_at = now
