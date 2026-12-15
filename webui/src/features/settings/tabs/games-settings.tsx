@@ -65,6 +65,10 @@ interface GamesSettingsSnapshot {
   biosFolder: string | null;
   chdman: GamesChdmanStatus | null;
   installingCore: string | null;
+  /** a bulk install / update, one row per core (#2746) */
+  coreBulk:
+    | { id: string; status: 'waiting' | 'installing' | 'done' | 'failed'; error?: string }[]
+    | null;
   lastBiosUpload: GamesBiosUploadResult | null;
 }
 
@@ -84,6 +88,7 @@ const initial: GamesSettingsSnapshot = {
   biosFolder: null,
   chdman: null,
   installingCore: null,
+  coreBulk: null,
   lastBiosUpload: null,
 };
 
@@ -166,19 +171,58 @@ function createGamesSettingsStore() {
     }
   }
 
+  async function installOne(coreId: string): Promise<void> {
+    const res = await fetch(appURL(`/api/games/cores/${encodeURIComponent(coreId)}/install`), {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    if (!res.ok) {
+      const errBody = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errBody.error || 'Core download failed.');
+    }
+  }
+
+  /** several cores, one after another: each keeps its own result, a failure
+   * never undoes or stops the others (#2746) */
+  async function installCores(ids: string[]): Promise<void> {
+    if (ids.length === 0 || state.coreBulk?.some((r) => r.status === 'installing')) return;
+    let rows: NonNullable<GamesSettingsSnapshot['coreBulk']> = ids.map((id) => ({
+      id,
+      status: 'waiting',
+    }));
+    set({ coreBulk: rows });
+    for (const id of ids) {
+      rows = rows.map((r) => (r.id === id ? { ...r, status: 'installing' } : r));
+      set({ coreBulk: rows, installingCore: id });
+      try {
+        await installOne(id);
+        rows = rows.map((r) => (r.id === id ? { ...r, status: 'done' } : r));
+      } catch (err) {
+        rows = rows.map((r) =>
+          r.id === id
+            ? { ...r, status: 'failed', error: err instanceof Error ? err.message : 'failed' }
+            : r,
+        );
+      }
+      set({ coreBulk: rows });
+    }
+    set({ installingCore: null });
+    const failed = rows.filter((r) => r.status === 'failed').length;
+    window.showToast?.(
+      failed
+        ? `${rows.length - failed} of ${rows.length} cores installed, ${failed} failed.`
+        : `${rows.length} cores installed.`,
+      failed ? 'error' : 'success',
+    );
+    await load(true);
+  }
+
   async function installCore(coreId: string): Promise<void> {
     set({ installingCore: coreId });
     try {
-      const res = await fetch(appURL(`/api/games/cores/${encodeURIComponent(coreId)}/install`), {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        body: '{}',
-      });
-      if (!res.ok) {
-        const errBody = (await res.json().catch(() => ({}))) as { error?: string };
-        throw new Error(errBody.error || 'Core download failed.');
-      }
+      await installOne(coreId);
       window.showToast?.(`Installed core ${coreId}.`, 'success');
       await load(true);
     } catch (err) {
@@ -312,6 +356,7 @@ function createGamesSettingsStore() {
     load,
     save,
     installCore,
+    installCores,
     removeCore,
     uploadBios,
     organizeBios,
@@ -1583,6 +1628,7 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
   const [coreFilter, setCoreFilter] = useState<'all' | 'installed' | 'missing'>('all');
+  const [picked, setPicked] = useState<Set<string>>(() => new Set());
 
   if (!open) return null;
 
@@ -1911,6 +1957,89 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
         }
       >
         <div style={{ padding: '12px 16px 16px' }}>
+          {snap.cores.length > 0
+            ? (() => {
+                // several at once (#2746): install skips what's installed,
+                // update only touches what is
+                const compatible = snap.cores.filter((c) => c.arch_supported);
+                const toInstall = compatible.filter(
+                  (c) => picked.has(c.core_id) && c.status === 'missing',
+                );
+                const toUpdate = compatible.filter(
+                  (c) => picked.has(c.core_id) && c.status !== 'missing',
+                );
+                const bulk = snap.coreBulk;
+                const running = Boolean(bulk?.some((r) => r.status === 'installing'));
+                const failed = bulk?.filter((r) => r.status === 'failed') ?? [];
+                const done = bulk?.filter((r) => r.status === 'done').length ?? 0;
+                return (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      gap: 8,
+                      marginBottom: 12,
+                    }}
+                  >
+                    <Btn
+                      small
+                      kind="ghost"
+                      disabled={running}
+                      onClick={() =>
+                        setPicked(
+                          picked.size === compatible.length
+                            ? new Set()
+                            : new Set(compatible.map((c) => c.core_id)),
+                        )
+                      }
+                    >
+                      {picked.size === compatible.length
+                        ? 'Clear selection'
+                        : 'Select all compatible'}
+                    </Btn>
+                    <Btn
+                      small
+                      kind="primary"
+                      disabled={running || toInstall.length === 0}
+                      onClick={() =>
+                        void gamesSettingsStore.installCores(toInstall.map((c) => c.core_id))
+                      }
+                    >
+                      Install selected ({toInstall.length})
+                    </Btn>
+                    <Btn
+                      small
+                      disabled={running || toUpdate.length === 0}
+                      title="Battery saves are kept. An Instant Resume state from the old version may not load in the new one."
+                      onClick={() =>
+                        void gamesSettingsStore.installCores(toUpdate.map((c) => c.core_id))
+                      }
+                    >
+                      Update selected ({toUpdate.length})
+                    </Btn>
+                    {bulk ? (
+                      <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                        {running
+                          ? `Installing ${done + failed.length + 1} of ${bulk.length}…`
+                          : `${done} of ${bulk.length} done${failed.length ? `, ${failed.length} failed: ${failed.map((f) => `${f.id} (${f.error})`).join(', ')}` : ''}`}
+                      </span>
+                    ) : null}
+                    {!running && failed.length ? (
+                      <Btn
+                        small
+                        kind="ghost"
+                        onClick={() =>
+                          void gamesSettingsStore.installCores(failed.map((f) => f.id))
+                        }
+                      >
+                        Retry failed
+                      </Btn>
+                    ) : null}
+                  </div>
+                );
+              })()
+            : null}
           {snap.cores.length === 0 ? (
             <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
               Fetching available libretro cores from this server…
@@ -1991,6 +2120,29 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
                             <span className={biosStyles.mono}>libretro buildbot</span>
                           )}
                           <div className={biosStyles.coreActions}>
+                            {core.arch_supported ? (
+                              <label
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: 4,
+                                  fontSize: 12,
+                                }}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={picked.has(core.core_id)}
+                                  onChange={(e) => {
+                                    const next = new Set(picked);
+                                    if (e.target.checked) next.add(core.core_id);
+                                    else next.delete(core.core_id);
+                                    setPicked(next);
+                                  }}
+                                  aria-label={`Select ${core.display_name}`}
+                                />
+                                Select
+                              </label>
+                            ) : null}
                             <Btn
                               small
                               kind={isInstalled ? undefined : 'primary'}
