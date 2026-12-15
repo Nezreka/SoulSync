@@ -68,3 +68,19 @@ export function roomsMatching(rooms: readonly AvailableRoom[], filter: string): 
   const f = filter.trim().toLowerCase();
   return rooms.filter((r) => !r.private && (!f || r.name.toLowerCase().includes(f))).slice(0, 200);
 }
+
+/** who wears which avatar: chat.js's cache of faces seen before, then this room's lines */
+export function avatarsFrom(
+  msgs: readonly { username?: string; av?: number }[],
+  cached: Readonly<Record<string, unknown>> = {},
+): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [u, id] of Object.entries(cached)) {
+    const n = Number(id);
+    if (n > 0) out[u] = n;
+  }
+  for (const m of msgs) if (m.username && m.av && m.av > 0) out[m.username] = m.av;
+  return out;
+}
+
+export type SocialTab = 'friends' | 'blocked' | 'bookmarks';

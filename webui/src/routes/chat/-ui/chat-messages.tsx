@@ -86,7 +86,7 @@ export interface LineHandlers {
   onShareWanted?: (card: import('../-chat.share').WantedCardInfo) => void;
 }
 
-function Avatar({ user, av }: { user: string; av?: number }) {
+export function Avatar({ user, av }: { user: string; av?: number }) {
   if (av && av > 0) {
     return (
       <span className="chat-avatar chat-avatar--img" aria-hidden="true">

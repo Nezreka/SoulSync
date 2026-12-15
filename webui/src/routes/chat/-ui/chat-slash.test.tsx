@@ -184,6 +184,19 @@ describe('slash commands, now playing and wanted', () => {
     expect(api.send.mock.calls[0]![0]).toMatchObject({ message: '/np', plain: true });
   });
 
+  it('/blocklist opens the lists on Blocked', async () => {
+    renderAs('amy');
+    const b = await box();
+    type(b, '/blocklist');
+    fireEvent.keyDown(b, { key: 'Enter' });
+    const drawer = screen.getByRole('dialog', { name: 'Social & Lists' });
+    expect(
+      within(drawer)
+        .getByRole('tab', { name: /Blocked/ })
+        .getAttribute('aria-selected'),
+    ).toBe('true');
+  });
+
   it('/gif opens the GIF search with the words in it', async () => {
     renderAs('amy');
     const b = await box();

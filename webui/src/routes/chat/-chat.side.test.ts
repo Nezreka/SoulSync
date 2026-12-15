@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { quietUnread, roomsMatching, visibleConvos, withDm } from './-chat.side';
+import { avatarsFrom, quietUnread, roomsMatching, visibleConvos, withDm } from './-chat.side';
 
 describe('sidebar choices', () => {
   it('a muted channel loses its badge, the rest keep theirs', () => {
@@ -34,5 +34,15 @@ describe('sidebar choices', () => {
     expect(roomsMatching(rooms, 'INDIE').map((r) => r.name)).toEqual(['Indie', 'indie-rock']);
     expect(roomsMatching(rooms, '')).toHaveLength(200);
     expect(roomsMatching(rooms, 'secret')).toEqual([]);
+  });
+
+  it("faces come from chat.js's cache, then the room's own lines", () => {
+    expect(
+      avatarsFrom([{ username: 'amy', av: 12 }, { username: 'bob' }, { username: 'cat', av: 0 }], {
+        amy: 3,
+        dan: '7',
+        eve: 'x',
+      }),
+    ).toEqual({ amy: 12, dan: 7 });
   });
 });

@@ -33,7 +33,15 @@ import {
 } from '../-chat.music';
 import { chatProtocol } from '../-chat.protocol';
 import { offerFiles, offerFrom, offerPayload, type ShareOffer } from '../-chat.share';
-import { CHAN_MUTED_KEY, HIDDEN_DMS_KEY, quietUnread, visibleConvos, withDm } from '../-chat.side';
+import {
+  avatarsFrom,
+  CHAN_MUTED_KEY,
+  HIDDEN_DMS_KEY,
+  quietUnread,
+  visibleConvos,
+  withDm,
+  type SocialTab,
+} from '../-chat.side';
 import { availableCommands, SHRUG } from '../-chat.slash';
 import { problemShown, reconnecting } from '../-chat.store';
 import { store, useChat, type UseChatOptions } from '../-use-chat';
@@ -45,6 +53,7 @@ import { PollCard } from './chat-poll';
 import { ChatRoomBrowser } from './chat-rooms';
 import { ChatSettings } from './chat-settings';
 import { ChatShareSheet } from './chat-share';
+import { ChatSocial } from './chat-social';
 import { uploadedMeta } from './chat-tools';
 import { ChatUserCard } from './chat-user-card';
 import { ChatWanted } from './chat-wanted';
@@ -105,6 +114,12 @@ async function probeArt(np: NowPlayingMeta, api: Pick<typeof chatApi, 'metaSearc
   if (!np.al && found.al) np.al = found.al;
 }
 
+const SOCIAL_NAV: readonly [SocialTab, string, string][] = [
+  ['friends', '⭐', 'Friends'],
+  ['blocked', '🚫', 'Blocklist'],
+  ['bookmarks', '📚', 'Bookmarks'],
+];
+
 export function ChatPage() {
   useReactPageShell('chat');
   return <ChatView />;
@@ -140,6 +155,8 @@ export function ChatView(props: {
   const [cardUser, setCardUser] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [roomsOpen, setRoomsOpen] = useState(false);
+  // Friends / Blocklist / Bookmarks, on the tab it opened at
+  const [social, setSocial] = useState<SocialTab | null>(null);
   // this browser's quiet channels and closed DMs (chat.js keeps the same keys)
   const [mutedChans, setMutedChans] = useState(() => store.list(CHAN_MUTED_KEY));
   const [hiddenDms, setHiddenDms] = useState(() => store.list(HIDDEN_DMS_KEY));
@@ -159,6 +176,24 @@ export function ChatView(props: {
   const blocked = useMemo(() => store.list('chat_blocked'), [listsVersion]);
   const ignored = useMemo(() => store.list('chat_ignored'), [listsVersion]);
   const friends = useMemo(() => new Set(store.list('chat_friends')), [listsVersion]);
+  const socialCounts = useMemo(
+    () => ({
+      friends: store.list('chat_friends').length,
+      blocked: store.list('chat_blocked').length,
+      bookmarks: store.list('chat_peer_bookmarks').length,
+    }),
+    [listsVersion],
+  );
+  // faces for the social lists: chat.js's cache of who wore what, then this room
+  const avatars = useMemo(() => {
+    let cached: Record<string, unknown> = {};
+    try {
+      cached = JSON.parse(store.get('chat_avatar_cache') ?? '{}') as Record<string, unknown>;
+    } catch {
+      /* a bad cache is no faces, not a broken page */
+    }
+    return avatarsFrom(state.msgs, cached && typeof cached === 'object' ? cached : {});
+  }, [state.msgs]);
 
   const fold = useMemo(() => applyEdits(list), [list]);
   const view = useMemo(
@@ -458,6 +493,7 @@ export function ChatView(props: {
   if (state.canSend) {
     if (isRoom) {
       slashNames.add('browse').add('topic').add('shrug');
+      slashNames.add('friends').add('blocklist').add('bookmarks');
       // the board only folds a moderator's pin: anyone else's would do nothing
       if (isMod) slashNames.add('pin');
       if (cardsOk) slashNames.add('np').add('want').add('iso').add('poll').add('gif');
@@ -482,6 +518,15 @@ export function ChatView(props: {
         return true;
       case 'upload':
         composer.current?.openPanel('attach');
+        return true;
+      case 'friends':
+        setSocial('friends');
+        return true;
+      case 'blocklist':
+        setSocial('blocked');
+        return true;
+      case 'bookmarks':
+        setSocial('bookmarks');
         return true;
       case 'shrug':
         return `${arg ? `${arg} ` : ''}${SHRUG}`;
@@ -696,6 +741,27 @@ export function ChatView(props: {
           }}
         />
       ) : null}
+      {social ? (
+        <ChatSocial
+          tab={social}
+          online={state.users}
+          avatars={avatars}
+          onClose={() => setSocial(null)}
+          onChanged={() => setListsVersion((v) => v + 1)}
+          onUser={(n) => {
+            setSocial(null);
+            setCardUser(n);
+          }}
+          onBrowse={(n) => {
+            setSocial(null);
+            setBrowseUser(n);
+          }}
+          onMessage={(n) => {
+            setSocial(null);
+            actions.openPm(n);
+          }}
+        />
+      ) : null}
       {roomsOpen ? (
         <ChatRoomBrowser
           api={props.options?.api}
@@ -903,6 +969,24 @@ export function ChatView(props: {
                 })}
               </div>
             ) : null}
+            <div className="chat-social-nav-group">
+              {SOCIAL_NAV.map(([tab, icon, label]) => {
+                const n = socialCounts[tab];
+                return (
+                  <button
+                    key={tab}
+                    type="button"
+                    className="chat-social-nav-btn"
+                    title={`Open ${label}`}
+                    onClick={() => setSocial(tab)}
+                  >
+                    <span className="chat-social-nav-icon">{icon}</span>
+                    <span className="chat-social-nav-text">{label}</span>
+                    {n ? <span className="chat-social-nav-badge">{n}</span> : null}
+                  </button>
+                );
+              })}
+            </div>
             <div className="chat-side-label-row">
               <div className="chat-side-label">Direct Messages</div>
             </div>

@@ -173,3 +173,40 @@
   align-items: center;
   gap: 8px;
 }
+
+/* Friends / Blocklist / Bookmarks rows: chat.js sized these inline */
+.socialAv {
+  width: 36px;
+  height: 36px;
+  font-size: 13px;
+}
+
+.socialAv > :global(.chat-avatar) {
+  width: 100%;
+  height: 100%;
+  margin-top: 0;
+}
+
+/* the name opens their card: a real button, dressed as the name */
+.socialName {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  text-align: left;
+}
+
+.socialEmptyIcon {
+  font-size: 32px;
+  margin-bottom: 8px;
+  opacity: 0.8;
+}
+
+.socialEmptyTitle {
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--text-1);
+  margin-bottom: 4px;
+}
