@@ -291,6 +291,7 @@ def install(config_manager: Any = None) -> None:
 FINDINGS_SAFE_ON_READ_ONLY = frozenset({
     "incomplete_album", "missing_discography_release", "dead_file", "stale_index_path",
     "artist_merged_by_mistake", "artist_merge_made", "artist_merge_doubt", "canonical_version",
+    "provider_id_mismatch",
     "unknown_artist",
 })
 

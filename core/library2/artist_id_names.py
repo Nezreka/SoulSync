@@ -291,7 +291,8 @@ def belongs_elsewhere(conn, holder_name: Any, provider: Any, provider_id: Any,
     or was told). Any of them the holder could be (spelling aside, billed
     inside a collab, a longer billing) settles it as theirs. ``download_names``:
     the names one download pairs the id with, where the wrong pairing is the
-    one that agrees; each is only weighed as possible proof.
+    one that agrees. Each is weighed as proof: one that is someone else is
+    the download itself saying whose id it is.
 
     Proof is a name that is a production's group credit while the holder
     isn't one, or one of the provider's credit lists naming the two apart.
@@ -313,6 +314,13 @@ def belongs_elsewhere(conn, holder_name: Any, provider: Any, provider_id: Any,
     candidates = names + [n for n in download if not could_be(n, holder_name, conn)]
     for n in candidates:
         if is_ensemble_credit(n):
+            return n
+    # one download pairing the id with someone else is that download's own
+    # word: the same provider, at the same moment, naming the id's artist.
+    # the album credit "Alan Menken" with 2912 beside the song by "Ship's
+    # Chorus" (#2784)
+    for n in download:
+        if not could_be(n, holder_name, conn) and not any(could_be(n, h, conn) for h in holder_names):
             return n
     if conn is not None and provider and candidates:
         apart = _credited_apart(conn, provider, str(provider_id), holder_name)
@@ -814,6 +822,105 @@ def sweep_heal(conn, *, fetch_name=None, should_stop=None) -> Dict[str, Any]:
                                     should_stop=should_stop)
 
 
+# ---------------------------------------------------------------------------
+# the Provider ID Check repair job (#2786): findings a person decides
+# ---------------------------------------------------------------------------
+
+def provider_id_findings(conn, *, fetch_name: Optional[Callable[[str, str], Optional[str]]] = None,
+                         fetch_limit: int = 50,
+                         should_stop: Optional[Callable[[], bool]] = None,
+                         artist_ids: Optional[Iterable[int]] = None) -> List[Dict[str, Any]]:
+    """Every stored artist id the provider calls by a name the artist could
+    not be (spelling, an alias, its alias group, a collab or longer billing
+    all count as theirs). The provider's name comes from what the library
+    stored with the id; ``fetch_name`` asks Deezer about a deezer id with
+    none (at most ``fetch_limit`` asks, each remembered for a day, and the
+    answer kept in the metadata cache by the client).
+
+    Unlike the heal this is for a person to judge, so a plain mismatch is a
+    finding ("Alan Menken"'s 2912 on "Ship's Chorus"); ``proof`` says when
+    the library can prove it too. A renamed artist or a library spelling
+    ("mgk") is dismissed as theirs. Nothing is changed here."""
+    out: List[Dict[str, Any]] = []
+    asked = {"n": 0}
+    sql = ("SELECT id, name, spotify_id, musicbrainz_id, external_ids FROM lib2_artists "
+           "WHERE (spotify_id IS NOT NULL AND spotify_id <> '') "
+           "OR (external_ids IS NOT NULL AND external_ids NOT IN ('', '{}'))")
+    params: List[Any] = []
+    if artist_ids is not None:
+        wanted = sorted({int(i) for i in artist_ids})
+        if not wanted:
+            return out
+        sql = ("SELECT id, name, spotify_id, musicbrainz_id, external_ids FROM lib2_artists "
+               f"WHERE id IN ({','.join('?' for _ in wanted)})")  # noqa: S608 - placeholders only
+        params = wanted
+    for artist_id, name, spotify_id, mbid, external in conn.execute(sql, params).fetchall():
+        if should_stop is not None and should_stop():
+            break
+        name = str(name or "")
+        if not _fold(name):
+            continue
+        group = [name] + _alias_group_names(conn, int(artist_id))
+        for provider, provider_id in _row_ids(spotify_id, mbid, external).items():
+            names = stored_id_names(conn, provider, provider_id)
+            key = (provider, provider_id)
+            if (not names and fetch_name is not None and provider == "deezer"
+                    and asked["n"] < fetch_limit
+                    and time.monotonic() - _asked.get(key, -_ASKED_TTL) >= _ASKED_TTL):
+                asked["n"] += 1
+                _asked[key] = time.monotonic()
+                try:
+                    got = fetch_name(provider, provider_id)
+                except Exception as exc:  # noqa: BLE001 - unanswered: nothing to say
+                    logger.debug("provider name for %s:%s not fetched: %s", provider, provider_id, exc)
+                    got = None
+                names = [str(got).strip()] if got and str(got).strip() else []
+            if not names or any(could_be(n, h, conn) for n in names for h in group):
+                continue
+            proof = belongs_elsewhere(conn, name, provider, provider_id, names,
+                                      holder_id=int(artist_id))
+            other = None
+            try:
+                key_name = _fold(names[0])
+                row = conn.execute(
+                    "SELECT id, name FROM lib2_artists WHERE name_key = ? AND id <> ? "
+                    "AND canonical_artist_id IS NULL ORDER BY id LIMIT 1",
+                    (key_name, int(artist_id))).fetchone()
+                other = (int(row[0]), str(row[1])) if row else None
+            except Exception:  # noqa: BLE001
+                other = None
+            out.append({"artist_id": int(artist_id), "artist_name": name, "provider": provider,
+                        "provider_id": provider_id, "provider_name": names[0],
+                        "proof": proof, "other_artist_id": other[0] if other else None,
+                        "other_artist_name": other[1] if other else None})
+    return out
+
+
+def remove_provider_id(conn, artist_id: int, provider: str, provider_id: str, *,
+                       move_to: Optional[int] = None, actor: str = "repair:provider_id_check") -> Dict[str, Any]:
+    """The fix a person applies: take ``provider_id`` off the artist (the
+    same clear as Unmatch, recorded in the id history, and the artist looked
+    up again by name), and give it to ``move_to`` when that artist holds no
+    id from this provider. Only while the artist still holds that id."""
+    from core.library2.match_status import set_library_v2_match
+    row = conn.execute("SELECT spotify_id, musicbrainz_id, external_ids FROM lib2_artists WHERE id=?",
+                       (int(artist_id),)).fetchone()
+    if row is None:
+        raise LookupError("The artist no longer exists")
+    if _row_ids(row[0], row[1], row[2]).get(provider) != str(provider_id):
+        raise LookupError("The artist no longer holds that id")
+    set_library_v2_match(conn, "artist", int(artist_id), provider, None, actor=actor, ask_again=True)
+    moved = None
+    if move_to:
+        other = conn.execute("SELECT spotify_id, musicbrainz_id, external_ids FROM lib2_artists WHERE id=?",
+                             (int(move_to),)).fetchone()
+        if other is not None and not _row_ids(other[0], other[1], other[2]).get(provider):
+            set_library_v2_match(conn, "artist", int(move_to), provider, str(provider_id),
+                                 actor=actor, steal=True)
+            moved = int(move_to)
+    return {"removed": True, "moved_to": moved}
+
+
 def deezer_artist_name(provider: str, provider_id: str) -> Optional[str]:
     """The provider's name for an artist id, for the sweep's lazy check.
     Deezer only: its public api needs no account, and its client keeps the
@@ -833,4 +940,5 @@ def deezer_artist_name(provider: str, provider_id: str) -> Optional[str]:
 
 __all__ = ["FETCH_LIMIT", "belongs_elsewhere", "could_be", "deezer_artist_name", "distinct_markers", "download_id_names",
            "heal_misnamed_artist_ids", "holder_fits_credit", "id_fits_name", "id_names_fit_credits",
-           "is_ensemble_credit", "names_agree", "stored_id_names", "sweep_heal"]
+           "is_ensemble_credit", "names_agree", "provider_id_findings", "remove_provider_id",
+           "stored_id_names", "sweep_heal"]

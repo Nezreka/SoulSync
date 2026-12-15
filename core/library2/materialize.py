@@ -85,8 +85,12 @@ def materialize_track_intent(
     artist_identity = artist_provider_id or artist_spotify_id
     album_identity = album_provider_id or album_spotify_id
     track_identity = track_provider_id or track_spotify_id
+    # the album artist's id paired with their own name is this download's
+    # word on whose id it is (#2784)
+    id_names = ([album_artist_name] if artist_identity and album_artist_name
+                and str(album_artist_provider_id or "") == str(artist_identity) else [])
     artist_id = find_or_create_artist(conn, artist_name, spotify_id=artist_identity,
-                                      source=source)
+                                      source=source, id_names=id_names)
     if artist_id is None:
         raise ValueError(f"could not resolve or create artist {artist_name!r}")
 

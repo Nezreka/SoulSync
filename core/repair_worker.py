@@ -184,6 +184,8 @@ FINDING_TYPE_META = {
                                  'confirm': 'The merged artist comes back with its albums, credits and ids, and the two are never merged again.'},
     'artist_merge_doubt':       {'label': 'Same Artist?', 'verb': 'Merge Artists',
                                  'confirm': 'The two become one artist. The merge is recorded and can be undone from Artist Merge Review.'},
+    'provider_id_mismatch':     {'label': 'Wrong Provider ID', 'verb': 'Remove ID',
+                                 'confirm': 'The id comes off this artist, the same as Unmatch, and goes to the library artist of the provider\'s name when there is one without an id from that provider. Nothing on disk is touched.'},
     'artist_merged_by_mistake': {'label': 'Merged by Mistake', 'verb': 'Split Artists',
                                  'confirm': 'The listed albums move to an artist of the other name. Nothing on disk is touched.'},
     'compilation_track_origin': {'label': 'Compilation Songs', 'verb': 'Move to Original Albums',
@@ -4347,6 +4349,7 @@ class RepairWorker:
             'compilation_track_origin': self._fix_compilation_track_origin,
             'artist_merge_made': self._fix_artist_merge_made,
             'artist_merge_doubt': self._fix_artist_merge_doubt,
+            'provider_id_mismatch': self._fix_provider_id_mismatch,
             'artist_merged_by_mistake': self._fix_artist_merged_by_mistake,
             'path_mismatch': self._fix_path_mismatch,
             'missing_lossy_copy': self._fix_missing_lossy_copy,
@@ -7656,6 +7659,28 @@ class RepairWorker:
             done = artist_merges.undo(conn, int(merge_id))
             return {'success': True, 'action': 'merge_undone',
                     'message': f"{done['name']} is its own artist again, with {done['albums']} album(s) back"}
+        return self._artist_merge_change(change)
+
+    def _fix_provider_id_mismatch(self, entity_type, entity_id, file_path, details):
+        """Take a provider id off the artist the provider doesn't call by
+        that name (#2786), and give it to the library artist it names."""
+        details = details or {}
+        artist_id = _lib2_id(entity_id) or details.get('artist_id')
+        provider, provider_id = details.get('provider'), details.get('provider_id')
+        if not artist_id or not provider or not provider_id:
+            return {'success': False, 'error': 'No id in finding'}
+
+        def change(conn):
+            from core.library2.artist_id_names import remove_provider_id
+            from core.library2.artist_merges import MergeUndoError
+            try:
+                done = remove_provider_id(conn, int(artist_id), str(provider), str(provider_id),
+                                          move_to=details.get('other_artist_id'))
+            except LookupError as exc:
+                raise MergeUndoError(str(exc)) from exc
+            moved = (f", now on {details.get('other_artist_name')}" if done['moved_to'] else '')
+            return {'success': True, 'action': 'provider_id_removed',
+                    'message': f"{provider} id {provider_id} taken off {details.get('artist_name')}{moved}"}
         return self._artist_merge_change(change)
 
     def _fix_artist_merge_doubt(self, entity_type, entity_id, file_path, details):

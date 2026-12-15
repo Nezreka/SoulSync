@@ -268,6 +268,22 @@ def _conflicting_provider_id(row, namespace: Optional[str],
     return bool(held) and held != provider_id
 
 
+def _user_cleared(conn, artist_id: int, service: Optional[str]) -> bool:
+    """the user cleared this artist's match for ``service`` (Clear match):
+    a download never puts an id there again on its own (#2786)"""
+    if not service:
+        return False
+    try:
+        from core.library2.match_status import _CLEARED_DETAIL
+        row = conn.execute(
+            "SELECT status, detail FROM lib2_provider_attempts "
+            "WHERE entity_type='artist' AND entity_id=? AND service=?",
+            (int(artist_id), str(service))).fetchone()
+    except Exception:  # noqa: BLE001 - no ledger, nothing cleared
+        return False
+    return bool(row) and row[0] == "manual" and row[1] == _CLEARED_DETAIL
+
+
 def _id_holder_fits(conn, name: str, artist_id: int) -> bool:
     """a group credit ("Mulan - Cast") found by its id is only ever the artist
     that is that credit: a person holding the id holds it by mistake (#2762)"""
@@ -386,6 +402,8 @@ def _find_or_create_artist(conn, name: str, *, spotify_id: Optional[str] = None,
     if row is not None:
         if not create:
             return row["id"]
+        if namespace and _user_cleared(conn, row["id"], namespace):
+            namespace = provider_id = None
         if namespace == "spotify":
             # Backfill so the next finished download for this artist can take
             # the indexed ID path above instead of falling through to here.
