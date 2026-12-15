@@ -156,9 +156,11 @@ def _unicode_title_fallback(cursor, extra: str, wanted: List[Dict[str, Any]],
     """owned files whose non-ascii title was asked for in another case.
 
     The index probe compares ``LOWER(title)`` with sqlite's fold, which
-    leaves every letter outside A-Z as stored. ``Сибирь`` finds ``Сибирь``.
-    ``сибирь`` does not, so those leftovers are read from the artist's own
-    tracks (the name_key index) and folded in python.
+    leaves every letter outside A-Z as stored. It asks for both the sqlite
+    and the python fold, so a stored ``Сибирь`` or ``сибирь`` is found. A
+    stored title with capitals elsewhere (``СИБИРЬ``, ``сИбирь``) is found
+    by neither, so those leftovers are read from the artist's own tracks
+    (the name_key index) and folded in python.
     """
     from core.text.normalize import artist_name_key
 
@@ -232,12 +234,15 @@ def resolve_playable_tracks(db, wanted: List[Dict[str, Any]]) -> Dict[str, Any]:
         # candidate titles once, then disambiguate by artist without losing
         # order. (Upstream's optimisation, ported onto the v2 catalogue: the
         # win is in the number of scans, and it is the same win here.)
-        # Fold the probe the way sqlite's LOWER() does. python's lower()
-        # also folds Cyrillic, so "Сибирь" was asked for as "сибирь" and the
-        # owned file came back Missing.
+        # Probe with both folds. sqlite's LOWER() folds only A-Z: a stored
+        # "Сибирь" is found by sqlite_lower(), a stored "сибирь" (or
+        # "éclair") by python's lower(). The second was the only probe before
+        # and must stay: the name_key fallback below never reaches a
+        # compilation's tracks.
         titles = sorted({
-            sqlite_lower(str(item.get("title") or item.get("name") or "").strip())
+            fold(str(item.get("title") or item.get("name") or "").strip())
             for item in wanted
+            for fold in (sqlite_lower, _norm)
         } - {""})
         links = sorted({str(item.get("library_track_id") or "").strip()
                         for item in wanted} - {""})

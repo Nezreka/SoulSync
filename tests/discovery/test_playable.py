@@ -204,6 +204,31 @@ def test_a_cyrillic_title_resolves_to_the_owned_file(db):
     assert other_case['tracks'][0]['file_path'] == '/m/sibir.mp3'
 
 
+def test_a_lowercase_cyrillic_title_on_a_compilation_still_resolves(db):
+    """python lower() used to fold the probe, so a stored 'сибирь' asked for
+    as 'Сибирь' matched. the album artist is Various Artists, so the
+    name_key fallback never reaches it: the index probe has to."""
+    conn = db._get_connection()
+    conn.execute("INSERT INTO lib2_artists (id, name, name_key) VALUES (5, 'Various Artists', 'various artists')")
+    conn.execute("INSERT INTO lib2_albums (id, title, primary_artist_id) VALUES (14, 'Сборник', 5)")
+    conn.execute("INSERT INTO lib2_tracks (id, title, album_id, track_artist)"
+                 " VALUES (500, 'сибирь', 14, 'ПилОт')")
+    conn.execute("INSERT INTO lib2_tracks (id, title, album_id, track_artist)"
+                 " VALUES (501, 'éclair', 14, 'Les Ondes')")
+    conn.execute(
+        "INSERT INTO lib2_track_files (track_id, path, is_primary, file_state) "
+        "VALUES (500, '/m/va/sibir.mp3', 1, 'active'), (501, '/m/va/eclair.mp3', 1, 'active')")
+    conn.commit()
+    conn.close()
+
+    result = resolve_playable_tracks(db, [
+        {'artist': 'ПилОт', 'title': 'Сибирь'},
+        {'artist': 'Les Ondes', 'title': 'Éclair'},
+    ])
+    assert result['matched'] == 2
+    assert [t['file_path'] for t in result['tracks']] == ['/m/va/sibir.mp3', '/m/va/eclair.mp3']
+
+
 def test_a_resolved_row_names_its_catalogue_ids(credited):
     """the player sends a bare `id` as the media server's song id and counts
     plays only against lib2_track_id: a playlist on navidrome without a mount
