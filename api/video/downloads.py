@@ -1789,10 +1789,11 @@ def register_routes(bp):
     @bp.route("/downloads/quality/profiles", methods=["GET"])
     def video_quality_profiles_list():
         """Every selectable profile, Default (id 0) first, with what each is
-        for (media_type: movie, tv, null = both) and its tags (4k, extended).
+        for (media_type: movie, tv, anime, null = both) and its tags (4k, extended).
         Admins get the full profiles; a member gets only the ones they may
-        pick (?kind=movie|show for one kind), names and tags, never the
-        blobs (#2168, S23)."""
+        pick (?kind=movie|show|anime for one kind; every kind they have,
+        anime while the anime rows count), names and tags, never the blobs
+        (#2168, S23)."""
         from . import access, get_video_db
         from core.video.quality_profile import list_profiles, quality_options
         db = get_video_db()
@@ -1801,8 +1802,12 @@ def register_routes(bp):
             return jsonify({"profiles": [
                 {**p, "media_type": (meta.get(p["id"]) or {}).get("media_type"),
                  "tags": (meta.get(p["id"]) or {}).get("tags", [])} for p in list_profiles(db)]})
-        kinds = [access.title_kind(request.args.get("kind"))] if access.title_kind(
-            request.args.get("kind")) else ["movie", "show"]
+        anime = access.anime_live()
+        asked = request.args.get("kind")
+        one = access.title_kind(asked) or ("anime" if access.row_for(asked) == "anime" else None)
+        if one == "anime" and not anime:
+            one = "show"
+        kinds = [one] if one else ["movie", "show"] + (["anime"] if anime else [])
         out, seen = [], set()
         for k in kinds:
             for q in access.allowed_qualities(db, k):
@@ -1815,7 +1820,9 @@ def register_routes(bp):
     @bp.route("/downloads/quality/profiles/<int:profile_id>/media-type", methods=["PUT"])
     def video_quality_profile_media_type(profile_id):
         """What a named profile is for (#2168): {"media_type": "movie" | "tv" |
-        null (both)}. Default (id 0) is always both."""
+        "anime" | null (both)}. Default (id 0) is always both. anime only
+        while there is an anime library (the anime folder is set): nothing
+        else could use it."""
         from . import get_video_db
         body = request.get_json(silent=True) or {}
         if profile_id <= 0:
@@ -1823,10 +1830,13 @@ def register_routes(bp):
         db = get_video_db()
         if not db.get_named_quality_profile(profile_id):
             return jsonify({"success": False, "error": "No such quality profile"}), 404
+        if body.get("media_type") == "anime" and not db.anime_side_on():
+            return jsonify({"success": False,
+                            "error": "Anime needs an anime library. Set the anime folder first."}), 400
         try:
             ok = db.set_named_quality_profile_media_type(profile_id, body.get("media_type"))
         except ValueError:
-            return jsonify({"success": False, "error": "media_type is movie, tv or both"}), 400
+            return jsonify({"success": False, "error": "media_type is movie, tv, anime or both"}), 400
         if not ok:
             return jsonify({"success": False, "error": "Could not save it"}), 500
         return jsonify({"success": True, "id": profile_id,

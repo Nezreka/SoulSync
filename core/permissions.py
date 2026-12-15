@@ -495,7 +495,7 @@ CATALOGUE_ROWS: Tuple[Perm, ...] = (
     _p("anime.request_limit", COUNT, "anime", "Request limit",
        "Anime show, season and episode asks. A season or a whole series is one ask.",
        default={"n": 0, "days": 7}, needs=("anime.access",), legacy="request_limit"),
-    _p("anime.quality", SET, "anime", "Allowed quality profiles", "Only profiles for shows.",
+    _p("anime.quality", SET, "anime", "Allowed quality profiles", "Only profiles for anime or shows.",
        default=ALL, needs=("anime.access",), media="anime"),
     _p("anime.quality_default", CHOICE, "anime", "Default quality profile",
        "What a request gets when they don't pick.",
@@ -1740,9 +1740,10 @@ class QualityDecision:
 QUALITY_NOT_ALLOWED = "quality_not_allowed"
 _MEDIA_ROWS = {"music": "music", "movie": "movies", "movies": "movies", "tv": "tv", "show": "tv",
                "episode": "tv", "season": "tv", "series": "tv", "anime": "anime"}
-# what a quality profile's media_type must be (or None, both) for each kind.
-# anime shows use the show profiles
-_MEDIA_TYPE_FOR = {"movies": "movie", "tv": "tv", "anime": "tv"}
+# the media types a quality profile may carry (or None, both) to fit each
+# kind. anime shows take the anime profiles and the tv ones; a tv show never
+# an anime-only one (core.video.quality_profile.MEDIA_TYPES_FOR)
+_MEDIA_TYPE_FOR = {"movies": ("movie",), "tv": ("tv",), "anime": ("anime", "tv")}
 
 
 def media_row(media_type) -> Optional[str]:
@@ -1778,7 +1779,7 @@ def _option_list(options, kind: str) -> Optional[List[Dict[str, Any]]]:
             continue
         out.append({"id": oid, "media_type": o.get("media_type") or None,
                     "tags": [str(t).lower() for t in (o.get("tags") or [])],
-                    "fits": want is None or (o.get("media_type") or None) in (None, want)})
+                    "fits": want is None or (o.get("media_type") or None) in (None,) + want})
     return out
 
 
@@ -1834,8 +1835,9 @@ def resolve_request_quality(profile: Optional[Mapping[str, Any]], media_type: st
         never asked. an unknown id with options given is the normal default.
       no access to the kind, or "can't request": refused (not_allowed).
       the allowed set: {kind}.quality ("*" = every profile for this kind)
-        intersected with the profiles whose media type fits (movie, or tv for
-        tv and anime, or both). nothing left: refused (quality_not_allowed).
+        intersected with the profiles whose media type fits (movie for movies,
+        tv for tv, anime or tv for anime, or both). nothing left: refused
+        (quality_not_allowed).
       nothing asked: the person's default ({kind}.quality_default when it's in
         the set), else the household kind default when it's in the set, else
         the first allowed. an open set ("*") with no default of its own is

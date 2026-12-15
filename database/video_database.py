@@ -14969,15 +14969,15 @@ class VideoDatabase:
         finally:
             conn.close()
 
-    QUALITY_MEDIA_TYPES = ("movie", "tv")
+    QUALITY_MEDIA_TYPES = ("movie", "tv", "anime")
 
     def set_named_quality_profile_media_type(self, profile_id, media_type) -> bool:
-        """what a named profile is for: 'movie', 'tv', or None for both.
-        anything else is refused (ValueError), never stored."""
+        """what a named profile is for: 'movie', 'tv', 'anime', or None for
+        both. anything else is refused (ValueError), never stored."""
         if media_type in ("", "both"):
             media_type = None
         if media_type is not None and media_type not in self.QUALITY_MEDIA_TYPES:
-            raise ValueError("media_type is movie, tv or null")
+            raise ValueError("media_type is movie, tv, anime or null")
         conn = self._get_connection()
         try:
             cur = conn.execute("UPDATE quality_profiles SET media_type=? WHERE id=?",

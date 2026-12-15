@@ -89,7 +89,8 @@ def quality_options():
     display tags and a short range line ("720p to 1080p"). video Default
     (id 0) is always there. the video list is the request resolver's own
     (core.video.quality_profile.quality_options), so the 4K tag here is the
-    one "4K always asks" applies to. anime picks from the show profiles."""
+    one "4K always asks" applies to. anime picks from the anime and show
+    profiles; tv never from an anime-only one."""
     out = {"music": [], "movies": [], "tv": [], "anime": []}
     try:
         for qp in get_database().list_quality_profiles():
@@ -106,7 +107,7 @@ def quality_options():
         logger.debug("video quality profiles unreadable: %s", exc)
     out["movies"] = [r for r in rows if r.get("media_type") in (None, "movie")]
     out["tv"] = [r for r in rows if r.get("media_type") in (None, "tv")]
-    out["anime"] = list(out["tv"])
+    out["anime"] = [r for r in rows if r.get("media_type") in (None, "tv", "anime")]
     return jsonify(dict(out, success=True))
 
 
