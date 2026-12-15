@@ -180,6 +180,30 @@ def test_a_bare_catalogue_id_needs_its_title_to_agree(credited):
     assert wrong['matched'] == 0
 
 
+def test_a_cyrillic_title_resolves_to_the_owned_file(db):
+    """sqlite LOWER() folds only A-Z. python lower() folds Сибирь to сибирь,
+    so the index probe asked for a title the column never stores and Daily
+    Mix queued the file as Missing."""
+    conn = db._get_connection()
+    conn.execute("INSERT INTO lib2_artists (id, name, name_key) VALUES (4, 'ПилОт', 'пилот')")
+    conn.execute("INSERT INTO lib2_albums (id, title, primary_artist_id) VALUES (13, 'Singles', 4)")
+    conn.execute("INSERT INTO lib2_tracks (id, title, album_id) VALUES (400, 'Сибирь', 13)")
+    conn.execute(
+        "INSERT INTO lib2_track_files (track_id, path, is_primary, file_state) "
+        "VALUES (400, '/m/sibir.mp3', 1, 'active')")
+    conn.commit()
+    conn.close()
+
+    same_case = resolve_playable_tracks(db, [{'artist': 'пилот', 'title': 'Сибирь'}])
+    assert same_case['matched'] == 1
+    assert same_case['tracks'][0]['file_path'] == '/m/sibir.mp3'
+    assert same_case['queue_tracks'][0].get('playback_status') != 'missing'
+
+    other_case = resolve_playable_tracks(db, [{'artist': 'ПилОт', 'title': 'сибирь'}])
+    assert other_case['matched'] == 1
+    assert other_case['tracks'][0]['file_path'] == '/m/sibir.mp3'
+
+
 def test_a_resolved_row_names_its_catalogue_ids(credited):
     """the player sends a bare `id` as the media server's song id and counts
     plays only against lib2_track_id: a playlist on navidrome without a mount
