@@ -35,7 +35,11 @@ export default defineConfig(({ command }) => ({
     emptyOutDir: true,
     manifest: true,
     rolldownOptions: {
-      input: [path.resolve(import.meta.dirname, 'src/app/main.tsx')],
+      input: [
+        path.resolve(import.meta.dirname, 'src/app/main.tsx'),
+        // the screensaver alone, for the apps' web view (/player/screensaver-embed)
+        path.resolve(import.meta.dirname, 'src/screensaver-embed/main.tsx'),
+      ],
     },
   },
 }));

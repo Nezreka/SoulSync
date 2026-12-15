@@ -35,7 +35,7 @@ from core.webui.mimetypes_fix import corrected_script_content_type, ensure_web_m
 # registry (Windows: .js -> text/plain) otherwise blanks the module-loaded React
 # pages (Import/Stats) via strict module MIME checking. (#979)
 ensure_web_mimetypes()
-from flask import Flask, abort, render_template, request, jsonify, redirect, send_file, send_from_directory, Response, session, g
+from flask import Flask, abort, render_template, request, jsonify, redirect, send_file, send_from_directory, Response, session, g, make_response
 from flask_socketio import SocketIO, emit, join_room, leave_room
 from utils.logging_config import SafeFormatter as _SafeFormatter, app_log_path, get_logger, redact as _redact_log_line, setup_logging
 from utils.async_helpers import run_async
@@ -4161,6 +4161,27 @@ from core.media_server import specs as _media_specs
 @public
 def index():
     return render_template('index.html')
+
+
+@app.route('/player/screensaver-embed')
+@public
+def screensaver_embed():
+    """the screensaver alone, full screen, for the apps' web view: the
+    scenes and their art are public static files, so the page needs no
+    sign-in (webui/src/screensaver-embed/main.tsx)"""
+    entry = 'src/screensaver-embed/main.tsx'
+    html = (
+        '<!doctype html><html><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<title>SoulSync screensaver</title>'
+        + build_webui_vite_assets('head', entry=entry, import_css=True)
+        + '</head><body><div id="screensaver-root"></div>'
+        + build_webui_vite_assets('body', entry=entry, import_css=True)
+        + '</body></html>'
+    )
+    response = make_response(html)
+    response.headers['Cache-Control'] = 'no-cache'
+    return response
 
 
 @app.route('/sw.js')
