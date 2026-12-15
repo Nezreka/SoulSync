@@ -1019,7 +1019,11 @@ def _device_token_gate():
             return _ss.error_response(GENERIC, "Couldn't check this app. Try again in a moment.")
         return _device_refusal(503, "device_check_failed", "Couldn't check this device. Try again in a moment.")
     view = app.view_functions.get(request.endpoint) if request.endpoint else None
-    status, code, words = decide(row, device_access(view) if view else None, time.time())
+    access = device_access(view) if view else None
+    if access is None and request.endpoint == 'static' and request.path.startswith(_DEVICE_STATIC_PREFIXES):
+        from core.connect.device_access import PLAYBACK as _PLAYBACK
+        access = _PLAYBACK
+    status, code, words = decide(row, access, time.time())
     if status != OK:
         return refuse(status, code, words)
     g.device_auth = True
@@ -1121,6 +1125,16 @@ def _profile_key_gate():
     g.request_limit_days = int(profile.get('request_limit_days') or 7)
     PK.touch(database, row['id'])
     return None
+
+
+from core.connect.device_access import device_playback
+
+# the apps' screensaver web view sends every request with its device token
+# (so it works away from home too), and a token request is refused on any
+# view not marked for devices. the page is marked; of the static files only
+# the ones it loads are open to a device: the built web bundle and the
+# scenes with their art. without them the screensaver never showed
+_DEVICE_STATIC_PREFIXES = ("/static/dist/", "/static/screensaver/")
 
 
 # --- Remote access port (before_request hook) ---
@@ -4165,6 +4179,7 @@ def index():
 
 @app.route('/player/screensaver-embed')
 @public
+@device_playback
 def screensaver_embed():
     """the screensaver alone, full screen, for the apps' web view: the
     scenes and their art are public static files, so the page needs no
