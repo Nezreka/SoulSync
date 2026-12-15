@@ -7425,7 +7425,31 @@ def search_music():
     in hybrid mode (e.g. ``"soulseek"``, ``"tidal"``). When omitted, uses
     the active source (single-source mode) or the first hybrid source.
     """
-    data = request.get_json()
+    return _interactive_source_search(request.get_json(silent=True) or {})
+
+
+@app.route('/api/requests/music/pick/search', methods=['POST'])
+@signed_in
+def search_request_pick():
+    """the interactive search for one held request track (#2199, #2751): the
+    same window and verdicts as every other song search, run as the requester."""
+    data = request.get_json(silent=True) or {}
+    # the row as it is: a retype (or a pasted link) is applied by the search
+    owner, track, refused = _held_request_pick(
+        {'profile_id': data.get('profile_id'), 'track_id': data.get('track_id')})
+    if refused:
+        return refused
+    return _interactive_source_search(data, held=(owner, track))
+
+
+def _interactive_source_search(data, held=None):
+    """/api/search's body. ``held`` is ``(owner, formatted track)`` for a
+    request pick: the song is searched for and its tokens bound to the owner.
+
+    A track-scoped search (library track, download task, wishlist row, held
+    request) takes ``name``/``artist`` typed over the song's own, or a pasted
+    Tidal/Qobuz/Deezer/SoundCloud link in ``name`` (#2751: the old task
+    search's link paste and the inspector's retype live here now)."""
     query = data.get('query')
     requested_source = (data.get('source') or '').strip().lower() or None
 
@@ -7445,12 +7469,30 @@ def search_music():
         return jsonify({"error": "Unknown Library entity for this search."}), 400
     _search_ctx = _lib2_ctx
     _bind_lib2 = bool(_lib2_ctx)
-    if download_task_id:
+    _bind_profile = get_current_profile_id()
+    # why the song needs a hand, shown above the results (a failed task's error)
+    _note = ''
+    # (exact track fetched by id or None, its source id) for a pasted link (#932)
+    _linked = None
+    # the row's own title/artist (Edit search starts from them), and whether
+    # a retype can carry into the grab: a library track's grab imports into
+    # that track, so only a pasted link of the same song makes sense there
+    _edit_ctx = _lib2_ctx
+    _retype_ok = False
+    if held:
+        _bind_profile, _held_track = held
+        _search_ctx = entity_search.task_search_context(_held_track)
+        if not _search_ctx:
+            return jsonify({"error": "This request has no track name to search for"}), 400
+        _bind_lib2 = False
+        _edit_ctx, _retype_ok = _search_ctx, True
+    elif download_task_id:
         if not is_admin_request():
             return jsonify({"success": False, "error": "Admin access required"}), 403
         with tasks_lock:
             _task = download_tasks.get(str(download_task_id))
             _task_info = dict(_task.get('track_info') or {}) if isinstance(_task, dict) else None
+            _note = str(_task.get('error_message') or '') if isinstance(_task, dict) else ''
         if _task_info is None:
             return jsonify({"error": "Task not found"}), 404
         from core.downloads.origin import _parse_source_info
@@ -7468,9 +7510,13 @@ def search_music():
                 _task_lib2_ctx = dict(_t_ctx)
                 if _task_info.get('quality_profile_id') is not None:
                     _task_lib2_ctx['quality_profile_id'] = _task_info.get('quality_profile_id')
+                # a mirrored library row may not know the length; the task does
+                if not _task_lib2_ctx.get('duration_ms') and _task_info.get('duration_ms'):
+                    _task_lib2_ctx['duration_ms'] = _task_info.get('duration_ms')
         _search_ctx = _task_lib2_ctx or entity_search.task_search_context(_task_info)
         if not _search_ctx and not query:
             return jsonify({"error": "This download has no track name to search for"}), 400
+        _edit_ctx, _retype_ok = entity_search.task_search_context(_task_info) or _search_ctx, True
         # A task retry resolves its candidate token under profile binding only
         # (/download-candidate has no lib2_track_id binding), so don't pin
         # tokens to a lib2 entity here.
@@ -7490,10 +7536,48 @@ def search_music():
                 _wish_lib2_ctx = dict(_w_ctx)
                 if _wish_track.get('quality_profile_id') is not None:
                     _wish_lib2_ctx['quality_profile_id'] = _wish_track.get('quality_profile_id')
+                # the wishlist mirror's library row has no length; the row does
+                # (spotify_data.duration_ms), so the window shows the wanted one
+                if not _wish_lib2_ctx.get('duration_ms') and _wish_track.get('duration_ms'):
+                    _wish_lib2_ctx['duration_ms'] = _wish_track.get('duration_ms')
         _search_ctx = _wish_lib2_ctx or entity_search.task_search_context(_wish_track)
         if not _search_ctx and not query:
             return jsonify({"error": "This wishlist item has no track name to search for"}), 400
+        _edit_ctx, _retype_ok = entity_search.task_search_context(_wish_track) or _search_ctx, True
         _bind_lib2 = False
+
+    # #2751: a song's search can be retyped (a row with the wrong title or
+    # artist) or pointed at a pasted link; the verdicts still judge against
+    # what was typed, or against the song for a link.
+    #
+    # A retype counts only where it differs from the row's own title/artist
+    # (every credited artist joined, as the window shows them). An artist
+    # sent blank is a free search: the title as typed, no artist added; the
+    # hits are still judged against the song.
+    _linked_query = False
+    _edit = entity_search.edit_fields(_edit_ctx) if _edit_ctx and _edit_ctx.get('track_title') else None
+    if _search_ctx and _search_ctx.get('track_title') and not query:
+        _typed_name = str(data.get('name') or '').strip()
+        _link = _typed_link_query(_typed_name, _search_ctx.get('track_title') or '')
+        if _link['error']:
+            return jsonify({"error": _link['error']}), 400
+        if _link['query']:
+            query = _link['query']
+            requested_source = _link['source'] or requested_source
+            _linked_query = True
+            if _link['track_id']:
+                _linked = (_link['result'], _link['track_id'])
+        elif _retype_ok and _edit:
+            _typed_artist = data.get('artist')
+            if 'artist' in data and not str(_typed_artist or '').strip() and _typed_name:
+                query = _typed_name
+            else:
+                _same = entity_search.same_artist(
+                    _typed_artist, _edit_ctx.get('artist_name'), _edit_ctx.get('track_artists') or ())
+                _new_name = _typed_name if _typed_name and _typed_name != _edit['name'] else ''
+                if _new_name or not _same:
+                    _search_ctx = entity_search.typed_search_context(
+                        _search_ctx, _new_name or None, None if _same else _typed_artist)
 
     # A Library-v2, download-task, or wishlist Interactive Search sends no text:
     # it asks the sources what an automatic download would ask, and every hit
@@ -7512,7 +7596,7 @@ def search_music():
 
     try:
         warnings = []
-        with candidate_binding(get_current_profile_id(),
+        with candidate_binding(_bind_profile,
                                lib2_track_id=(_lib2_ctx or {}).get('track_id') if _bind_lib2 else None,
                                lib2_album_id=(_lib2_ctx or {}).get('album_id') if _bind_lib2 else None):
             results = _search_basic.run_basic_search(
@@ -7520,7 +7604,7 @@ def search_music():
                 source=requested_source, entity_context=_search_ctx, judge=judge,
                 more_queries=queries[1:],
                 track_hint=entity_search.entity_track_hint(_search_ctx) if not query and _search_ctx else None,
-                warnings=warnings)
+                warnings=warnings, linked=_linked)
         add_activity_item("", "Search Complete", f"'{queries[0]}' - {len(results)} results", "Now")
         _qp_id = (_search_ctx or {}).get('quality_profile_id')
         return jsonify({
@@ -7529,6 +7613,10 @@ def search_music():
             "warnings": warnings,
             **({"target": entity_search.entity_search_target(_search_ctx)} if _search_ctx else {}),
             **({"quality_profile_id": _qp_id} if _qp_id is not None else {}),
+            **({"note": _note} if _note else {}),
+            **({"edit": _edit} if _edit else {}),
+            "retype": bool(_retype_ok),
+            "linked_query": _linked_query,
         })
     except ValueError as ve:
         # user-facing config problem (e.g. SoundCloud link with the source
@@ -7537,6 +7625,46 @@ def search_music():
     except Exception as e:
         logger.error(f"Search error: {e}")
         return jsonify({"error": str(e)}), 500
+
+
+def _typed_link_query(text, prefer_title=''):
+    """What a pasted download link typed into a song's interactive search
+    asks for: ``{query, source, track_id, result, error}``, all None when it
+    isn't one.
+
+    A SoundCloud link is its own query (the SoundCloud client resolves it and
+    the basic search forces that source, #865); a Tidal/Qobuz/Deezer link
+    resolves to a clean "artist title" query on its own source (#813), and the
+    exact track is fetched by id where the source can (#932), so the window
+    shows it first even when a text search would never surface it."""
+    out = {'query': None, 'source': None, 'track_id': None, 'result': None, 'error': None}
+    if not text:
+        return out
+    from core.downloads.track_link import parse_download_link
+    from core.soundcloud_client import is_soundcloud_url
+    if is_soundcloud_url(text):
+        return {**out, 'query': text, 'source': 'soundcloud'}
+    link = parse_download_link(text)
+    if not link:
+        return out
+    _mode, available = _list_available_download_sources()
+    if link.source not in {s['id'] for s in available}:
+        name = link.source.title()
+        return {**out, 'error': (f"{name} isn't connected, so a {name} link can't be resolved. "
+                                 "Connect it in Settings, or search by name.")}
+    query, track_id, error = _resolve_link_track_query(
+        link.source, link.entity_id, kind=link.kind, prefer_title=prefer_title)
+    if not query:
+        return {**out, 'error': error or f"Couldn't resolve that {link.source.title()} link."}
+    result = None
+    if track_id:
+        client = download_orchestrator.client(link.source) if download_orchestrator else None
+        if client is not None and hasattr(client, 'get_track_result'):
+            try:
+                result = client.get_track_result(track_id)
+            except Exception as e:  # noqa: BLE001 - the search below still bubbles it up
+                logger.debug(f"linked track fetch failed for {link.source} {track_id}: {e}")
+    return {**out, 'query': query, 'source': link.source, 'track_id': track_id, 'result': result}
 
 
 @app.route('/api/search/youtube-link', methods=['POST'])
@@ -9943,6 +10071,21 @@ def get_task_candidates(task_id):
 
             serialized = [_serialize_candidate(c) for c in candidates if c is not None]
             serialized = [s for s in serialized if s]
+
+        # #2751: the Interactive Search shows these at once; a file you
+        # blacklisted or one that failed import before is marked the way the
+        # fresh search marks it, so the window refuses it instead of letting
+        # a pick fail quietly
+        from types import SimpleNamespace
+        from core.downloads.decisions import accept
+        from core.library2.entity_search import _refuse_blocked
+        _db = get_database()
+        for row in serialized:
+            verdict = _refuse_blocked(_db, SimpleNamespace(**{
+                k: row.get(k) for k in ('username', 'filename', 'artist', 'title', 'size', 'source')}),
+                accept())
+            if not verdict.accepted:
+                row['decision'] = verdict.to_dict()
 
         download_mode, available_sources = _list_available_download_sources()
 
