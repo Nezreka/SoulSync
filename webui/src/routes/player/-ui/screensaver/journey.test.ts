@@ -1,14 +1,16 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 
 import plan from '../../../../../static/screensaver/journey.json';
+import { encounter, festivalTime, greenway, herd, streetCast } from './city-life';
 import { expeditionAt } from './expeditions';
 import {
   beaconSweep,
   expressAt,
   skyPass,
   streetFind,
+  streetLamp,
   district,
   Journey,
   vehicle,
@@ -20,6 +22,62 @@ import {
 } from './journey';
 import { BUILTIN_SCENES, playbackImages, playbackScene } from './scenes';
 
+it('keeps the wooded slope grounded on both sides of both crossings', () => {
+  expect(plan.art).toContain('headland.png');
+  expect(plan.art).toContain('inlet.png');
+  const context = new Proxy(
+    { createLinearGradient: () => ({ addColorStop() {} }) },
+    { get: (o, k) => Reflect.get(o, k) ?? (() => undefined) },
+  );
+  const world = new Journey(context as unknown as CanvasRenderingContext2D, new Map(), 1);
+  const banks: number[][] = [];
+  world.stamp = (name, left, bottom, width) => {
+    if (name === 'headland') banks.push([left, bottom, width]);
+    return true;
+  };
+  for (const beacon of [true, false]) {
+    world.bay(1920 + 899, beacon, 1920);
+    world.bay(-(plan.block - plan.buffer) - 899, beacon, 1920);
+  }
+  expect(banks).toHaveLength(4);
+  for (const [left, bottom, width] of banks) {
+    expect(plan.coastOverlap).toBeGreaterThanOrEqual(-left);
+    expect(left + width).toBeGreaterThan(365);
+    // The opaque bank ends 13 source pixels above the PNG bottom.
+    expect(bottom - (13 * width) / 2172).toBeGreaterThanOrEqual(947);
+  }
+});
+it('keeps the dance grounded during the whole musical phrase', () => {
+  const poses: number[][] = [];
+  const c = new Proxy(
+    {
+      createLinearGradient: () => ({ addColorStop() {} }),
+      createRadialGradient: () => ({ addColorStop() {} }),
+      translate: (x: number, y: number) => poses.push([x, y]),
+    },
+    { get: (o, k) => Reflect.get(o, k) ?? (() => undefined) },
+  );
+  const world = new Journey(c as unknown as CanvasRenderingContext2D, new Map(), 0);
+  for (let frame = 0; frame < 96; frame++) {
+    poses.length = 0;
+    for (const id of [0, 5]) greenway(world, 0, 1920, id, frame / 8);
+    expect(
+      poses
+        .slice(1)
+        .filter(([x]) => x > 1100 && x < 1270)
+        .map(([, y]) => y),
+    ).toEqual([956, 956, 956]);
+  }
+});
+it('shares a festival palette across districts and varies the next lap', () => {
+  const start = festivalTime(0, 124, 1920, 5);
+  const finish = festivalTime(5, 934, 1920, 5);
+  const next = festivalTime(6, 1204, 1920, 5);
+  expect(start.palette).toBe(finish.palette);
+  expect(next.palette).not.toBe(start.palette);
+  expect(next.age).toBeCloseTo(start.age);
+  expect(finish.age).toBeCloseTo(2 / 3);
+});
 it('spaces four sky visitors across the lap and reserves the dragon for the railway', () => {
   const seen = new Set<number>();
   for (let t = 0; t < (plan.block * plan.route.length) / plan.speed; t++) {
@@ -38,7 +96,7 @@ it('clears the viaduct before dispatching the next express', () => {
   for (const next of [interval - 1, 2 * interval - 1]) {
     const last = expressAt(next - 0.01);
     expect(last.nose + 380 + 384 * last.coaches).toBeLessThan(0);
-    expect(expressAt(next).nose).toBe(plan.block);
+    expect(expressAt(next).nose).toBe(plan.block - plan.buffer);
   }
 });
 
@@ -80,10 +138,105 @@ it('tracks daylight across a UTC date boundary and adjusts leaf motion', () => {
   expect(breeze('wind').drift).toBeGreaterThan(breeze(null).drift);
 });
 
+it('places all twelve street encounters inside their own section and clear of lamps', () => {
+  const seen = new Set<number>();
+  for (let i = 0; i < 18; i++)
+    for (const transition of [false, true])
+      for (let seed = 0; seed < 60; seed++) {
+        const { id, offset, width } = streetCast(i, transition, seed);
+        seen.add(id);
+        const boundary = plan.block - plan.buffer;
+        expect(offset - width / 2).toBeGreaterThan(transition ? boundary : 0);
+        expect(offset + width / 2).toBeLessThan(transition ? plan.block : boundary);
+        const pole = Math.round((offset - 22) / 360);
+        if (streetLamp(i * 18 + pole))
+          expect(Math.abs(offset - pole * 360 - 22)).toBeGreaterThan(width / 2 + 10);
+      }
+  expect(seen.size).toBe(plan.neighbors.length);
+});
+it('keeps every cow variant through pickup, hover and landing', () => {
+  const variants = new Set<number[]>();
+  for (let seed = 0; seed < 100 && variants.size < 6; seed++) {
+    if (encounter(3, seed) >= 0.68) continue;
+    const frame = (age: number) => {
+      const x = 960 - (70 + age) * plan.speed;
+      let selected = false;
+      let baseline = 0;
+      const cows: { sheet: string; rect: number[]; width: number; feet: number }[] = [];
+      const c = new Proxy(
+        {
+          translate: (u: number, v: number) => {
+            selected = Math.abs(u - x - 2470) < 0.01;
+            baseline = v;
+          },
+          createLinearGradient: () => ({ addColorStop() {} }),
+          createRadialGradient: () => ({ addColorStop() {} }),
+        },
+        { get: (o, k) => Reflect.get(o, k) ?? (() => undefined) },
+      );
+      const world = new Journey(c as unknown as CanvasRenderingContext2D, new Map(), seed);
+      world.cutout = (sheet, rect, _u, v, width) => {
+        if (selected) cows.push({ sheet, rect, width, feet: baseline + v });
+      };
+      herd(world, x, 1920, 3, age + 583);
+      expect(cows).toHaveLength(1);
+      return cows[0];
+    };
+    const ground = frame(-7);
+    variants.add(ground.rect);
+    for (const age of [-5.8, -3, 0, 3, 5.8, 6, 7]) {
+      const cow = frame(age);
+      expect(cow.rect).toBe(ground.rect);
+      expect(cow.sheet).toBe(ground.sheet);
+      expect(cow.width).toBe(ground.width);
+      if (age === 0) expect(cow.feet).toBeCloseTo(ground.feet - 184);
+      if (age >= 6) expect(cow.feet).toBeCloseTo(ground.feet);
+    }
+  }
+  expect(variants.size).toBe(6);
+});
+it('keeps the city sprite rectangles inside the shipped sheets and every clue drawable', () => {
+  for (const name of [
+    'county',
+    'keepsakes',
+    'waysides',
+    'promenade',
+    'neighbors',
+    'lamps',
+    'greenways',
+    'cameos',
+    'landings',
+    'terraces',
+  ] as const) {
+    expect(plan.art).toContain(name + '.png');
+    const png = readFileSync(resolve('static/screensaver', name + '.png'));
+    for (const [x, y, width, height] of plan[name]) {
+      expect(x + width).toBeLessThanOrEqual(png.readUInt32BE(16));
+      expect(y + height).toBeLessThanOrEqual(png.readUInt32BE(20));
+    }
+  }
+  expect(plan.find.city).toHaveLength(plan.curioSizes.length);
+  expect(plan.find.city).toHaveLength(plan.curios.length + plan.keepsakes.length - 3);
+});
+
+it('keeps rural lamps sparse and aligns the curved heads across district boundaries', () => {
+  const poles = plan.block / 360;
+  expect(streetLamp(poles)?.kind).toBe(1);
+  expect(streetLamp(poles * 3 + 1)).toBeNull();
+  expect(streetLamp(poles * 3 + 3)?.kind).toBe(1);
+  expect(streetLamp(poles * 4)?.bulb).toBeGreaterThan(4 * plan.block + 100);
+  expect(streetLamp(poles * 5 - 2)?.kind).toBe(0);
+  expect(streetLamp(-1)).toBeNull();
+  expect(streetLamp(-2)?.kind).toBe(0);
+});
+
 it('visits both shores and wraps after the last district', () => {
   expect(district(-1)).toBe('cruise');
   expect(district(plan.route.length)).toBe('downtown');
-  expect(plan.block / plan.speed).toBe(120);
+  expect((plan.block - plan.buffer) / plan.speed).toBe(120);
+  expect(plan.buffer / plan.speed).toBe(60);
+  expect(new Set(plan.transitions).size).toBe(plan.route.length);
+  expect((plan.block * plan.route.length) / plan.speed).toBe(1080);
   expect(plan.strips.filter((a) => a.asset === 'palace')).toHaveLength(1);
   for (const strip of plan.strips) expect(plan.art).toContain(strip.asset + '.png');
 });
