@@ -907,7 +907,10 @@ def _fetch_netease(
         payload = resp.json()
     except ValueError:
         return ProviderOutcome("absent", error_kind="not_found")
-    songs = ((payload.get("result") or {}).get("songs") or []) if isinstance(payload, dict) else []
+    # outside China the API answers 200 with "result" as an encrypted string,
+    # not {"songs": [...]}: a miss (cached like one), not a crash (#2756)
+    result = payload.get("result") if isinstance(payload, dict) else None
+    songs = (result.get("songs") or []) if isinstance(result, dict) else []
     if not isinstance(songs, list) or not songs:
         return ProviderOutcome("absent", error_kind="not_found")
 
