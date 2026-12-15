@@ -403,6 +403,9 @@ CREATE TABLE IF NOT EXISTS game_field_state (
     source     TEXT,
     locked     INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    -- when a gaps-only scrape last asked for this empty field and the
+    -- sources had nothing: not asked again for a while (#2778)
+    tried_at   TEXT,
     PRIMARY KEY (game_id, field)
 ) WITHOUT ROWID;
 
@@ -437,3 +440,4 @@ CREATE TABLE IF NOT EXISTS game_import_links (
 ) WITHOUT ROWID;
 
 CREATE INDEX IF NOT EXISTS idx_game_import_links_game ON game_import_links (game_id);
+CREATE INDEX IF NOT EXISTS idx_game_art_local_path ON game_art (local_path);

@@ -154,7 +154,7 @@ Nothing is written until you say so. The preview matches every record to your ga
 - **Scrape from scratch**: skip the import and scrape the matched games online. Locked fields still stay.
 - **Decide later**: save the setup and change nothing.
 
-Choose the fields and the kinds of media. **Use them where they are** reads artwork, videos and manuals from your own folders (nothing is copied; removing a game never touches them; a folder that goes offline keeps its references for when it's back). **Copy them into SoulSync** stores its own copies. Running it again updates the same games: nothing is added twice.
+Choose the fields and the kinds of media. **Use them where they are** reads artwork, videos and manuals from your own folders (nothing is copied; removing a game never touches them; a folder that goes offline keeps its references for when it's back). **Copy them into SoulSync** stores its own copies beside the games database (in Docker, the \`/app/data\` volume, so they survive recreating the container). Running it again updates the same games: nothing is added twice.
 
 ## Which source wins
 
@@ -164,7 +164,9 @@ A value you typed or locked always stays. After that the order is yours (**Which
 
 On a game's page an admin sees **Metadata & locks**: every field with where it came from, an **Edit** button, and a lock for each field and each kind of artwork. A locked field stays through imports, re-indexing and online refreshes; editing it there is the only way to change it. **Protect curated games** locks every field of every imported game, or of a whole console, at once.
 
-**Fill gaps online** asks the online sources only for what owned games are missing, and says how many games that is before it starts.
+Locks belong to a catalog entry. A normal DAT update keeps them; a DAT that replaces a console's catalog outright gives its games new entries, and their metadata and locks start over.
+
+**Fill gaps online** asks the online sources only for what owned games are missing, and says how many games that is before it starts. A field or picture the sources had nothing for isn't asked about again for 30 days.
 `
         },
         {

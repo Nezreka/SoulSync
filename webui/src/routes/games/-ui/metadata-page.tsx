@@ -70,6 +70,7 @@ const STATUS_LABELS: Record<MetaRowStatus, string> = {
   missing_path: 'Missing files',
   inaccessible: 'Unreachable',
   unsupported_system: 'Unsupported',
+  folder_entry: 'Folders',
 };
 
 const STATUS_HELP: Record<MetaRowStatus, string> = {
@@ -81,6 +82,8 @@ const STATUS_HELP: Record<MetaRowStatus, string> = {
   missing_path: 'The record points at a file that isn’t there.',
   inaccessible: 'The folder can’t be read: a mount that’s offline or a path that needs mapping.',
   unsupported_system: 'A console SoulSync doesn’t catalog.',
+  folder_entry:
+    'A folder’s own entry (like “Hacks”): it describes a folder, not a game, so nothing is written.',
 };
 
 const MODE_CARDS: Array<{ mode: MetaMode; title: string; description: string }> = [
@@ -229,6 +232,12 @@ export function GamesMetadataPage() {
           collection, adds games, or counts as a verified copy: only files SoulSync has checked
           against the DATs are games in your library, so index the collection first.
         </Notice>
+
+        {overview.error ? (
+          <Notice tone="danger">
+            Couldn’t load the metadata settings: {errorText(overview.error)}
+          </Notice>
+        ) : null}
 
         {overview.data?.deferred ? (
           <Notice tone="neutral">
@@ -465,7 +474,11 @@ function JobProgress({ job, onCancel }: { job: MetaJob; onCancel: () => void }) 
         ) : (
           <Badge
             tone={
-              job.status === 'done' ? 'success' : job.status === 'failed' ? 'danger' : 'neutral'
+              job.status === 'done'
+                ? 'success'
+                : job.status === 'failed' || job.status === 'lost'
+                  ? 'danger'
+                  : 'neutral'
             }
           >
             {job.status}
@@ -1169,8 +1182,8 @@ function MediaCard({ summary }: { summary: import('./metadata.api').MetaMediaSum
           {summary.roots.map((r) => (
             <li key={r.id} className={styles.systemRow}>
               <span className={styles.mono}>{r.path}</span>
-              <Badge tone={r.reachable ? 'success' : 'warning'}>
-                {r.reachable ? 'reachable' : 'offline'}
+              <Badge tone={r.reachable ? 'success' : r.reachable === null ? 'neutral' : 'warning'}>
+                {r.reachable ? 'reachable' : r.reachable === null ? 'not answering yet' : 'offline'}
               </Badge>
             </li>
           ))}

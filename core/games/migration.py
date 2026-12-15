@@ -230,7 +230,6 @@ def _romm_entries(library, cfg: dict, job: MigrationJob, http=None) -> tuple[lis
                     folder=slug, system=code, raw_path=full, rom_path=rom_path, rel_path=full,
                     fields=romm.rom_fields(rom), media=romm.rom_media(rom, client, resources),
                     ids=romm.rom_ids(rom), source="romm",
-                    is_folder=bool(rom.get("has_multiple_files") or rom.get("has_nested_single_file")),
                 )
                 entry.ext_key = f"romm:{rom.get('id')}"
                 entries.append(entry)
@@ -534,20 +533,47 @@ def _apply(library, preview: MigrationJob, job: MigrationJob, options: dict, mod
 
     if mode != MODE_SCRAPE:
         job.phase = "Importing metadata"
-        for row in matched:
-            if job.cancel.is_set():
-                break
-            gid = int(row["game_id"])
-            entry: Entry = row["entry"]
-            try:
-                wrote = _apply_row(db, row, entry, gid, source, fields_wanted, kinds_wanted, media_mode,
-                                   replace, overrides, root_ids, art_cache, out)
-            except Exception as err:  # noqa: BLE001 - one record never stops the rest
-                logger.warning("metadata import of %s failed: %s", entry_key(entry), type(err).__name__)
-                out["errors"].append(f"{entry.rel_path}: {type(err).__name__}")
-                wrote = False
-            out["games"] += 1 if wrote else 0
-            job.processed += 1
+        # the media roots are saved first: a settings write while the batch
+        # holds the write lock would wait on itself
+        if media_mode == MEDIA_REFERENCE:
+            for row in matched:
+                for check in (row.get("media") or {}).values():
+                    root_path = check.get("root")
+                    if root_path and check.get("status") == media_refs.STATUS_OK and root_path not in root_ids:
+                        root_ids[root_path] = media_refs.register_root(db, root_path)
+        conn = db.connect()
+        try:
+            priority = field_state.read_priority(conn)
+            in_batch, batch_started = 0, time.monotonic()
+            for row in matched:
+                if job.cancel.is_set():
+                    break
+                gid = int(row["game_id"])
+                entry: Entry = row["entry"]
+                if not conn.in_transaction:
+                    conn.execute("BEGIN")
+                conn.execute("SAVEPOINT row")
+                try:
+                    wrote = _apply_row(conn, db, row, entry, gid, source, fields_wanted, kinds_wanted,
+                                       media_mode, replace, overrides, root_ids, art_cache, priority, out)
+                    conn.execute("RELEASE SAVEPOINT row")
+                except Exception as err:  # noqa: BLE001 - one record never stops the rest
+                    conn.execute("ROLLBACK TO SAVEPOINT row")
+                    conn.execute("RELEASE SAVEPOINT row")
+                    logger.warning("metadata import of %s failed: %s", entry_key(entry), type(err).__name__)
+                    out["errors"].append(f"{entry.rel_path}: {type(err).__name__}")
+                    wrote = False
+                out["games"] += 1 if wrote else 0
+                job.processed += 1
+                in_batch += 1
+                # one transaction per 500 records, or sooner when copying is
+                # slow: other writers never wait long on the lock
+                if in_batch >= 500 or time.monotonic() - batch_started > 2.0:
+                    conn.commit()
+                    in_batch, batch_started = 0, time.monotonic()
+            conn.commit()
+        finally:
+            conn.close()
     if mode in (MODE_FILL_GAPS, MODE_SCRAPE) and not job.cancel.is_set():
         game_ids = sorted({int(r["game_id"]) for r in matched})
         if mode == MODE_FILL_GAPS:
@@ -570,65 +596,86 @@ def _apply(library, preview: MigrationJob, job: MigrationJob, options: dict, mod
     return out
 
 
-def _apply_row(db, row, entry: Entry, gid: int, source: str, fields_wanted, kinds_wanted, media_mode,
-               replace, overrides, root_ids, art_cache, out) -> bool:
+def _apply_row(conn, db, row, entry: Entry, gid: int, source: str, fields_wanted, kinds_wanted,
+               media_mode, replace, overrides, root_ids, art_cache, priority, out) -> bool:
+    """one matched record, on the batch's connection (the caller commits)"""
+    from database.games_database import upsert_metadata_in
+
     fields = {f: v for f, v in entry.fields.items() if f in fields_wanted}
     extra = {k: v for k, v in entry.fields.items() if k == "igdb_id"}
     wrote = False
     if fields or extra:
-        before = db.get_metadata(gid) or {}
-        payload = {**fields, **extra}
-        payload.update({"enrichment_state": "enriched", "enrichment_error": None, "enriched_at": _utc_now()})
-        db.upsert_metadata(gid, payload, source=source, replace=replace)
-        after = db.get_metadata(gid) or {}
-        changed = [f for f in fields if after.get(f) != before.get(f)]
+        written = upsert_metadata_in(conn, gid, {**fields, **extra}, source=source, replace=replace)
+        changed = [f for f in fields if f in written]
         out["fields_written"] += len(changed)
-        wrote = wrote or bool(changed)
-    with db.connect() as conn:
-        for (o_gid, f) in overrides:
-            if o_gid == gid and f in fields:
-                field_state.override_field(conn, gid, f, fields[f], source=source)
-                out["overridden"] += 1
-                wrote = True
-        conn.commit()
-    priority = None
+        wrote = bool(changed)
+    for (o_gid, f) in overrides:
+        if o_gid == gid and f in fields:
+            field_state.override_field(conn, gid, f, fields[f], source=source)
+            out["overridden"] += 1
+            wrote = True
+    locked = {k for k in kinds_wanted if field_state.art_locked(conn, gid, k)}
+    have = {r[0]: r[1] for r in conn.execute("SELECT kind, source FROM game_art WHERE game_id = ?", (gid,))}
     for kind in kinds_wanted:
         check = (row.get("media") or {}).get(kind)
         if not check or check["status"] != media_refs.STATUS_OK:
             continue
         # checked live, not from the preview: it may be a while old
-        with db.connect() as conn:
-            if field_state.art_locked(conn, gid, kind):
-                out["media_skipped"] += 1
-                continue
-            priority = priority or field_state.read_priority(conn)
-        existing = db.art_for(gid, kind)
+        if kind in locked:
+            out["media_skipped"] += 1
+            continue
+        held = have.get(kind)
         if (
-            existing is not None
-            and existing["source"] != source
-            and field_state.art_rank(existing["source"], priority) <= field_state.art_rank(source, priority)
+            held is not None
+            and held != source
+            and field_state.art_rank(held, priority) <= field_state.art_rank(source, priority)
         ):
             out["media_skipped"] += 1
             continue
-        local = _store_media(db, kind, check, media_mode, root_ids, art_cache)
+        local = _store_media(conn, db, kind, check, media_mode, root_ids, art_cache)
         if local is None:
             out["media_skipped"] += 1
             continue
-        db.record_art(gid, kind, source, check.get("url") or entry.media.get(kind), local)
+        conn.execute(
+            "INSERT INTO game_art (game_id, kind, source, source_url, local_path, fetched_at) "
+            "VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP) "
+            "ON CONFLICT(game_id, kind) DO UPDATE SET source = excluded.source, "
+            "source_url = excluded.source_url, local_path = excluded.local_path, "
+            "fetched_at = CURRENT_TIMESTAMP",
+            (gid, kind, source, check.get("url") or entry.media.get(kind), local),
+        )
         out["media_added"] += 1
         wrote = True
-    with db.connect() as conn:
-        conn.execute(
-            "INSERT INTO game_import_links (source, source_key, game_id, fields, imported_at) "
-            "VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(source, source_key) DO UPDATE SET "
-            "game_id = excluded.game_id, fields = excluded.fields, imported_at = CURRENT_TIMESTAMP",
-            (source, entry_key(entry), gid, json.dumps(sorted(fields))),
-        )
-        conn.commit()
+    _settle_state(conn, gid)
+    conn.execute(
+        "INSERT INTO game_import_links (source, source_key, game_id, fields, imported_at) "
+        "VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT(source, source_key) DO UPDATE SET "
+        "game_id = excluded.game_id, fields = excluded.fields, imported_at = CURRENT_TIMESTAMP",
+        (source, entry_key(entry), gid, json.dumps(sorted(fields))),
+    )
     return wrote
 
 
-def _store_media(db, kind: str, check: dict, media_mode: str, root_ids: dict, art_cache) -> str | None:
+def _settle_state(conn, gid: int) -> None:
+    """an imported record counts as enriched only when it's actually
+    complete (every gap field and art kind there): a name-only import stays
+    pending, so normal scraping still fills it"""
+    meta = conn.execute(
+        f"SELECT {', '.join(GAP_FIELDS)} FROM game_metadata WHERE game_id = ?", (gid,)  # noqa: S608 - fixed names
+    ).fetchone()
+    if meta is None or any(v in (None, "", "[]") for v in tuple(meta)):
+        return
+    have = {r[0] for r in conn.execute("SELECT kind FROM game_art WHERE game_id = ?", (gid,))}
+    if not set(_FALLBACK_KINDS) <= have:
+        return
+    conn.execute(
+        "UPDATE game_metadata SET enrichment_state = 'enriched', enrichment_error = NULL, "
+        "enriched_at = COALESCE(enriched_at, ?) WHERE game_id = ? AND enrichment_state != 'enriched'",
+        (_utc_now(), gid),
+    )
+
+
+def _store_media(conn, db, kind: str, check: dict, media_mode: str, root_ids: dict, art_cache) -> str | None:
     """the game_art local_path for one checked media file"""
     from pathlib import Path
 
@@ -645,35 +692,32 @@ def _store_media(db, kind: str, check: dict, media_mode: str, root_ids: dict, ar
     if target is None:
         return None
     if media_mode == MEDIA_COPY:
-        if kind in ("video", "manual"):
-            managed_rel = media_refs.copy_into_managed(Path(target), kind)
-            with db.connect() as conn:
-                local = media_refs.record_ref(conn, media_refs.MANAGED, managed_rel, kind, media_refs.STATUS_OK)
-                conn.commit()
-            return local
-        path = art_cache.import_file(target)
-        return str(path) if path else None
+        # every kind into soulsync's own media folder beside the games db
+        # (the data volume in Docker), content addressed
+        managed_rel = media_refs.copy_into_managed(Path(target), kind, db)
+        return media_refs.record_ref(conn, media_refs.MANAGED, managed_rel, kind, media_refs.STATUS_OK)
     rid = root_ids.get(root_path)
     if rid is None:
-        rid = root_ids[root_path] = media_refs.register_root(db, root_path)
-    try:
-        size = target.stat().st_size
-    except OSError:
-        size = None
-    with db.connect() as conn:
-        local = media_refs.record_ref(conn, rid, rel, kind, media_refs.STATUS_OK, size)
-        conn.commit()
-    return local
+        return None
+    return media_refs.record_ref(conn, rid, rel, kind, media_refs.STATUS_OK)
 
 
 # ── the whole library, outside a migration ──────────────────────────────
-def count_needing_online(db, system: str | None = None) -> dict:
-    """owned games still missing a field or art kind the online sources
-    fill: what a gaps-only scrape would ask about, before it starts"""
+def _gaps_query(system: str | None) -> tuple[str, list]:
+    """owned games (one row per disc set) still missing something the online
+    sources fill, leaving out what they were asked for lately and didn't
+    have (field_state.RETRY_DAYS)"""
+
+    def not_tried(field: str) -> str:
+        return (
+            "NOT EXISTS (SELECT 1 FROM game_field_state s WHERE s.game_id = g.id "
+            f"AND s.field = '{field}' AND s.tried_at > datetime('now', '-{field_state.RETRY_DAYS} days'))"
+        )
+
     gap_sql = " OR ".join(
-        [f"COALESCE(m.{f}, '') IN ('', '[]')" for f in GAP_FIELDS]
-        + [f"NOT EXISTS (SELECT 1 FROM game_art a WHERE a.game_id = g.id AND a.kind = '{k}')"
-           for k in _FALLBACK_KINDS]
+        [f"(COALESCE(m.{f}, '') IN ('', '[]') AND {not_tried(f)})" for f in GAP_FIELDS]
+        + [f"(NOT EXISTS (SELECT 1 FROM game_art a WHERE a.game_id = g.id AND a.kind = '{k}') "
+           f"AND {not_tried(field_state.ART_PREFIX + k)})" for k in _FALLBACK_KINDS]
     )
     params: list = []
     where = ("g.id IN (SELECT r.game_id FROM game_owned_files o JOIN game_roms r ON r.id = o.rom_id) "
@@ -681,34 +725,31 @@ def count_needing_online(db, system: str | None = None) -> dict:
     if system:
         where += " AND g.system_id = (SELECT id FROM game_systems WHERE code = ?)"
         params.append(system)
+    return (f"FROM games g LEFT JOIN game_metadata m ON m.game_id = g.id WHERE {where} AND ({gap_sql})",
+            params)
+
+
+def count_needing_online(db, system: str | None = None) -> dict:
+    """owned games still missing a field or art kind the online sources
+    fill: what a gaps-only scrape would ask about, before it starts"""
+    body, params = _gaps_query(system)
+    where_owned = ("g.id IN (SELECT r.game_id FROM game_owned_files o JOIN game_roms r ON r.id = o.rom_id) "
+                   "AND COALESCE(g.disc_number, 0) <= 1")
     with db.connect() as conn:
-        total = conn.execute(f"SELECT COUNT(*) FROM games g WHERE {where}", params).fetchone()[0]
-        need = conn.execute(
-            f"SELECT COUNT(*) FROM games g LEFT JOIN game_metadata m ON m.game_id = g.id "
-            f"WHERE {where} AND (m.game_id IS NULL OR {gap_sql})",
-            params,
-        ).fetchone()[0]
+        total_sql = f"SELECT COUNT(*) FROM games g WHERE {where_owned}"
+        total_params: list = []
+        if system:
+            total_sql += " AND g.system_id = (SELECT id FROM game_systems WHERE code = ?)"
+            total_params.append(system)
+        total = conn.execute(total_sql, total_params).fetchone()[0]
+        need = conn.execute(f"SELECT COUNT(*) {body}", params).fetchone()[0]
     return {"owned": int(total), "needs_online": int(need), "complete": int(total) - int(need)}
 
 
 def games_needing_online(db, system: str | None = None) -> list[int]:
-    gap_sql = " OR ".join(
-        [f"COALESCE(m.{f}, '') IN ('', '[]')" for f in GAP_FIELDS]
-        + [f"NOT EXISTS (SELECT 1 FROM game_art a WHERE a.game_id = g.id AND a.kind = '{k}')"
-           for k in _FALLBACK_KINDS]
-    )
-    params: list = []
-    where = ("g.id IN (SELECT r.game_id FROM game_owned_files o JOIN game_roms r ON r.id = o.rom_id) "
-             "AND COALESCE(g.disc_number, 0) <= 1")
-    if system:
-        where += " AND g.system_id = (SELECT id FROM game_systems WHERE code = ?)"
-        params.append(system)
+    body, params = _gaps_query(system)
     with db.connect() as conn:
-        rows = conn.execute(
-            f"SELECT g.id FROM games g LEFT JOIN game_metadata m ON m.game_id = g.id "
-            f"WHERE {where} AND (m.game_id IS NULL OR {gap_sql}) ORDER BY g.id",
-            params,
-        ).fetchall()
+        rows = conn.execute(f"SELECT g.id {body} ORDER BY g.id", params).fetchall()
     return [int(r[0]) for r in rows]
 
 

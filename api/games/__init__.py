@@ -170,8 +170,18 @@ def game_rating_allowed(age_rating: str | None, cap: int | None) -> bool:
 
 
 _WATCH_PATHS = re.compile(
-    r"^/(?:sessions/?|sessions/[^/]+/?|sessions/[^/]+/(?:watch/(?:join|leave)|hls/[^/]+|chat)|art/.+|media/[0-9a-f]{64})$"
+    r"^/(?:sessions/?|sessions/[^/]+/?|sessions/[^/]+/(?:watch/(?:join|leave)|hls/[^/]+|chat)|art/.+)$"
 )
+
+
+_MEDIA_PATH = re.compile(r"^/media/([0-9a-f]{64})$")
+
+
+def _media_is_image(key: str) -> bool:
+    from core.games.media_refs import lookup
+
+    ref = lookup(get_games_library().db, key)
+    return bool(ref) and ref["kind"] not in ("video", "manual")
 
 
 def _games_subpath(path: str) -> str:
@@ -193,9 +203,15 @@ def create_games_blueprint() -> Blueprint:
         # watch join/leave, its streams and chat, and the art on their cards
         from flask import request
 
-        if not _WATCH_PATHS.match(_games_subpath(request.path)):
-            return games_access_gate()
-        return None
+        sub = _games_subpath(request.path)
+        if _WATCH_PATHS.match(sub):
+            return None
+        media = _MEDIA_PATH.match(sub)
+        if media and _media_is_image(media.group(1)):
+            # box art used in place shows on the same cards art does; a
+            # video or a manual needs Games access like the game itself
+            return None
+        return games_access_gate()
 
     from .actions import register_routes as reg_actions
     from .art import register_routes as reg_art

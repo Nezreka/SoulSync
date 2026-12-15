@@ -169,6 +169,31 @@ def record_sources(conn: sqlite3.Connection, game_id: int, fields: dict, source:
         )
 
 
+# ── asked and found nothing (#2778) ─────────────────────────────────────
+RETRY_DAYS = 30
+
+
+def mark_tried(conn: sqlite3.Connection, game_id: int, fields: Iterable[str]) -> None:
+    """the online sources were asked for these empty fields / art kinds
+    ('art:<kind>') and had nothing"""
+    for field in fields:
+        conn.execute(
+            "INSERT INTO game_field_state (game_id, field, source, locked, updated_at, tried_at) "
+            "VALUES (?, ?, NULL, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) "
+            "ON CONFLICT(game_id, field) DO UPDATE SET tried_at = CURRENT_TIMESTAMP",
+            (int(game_id), field),
+        )
+
+
+def tried_recently(conn: sqlite3.Connection, game_id: int, days: int = RETRY_DAYS) -> set[str]:
+    rows = conn.execute(
+        "SELECT field FROM game_field_state WHERE game_id = ? AND tried_at IS NOT NULL "
+        "AND tried_at > datetime('now', ?)",
+        (int(game_id), f"-{int(days)} days"),
+    ).fetchall()
+    return {r[0] for r in rows}
+
+
 # ── locks ────────────────────────────────────────────────────────────────
 def set_locks(conn: sqlite3.Connection, game_ids: Iterable[int], fields: Iterable[str], locked: bool) -> int:
     """lock or unlock fields of many games at once (bulk protect). a lock on a
@@ -238,13 +263,30 @@ def install_lock_triggers(conn: sqlite3.Connection) -> None:
             f"WHERE s.game_id = NEW.game_id AND s.field = '{field}' AND s.locked = 1) "
             f"BEGIN UPDATE game_metadata SET {column} = OLD.{column} WHERE game_id = NEW.game_id; END"
         )
-    for op in ("UPDATE", "DELETE"):
-        conn.execute(
-            f"CREATE TRIGGER IF NOT EXISTS trg_game_art_lock_{op.lower()} BEFORE {op} ON game_art "
-            "WHEN EXISTS (SELECT 1 FROM game_field_state s WHERE s.game_id = OLD.game_id "
-            f"AND s.field = '{ART_PREFIX}' || OLD.kind AND s.locked = 1) "
-            "BEGIN SELECT RAISE(IGNORE); END"
-        )
+    locked_art = (
+        "EXISTS (SELECT 1 FROM game_field_state s WHERE s.game_id = {row}.game_id "
+        f"AND s.field = '{ART_PREFIX}' || {{row}}.kind AND s.locked = 1)"
+    )
+    # an update (an upsert's DO UPDATE included) of locked art is skipped
+    conn.execute(
+        "CREATE TRIGGER IF NOT EXISTS trg_game_art_lock_update BEFORE UPDATE ON game_art "
+        f"WHEN {locked_art.format(row='OLD')} BEGIN SELECT RAISE(IGNORE); END"
+    )
+    # so is an insert into a locked kind: an empty kind that's locked stays
+    # empty, and INSERT OR REPLACE can't swap the locked row out
+    conn.execute(
+        "CREATE TRIGGER IF NOT EXISTS trg_game_art_lock_insert BEFORE INSERT ON game_art "
+        f"WHEN {locked_art.format(row='NEW')} BEGIN SELECT RAISE(IGNORE); END"
+    )
+    # a delete only while the game is still there: when the game itself goes
+    # (a catalog replaced), its art goes with it, whatever the cascade order
+    conn.execute("DROP TRIGGER IF EXISTS trg_game_art_lock_delete")
+    conn.execute(
+        "CREATE TRIGGER IF NOT EXISTS trg_game_art_lock_delete_v2 BEFORE DELETE ON game_art "
+        f"WHEN {locked_art.format(row='OLD')} "
+        "AND EXISTS (SELECT 1 FROM games g WHERE g.id = OLD.game_id) "
+        "BEGIN SELECT RAISE(IGNORE); END"
+    )
 
 
 def field_view(metadata: dict | None, art: list[dict], states: dict[str, dict]) -> list[dict]:

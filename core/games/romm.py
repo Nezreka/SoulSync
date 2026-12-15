@@ -42,6 +42,7 @@ KEY_RESOURCES_PATH = "romm_resources_path"
 KEY_PLATFORM_MAP = "romm_platform_map"
 
 PAGE_SIZE = 250
+MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 TIMEOUT = 20.0
 ASSET_PREFIX = "/assets/romm/resources/"
 _SAFE_ASSET_RE = re.compile(r"^[A-Za-z0-9 _\-./()\[\]',&+!]+$")
@@ -112,7 +113,7 @@ class RommClient:
         try:
             resp = self._http.request(
                 "GET", url, params=params, headers=headers, timeout=self.timeout,
-                allow_redirects=False,
+                allow_redirects=False, stream=True,
             )
         except Exception as err:  # noqa: BLE001 - transport errors vary by library
             raise RommError(self._scrub(f"couldn't reach RomM: {type(err).__name__}")) from None
@@ -126,8 +127,22 @@ class RommClient:
             raise RommError("RomM answered with a redirect; use the address it redirects to")
         if status != 200:
             raise HttpError(f"RomM answered HTTP {status} for {path}", status)
+        body = bytearray()
         try:
-            return resp.json()
+            for chunk in resp.iter_content(chunk_size=64 * 1024):
+                body += chunk
+                if len(body) > MAX_RESPONSE_BYTES:
+                    raise RommError(f"RomM's answer for {path} is too big")
+        except RommError:
+            raise
+        except Exception as err:  # noqa: BLE001
+            raise RommError(self._scrub(f"RomM's answer for {path} broke off: {type(err).__name__}")) from None
+        finally:
+            close = getattr(resp, "close", None)
+            if callable(close):
+                close()
+        try:
+            return json.loads(bytes(body))
         except ValueError:
             raise RommError(f"RomM's answer for {path} wasn't JSON (is this the RomM address?)") from None
 
@@ -168,12 +183,19 @@ class RommClient:
         back short, or at the total RomM reports"""
         page_size = int(page_size or PAGE_SIZE)
         offset = 0
+        seen: set = set()
         while True:
             if should_stop is not None and should_stop():
                 return
             page = self.roms_page(platform_id, offset, page_size)
-            items = page["items"]
-            yield from (i for i in items if isinstance(i, dict))
+            items = [i for i in page["items"] if isinstance(i, dict)]
+            ids = {i.get("id") for i in items}
+            if items and ids <= seen:
+                # a server that ignores the offset hands back the same page
+                # forever when it reports no total: stop instead of looping
+                raise RommError("RomM sent the same page twice; stopped reading that platform")
+            seen |= ids
+            yield from items
             offset += len(items)
             total = page.get("total")
             if not items or len(items) < page_size or (isinstance(total, int) and offset >= total):
@@ -244,18 +266,31 @@ def save_config(db, body: dict) -> list[str]:
     return written
 
 
+def _origin(url: str) -> tuple[str, str, int | None]:
+    parts = urlsplit(normalize_url(url))
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    return (parts.scheme, (parts.hostname or "").lower(), port)
+
+
 def client_from_settings(db, *, http=None, overrides: dict | None = None) -> RommClient:
     """the client for the saved settings; ``overrides`` lets a connection test
-    try values before they're saved (a blank secret means the saved one)"""
+    try values before they're saved. a blank secret means the saved one, but
+    only for the saved server: a test aimed at any other address never gets
+    the saved password or token (it would hand them to that address)"""
     o = overrides or {}
-    url = str(o.get("url") or db.get_setting(KEY_URL) or "")
+    saved_url = str(db.get_setting(KEY_URL) or "")
+    url = str(o.get("url") or saved_url)
     if not url:
         raise RommError("enter the RomM address first")
+    same_server = bool(saved_url) and _origin(url) == _origin(saved_url)
     username = str(o.get("username") if o.get("username") is not None else db.get_setting(KEY_USERNAME) or "")
-    password = o.get("password") or games_secrets.decrypt(db.get_setting(KEY_PASSWORD) or "")
-    token = o.get("api_token") or games_secrets.decrypt(db.get_setting(KEY_TOKEN) or "")
-    return RommClient(url, username=username or None, password=password or None,
-                      token=token or None, http=http)
+    password = o.get("password") or None
+    token = o.get("api_token") or None
+    if same_server and not password and not token:
+        password = games_secrets.decrypt(db.get_setting(KEY_PASSWORD) or "") or None
+        token = games_secrets.decrypt(db.get_setting(KEY_TOKEN) or "") or None
+    return RommClient(url, username=username or None, password=password,
+                      token=token, http=http)
 
 
 # ── RomM rom -> an import record ─────────────────────────────────────────

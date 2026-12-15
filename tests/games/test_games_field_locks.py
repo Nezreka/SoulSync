@@ -191,7 +191,10 @@ def test_gaps_only_never_replaces_and_a_miss_keeps_the_state(library: GamesLibra
     meta = library.db.get_metadata(gid)
     assert meta["enrichment_state"] == "enriched" and meta["summary"] == "mine"
     igdb.match = {**_IGDB, "summary": "online"}
+    # the first ask found nothing and is remembered: retry asks again
     enricher.enrich_game(gid, only_missing=True)
+    assert igdb.calls == 1
+    enricher.enrich_game(gid, only_missing=True, retry=True)
     meta = library.db.get_metadata(gid)
     assert meta["summary"] == "mine" and meta["developer"] == "Dev"
 
@@ -212,22 +215,139 @@ def test_the_count_before_starting(library: GamesLibrary, tmp_path: Path) -> Non
     assert games_needing_online(library.db) == []
 
 
-def test_an_older_database_gets_the_tables_and_triggers(tmp_path: Path) -> None:
-    path = tmp_path / "old.db"
-    GamesDatabase(str(path))
-    with sqlite3.connect(path) as conn:
-        conn.execute("DROP TRIGGER trg_game_meta_lock_name")
-        conn.execute("DROP TABLE game_field_state")
-        conn.execute("PRAGMA user_version = 14")
+def test_a_real_v14_database_upgrades_with_its_data(tmp_path: Path) -> None:
+    """dev's v14 schema, with a game, its metadata and art, upgraded in place"""
     from database import games_database
 
+    path = tmp_path / "v14.db"
+    v14 = (Path(__file__).parent / "fixtures" / "games_schema_v14.sql").read_text(encoding="utf-8")
+    with sqlite3.connect(path) as conn:
+        conn.executescript(v14)
+        conn.execute("INSERT INTO game_systems (id, code, name) VALUES (1, 'snes', 'SNES')")
+        conn.execute("INSERT INTO games (id, system_id, name) VALUES (1, 1, 'Alpha Quest (USA)')")
+        conn.execute("INSERT INTO game_roms (game_id, name, size, sha1) VALUES (1, 'a.sfc', 1, 'aa')")
+        conn.execute("INSERT INTO game_metadata (game_id, name, summary, enrichment_state) "
+                     "VALUES (1, 'Alpha', 'old words', 'enriched')")
+        conn.execute("INSERT INTO game_art (game_id, kind, source, local_path) VALUES (1, 'boxart', 'igdb', '/a.png')")
+        conn.execute("PRAGMA user_version = 14")
+        assert "game_field_state" not in {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
     games_database._initialized_paths.discard(str(path.resolve()))
-    GamesDatabase(str(path))
+    db = GamesDatabase(str(path))
     with sqlite3.connect(path) as conn:
         names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
         assert {"game_field_state", "game_media_refs", "game_import_links", "trg_game_meta_lock_name",
-                "trg_game_art_lock_update", "idx_game_import_links_game"} <= names
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 15
+                "trg_game_art_lock_update", "trg_game_art_lock_insert", "idx_game_import_links_game",
+                "idx_game_art_local_path"} <= names
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == games_database.SCHEMA_VERSION
+    assert db.get_metadata(1)["summary"] == "old words"
+    assert db.art_for(1, "boxart")["local_path"] == "/a.png"
+    # and the upgraded db enforces locks
+    with db.connect() as conn:
+        field_state.set_locks(conn, [1], ["summary"], True)
+        conn.commit()
+    db.upsert_metadata(1, {"summary": "new"})
+    assert db.get_metadata(1)["summary"] == "old words"
+    # a second start is a no-op
+    games_database._initialized_paths.discard(str(path.resolve()))
+    GamesDatabase(str(path))
+
+
+def test_a_field_state_table_from_before_tried_at_gets_the_column(tmp_path: Path) -> None:
+    from database import games_database
+
+    path = tmp_path / "early.db"
+    GamesDatabase(str(path))
+    with sqlite3.connect(path) as conn:
+        conn.execute("DROP TABLE game_field_state")
+        conn.execute("CREATE TABLE game_field_state (game_id INTEGER NOT NULL, field TEXT NOT NULL, source TEXT, "
+                     "locked INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, "
+                     "PRIMARY KEY (game_id, field)) WITHOUT ROWID")
+    games_database._initialized_paths.discard(str(path.resolve()))
+    GamesDatabase(str(path))
+    with sqlite3.connect(path) as conn:
+        assert "tried_at" in {r[1] for r in conn.execute("PRAGMA table_info(game_field_state)")}
+
+
+def _raw_schema(order: str) -> sqlite3.Connection:
+    c = sqlite3.connect(":memory:")
+    c.execute("PRAGMA foreign_keys = ON")
+    games = "CREATE TABLE games (id INTEGER PRIMARY KEY, system_id INT, name TEXT);"
+    meta = ("CREATE TABLE game_metadata (game_id INTEGER PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE, "
+            "name TEXT, summary TEXT, genres TEXT, release_date TEXT, developer TEXT, publisher TEXT, "
+            "rating REAL, age_rating TEXT, max_players_offline INT, cover_url TEXT);")
+    state = ("CREATE TABLE game_field_state (game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE, "
+             "field TEXT NOT NULL, source TEXT, locked INTEGER NOT NULL DEFAULT 0, updated_at TEXT, tried_at TEXT, "
+             "PRIMARY KEY (game_id, field)) WITHOUT ROWID;")
+    art = ("CREATE TABLE game_art (id INTEGER PRIMARY KEY, game_id INTEGER NOT NULL REFERENCES games(id) "
+           "ON DELETE CASCADE, kind TEXT NOT NULL, source TEXT, local_path TEXT, UNIQUE (game_id, kind));")
+    c.executescript(games + meta + (state + art if order == "state_first" else art + state))
+    field_state.install_lock_triggers(c)
+    return c
+
+
+@pytest.mark.parametrize("order", ["state_first", "art_first"])
+def test_deleting_a_game_with_locked_art_works_in_either_cascade_order(order) -> None:
+    c = _raw_schema(order)
+    c.execute("INSERT INTO games VALUES (1, 1, 'A')")
+    c.execute("INSERT INTO game_art (game_id, kind, source, local_path) VALUES (1, 'boxart', 'user', 'x')")
+    c.execute("INSERT INTO game_field_state (game_id, field, locked) VALUES (1, 'art:boxart', 1)")
+    c.commit()
+    # while the game is there the locked art can't be deleted
+    c.execute("DELETE FROM game_art WHERE game_id = 1")
+    assert c.execute("SELECT COUNT(*) FROM game_art").fetchone()[0] == 1
+    c.execute("DELETE FROM games WHERE system_id = 1")
+    c.commit()
+    assert c.execute("SELECT COUNT(*) FROM game_art").fetchone()[0] == 0
+
+
+def test_replacing_a_catalog_while_art_is_locked(library: GamesLibrary) -> None:
+    gid = _alpha(library)
+    library.db.record_art(gid, "boxart", "gamelist", None, "/art/a.png")
+    with library.db.connect() as conn:
+        field_state.set_locks(conn, [gid], ["art:boxart", "name"], True)
+        conn.commit()
+    sid = library.db.system_id_for_code("snes")
+    stored, _roms = library.db.replace_system_catalog(sid, [{"name": "Only Game (USA)", "roms": []}])
+    assert stored == 1
+    with library.db.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM game_art").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM game_field_state").fetchone()[0] == 0
+
+
+def test_inserting_into_a_locked_art_kind_is_ignored(library: GamesLibrary) -> None:
+    gid = _alpha(library)
+    with library.db.connect() as conn:
+        field_state.set_locks(conn, [gid], ["art:fanart", "art:boxart"], True)
+        conn.commit()
+    # an empty locked kind stays empty
+    library.db.record_art(gid, "fanart", "screenscraper", "u", "/art/f.png")
+    assert library.db.art_for(gid, "fanart") is None
+    with library.db.connect() as conn:
+        field_state.set_locks(conn, [gid], ["art:boxart"], False)
+        conn.commit()
+    library.db.record_art(gid, "boxart", "gamelist", None, "/art/mine.png")
+    with library.db.connect() as conn:
+        field_state.set_locks(conn, [gid], ["art:boxart"], True)
+        conn.execute("INSERT OR REPLACE INTO game_art (game_id, kind, source, local_path) "
+                     "VALUES (?, 'boxart', 'igdb', '/art/other.png')", (gid,))
+        conn.commit()
+    assert library.db.art_for(gid, "boxart")["local_path"] == "/art/mine.png"
+
+
+def test_no_writer_replaces_whole_metadata_rows() -> None:
+    """INSERT OR REPLACE deletes and re-inserts a row, which no update
+    trigger sees: a lock would not hold against it. every writer upserts"""
+    import re
+
+    root = Path(__file__).resolve().parents[2]
+    offenders = []
+    for path in list((root / "core").rglob("*.py")) + list((root / "api").rglob("*.py")) + [
+        root / "database" / "games_database.py"
+    ]:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if re.search(r"(OR\s+REPLACE|REPLACE)\s+INTO\s+game_metadata", text, re.IGNORECASE):
+            offenders.append(str(path))
+    assert offenders == []
 
 
 @pytest.mark.parametrize("raw,expected", [
@@ -291,3 +411,50 @@ def test_the_write_filter_itself_drops_locked_fields(library: GamesLibrary) -> N
         field_state.set_locks(conn, [gid], ["name", "summary"], True)
         out = field_state.filter_writable(conn, gid, {"name": "X", "summary": "Y", "slug": "s"}, "user")
     assert out == {"slug": "s"}
+
+
+def test_gaps_only_does_not_ask_again_for_what_the_sources_lack(library: GamesLibrary, tmp_path: Path) -> None:
+    """the real enricher: IGDB has no publisher, ScreenScraper no title
+    screen. the next gaps run asks nobody, the count leaves the game out,
+    and a forced retry asks again"""
+    gid = _alpha(library)
+    with library.db.connect() as conn:
+        rom = conn.execute("SELECT id FROM game_roms WHERE game_id = ?", (gid,)).fetchone()[0]
+    library.db.record_external_file(rom, str(tmp_path / "a.sfc"), archive_member=None, size=1, sha1="x")
+    igdb = StubIGDB({**_IGDB, "publisher": None})
+    ss = StubSS({"boxart": "https://ss.example/box.png", "screenshot": "https://ss.example/shot.png"})
+    enricher = _enricher(library, tmp_path, igdb, ss)
+    library._enrichment = enricher
+    enricher.enrich_game(gid, only_missing=True)
+    assert (igdb.calls, ss.calls) == (1, 1)
+    meta = library.db.get_metadata(gid)
+    assert meta["publisher"] is None and meta["developer"] == "Dev"
+    assert enricher.gaps(gid) == ([], [])
+    assert enricher.enrich_game(gid, only_missing=True)["state"] == "complete"
+    assert (igdb.calls, ss.calls) == (1, 1)
+    assert count_needing_online(library.db)["needs_online"] == 0
+    assert games_needing_online(library.db) == []
+    enricher.enrich_game(gid, only_missing=True, retry=True)
+    assert (igdb.calls, ss.calls) == (2, 2)
+    # a field asked long ago is asked again
+    with library.db.connect() as conn:
+        conn.execute("UPDATE game_field_state SET tried_at = datetime('now', '-40 days') WHERE game_id = ?", (gid,))
+        conn.commit()
+    assert enricher.gaps(gid) == (["publisher"], ["title_screen"])
+    assert count_needing_online(library.db)["needs_online"] == 1
+
+
+def test_an_outage_is_not_remembered_as_nothing_found(library: GamesLibrary, tmp_path: Path) -> None:
+    from core.games.errors import NetworkError
+
+    gid = _alpha(library)
+
+    class DownIGDB(StubIGDB):
+        def match_game(self, title, system=None):
+            self.calls += 1
+            raise NetworkError("igdb down")
+
+    igdb = DownIGDB()
+    enricher = _enricher(library, tmp_path, igdb, StubSS())
+    enricher.enrich_game(gid, only_missing=True)
+    assert enricher.gaps(gid)[0] == ["summary", "genres", "release_date", "developer", "publisher"]

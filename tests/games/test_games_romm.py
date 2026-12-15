@@ -80,7 +80,17 @@ def _http(roms: list[dict], *, status=200) -> FakeHTTP:
 
 @pytest.fixture(autouse=True)
 def _cipher(monkeypatch):
-    monkeypatch.setattr(vault, "_cipher", (lambda v: "gAAAAA" + v[::-1], lambda v: v[len("gAAAAA"):][::-1]))
+    def dec(v):
+        # like the app's ConfigManager._decrypt_value: text that looks like
+        # JSON comes back parsed
+        plain = v[len("gAAAAA"):][::-1]
+        if plain[:1] in ("{", "["):
+            import json
+
+            return json.loads(plain)
+        return plain
+
+    monkeypatch.setattr(vault, "_cipher", (lambda v: "gAAAAA" + v[::-1], dec))
 
 
 def test_connection_test_sends_basic_auth_and_never_follows_redirects() -> None:
@@ -135,7 +145,7 @@ def test_asset_paths_stay_on_the_romm_host() -> None:
 def test_credentials_are_encrypted_at_rest_and_write_only(library: GamesLibrary) -> None:
     romm.save_config(library.db, {"url": BASE, "username": "admin", "password": PASSWORD})
     stored = library.db.get_setting(romm.KEY_PASSWORD)
-    assert stored.startswith("gAAAAA") and PASSWORD not in stored
+    assert stored.startswith("gsv1:gAAAAA") and PASSWORD not in stored
     cfg = romm.load_config(library.db)
     assert cfg["has_password"] is True and PASSWORD not in str(cfg)
     # a blank password on save keeps the saved one
@@ -215,3 +225,78 @@ def test_rom_field_mapping() -> None:
     media = romm.rom_media(_rom(9, "x.sfc", name="X"), romm.RommClient(BASE, http=FakeHTTP()), "/mnt/romm-res")
     assert media["manual"] == "/mnt/romm-res/roms/4/9/manual/9.pdf"
     assert media["boxart"] == "/mnt/romm-res/roms/4/9/cover/big.png"
+
+
+def test_a_test_aimed_elsewhere_never_carries_the_saved_secret(library: GamesLibrary) -> None:
+    romm.save_config(library.db, {"url": BASE, "username": "admin", "password": PASSWORD})
+    gamesapi._games_library = library
+    sent = []
+
+    class Capture:
+        def request(self, method, url, **kw):
+            sent.append((url, kw.get("headers", {}).get("Authorization")))
+            return FakeResponse(200, {"SYSTEM": {"VERSION": "5.5.2"}})
+
+    try:
+        # another host, another port, another scheme: no saved secret
+        for url in ("http://attacker.example", "http://romm.lan:9999", "https://romm.lan:8080"):
+            client = romm.client_from_settings(library.db, overrides={"url": url}, http=Capture())
+            assert client._password is None and client._token is None
+        # the saved server (however it's spelled) keeps it
+        client = romm.client_from_settings(library.db, overrides={"url": "ROMM.lan:8080/"}, http=Capture())
+        assert client._password == PASSWORD
+        # through the route
+        app = Flask(__name__)
+        app.register_blueprint(gamesapi.create_games_blueprint(), url_prefix="/api/games")
+        import core.games.romm as romm_mod
+
+        real = romm_mod.client_from_settings
+        romm_mod.client_from_settings = lambda db, http=None, overrides=None: real(db, http=Capture(), overrides=overrides)
+        try:
+            app.test_client().post("/api/games/romm/test", json={"url": "http://attacker.example"})
+        finally:
+            romm_mod.client_from_settings = real
+        assert sent and all(auth is None or PASSWORD not in base64_decode(auth) for _u, auth in sent)
+        assert all("attacker" not in u or auth is None for u, auth in sent)
+    finally:
+        gamesapi._games_library = None
+
+
+def base64_decode(auth: str) -> str:
+    import base64
+
+    return base64.b64decode(auth.split(" ", 1)[1]).decode() if auth.startswith("Basic ") else auth
+
+
+def test_a_huge_answer_is_cut_off() -> None:
+    http = FakeHTTP()
+    http.add("GET", "/api/platforms", FakeResponse(200, content=b"[" + b" " * 2048 + b"]"))
+    romm_client = romm.RommClient(BASE, username="a", password="b", http=http)
+    import core.games.romm as romm_mod
+
+    old = romm_mod.MAX_RESPONSE_BYTES
+    romm_mod.MAX_RESPONSE_BYTES = 1024
+    try:
+        with pytest.raises(romm.RommError, match="too big"):
+            romm_client.platforms()
+    finally:
+        romm_mod.MAX_RESPONSE_BYTES = old
+
+
+def test_a_server_that_repeats_a_page_is_stopped(monkeypatch) -> None:
+    monkeypatch.setattr(romm, "PAGE_SIZE", 2)
+    page = [_rom(1, "a.sfc", name="A"), _rom(2, "b.sfc", name="B")]
+    http = FakeHTTP()
+    http.add("GET", "/api/roms", lambda call: FakeResponse(200, {"items": page, "total": None}))
+    client = romm.RommClient(BASE, username="a", password="b", http=http)
+    got = []
+    with pytest.raises(romm.RommError, match="same page"):
+        for rom in client.iter_roms(4):
+            got.append(rom["id"])
+    assert got == [1, 2] and len(http.calls) == 2
+
+
+@pytest.mark.parametrize("secret", ["gAAAAAlooks-like-a-token", '{"a": 1}', "[1,2]", "  spaced  "])
+def test_any_password_round_trips_exactly(secret) -> None:
+    stored = vault.encrypt(secret)
+    assert stored != secret and vault.decrypt(stored) == secret

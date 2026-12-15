@@ -26,7 +26,14 @@ from pathlib import Path
 from core.games import libretro
 from core.games.artcache import ArtFetchError, GamesArtCache
 from core.games.errors import GamesClientError, redact
-from core.games.field_state import art_locked, art_rank, read_priority
+from core.games.field_state import (
+    ART_PREFIX,
+    art_locked,
+    art_rank,
+    mark_tried,
+    read_priority,
+    tried_recently,
+)
 from core.games.igdb import IGDBClient
 from core.games.screenscraper import ScreenScraperClient
 from core.games.settings import GamesSettings
@@ -134,7 +141,7 @@ class GamesEnrichment:
         return self._igdb
 
     # ── one game ────────────────────────────────────────────────────────
-    def enrich_game(self, game_id: int, *, only_missing: bool = False) -> dict:
+    def enrich_game(self, game_id: int, *, only_missing: bool = False, retry: bool = False) -> dict:
         """Run one enrichment attempt for a catalog game.
 
         Returns ``{"game_id", "state", "metadata", "art", "errors",
@@ -144,7 +151,9 @@ class GamesEnrichment:
         ``only_missing`` (#2778) asks the online sources only for what the
         record lacks: IGDB when a metadata field is empty, the art chain
         for the art kinds that aren't there, and nothing at all for a
-        complete record. Values already there are never replaced.
+        complete record. Values already there are never replaced. A field
+        or art kind the sources were asked for and had nothing for is not
+        asked again for ``field_state.RETRY_DAYS`` unless ``retry``.
         """
         game = self.db.get_game(game_id)
         if game is None:
@@ -153,7 +162,7 @@ class GamesEnrichment:
         notes: list[str] = []
         need_fields, need_kinds = (None, None)
         if only_missing:
-            need_fields, need_kinds = self.gaps(game_id)
+            need_fields, need_kinds = self.gaps(game_id, retry=retry)
             if not need_fields and not need_kinds:
                 return {
                     "game_id": game_id, "state": "complete", "metadata": False, "art": {},
@@ -195,6 +204,19 @@ class GamesEnrichment:
                 fields = {}
         if fields:
             self.db.upsert_metadata(game_id, fields, source="igdb", replace=not only_missing)
+        if only_missing and not errors:
+            # what was asked for and is still empty: the sources had nothing.
+            # remember it, so the next gaps run doesn't spend a request (and
+            # ScreenScraper's daily quota) on it again
+            still_fields, still_kinds = self.gaps(game_id, retry=True)
+            asked = []
+            if self._igdb is not None and self._igdb.enabled:
+                asked += [f for f in still_fields if f in (need_fields or [])]
+            asked += [ART_PREFIX + k for k in still_kinds if k in (need_kinds or [])]
+            if asked:
+                with self.db.connect() as conn:
+                    mark_tried(conn, game_id, asked)
+                    conn.commit()
         logger.info(
             "Enriched game %s (%s): state=%s art=%s errors=%d",
             game_id, game["name"], state, sorted(art), len(safe_errors),
@@ -241,13 +263,18 @@ class GamesEnrichment:
             "cover_url": match["cover_url"],
         }
 
-    def gaps(self, game_id: int) -> tuple[list[str], list[str]]:
+    def gaps(self, game_id: int, *, retry: bool = False) -> tuple[list[str], list[str]]:
         """(the metadata fields, the art kinds) a game is missing that the
-        online sources can fill"""
+        online sources can fill; without ``retry``, minus the ones they were
+        asked for lately and had nothing"""
         meta = self.db.get_metadata(game_id) or {}
-        fields = [f for f in GAP_FIELDS if meta.get(f) in (None, "", "[]")]
         have = {a["kind"] for a in self.db.list_art(game_id)}
-        kinds = [k for k in _FALLBACK_KINDS if k not in have]
+        skip: set[str] = set()
+        if not retry:
+            with self.db.connect() as conn:
+                skip = tried_recently(conn, game_id)
+        fields = [f for f in GAP_FIELDS if meta.get(f) in (None, "", "[]") and f not in skip]
+        kinds = [k for k in _FALLBACK_KINDS if k not in have and ART_PREFIX + k not in skip]
         return fields, kinds
 
     def _resolve_art(

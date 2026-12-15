@@ -199,6 +199,42 @@ describe('bringing in existing metadata (#2776-#2781)', () => {
   });
 });
 
+describe('the metadata page when the server says no', () => {
+  it('says the overview failed instead of showing nothing', async () => {
+    api.fetchMetaOverview.mockRejectedValue(new Error('games database could not be opened'));
+    render(wrap(<GamesMetadataPage />));
+    expect(await screen.findByText(/games database could not be opened/)).toBeTruthy();
+  });
+
+  it('stops following a job the server lost in a restart', async () => {
+    api.fetchMetaOverview.mockResolvedValue(OVERVIEW);
+    api.saveMediaRemaps.mockResolvedValue(OVERVIEW.media);
+    api.startMetaPreview.mockResolvedValue({ job_id: 'gone', status: 'running' });
+    api.fetchMetaJob.mockResolvedValue({
+      job_id: 'gone',
+      kind: 'preview',
+      source: '',
+      status: 'lost',
+      phase: 'Lost',
+      processed: 0,
+      total: null,
+      elapsed_s: 0,
+      error: 'SoulSync restarted and this job is gone. Run it again.',
+      result: null,
+    });
+    render(wrap(<GamesMetadataPage />));
+    fireEvent.change(await screen.findByPlaceholderText('/mnt/batocera'), {
+      target: { value: '/mnt/bato' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+    expect(await screen.findByText(/this job is gone/)).toBeTruthy();
+    const calls = api.fetchMetaJob.mock.calls.length;
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(api.fetchMetaJob.mock.calls.length).toBe(calls);
+    expect(screen.getByRole('button', { name: 'Preview' })).not.toHaveProperty('disabled', true);
+  });
+});
+
 describe('a game’s fields and locks (#2780)', () => {
   it('shows each source and locks a field', async () => {
     const fields = {

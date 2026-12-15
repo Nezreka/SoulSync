@@ -198,12 +198,62 @@ def _check_xml(path: Path) -> None:
         raise GamelistError(f"can't read {path.name}: {err.strerror or err}") from err
     if size > _MAX_XML_BYTES:
         raise GamelistError(f"{path.name} is too big to be a gamelist")
-    with path.open("rb") as fh:
-        head = fh.read(8192)
-    # a gamelist never declares entities: refuse ones that do (entity
-    # expansion / external entities) instead of handing them to the parser
-    if b"<!ENTITY" in head.upper() or b"<!DOCTYPE" in head.upper() and b"[" in head:
+
+
+def iter_game_elements(path: Path):
+    """the <game> and <folder> elements of a gamelist, streamed.
+
+    read with expat directly so any entity declaration (internal ones that
+    expand, the billion laughs, external ones that read other files) stops
+    the read wherever it sits in the file and whatever its encoding: a
+    gamelist never declares entities"""
+    from xml.parsers import expat
+
+    parser = expat.ParserCreate()
+    parser.SetParamEntityParsing(expat.XML_PARAM_ENTITY_PARSING_NEVER)
+
+    def refuse(*_args):
         raise GamelistError(f"{path.name} declares XML entities; not reading it")
+
+    parser.EntityDeclHandler = refuse
+    parser.UnparsedEntityDeclHandler = refuse
+    parser.ExternalEntityRefHandler = refuse
+    stack: list[ET.Element] = []
+    done: list[ET.Element] = []
+
+    def start(tag, attrs):
+        el = ET.Element(tag, attrs)
+        if len(stack) >= 2:
+            stack[-1].append(el)
+        stack.append(el)
+
+    def end(tag):
+        el = stack.pop()
+        if len(stack) == 1 and el.tag in ("game", "folder"):
+            done.append(el)
+
+    def text(data):
+        if len(stack) >= 2:
+            el = stack[-1]
+            el.text = (el.text or "") + data
+
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    parser.CharacterDataHandler = text
+    parser.buffer_text = True
+    try:
+        with path.open("rb") as fh:
+            while True:
+                chunk = fh.read(1 << 20)
+                parser.Parse(chunk, not chunk)
+                yield from done
+                done.clear()
+                if not chunk:
+                    break
+    except expat.ExpatError as err:
+        raise GamelistError(f"{path.parent.name}/{path.name} isn't valid XML: {err}") from err
+    except OSError as err:
+        raise GamelistError(f"can't read {path.name}: {err.strerror or err}") from err
 
 
 def _resolve_in(base: str, raw: str, remaps) -> str:
@@ -223,16 +273,10 @@ def parse_file(src: SystemSource, remaps, dircache: DirCache | None = None) -> l
     cache = dircache or DirCache()
     xml_dir = str(path.parent)
     entries: list[Entry] = []
-    try:
-        for _event, el in ET.iterparse(str(path), events=("end",)):
-            if el.tag not in ("game", "folder"):
-                continue
-            raw = _text(el, "path")
-            if raw:
-                entries.append(_entry(src, el, raw, xml_dir, remaps, cache))
-            el.clear()
-    except ET.ParseError as err:
-        raise GamelistError(f"{src.folder}/gamelist.xml isn't valid XML: {err}") from err
+    for el in iter_game_elements(path):
+        raw = _text(el, "path")
+        if raw:
+            entries.append(_entry(src, el, raw, xml_dir, remaps, cache))
     return entries
 
 

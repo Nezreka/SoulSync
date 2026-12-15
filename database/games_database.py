@@ -249,6 +249,10 @@ class GamesDatabase:
         # field locks hold on every write path, old ones too (#2780)
         from core.games.field_state import install_lock_triggers
 
+        fs_cols = {r["name"] for r in conn.execute("PRAGMA table_info(game_field_state)").fetchall()}
+        if "tried_at" not in fs_cols:
+            conn.execute("ALTER TABLE game_field_state ADD COLUMN tried_at TEXT")
+
         install_lock_triggers(conn)
         if "catalog_source" not in game_cols:
             conn.execute(
@@ -849,33 +853,8 @@ class GamesDatabase:
         filled when empty, and the written fields remember their source.
         ``replace=False`` only fills empty fields.
         """
-        from core.games.field_state import filter_writable, record_sources
-
-        writable = {k: v for k, v in fields.items() if k in _METADATA_COLUMNS}
         with self.connect() as conn:
-            writable = filter_writable(conn, game_id, writable, source, replace=replace)
-            if not writable:
-                conn.execute(
-                    "INSERT OR IGNORE INTO game_metadata (game_id) VALUES (?)",
-                    (game_id,),
-                )
-                conn.commit()
-                return
-            columns = ["game_id", *writable]
-            assignments = ", ".join(
-                f"{column} = excluded.{column}"
-                if column in _METADATA_BOOKKEEPING_COLUMNS
-                else f"{column} = COALESCE(excluded.{column}, game_metadata.{column})"
-                for column in writable
-            )
-            conn.execute(
-                f"INSERT INTO game_metadata ({', '.join(columns)}) "
-                f"VALUES ({', '.join('?' for _ in columns)}) "
-                f"ON CONFLICT(game_id) DO UPDATE SET {assignments}, "
-                "updated_at = CURRENT_TIMESTAMP",
-                (game_id, *writable.values()),
-            )
-            record_sources(conn, game_id, writable, source)
+            upsert_metadata_in(conn, game_id, fields, source=source, replace=replace)
             conn.commit()
 
     def get_metadata(self, game_id: int) -> dict | None:
@@ -1582,6 +1561,37 @@ _OWNED_SQL = (
     f"CASE WHEN {_ROMS_TOTAL_SQL} > 0 AND {_ROMS_OWNED_SQL} = {_ROMS_TOTAL_SQL} "
     "THEN 1 ELSE 0 END"
 )
+
+
+def upsert_metadata_in(
+    conn: sqlite3.Connection, game_id: int, fields: dict, *, source: str = "igdb", replace: bool = True
+) -> dict:
+    """GamesDatabase.upsert_metadata on a connection the caller owns (and
+    commits): a batch writes many games in one transaction. returns the
+    fields actually written"""
+    from core.games.field_state import filter_writable, record_sources
+
+    writable = {k: v for k, v in fields.items() if k in _METADATA_COLUMNS}
+    writable = filter_writable(conn, game_id, writable, source, replace=replace)
+    if not writable:
+        conn.execute("INSERT OR IGNORE INTO game_metadata (game_id) VALUES (?)", (game_id,))
+        return {}
+    columns = ["game_id", *writable]
+    assignments = ", ".join(
+        f"{column} = excluded.{column}"
+        if column in _METADATA_BOOKKEEPING_COLUMNS
+        else f"{column} = COALESCE(excluded.{column}, game_metadata.{column})"
+        for column in writable
+    )
+    conn.execute(
+        f"INSERT INTO game_metadata ({', '.join(columns)}) "
+        f"VALUES ({', '.join('?' for _ in columns)}) "
+        f"ON CONFLICT(game_id) DO UPDATE SET {assignments}, "
+        "updated_at = CURRENT_TIMESTAMP",
+        (game_id, *writable.values()),
+    )
+    record_sources(conn, game_id, writable, source)
+    return writable
 
 
 # Columns upsert_metadata may write (the game_id key itself excluded).

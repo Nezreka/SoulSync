@@ -330,12 +330,21 @@ def test_copy_mode_stores_its_own_copies(env, tmp_path: Path) -> None:
     job = _preview(library, root)
     migration.start_apply(library, job.id, {"mode": "import_only", "media_mode": "copy"}, sync=True)
     art = {a["kind"]: a for a in library.db.list_art(alpha)}
-    assert Path(art["boxart"]["local_path"]).parent.parent.parent == tmp_path / "art"
-    assert gamesapi.art_url(art["boxart"]["local_path"]).startswith("/api/games/art/")
-    key = media_refs.ref_key_of(art["manual"]["local_path"])
-    path, status = media_refs.file_for_key(library.db, key)
-    assert status == "ok" and tmp_path / "managed" in path.parents and path.read_bytes() == PDF
+    for kind in ("boxart", "manual"):
+        key = media_refs.ref_key_of(art[kind]["local_path"])
+        path, status = media_refs.file_for_key(library.db, key)
+        assert status == "ok" and tmp_path / "managed" in path.parents
+    assert media_refs.file_for_key(library.db, media_refs.ref_key_of(art["manual"]["local_path"]))[0].read_bytes() == PDF
+    assert gamesapi.art_url(art["boxart"]["local_path"]).startswith("/api/games/media/")
+    with library.db.connect() as conn:
+        roots = {r[0] for r in conn.execute("SELECT DISTINCT root FROM game_media_refs")}
+    assert roots == {media_refs.MANAGED}
     assert _snapshot(root) == before
+
+
+def test_copies_default_to_the_folder_beside_the_games_db(library: GamesLibrary, monkeypatch) -> None:
+    monkeypatch.delenv("GAMES_MEDIA_DIR", raising=False)
+    assert media_refs.default_managed_dir(library.db) == Path(library.db.database_path).resolve().parent / "games_media"
 
 
 def test_locked_values_are_conflicts_and_only_an_explicit_override_replaces(env) -> None:
@@ -424,22 +433,276 @@ def test_defer_saves_the_setup_and_writes_nothing(env) -> None:
     assert _counts(library) == before
 
 
-def test_fill_gaps_asks_online_only_for_the_gaps(env) -> None:
+def test_fill_gaps_asks_online_only_for_the_gaps(env, tmp_path: Path) -> None:
+    """the real enricher (stub clients): Alpha came in complete but for its
+    title screen, Gamma came in bare. only their gaps are asked for"""
+    from core.games.artcache import GamesArtCache
+    from core.games.enrichment import GamesEnrichment
+    from tests.games.fake_http import FakeHTTP, FakeResponse
+
     library, root = env
-    calls = []
+    games = _games(library)
+    asked = []
 
-    class Enr:
-        def gaps(self, gid):
-            return (["genres"], []) if gid == _games(library)["Gamma Kart (Japan)"] else ([], [])
+    class IGDB:
+        enabled = True
 
-        def enrich_game(self, gid, only_missing=False):
-            calls.append((gid, only_missing))
-            return {"state": "enriched"}
+        def match_game(self, title, system=None):
+            asked.append(("igdb", title))
+            return None
 
-        _art_cache = library.enrichment._art_cache
+    class SS:
+        enabled = True
 
-    library._enrichment = Enr()
+        @staticmethod
+        def supports_system(system):
+            return True
+
+        def lookup_by_hash(self, system, **kw):
+            asked.append(("ss", kw.get("rom_name")))
+            return None
+
+        def lookup_by_name(self, system, rom_name, region=None):
+            return None
+
+    http = FakeHTTP()
+    http.add("GET", "thumbnails.libretro.com", FakeResponse(404))
+    library._enrichment = GamesEnrichment(library.db, igdb=IGDB(), screenscraper=SS(),
+                                          art_cache=GamesArtCache(tmp_path / "art", http=http))
     job = _preview(library, root)
     res = migration.start_apply(library, job.id, {"mode": "fill_gaps"}, sync=True).result
-    assert calls == [(_games(library)["Gamma Kart (Japan)"], True)]
-    assert res["online"]["attempted"] == 1
+    assert res["online"]["attempted"] == 2
+    # Alpha came with every field, so IGDB is asked only about Gamma; both
+    # lack a title screen, so ScreenScraper is asked about both
+    assert [a for a in asked if a[0] == "igdb"] == [("igdb", "Gamma Kart")]
+    assert len([a for a in asked if a[0] == "ss"]) == 2
+    # nothing found is remembered: a second fill asks nobody
+    asked.clear()
+    job2 = migration.start_fill_gaps(library, sync=True)
+    assert job2.result["attempted"] == 0 and asked == []
+    assert games["Gamma Kart (Japan)"] in {r[0] for r in library.db.connect().execute(
+        "SELECT game_id FROM game_field_state WHERE tried_at IS NOT NULL")}
+
+
+def test_a_name_only_import_stays_pending_for_normal_scraping(tmp_path: Path, library: GamesLibrary,
+                                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GAMES_MEDIA_DIR", str(tmp_path / "managed"))
+    snes = tmp_path / "c" / "roms" / "snes"
+    (snes / "images").mkdir(parents=True)
+    (snes / "Alpha Quest (USA).sfc").write_bytes(rom_bytes_for("Alpha Quest (USA)"))
+    for name in ("a.png", "b.png", "c.png"):
+        (snes / "images" / name).write_bytes(PNG_BYTES + name.encode())
+    # every picture, but no description, genre, date or company
+    (snes / "gamelist.xml").write_text(
+        "<gameList><game><path>./Alpha Quest (USA).sfc</path><name>Alpha</name>"
+        "<thumbnail>./images/a.png</thumbnail><image>./images/b.png</image>"
+        "<titleshot>./images/c.png</titleshot></game></gameList>", encoding="utf-8")
+    index_collection(library, tmp_path / "c")
+    alpha = _games(library)["Alpha Quest (USA)"]
+    job = migration.start_preview(library, {"source": "gamelist", "root": str(tmp_path / "c")}, sync=True)
+    migration.start_apply(library, job.id, {"mode": "import_only"}, sync=True)
+    meta = library.db.get_metadata(alpha)
+    assert meta["name"] == "Alpha" and meta["enrichment_state"] == "pending"
+    assert {a["kind"] for a in library.db.list_art(alpha)} == {"boxart", "screenshot", "title_screen"}
+    # what a normal scrape run picks up: everything not yet enriched
+    pending = {g["id"] for g in library.db.list_games() if g["enrichment_state"] != "enriched"}
+    assert alpha in pending
+
+
+def test_a_complete_import_counts_as_enriched(env) -> None:
+    library, root = env
+    alpha = _games(library)["Alpha Quest (USA)"]
+    xml = root / "roms" / "snes" / "gamelist.xml"
+    text = xml.read_text(encoding="utf-8").replace(
+        "<manual>", "<titleshot>./images/Alpha Quest (USA)-marquee.png</titleshot><manual>", 1)
+    xml.write_text(text, encoding="utf-8")
+    job = _preview(library, root)
+    migration.start_apply(library, job.id, {"mode": "import_only"}, sync=True)
+    assert library.db.get_metadata(alpha)["enrichment_state"] == "enriched"
+    assert (library.db.get_metadata(_games(library)["Gamma Kart (Japan)"]) or {}).get("enrichment_state") != "enriched"
+
+
+def test_a_folder_entry_never_lands_on_a_game_inside_it(tmp_path: Path, library: GamesLibrary) -> None:
+    """batocera writes <folder> entries for directories ("Hacks"): with one
+    owned game inside, it must not rename that game. a game kept as a folder
+    matches only when everything owned under it is one game"""
+    games = _games(library)
+    snes = tmp_path / "c" / "roms" / "snes"
+    (snes / "Hacks").mkdir(parents=True)
+    (snes / "Alpha (USA)").mkdir()
+    with library.db.connect() as conn:
+        rom_of = {r[1]: r[0] for r in conn.execute("SELECT id, game_id FROM game_roms")}
+    (snes / "Hacks" / "hack.sfc").write_bytes(b"h")
+    library.db.record_external_file(rom_of[games["Gamma Kart (Japan)"]], str(snes / "Hacks" / "hack.sfc"),
+                                    archive_member=None, size=1, sha1="x")
+    (snes / "Alpha (USA)" / "a.sfc").write_bytes(b"a")
+    library.db.record_external_file(rom_of[games["Alpha Quest (USA)"]], str(snes / "Alpha (USA)" / "a.sfc"),
+                                    archive_member=None, size=1, sha1="x")
+    (snes / "gamelist.xml").write_text(
+        "<gameList><folder><path>./Hacks</path><name>Hacks</name><image>./x.png</image></folder>"
+        "<game><path>./Alpha (USA)</path><name>Alpha from folder</name></game></gameList>", encoding="utf-8")
+    job = migration.start_preview(library, {"source": "gamelist", "root": str(tmp_path / "c")}, sync=True)
+    rows = {r["path"]: r for r in migration.preview_rows(job)["rows"]}
+    assert rows["Hacks"]["status"] == "folder_entry" and rows["Hacks"]["game_id"] is None
+    assert rows["Alpha (USA)"]["status"] == "matched" and rows["Alpha (USA)"]["how"] == "folder"
+    migration.start_apply(library, job.id, {"mode": "import_only"}, sync=True)
+    assert (library.db.get_metadata(games["Gamma Kart (Japan)"]) or {}).get("name") is None
+
+
+def test_a_mixed_folder_game_is_ambiguous(tmp_path: Path, library: GamesLibrary) -> None:
+    games = _games(library)
+    snes = tmp_path / "c" / "roms" / "snes"
+    (snes / "Mixed").mkdir(parents=True)
+    with library.db.connect() as conn:
+        rom_of = {r[1]: r[0] for r in conn.execute("SELECT id, game_id FROM game_roms")}
+    for name, game in (("b.sfc", "Beta Saga (Europe) (Rev 1)"), ("c.sfc", "Gamma Kart (Japan)")):
+        (snes / "Mixed" / name).write_bytes(b"m")
+        library.db.record_external_file(rom_of[games[game]], str(snes / "Mixed" / name),
+                                        archive_member=None, size=1, sha1="x")
+    (snes / "gamelist.xml").write_text(
+        "<gameList><game><path>./Mixed</path><name>Mixed</name></game></gameList>", encoding="utf-8")
+    job = migration.start_preview(library, {"source": "gamelist", "root": str(tmp_path / "c")}, sync=True)
+    [row] = migration.preview_rows(job)["rows"]
+    assert row["status"] == "ambiguous" and len(row["candidates"]) == 2
+
+
+@pytest.mark.parametrize("make", ["long_comment", "utf16", "billion_laughs", "external"])
+def test_entity_declarations_are_refused_wherever_they_hide(tmp_path: Path, make: str) -> None:
+    folder = tmp_path / "snes"
+    folder.mkdir()
+    xml = folder / "gamelist.xml"
+    body = '<gameList><game><path>./a.sfc</path><name>&x;</name></game></gameList>'
+    if make == "long_comment":
+        xml.write_text('<?xml version="1.0"?><!--' + " " * 20000 + '--><!DOCTYPE g [<!ENTITY x "boom">]>'
+                       + body, encoding="utf-8")
+    elif make == "utf16":
+        xml.write_bytes(('<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE g [<!ENTITY x "boom">]>'
+                         + body).encode("utf-16"))
+    elif make == "billion_laughs":
+        ents = '<!ENTITY a "lol">' + "".join(
+            f'<!ENTITY {chr(98 + i)} "{("&" + chr(97 + i) + ";") * 10}">' for i in range(8))
+        xml.write_text(f'<?xml version="1.0"?><!DOCTYPE g [{ents}<!ENTITY x "&i;">]>' + body, encoding="utf-8")
+    else:
+        secret = tmp_path / "secret.txt"
+        secret.write_text("s3cret", encoding="utf-8")
+        xml.write_text(f'<?xml version="1.0"?><!DOCTYPE g [<!ENTITY x SYSTEM "file://{secret}">]>' + body,
+                       encoding="utf-8")
+    src = SystemSource(folder="snes", system="snes", gamelist=str(xml), rom_dir=str(folder))
+    with pytest.raises(GamelistError, match="entities"):
+        parse_file(src, [])
+
+
+def test_a_utf16_gamelist_without_entities_reads(tmp_path: Path) -> None:
+    folder = tmp_path / "snes"
+    folder.mkdir()
+    xml = folder / "gamelist.xml"
+    xml.write_bytes('<?xml version="1.0" encoding="UTF-16"?><gameList><game><path>./a.sfc</path>'
+                    '<name>Ünïcode</name></game></gameList>'.encode("utf-16"))
+    [entry] = parse_file(SystemSource(folder="snes", system="snes", gamelist=str(xml), rom_dir=str(folder)), [])
+    assert entry.fields["name"] == "Ünïcode"
+
+
+def test_watch_only_profiles_see_pictures_in_place_not_videos(env) -> None:
+    from flask import g
+
+    library, root = env
+    alpha = _games(library)["Alpha Quest (USA)"]
+    job = _preview(library, root)
+    migration.start_apply(library, job.id, {"mode": "import_only"}, sync=True)
+    art = {a["kind"]: gamesapi.art_url(a["local_path"]) for a in library.db.list_art(alpha)}
+    gamesapi._games_library = library
+    try:
+        app = Flask(__name__)
+
+        @app.before_request
+        def _watch_only():
+            g.perms = {"games.access": False}
+
+        app.register_blueprint(gamesapi.create_games_blueprint(), url_prefix="/api/games")
+        c = app.test_client()
+        assert c.get(art["boxart"]).status_code == 200
+        assert c.get(art["video"]).status_code == 403
+        assert c.get(art["manual"]).status_code == 403
+    finally:
+        gamesapi._games_library = None
+
+
+def test_a_reference_no_game_uses_is_not_served_and_is_pruned(env) -> None:
+    library, root = env
+    alpha = _games(library)["Alpha Quest (USA)"]
+    job = _preview(library, root)
+    migration.start_apply(library, job.id, {"mode": "import_only"}, sync=True)
+    key = media_refs.ref_key_of(library.db.art_for(alpha, "video")["local_path"])
+    assert media_refs.file_for_key(library.db, key)[1] == "ok"
+    with library.db.connect() as conn:
+        conn.execute("DELETE FROM game_art WHERE game_id = ? AND kind = 'video'", (alpha,))
+        conn.commit()
+    assert media_refs.file_for_key(library.db, key) == (None, "missing")
+    media_refs.verify_refs(library.db)
+    assert media_refs.lookup(library.db, key) is None
+    assert (root / "roms" / "snes" / "videos" / "Alpha Quest (USA)-video.mp4").exists()
+
+
+def test_containment_is_case_insensitive_on_windows(monkeypatch) -> None:
+    import ntpath
+
+    monkeypatch.setattr(media_refs, "_path", ntpath)
+    assert media_refs._within("C:\\Roms\\snes\\a.png", "c:\\roms")
+    assert not media_refs._within("C:\\Other\\a.png", "c:\\roms")
+
+
+def test_the_overview_does_not_hang_on_a_dead_mount(library: GamesLibrary, monkeypatch, tmp_path: Path) -> None:
+    import time
+
+    calls = []
+
+    def slow(path):
+        calls.append(path)
+        time.sleep(3)
+        return True
+
+    monkeypatch.setattr(media_refs, "root_reachable", slow)
+    media_refs._reach_cache.clear()
+    media_refs.save_roots(library.db, {"nfs": str(tmp_path / "nfs")})
+    started = time.monotonic()
+    out = media_refs.summary(library.db)
+    assert time.monotonic() - started < 2.5
+    assert out["roots"] == [{"id": "nfs", "path": str(tmp_path / "nfs"), "reachable": None}]
+    # asking again doesn't start a second check while one is running
+    media_refs.summary(library.db)
+    assert calls == [str(tmp_path / "nfs")]
+
+
+def test_verify_checks_each_root_once(env, monkeypatch) -> None:
+    library, root = env
+    job = _preview(library, root)
+    migration.start_apply(library, job.id, {"mode": "import_only"}, sync=True)
+    calls = []
+    real = media_refs.root_reachable
+
+    def counted(path):
+        calls.append(path)
+        return real(path)
+
+    monkeypatch.setattr(media_refs, "root_reachable", counted)
+    assert media_refs.verify_refs(library.db)["counts"]["ok"] == 5
+    assert len(calls) == 1
+
+
+def test_one_bad_record_does_not_undo_the_batch(env, monkeypatch) -> None:
+    library, root = env
+    games = _games(library)
+    job = _preview(library, root)
+    real = migration._settle_state
+
+    def boom(conn, gid):
+        if gid == games["Gamma Kart (Japan)"]:
+            raise RuntimeError("bad row")
+        return real(conn, gid)
+
+    monkeypatch.setattr(migration, "_settle_state", boom)
+    res = migration.start_apply(library, job.id, {"mode": "import_only"}, sync=True).result
+    assert res["games"] == 1 and len(res["errors"]) == 1
+    assert library.db.get_metadata(games["Alpha Quest (USA)"])["summary"] == "The first quest."
+    # the failed record left nothing half written
+    assert (library.db.get_metadata(games["Gamma Kart (Japan)"]) or {}).get("summary") is None

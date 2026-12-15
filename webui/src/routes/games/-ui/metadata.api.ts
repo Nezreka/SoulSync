@@ -4,6 +4,8 @@
  * routes. Admin only, except the media files themselves.
  */
 
+import { HTTPError } from 'ky';
+
 import { apiClient, readJson } from '@/app/api-client';
 
 export type MetaSource = 'gamelist' | 'romm';
@@ -19,7 +21,8 @@ export type MetaRowStatus =
   | 'not_in_library'
   | 'missing_path'
   | 'inaccessible'
-  | 'unsupported_system';
+  | 'unsupported_system'
+  | 'folder_entry';
 
 export type MetaFieldAction =
   | 'fill'
@@ -48,7 +51,8 @@ export interface MetaMediaSummary {
   total: number;
   by_status: Record<string, number>;
   by_kind: Record<string, number>;
-  roots: Array<{ id: string; path: string; reachable: boolean }>;
+  /** reachable is null while a slow mount is still being checked */
+  roots: Array<{ id: string; path: string; reachable: boolean | null }>;
 }
 
 export interface MetaGaps {
@@ -61,7 +65,8 @@ export interface MetaJobBrief {
   job_id: string;
   kind: 'preview' | 'apply' | 'fill';
   source: string;
-  status: 'running' | 'done' | 'cancelled' | 'failed';
+  /** lost: the server restarted and the job is gone */
+  status: 'running' | 'done' | 'cancelled' | 'failed' | 'lost';
   phase: string;
   processed: number;
   total: number | null;
@@ -223,8 +228,27 @@ export function startMetaPreview(body: MetaPreviewBody): Promise<MetaJob> {
   return readJson<MetaJob>(apiClient.post('games/metadata/migration/preview', { json: body }));
 }
 
-export function fetchMetaJob(jobId: string): Promise<MetaJob> {
-  return readJson<MetaJob>(apiClient.get(`games/metadata/migration/jobs/${jobId}`));
+export async function fetchMetaJob(jobId: string): Promise<MetaJob> {
+  try {
+    return await readJson<MetaJob>(apiClient.get(`games/metadata/migration/jobs/${jobId}`));
+  } catch (err) {
+    // jobs live in the server's memory: after a restart the id is unknown
+    if (err instanceof HTTPError && err.response.status === 404) {
+      return {
+        job_id: jobId,
+        kind: 'preview',
+        source: '',
+        status: 'lost',
+        phase: 'Lost',
+        processed: 0,
+        total: null,
+        elapsed_s: 0,
+        error: 'SoulSync restarted and this job is gone. Run it again.',
+        result: null,
+      };
+    }
+    throw err;
+  }
 }
 
 export function fetchMetaRows(

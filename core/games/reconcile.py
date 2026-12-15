@@ -43,9 +43,10 @@ NOT_IN_LIBRARY = "not_in_library"
 MISSING = "missing_path"
 INACCESSIBLE = "inaccessible"
 UNSUPPORTED = "unsupported_system"
+FOLDER_ENTRY = "folder_entry"
 OUTSIDE_ROOTS = "outside_roots"
 
-STATUSES = (MATCHED, DUPLICATE, AMBIGUOUS, NOT_IN_LIBRARY, MISSING, INACCESSIBLE, UNSUPPORTED)
+STATUSES = (MATCHED, DUPLICATE, AMBIGUOUS, NOT_IN_LIBRARY, MISSING, INACCESSIBLE, UNSUPPORTED, FOLDER_ENTRY)
 
 
 def _norm(path: str) -> str:
@@ -102,26 +103,34 @@ class OwnedIndex:
             i += 1
         return out
 
-    def games_for_hashes(self, db, ids: dict) -> set[int]:
-        """owned games with a DAT rom of one of these hashes (indexed lookups)"""
-        found: set[int] = set()
-        if self._sid is None:
-            return found
+    def games_for_hash_batch(self, db, wanted: list[dict]) -> list[set[int]]:
+        """for each ids dict, the owned games with a DAT rom of that hash: one
+        IN query per hash column for the whole batch, never one per entry.
+        a hash of a game that isn't owned finds nothing"""
+        out: list[set[int]] = [set() for _ in wanted]
+        if self._sid is None or not wanted:
+            return out
+        hits: dict[tuple[str, str], set[int]] = defaultdict(set)
         with db.connect() as conn:
             for col in ("sha1", "md5", "crc32"):
-                value = ids.get(col)
-                if not value:
-                    continue
-                for r in conn.execute(
-                    f"SELECT r.game_id FROM game_roms r JOIN games g ON g.id = r.game_id "  # noqa: S608 - col is fixed
-                    f"WHERE r.{col} = ? AND g.system_id = ?",
-                    (value.lower(), self._sid),
-                ):
-                    if int(r[0]) in self.owned_games:
-                        found.add(int(r[0]))
+                values = sorted({w[col] for w in wanted if w.get(col)})
+                for start in range(0, len(values), 500):
+                    chunk = values[start:start + 500]
+                    ph = ",".join("?" * len(chunk))
+                    for r in conn.execute(
+                        f"SELECT r.game_id, r.{col} FROM game_roms r JOIN games g ON g.id = r.game_id "  # noqa: S608 - col is fixed
+                        f"WHERE g.system_id = ? AND r.{col} IN ({ph})",
+                        (self._sid, *chunk),
+                    ):
+                        if int(r[0]) in self.owned_games:
+                            hits[(col, str(r[1]).lower())].add(int(r[0]))
+        for n, ids in enumerate(wanted):
+            for col in ("sha1", "md5", "crc32"):
+                found = hits.get((col, ids.get(col) or ""))
                 if found:
+                    out[n] = set(found)
                     break
-        return found
+        return out
 
 
 def _m3u_discs(path: str) -> list[str] | None:
@@ -143,13 +152,18 @@ def _file_state(path: str, cache: DirCache) -> str:
         if cache.readable(parent):
             return STATUS_MISSING
         return STATUS_OFFLINE
-    return STATUS_OK if cache.exists(path) or os.path.isdir(path) else STATUS_MISSING
+    return STATUS_OK if cache.exists(path) else STATUS_MISSING
 
 
-def match_entry(entry, index: OwnedIndex, db, cache: DirCache) -> tuple[str, set[int], str]:
-    """(status, primary game ids, how) for one entry"""
+def match_entry(entry, index: OwnedIndex, cache: DirCache) -> tuple[str | None, set[int], str]:
+    """(status, primary game ids, how) for one entry by its path; status
+    None means "no path match yet" (a checksum may still match it)"""
     if not entry.system:
         return UNSUPPORTED, set(), ""
+    if entry.is_folder:
+        # a <folder> element describes a directory ("Hacks", "Translations"),
+        # never a game: its name and art must not land on a game inside it
+        return FOLDER_ENTRY, set(), ""
     path = entry.rom_path or ""
     games: set[int] = set()
     how = ""
@@ -159,26 +173,31 @@ def match_entry(entry, index: OwnedIndex, db, cache: DirCache) -> tuple[str, set
             for disc in discs:
                 games |= index.games_for_path(disc)
             how = "playlist"
-    if not games:
+    if not games and path:
         games = index.games_for_path(path)
         how = "path"
-    if not games and (entry.is_folder or os.path.isdir(path)):
+    if not games and path and cache.is_dir(path):
+        # a game kept as a folder (cue + bins): only when everything owned
+        # under it is one game (one disc set); anything else is for review
         games = index.games_under(path)
         how = "folder"
-    if not games and entry.ids:
-        games = index.games_for_hashes(db, entry.ids)
-        how = "checksum"
     primaries = {index.primary_of(g) for g in games}
     if len(primaries) == 1:
         return MATCHED, primaries, how
     if len(primaries) > 1:
         return AMBIGUOUS, primaries, how
+    return None, set(), ""
+
+
+def _unmatched_state(path: str, cache: DirCache) -> str:
+    if not path:
+        return MISSING
     state = _file_state(path, cache)
     if state == STATUS_OFFLINE:
-        return INACCESSIBLE, set(), ""
+        return INACCESSIBLE
     if state == STATUS_MISSING:
-        return MISSING, set(), ""
-    return NOT_IN_LIBRARY, set(), ""
+        return MISSING
+    return NOT_IN_LIBRARY
 
 
 def check_media(media: dict[str, str], roots: dict[str, str], cache: DirCache) -> dict[str, dict]:
@@ -216,6 +235,7 @@ def reconcile(entries: Iterable, db, roots: dict[str, str], *, cache: DirCache |
     entries = list(entries)
     indexes: dict[str, OwnedIndex] = {}
     rows: list[dict] = []
+    pending: dict[str, list[int]] = defaultdict(list)
     for n, entry in enumerate(entries, start=1):
         if should_stop is not None and should_stop():
             break
@@ -225,17 +245,28 @@ def reconcile(entries: Iterable, db, roots: dict[str, str], *, cache: DirCache |
         if index is None:
             status, games, how = UNSUPPORTED, set(), ""
         else:
-            status, games, how = match_entry(entry, index, db, cache)
-        rows.append({
-            "entry": entry,
-            "status": status,
-            "game_id": next(iter(games)) if status == MATCHED else None,
-            "candidates": sorted(games) if status == AMBIGUOUS else [],
-            "how": how,
-            "media": check_media(entry.media, roots, cache) if status == MATCHED else {},
-        })
+            status, games, how = match_entry(entry, index, cache)
+        rows.append({"entry": entry, "status": status, "games": games, "how": how})
+        if status is None and entry.ids:
+            pending[entry.system].append(len(rows) - 1)
         if progress is not None and n % 200 == 0:
             progress(n, len(entries))
+    # checksums, batched per console
+    for system, idxs in pending.items():
+        found = indexes[system].games_for_hash_batch(db, [rows[i]["entry"].ids for i in idxs])
+        for i, games in zip(idxs, found, strict=True):
+            primaries = {indexes[system].primary_of(g) for g in games}
+            if primaries:
+                rows[i].update(status=MATCHED if len(primaries) == 1 else AMBIGUOUS,
+                               games=primaries, how="checksum")
+    for row in rows:
+        entry = row["entry"]
+        if row["status"] is None:
+            row["status"] = _unmatched_state(entry.rom_path or "", cache)
+        games = row.pop("games")
+        row["game_id"] = next(iter(games)) if row["status"] == MATCHED else None
+        row["candidates"] = sorted(games) if row["status"] == AMBIGUOUS else []
+        row["media"] = check_media(entry.media, roots, cache) if row["status"] == MATCHED else {}
     # one entry per game: playlists and visible entries first
     by_game: dict[int, list[dict]] = defaultdict(list)
     for row in rows:

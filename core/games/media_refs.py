@@ -35,6 +35,8 @@ from pathlib import Path, PurePosixPath
 from utils.logging_config import get_logger
 
 logger = get_logger("games_media_refs")
+# the path flavour containment checks use (a test seam for Windows rules)
+_path = os.path
 
 KEY_MEDIA_ROOTS = "media_roots"
 KEY_PATH_REMAPS = "media_path_remaps"
@@ -55,9 +57,17 @@ def exts_for(kind: str) -> frozenset[str]:
     return _KIND_EXTS.get(kind, IMAGE_EXTS)
 
 
-def default_managed_dir() -> Path:
+def default_managed_dir(db=None) -> Path:
+    """where copied media lives: GAMES_MEDIA_DIR, else beside the games db
+    (in Docker that's the /app/data volume, so copies survive a recreate)"""
     override = os.environ.get("GAMES_MEDIA_DIR")
-    return Path(override) if override else Path("storage/games_media")
+    if override:
+        return Path(override)
+    if db is not None and getattr(db, "database_path", None):
+        return Path(db.database_path).resolve().parent / "games_media"
+    from database.games_database import default_path
+
+    return Path(default_path()).resolve().parent / "games_media"
 
 
 # ── settings ─────────────────────────────────────────────────────────────
@@ -150,8 +160,10 @@ def _clean_rel(rel: str) -> str | None:
 
 
 def _within(path: str, root: str) -> bool:
+    # case-insensitive where the filesystem is (Windows)
+    path, root = _path.normcase(path), _path.normcase(root)
     try:
-        return os.path.commonpath([path, root]) == root
+        return _path.commonpath([path, root]) == root
     except ValueError:
         return False
 
@@ -199,7 +211,7 @@ def ref_key(root: str, rel: str) -> str:
 
 def root_path_for(db, root: str, roots: dict[str, str] | None = None) -> str | None:
     if root == MANAGED:
-        return str(default_managed_dir())
+        return str(default_managed_dir(db))
     return (roots if roots is not None else load_roots(db)).get(root)
 
 
@@ -224,26 +236,45 @@ class DirCache:
     a slow NAS that's the difference between seconds and minutes"""
 
     def __init__(self):
-        self._dirs: dict[str, dict[str, str] | None] = {}
+        # folder -> (names, lowercased name -> real name, subfolder names), or None
+        self._dirs: dict[str, tuple[frozenset[str], dict[str, str], frozenset[str]] | None] = {}
 
-    def listing(self, folder: str) -> dict[str, str] | None:
-        """lowercased name -> real name, or None when the folder can't be read"""
+    def _load(self, folder: str):
         key = os.path.normpath(folder)
         if key not in self._dirs:
             try:
+                names, lower, dirs = set(), {}, set()
                 with os.scandir(key) as it:
-                    self._dirs[key] = {e.name.lower(): e.name for e in it}
+                    for e in it:
+                        names.add(e.name)
+                        lower.setdefault(e.name.lower(), e.name)
+                        try:
+                            if e.is_dir():
+                                dirs.add(e.name)
+                        except OSError:
+                            pass
+                self._dirs[key] = (frozenset(names), lower, frozenset(dirs))
             except OSError:
                 self._dirs[key] = None
         return self._dirs[key]
 
+    def listing(self, folder: str) -> dict[str, str] | None:
+        """lowercased name -> real name, or None when the folder can't be read"""
+        got = self._load(folder)
+        return got[1] if got is not None else None
+
     def readable(self, folder: str) -> bool:
-        return self.listing(folder) is not None
+        return self._load(folder) is not None
 
     def exists(self, path) -> bool:
         folder, name = os.path.split(os.path.normpath(str(path)))
-        names = self.listing(folder)
-        return bool(names) and name in names.values()
+        got = self._load(folder)
+        return got is not None and name in got[0]
+
+    def is_dir(self, path) -> bool:
+        folder, name = os.path.split(os.path.normpath(str(path)))
+        got = self._load(folder)
+        return got is not None and name in got[2]
 
     def find_stem(self, folder: str, stem: str, exts: frozenset[str]) -> str | None:
         """a file in ``folder`` named ``stem`` with one of ``exts`` (ES-DE
@@ -292,7 +323,7 @@ def lookup(db, key: str) -> dict | None:
 def file_for_key(db, key: str) -> tuple[Path | None, str]:
     """(the file, status) a reference serves. never anything outside its root"""
     ref = lookup(db, key)
-    if ref is None:
+    if ref is None or not in_use(db, key):
         return None, STATUS_MISSING
     root_path = root_path_for(db, ref["root"])
     status, _size = status_of(root_path, ref["rel_path"])
@@ -304,10 +335,32 @@ def file_for_key(db, key: str) -> tuple[Path | None, str]:
     return target, STATUS_OK
 
 
-def copy_into_managed(src: Path, kind: str) -> str:
-    """copy a video or manual into soulsync's own media folder (content
-    addressed, so a rerun copies nothing twice). returns the path inside it"""
-    managed = default_managed_dir()
+def in_use(db, key: str) -> bool:
+    """a reference some game's art row still points at (a game that's been
+    removed from the catalog takes its art rows with it)"""
+    with db.connect() as conn:
+        return conn.execute(
+            "SELECT 1 FROM game_art WHERE local_path = ? LIMIT 1", (REF_PREFIX + key,)
+        ).fetchone() is not None
+
+
+def prune_unused(db) -> int:
+    """drop references no art row points at any more (the files are never
+    touched)"""
+    with db.connect() as conn:
+        cur = conn.execute(
+            "DELETE FROM game_media_refs WHERE NOT EXISTS (SELECT 1 FROM game_art a "
+            "WHERE a.local_path = 'ref:' || game_media_refs.key)"
+        )
+        conn.commit()
+        return int(cur.rowcount or 0)
+
+
+def copy_into_managed(src: Path, kind: str, db=None) -> str:
+    """copy a picture, video or manual into soulsync's own media folder
+    (content addressed, so a rerun copies nothing twice). returns the path
+    inside it"""
+    managed = default_managed_dir(db)
     digest = hashlib.sha256()
     with open(src, "rb") as fh:
         for chunk in iter(lambda: fh.read(1 << 20), b""):
@@ -329,11 +382,14 @@ def copy_into_managed(src: Path, kind: str) -> str:
 
 def verify_refs(db, *, limit: int | None = None) -> dict:
     """check every reference again: ok / missing / offline, by root. a ref
-    that's offline is kept as it is"""
+    that's offline is kept as it is. references no game uses any more are
+    dropped first. each root is checked once, each folder listed once"""
+    prune_unused(db)
     roots = load_roots(db)
     cache = DirCache()
     counts = {STATUS_OK: 0, STATUS_MISSING: 0, STATUS_OFFLINE: 0}
     by_root: dict[str, dict[str, int]] = {}
+    reach: dict[str, bool] = {}
     with db.connect() as conn:
         rows = conn.execute(
             "SELECT key, root, rel_path FROM game_media_refs ORDER BY root, rel_path"
@@ -342,7 +398,16 @@ def verify_refs(db, *, limit: int | None = None) -> dict:
         updates = []
         for row in rows:
             root_path = root_path_for(db, row["root"], roots)
-            status, _ = status_of(root_path, row["rel_path"], cache)
+            if root_path not in reach:
+                reach[root_path] = bool(root_path) and root_reachable(root_path)
+            rel = _clean_rel(row["rel_path"])
+            if not reach[root_path]:
+                status = STATUS_OFFLINE
+            elif rel is None:
+                status = STATUS_MISSING
+            else:
+                target = os.path.join(root_path, *rel.split("/"))
+                status = STATUS_OK if cache.exists(target) else STATUS_MISSING
             counts[status] += 1
             per = by_root.setdefault(row["root"], {STATUS_OK: 0, STATUS_MISSING: 0, STATUS_OFFLINE: 0})
             per[status] += 1
@@ -352,7 +417,45 @@ def verify_refs(db, *, limit: int | None = None) -> dict:
             updates,
         )
         conn.commit()
+    _reach_cache.update({p: (r, _now()) for p, r in reach.items() if p})
     return {"counts": counts, "roots": by_root}
+
+
+# a root's reachability, checked off the request thread: a dead hard-mounted
+# NFS share can block a stat for minutes, and the overview must not
+_reach_cache: dict[str, tuple[bool | None, float]] = {}
+_reach_pending: set[str] = set()
+_REACH_TTL = 60.0
+
+
+def _now() -> float:
+    import time
+
+    return time.monotonic()
+
+
+def reachable_cached(path: str, *, wait: float = 1.0) -> bool | None:
+    """True / False, or None while the check is still running (a mount that
+    doesn't answer)"""
+    import threading
+
+    hit = _reach_cache.get(path)
+    if hit is not None and _now() - hit[1] < _REACH_TTL:
+        return hit[0]
+    if path not in _reach_pending:
+        _reach_pending.add(path)
+
+        def check():
+            try:
+                _reach_cache[path] = (root_reachable(path), _now())
+            finally:
+                _reach_pending.discard(path)
+
+        t = threading.Thread(target=check, daemon=True, name="games-media-root-check")
+        t.start()
+        t.join(wait)
+    hit = _reach_cache.get(path)
+    return hit[0] if hit is not None and _now() - hit[1] < _REACH_TTL else None
 
 
 def summary(db) -> dict:
@@ -367,6 +470,6 @@ def summary(db) -> dict:
         out["by_kind"][r["kind"]] = out["by_kind"].get(r["kind"], 0) + r["n"]
     roots = load_roots(db)
     out["roots"] = [
-        {"id": rid, "path": path, "reachable": root_reachable(path)} for rid, path in roots.items()
+        {"id": rid, "path": path, "reachable": reachable_cached(path)} for rid, path in roots.items()
     ]
     return out
