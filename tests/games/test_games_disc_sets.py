@@ -226,3 +226,33 @@ def test_a_set_wish_is_named_for_the_game_with_its_discs(lib, tmp_path):
     row = next(w for w in lib.db.list_wishlist() if w["id"] == wish["id"])
     assert row["game_name"] == "Final Fantasy IX (USA, Canada)"
     assert (row["disc_count"], row["discs_owned"]) == (4, 1)
+
+
+def test_play_time_counts_each_profiles_sessions(lib, tmp_path):
+    ge = _gid(lib, "GoldenEye 007 (USA)")
+    d2 = _gid(lib, "Final Fantasy IX (USA, Canada) (Disc 2)")
+    d1 = _gid(lib, "Final Fantasy IX (USA, Canada) (Disc 1)")
+    with lib.db.connect() as conn:
+        for sid, gid, pid, start, last in (
+            ("a", ge, 1, "2026-12-14 10:00:00", "2026-12-14 10:30:00"),
+            ("b", ge, 1, "2026-12-14 12:00:00", "2026-12-14 12:15:00"),
+            ("c", ge, 2, "2026-12-14 12:00:00", "2026-12-14 14:00:00"),
+            ("d", d2, 1, "2026-12-14 09:00:00", "2026-12-14 10:00:00"),
+        ):
+            conn.execute("INSERT INTO game_sessions (id, game_id, system_code, host_profile_id, core_id, core_version_hash, "
+                         "started_at, last_activity_at, state) VALUES (?, ?, 'n64', ?, 'c', 'h', ?, ?, 'ended')",
+                         (sid, gid, pid, start, last))
+        conn.commit()
+    p1 = lib.db.play_seconds(1)
+    assert p1[ge] == 45 * 60
+    assert p1[d1] == 3600          # a disc set's time is the game's, by its first disc
+    assert lib.db.play_seconds(2)[ge] == 7200
+
+
+def test_favorites_are_per_profile_and_by_game(lib):
+    d3 = _gid(lib, "Final Fantasy IX (USA, Canada) (Disc 3)")
+    d1 = _gid(lib, "Final Fantasy IX (USA, Canada) (Disc 1)")
+    assert lib.db.set_favorite(1, d3, True)
+    assert lib.db.favorite_ids(1) == [d1] and lib.db.favorite_ids(2) == []
+    lib.db.set_favorite(1, d1, False)
+    assert lib.db.favorite_ids(1) == []

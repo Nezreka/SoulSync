@@ -457,6 +457,26 @@ def register_routes(bp):
             res["download"] = public_download(res["download"])
         return jsonify(res)
 
+    @bp.route("/favorites/<int:game_id>", methods=["POST"])
+    @signed_in
+    def games_favorite(game_id: int):
+        """this profile's star on a game: {on}"""
+        from flask import g
+
+        from . import games_access_gate, get_games_library, json_object_body
+
+        denied = games_access_gate()
+        if denied is not None:
+            return denied
+        body, error = json_object_body()
+        if error is not None:
+            body = {}
+        pid = int(getattr(g, "profile_id", 1) or 1)
+        on = bool(body.get("on", True))
+        if not get_games_library().db.set_favorite(pid, game_id, on):
+            return jsonify({"error": "no such game"}), 404
+        return jsonify({"success": True, "favorite": on})
+
     @bp.route("/library/<int:game_id>/remove", methods=["POST"])
     @admin_only
     def games_library_remove(game_id: int):

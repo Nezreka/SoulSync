@@ -2407,6 +2407,12 @@ export interface PlayerGame {
   has_sram: boolean;
   has_instant_resume: boolean;
   last_played_at: string | null;
+  /** this profile's time in it, from its play sessions */
+  play_seconds?: number;
+  /** a multi-disc game: how many discs (0 for one disc or a cart) */
+  disc_count?: number;
+  /** this profile's star */
+  favorite?: boolean;
 }
 
 export interface PlayerGameSystem {
@@ -2463,6 +2469,8 @@ export interface PlayerGamesCatalog {
   profile_id: number;
   games: PlayerGame[];
   systems: PlayerGameSystem[];
+  /** this profile's favorite games, newest first (owned ones) */
+  favorites?: number[];
   continue_playing: PlayerContinueGame[];
   live_sessions: PlayerLiveGameSession[];
   readiness: PlayerGamesReadiness;
@@ -2475,3 +2483,17 @@ export const playerGamesCatalogQuery = () =>
     staleTime: 30_000,
     retry: false,
   });
+
+/** star or unstar a game for this profile */
+export async function setGameFavorite(gameId: number, on: boolean): Promise<void> {
+  await apiClient.post(`games/favorites/${gameId}`, { json: { on } }).json();
+}
+
+/** "23 h 40 m", "45 m", "" when never played */
+export function playTimeText(seconds: number | null | undefined): string {
+  const s = Math.max(0, Math.round(seconds ?? 0));
+  if (s < 60) return '';
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return h ? `${h} h${m ? ` ${m} m` : ''}` : `${m} m`;
+}

@@ -26,7 +26,7 @@ import { ConsoleLogo } from '@/routes/games/-ui/console-logos';
 
 import { remoteImage } from '../-lib/images';
 import { type RailCard } from '../-lib/rails';
-import { playerGamesCatalogQuery } from '../-player.api';
+import { playerGamesCatalogQuery, playTimeText, setGameFavorite } from '../-player.api';
 import { ControllerModal } from '../-ui/controller-modal';
 import { DetailLayout, InfoPanel, ReadMore, Section } from '../-ui/detail';
 import g from '../-ui/games-player.module.css';
@@ -102,6 +102,15 @@ function PlayerGameDetailPage() {
     onError: (err) => setNotice(err instanceof Error ? err.message : 'That didn’t work.'),
   });
 
+  // this profile's star on the game
+  const favoriteMut = useMutation({
+    mutationFn: (on: boolean) => setGameFavorite(gameId!, on),
+    onSuccess: (_r, on) => {
+      setNotice(on ? 'Added to your favorites.' : 'Taken out of your favorites.');
+      void qc.invalidateQueries({ queryKey: ['player', 'games', 'catalog'] });
+    },
+  });
+
   const installCoreMut = useMutation({
     mutationFn: (coreId: string) => installGamesCore(coreId),
     onSuccess: () => {
@@ -164,6 +173,8 @@ function PlayerGameDetailPage() {
 
   const liveSession =
     (catalogQ.data?.live_sessions ?? []).find((s) => s.game_id === gameId) ?? null;
+  const mine = (catalogQ.data?.games ?? []).find((gm) => gm.id === gameId) ?? null;
+  const played = playTimeText(mine?.play_seconds);
   const saves = savesQ.data;
   const hasResume = Boolean(
     saves?.sram || saves?.states.some((st) => st.kind === 'instant_resume'),
@@ -259,6 +270,18 @@ function PlayerGameDetailPage() {
                 data-nav
               >
                 Report a problem
+              </button>
+            ) : null}
+            {d.owned && gameId !== null ? (
+              <button
+                type="button"
+                className={k.btn}
+                aria-pressed={Boolean(mine?.favorite)}
+                disabled={favoriteMut.isPending}
+                onClick={() => favoriteMut.mutate(!mine?.favorite)}
+                data-nav
+              >
+                {mine?.favorite ? '★ Favorite' : '☆ Favorite'}
               </button>
             ) : null}
             {liveSession ? (
@@ -501,6 +524,12 @@ function PlayerGameDetailPage() {
                 <div className={g.infoItem}>
                   <dt>Release date</dt>
                   <dd>{d.release_date}</dd>
+                </div>
+              ) : null}
+              {played ? (
+                <div className={g.infoItem}>
+                  <dt>Played</dt>
+                  <dd>{played}</dd>
                 </div>
               ) : null}
               <div className={g.infoItem}>

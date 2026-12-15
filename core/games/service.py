@@ -1723,7 +1723,13 @@ class GamesLibrary:
         # listed once and owned when every disc is, an N64 cart in any one
         # byte order. this query once counted every rom itself, so GoldenEye
         # filed as .z64 was Owned in the library and missing here
-        from database.games_database import _ONE_ROW_PER_SET, _OWNED_SQL, _ROMS_OWNED_SQL, _ROMS_TOTAL_SQL
+        from database.games_database import (
+            _DISCS_TOTAL_SQL,
+            _ONE_ROW_PER_SET,
+            _OWNED_SQL,
+            _ROMS_OWNED_SQL,
+            _ROMS_TOTAL_SQL,
+        )
 
         with self.db.connect() as conn:
             rows = conn.execute(
@@ -1735,6 +1741,7 @@ class GamesLibrary:
                 "m.coop, m.splitscreen, m.cover_url, "
                 f"{_ROMS_TOTAL_SQL} AS roms_total, "
                 f"{_ROMS_OWNED_SQL} AS roms_owned, "
+                f"{_DISCS_TOTAL_SQL} AS disc_count, "
                 "(SELECT MAX(o.imported_at) FROM games gs JOIN game_roms r ON r.game_id = gs.id "
                 " JOIN game_owned_files o ON o.rom_id = r.id WHERE gs.id = g.id OR "
                 " (g.disc_set IS NOT NULL AND gs.system_id = g.system_id AND gs.disc_set = g.disc_set)"
@@ -1768,6 +1775,8 @@ class GamesLibrary:
                 (pid, pid, pid, pid),
             ).fetchall()
 
+        play = self.db.play_seconds(pid)
+        favorites = set(self.db.favorite_ids(pid))
         games: list[dict[str, Any]] = []
         owned_ids: set[int] = set()
         system_counts: dict[str, dict[str, Any]] = {}
@@ -1828,6 +1837,10 @@ class GamesLibrary:
                 "has_sram": bool(r["has_sram"]),
                 "has_instant_resume": bool(r["has_instant_resume"]),
                 "last_played_at": r["last_played_at"],
+                # this profile's own: hours played, and its star
+                "play_seconds": play.get(gid, 0),
+                "disc_count": int(r["disc_count"] or 0),
+                "favorite": gid in favorites,
             })
 
         continue_playing = [
@@ -1853,6 +1866,7 @@ class GamesLibrary:
             "missing": list(setup["missing"]),
             "profile_id": pid,
             "games": games,
+            "favorites": [i for i in self.db.favorite_ids(pid) if i in owned_ids],
             "systems": systems_sorted,
             "continue_playing": continue_playing,
             "live_sessions": live_sessions,

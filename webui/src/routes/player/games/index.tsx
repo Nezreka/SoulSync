@@ -22,7 +22,7 @@ import type { PlayerGame } from '../-player.api';
 import { ago } from '../-lib/format';
 import { remoteImage } from '../-lib/images';
 import { type RailCard } from '../-lib/rails';
-import { playerGamesCatalogQuery } from '../-player.api';
+import { playTimeText, playerGamesCatalogQuery } from '../-player.api';
 import { ControllerModal } from '../-ui/controller-modal';
 import g from '../-ui/games-player.module.css';
 import { GamepadIcon, PlayIcon } from '../-ui/icons';
@@ -275,6 +275,15 @@ function PlayerGamesPage() {
 
   const recentCards = useMemo(() => games.slice(0, 24).map(gameRailCard), [games]);
 
+  // this profile's starred games, newest first
+  const favoriteCards = useMemo(() => {
+    const byId = new Map(games.map((gm) => [gm.id, gm]));
+    return (data?.favorites ?? [])
+      .map((id) => byId.get(id))
+      .filter((gm): gm is PlayerGame => Boolean(gm))
+      .map(gameRailCard);
+  }, [data, games]);
+
   // wide cards, the game's own scene where it has one: where you were,
   // when, and whether it picks up exactly there (Instant Resume)
   const continueCards = useMemo<RailCard[]>(() => {
@@ -429,6 +438,12 @@ function PlayerGamesPage() {
                 <h2 className={g.spotlightTitle}>{activeSpotlight.name}</h2>
 
                 <div className={g.spotlightMeta}>
+                  {(activeSpotlight.disc_count ?? 0) > 1 ? (
+                    <span>{activeSpotlight.disc_count} discs</span>
+                  ) : null}
+                  {playTimeText(activeSpotlight.play_seconds) ? (
+                    <span>{playTimeText(activeSpotlight.play_seconds)} played</span>
+                  ) : null}
                   {activeSpotlight.year ? <span>{activeSpotlight.year}</span> : null}
                   {activeSpotlight.developer ? <span>{activeSpotlight.developer}</span> : null}
                   {activeSpotlight.rating ? (
@@ -553,6 +568,7 @@ function PlayerGamesPage() {
           {continueCards.length > 0 ? (
             <CardRail title="Continue playing" cards={continueCards} />
           ) : null}
+          {favoriteCards.length > 0 ? <CardRail title="Favorites" cards={favoriteCards} /> : null}
 
           {systems.length > 0 ? (
             <section className={k.rail} aria-label="Browse by console">

@@ -643,6 +643,53 @@ class GamesDatabase:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    # ── play time and favorites (per profile) ───────────────────────────
+    def play_seconds(self, profile_id: int) -> dict[int, int]:
+        """how long this profile has played each game, from its sessions:
+        start to last activity (kept current while it's played, so time a
+        session sat idle before it was parked isn't counted). a disc set's
+        time is its first disc's, the id it's played by"""
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT COALESCE((SELECT MIN(d.id) FROM games d WHERE d.system_id = g.system_id "
+                "AND d.disc_set = g.disc_set), g.id) AS gid, "
+                "SUM(MAX(0, (julianday(s.last_activity_at) - julianday(s.started_at)) * 86400)) AS secs "
+                "FROM game_sessions s JOIN games g ON g.id = s.game_id "
+                "WHERE s.host_profile_id = ? GROUP BY gid",
+                (int(profile_id),),
+            ).fetchall()
+        return {int(r["gid"]): int(round(r["secs"] or 0)) for r in rows}
+
+    def _ensure_favorites(self, conn) -> None:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS game_favorites (profile_id INTEGER NOT NULL, game_id INTEGER NOT NULL, "
+            "added_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY (profile_id, game_id))")
+
+    def favorite_ids(self, profile_id: int) -> list[int]:
+        """this profile's favorite games, newest first (a disc set by its first disc)"""
+        with self.connect() as conn:
+            self._ensure_favorites(conn)
+            rows = conn.execute("SELECT game_id FROM game_favorites WHERE profile_id = ? ORDER BY added_at DESC",
+                                (int(profile_id),)).fetchall()
+        return [int(r["game_id"]) for r in rows]
+
+    def set_favorite(self, profile_id: int, game_id: int, on: bool) -> bool:
+        discs = self.disc_set_games(int(game_id))
+        if not discs:
+            return False
+        first = int(discs[0]["id"])
+        with self.connect() as conn:
+            self._ensure_favorites(conn)
+            if on:
+                conn.execute("INSERT OR IGNORE INTO game_favorites (profile_id, game_id) VALUES (?, ?)",
+                             (int(profile_id), first))
+            else:
+                ids = [int(d["id"]) for d in discs]
+                conn.execute(f"DELETE FROM game_favorites WHERE profile_id = ? AND game_id IN ({','.join('?' * len(ids))})",
+                             (int(profile_id), *ids))
+            conn.commit()
+        return True
+
     @property
     def issues(self):
         """problems reported with games (database/games_issues.py)"""
