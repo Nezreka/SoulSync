@@ -1,9 +1,11 @@
 """Chat P2 — the Chat page wiring across both sidebars (pin tests).
 
-One #chat-page div serves the whole app: the music nav shows it directly, the
-video nav reveals the SAME div via SHARED_PAGES. These pins hold the seams
-together (nav entries, deep links, page registration, poll gating, and the
-remote-username attribute escaping).
+One chat page serves the whole app. Since the handover it is the React page
+(webui/src/routes/chat), whose root carries #chat-page: the music nav opens
+/chat, the video nav hands /video-chat to /chat?media=video. chat.js keeps
+only its app-wide parts. These pins hold the seams together (nav entries,
+deep links, page registration, the hand-off, and the remote-username
+attribute escaping); the page's own wiring is pinned by its vitest suites.
 """
 
 from __future__ import annotations
@@ -18,6 +20,8 @@ _VSIDE_JS = (_ROOT / "webui" / "static" / "video" / "video-side.js").read_text(
     encoding="utf-8", errors="replace")
 _VSIDE_CSS = (_ROOT / "webui" / "static" / "video" / "video-side.css").read_text(
     encoding="utf-8", errors="replace")
+_REACT_CHAT = _ROOT / "webui" / "src" / "routes" / "chat"
+_PAGE_TSX = (_REACT_CHAT / "-ui" / "chat-page.tsx").read_text(encoding="utf-8", errors="replace")
 
 
 class TestNavAndPage:
@@ -27,42 +31,55 @@ class TestNavAndPage:
         assert 'id="chat-nav-badge"' in _HTML          # unread badge slots (P3)
         assert 'id="video-chat-nav-badge"' in _HTML
 
-    def test_one_page_div_and_script_included(self):
-        assert _HTML.count('id="chat-page"') == 1     # ONE div, two sidebars
+    def test_the_page_is_react_and_chat_js_still_loads(self):
+        # chat.js's #chat-page section left with the handover; the React root
+        # carries the id (style.css scopes its chat layout to it), ONE of it
+        assert 'id="chat-page"' not in _HTML
+        assert "data-chat-messages" not in _HTML
+        assert '<div id="chat-page"' in _PAGE_TSX
+        # chat.js stays for its app-wide parts
         assert "filename='chat.js'" in _HTML
-        for hook in ("data-chat-rooms", "data-chat-convos", "data-chat-messages",
-                     "data-chat-composer", "data-chat-users", "data-chat-input"):
-            assert hook in _HTML, f"missing hook {hook}"
 
 
 class TestRouting:
     def test_music_deeplink_and_loader(self):
         deeplink_pages = _INIT_JS.split("_DEEPLINK_VALID_PAGES", 1)[1].split("]);", 1)[0]
         assert "'chat'" in deeplink_pages
-        assert "case 'chat':" in _INIT_JS
-        assert "window.ChatPage.open()" in _INIT_JS
+        # React owns the page: loadPageData has nothing to open for it, and
+        # chat.js has no open() to call any more
+        assert "case 'chat':" not in _INIT_JS
+        assert "ChatPage.open()" not in _INIT_JS
 
-    def test_video_side_shares_the_music_page(self):
-        assert "'video-chat': 'chat'" in _VSIDE_JS     # SHARED_PAGES mapping
+    def test_video_side_hands_chat_to_the_react_page(self):
+        # not a css-revealed shared music page any more: /video-chat goes to
+        # /chat?media=video, the shell staying on the video side
+        assert "'video-chat': 'chat'" not in _VSIDE_JS
         assert "{ id: 'video-chat', label: 'Chat', shared: true }" in _VSIDE_JS
-        # CSS reveal: the video nav shows the music #chat-page, hides the host
-        assert 'body[data-side="video"][data-video-page="video-chat"] #chat-page' in _VSIDE_CSS
+        assert "if (pageId === 'video-chat') { gotoUnifiedChat(mode); return; }" in _VSIDE_JS
+        assert "wsr.navigateToPage('chat', { query: { media: 'video' }" in _VSIDE_JS
+        assert "if (path === '/chat') return media === 'video' ? 'video-chat' : null;" in _VSIDE_JS
+        assert "'video-chat': 1 }" in _VSIDE_JS            # HANDED_OFF: no url re-assert
+        # CSS reveal: the React host shows on the video side, the video host hides
+        assert 'body[data-side="video"][data-video-page="video-chat"] #webui-react-root' in _VSIDE_CSS
         assert ('body[data-side="video"][data-video-page="video-chat"] #video-page-host'
                 in _VSIDE_CSS)
+        assert '[data-video-page="video-chat"] #chat-page' not in _VSIDE_CSS
+        # and the shell asks video-chat's permission for that view
+        assert "chat: { media: ['video'], videoPage: 'video-chat' }" in _INIT_JS
 
-    def test_react_manifest_knows_chat(self):
+    def test_react_manifest_owns_chat(self):
         ts = (_ROOT / "webui" / "src" / "platform" / "shell" / "route-manifest.ts").read_text(
             encoding="utf-8", errors="replace")
-        assert "{ pageId: 'chat', path: '/chat', kind: 'legacy' }" in ts
+        assert "{ pageId: 'chat', path: '/chat', kind: 'react' }" in ts
 
 
 class TestChatModule:
-    def test_poll_gate_works_on_both_sides(self):
-        # NO .active check — the video side reveals the page by CSS alone, so
-        # visibility must come from computed layout, not the music-side class.
-        assert "page.offsetParent !== null && !document.hidden" in _CHAT_JS
-        assert "classList.contains('active') &&" not in _CHAT_JS.split("function pageVisible")[1].split("}")[0]
-        assert "document.hidden" in _CHAT_JS
+    def test_the_showing_check_works_on_both_sides(self):
+        # the mention toast and the room badge go quiet while the page is on
+        # screen: computed layout, the one signal true on both sides
+        showing = _CHAT_JS.split("function chatShowing")[1].split("\n    }")[0]
+        assert "page.offsetParent !== null && !document.hidden" in showing
+        assert "classList.contains('active')" not in showing
 
     def test_remote_usernames_are_attribute_escaped(self):
         # Soulseek usernames are remote input. esc() is now a pure string
@@ -73,9 +90,14 @@ class TestChatModule:
         assert "data-chat-user=\"' + attr(" in _CHAT_JS
         assert "data-chat-open-pm=\"' + attr(" in _CHAT_JS
 
-    def test_video_page_event_starts_and_stops_polling(self):
-        assert "soulsync:video-page-shown" in _CHAT_JS
-        assert "e.detail !== 'video-chat') stopPolling()" in _CHAT_JS
+    def test_chat_js_draws_and_polls_nothing(self):
+        # the React page polls and renders; chat.js binding or polling the
+        # React root would double every request and write into its DOM
+        assert "function bind()" not in _CHAT_JS
+        assert "function startPolling" not in _CHAT_JS
+        assert "soulsync:video-page-shown" not in _CHAT_JS
+        assert "function q(sel) { return null; }" in _CHAT_JS
+        assert "function pageVisible() { return false; }" in _CHAT_JS
 
     def test_read_only_composer_when_sending_gated(self):
         assert "Read-only" in _CHAT_JS
@@ -148,12 +170,11 @@ class TestChatModalStandard:
     Spotify green — and browse failures must be honest + retryable."""
 
     def test_modal_actions_use_the_standard_buttons(self):
-        # all four chat modals' action rows ride modal-button, not chat-*-btn
-        import re
-        for anchor in ("data-chat-card-message", "data-chat-browse-dl",
-                       "data-chat-rooms-close", "data-chat-settings-save"):
-            btn = re.search(r'<button[^>]*' + anchor + r'[^>]*>', _HTML)
-            assert btn and 'modal-button' in btn.group(0), anchor
+        # the chat modals' action rows ride modal-button, not chat-*-btn (the
+        # React page's: browse download, rooms close, settings save)
+        for name in ("chat-browse.tsx", "chat-rooms.tsx", "chat-settings.tsx"):
+            src = (_REACT_CHAT / "-ui" / name).read_text(encoding="utf-8", errors="replace")
+            assert 'className="modal-button modal-button--' in src, name
 
     def test_modal_css_is_accent_var_not_green(self):
         css = (_ROOT / "webui" / "static" / "style.css").read_text(
@@ -173,14 +194,13 @@ class TestChatModalStandard:
     def test_jukebox_controls_live_in_the_page_header(self):
         # Boulder: the jukebox bar (brand + listeners + add-a-song) rides
         # tools-page-header, not the panel; the panel below is queue-only
-        header = _HTML[_HTML.index('class="tools-page-header chat-page-head"'):
-                       _HTML.index('class="chat-shell"')]
-        for hook in ("data-chat-jbx-headbar", "data-chat-jbx-form",
-                     "data-chat-jbx-listeners", "data-chat-jbx-results"):
-            assert hook in header, hook
-        rail = _HTML[_HTML.index('class="chat-rail"'):_HTML.index('data-chat-users')]
-        assert "data-chat-jukebox" in rail             # queue/player card in the right rail
-        assert "data-chat-jbx-form" not in rail        # ...without a second add-song form
+        header = _PAGE_TSX[_PAGE_TSX.index('className="tools-page-header chat-page-head"'):
+                           _PAGE_TSX.index('className="chat-shell"')]
+        assert "<JukeboxBar" in header
+        rail = _PAGE_TSX[_PAGE_TSX.index('className="chat-rail"'):]
+        rail = rail[:rail.index('className="chat-users"')]
+        assert "<JukeboxPanel" in rail                 # queue/player card in the right rail
+        assert "<JukeboxBar" not in rail               # ...without a second add-song form
 
 
 class TestBusSurfacePlacement:
@@ -192,14 +212,11 @@ class TestBusSurfacePlacement:
             encoding="utf-8", errors="replace")
         bar = css[css.index(".chat-pinbar {"):css.index(".chat-pins-title")]
         assert "position: absolute" in bar
-        # the head button carries the count; outside clicks close the popover
-        assert "data-chat-pins-toggle" in _CHAT_JS
-        assert "state.pinsOpen && !e.target.closest('[data-chat-pins-toggle]')" in _CHAT_JS
-
     def test_poll_card_stays_inline_in_the_main_column(self):
-        main = _HTML[_HTML.index('class="chat-main"'):_HTML.index('class="chat-rail"')]
-        assert "data-chat-poll" in main
-        assert "data-chat-jukebox" not in main         # the panel left the main column
+        main = _PAGE_TSX[_PAGE_TSX.index('<main className="chat-main">'):
+                         _PAGE_TSX.index('className="chat-rail"')]
+        assert "<PollCard" in main
+        assert "<JukeboxPanel" not in main             # the panel left the main column
 
 
 class TestTypingIndicators:
@@ -216,7 +233,8 @@ class TestTypingIndicators:
         assert "_clearTypingFor(res.body.messages)" in js      # message beats indicator
         assert "typingArmedAt" in js                           # archive replay guard
         assert "!== state.selfName" in js.split("p.k === 'typ'", 1)[1][:200]
-        assert "data-chat-typing" in _HTML
+        # the React page shows it under the composer
+        assert "typing={isRoom ? typingLine(" in _PAGE_TSX
         css = (_ROOT / "webui" / "static" / "style.css").read_text(encoding="utf-8", errors="replace")
         assert ".chat-typing" in css
 
@@ -236,7 +254,7 @@ class TestSlashCommands:
         assert run.rstrip().endswith("// unknown /word → plain message\n    }") or "return false;" in run[-200:]
         # Tab completes the first hit; commands never emit typing noise
         assert "data-chat-slash-pick" in js
-        assert "=== '/') return;" in js.split("_maybeSendTyping", 2)[2][:600]
+        assert "=== '/') return;" in js.split("function _maybeSendTyping", 1)[1][:600]
         # send() intercepts before posting
         send_fn = js[js.index("function send()"):js.index("function send()") + 3000]
         assert "_runSlash(text)" in send_fn

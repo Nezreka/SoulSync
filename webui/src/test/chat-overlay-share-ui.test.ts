@@ -22,7 +22,8 @@ import { describe, expect, it } from 'vitest';
 
 const JS = readFileSync(resolve(process.cwd(), 'static/chat.js'), 'utf8');
 const CSS = readFileSync(resolve(process.cwd(), 'static/style.css'), 'utf8');
-const HTML = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8');
+// the page is React since the handover: the attach panel is chat-tools.tsx's
+const TOOLS = readFileSync(resolve(process.cwd(), 'src/routes/chat/-ui/chat-tools.tsx'), 'utf8');
 
 const BLOCK = JS.slice(
   JS.indexOf('function _ovToast'),
@@ -93,7 +94,8 @@ describe('adopting one', () => {
 
 describe('sending one', () => {
   it('is offered beside Upload, which is the same gesture', () => {
-    expect(HTML).toContain('data-chat-attach-overlay');
+    const attach = TOOLS.slice(TOOLS.indexOf('export function AttachPanel'));
+    expect(attach.indexOf('Share an overlay')).toBeGreaterThan(attach.indexOf('Upload a file'));
   });
 
   it('refuses in a PM, where an envelope-only message would arrive as nothing', () => {

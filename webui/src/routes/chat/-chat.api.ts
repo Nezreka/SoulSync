@@ -316,6 +316,17 @@ export const chatMediaApi = {
       apiClient.post('chat/files/upload', { json: { track_id: trackId } }),
       'Upload failed',
     ),
+  /** your Overlay Studio templates, to share one into the room */
+  overlayTemplates: () =>
+    call<{
+      templates?: { id: number | string; name?: string; layer_count?: number; kind?: string }[];
+    }>(apiClient.get('video/overlays/templates'), 'Could not load your templates'),
+  /** one template with its definition (the list row is only a summary) */
+  overlayTemplate: (id: number | string) =>
+    call<{ name?: string; definition?: { layers?: unknown[] } }>(
+      apiClient.get(`video/overlays/templates/${encodeURIComponent(String(id))}`),
+      'Could not read that template',
+    ),
   /** save a shared file into the library's staging folder */
   importFile: (url: string, name: string, mime: string) =>
     call<{ ok: boolean; auto_import?: boolean }>(

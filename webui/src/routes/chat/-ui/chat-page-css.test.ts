@@ -25,8 +25,18 @@ describe('chat page css', () => {
   });
 
   // measured in chromium at 1440 and 390 (dec 15): each was an overflow
-  it('the jukebox bar sizes to its controls on its own row (Add sat past the frame)', () => {
-    expect(rule('.jbxTop .jbxBar')).toMatch(/flex:\s*0 1 auto/);
+  it('the #chat-page root fills the React host, so the composer stays on screen', () => {
+    // chat.js's #chat-page was the .page itself; the React root sits inside
+    // the host, and without a height the container grew with the room
+    expect(rule('.root')).toMatch(/height:\s*100%/);
+  });
+
+  it("the page's overlays end with the page, above the floating buttons", () => {
+    expect(rule('.root')).toMatch(/position:\s*relative/);
+  });
+
+  it('the jukebox panel scrolls inside its cap instead of running over Watch Together', () => {
+    expect(rule('.jbxPanel')).toMatch(/overflow-y:\s*auto/);
   });
 
   it("the rail's now card stacks, and its words take the card's width", () => {
@@ -36,6 +46,13 @@ describe('chat page css', () => {
 
   it("a queue row's vote drops under its title instead of squeezing it", () => {
     expect(rule('.jbxRow')).toMatch(/flex-wrap:\s*wrap/);
+  });
+
+  it("the channel wrappers step aside on the sideways strip, so it lays out chat.js's flat buttons", () => {
+    const at = css.indexOf('@media (max-width: 1040px)');
+    expect(at).toBeGreaterThan(-1);
+    const block = css.slice(at, css.indexOf('\n}\n', at));
+    expect(block).toMatch(/\.chanGroup,\s*\.chanRow,\s*\.arcSide\s*\{\s*display:\s*contents/);
   });
 
   it("the channel's bell has room beside the name, and the episode row wraps on a phone", () => {

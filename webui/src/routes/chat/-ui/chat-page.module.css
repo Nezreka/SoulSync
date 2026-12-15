@@ -2,6 +2,17 @@
    so it looks the same; this sheet holds only what the port adds: send state,
    the reaction picker, scrollback notes and the mention/search popovers. */
 
+/* the #chat-page root: it stands where chat.js's .page section stood, so
+   the container's height: 100% resolves against the React host's box
+   instead of growing with the room (the composer fell below the fold).
+   it holds the page's overlays too (chat.js's sat in its page, which ended
+   above the floating buttons): positioned on the host, they ran to the
+   screen's foot on a phone and the buttons covered the settings' Save */
+.root {
+  position: relative;
+  height: 100%;
+}
+
 .page {
   display: flex;
   flex-direction: column;
@@ -214,19 +225,6 @@
 
 /* the jukebox bar: chat.js keeps it in the page header, which this page
    doesn't draw, so it sits on its own row above the shell, to the right */
-.jbxTop {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: 10px;
-}
-
-/* on its own row the bar takes the width its controls need (chat.js's
-   460px basis fit its header slot, and here pushed Add past the frame) */
-.jbxTop .jbxBar {
-  flex: 0 1 auto;
-  max-width: 100%;
-}
-
 /* the Watch Together picker: chat.js made each result a div role=button
    with buttons nested inside. here the card holds a real pick button (the
    poster, title and meta, in the card's own row) and Start now beside it;
@@ -258,6 +256,13 @@
   flex-basis: 100%;
   /* on a phone the two buttons drop under the numbers */
   flex-wrap: wrap;
+}
+
+/* the stacked now card makes the panel taller than chat.js's: the card is
+   capped at 52% of the rail, and chat-overhaul.css lets it overflow, so the
+   queue ran over the Watch Together card under it. it scrolls instead */
+.jbxPanel {
+  overflow-y: auto;
 }
 
 /* the jukebox in the rail (200-240px wide): chat.js's row squeezed the
@@ -326,6 +331,29 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+/* at 1040px and under style.css turns the channel list into one sideways
+   strip of chat.js's flat buttons. this list wraps them (a category, a row
+   holding the bell, the arcade), and each wrapper became one stacked item
+   of the strip, so the wrappers step aside there. the bells go with them:
+   chat.js's strip had none, and an absolute bell has no row to sit in */
+@media (max-width: 1040px) {
+  .chanGroup,
+  .chanRow,
+  .arcSide {
+    display: contents;
+  }
+
+  .chanRow .chanBtn {
+    padding-right: 10px;
+  }
+
+  .chanRow .chanMute,
+  .chanRow:hover .chanMute,
+  .chanRow .chanMuteOn {
+    display: none;
+  }
 }
 
 /* a phone (measured at 390px): the bar stays one line with auto-dj, and

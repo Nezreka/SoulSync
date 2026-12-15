@@ -19,6 +19,11 @@ import { extractFunction } from './vanilla-extract';
  */
 
 const JS = readFileSync(resolve(process.cwd(), 'static/chat.js'), 'utf8');
+// the page is React since the handover: its composer carries the hint
+const COMPOSER = readFileSync(
+  resolve(process.cwd(), 'src/routes/chat/-ui/chat-composer.tsx'),
+  'utf8',
+);
 const HTML = readFileSync(resolve(process.cwd(), '../webui/index.html'), 'utf8');
 
 function fn(name: string, deps = '') {
@@ -115,21 +120,9 @@ describe('what a plain send puts on the wire', () => {
   });
 });
 
-describe('flipping the filter cleans up after itself', () => {
-  const HANDLER = JS.slice(
-    JS.indexOf("t = e.target.closest('[data-chat-filter]')"),
-    JS.indexOf("t = e.target.closest('[data-chat-browse-retry]')"),
-  );
-
-  it('drops a half-built rich message that cannot survive plain text', () => {
-    expect(HANDLER).toContain('cancelReply()');
-    expect(HANDLER).toContain('cancelEdit()');
-  });
-
-  it('redraws the composer, because the format just changed', () => {
-    expect(HANDLER).toContain('renderComposer()');
-  });
-});
+// (chat.js's filter click handler, which dropped a half-built reply and
+// redrew its composer on a flip, left with the handover: the React page sends
+// a reply plain-moded without its quote, and redraws on the flip by itself)
 
 describe('the hint explains the exception', () => {
   it('only shows in plain mode', () => {
@@ -152,7 +145,8 @@ describe('the hint explains the exception', () => {
     }
   });
 
-  it('is in the markup', () => {
-    expect(HTML).toContain('data-chat-mode-hint');
+  it("is in the page's composer, shown only for a plain room send", () => {
+    expect(COMPOSER).toContain('className="chat-modehint"');
+    expect(COMPOSER).toContain('p.canSend && p.isRoom && p.plain ? (');
   });
 });

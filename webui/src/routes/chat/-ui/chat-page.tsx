@@ -71,7 +71,7 @@ import { ChatSettings } from './chat-settings';
 import { ChatShareSheet } from './chat-share';
 import { ChatSocial } from './chat-social';
 import { JukeboxAdd } from './chat-text';
-import { uploadedMeta } from './chat-tools';
+import { OverlayPicker, uploadedMeta } from './chat-tools';
 import { TriviaAsk, TriviaCard, useTrivia } from './chat-trivia';
 import { ChatUserCard } from './chat-user-card';
 import { ChatWanted } from './chat-wanted';
@@ -148,9 +148,22 @@ const SOCIAL_NAV: readonly [SocialTab, string, string][] = [
   ['bookmarks', '📚', 'Bookmarks'],
 ];
 
-export function ChatPage() {
-  useReactPageShell('chat');
-  return <ChatView />;
+/**
+ * The routed page. Its root carries #chat-page: chat.js's section left
+ * index.html with the handover, and style.css scopes its chat layout rules
+ * (the phone layout among them) to that id. Opening the page clears the
+ * room's share of the nav badge, which chat.js keeps app-wide.
+ */
+export function ChatPage(props: { search?: string }) {
+  useReactPageShell('chat', props.search);
+  useEffect(() => {
+    (globalThis as { ChatPage?: { markRoomSeen?: () => void } }).ChatPage?.markRoomSeen?.();
+  }, []);
+  return (
+    <div id="chat-page" className={styles.root}>
+      <ChatView />
+    </div>
+  );
 }
 
 /** the page body, without the shell hookup (tests render this with a fake api) */
@@ -206,6 +219,9 @@ export function ChatView(props: {
   const leaveParty = useRef<() => void>(() => undefined);
   leaveParty.current = watch.leave;
   const [watchPicker, setWatchPicker] = useState(false);
+  // chat.js's "Share an overlay": your Overlay Studio templates, as cards
+  const [overlayPicker, setOverlayPicker] = useState(false);
+  const closeOverlayPicker = useCallback(() => setOverlayPicker(false), []);
   const [triviaAsk, setTriviaAsk] = useState(false);
   const trivia = useTrivia({
     events: state.protocol,
@@ -784,8 +800,27 @@ export function ChatView(props: {
       title={n}
       onClick={() => setCardUser(n)}
     >
+      {/* chat.js's member row: a face (its preset avatar, else initials)
+          with the presence dot, then the name */}
+      <span className="chat-user-av" aria-hidden="true">
+        {avatars[n] ? (
+          <span className="chat-av chat-av--fill chat-av--img">
+            <img src={`/static/avatar/${avatars[n]}.png`} alt="" loading="lazy" />
+          </span>
+        ) : (
+          <span className="chat-av chat-av--fill">{initials(n)}</span>
+        )}
+        <span className="chat-user-dot" />
+      </span>
       <span className="chat-user-main">
-        <span className="chat-user-name">{n}</span>
+        <span className="chat-user-name">
+          {n}
+          {friends.has(n) ? (
+            <span className="chat-user-friend-star" title="Friend">
+              ⭐
+            </span>
+          ) : null}
+        </span>
       </span>
     </button>
   );
@@ -938,15 +973,36 @@ export function ChatView(props: {
           onListsChanged={() => setListsVersion((v) => v + 1)}
         />
       ) : null}
-      {isRoom ? (
-        <div className={styles.jbxTop}>
+      {/* the page head chat.js's markup had: title on the left, and the
+          jukebox bar beside it whenever a room is on screen */}
+      <div className="tools-page-header chat-page-head">
+        <div className="tools-page-header-left">
+          <h2 className="tools-page-title">
+            <svg
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+            Chat
+          </h2>
+          <p className="tools-page-subtitle">Soulseek rooms &amp; private messages</p>
+        </div>
+        {isRoom ? (
           <JukeboxBar
             jb={jb}
             canSend={state.canSend}
             onPicker={(results, q) => setJbxPicker({ results, q })}
           />
-        </div>
-      ) : null}
+        ) : null}
+      </div>
       {triviaAsk ? (
         <TriviaAsk
           onClose={() => setTriviaAsk(false)}
@@ -959,6 +1015,18 @@ export function ChatView(props: {
         />
       ) : null}
       {watchPicker ? <WatchPicker w={watch} onClose={() => setWatchPicker(false)} /> : null}
+      {overlayPicker ? (
+        <OverlayPicker
+          api={props.mediaApi}
+          onClose={closeOverlayPicker}
+          onPick={(name, definition) => {
+            setOverlayPicker(false);
+            void actions
+              .sendOverlay(name, definition)
+              .then((why) => toast(why ?? `Shared "${name}"`, why ? 'error' : 'success'));
+          }}
+        />
+      ) : null}
       {jbxPicker ? (
         <JukeboxSearch jb={jb} initial={jbxPicker} onClose={() => setJbxPicker(null)} />
       ) : null}
@@ -1036,17 +1104,6 @@ export function ChatView(props: {
             <span className="chat-side-head-name">
               {state.view?.kind === 'pm' ? 'Direct Messages' : room || state.home || 'SoulSync'}
             </span>
-            {state.status?.is_admin ? (
-              <button
-                type="button"
-                className="chat-cog-btn"
-                title="Chat settings"
-                aria-label="Chat settings"
-                onClick={() => setSettingsOpen(true)}
-              >
-                ⚙
-              </button>
-            ) : null}
           </div>
           <div className="chat-side-scroll">
             {channelled ? (
@@ -1054,7 +1111,7 @@ export function ChatView(props: {
                 {CHAT_CHANNELS.map((group) => {
                   const closed = !!closedCats[group.cat];
                   return (
-                    <div key={group.cat}>
+                    <div key={group.cat} className={styles.chanGroup}>
                       <button
                         type="button"
                         className={`chat-cat${closed ? ' chat-cat--closed' : ''}`}
@@ -1198,6 +1255,42 @@ export function ChatView(props: {
                 <div className="chat-side-none">No conversations</div>
               )}
             </div>
+          </div>
+          {/* the account strip at the foot of the sidebar (chat.js's user panel) */}
+          <div className="chat-userpanel">
+            <div
+              className={`chat-userpanel-av${avatars[selfName] ? ' chat-userpanel-av--img' : ''}`}
+            >
+              {avatars[selfName] ? (
+                <img src={`/static/avatar/${avatars[selfName]}.png`} alt="" loading="lazy" />
+              ) : (
+                initials(selfName || 'You')
+              )}
+            </div>
+            <div className="chat-userpanel-main">
+              <div className="chat-userpanel-name">{selfName || 'You'}</div>
+              <div className="chat-userpanel-sub">{state.canSend ? 'Online' : 'Read-only'}</div>
+            </div>
+            {state.status?.is_admin ? (
+              <button
+                type="button"
+                className="chat-userpanel-btn"
+                title="Chat settings"
+                aria-label="Chat settings"
+                onClick={() => setSettingsOpen(true)}
+              >
+                ⚙
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="chat-userpanel-btn"
+              title="Social & Lists (Friends, Blocklist, Bookmarks)"
+              aria-label="Social & Lists"
+              onClick={() => setSocial('friends')}
+            >
+              👥
+            </button>
           </div>
         </aside>
 
@@ -1381,6 +1474,20 @@ export function ChatView(props: {
                 ) : null}
               </>
             )}
+            {/* chat.js kept the cog in the room's head (the arcade's too): the
+                side head and the account strip are hidden on a phone, and
+                this is the one that stays */}
+            {state.status?.is_admin && (isRoom || arcOn) ? (
+              <button
+                type="button"
+                className="chat-cog-btn"
+                title="Chat settings"
+                aria-label="Chat settings"
+                onClick={() => setSettingsOpen(true)}
+              >
+                ⚙
+              </button>
+            ) : null}
           </div>
           {arcOn ? (
             <ArcadeView
@@ -1495,6 +1602,7 @@ export function ChatView(props: {
                 <JukeboxAdd.Provider value={jukeboxAdd}>
                   <ChatMessages
                     items={items}
+                    avatars={avatars}
                     edits={fold.edits}
                     pendingReactions={pendingReactions}
                     caps={caps}
@@ -1545,6 +1653,7 @@ export function ChatView(props: {
                 }}
                 onNowPlaying={cardsOk ? () => void shareNowPlaying() : undefined}
                 onWanted={cardsOk ? () => openWanted() : undefined}
+                onShareOverlay={cardsOk ? () => setOverlayPicker(true) : undefined}
                 slash={slash}
                 onSlash={runSlash}
                 onShareFile={(up, caption) => {
@@ -1552,6 +1661,7 @@ export function ChatView(props: {
                   // a DM gets the link as plain text (PMs never carry the envelope)
                   actions.sendShared(text, isRoom ? uploadedMeta(up, caption) : null);
                 }}
+                plain={isRoom && plain}
                 sendHint={
                   !isRoom
                     ? undefined

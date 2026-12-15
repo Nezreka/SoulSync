@@ -36,12 +36,17 @@ class TestUnreadWiring:
     def test_markers_persist(self):
         assert "localStorage.setItem(_chanSeenKey()" in _CHAT_JS
 
-    def test_push_arrivals_refresh_channel_badges(self):
-        # socket arrivals re-render the channel rail immediately (the bug was
-        # that only polls did, so live arrivals lit nothing until a refresh)
+    def test_push_arrivals_reach_the_page(self):
+        # socket arrivals light the channel badges at once (the bug was that
+        # only polls did). The page is React since the handover: core.js
+        # re-sends the push as ss:chat-room-message and the page merges it;
+        # chat.js only counts it for the nav badge while the page is away
         assert "onRoomMessages" in _CHAT_JS
         body = _CHAT_JS.split("function onRoomMessages")[1][:3000]
-        assert "renderChannels()" in body
+        assert "if (showing)" in body and "unread.room +=" in body
+        use_chat = (_ROOT / "webui" / "src" / "routes" / "chat" / "-use-chat.ts").read_text(
+            encoding="utf-8", errors="replace")
+        assert "window.addEventListener('ss:chat-room-message'" in use_chat
 
     def test_active_channel_upkeep_advances_the_marker(self):
         # reading at the bottom while pinned advances the seen marker, so

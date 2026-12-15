@@ -16,6 +16,11 @@ _JS = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
 _PROTO = (_ROOT / "webui" / "static" / "chat-protocol.js").read_text(encoding="utf-8")
 _HTML = (_ROOT / "webui" / "index.html").read_text(encoding="utf-8")
 _CSS = (_ROOT / "webui" / "static" / "style.css").read_text(encoding="utf-8")
+# the page is React since the handover: what it sends and shows is pinned here,
+# chat.js keeps the folds' renderers
+_UI = _ROOT / "webui" / "src" / "routes" / "chat" / "-ui"
+_PAGE = (_UI / "chat-page.tsx").read_text(encoding="utf-8")
+_POLL = (_UI / "chat-poll.tsx").read_text(encoding="utf-8")
 
 
 def test_reducers_exist_and_are_exported():
@@ -30,25 +35,25 @@ def test_pin_wiring():
     assert "reducePins(_roomEvents())" in _JS
     assert "data-chat-pins-toggle" in _JS
     assert "pin.del" in _JS
-    assert "data-chat-pinbar" in _HTML
+    assert 'title="Pinned messages"' in _PAGE
     assert ".chat-pinbar" in _CSS
 
 
 def test_poll_wiring():
     assert "reducePoll(_roomEvents())" in _JS
-    assert "'poll.start'" in _JS and "'poll.vote'" in _JS and "'poll.end'" in _JS
-    # only the starter sees End poll (reducer enforces it too — belt & braces)
-    assert "poll.by === state.selfName" in _JS
-    assert "data-chat-poll-pop" in _HTML and "data-chat-poll-btn" in _HTML
+    assert "k: 'poll.start'" in _POLL
+    assert "k: 'poll.vote'" in _PAGE and "k: 'poll.end'" in _PAGE
+    # only the starter (or a moderator) sees End poll; the reducer enforces it too
+    assert "poll.by === self || isMod" in _POLL
+    assert 'title="Start a room poll"' in (_UI / "chat-composer.tsx").read_text(encoding="utf-8")
     assert ".chat-poll-bar" in _CSS
 
 
 def test_topic_wiring():
     assert "reduceTopic(_roomEvents())" in _JS
-    assert "'topic.set'" in _JS
-    assert "data-chat-topic-input" in _JS
-    # the open topic input must survive the 4s poll's renderHead
-    assert "if (state.topicEditing) return;" in _JS
+    assert "k: 'topic.set'" in _PAGE
+    # the open topic input is its own draft state, so the 4s poll can't clobber it
+    assert "const [topicDraft, setTopicDraft] = useState<string | null>(null);" in _PAGE
 
 
 def test_tuned_presence_wiring():

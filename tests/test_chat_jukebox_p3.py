@@ -207,9 +207,12 @@ def test_frontend_jukebox_wiring():
     proto = (_ROOT / "webui" / "static" / "chat-protocol.js").read_text(encoding="utf-8")
     assert "reduceJukebox" in proto and "_saneDuration" in proto
 
-    html = (_ROOT / "webui" / "index.html").read_text(encoding="utf-8")
-    assert "data-chat-jukebox" in html and "data-chat-jbx-form" in html
-    assert "data-chat-jbx-player" in html
+    # the page is React since the handover: its bar (add a song) and the panel
+    # holding the player
+    ui = (_ROOT / "webui" / "src" / "routes" / "chat" / "-ui" / "chat-jukebox.tsx").read_text(
+        encoding="utf-8")
+    assert "export function JukeboxBar" in ui and "export function JukeboxPanel" in ui
+    assert "chat-jbx-player" in ui
 
     css = (_ROOT / "webui" / "static" / "style.css").read_text(encoding="utf-8")
     assert ".chat-jukebox" in css and ".chat-jbx-vote" in css
@@ -271,7 +274,10 @@ def test_jukebox_level_up_wiring():
     assert "i.ytimg.com/vi/" in js
     # skip is majority-of-listeners, deterministic from the tuned set
     assert "_jbxSkipNeeded" in js and "Math.ceil(n / 2)" in js
-    assert "'jbx.skip'" in js and "'jbx.unsub'" in js
+    # the page (React since the handover) sends them
+    hook = (_ROOT / "webui" / "src" / "routes" / "chat" / "-use-jukebox.ts").read_text(
+        encoding="utf-8")
+    assert "k: 'jbx.skip'" in hook and "k: 'jbx.unsub'" in hook
     # the watchdog treats a skip majority as end-of-track
     wd = js[js.index("function _jbxWatchdog"):js.index("function _jbxAdvance")]
     assert "st.skips >= _jbxSkipNeeded()" in wd
@@ -291,7 +297,10 @@ def test_auto_dj_radio_wiring():
     to the last-heard track and queues it marked auto — vote/skippable
     like any human pick, 25s cooldown, never fights the paste-only 503."""
     js = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
-    assert "_jbxAutoQueue" in js and "'jbx.radio'" in js
+    assert "_jbxAutoQueue" in js
+    hook = (_ROOT / "webui" / "src" / "routes" / "chat" / "-use-jukebox.ts").read_text(
+        encoding="utf-8")
+    assert "k: 'jbx.radio'" in hook                   # the page's toggle (React)
     wd = js[js.index("function _jbxWatchdog"):js.index("function _jbxAutoQueue")]
     assert "st.radio && _jbxIsDj()" in wd            # only the DJ tops up
     auto = js[js.index("function _jbxAutoQueue"):js.index("function _jbxAdvance")]
@@ -300,8 +309,9 @@ def test_auto_dj_radio_wiring():
     assert "a: 1" in auto                             # marked auto
     proto = (_ROOT / "webui" / "static" / "chat-protocol.js").read_text(encoding="utf-8")
     assert "jbx.radio" in proto and "entry.auto = true" in proto
-    html = (_ROOT / "webui" / "index.html").read_text(encoding="utf-8")
-    assert "data-chat-jbx-radio" in html
+    ui = (_ROOT / "webui" / "src" / "routes" / "chat" / "-ui" / "chat-jukebox.tsx").read_text(
+        encoding="utf-8")
+    assert "chat-jbx-radiobtn" in ui
 
 
 def test_watchdog_drives_queue_with_panel_closed():
@@ -354,8 +364,9 @@ def test_jukebox_search_modal_wiring():
     assert "_jbxThumb(r.id)" in cards and "chat-jbx-vdur" in cards and "_fmtViews(r.views)" in cards
     # card click adds to the queue and closes the modal
     assert "data-chat-jbx-vpick" in js and "_closeJbxSearchModal()" in js
-    html = (_ROOT / "webui" / "index.html").read_text(encoding="utf-8")
-    assert "data-chat-jbx-search-modal" in html and "data-chat-jbx-searchgrid" in html
+    ui = (_ROOT / "webui" / "src" / "routes" / "chat" / "-ui" / "chat-jukebox.tsx").read_text(
+        encoding="utf-8")
+    assert "export function JukeboxSearch" in ui and "chat-jbx-searchgrid" in ui
     css = (_ROOT / "webui" / "static" / "style.css").read_text(encoding="utf-8")
     assert ".chat-jbx-vcard" in css and ".chat-jbx-searchgrid" in css
 

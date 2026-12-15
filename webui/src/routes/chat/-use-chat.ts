@@ -85,6 +85,14 @@ function newCid(): string {
   return `c${Date.now().toString(36)}${cidSeq}`;
 }
 
+/** the DM chat.js's messageUser asked for, taken once */
+export function takePendingPm(): string {
+  const g = globalThis as { __ssChatOpenPm?: unknown };
+  const user = typeof g.__ssChatOpenPm === 'string' ? g.__ssChatOpenPm : '';
+  delete g.__ssChatOpenPm;
+  return user;
+}
+
 export interface UseChatOptions {
   api?: ChatApi;
   /** the room or DM to open first (?room= / ?pm=), else the home room */
@@ -141,6 +149,20 @@ export function useChat(opts: UseChatOptions = {}) {
     if (user) dispatch({ type: 'openPm', user });
   }, []);
 
+  // "message this user" from anywhere in the app (chat.js messageUser): the
+  // name waits on window.__ssChatOpenPm. Boot takes it, so it wins over the
+  // home room; once booted, ss:chat-open-pm opens it in place.
+  const booted = useRef(false);
+  useEffect(() => {
+    const onOpen = () => {
+      if (!booted.current) return;
+      const user = takePendingPm();
+      if (user) openPm(user);
+    };
+    window.addEventListener('ss:chat-open-pm', onOpen);
+    return () => window.removeEventListener('ss:chat-open-pm', onOpen);
+  }, [openPm]);
+
   // boot: who we are, which rooms, then the first view
   useEffect(() => {
     let alive = true;
@@ -148,6 +170,11 @@ export function useChat(opts: UseChatOptions = {}) {
       try {
         const status = await api.status();
         if (!alive) return;
+        // renderRich marks an @mention of us from chat.js's own idea of who we
+        // are, which its page used to set; tell it before the first paint
+        (
+          globalThis as { ChatPage?: { setSelfName?: (n: string) => void } }
+        ).ChatPage?.setSelfName?.(status.username ?? '');
         dispatch({ type: 'status', status });
         try {
           const rooms = await api.rooms();
@@ -163,8 +190,10 @@ export function useChat(opts: UseChatOptions = {}) {
           /* the rail falls back to the home room */
         }
         if (!alive) return;
-        if (opts.initial?.pm) openPm(opts.initial.pm);
+        const pm = opts.initial?.pm || takePendingPm();
+        if (pm) openPm(pm);
         else openRoom(opts.initial?.room || status.room);
+        booted.current = true;
       } catch (e) {
         if (alive)
           dispatch({
@@ -518,6 +547,51 @@ export function useChat(opts: UseChatOptions = {}) {
     [channelled, sendWith],
   );
 
+  /**
+   * an Overlay Studio template into the open room, as a card anyone can adopt
+   * (chat.js _sendOverlayShare). rooms only and never plain text: the card is
+   * envelope-only, so a PM or a plain send would arrive as nothing at all.
+   * null when it went, else why not (the server names the half that didn't fit)
+   */
+  const sendOverlay = useCallback(
+    async (name: string, definition: unknown): Promise<string | null> => {
+      const s = stateRef.current;
+      const v = s.view;
+      if (v?.kind !== 'room' || !s.canSend) return 'Overlay templates can only be shared in a room';
+      const chan = channelled ? s.channel : DEFAULT_CHANNEL;
+      const plain = plainMode({
+        isRoom: true,
+        ssOnly: ssOnlyRef.current,
+        channelled,
+        channel: chan,
+        thread: s.thread?.id ?? null,
+      });
+      if (plain) return 'Overlay templates can only be shared in SoulSync format';
+      const payload = buildRoomPayload({
+        text: '',
+        room: v.room,
+        plain: false,
+        channelled,
+        channel: chan,
+        thread: s.thread,
+        replyTo: null,
+        editKey: null,
+        avatar: avatarId(),
+        badge: (store.get('chat_badge') ?? '').trim().slice(0, 24),
+        card: { overlay: { n: name, d: definition } },
+      });
+      try {
+        await api.send(payload);
+      } catch (e) {
+        return e instanceof Error && e.message ? e.message : 'Could not share that template';
+      }
+      atBottomRef.current = true;
+      void refresh();
+      return null;
+    },
+    [api, channelled, refresh],
+  );
+
   const retry = useCallback(
     (m: ChatMessage) => {
       if (!m._cid) return;
@@ -732,6 +806,7 @@ export function useChat(opts: UseChatOptions = {}) {
       send,
       sendShared,
       sendCard,
+      sendOverlay,
       sendProtocol,
       retry,
       discard,
@@ -757,6 +832,7 @@ export function useChat(opts: UseChatOptions = {}) {
       send,
       sendShared,
       sendCard,
+      sendOverlay,
       sendProtocol,
       retry,
       discard,

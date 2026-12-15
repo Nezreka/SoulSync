@@ -147,6 +147,21 @@ describe('ChatView', () => {
     });
   });
 
+  it('Enter inside an open ``` fence is a new line, and sends once the fence closes', async () => {
+    const f = renderChat();
+    await screen.findByText('hello');
+    const box = screen.getByRole('textbox', { name: /Message #general/ }) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: '```' } });
+    const open = fireEvent.keyDown(box, { key: 'Enter' });
+    // not prevented: the browser puts the newline in, nothing is sent
+    expect(open).toBe(true);
+    expect(f.raw.send).not.toHaveBeenCalled();
+    expect(box.value).toBe('```');
+    fireEvent.change(box, { target: { value: '```\ncode\n```' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(f.raw.send).toHaveBeenCalledTimes(1));
+  });
+
   it('a failed send stays on screen with send again', async () => {
     const f = fakeApi({
       send: vi.fn(async () => {

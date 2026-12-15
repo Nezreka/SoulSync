@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { appURL } from '@/platform/url-base';
+
 import type { ChatFileMeta } from '../-chat.logic';
 
 import { chatMediaApi, type ChatMediaApi, type ChatUploaded } from '../-chat.api';
@@ -486,10 +488,13 @@ export function AttachPanel({
   api = chatMediaApi,
   onPickFile,
   onShared,
+  onShareOverlay,
 }: {
   api?: ChatMediaApi;
   onPickFile: (f: File) => void;
   onShared: (up: ChatUploaded) => void;
+  /** open the overlay picker (rooms in SoulSync format only, as chat.js) */
+  onShareOverlay?: () => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [q, setQ] = useState('');
@@ -534,6 +539,12 @@ export function AttachPanel({
         <button type="button" className="chat-fmt-btn" onClick={() => input.current?.click()}>
           Upload a file
         </button>
+        {/* a template is a card, not a link, so the reader adopts it in one click */}
+        {onShareOverlay ? (
+          <button type="button" className="chat-fmt-btn" onClick={onShareOverlay}>
+            Share an overlay
+          </button>
+        ) : null}
         <span className="chat-attach-or">or share from your library:</span>
       </div>
       <input
@@ -581,6 +592,131 @@ export function AttachPanel({
           {status.text}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+type OverlayRow = { id: number | string; name?: string; layer_count?: number; kind?: string };
+
+/**
+ * pick one of your Overlay Studio templates to post in the room (chat.js
+ * _pickOverlayToShare). a grid of rendered previews, not a list of names: a
+ * template is a visual thing, and choosing one by name is choosing blind. the
+ * row is a summary, so the pick fetches the definition before it is sent.
+ */
+export function OverlayPicker({
+  api = chatMediaApi,
+  onClose,
+  onPick,
+}: {
+  api?: ChatMediaApi;
+  onClose: () => void;
+  onPick: (name: string, definition: unknown) => void;
+}) {
+  const [rows, setRows] = useState<OverlayRow[] | null>(null);
+  const [note, setNote] = useState('');
+  const [noShot, setNoShot] = useState<Record<string, true>>({});
+  useEffect(() => {
+    let alive = true;
+    api
+      .overlayTemplates()
+      .then((d) => alive && setRows(d.templates ?? []))
+      .catch(() => alive && setNote('Could not load your templates.'));
+    return () => {
+      alive = false;
+    };
+  }, [api]);
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  const pick = (t: OverlayRow) => {
+    api
+      .overlayTemplate(t.id)
+      .then((full) => {
+        const defn = full.definition;
+        if (!defn?.layers?.length) {
+          setNote('That template has no layers to share.');
+          return;
+        }
+        onPick(t.name || full.name || 'Overlay template', defn);
+      })
+      .catch(() => setNote('Could not read that template.'));
+  };
+  return (
+    <div
+      className="chat-settings-overlay"
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div
+        className="chat-settings-modal chat-ovl-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Share an overlay"
+      >
+        <h3 className="chat-settings-title">&#9720; Share an overlay</h3>
+        <p className="chat-ovl-sub">
+          Pick a template to post in the room. Anyone reading can add it to their own Overlay Studio
+          in one click.
+        </p>
+        <div className="chat-ovl-grid">
+          {note ? (
+            <div className="chat-ovl-empty" role="alert">
+              {note}
+            </div>
+          ) : rows === null ? (
+            <div className="chat-ovl-empty">Loading your templates…</div>
+          ) : !rows.length ? (
+            <div className="chat-ovl-empty">
+              You have no overlay templates yet. Design one in the Overlay Studio and it will show
+              up here.
+            </div>
+          ) : (
+            rows.map((t) => {
+              const layers = Number(t.layer_count || 0);
+              const key = String(t.id);
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  className="chat-ovl-card"
+                  title={`Share ${t.name || 'this template'}`}
+                  onClick={() => pick(t)}
+                >
+                  {/* the studio gallery's own preview: what you pick is what they get */}
+                  <span className={`chat-ovl-shot${noShot[key] ? ' is-noshot' : ''}`}>
+                    {noShot[key] ? null : (
+                      <img
+                        src={appURL(
+                          `/api/video/overlays/templates/${encodeURIComponent(key)}/thumb`,
+                        )}
+                        alt=""
+                        loading="lazy"
+                        onError={() => setNoShot((m) => ({ ...m, [key]: true }))}
+                      />
+                    )}
+                  </span>
+                  <span className="chat-ovl-meta">
+                    <span className="chat-ovl-cardname">{t.name || 'Untitled'}</span>
+                    <span className="chat-ovl-cardsub">
+                      {layers} {layers === 1 ? 'layer' : 'layers'}
+                      {t.kind && t.kind !== 'poster' ? ` · ${t.kind}` : ''}
+                    </span>
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+        <div className="chat-settings-actions">
+          <button type="button" className="modal-button modal-button--secondary" onClick={onClose}>
+            Close
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

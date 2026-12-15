@@ -65562,7 +65562,10 @@ a.chat-jbx-title:hover { color: var(--accent-light-ink); }
    lose the cascade for the exact controls that break on small screens.
    every selector carries #chat-page: chat-overhaul.css loads after this whole
    file, so without the id its surface rules (.chat-cat display:flex, the
-   rail puck widths, ...) quietly undid half of the phone layout. */
+   rail puck widths, ...) quietly undid half of the phone layout.
+   #chat-page is the React page's root since the handover; it sits inside the
+   React host, so the page padding goes on the host that holds it (chat.js's
+   #chat-page was the .page itself, and padding the root padded it twice). */
 /* laptop widths keep the member list, but at full size the four columns left
    the messages ~440px at 1440 (discord: topic wrapped tall, header buttons cut) */
 @media (max-width: 1600px) {
@@ -65601,7 +65604,7 @@ a.chat-jbx-title:hover { color: var(--accent-light-ink); }
 }
 
 @media (max-width: 1320px) {
-    #chat-page {
+    #webui-react-root:has(> #chat-page) {
         padding: 28px 28px 80px;
     }
 
@@ -65706,7 +65709,7 @@ a.chat-jbx-title:hover { color: var(--accent-light-ink); }
 }
 
 @media (max-width: 1040px) {
-    #chat-page {
+    #webui-react-root:has(> #chat-page) {
         padding: 22px 22px 76px;
     }
 
@@ -65820,7 +65823,7 @@ a.chat-jbx-title:hover { color: var(--accent-light-ink); }
 }
 
 @media (max-width: 640px) {
-    #chat-page {
+    #webui-react-root:has(> #chat-page) {
         padding: 70px 12px 72px;
     }
 

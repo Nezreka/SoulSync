@@ -363,9 +363,11 @@ def test_frontend_file_wiring():
     assert "toggleAttachPanel" in js and "attachSendTrack" in js
     assert "'/api/chat/files/upload'" in js
     assert "^https:\\/\\//i" in js or "https:" in js   # non-https cards degrade to text
-    html = (_ROOT / "webui" / "index.html").read_text(encoding="utf-8")
-    assert "data-chat-attach-btn" in html and "data-chat-attach-pop" in html
-    assert "data-chat-set-filepost" in html
+    # the page is React since the handover: the composer's 📎 and the cog's key
+    ui = _ROOT / "webui" / "src" / "routes" / "chat" / "-ui"
+    composer = (ui / "chat-composer.tsx").read_text(encoding="utf-8")
+    assert 'title="Share a file (filepost.dev)"' in composer and "<AttachPanel" in composer
+    assert "filepost.dev API key" in (ui / "chat-settings.tsx").read_text(encoding="utf-8")
 
 
 def test_browser_upload_size_cap_holds_server_side(files_app):
@@ -572,7 +574,8 @@ def test_frontend_save_wiring():
 
 def test_frontend_wanted_share_wiring():
     js = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
-    html = (_ROOT / "webui" / "index.html").read_text(encoding="utf-8")
+    ui = _ROOT / "webui" / "src" / "routes" / "chat" / "-ui"
+    page = (ui / "chat-page.tsx").read_text(encoding="utf-8")
     css = (_ROOT / "webui" / "static" / "chat-overhaul.css").read_text(encoding="utf-8")
 
     # Wanted card button and resolve API
@@ -586,10 +589,9 @@ def test_frontend_wanted_share_wiring():
     assert "_handleWantedShareEvents" in js
     assert "_acceptIncomingShare" in js
 
-    # HTML modals and settings switch
-    assert "data-chat-share-confirm-modal" in html
-    assert "data-chat-incoming-share-modal" in html
-    assert "data-chat-set-autoshare" in html
+    # the offer and incoming sheets, and the settings switch (React since the handover)
+    assert page.count("<ChatShareSheet") == 2
+    assert "chat_autoshare" in (ui / "chat-settings.tsx").read_text(encoding="utf-8")
 
     # CSS styles
     assert ".chat-card-btn--share" in css

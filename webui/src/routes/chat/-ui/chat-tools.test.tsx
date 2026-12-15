@@ -91,6 +91,13 @@ function mediaApi() {
       mime: 'audio/flac',
     })),
     importFile: vi.fn(async () => ({ ok: true, auto_import: true })),
+    overlayTemplates: vi.fn(async () => ({
+      templates: [{ id: 4, name: 'Lower third', layer_count: 2, kind: 'poster' }],
+    })),
+    overlayTemplate: vi.fn(async () => ({
+      name: 'Lower third',
+      definition: { layers: [{ t: 'text' }, { t: 'box' }] },
+    })),
   };
   return m;
 }
@@ -200,9 +207,14 @@ describe('composer tools', () => {
     fireEvent.click(await within(side).findByRole('button', { name: /^amy/ }));
   }
 
-  it('the format bar wraps what you selected', async () => {
+  it('the format bar wraps what you selected (SoulSync format only, as chat.js)', async () => {
     renderChat();
     const b = await box();
+    // #general showing all messages sends plain text: no bar, and the hint says why
+    expect(screen.queryByRole('button', { name: 'Bold, **text**' })).toBeNull();
+    expect(screen.getByText('Plain text.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'All messages' }));
+    expect(screen.queryByText('Plain text.')).toBeNull();
     fireEvent.change(b, { target: { value: 'make this loud' } });
     b.setSelectionRange(10, 14);
     fireEvent.click(screen.getByRole('button', { name: 'Bold, **text**' }));
@@ -342,6 +354,45 @@ describe('composer tools', () => {
       message: 'https://filepost.dev/f/t7',
       file: { n: 'Hoppipolla.flac', s: 1024, m: 'audio/flac' },
     });
+  });
+
+  it("shares an overlay template as a card, picked by its preview (chat.js's Share an overlay)", async () => {
+    localStorage.setItem('chat_ss_only', '1');
+    const toast = vi.fn();
+    (globalThis as { showToast?: unknown }).showToast = toast;
+    const { api, media } = renderChat();
+    await box();
+    fireEvent.click(screen.getByRole('button', { name: 'Share a file' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Share an overlay' }));
+    const picker = screen.getByRole('dialog', { name: 'Share an overlay' });
+    const pick = await within(picker).findByRole('button', { name: /Lower third/ });
+    expect(within(pick).getByText('2 layers')).toBeTruthy();
+    expect(pick.querySelector('img')!.getAttribute('src')).toContain(
+      '/api/video/overlays/templates/4/thumb',
+    );
+    fireEvent.click(pick);
+    await waitFor(() => expect(api.send).toHaveBeenCalled());
+    expect(media.overlayTemplate).toHaveBeenCalledWith(4);
+    expect(api.send.mock.calls[0]![0]).toMatchObject({
+      message: '',
+      room: 'SoulSync',
+      overlay: { n: 'Lower third', d: { layers: [{ t: 'text' }, { t: 'box' }] } },
+    });
+    expect(api.send.mock.calls[0]![0].plain).toBeUndefined();
+    expect(screen.queryByRole('dialog', { name: 'Share an overlay' })).toBeNull();
+    await waitFor(() => expect(toast).toHaveBeenCalledWith('Shared "Lower third"', 'success'));
+    delete (globalThis as { showToast?: unknown }).showToast;
+  });
+
+  it('offers no overlay in plain text or a DM, where the card would arrive as nothing', async () => {
+    renderChat();
+    await box();
+    fireEvent.click(screen.getByRole('button', { name: 'Share a file' }));
+    expect(screen.queryByRole('button', { name: 'Share an overlay' })).toBeNull();
+    await openDm();
+    await box(/Message amy/);
+    fireEvent.click(screen.getByRole('button', { name: 'Share a file' }));
+    expect(screen.queryByRole('button', { name: 'Share an overlay' })).toBeNull();
   });
 
   it('in a DM a file goes as its plain link (PMs never carry the envelope)', async () => {

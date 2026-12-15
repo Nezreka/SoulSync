@@ -191,11 +191,20 @@ export function ChatSettings({
             ) : tab === 'profile' ? (
               <section className="chat-set-panel">
                 <div className="chat-set-me">
+                  {/* chat.js's preview: the face inside .chat-av (it sizes the
+                      image to the card; a bare img drew at its full size) */}
                   <span className="chat-set-me-av">
                     {avatar ? (
-                      <img src={`/static/avatar/${avatar}.png`} alt="" />
+                      <span className="chat-av chat-av--xl chat-av--img">
+                        <img src={`/static/avatar/${avatar}.png`} alt="" />
+                      </span>
                     ) : (
-                      (selfName || '?').slice(0, 1).toUpperCase()
+                      <span className="chat-av chat-av--xl">
+                        {(selfName || '?')
+                          .replace(/[^A-Za-z0-9]/g, '')
+                          .slice(0, 2)
+                          .toUpperCase() || '?'}
+                      </span>
                     )}
                   </span>
                   <div className="chat-set-me-text">

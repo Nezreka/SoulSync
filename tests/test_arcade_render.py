@@ -205,21 +205,9 @@ class TestWiring:
         games_js = (_ROOT / "webui" / "static" / "chat-games.js").read_text(encoding="utf-8")
         assert "!g.partial" in games_js
 
-    def test_card_actions_are_routed_before_the_card_itself(self):
-        # A lobby card carries data-chat-arc-open and CONTAINS the action
-        # buttons. Checking the card first made every Join / Withdraw /
-        # Take-the-seat click resolve to the card and merely open the game --
-        # which is exactly what it did, unnoticed, because the tests only
-        # checked the markup contained the buttons and never that a click
-        # reached them.
-        def at(sel):
-            return _CHAT_JS.index("closest('[%s]')" % sel)
-
-        card = at("data-chat-arc-open")
-        for action in ("data-chat-arc-join", "data-chat-arc-claim",
-                       "data-chat-arc-cancel", "data-chat-arc-resign",
-                       "data-chat-arc-draw"):
-            assert at(action) < card, action
+    # (the click-routing order pin for chat.js's delegated lobby handler left
+    # with the handover: the React arcade gives each action its own button
+    # with its own handler, pinned in webui/src/routes/chat/-ui/chat-arcade.test.tsx)
 
     def test_a_card_is_not_a_button(self):
         # <button> inside <button> is invalid HTML and the parser rearranges it.

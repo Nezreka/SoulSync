@@ -79,7 +79,8 @@ describe('and it invents nothing', () => {
  * matching the selectors, css nobody wrote, and cards that show names instead
  * of previews. one test each.
  */
-const HTML = readFileSync(resolve(process.cwd(), '../webui/index.html'), 'utf8');
+// the page is React since the handover: the picker it opens is chat-tools.tsx's
+const TOOLS = readFileSync(resolve(process.cwd(), 'src/routes/chat/-ui/chat-tools.tsx'), 'utf8');
 const CSS = readFileSync(resolve(process.cwd(), 'static/style.css'), 'utf8');
 
 const PICKER = JS.slice(
@@ -96,21 +97,16 @@ describe('the overlay picker is a real modal', () => {
     expect(code).not.toMatch(/\balert\(/);
   });
 
-  it.each(['data-chat-ovl-modal', 'data-chat-ovl-grid', 'data-chat-ovl-close'])(
-    'index.html carries %s for the JS to find',
-    (hook) => {
-      // the attribute has to end there. a bare includes() also matches
-      // data-chat-ovl-gridXX, which querySelector would never find.
-      const attrRe = new RegExp(`${hook}(?=[\\s=>])`);
-      expect(attrRe.test(HTML), `${hook} is missing from index.html`).toBe(true);
-    },
-  );
-
-  it('sits inside the same overlay/modal shell as the other chat dialogs', () => {
-    const at = HTML.indexOf('data-chat-ovl-modal');
-    const shell = HTML.slice(at - 200, at + 600);
-    expect(shell).toContain('chat-settings-overlay');
-    expect(shell).toContain('chat-settings-modal');
+  it("the page's picker is a real dialog in the same shell as the other chat dialogs", () => {
+    const picker = TOOLS.slice(TOOLS.indexOf('export function OverlayPicker'));
+    expect(picker).toContain('className="chat-settings-overlay"');
+    expect(picker).toContain('className="chat-settings-modal chat-ovl-modal"');
+    expect(picker).toContain('role="dialog"');
+    expect(picker).toContain('className="chat-ovl-grid"');
+    // a preview, not a name: the studio gallery's own thumb
+    expect(picker).toContain('/api/video/overlays/templates/');
+    expect(picker).toContain('/thumb');
+    expect(picker).not.toMatch(/\bprompt\(/);
   });
 
   it.each([

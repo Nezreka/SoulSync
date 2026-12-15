@@ -125,7 +125,7 @@ export function JukeboxPanel({
       : 0;
   return (
     // kept in the page while tuned in, even hidden (a DM open): the player lives here
-    <div className="chat-jukebox" hidden={!shown} aria-label="Room jukebox">
+    <div className={`chat-jukebox ${styles.jbxPanel}`} hidden={!shown} aria-label="Room jukebox">
       <div className="chat-jbx-now">
         {now ? (
           <>

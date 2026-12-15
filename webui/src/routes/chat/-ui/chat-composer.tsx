@@ -40,6 +40,9 @@ export interface ChatComposerProps {
   placeholder: string;
   /** what a send goes out as (plain text or SoulSync format), on hover */
   sendHint?: string;
+  /** a room send goes out as plain text: no format bar (markdown is the
+   *  envelope), and the box says who can read it, as chat.js's did */
+  plain?: boolean;
   users: readonly string[];
   selfName: string;
   replyTo: { u: string; x: string } | null;
@@ -60,6 +63,8 @@ export interface ChatComposerProps {
   onStartPoll?: (ev: { k: 'poll.start'; [key: string]: unknown }) => void;
   /** a finished upload, to send as a file card with its caption */
   onShareFile?: (up: ChatUploaded, caption: string) => void;
+  /** open the picker to share an Overlay Studio template (rooms, SoulSync format) */
+  onShareOverlay?: () => void;
   /** share what's playing as a card (rooms, SoulSync format) */
   onNowPlaying?: () => void;
   /** post a Wanted card (rooms, SoulSync format) */
@@ -133,6 +138,7 @@ export const ChatComposer = forwardRef<
     at: number;
   } | null>(null);
   const [panel, setPanel] = useState<'emoji' | 'gif' | 'attach' | 'poll' | null>(null);
+
   // what /gif or /poll already typed, for the panel they open. a panel
   // reads it once as it opens, so it's spent straight after
   const [seed, setSeed] = useState('');
@@ -312,6 +318,10 @@ export const ChatComposer = forwardRef<
       }
     }
     if (e.key === 'Enter' && !e.shiftKey) {
+      // inside an unclosed ``` fence Enter is a new line (chat.js's rule,
+      // Discord's too): otherwise a code block can't be typed at all
+      const fences = (e.currentTarget.value.match(/```/g) ?? []).length;
+      if (fences % 2 === 1) return;
       e.preventDefault();
       submit();
       return;
@@ -442,7 +452,7 @@ export const ChatComposer = forwardRef<
             ))}
           </div>
         ) : null}
-        {p.canSend && p.isRoom ? (
+        {p.canSend && p.isRoom && !p.plain ? (
           <FormatToolbar onFormat={(pair) => edit((v, a, b) => wrapSelection(v, a, b, pair))} />
         ) : null}
         {panel === 'emoji' ? (
@@ -480,6 +490,14 @@ export const ChatComposer = forwardRef<
               setPanel(null);
               p.onShareFile!(up, '');
             }}
+            onShareOverlay={
+              p.isRoom && !p.plain && p.onShareOverlay
+                ? () => {
+                    setPanel(null);
+                    p.onShareOverlay!();
+                  }
+                : undefined
+            }
           />
         ) : null}
         <div className="chat-composer-row">
@@ -600,6 +618,14 @@ export const ChatComposer = forwardRef<
             {p.editing ? 'Save' : 'Send'}
           </button>
         </div>
+        {/* shown only in plain mode: the default needs no explaining, the exception does */}
+        {p.canSend && p.isRoom && p.plain ? (
+          <div className="chat-modehint">
+            <b>Plain text.</b> You're showing all messages, so you're sending in plain text: every
+            Soulseek client in the room can read it. No formatting, replies or attachments. Switch
+            to <b>SoulSync only</b> for those.
+          </div>
+        ) : null}
       </div>
     </form>
   );

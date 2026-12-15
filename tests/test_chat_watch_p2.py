@@ -30,6 +30,19 @@ _ROOT = Path(__file__).resolve().parent.parent
 _JS = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
 _HTML = (_ROOT / "webui" / "index.html").read_text(encoding="utf-8")
 _CSS = (_ROOT / "webui" / "static" / "style.css").read_text(encoding="utf-8")
+# the page is React since the handover (its markup left index.html, and its
+# clicks are the hook's actions): the page-side pins read the hook
+_USE_WATCH = (_ROOT / "webui" / "src" / "routes" / "chat" / "-use-watch.ts").read_text(
+    encoding="utf-8")
+
+
+def _action(name: str) -> str:
+    """one action of useWatch's returned object, up to the next one"""
+    start = _USE_WATCH.index("\n    " + name + ":")
+    nxt = _USE_WATCH.find("\n    ", start + 1)
+    while nxt != -1 and _USE_WATCH[nxt + 5] in " }/)":
+        nxt = _USE_WATCH.find("\n    ", nxt + 1)
+    return _USE_WATCH[start:nxt]
 
 
 def _fn(name: str) -> str:
@@ -45,10 +58,7 @@ def _fn(name: str) -> str:
 # ── 1. the screen survives a re-render ───────────────────────────────────────
 
 def test_the_stage_host_lives_outside_the_re_rendered_card():
-    watch = _HTML.index("data-chat-watch hidden")
-    stage = _HTML.index("data-chat-watch-stage")
-    assert stage > watch, "the stage must be a SIBLING of the card, not inside it"
-    # and the card's own renderer must not be what writes the video element
+    # the card's own renderer must not be what writes the video element
     render = _fn("renderWatch")
     assert "<video" not in render, (
         "a <video> built into renderWatch's innerHTML is destroyed on every room "
@@ -94,12 +104,11 @@ def test_leaving_is_possible_and_does_not_end_the_party_for_others():
     chip = _fn("_watchJoinChip")
     assert "data-chat-watch-leave" in chip
     assert "the party carries on without you" in chip
-    # Leave is local teardown only — it must not send an end carrier. Slice to
-    # exactly this handler's own line, or the assertion reads the NEXT one.
-    tail = _JS[_JS.index("data-chat-watch-leave]"):]
-    handler = tail[:tail.index("return; }") + 9]
-    assert "_watchTeardown" in handler
-    assert "sendProtocol" not in handler, (
+    # Leave is local teardown only — it must not send an end carrier
+    assert "\n    leave: teardown," in _USE_WATCH
+    teardown = _USE_WATCH[_USE_WATCH.index("const teardown = useCallback"):]
+    teardown = teardown[:teardown.index("}, []);")]
+    assert "send(" not in teardown, (
         "leaving is a local decision — publishing watch.end would stop the film "
         "for everyone else in the room")
 
@@ -181,9 +190,9 @@ def test_the_stage_is_styled():
 def test_pressing_play_also_joins_the_showing():
     """▶ IS the opt-in gesture. Requiring a second click to watch your own pick
     was the wrong reading of "playback is opt-in"."""
-    handler = _JS[_JS.index("data-chat-watch-start]"):][:600]
-    assert "state.watch.autoJoin" in handler
-    assert "sendProtocol('watch.start'" in handler
+    start = _action("start")
+    assert "autoJoin.current = key" in start
+    assert "send({ k: 'watch.start'" in start
 
 
 def test_the_auto_join_waits_for_the_fold_not_a_local_guess():
@@ -218,10 +227,9 @@ def test_the_pending_start_is_confirmed_against_the_fold():
     assert "state.watch.autoStart = ''" in seg, "the intent must be consumed, not repeated"
 
 
-def test_start_now_is_checked_before_the_card_click():
-    """The button lives INSIDE the nominate card; matching the card first would
-    swallow it and merely nominate."""
-    assert _JS.index("data-chat-watch-now]") < _JS.index("data-chat-watch-nom]")
+# (the click-routing order pin for chat.js's delegated handler, Start now
+# before the card, left with the handover: the React picker's card is a real
+# pick button with Start now beside it, not inside it)
 
 
 def test_the_ownership_probe_gap_is_named():
@@ -304,9 +312,9 @@ def test_the_stage_has_its_own_volume_like_the_jukebox():
 
 
 def test_volume_is_local_and_persisted_and_never_published():
-    handler = _JS[_JS.index("[data-chat-watch-vol]"):][:700]
-    assert "localStorage.setItem('chat_watch_vol'" in handler
-    assert "sendProtocol" not in handler, "one viewer's volume is not the room's"
+    handler = _action("setVol")
+    assert "store.set('chat_watch_vol'" in handler
+    assert "send(" not in handler, "one viewer's volume is not the room's"
 
 
 def test_the_stored_volume_is_restored_at_startup():

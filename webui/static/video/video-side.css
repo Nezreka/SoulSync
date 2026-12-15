@@ -333,14 +333,6 @@ body[data-side="video"][data-video-page="video-help"] #help-page {
 body[data-side="video"][data-video-page="video-help"] #video-page-host {
     display: none !important;
 }
-/* Chat is one page for the whole app (Soulseek rooms/PMs are side-neutral) —
-   the video nav reveals the music-side #chat-page, same as Settings/Help. */
-body[data-side="video"][data-video-page="video-chat"] #chat-page {
-    display: block !important;
-}
-body[data-side="video"][data-video-page="video-chat"] #video-page-host {
-    display: none !important;
-}
 /* Downloads is a shared page too, but it is a React route, not a legacy
    page: its host is #webui-react-root (a plain .page, so the blanket rule
    above hides it). Reveal it the same way and hide the video host.
@@ -360,8 +352,11 @@ body[data-side="video"][data-video-page="video-dashboard"] #webui-react-root,
    is open the React page puts vauto-building on the body, and the screen
    goes back to the video host until it closes. */
 body[data-side="video"][data-video-page="video-automations"]:not(.vauto-building) #webui-react-root,
-/* Settings too (/settings?media=video, SETTINGS_PORT.md step V4c) */
-body[data-side="video"][data-video-page="video-settings"] #webui-react-root {
+/* Settings too (/settings?media=video, SETTINGS_PORT.md step V4c), and Chat:
+   one page for the whole app (Soulseek rooms and PMs are side-neutral), the
+   React /chat page on ?media=video since its handover */
+body[data-side="video"][data-video-page="video-settings"] #webui-react-root,
+body[data-side="video"][data-video-page="video-chat"] #webui-react-root {
     display: block !important;
 }
 body[data-side="video"][data-video-page="video-downloads"] #video-page-host,
@@ -370,7 +365,8 @@ body[data-side="video"][data-video-page="video-tools"] #video-page-host,
 body[data-side="video"][data-video-page="video-calendar"] #video-page-host,
 body[data-side="video"][data-video-page="video-dashboard"] #video-page-host,
 body[data-side="video"][data-video-page="video-automations"]:not(.vauto-building) #video-page-host,
-body[data-side="video"][data-video-page="video-settings"] #video-page-host {
+body[data-side="video"][data-video-page="video-settings"] #video-page-host,
+body[data-side="video"][data-video-page="video-chat"] #video-page-host {
     display: none !important;
 }
 /* Video-only additions inside the shared settings page (e.g. the Movies/TV

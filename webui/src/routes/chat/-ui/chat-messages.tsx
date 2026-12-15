@@ -386,6 +386,9 @@ export interface ChatMessagesProps {
   pendingReactions: ReadonlySet<string>;
   caps: LineCaps;
   handlers: LineHandlers;
+  /** faces worn elsewhere (the room, chat.js's cache): a DM line carries no
+   *  avatar of its own, and chat.js drew these from the same map */
+  avatars?: Readonly<Record<string, number>>;
   /** a stable id for the open view: switching views jumps to the bottom */
   viewKey: string;
   loadingOlder: boolean;
@@ -579,7 +582,7 @@ export function ChatMessages(p: ChatMessagesProps) {
                 key={it.key}
                 className={`chat-group ${styles.group}${it.self ? ' chat-group--self' : ''}${it.ext ? ' chat-group--ext' : ''}`}
               >
-                <Avatar user={it.user} av={it.msgs[0]!.av} />
+                <Avatar user={it.user} av={it.msgs[0]!.av ?? p.avatars?.[it.user]} />
                 <div className="chat-group-body">
                   <div className="chat-group-head">
                     <button
@@ -599,7 +602,15 @@ export function ChatMessages(p: ChatMessagesProps) {
                       >
                         via Soulseek
                       </span>
-                    ) : null}
+                    ) : (
+                      // chat.js marks a SoulSync sender with the app's logo
+                      <span
+                        className="chat-peer-badge chat-peer-badge--soulsync-logo"
+                        title="Sent from SoulSync"
+                      >
+                        <img src="/static/favicon.png" alt="SoulSync" />
+                      </span>
+                    )}
                     <span className="chat-msg-time">{fmtTime(it.msgs[0]!.timestamp)}</span>
                   </div>
                   {it.msgs.map((m) => (

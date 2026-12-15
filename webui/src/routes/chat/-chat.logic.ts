@@ -573,12 +573,15 @@ export interface RoomSendPayload {
   np?: Record<string, unknown>;
   /** a Wanted card (core/chat_codec.py want_of) */
   want?: Record<string, unknown>;
+  /** an Overlay Studio template: its name and definition (chat.js _sendOverlayShare) */
+  overlay?: { n: string; d: unknown };
 }
 
-/** a music card riding the envelope: one of these, never both */
+/** a card riding the envelope: one of these, never two */
 export interface ChatCardMeta {
   np?: Record<string, unknown>;
   want?: Record<string, unknown>;
+  overlay?: { n: string; d: unknown };
 }
 
 /** what a file card carries on the envelope (api/chat.py file_of) */
@@ -628,6 +631,7 @@ export function buildRoomPayload(opts: {
   if (opts.file) p.file = opts.file;
   if (opts.card?.np) p.np = opts.card.np;
   if (opts.card?.want) p.want = opts.card.want;
+  if (opts.card?.overlay) p.overlay = opts.card.overlay;
   return p;
 }
 

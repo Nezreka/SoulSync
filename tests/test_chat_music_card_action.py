@@ -1,6 +1,7 @@
 """The music cards' buttons (now playing + wanted) live in one function,
-_musicCardAction, that chat.js's own click handler and the React chat page
-both call. Pins the wiring so the two pages can't drift apart."""
+chat.js's _musicCardAction, that the React chat page calls (chat.js drew the
+page until the handover and called it from its own click handler). Pins the
+wiring so the buttons stay in one place."""
 
 from pathlib import Path
 
@@ -21,9 +22,11 @@ def test_every_music_card_button_is_in_the_shared_action():
     assert body.count("return true;") == 5
 
 
-def test_chat_js_click_handler_goes_through_it():
-    assert "if (_musicCardAction(e.target)) return;" in _CHAT_JS
-    # and the buttons aren't handled twice
+def test_the_react_page_clicks_go_through_it():
+    cards = (_ROOT / "webui" / "src" / "routes" / "chat" / "-ui" / "chat-cards.ts").read_text(
+        encoding="utf-8", errors="replace")
+    assert "musicCardAction" in cards
+    # and the buttons aren't handled twice in chat.js
     assert _CHAT_JS.count("closest('[data-chat-card-stream]')") == 1
 
 
