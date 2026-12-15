@@ -578,9 +578,11 @@ CATALOGUE_ROWS: Tuple[Perm, ...] = (
        "Launch games and play on the server.",
        default=True, needs=("games.access",),
        enforced_at=("core/games/sessions.py get_permissions",)),
+    # watching stands on its own: anyone can spectate a live game from
+    # Watching now, on any device, even a profile without Games
     _p("games.watch", BOOL, "games", "Watch live sessions",
-       "Spectate active play sessions.",
-       default=True, needs=("games.access",),
+       "Spectate live game sessions from Watching now, on any device. Doesn't need Games access.",
+       default=True,
        enforced_at=("core/games/sessions.py get_permissions",)),
     _p("games.handoff", BOOL, "games", "Controller handoff",
        "Request or accept controller handoff during a live session.",

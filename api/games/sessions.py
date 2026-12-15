@@ -70,6 +70,18 @@ def public_session(sess: dict | None) -> dict | None:
     return out
 
 
+def _watch_rating_ok(lib, sess: dict) -> bool:
+    """may this profile see / watch a live session of this game: spectating
+    needs no Games access, but a profile's age-rating limit still holds"""
+    from . import current_games_rating_cap, game_rating_allowed
+
+    cap = current_games_rating_cap()
+    if cap is None:
+        return True
+    meta = lib.db.get_metadata(int(sess.get("game_id") or 0)) or {}
+    return game_rating_allowed(meta.get("age_rating"), cap)
+
+
 def register_routes(bp):
     @bp.route("/sessions", methods=["GET"])
     @signed_in
@@ -81,7 +93,11 @@ def register_routes(bp):
         if gate is not None:
             return gate
         active_only = (request.args.get("active") or "1").strip().lower() not in ("0", "false", "no")
-        sessions = [public_session(s) for s in lib.sessions.list_sessions(active_only=active_only)]
+        # anyone can see live games (Watching now), within their age rating
+        sessions = [
+            public_session(s) for s in lib.sessions.list_sessions(active_only=active_only)
+            if _watch_rating_ok(lib, s)
+        ]
         return jsonify({
             "sessions": sessions,
             "server_load": lib.sessions.server_load_summary(),
@@ -554,6 +570,12 @@ def register_routes(bp):
         gate = setup_gate(lib)
         if gate is not None:
             return gate
+        sess = lib.sessions.get_session(session_id)
+        if sess is not None and not _watch_rating_ok(lib, sess):
+            return jsonify({
+                "error": "This game exceeds this profile's maximum age rating.",
+                "code": "rating_restricted",
+            }), 403
         body, err = json_object_body()
         if err is not None:
             return err

@@ -213,7 +213,8 @@ class GamesSessionManager:
                 can_access = can(ctx, "games.access")
                 perms["can_access"] = can_access
                 perms["can_play"] = bool(perms["can_play"] and can_access and can(ctx, "games.play"))
-                perms["can_watch"] = bool(perms["can_watch"] and can_access and can(ctx, "games.watch"))
+                # spectating doesn't need Games access (Watching now, any device)
+                perms["can_watch"] = bool(perms["can_watch"] and can(ctx, "games.watch"))
                 perms["can_request_control"] = bool(
                     perms["can_request_control"] and can_access and can(ctx, "games.handoff")
                 )

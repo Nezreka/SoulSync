@@ -32,7 +32,6 @@ import g from '../-ui/games-player.module.css';
 import st from '../-ui/games-stage.module.css';
 import { GamepadIcon, PlayIcon } from '../-ui/icons';
 import { Badge, Empty, PlayerLink, styles as k } from '../-ui/kit';
-import { NotPartOfProfile } from '../-ui/not-part';
 import { useSections } from '../-ui/sections';
 import { useGameControllers } from '../-ui/use-game-controllers';
 
@@ -81,25 +80,22 @@ function PlayerGameWatchPage() {
   const sessionQ = useQuery({
     queryKey: ['games', 'session', sessionId],
     queryFn: () => fetchGameSession(sessionId),
-    enabled: sections.games,
     refetchInterval: 3500,
   });
 
   const chatQ = useQuery({
     queryKey: ['games', 'session', sessionId, 'chat'],
     queryFn: () => fetchGameChat(sessionId),
-    enabled: sections.games,
     refetchInterval: 2500,
   });
 
   // Register as spectator on mount (enables lazy Opus->AAC remux on server)
   useEffect(() => {
-    if (!sections.games) return;
     void joinGameWatch(sessionId, 'desktop').catch(() => undefined);
     return () => {
       void leaveGameWatch(sessionId).catch(() => undefined);
     };
-  }, [sections.games, sessionId]);
+  }, [sessionId]);
 
   // Attach LL-HLS stream
   const hlsUrl = sessionQ.data?.session.hls_url;
@@ -225,8 +221,6 @@ function PlayerGameWatchPage() {
     }
   };
 
-  if (!sections.games) return <NotPartOfProfile what="Games" />;
-
   if (sessionQ.isPending) {
     return (
       <div className={st.stagePage}>
@@ -287,16 +281,19 @@ function PlayerGameWatchPage() {
           <button type="button" className={k.btn} onClick={toggleFullscreen} data-nav>
             Fullscreen
           </button>
-          <button
-            type="button"
-            className={k.btn}
-            disabled={requestControlMut.isPending}
-            onClick={() => requestControlMut.mutate()}
-            data-nav
-          >
-            {sess.handoff_state === 'HELP_OPEN' ? 'Take Control Now' : 'Request Control'}
-          </button>
-          {sess.coop_available ? (
+          {/* anyone can watch; taking the controller or joining co-op is Games' */}
+          {sections.games ? (
+            <button
+              type="button"
+              className={k.btn}
+              disabled={requestControlMut.isPending}
+              onClick={() => requestControlMut.mutate()}
+              data-nav
+            >
+              {sess.handoff_state === 'HELP_OPEN' ? 'Take Control Now' : 'Request Control'}
+            </button>
+          ) : null}
+          {sess.coop_available && sections.games ? (
             <button
               type="button"
               className={k.btnPrimary}

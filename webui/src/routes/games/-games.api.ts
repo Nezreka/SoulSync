@@ -1129,3 +1129,10 @@ export async function indexGamesInPlace(
     );
   }
 }
+
+/** live game sessions anyone may watch (Watching now), filtered by the
+ *  profile's age rating on the server. needs no Games access */
+export async function fetchLiveGameSessions(): Promise<GamesSession[]> {
+  const res = await readJson<{ sessions: GamesSession[] }>(apiClient.get('games/sessions'));
+  return res.sessions ?? [];
+}

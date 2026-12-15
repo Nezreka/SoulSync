@@ -216,7 +216,14 @@ export function buildSummary(model: Model, eff: PermMap, isAdmin: boolean): Edit
         gbits.push({ text: `up to ${ratingWord(gmRow, gmVal)}` });
       lines.push({ icon: 'games', title: 'Games', bits: gbits });
     } else {
-      lines.push({ icon: 'games', title: 'Games', bits: [{ text: 'Off' }] });
+      // watching live games doesn't need Games (Watching now, any device)
+      lines.push({
+        icon: 'games',
+        title: 'Games',
+        bits: eff['games.watch']
+          ? [{ text: 'Off' }, { text: 'can watch live games' }]
+          : [{ text: 'Off' }],
+      });
     }
   }
 

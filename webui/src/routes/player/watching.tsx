@@ -11,6 +11,7 @@ import { createFileRoute } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { appURL } from '@/platform/url-base';
+import { fetchLiveGameSessions } from '@/routes/games/-games.api';
 
 import type { PlayItem } from './-engine/types';
 import type { TogetherTitle, WatchParty, WatchingSession } from './-player.api';
@@ -22,7 +23,6 @@ import { MEDIA_KIND, type ItemType } from './-engine/types';
 import { remoteImage } from './-lib/images';
 import { youtubeVideoHref } from './-lib/rails';
 import {
-  playerGamesCatalogQuery,
   playerSettingsQuery,
   togetherQuery,
   videoCatalogQuery,
@@ -1598,7 +1598,11 @@ function WatchingPage() {
   const together = useQuery(togetherQuery());
   const partiesQ = useQuery(watchPartiesQuery());
   const settings = useQuery(playerSettingsQuery());
-  const gamesCat = useQuery({ ...playerGamesCatalogQuery(), enabled: sections.games });
+  const liveGamesQ = useQuery({
+    queryKey: ['games', 'sessions', 'live'],
+    queryFn: fetchLiveGameSessions,
+    refetchInterval: 10_000,
+  });
   const [createSeed, setCreateSeed] = useState<PartySeed | null | undefined>(undefined);
   const [activePartyId, setActivePartyId] = useState<string | null>(null);
   const [nowSec, setNowSec] = useState(() => Date.now() / 1000);
@@ -1652,7 +1656,9 @@ function WatchingPage() {
   };
 
   const sessions = now.data?.sessions ?? [];
-  const liveGames = sections.games ? (gamesCat.data?.live_sessions ?? []) : [];
+  // anyone can watch a live game, with or without Games (the server keeps
+  // the age rating); playing and co-op stay with Games
+  const liveGames = liveGamesQ.data ?? [];
   const parties = partiesQ.data ?? [];
   const featuredParty = parties[0] ?? null;
   const extraParties = parties.slice(1);
@@ -1885,15 +1891,17 @@ function WatchingPage() {
                         data-nav
                       >
                         <PlayIcon />
-                        {coopOpen ? 'Watch or Join Co-op' : 'Watch Live'}
+                        {coopOpen && sections.games ? 'Watch or Join Co-op' : 'Watch Live'}
                       </PlayerLink>
-                      <PlayerLink
-                        href={`/player/games/${encodeURIComponent(sess.system_code)}/${sess.game_id}`}
-                        className={wp.glassBtn}
-                        data-nav
-                      >
-                        Details
-                      </PlayerLink>
+                      {sections.games ? (
+                        <PlayerLink
+                          href={`/player/games/${encodeURIComponent(sess.system_code)}/${sess.game_id}`}
+                          className={wp.glassBtn}
+                          data-nav
+                        >
+                          Details
+                        </PlayerLink>
+                      ) : null}
                     </div>
                   </div>
                 </article>
