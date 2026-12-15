@@ -4185,13 +4185,23 @@ def screensaver_embed():
     scenes and their art are public static files, so the page needs no
     sign-in (webui/src/screensaver-embed/main.tsx)"""
     entry = 'src/screensaver-embed/main.tsx'
+    # the built bundle when there is one, even on a server running the web ui
+    # from the vite dev server: an app's web view loads every file through
+    # the app's own connection, and a script from the dev server's address
+    # (another origin, plain http) never ran there, so the saver was black
+    from core.webui.assets import load_webui_vite_manifest
+    try:
+        built = bool((load_webui_vite_manifest() or {}).get(entry))
+    except Exception:  # noqa: BLE001 - no manifest: whatever mode the server runs in
+        built = False
+    dev = False if built else None
     html = (
         '<!doctype html><html><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<title>SoulSync screensaver</title>'
-        + build_webui_vite_assets('head', entry=entry, import_css=True)
+        + build_webui_vite_assets('head', dev=dev, entry=entry, import_css=True)
         + '</head><body><div id="screensaver-root"></div>'
-        + build_webui_vite_assets('body', entry=entry, import_css=True)
+        + build_webui_vite_assets('body', dev=dev, entry=entry, import_css=True)
         + '</body></html>'
     )
     response = make_response(html)

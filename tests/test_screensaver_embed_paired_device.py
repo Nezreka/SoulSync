@@ -45,3 +45,20 @@ def test_the_screensaver_page_loads_whole(token, remote):
 def test_other_routes_and_files_stay_closed_to_a_device(token):
     assert _get("/api/profiles", token, remote=True).status_code == 403
     assert _get("/static/style.css", token).status_code == 403
+
+
+def test_the_page_uses_the_built_bundle_on_a_dev_server(monkeypatch):
+    """a server running the web ui from the vite dev server sent the page's
+    script from the dev server's address; an app's web view loads through its
+    own connection and never ran it, so the saver was black"""
+    import core.webui.assets as A
+    entry = "src/screensaver-embed/main.tsx"
+    monkeypatch.setattr(A, "_resolve_dev_mode", lambda dev=None: True if dev is None else dev)
+    monkeypatch.setattr(A, "load_webui_vite_manifest",
+                        lambda path=None: {entry: {"file": "assets/saver-abc.js", "css": ["assets/saver.css"]}})
+    html = web_server.app.test_client().get("/player/screensaver-embed").get_data(as_text=True)
+    assert "/static/dist/assets/saver-abc.js" in html and ":5173" not in html and "@vite/client" not in html
+    # no built bundle: the server's own mode, as before
+    monkeypatch.setattr(A, "load_webui_vite_manifest", lambda path=None: {})
+    html = web_server.app.test_client().get("/player/screensaver-embed").get_data(as_text=True)
+    assert "@vite/client" in html
