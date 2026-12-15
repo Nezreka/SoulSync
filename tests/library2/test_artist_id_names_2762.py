@@ -310,3 +310,44 @@ def test_the_heal_takes_it_off_a_person_sharing_it_with_the_cast_row(db):
     assert _ids(conn, 2) == {}
     assert _ids(conn, 6) == {"deezer": CAST}
     conn.close()
+
+
+# --- the retag projection ------------------------------------------------------------
+
+def _seed_soundtrack(conn, album_artist, album_artist_ids, track_artist, *, track_artist_column):
+    import json
+    cur = conn.cursor()
+    cur.execute("INSERT INTO lib2_artists(name, name_key, external_ids) VALUES(?, ?, ?)",
+                (album_artist, album_artist.casefold(), json.dumps(album_artist_ids)))
+    aa = cur.lastrowid
+    cur.execute("INSERT INTO lib2_albums(primary_artist_id, title) VALUES(?, 'Mulan (Original Soundtrack)')",
+                (aa,))
+    album = cur.lastrowid
+    if track_artist == album_artist:
+        ta = aa
+    else:
+        cur.execute("INSERT INTO lib2_artists(name, name_key) VALUES(?, ?)",
+                    (track_artist, track_artist.casefold()))
+        ta = cur.lastrowid
+    cur.execute("INSERT INTO lib2_tracks(album_id, title, track_number, track_artist) "
+                "VALUES(?, 'Song', 1, ?)", (album, track_artist if track_artist_column else None))
+    track = cur.lastrowid
+    cur.execute("INSERT INTO lib2_track_artists(track_id, artist_id, role, position) VALUES(?,?,'primary',0)",
+                (track, ta))
+    cur.execute("INSERT INTO lib2_track_files(track_id, path) VALUES(?, '/nope/song.flac')", (track,))
+    conn.commit()
+    return track
+
+
+def test_a_soundtrack_retag_keeps_the_casts_id_off_the_singers_song(lib2):
+    from core.library2 import retag
+    track = _seed_soundtrack(lib2, "Mulan - Cast", {"deezer": CAST}, "Donny Osmond", track_artist_column=True)
+    data = retag.track_contexts(lib2, [track])[0]["db_data"]
+    assert (data["known_source_ids"].get("deezer") or {}).get("artist") is None
+
+
+def test_an_artists_own_album_retag_keeps_their_id(lib2):
+    from core.library2 import retag
+    track = _seed_soundtrack(lib2, "Lea Salonga", {"deezer": LEA}, "Lea Salonga", track_artist_column=False)
+    data = retag.track_contexts(lib2, [track])[0]["db_data"]
+    assert data["known_source_ids"]["deezer"]["artist"] == LEA

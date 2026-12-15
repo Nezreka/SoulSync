@@ -98,6 +98,19 @@ def _single_value(value: Any) -> Optional[str]:
     return text
 
 
+def _artist_id_fits(conn, artist_id: Any, service: str, value: str) -> bool:
+    """A file's artist-id tag fills a library artist only when the provider
+    calls that id by the artist's name, as far as the library knows (the
+    names it stored with the id). A file tagged before #2762 carries the
+    Mulan cast's Deezer id beside "Lea Salonga": read back, it put the cast's
+    id on her again. Leaving it out only means a worker matches her by name."""
+    from core.library2.artist_id_names import id_fits_name
+    row = conn.execute("SELECT name FROM lib2_artists WHERE id=?", (int(artist_id),)).fetchone()
+    if row is None or not row[0]:
+        return True
+    return id_fits_name(conn, row[0], service, value, strict_stored=True)
+
+
 @dataclass
 class ReconcileTotals:
     """Accumulated counts over a reconcile run."""
@@ -231,6 +244,9 @@ def reconcile_library(
                     existing = stored_provider_id(conn, entity, entity_id, service)
                     if existing:
                         totals.conflicts += int(existing != value)
+                        continue
+                    if entity == 'artist' and not _artist_id_fits(conn, entity_id, service, value):
+                        totals.conflicts += 1
                         continue
                     # Guarded write, not a plain one: an enrichment worker may
                     # have settled this entity between the read above and now,

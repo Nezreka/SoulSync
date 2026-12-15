@@ -860,6 +860,71 @@ def _process_musicbrainz_source(pp: dict, metadata: dict, cfg, runtime, track_ti
             ]
 
 
+def _note_id_tag_name(pp: dict, tag: str, name: Any) -> None:
+    """the provider's own name for the artist id a source put in ``tag``"""
+    if isinstance(name, str) and name.strip():
+        pp.setdefault("id_tag_names", {})[tag] = name.strip()
+
+
+# a provider artist-id tag, and the tag that names that artist beside it
+_ALBUM_ARTIST_ID_TAGS = frozenset({"MUSICBRAINZ_ALBUMARTISTID"})
+
+
+def _artist_id_tag_provider(tag: str) -> str:
+    if tag == "MUSICBRAINZ_ALBUMARTISTID":
+        return "musicbrainz"
+    return tag[:-len("_ARTIST_ID")].lower() if tag.endswith("_ARTIST_ID") else ""
+
+
+def drop_misfit_artist_id_tags(pp: dict, metadata: dict, context: Optional[dict]) -> list:
+    """A provider artist-id tag only when it is the id of an artist the file
+    names beside it: ARTIST for a track artist id, ALBUMARTIST for an album
+    artist id (#2762).
+
+    The Mulan soundtrack's songs were tagged ARTIST "Lea Salonga, ..." with
+    DEEZER_ARTIST_ID 159582732, the track's main artist "Mulan - Cast": a file
+    that told anything reading it the cast's id was hers. The names an id goes
+    by are what the source said for it (``pp["id_tag_names"]``) and every name
+    the download pairs it with. When one isn't a credit of the tag beside it,
+    the id of the credited artist the source listed takes its place
+    (``pp["id_tag_choices"]``), else the tag is left out. A list-valued id
+    (musicbrainz' per-credit ids) was matched to the credits by name already.
+    Returns the tags changed."""
+    from core.library2.artist_id_names import download_id_names, id_names_fit_credits, names_agree
+    tags = pp.get("id_tags") or {}
+    known = pp.get("id_tag_names") or {}
+    choices = pp.get("id_tag_choices") or {}
+    swap = metadata.get("_library_names") if isinstance(metadata.get("_library_names"), dict) else {}
+    track_credits = [metadata.get("artist")] + list(metadata.get("_artists_list") or [])
+    album_credits = [metadata.get("album_artist")] + list(metadata.get("_album_artists_list") or [])
+    changed = []
+    for tag in list(tags):
+        provider = _artist_id_tag_provider(tag)
+        value = tags.get(tag)
+        if not provider or not isinstance(value, str) or not value.strip():
+            continue
+        credits = [c for c in (album_credits if tag in _ALBUM_ARTIST_ID_TAGS else track_credits)
+                   if isinstance(c, str) and c.strip()]
+        if not credits:
+            continue
+        names = [known[tag]] if known.get(tag) else []
+        names += download_id_names(context or {}, value.strip(), source=provider)
+        if id_names_fit_credits(names, credits, library_names=swap):
+            continue
+        own = next((pid for pid, name in choices.get(tag, ())
+                    if pid != value and any(names_agree(name, c) for c in credits)), None)
+        if own:
+            tags[tag] = own
+            logger.info("Metadata: %s %s is %s, not the file's %r: the credited artist's %s instead (#2762)",
+                        tag, value, names, credits[0], own)
+        else:
+            tags.pop(tag, None)
+            logger.info("Metadata: %s %s is %s, not the file's %r: left out (#2762)",
+                        tag, value, names, credits[0])
+        changed.append(tag)
+    return changed
+
+
 def _deezer_provenance_id(provenance) -> str:
     """The deezer track id of the item the user actually picked, or "".
 
@@ -918,9 +983,23 @@ def _process_deezer_source(pp: dict, metadata: dict, cfg, runtime, track_title: 
         dz_artist_id = provenance.get("artist_id")
     if dz_artist_id:
         pp["id_tags"]["DEEZER_ARTIST_ID"] = str(dz_artist_id)
+        if dz_result is not None:
+            _note_id_tag_name(pp, "DEEZER_ARTIST_ID", (dz_result.get("artist") or {}).get("name"))
 
     dz_details = _call_source_lookup("Deezer track details", dz_client.get_track_details, dz_track_id)
     if dz_details:
+        # whose id the main-artist id is, and the song's own credits with
+        # theirs: the tag must name the artist the file does (#2762)
+        _raw = dz_details.get("raw_data") if isinstance(dz_details.get("raw_data"), dict) else {}
+        _main = _raw.get("artist") if isinstance(_raw.get("artist"), dict) else {}
+        if dz_artist_id and str(_main.get("id") or "") == str(dz_artist_id):
+            _note_id_tag_name(pp, "DEEZER_ARTIST_ID", _main.get("name"))
+        _choices = [(str(c.get("id")), str(c.get("name"))) for c in (_raw.get("contributors") or [])
+                    if isinstance(c, dict) and c.get("id") and c.get("name")]
+        if _main.get("id") and _main.get("name"):
+            _choices.append((str(_main["id"]), str(_main["name"])))
+        if _choices:
+            pp.setdefault("id_tag_choices", {})["DEEZER_ARTIST_ID"] = _choices
         bpm_val = dz_details.get("bpm")
         if bpm_val and bpm_val > 0:
             pp["deezer_bpm"] = bpm_val
@@ -1035,6 +1114,7 @@ def _process_tidal_source(pp: dict, metadata: dict, cfg, runtime, track_title: s
         td_artist = td_result.get("artist", {})
         if isinstance(td_artist, dict) and td_artist.get("id"):
             pp["id_tags"]["TIDAL_ARTIST_ID"] = str(td_artist["id"])
+            _note_id_tag_name(pp, "TIDAL_ARTIST_ID", td_artist.get("name"))
         if td_track_id:
             td_details = _call_source_lookup("Tidal track details", tidal_client.get_track, str(td_track_id))
             if td_details:
@@ -1074,6 +1154,7 @@ def _process_hifi_source(pp: dict, metadata: dict, cfg, runtime, track_title: st
             hifi_artist_id = hifi_track.get("artist_id")
             if hifi_artist_id:
                 pp["id_tags"]["HIFI_ARTIST_ID"] = str(hifi_artist_id)
+                _note_id_tag_name(pp, "HIFI_ARTIST_ID", hifi_track.get("artist"))
             if hifi_track_id:
                 hifi_details = _call_source_lookup("HiFi track details", hifi_client.get_track_info, hifi_track_id)
                 if hifi_details:
@@ -1118,6 +1199,7 @@ def _process_qobuz_source(pp: dict, metadata: dict, cfg, runtime, track_title: s
                 pp["id_tags"]["QOBUZ_TRACK_ID"] = str(qz_track_id)
             if qz_performer.get("id"):
                 pp["id_tags"]["QOBUZ_ARTIST_ID"] = str(qz_performer["id"])
+                _note_id_tag_name(pp, "QOBUZ_ARTIST_ID", qz_artist_name)
             qz_isrc = qz_result.get("isrc")
             if isinstance(qz_isrc, dict):
                 qz_isrc = qz_isrc.get("value", qz_isrc.get("id", ""))
@@ -2837,6 +2919,7 @@ def extract_source_metadata(context: dict, artist: dict, album_info: dict) -> di
     # source says "Machine Gun Kelly", the library, which finds them by id,
     # "mgk"). the same names the folder was built with
     library_artist_names = library_names(context, artist_dict)
+    metadata["_library_names"] = dict(library_artist_names or {})
     if all_artists:
         # Deezer upgrade path: Deezer's `/search` endpoint only returns
         # the primary artist for each track. The full contributors
@@ -3381,6 +3464,7 @@ def embed_source_ids(audio_file, metadata: dict, context: dict = None, runtime=N
                     pp["id_tags"]["HIFI_TRACK_ID"] = str(cached_meta["track_id"])
                 if cfg.get("hifi.tags.artist_id", True) and cached_meta.get("artist_id"):
                     pp["id_tags"]["HIFI_ARTIST_ID"] = str(cached_meta["artist_id"])
+                    _note_id_tag_name(pp, "HIFI_ARTIST_ID", original_search.get("artist"))
                 if cfg.get("hifi.tags.isrc", True) and cached_meta.get("isrc"):
                     pp["hifi_isrc"] = cached_meta["isrc"]
                 if cfg.get("hifi.tags.bpm", True) and cached_meta.get("bpm"):
@@ -3397,6 +3481,7 @@ def embed_source_ids(audio_file, metadata: dict, context: dict = None, runtime=N
                     pp["id_tags"]["TIDAL_TRACK_ID"] = str(cached_meta["track_id"])
                 if cfg.get("tidal.tags.artist_id", True) and cached_meta.get("artist_id"):
                     pp["id_tags"]["TIDAL_ARTIST_ID"] = str(cached_meta["artist_id"])
+                    _note_id_tag_name(pp, "TIDAL_ARTIST_ID", original_search.get("artist"))
                 if cfg.get("tidal.tags.isrc", True) and cached_meta.get("isrc"):
                     pp["tidal_isrc"] = cached_meta["isrc"]
                 if cfg.get("tidal.tags.bpm", True) and cached_meta.get("bpm"):
@@ -3461,6 +3546,11 @@ def embed_source_ids(audio_file, metadata: dict, context: dict = None, runtime=N
     # everything the sources had to say is in `metadata` and `pp` now
     if on_resolved is not None:
         on_resolved()
+
+    try:
+        drop_misfit_artist_id_tags(pp, metadata, context)
+    except Exception as exc:  # noqa: BLE001 - a check that fails leaves the tags as they were
+        logger.debug("artist id tag check failed: %s", exc)
 
     try:
         # Skip the early return when the genre fallback is on — there may be

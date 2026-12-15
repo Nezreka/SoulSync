@@ -152,7 +152,7 @@ def stored_id_names(conn, provider: Any, provider_id: Any, *, limit: int = 20) -
 
 
 def id_fits_name(conn, name: Any, provider: Any, provider_id: Any,
-                 id_names: Iterable[Any] = ()) -> bool:
+                 id_names: Iterable[Any] = (), *, strict_stored: bool = False) -> bool:
     """May ``provider_id`` be stored on (or find) the artist called ``name``?
 
     ``id_names`` are the names the same download pairs that id with: one of
@@ -160,7 +160,9 @@ def id_fits_name(conn, name: Any, provider: Any, provider_id: Any,
     wrong credit, and none of its pairings is trusted. The names the library
     stored for the id count only for a group credit: a provider renames
     artists, so an old spelling alone proves nothing, but a cast is never a
-    person."""
+    person. ``strict_stored``: for a gap-fill from a file's tags, where
+    leaving an id out only means a worker matches the artist by name later,
+    a stored name that is someone else's is enough."""
     if not provider_id or not _fold(name):
         return True
     for other in id_names or ():
@@ -168,12 +170,114 @@ def id_fits_name(conn, name: Any, provider: Any, provider_id: Any,
             logger.info("[Artist Id] %s id %s is %r in this download, not %r: not kept",
                         provider or "provider", provider_id, str(other), str(name))
             return False
+    if strict_stored:
+        stored = stored_id_names(conn, provider, provider_id)
+        if stored and not any(names_agree(other, name, conn) for other in stored):
+            logger.info("[Artist Id] %s id %s is %r to the provider, not %r: not kept",
+                        provider or "provider", provider_id, stored[0], str(name))
+            return False
     if not is_ensemble_credit(name):
         for other in stored_id_names(conn, provider, provider_id):
             if is_ensemble_credit(other) and not names_agree(other, name, conn):
                 logger.info("[Artist Id] %s id %s is the group credit %r, not %r: not kept",
                             provider or "provider", provider_id, other, str(name))
                 return False
+    return True
+
+
+# where a track-like dict keeps its artist's provider id, beside its "artist"
+_ARTIST_ID_KEYS = ("artist_id", "source_artist_id", "spotify_artist_id", "deezer_artist_id",
+                   "itunes_artist_id", "tidal_artist_id")
+
+
+def download_id_names(context: Any, provider_id: Optional[str], *,
+                       source: Optional[str] = None, limit: int = 4000) -> list:
+    """Every name a download context pairs ``provider_id`` with: artist dicts
+    (``{"name", "id"}`` and their provider_ids/external_ids), a track's own
+    ``artist`` with its ``artist_id``, and a download source's
+    ``_source_metadata`` artist id with the result's ``artist``. The Mulan
+    soundtrack's download carries the cast's Deezer id with "Mulan - Cast"
+    (the album credit and the Deezer result), so the same id on "Lea Salonga"
+    is the wrong pairing (#2762). Bounded walk, never raises."""
+    pid = str(provider_id or "").strip()
+    if not pid or not isinstance(context, dict):
+        return []
+    want_source = str(source or "").strip().lower()
+    names: list = []
+    seen = set()
+    stack: list = [(context, 0)]
+    visited = 0
+
+    def _held(value: Any) -> bool:
+        return value not in (None, "") and str(value).strip() == pid
+
+    while stack and visited < limit:
+        node, depth = stack.pop()
+        visited += 1
+        if isinstance(node, list):
+            if depth < 6:
+                stack.extend((item, depth + 1) for item in node[:200])
+            continue
+        if not isinstance(node, dict) or id(node) in seen:
+            continue
+        seen.add(id(node))
+        name = node.get("name")
+        if isinstance(name, str) and name.strip():
+            ids = [node.get("id")]
+            for bucket in ("provider_ids", "external_ids"):
+                held = node.get(bucket)
+                if isinstance(held, dict):
+                    ids += list(held.values())
+            if any(_held(v) for v in ids):
+                names.append(name.strip())
+        artist = next((node.get(k) for k in ("artist", "artist_name")
+                       if isinstance(node.get(k), str) and node.get(k).strip()), None)
+        if artist:
+            ids = [node.get(k) for k in _ARTIST_ID_KEYS]
+            meta = node.get("_source_metadata")
+            if isinstance(meta, dict):
+                meta_source = str(meta.get("source") or "").strip().lower()
+                if not want_source or not meta_source or meta_source == want_source:
+                    ids.append(meta.get("artist_id"))
+            if any(_held(v) for v in ids):
+                names.append(artist.strip())
+        if depth < 6:
+            for value in node.values():
+                if isinstance(value, (dict, list)):
+                    stack.append((value, depth + 1))
+    return list(dict.fromkeys(names))
+
+
+def id_names_fit_credits(id_names: Iterable[Any], credits: Iterable[Any], *,
+                         library_names: Optional[Dict[str, str]] = None) -> bool:
+    """Is every name an artist id goes by one of ``credits`` (the names in
+    the tag it sits beside)? ``library_names`` ({folded source name: library
+    name}) counts the library's spelling of a credit as that credit: a tag
+    that says "mgk" keeps Machine Gun Kelly's id (#2165). No names: True,
+    nothing says otherwise."""
+    from core.imports.collab_artist import credit_segments
+    pool: List[str] = []
+    for credit in credits or ():
+        if isinstance(credit, str) and credit.strip():
+            pool.append(credit)
+            pool += [seg for seg in credit_segments(credit) if seg and seg != credit]
+    names = [str(n) for n in id_names or () if str(n or "").strip()]
+    if not names:
+        return True
+    swap = library_names or {}
+    def fits(name: str) -> bool:
+        spellings = [name] + ([swap[_fold(name)]] if swap.get(_fold(name)) else [])
+        return any(names_agree(s, c) for s in spellings for c in pool)
+
+    for name in names:
+        if fits(name):
+            continue
+        # a duo the provider lists as one artist ("A & B") beside a tag
+        # that credits each of them
+        parts = [seg for seg in credit_segments(name) if seg]
+        if len(parts) > 1 and all(fits(part) for part in parts):
+            continue
+        return False
     return True
 
 
@@ -426,5 +530,5 @@ def deezer_artist_name(provider: str, provider_id: str) -> Optional[str]:
     return str(info.get("name") or "").strip() or None
 
 
-__all__ = ["FETCH_LIMIT", "deezer_artist_name", "heal_misnamed_artist_ids", "holder_fits_credit",
-           "id_fits_name", "is_ensemble_credit", "names_agree", "stored_id_names"]
+__all__ = ["FETCH_LIMIT", "deezer_artist_name", "download_id_names", "heal_misnamed_artist_ids", "holder_fits_credit",
+           "id_fits_name", "id_names_fit_credits", "is_ensemble_credit", "names_agree", "stored_id_names"]

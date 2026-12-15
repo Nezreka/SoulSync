@@ -55,67 +55,11 @@ def _clean_provider_id(value: Any) -> Optional[str]:
     return text
 
 
-# where a track-like dict keeps its artist's provider id, beside its "artist"
-_ARTIST_ID_KEYS = ("artist_id", "source_artist_id", "spotify_artist_id", "deezer_artist_id",
-                   "itunes_artist_id", "tidal_artist_id")
-
-
 def _download_id_names(context: Any, provider_id: Optional[str], *,
-                       source: Optional[str] = None, limit: int = 4000) -> list:
-    """Every name a download context pairs ``provider_id`` with: artist dicts
-    (``{"name", "id"}`` and their provider_ids/external_ids), a track's own
-    ``artist`` with its ``artist_id``, and a download source's
-    ``_source_metadata`` artist id with the result's ``artist``. The Mulan
-    soundtrack's download carries the cast's Deezer id with "Mulan - Cast"
-    (the album credit and the Deezer result), so the same id on "Lea Salonga"
-    is the wrong pairing (#2762). Bounded walk, never raises."""
-    pid = _clean_provider_id(provider_id)
-    if not pid or not isinstance(context, dict):
-        return []
-    want_source = str(source or "").strip().lower()
-    names: list = []
-    seen = set()
-    stack: list = [(context, 0)]
-    visited = 0
-
-    def _held(value: Any) -> bool:
-        return value not in (None, "") and str(value).strip() == pid
-
-    while stack and visited < limit:
-        node, depth = stack.pop()
-        visited += 1
-        if isinstance(node, list):
-            if depth < 6:
-                stack.extend((item, depth + 1) for item in node[:200])
-            continue
-        if not isinstance(node, dict) or id(node) in seen:
-            continue
-        seen.add(id(node))
-        name = node.get("name")
-        if isinstance(name, str) and name.strip():
-            ids = [node.get("id")]
-            for bucket in ("provider_ids", "external_ids"):
-                held = node.get(bucket)
-                if isinstance(held, dict):
-                    ids += list(held.values())
-            if any(_held(v) for v in ids):
-                names.append(name.strip())
-        artist = next((node.get(k) for k in ("artist", "artist_name")
-                       if isinstance(node.get(k), str) and node.get(k).strip()), None)
-        if artist:
-            ids = [node.get(k) for k in _ARTIST_ID_KEYS]
-            meta = node.get("_source_metadata")
-            if isinstance(meta, dict):
-                meta_source = str(meta.get("source") or "").strip().lower()
-                if not want_source or not meta_source or meta_source == want_source:
-                    ids.append(meta.get("artist_id"))
-            if any(_held(v) for v in ids):
-                names.append(artist.strip())
-        if depth < 6:
-            for value in node.values():
-                if isinstance(value, (dict, list)):
-                    stack.append((value, depth + 1))
-    return list(dict.fromkeys(names))
+                       source: Optional[str] = None) -> list:
+    """every name the download pairs ``provider_id`` with (#2762)"""
+    from core.library2.artist_id_names import download_id_names
+    return download_id_names(context, _clean_provider_id(provider_id), source=source)
 
 
 def _metadata_source(*values: Any) -> Optional[str]:
