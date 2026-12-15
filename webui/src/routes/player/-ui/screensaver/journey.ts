@@ -85,7 +85,8 @@ export function district(i: number) {
 export function streetLamp(k: number) {
   const offset = mod(k * 360, spacing);
   const zone = district(Math.floor((k * 360) / spacing));
-  if (zone === 'valley' && offset % 1080) return null;
+  if (offset >= block && offset % 720 !== 0) return null;
+  if (zone === 'valley' && offset < block && offset % 1080) return null;
   const kind =
     zone === 'highway' && offset < block ? 2 : zone === 'neighborhood' || zone === 'valley' ? 1 : 0;
   const scale = [0.209, 0.255, 0.48][kind];
@@ -409,9 +410,10 @@ export class Journey {
       }
       if (d === 'valley') this.farm(x, w, i);
       if (d === 'downtown') {
-        lookout(this, x + 1295, 457, i);
+        // The clear cornice between the vent pipes and the chimney.
+        lookout(this, x + 1290, 434, i);
         if (encounter(i + 19, this.seed) < 0.6)
-          this.cutout('cameos', plan.cameos[0], x + 1360, 666, 94);
+          this.cutout('cameos', plan.cameos[0], x + 1491, 647, 67);
         if (this.title && this.art.has('palace.png')) {
           this.box(x + 777, 770, 360, 30, '#fff0c8');
           this.label(this.title, x + 957, 793, 23, 350, ink);
@@ -432,11 +434,10 @@ export class Journey {
         }
       }
       if (d === 'beacon' || d === 'cruise') {
-        this.bridge(x, w);
-        lookout(this, x + (d === 'beacon' ? 1320 : 3000), 498, i);
+        this.bridge(x, w, i);
       }
     }
-    // Adjacent parks remain visible after the district boundary scrolls out.
+    // Transition scenery overlaps both neighbours.
     for (let i = first - 1; i <= last + 1; i++) {
       const zone = district(i);
       greenway(this, i * spacing - scroll + block, w, i, t);
@@ -1066,11 +1067,14 @@ export class Journey {
     }
     c.restore();
   }
-  bridge(x: number, w: number) {
+  bridge(x: number, w: number, index: number) {
     this.box(x + 580, 912, block - 1160, 7, ink);
     for (let i = 600; i < block - 580; i += 30) this.box(x + i, 918, 4, 33, ink);
     for (const start of [x + 780, x + 2460]) {
       const arch = (i: number) => 898 - 392 * Math.sin((Math.PI * i) / 36);
+      const watch =
+        encounter(index + 19, this.seed) < 0.6 &&
+        start === x + (district(index) === 'beacon' ? 780 : 2460);
       for (let i = 0; i < 36; i++) {
         const u = start + i * 30,
           y = arch(i),
@@ -1082,8 +1086,15 @@ export class Journey {
         this.path('#241d3e', 5, u, y, u + 30, end + 47);
         if (i % 3 === 0) this.path(ink, 4, u, y, u, 950);
         this.c.globalAlpha = 0.5 + 0.5 * wave(i * 0.3 - this.time);
-        this.bulb(u, y - 10, i);
+        if (!watch || Math.abs(i - 18) > 1) this.bulb(u, y - 10, i);
         this.c.globalAlpha = 1;
+      }
+      if (watch) {
+        const center = start + 540,
+          top = arch(18) - 10;
+        this.box(center - 32, top, 64, 9, ink);
+        this.box(center - 32, top, 64, 2, '#a398ae');
+        lookout(this, center, top, index, true);
       }
     }
   }
@@ -1481,7 +1492,7 @@ export class Journey {
     for (let k = Math.floor(s / 360) - 1; k * 360 - s < w; k++) {
       const x = k * 360 - s + 22,
         d = district(Math.floor((k * 360) / spacing));
-      if (d === 'downtown') {
+      if (d === 'downtown' && mod(k * 360, spacing) < block) {
         const walk = mod(this.time * 22 + k * 75, 420);
         const offset = walk < 210 ? walk : 420 - walk;
         this.person(x + 39 + offset, 962, k);

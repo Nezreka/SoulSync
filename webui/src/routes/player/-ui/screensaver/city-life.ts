@@ -14,61 +14,127 @@ export function encounter(index: number, seed: number) {
   return noise(index * 43 + seed + 7);
 }
 
+// Draw a complete street between districts. All coordinates are relative to
+// the start of its 60 seconds, including the overlap behind adjoining scenery.
 export function greenway(j: Journey, x: number, w: number, i: number, t: number) {
-  const width = plan.buffer + 380;
   if (x > w + 190 || x + plan.buffer < -190) return;
-  const id = mod(i, 6);
-  const garden = id === 0 || id === 5;
   const c = j.c;
+  const id = mod(i, plan.route.length);
   c.save();
-  c.translate(x + plan.buffer / 2, 0);
-  if (id === 1 || id === 4) c.scale(-1, 1);
-  j.cutout('greenways', plan.greenways[garden ? 0 : 1], 0, 952, width);
-  const lamps = garden ? [480, 687, 955, 1693] : [646, 824, 941, 1094, 1618];
-  for (const u of lamps) {
-    const a = width * (u / 2172 - 0.5);
-    j.glow(a, garden ? 852 : 843, 33, '#ffad5057');
-  }
-  if (!garden) {
-    for (let n = 0; n < 14; n++)
+  c.translate(x, 0);
+  const light = (u: number, y: number, r = 26) =>
+    j.glow(u, y, r + 2 * Math.sin(t * 1.7 + u), '#ffb54c66');
+  const ripple = (u: number, y: number, width: number) => {
+    for (let k = 0; k < 38; k++) {
+      const a = t * 1.4 + k;
       j.oval(
-        207 + Math.sin(n + t * 1.5) * 7,
-        920 + n * 1.8,
-        4 + 4 * Math.cos(n + t),
-        0.8,
-        '#ffe2ac77',
+        u + (noise(k) - 0.5) * width + 4 * Math.sin(a),
+        y + noise(k + 42) * 15,
+        3 + Math.sin(a) * 2,
+        0.85,
+        '#ffdfa178',
       );
+    }
+  };
+  const smoke = (u: number, y: number) => {
+    c.save();
+    for (let n = 0; n < 14; n++) {
+      const a = mod(n / 14 + t * 0.09, 1);
+      c.globalAlpha = 0.35 * (1 - a);
+      j.glow(u + 40 * a + 6 * Math.sin(7 * a), y - 94 * a, 6 + 22 * a, '#cdccdfc0');
+    }
+    c.restore();
+  };
+  const walkers = (u: number, seed: number) => {
+    const span = mod(t * 21 + seed * 8, 830);
+    const pos = u + Math.min(span, 830 - span);
+    j.person(pos, 958, seed);
+    j.person(pos + 23, 957, seed + 4);
+  };
+  switch (id) {
+    case 0: // Brownstones give way to porches around the village bandstand.
+      j.cutout('terraces', plan.terraces[0], 1080, 946, 2250);
+      for (const u of [363, 854, 1105, 1612, 2026]) light(u, 850);
+      smoke(622, 604);
+      j.cutout('greenways', plan.greenways[0], 1210, 950, 1050);
+      walkers(117, i);
+      break;
+    case 1: // Playground, dunes, then the lighthouse approach.
+      j.cutout('greenways', plan.greenways[1], 758, 944, 1740);
+      j.cutout('waysides', plan.waysides[0], 503, 949, 1090);
+      j.cutout('landings', plan.landings[0], 1515, 948, 1190);
+      light(1505, 693);
+      light(1277, 847);
+      ripple(1914, 922, 214);
+      for (let n = 0; n < 15; n++) {
+        const age = mod(t * 0.11 + noise(n), 1);
+        j.oval(65 + n * 55 + 11 * Math.cos(age * 10), 888 - 66 * age, 2, 1.3, '#ffce6b8c');
+      }
+      break;
+    case 2: // Creek and fruit stand below the first orchard.
+      j.cutout('landings', plan.landings[1], 1414, 923, 1680);
+      j.cutout('greenways', plan.greenways[1], 650, 950, 1550);
+      ripple(825, 925, 95);
+      j.cutout('waysides', plan.waysides[1], 1548, 948, 1030);
+      for (const side of [-1, 1])
+        for (let n = 0; n < 5; n++)
+          light(1548 + side * (212 + n * 35), 798 + 12 * Math.sin(0.8 * n), 16);
+      smoke(1748, 493);
+      break;
+    case 3: // Passengers wait as the yard signal changes.
+      j.cutout('greenways', plan.greenways[1], 1060, 940, 2460);
+      j.cutout('landings', plan.landings[2], 1620, 949, 1240);
+      j.cutout('waysides', plan.waysides[2], 569, 950, 1180);
+      walkers(228, i);
+      const signal = mod(t, 32) < 21 ? '#f44734' : '#76ffa8';
+      j.glow(1772, 649, 18, signal + 'ac');
+      j.oval(1772, 649, 3, 3, signal);
+      ripple(2050, 926, 102);
+      break;
+    case 4: // Wharf at the end of the freight line.
+      j.cutout('greenways', plan.greenways[1], 562, 938, 1450);
+      j.cutout('waysides', plan.waysides[3], 442, 948, 936);
+      j.cutout('landings', plan.landings[3], 1500, 947, 1280);
+      ripple(472, 923, 663);
+      ripple(1540, 925, 862);
+      smoke(294, 646);
+      light(1668, 674);
+      // The little red crane takes up the slack and lifts a crate from the pier.
+      c.save();
+      c.translate(1841, 538);
+      const line = 220 + 56 * Math.sin(t * 0.24);
+      c.rotate(0.035 * Math.sin(t * 0.65));
+      j.path('#211d30', 2, 0, 0, 0, line, -16, line + 19, 16, line + 19, 0, line);
+      j.box(-18, line + 19, 36, 25, '#332335');
+      j.box(-16, line + 21, 32, 21, '#8e5c43');
+      j.path('#492e30', 3, -14, line + 22, 14, line + 41);
+      j.path('#492e30', 3, 14, line + 22, -14, line + 41);
+      c.restore();
+      break;
+    case 5: // Marina to clocktower and restaurants on the city shore.
+      j.cutout('terraces', plan.terraces[1], 1080, 972, 2230);
+      // The quay clock keeps local time.
+      const now = new Date();
+      const minute = now.getMinutes() + now.getSeconds() / 60;
+      for (const [angle, length] of [
+        [(minute * Math.PI) / 30, 13],
+        [((now.getHours() + minute / 60) * Math.PI) / 6, 9],
+      ]) {
+        j.path(
+          '#392232',
+          2,
+          1445,
+          726,
+          1445 + length * Math.sin(angle),
+          726 - length * Math.cos(angle),
+        );
+      }
+      ripple(295, 920, 405);
+      for (const u of [595, 730, 1033, 1234, 1702, 2080]) light(u, 838);
+      walkers(1490, i);
+      break;
   }
   c.restore();
-  // Landmarks sit on the path and overlap the wooded backdrop.
-  const landmark = [-1, 0, 1, 2, 3, -1][id];
-  if (landmark >= 0) {
-    const u = x + plan.buffer * (id === 1 ? 0.39 : id === 2 ? 0.64 : 0.5);
-    const size = [880, 910, 1120, 827][landmark];
-    j.cutout('waysides', plan.waysides[landmark], u, 948, size);
-    if (landmark === 1) {
-      for (const dir of [-1, 1])
-        for (let n = 0; n < 5; n++) {
-          const b = u + dir * (203 + 31 * n);
-          j.glow(b, 805 + 15 * Math.sin(n * 0.77), 13 + 4 * Math.sin(t * 2 + n), '#ffc1557a');
-        }
-    }
-    if (landmark === 2) {
-      // Station bell and carriage lamps.
-      for (const b of [-55, 122, 266, 329, 397])
-        j.glow(u + b, 820, 23 + 4 * Math.sin(t * 1.3 + b), '#ffb75550');
-    }
-    if (landmark === 3) {
-      for (let n = 0; n < 24; n++)
-        j.oval(
-          u + Math.sin(n * 73) * 302,
-          918 + mod(n * 11, 22),
-          8 + 7 * Math.sin(n + t * 2),
-          1,
-          '#ffd29869',
-        );
-    }
-  }
   if (id === 0 || id === 5) {
     const phase = encounter(i - id, j.seed);
     if ((id === 0) === phase < 0.75) {
@@ -157,11 +223,16 @@ export function streak(j: Journey, w: number, t: number) {
   c.restore();
 }
 
-export function lookout(j: Journey, x: number, y: number, index: number) {
+export function lookout(j: Journey, x: number, y: number, index: number, bridge = false) {
   const roll = encounter(index + 19, j.seed);
-  if (roll > 0.6) return;
-  const owl = roll < 0.3;
-  j.cutout('county', plan.county[owl ? 7 : 8], x - (owl ? 10 : 7), y + 2, owl ? 55 : 52);
+  if (roll >= 0.6) return;
+  const owl = bridge || roll < 0.3;
+  const rect = plan.county[owl ? 7 : 8];
+  const width = ((bridge ? 47 : 54) * rect[2]) / rect[3];
+  // Both capes extend left of the figure. Anchor the boots, not the cape.
+  if (bridge) j.glow(x - 4, y - 25, 52, '#ffdb974d');
+  j.oval(x, y, bridge ? 12 : 15, 1.8, '#191328ab');
+  j.cutout('county', rect, x - width * 0.2, y + 1, width);
 }
 
 export function watermill(j: Journey, x: number, t: number) {

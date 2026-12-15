@@ -82,7 +82,16 @@ it('tracks daylight across a UTC date boundary and adjusts leaf motion', () => {
 });
 
 it('keeps the city sprite rectangles inside the shipped sheets and every clue drawable', () => {
-  for (const name of ['county', 'keepsakes', 'waysides', 'lamps', 'greenways', 'cameos'] as const) {
+  for (const name of [
+    'county',
+    'keepsakes',
+    'waysides',
+    'lamps',
+    'greenways',
+    'cameos',
+    'landings',
+    'terraces',
+  ] as const) {
     expect(plan.art).toContain(name + '.png');
     const png = readFileSync(resolve('static/screensaver', name + '.png'));
     for (const [x, y, width, height] of plan[name]) {
@@ -100,15 +109,18 @@ it('keeps rural lamps sparse and aligns the curved heads across district boundar
   expect(streetLamp(poles * 3 + 1)).toBeNull();
   expect(streetLamp(poles * 3 + 3)?.kind).toBe(1);
   expect(streetLamp(poles * 4)?.bulb).toBeGreaterThan(4 * plan.block + 100);
-  expect(streetLamp(poles * 5 - 1)?.kind).toBe(0);
-  expect(streetLamp(-1)?.kind).toBe(0);
+  expect(streetLamp(poles * 5 - 2)?.kind).toBe(0);
+  expect(streetLamp(-1)).toBeNull();
+  expect(streetLamp(-2)?.kind).toBe(0);
 });
 
 it('visits both shores and wraps after the last district', () => {
   expect(district(-1)).toBe('cruise');
   expect(district(plan.route.length)).toBe('downtown');
   expect((plan.block - plan.buffer) / plan.speed).toBe(120);
-  expect(plan.buffer / plan.speed).toBe(40);
+  expect(plan.buffer / plan.speed).toBe(60);
+  expect(new Set(plan.transitions).size).toBe(plan.route.length);
+  expect((plan.block * plan.route.length) / plan.speed).toBe(1080);
   expect(plan.strips.filter((a) => a.asset === 'palace')).toHaveLength(1);
   for (const strip of plan.strips) expect(plan.art).toContain(strip.asset + '.png');
 });
