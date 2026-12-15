@@ -126,6 +126,60 @@ Each game you play is a **session** on the server.
 `
         },
         {
+            id: 'games-existing-metadata',
+            title: 'Bringing in existing metadata',
+            lede: 'Reuse what Batocera, EmulationStation, ES-DE or RomM already scraped, without scraping it all again.',
+            body: `
+## When you need it
+
+Only for a collection another frontend already scraped. A new collection needs none of this: SoulSync scrapes new games as usual. Open **Games → Tools → Bring in existing metadata** (admins).
+
+Index the collection first (**Import → Use a collection where it sits**). Metadata only ever goes onto games SoulSync has verified against the DATs: a gamelist entry or a RomM record never adds a game, and never counts as a verified copy.
+
+## The sources
+
+- **Batocera / EmulationStation**: point at the share that holds \`roms/<console>/gamelist.xml\`. Media named in the XML (\`./images/...\`, \`./videos/...\`, \`./manuals/...\`) is found beside it.
+- **ES-DE**: give the ROM folder, the \`gamelists\` folder and the \`downloaded_media\` folder. ES-DE names media after each game's file, and SoulSync matches them the same way, subfolders included.
+- **RomM**: the server's address and a username and password, or an API token with **roms.read** and **platforms.read**. **Test connection** checks both. Pick the platforms and the SoulSync console each one is. Tell SoulSync where RomM's library is mounted for it, so RomM's games can be matched to yours (a checksum match works too). Mount RomM's resources folder as well and its artwork, videos and manuals are used in place; without it, pictures are copied from RomM. Nothing is ever written to RomM, and the password is stored encrypted and never shown again.
+
+Paths written by another machine (\`/userdata/roms/...\`) are mapped under **Paths and media folders**: what the other system wrote, and where that is for SoulSync.
+
+## The preview
+
+Nothing is written until you say so. The preview matches every record to your games and tells you:
+
+- **Matched**: a verified game you own. Matched by the file's path, a playlist's discs (\`.m3u\`), a folder, or a checksum.
+- **Duplicates**: a second record for the same game (a hidden disc entry under a playlist).
+- **Need review**: one file that belongs to several games. Nothing is written for these.
+- **Not in library**: the file is there but isn't a verified game. Index it first.
+- **Missing files** and **Unreachable**: a record whose file is gone, told apart from a folder that can't be read (a mount that's offline).
+- **Media not found**: pictures, videos and manuals are checked separately; a game can match with a picture missing.
+- **Conflicts**: a field you locked or edited by hand. It's kept unless you tick it to replace it.
+- How many games would **still need online requests** afterwards. A complete game is never scraped again.
+
+## Bringing it in
+
+- **Reuse and fill gaps** (the default): bring in what's there, then ask IGDB and ScreenScraper only for what's still missing. A missing cover is fetched without touching a description that's already there.
+- **Import only**: no online requests.
+- **Scrape from scratch**: skip the import and scrape the matched games online. Locked fields still stay.
+- **Decide later**: save the setup and change nothing.
+
+Choose the fields and the kinds of media. **Use them where they are** reads artwork, videos and manuals from your own folders (nothing is copied; removing a game never touches them; a folder that goes offline keeps its references for when it's back). **Copy them into SoulSync** stores its own copies beside the games database (in Docker, the \`/app/data\` volume, so they survive recreating the container). Running it again updates the same games: nothing is added twice.
+
+## Which source wins
+
+A value you typed or locked always stays. After that the order is yours (**Which source wins**): by default a gamelist, then RomM, then online sources. A higher source replaces a lower one; a lower one only fills what's empty.
+
+## Locks
+
+On a game's page an admin sees **Metadata & locks**: every field with where it came from, an **Edit** button, and a lock for each field and each kind of artwork. A locked field stays through imports, re-indexing and online refreshes; editing it there is the only way to change it. **Protect curated games** locks every field of every imported game, or of a whole console, at once.
+
+Locks belong to a catalog entry. A normal DAT update keeps them; a DAT that replaces a console's catalog outright gives its games new entries, and their metadata and locks start over.
+
+**Fill gaps online** asks the online sources only for what owned games are missing, and says how many games that is before it starts. A field or picture the sources had nothing for isn't asked about again for 30 days.
+`
+        },
+        {
             id: 'games-troubleshooting',
             title: 'Troubleshooting',
             lede: 'What the play screen means when there is no picture.',

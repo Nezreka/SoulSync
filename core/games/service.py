@@ -114,9 +114,18 @@ class GamesLibrary:
         """One enrichment attempt for a catalog game (metadata + art)."""
         return self.enrichment.enrich_game(game_id)
 
-    def enrich_catalog(self, system: str | None = None, *, force: bool = False) -> dict:
-        """Enrichment attempts across the catalog; returns state counts."""
-        return self.enrichment.enrich_catalog(system, force=force)
+    def enrich_catalog(
+        self, system: str | None = None, *, force: bool = False,
+        only_missing: bool = False, game_ids: list[int] | None = None,
+    ) -> dict:
+        """Enrichment attempts across the catalog; returns state counts.
+        ``only_missing`` asks online only for what each record lacks (#2778)."""
+        extra: dict = {}
+        if only_missing:
+            extra["only_missing"] = True
+        if game_ids is not None:
+            extra["game_ids"] = game_ids
+        return self.enrichment.enrich_catalog(system, force=force, **extra)
 
     def game_metadata(self, game_id: int) -> dict | None:
         """A game's layer-2 metadata record, or None if never attempted."""

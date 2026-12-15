@@ -64,6 +64,7 @@ import { Route as GamesToolsRouteImport } from './routes/games/tools'
 import { Route as GamesSettingsRouteImport } from './routes/games/settings'
 import { Route as GamesSearchRouteImport } from './routes/games/search'
 import { Route as GamesRequestsRouteImport } from './routes/games/requests'
+import { Route as GamesMetadataRouteImport } from './routes/games/metadata'
 import { Route as GamesIssuesRouteImport } from './routes/games/issues'
 import { Route as GamesImportRouteImport } from './routes/games/import'
 import { Route as AudiobooksWishlistRouteImport } from './routes/audiobooks/wishlist'
@@ -388,6 +389,11 @@ const GamesRequestsRoute = GamesRequestsRouteImport.update({
   path: '/requests',
   getParentRoute: () => GamesRouteRoute,
 } as any)
+const GamesMetadataRoute = GamesMetadataRouteImport.update({
+  id: '/metadata',
+  path: '/metadata',
+  getParentRoute: () => GamesRouteRoute,
+} as any)
 const GamesIssuesRoute = GamesIssuesRouteImport.update({
   id: '/issues',
   path: '/issues',
@@ -671,6 +677,7 @@ export interface FileRoutesByFullPath {
   '/audiobooks/wishlist': typeof AudiobooksWishlistRoute
   '/games/import': typeof GamesImportRoute
   '/games/issues': typeof GamesIssuesRoute
+  '/games/metadata': typeof GamesMetadataRoute
   '/games/requests': typeof GamesRequestsRoute
   '/games/search': typeof GamesSearchRoute
   '/games/settings': typeof GamesSettingsRoute
@@ -771,6 +778,7 @@ export interface FileRoutesByTo {
   '/audiobooks/wishlist': typeof AudiobooksWishlistRoute
   '/games/import': typeof GamesImportRoute
   '/games/issues': typeof GamesIssuesRoute
+  '/games/metadata': typeof GamesMetadataRoute
   '/games/requests': typeof GamesRequestsRoute
   '/games/search': typeof GamesSearchRoute
   '/games/settings': typeof GamesSettingsRoute
@@ -877,6 +885,7 @@ export interface FileRoutesById {
   '/audiobooks/wishlist': typeof AudiobooksWishlistRoute
   '/games/import': typeof GamesImportRoute
   '/games/issues': typeof GamesIssuesRoute
+  '/games/metadata': typeof GamesMetadataRoute
   '/games/requests': typeof GamesRequestsRoute
   '/games/search': typeof GamesSearchRoute
   '/games/settings': typeof GamesSettingsRoute
@@ -984,6 +993,7 @@ export interface FileRouteTypes {
     | '/audiobooks/wishlist'
     | '/games/import'
     | '/games/issues'
+    | '/games/metadata'
     | '/games/requests'
     | '/games/search'
     | '/games/settings'
@@ -1084,6 +1094,7 @@ export interface FileRouteTypes {
     | '/audiobooks/wishlist'
     | '/games/import'
     | '/games/issues'
+    | '/games/metadata'
     | '/games/requests'
     | '/games/search'
     | '/games/settings'
@@ -1189,6 +1200,7 @@ export interface FileRouteTypes {
     | '/audiobooks/wishlist'
     | '/games/import'
     | '/games/issues'
+    | '/games/metadata'
     | '/games/requests'
     | '/games/search'
     | '/games/settings'
@@ -1681,6 +1693,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof GamesRequestsRouteImport
       parentRoute: typeof GamesRouteRoute
     }
+    '/games/metadata': {
+      id: '/games/metadata'
+      path: '/metadata'
+      fullPath: '/games/metadata'
+      preLoaderRoute: typeof GamesMetadataRouteImport
+      parentRoute: typeof GamesRouteRoute
+    }
     '/games/issues': {
       id: '/games/issues'
       path: '/issues'
@@ -2045,6 +2064,7 @@ const AudiobooksRouteRouteWithChildren = AudiobooksRouteRoute._addFileChildren(
 interface GamesRouteRouteChildren {
   GamesImportRoute: typeof GamesImportRoute
   GamesIssuesRoute: typeof GamesIssuesRoute
+  GamesMetadataRoute: typeof GamesMetadataRoute
   GamesRequestsRoute: typeof GamesRequestsRoute
   GamesSearchRoute: typeof GamesSearchRoute
   GamesSettingsRoute: typeof GamesSettingsRoute
@@ -2064,6 +2084,7 @@ interface GamesRouteRouteChildren {
 const GamesRouteRouteChildren: GamesRouteRouteChildren = {
   GamesImportRoute: GamesImportRoute,
   GamesIssuesRoute: GamesIssuesRoute,
+  GamesMetadataRoute: GamesMetadataRoute,
   GamesRequestsRoute: GamesRequestsRoute,
   GamesSearchRoute: GamesSearchRoute,
   GamesSettingsRoute: GamesSettingsRoute,

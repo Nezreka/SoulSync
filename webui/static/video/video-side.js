@@ -628,7 +628,7 @@
             matched = '/games/wishlist';
         } else if (curPath.indexOf('/games/watchlist') === 0) {
             matched = '/games/watchlist';
-        } else if (curPath.indexOf('/games/tools') === 0) {
+        } else if (curPath.indexOf('/games/tools') === 0 || curPath.indexOf('/games/metadata') === 0) {
             matched = '/games/tools';
         } else if (curPath.indexOf('/games/requests') === 0) {
             matched = '/games/requests';
