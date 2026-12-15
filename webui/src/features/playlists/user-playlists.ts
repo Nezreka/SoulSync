@@ -364,6 +364,20 @@ export async function setKeepServerEdits(playlistId: number, on: boolean): Promi
   );
 }
 
+/** how many songs this playlist's syncs put on your wishlist */
+export async function fetchPlaylistWishlistCount(playlistId: number): Promise<number> {
+  const data = await send<{ count?: number }>(`/api/wishlist/from-playlist/${playlistId}`);
+  return Number(data.count ?? 0);
+}
+
+/** take every song this playlist's syncs put on your wishlist off it */
+export async function removePlaylistWishlist(playlistId: number): Promise<number> {
+  const data = await send<{ removed?: number }>(`/api/wishlist/from-playlist/${playlistId}`, {
+    method: 'POST',
+  });
+  return Number(data.removed ?? 0);
+}
+
 /** in "Sync all playlists" or left out (a mirror identify made starts out) */
 export async function setAutoSync(playlistId: number, on: boolean): Promise<void> {
   await send(`/api/mirrored-playlists/${playlistId}/preferences`, json('PATCH', { auto_sync: on }));

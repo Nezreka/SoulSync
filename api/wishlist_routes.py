@@ -649,6 +649,27 @@ def remove_batch_from_wishlist():
         logger.error(f"Error batch removing from wishlist: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
 
+@bp.route('/api/wishlist/from-playlist/<int:mirror_id>', methods=['GET', 'POST'])
+@requires("music.access")
+def wishlist_from_playlist(mirror_id):
+    """how many songs this playlist's syncs put on your wishlist (GET), and
+    take them off (POST): a Favorite Tracks of 5000 had no way back but one
+    at a time. they go on the ignore list like any removal, so the next
+    sync doesn't put them straight back"""
+    try:
+        from core.wishlist_service import get_wishlist_service
+        runtime = _build_wishlist_route_runtime()
+        ids = get_wishlist_service().database.wishlist_ids_from_mirror(mirror_id, runtime.profile_id)
+        if request.method == 'GET':
+            return jsonify({"success": True, "count": len(ids)})
+        if not ids:
+            return jsonify({"success": True, "removed": 0, "message": "Nothing from this playlist is on your wishlist"})
+        payload, status_code = _wishlist_remove_batch_from_wishlist(runtime, ids)
+        return jsonify(payload), status_code
+    except Exception as e:
+        logger.error(f"Error removing a playlist's songs from the wishlist: {e}")
+        return jsonify({"success": False, "error": str(e)}), 500
+
 @bp.route('/api/wishlist/ignore-list', methods=['GET'])
 @requires("music.access")
 def get_wishlist_ignore_list():

@@ -18131,6 +18131,20 @@ class MusicDatabase:
             logger.error(f"Error adding track to wishlist: {e}")
             return self._wishlist_outcome("error", reason=str(e))
     
+    def wishlist_ids_from_mirror(self, mirror_id: int, profile_id: int = 1) -> List[str]:
+        """the wishlist songs a mirror's sync put there (its source_info says
+        auto_mirror_<id>, older rows the bare id), for "remove what this
+        playlist added"."""
+        keys = [f"auto_mirror_{int(mirror_id)}", str(int(mirror_id)), int(mirror_id)]
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                "SELECT spotify_track_id FROM wishlist_tracks "
+                "WHERE profile_id = ? AND source_type = 'playlist' "
+                "AND json_valid(source_info) AND json_extract(source_info, '$.playlist_id') IN (?, ?, ?)",
+                (int(profile_id), *keys),
+            ).fetchall()
+        return [r[0] for r in rows]
+
     def remove_from_wishlist(self, spotify_track_id: str, profile_id: int = 1,
                              raise_on_error: bool = False) -> bool:
         """Remove a track from the wishlist (typically after successful download).

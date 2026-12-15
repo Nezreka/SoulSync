@@ -19,7 +19,12 @@ import {
   rotationSummary,
   type RotationPreview,
 } from '../-sync.rotation';
-import { isUserPlaylist, LIKED_SOURCE_ID } from '../../../features/playlists/user-playlists';
+import {
+  fetchPlaylistWishlistCount,
+  isUserPlaylist,
+  LIKED_SOURCE_ID,
+  removePlaylistWishlist,
+} from '../../../features/playlists/user-playlists';
 import styles from './playlists.module.css';
 
 export interface PlaylistSettingsSheetProps {
@@ -149,6 +154,43 @@ export function PlaylistSettingsSheet({
     };
   }, [canRotate, rowId, rowRotating]);
   const rotationLine = rotationSummary(rotation);
+
+  // what this playlist's syncs put on the wishlist, and a way to take it all
+  // back off (a Favorite Tracks of 5000 had no way back but one at a time)
+  const [wishCount, setWishCount] = useState(0);
+  const [wishBusy, setWishBusy] = useState(false);
+  const showWish = !row.is_request_list;
+  useEffect(() => {
+    if (!showWish) return;
+    let live = true;
+    void fetchPlaylistWishlistCount(rowId)
+      .then((n) => {
+        if (live) setWishCount(n);
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [showWish, rowId]);
+  const removeWish = async () => {
+    const ok = await window.showConfirmDialog?.({
+      title: `Remove ${wishCount} songs from your wishlist?`,
+      message: `Every song "${name}" put on your wishlist comes off it, and its syncs won't add them again for a while. Songs that already downloaded stay.`,
+      confirmText: 'Remove',
+      destructive: true,
+    });
+    if (!ok) return;
+    setWishBusy(true);
+    try {
+      const removed = await removePlaylistWishlist(rowId);
+      window.showToast?.(`Removed ${removed} songs from your wishlist`, 'success');
+      setWishCount(await fetchPlaylistWishlistCount(rowId));
+    } catch (err) {
+      window.showToast?.(`Error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    } finally {
+      setWishBusy(false);
+    }
+  };
   const rotationState = rotationStatus(rotation);
 
   return (
@@ -323,6 +365,24 @@ export function PlaylistSettingsSheet({
               <option value="replace">Replace (delete and recreate)</option>
             </select>
           </div>
+          {showWish && wishCount > 0 ? (
+            <div className={styles.row}>
+              <div className={styles.rowText}>
+                <div className={styles.rowTitle}>On your wishlist from this playlist</div>
+                <div className={styles.rowDesc}>
+                  {wishCount} {wishCount === 1 ? 'song' : 'songs'} its syncs added, still waiting
+                </div>
+              </div>
+              <button
+                type="button"
+                className={styles.link}
+                disabled={wishBusy}
+                onClick={() => void removeWish()}
+              >
+                {wishBusy ? 'Removing' : 'Remove them'}
+              </button>
+            </div>
+          ) : null}
           {onToggleAutoSync && !row.is_request_list ? (
             <div className={styles.row}>
               <div className={styles.rowText}>

@@ -300,3 +300,44 @@ describe('the sync with all my playlists row', () => {
     );
   });
 });
+
+describe('the on your wishlist from this playlist row', () => {
+  it('shows what its syncs added and takes it all off after asking', async () => {
+    let left = 5000;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).startsWith('/api/wishlist/from-playlist/9')) {
+        if (init?.method === 'POST') {
+          const removed = left;
+          left = 0;
+          return { ok: true, json: async () => ({ success: true, removed }) };
+        }
+        return { ok: true, json: async () => ({ success: true, count: left }) };
+      }
+      return { ok: true, json: async () => preview };
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const confirm = vi.fn().mockResolvedValue(true);
+    const toast = vi.fn();
+    Object.assign(window, { showConfirmDialog: confirm, showToast: toast });
+    render(
+      <PlaylistSettingsSheet
+        row={{ id: 9, name: 'Favorite Tracks', source: 'tidal' }}
+        name="Favorite Tracks"
+        sourceLabel="Tidal"
+        scheduleLabel="Daily"
+        onRename={vi.fn()}
+        onToggleOrganize={vi.fn()}
+        onSetSyncMode={vi.fn()}
+        onDelete={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText('5000 songs its syncs added, still waiting')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove them' }));
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith('Removed 5000 songs from your wishlist', 'success'),
+    );
+    expect(confirm).toHaveBeenCalledOnce();
+    await waitFor(() => expect(screen.queryByText(/its syncs added/)).toBeNull());
+  });
+});
