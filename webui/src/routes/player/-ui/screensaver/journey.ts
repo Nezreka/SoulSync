@@ -119,12 +119,24 @@ export interface Banner {
   image: HTMLImageElement;
 }
 
-export function beaconSweep(time: number) {
-  const phase = mod(time - 240, 32);
-  // Five revolutions followed by a two-second dwell on the near water.
-  const angle = (Math.min(phase, 30) * tau) / 6 + 0.55;
-  const depth = Math.sin(angle);
-  return { phase, depth, dx: -540 * Math.cos(angle), y: 655 + 199 * depth };
+export function beaconSweep(time: number, seed = 0) {
+  const turns = (time - 240) / plan.beaconPeriod;
+  const pass = Math.floor(turns);
+  const angle = (mod(turns, 1) - 0.5) * tau;
+  const depth = Math.cos(angle);
+  const dx = 540 * Math.sin(angle);
+  const y = 655 + 199 * depth;
+  // One encounter per three sweeps. Anchor the silhouette in the water
+  // so the beam passes over it without taking it along for the ride.
+  const chosen = Math.floor(hash(seed + Math.floor(pass / 3)) * 3);
+  const bearing = (hash(pass + seed + 91) - 0.5) * 1.3;
+  const targetX = 540 * Math.sin(bearing);
+  const targetY = 655 + 199 * Math.cos(bearing);
+  const opacity =
+    mod(pass, 3) === chosen && depth > 0
+      ? ease(1 - Math.hypot(dx - targetX, y - targetY) / 166)
+      : 0;
+  return { depth, dx, y, targetX, targetY, opacity };
 }
 export function streetFind(width: number, time: number, seed: number) {
   const turn = Math.floor(time / plan.findPeriod);
@@ -855,6 +867,44 @@ export class Journey {
     const h = (width * sh) / sw;
     this.c.drawImage(img, sx, sy, sw, sh, x - width / 2, y - h, width, h);
   }
+  private waterfront(edge: number, w: number) {
+    const image = this.art.get('quay.png');
+    if (!image) return;
+    // Travel with the first downtown skyline. Let the wooded near bank
+    // cover the landward end as the camera reaches the promenade.
+    const skyline = plan.strips[0];
+    const left = edge * skyline.parallax + skyline.left - 260;
+    if (left > w || edge < -170) return;
+    const c = this.c;
+    const span = 1050;
+    c.save();
+    c.beginPath();
+    c.rect(left, 460, edge + 160 - left, 275);
+    c.clip();
+    for (let i = 0; left + i * span < Math.min(w, edge + 160); i++) {
+      c.save();
+      c.translate(left + (i + (i % 2)) * span, 651);
+      if (i % 2) c.scale(-1, 1);
+      const sourceWidth = image.width - 8;
+      c.drawImage(image, 0, 236, sourceWidth, 268, 0, -129, span + 1, 130);
+      // Break the mirror image into shifting bands at the waterline.
+      for (let j = 0; j < 31; j++) {
+        const phase = this.time * 1.45 + j * 2.7;
+        c.globalAlpha = 0.38 * (1 - j / 31);
+        const shift = Math.sin(phase) * (1 + j * 0.22);
+        c.drawImage(image, 0, 498 - j * 5, sourceWidth, 5, shift, j * 2, span - shift + 0.5, 2.1);
+      }
+      for (const lamp of [158, 220, 406, 481, 541, 744, 914]) {
+        for (let j = 0; j < 12; j++) {
+          const phase = this.time * 1.7 + j * 5 + lamp;
+          c.globalAlpha = 0.56 * wave(phase) * (1 - j / 12);
+          this.oval(lamp + Math.sin(phase) * 5, 3 + j * 3.6, 2 + wave(phase) * 9, 0.9, '#ffd298');
+        }
+      }
+      c.restore();
+    }
+    c.restore();
+  }
   bay(x: number, beacon: boolean, w: number) {
     const t = this.time,
       c = this.c;
@@ -903,6 +953,7 @@ export class Journey {
       this.oval(u, v, 3 + wave(t * 1.4 + i) * 27, 1.2, '#ffe5ad73');
     }
     c.restore();
+    if (!beacon) this.waterfront(x + block, w);
     for (const side of [1, -1]) {
       const u = side === 1 ? x : x + block;
       if (u < -750 || u > w + 750) continue;
@@ -920,7 +971,7 @@ export class Journey {
     if (x > w || x + block < 0) return;
     const a = x + 2160 + Math.max(-1160, Math.min(1160, (w / 2 - x - 2160) * 0.58));
     if (beacon) {
-      const { phase, depth, dx, y: v } = beaconSweep(t);
+      const { depth, dx, y: v, targetX, targetY, opacity } = beaconSweep(t, this.seed);
       const b = a + dx;
       const tower = () => this.stamp('light', a - 134, 712, 324);
       if (depth >= 0) tower();
@@ -961,14 +1012,11 @@ export class Journey {
       c.restore();
       if (depth < 0) tower();
       this.glow(a, 545, 56, '#ffeab6cd');
-      if (phase > 30) {
-        c.globalAlpha = Math.sin(((phase - 30) * Math.PI) / 2);
-        this.oval(b, v - 3, 33, 9, ink);
-        if (Math.floor((t + this.seed) / 32) % 2) {
-          this.path(ink, 10, b - 27, v, b - 38, v - 44, b - 52, v - 52);
-          this.oval(b - 54, v - 52, 11, 6, ink);
-        } else this.path(ink, 0, b - 19, v, b + 10, v - 41, b + 12, v);
-        c.globalAlpha = 1;
+      if (opacity > 0) {
+        c.save();
+        c.globalAlpha = opacity;
+        this.stamp('serpent', a + targetX - 83, targetY + 4 + 2 * Math.sin(t * 2), 166);
+        c.restore();
       }
     } else {
       if (!this.stamp('harbor', a - 322, 734, 644)) {
@@ -1213,6 +1261,32 @@ export class Journey {
       );
     }
     c.globalAlpha = 1;
+    // The ridge art ends at deck level. Cover the entire opening behind
+    // each arch with the same riverbank, including the gaps between piers.
+    const gorge = this.art.get('gorge.png');
+    const span = block / 6;
+    for (let i = 0; i < 6; i++) {
+      const left = x + i * span;
+      if (left > w || left + span < 0) continue;
+      c.save();
+      c.translate(left + (i % 2) * span, track);
+      if (i % 2) c.scale(-1, 1);
+      if (gorge) c.drawImage(gorge, 0, 0, span + 0.5, 225);
+      else this.box(0, 0, span + 0.5, 225, this.wash(0, 225, '#191633', '#364563'));
+      this.box(0, 0, span + 0.5, 225, this.wash(0, 225, '#120d29cb', '#221a3933'));
+      for (let j = 0; j < 32; j++) {
+        const phase = this.time * 1.4 + j * 19 + i;
+        c.globalAlpha = 0.24 * wave(phase);
+        this.oval(
+          24 + hash(j + i * 32) * 670 + 6 * Math.sin(phase),
+          130 + hash(j + 85) * 76,
+          4 + 12 * wave(phase),
+          0.9,
+          '#f7d6aa',
+        );
+      }
+      c.restore();
+    }
     for (let i = 0; i < 2; i++) {
       const start = x + (i * block) / 2;
       if (start > w || start + block / 2 < 0) continue;

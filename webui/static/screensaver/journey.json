@@ -51,7 +51,10 @@
     "pasture.png",
     "railway.png",
     "tunnel.png",
-    "parks.png"
+    "parks.png",
+    "serpent.png",
+    "gorge.png",
+    "quay.png"
   ],
   "parks": [[0,0,1774,350],[12,364,1750,281]],
   "skyTraffic": [[14,683,509,165],[540,675,303,197],[850,689,385,177],[1244,656,518,206]],
@@ -184,6 +187,7 @@
   "findStart": 13,
   "findDuration": 25,
   "coastOverlap": 620,
+  "beaconPeriod": 12,
   "commuters": [
     [23, 138, 504, 175],
     [565, 122, 493, 199],

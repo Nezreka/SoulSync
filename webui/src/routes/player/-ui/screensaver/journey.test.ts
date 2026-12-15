@@ -157,11 +157,27 @@ it('draws the selected banner and leaves the rooftop free when offline', () => {
   expect(calls).toEqual([image, landscape]);
 });
 
-it('sweeps both sides of the beacon and holds the fifth pass for two seconds', () => {
-  expect(beaconSweep(241).depth).toBeGreaterThan(0);
-  expect(beaconSweep(244).depth).toBeLessThan(0);
-  expect(beaconSweep(270).dx).toBeCloseTo(beaconSweep(271.9).dx);
-  expect(beaconSweep(272).y).toBeCloseTo(beaconSweep(270).y);
+it('turns continuously at 30 degrees per second, including across lap boundaries', () => {
+  for (let t = 239; t < 314; t += 0.25) {
+    const a = beaconSweep(t),
+      b = beaconSweep(t + 0.25);
+    expect(a.depth * b.depth + (a.dx * b.dx) / 540 ** 2).toBeCloseTo(Math.cos(Math.PI / 24), 8);
+    expect(beaconSweep(t + 12).dx).toBeCloseTo(a.dx);
+  }
+});
+it('lights one stationary silhouette every three passes on the near side only', () => {
+  for (const seed of [0, 12, 56, 101]) {
+    const passes = new Set<number>();
+    for (let n = 0; n < 720; n++) {
+      const t = 240 + n / 20;
+      const point = beaconSweep(t, seed);
+      if (!point.opacity) continue;
+      expect(point.depth).toBeGreaterThan(0);
+      expect(point.targetX).toBe(beaconSweep(t + 0.1, seed).targetX);
+      passes.add(Math.floor(n / 240));
+    }
+    expect(passes.size).toBe(1);
+  }
 });
 it('keeps a city find planted on its surface as the camera moves', () => {
   for (const w of [480, 1920, 2560]) {
