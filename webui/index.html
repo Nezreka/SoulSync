@@ -204,8 +204,10 @@
         /* opacity, not visibility: a child can set itself visible again (the
            manager's nav does), but nothing inside can undo its parent's opacity.
            the profile layers (a pin pad, a forgotten pin) open over the picker
-           and have to show too: hidden, a pin pad flashed and was gone */
-        html.ss-player-boot body > *:not([data-player-root]):not(#launch-pin-overlay):not(#login-overlay):not(#profile-picker-overlay):not(.pf-layer):not(#toast-container) {
+           and have to show too: hidden, a pin pad flashed and was gone. a
+           dialog the app opens over the player (Report a problem) portals into
+           <body> too ([data-base-ui-portal]): hidden, it opened invisible */
+        html.ss-player-boot body > *:not([data-player-root]):not(#launch-pin-overlay):not(#login-overlay):not(#profile-picker-overlay):not(.pf-layer):not(#toast-container):not([data-base-ui-portal]) {
             opacity: 0;
             pointer-events: none;
         }
