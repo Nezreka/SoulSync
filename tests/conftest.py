@@ -177,6 +177,14 @@ import core.settings  # noqa: E402,F401
 
 
 @pytest.fixture(autouse=True)
+def _games_saves_in_a_temp_folder(tmp_path_factory, monkeypatch):
+    """a games library with no saves folder set wrote its saves under the
+    repo's own config/games_saves: every test gets a temp one instead"""
+    import core.games.saves as _saves
+    monkeypatch.setattr(_saves, "DEFAULT_SAVES_DIR", str(tmp_path_factory.mktemp("games_saves")))
+
+
+@pytest.fixture(autouse=True)
 def _background_work_never_pauses():
     """background jobs run through the governor (core/background_work); under a
     busy test run the real one would pause their ffmpeg on the machine's load.
