@@ -221,6 +221,23 @@ describe('composer tools', () => {
     expect(b.value).toBe('make this **loud**');
   });
 
+  it('plain text composes like chat.js: no poll or GIF, its own placeholder, a round Send', async () => {
+    renderChat();
+    const b = await box();
+    expect(b.placeholder).toBe('Plain message: everyone in the room can read this…');
+    expect(screen.queryByRole('button', { name: 'Start a room poll' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send a GIF' })).toBeNull();
+    // file sharing works in plain text (a clean link), so the clip stays
+    expect(screen.getByRole('button', { name: 'Share a file' })).toBeTruthy();
+    const send = screen.getByRole('button', { name: 'Send' });
+    expect(send.className).toBe('chat-send-fab');
+    expect(send.querySelector('svg')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'All messages' }));
+    expect(b.placeholder).toBe('Message #general…');
+    expect(screen.getByRole('button', { name: 'Start a room poll' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Send a GIF' })).toBeTruthy();
+  });
+
   it('there is no format bar in a DM (plain text by nature)', async () => {
     renderChat();
     await box();

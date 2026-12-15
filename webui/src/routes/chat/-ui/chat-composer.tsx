@@ -506,7 +506,13 @@ export const ChatComposer = forwardRef<
             className="chat-input chat-input--area chat-input--bare"
             maxLength={1000}
             rows={1}
-            placeholder={p.canSend ? `${p.placeholder}…` : p.disabledReason}
+            placeholder={
+              !p.canSend
+                ? p.disabledReason
+                : p.isRoom && p.plain
+                  ? 'Plain message: everyone in the room can read this…'
+                  : `${p.placeholder}…`
+            }
             aria-label={p.placeholder}
             title={p.sendHint}
             disabled={!p.canSend}
@@ -566,6 +572,9 @@ export const ChatComposer = forwardRef<
               </svg>
             </button>
           ) : null}
+          {/* chat.js's row, in its order and with its line icons: emoji,
+              attach, poll, GIF, then the round send button. plain text has no
+              envelope, so the poll and GIF go with the format bar there */}
           {p.canSend ? (
             <button
               type="button"
@@ -575,31 +584,20 @@ export const ChatComposer = forwardRef<
               aria-expanded={panel === 'emoji'}
               onClick={() => setPanel(panel === 'emoji' ? null : 'emoji')}
             >
-              🙂
-            </button>
-          ) : null}
-          {p.canSend && p.isRoom && p.onSendGif ? (
-            <button
-              type="button"
-              className="chat-tbtn chat-tbtn--side chat-gif-btn"
-              title="Send a GIF"
-              aria-label="Send a GIF"
-              aria-expanded={panel === 'gif'}
-              onClick={() => setPanel(panel === 'gif' ? null : 'gif')}
-            >
-              GIF
-            </button>
-          ) : null}
-          {p.canSend && p.isRoom && p.onStartPoll ? (
-            <button
-              type="button"
-              className="chat-tbtn chat-tbtn--side"
-              title="Start a room poll"
-              aria-label="Start a room poll"
-              aria-expanded={panel === 'poll'}
-              onClick={() => setPanel(panel === 'poll' ? null : 'poll')}
-            >
-              📊
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="10" />
+                <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+                <line x1="9" y1="9" x2="9.01" y2="9" />
+                <line x1="15" y1="9" x2="15.01" y2="9" />
+              </svg>
             </button>
           ) : null}
           {canShare ? (
@@ -611,11 +609,73 @@ export const ChatComposer = forwardRef<
               aria-expanded={panel === 'attach'}
               onClick={() => setPanel(panel === 'attach' ? null : 'attach')}
             >
-              📎
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+              </svg>
             </button>
           ) : null}
-          <button type="submit" className="chat-send-btn" disabled={!p.canSend || !value.trim()}>
-            {p.editing ? 'Save' : 'Send'}
+          {p.canSend && p.isRoom && !p.plain && p.onStartPoll ? (
+            <button
+              type="button"
+              className="chat-tbtn chat-tbtn--side"
+              title="Start a room poll"
+              aria-label="Start a room poll"
+              aria-expanded={panel === 'poll'}
+              onClick={() => setPanel(panel === 'poll' ? null : 'poll')}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <line x1="6" y1="20" x2="6" y2="10" />
+                <line x1="12" y1="20" x2="12" y2="4" />
+                <line x1="18" y1="20" x2="18" y2="14" />
+              </svg>
+            </button>
+          ) : null}
+          {p.canSend && p.isRoom && !p.plain && p.onSendGif ? (
+            <button
+              type="button"
+              className="chat-tbtn chat-tbtn--side chat-gif-btn"
+              title="Send a GIF"
+              aria-label="Send a GIF"
+              aria-expanded={panel === 'gif'}
+              onClick={() => setPanel(panel === 'gif' ? null : 'gif')}
+            >
+              GIF
+            </button>
+          ) : null}
+          <button
+            type="submit"
+            className="chat-send-fab"
+            title={p.editing ? 'Save' : 'Send'}
+            aria-label={p.editing ? 'Save' : 'Send'}
+            disabled={!p.canSend || !value.trim()}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <line x1="22" y1="2" x2="11" y2="13" />
+              <polygon points="22 2 15 22 11 13 2 9 22 2" />
+            </svg>
           </button>
         </div>
         {/* shown only in plain mode: the default needs no explaining, the exception does */}

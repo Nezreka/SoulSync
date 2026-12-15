@@ -112,6 +112,8 @@ describe('starting a poll', () => {
   });
 
   it('the composer pop sends poll.start', async () => {
+    // SoulSync only: a plain-text room has no poll button (as chat.js)
+    localStorage.setItem('chat_ss_only', '1');
     const api = renderAs('amy', []);
     const box = await screen.findByRole('textbox', { name: /Message #/ });
     await waitFor(() => expect((box as HTMLTextAreaElement).disabled).toBe(false));
