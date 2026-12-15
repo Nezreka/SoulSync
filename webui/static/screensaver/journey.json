@@ -48,8 +48,25 @@
     "curios.png",
     "mast.png",
     "cove.png",
-    "pasture.png"
+    "pasture.png",
+    "railway.png",
+    "tunnel.png",
+    "parks.png",
+    "serpent.png",
+    "gorge.png",
+    "quay.png"
   ],
+  "parks": [[0,0,1774,350],[12,364,1750,281]],
+  "skyTraffic": [[14,683,509,165],[540,675,303,197],[850,689,385,177],[1244,656,518,206]],
+  "railway": {
+    "castle": [15, 0, 1738, 341],
+    "engine": [411, 346, 931, 201],
+    "coach": [383, 554, 1006, 190],
+    "arches": [56, 750, 1650, 136],
+    "track": 736,
+    "speed": 97,
+    "interval": 71
+  },
   "lanes": [
     {
       "width": 142,
@@ -64,8 +81,36 @@
       "spacing": 628
     }
   ],
-  "sea": ["reef-wreck.png", "reef-ruins.png"],
-  "voyage": ["orbit.png", "saturn.png"],
+  "sea": ["reef-wreck.png", "reef-ruins.png","thalassa.png","pelagic.png","relics.png"],
+  "voyage": ["orbit.png", "saturn.png","cosmos.png","odyssey.png","relics.png","meridian.png","visiting.png","biosphere.png","imperial.png"],
+  "visiting":[[92,0,1490,332],[166,334,1336,274],[80,610,1510,331]],
+  "imperial":[[50,50,520,535],[626,162,628,274],[18,774,605,346],[680,679,541,518]],
+  "expeditions": {
+    "seconds": 72,
+    "sea": [
+      {"name":"Sunbeam Reef","landmark":"reef","tint":"#0b989f50","visitors":[6,7,2,4]},
+      {"name":"Galleon Graveyard","landmark":"galleon","tint":"#16346078","visitors":[1,0,8]},
+      {"name":"Atlantis","landmark":"atlantis","tint":"#107c885e","visitors":[4,1,7]},
+      {"name":"Midnight Trench","landmark":"trench","tint":"#080829d6","visitors":[5,5]},
+      {"name":"Glasshouse Station","landmark":"habitat","tint":"#1c49516e","visitors":[0,1,2]},
+      {"name":"The Great Current","landmark":"current","tint":"#125a9366","visitors":[8,4,6,7]}
+    ],
+    "voyage": [
+      {"name":"Daybreak Terminal","landmark":"port","tint":"#30276b44","visitors":[0,3,1]},
+      {"name":"Ember Belt","landmark":"mine","tint":"#90383240","visitors":[2,5,2]},
+      {"name":"The Meridian","landmark":"gate","tint":"#15658846","visitors":[4,1,0]},
+      {"name":"Icebound","landmark":"ice","tint":"#18499652","visitors":[5,3,4]},
+      {"name":"Starfall Migration","landmark":"whale","tint":"#592f8244","visitors":[4,1]},
+      {"name":"Orbital Gardens","landmark":"garden","tint":"#19535740","visitors":[3,0,2]},
+      {"name":"Conservatory Docks","landmark":"biomes","tint":"#17536245","visitors":[2]},
+      {"name":"Imperial Frontier","landmark":"frontier","tint":"#15224058","visitors":[]}
+    ]
+  },
+  "thalassa":[[0,0,765,490],[776,0,760,491],[0,510,763,489],[767,512,769,486]],
+  "pelagic":[[18,14,478,279],[514,84,509,185],[1045,111,489,126],[7,333,498,350],[529,377,495,281],[1040,356,496,300],[39,724,452,263],[527,727,464,262],[1000,732,536,232]],
+  "cosmos":[[0,0,755,506],[785,0,751,498],[0,509,746,515],[752,507,784,517]],
+  "odyssey":[[6,26,498,229],[523,58,487,230],[1040,39,491,246],[9,359,500,286],[527,362,478,271],[1027,381,509,244],[84,683,342,341],[596,681,344,343],[1110,682,346,342]],
+  "relics":[[27,19,329,309],[417,5,307,332],[778,6,358,327],[1173,10,356,327],[12,351,355,306],[391,340,365,323],[799,342,315,310],[1186,339,300,325],[7,660,380,349],[416,665,322,315],[777,671,337,332],[1134,682,402,277]],
   "find": {
     "city": [
       "the ginger cat",
@@ -76,18 +121,20 @@
       "the sleeping dog"
     ],
     "sea": [
-      "the pearl",
+      "the pearl oyster",
+      "the diving helmet",
       "the sea star",
-      "the anchor",
+      "the treasure chest",
       "the message in a bottle",
-      "the golden shell"
+      "the golden trident"
     ],
     "voyage": [
-      "the lost ring",
-      "the crystal",
+      "the space helmet",
+      "the emerald crystals",
       "the lunar lander",
+      "the orange robot",
       "the golden record",
-      "the signal buoy"
+      "the purple saucer"
     ]
   },
   "fleet": [
@@ -170,6 +217,7 @@
   "findStart": 13,
   "findDuration": 25,
   "coastOverlap": 620,
+  "beaconPeriod": 12,
   "commuters": [
     [23, 138, 504, 175],
     [565, 122, 493, 199],

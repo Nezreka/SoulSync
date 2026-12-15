@@ -3443,6 +3443,40 @@ export function loadImage(file: string): Promise<HTMLImageElement> {
 
 // Keep the generic manifest available for clients without the route renderer.
 export function playbackScene(sc: SceneDef): SceneDef {
+  // The route now owns the large encounters. Leave ambient swimmers and
+  // small debris to the original depth layers and keep holiday visitors.
+  if (sc.id === 'sea') {
+    const replaced = new Set([
+      'sub-1.png',
+      'diver-1.png',
+      'tang-blue.png',
+      'turtle-b.png',
+      'jelly-b-bell.png',
+    ]);
+    return {
+      ...sc,
+      sprites: sc.sprites
+        .filter((sp) => !replaced.has(sp.image))
+        .map((sp) => {
+          if (sp.holiday || sp.layer !== 2) return sp;
+          if (sp.pulse) return { ...sp, count: 1 };
+          return { ...sp, layer: 1 };
+        }),
+    };
+  }
+  if (sc.id === 'voyage') {
+    return {
+      ...sc,
+      layers: sc.layers.map((l, i) => (i === 0 ? { ...l, opacity: 0.64 } : l)),
+      sprites: sc.sprites.filter(
+        (sp) =>
+          sp.holiday ||
+          !['sp-astro.png', 'sp-derelict.png', 'sp-rocket.png', 'sp-shuttle.png'].includes(
+            sp.image,
+          ),
+      ),
+    };
+  }
   if (sc.id !== 'city') return sc;
   return {
     ...sc,

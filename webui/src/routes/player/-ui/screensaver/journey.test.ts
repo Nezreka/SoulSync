@@ -3,8 +3,11 @@ import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 
 import plan from '../../../../../static/screensaver/journey.json';
+import { expeditionAt } from './expeditions';
 import {
   beaconSweep,
+  expressAt,
+  skyPass,
   streetFind,
   district,
   Journey,
@@ -16,6 +19,28 @@ import {
   solarHour,
 } from './journey';
 import { BUILTIN_SCENES, playbackImages, playbackScene } from './scenes';
+
+it('spaces four sky visitors across the lap and reserves the dragon for the railway', () => {
+  const seen = new Set<number>();
+  for (let t = 0; t < (plan.block * plan.route.length) / plan.speed; t++) {
+    const pass = skyPass(t);
+    if (!pass.visible) continue;
+    seen.add(pass.id);
+    if (pass.id === 3) expect(district(Math.floor((t * plan.speed) / plan.block))).toBe('highway');
+  }
+  expect(seen.size).toBe(plan.skyTraffic.length);
+});
+
+it('clears the viaduct before dispatching the next express', () => {
+  const { interval, speed } = plan.railway;
+  expect(expressAt(0).nose - expressAt(1).nose).toBe(speed);
+  expect(expressAt(interval).coaches).not.toBe(expressAt(0).coaches);
+  for (const next of [interval - 1, 2 * interval - 1]) {
+    const last = expressAt(next - 0.01);
+    expect(last.nose + 380 + 384 * last.coaches).toBeLessThan(0);
+    expect(expressAt(next).nose).toBe(plan.block);
+  }
+});
 
 it('leaves rooms steady between switches and limits dips to isolated lamps', () => {
   for (let key = 0; key < 30; key++) {
@@ -79,7 +104,7 @@ it('gives one clue at a time with a quiet interval between searches', () => {
   );
   const world = new Journey(
     context as unknown as CanvasRenderingContext2D,
-    new Map([['curios.png', {} as HTMLImageElement]]),
+    new Map(['curios.png', 'relics.png'].map((name) => [name, {} as HTMLImageElement])),
     12,
   );
   for (const id of ['city', 'sea', 'voyage'] as const) {
@@ -94,6 +119,30 @@ it('gives one clue at a time with a quiet interval between searches', () => {
     expect(new Set(calls).size).toBe(calls.length);
   }
 });
+
+it.each(['sea', 'voyage'] as const)(
+  'links every %s region across the loop and uses its own finds',
+  (world) => {
+    const route = plan.expeditions[world];
+    expect(route.length).toBeGreaterThanOrEqual(6);
+    expect(new Set(route.map((r) => r.landmark)).size).toBe(route.length);
+    const files = playbackImages(playbackScene(BUILTIN_SCENES.find((sc) => sc.id === world)!));
+    expect(files).toContain('relics.png');
+    expect(files).not.toContain('curios.png');
+    expect(files).not.toContain(world === 'sea' ? 'cosmos.png' : 'thalassa.png');
+    expect(plan.find[world].length).toBe(plan.relics.length / 2);
+    for (let i = 0; i <= route.length; i++) {
+      const t = i * plan.expeditions.seconds;
+      const before = expeditionAt(world, t - 0.001);
+      const now = expeditionAt(world, t);
+      expect(before.next).toBe(now.region);
+      expect(now.previous).toBe(before.region);
+      expect(now.region).toBe(route[i % route.length]);
+      for (const id of now.region.visitors)
+        expect((world === 'sea' ? plan.pelagic : plan.odyssey)[id]).toHaveLength(4);
+    }
+  },
+);
 
 it('deals every vehicle without changing a slot between frames', () => {
   const seen = new Set<string>();
@@ -133,11 +182,27 @@ it('draws the selected banner and leaves the rooftop free when offline', () => {
   expect(calls).toEqual([image, landscape]);
 });
 
-it('sweeps both sides of the beacon and holds the fifth pass for two seconds', () => {
-  expect(beaconSweep(241).depth).toBeGreaterThan(0);
-  expect(beaconSweep(244).depth).toBeLessThan(0);
-  expect(beaconSweep(270).dx).toBeCloseTo(beaconSweep(271.9).dx);
-  expect(beaconSweep(272).y).toBeCloseTo(beaconSweep(270).y);
+it('turns continuously at 30 degrees per second, including across lap boundaries', () => {
+  for (let t = 239; t < 314; t += 0.25) {
+    const a = beaconSweep(t),
+      b = beaconSweep(t + 0.25);
+    expect(a.depth * b.depth + (a.dx * b.dx) / 540 ** 2).toBeCloseTo(Math.cos(Math.PI / 24), 8);
+    expect(beaconSweep(t + 12).dx).toBeCloseTo(a.dx);
+  }
+});
+it('lights one stationary silhouette every three passes on the near side only', () => {
+  for (const seed of [0, 12, 56, 101]) {
+    const passes = new Set<number>();
+    for (let n = 0; n < 720; n++) {
+      const t = 240 + n / 20;
+      const point = beaconSweep(t, seed);
+      if (!point.opacity) continue;
+      expect(point.depth).toBeGreaterThan(0);
+      expect(point.targetX).toBe(beaconSweep(t + 0.1, seed).targetX);
+      passes.add(Math.floor(n / 240));
+    }
+    expect(passes.size).toBe(1);
+  }
 });
 it('keeps a city find planted on its surface as the camera moves', () => {
   for (const w of [480, 1920, 2560]) {

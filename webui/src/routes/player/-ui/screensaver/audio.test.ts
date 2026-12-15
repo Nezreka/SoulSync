@@ -3,6 +3,26 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SceneAudio } from './scenes';
 
 import { AmbientAudio, cleanAudioInput } from './audio';
+import { arrangements, frequency, readScore, rememberScore } from './scores';
+
+it('remembers music independently in each world', () => {
+  const data = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (k: string) => data.get(k),
+    setItem: (k: string, v: string) => data.set(k, v),
+  });
+  try {
+    rememberScore('sea', 'Glass Tide');
+    rememberScore('voyage', 'Orbital Dawn');
+    expect(['city', 'sea', 'voyage'].map(readScore)).toEqual([
+      'Original',
+      'Glass Tide',
+      'Orbital Dawn',
+    ]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 const PAD: SceneAudio = {
   wave: 'sine',
@@ -17,6 +37,7 @@ interface FakeParam {
   value: number;
   ramps: number[];
   linearRampToValueAtTime: (v: number) => void;
+  exponentialRampToValueAtTime: (v: number) => void;
   cancelScheduledValues: () => void;
   setValueAtTime: () => void;
 }
@@ -24,6 +45,9 @@ interface FakeParam {
 const param = (value = 0): FakeParam => ({
   value,
   ramps: [],
+  exponentialRampToValueAtTime(v: number) {
+    this.value = v;
+  },
   linearRampToValueAtTime(v: number) {
     this.ramps.push(v);
     this.value = v;
@@ -110,6 +134,31 @@ async function wake(ctx: FakeAudioContext) {
 }
 
 describe('the ambient pad', () => {
+  it.each(['city', 'sea', 'voyage'])(
+    'keeps the original and rotates both %s arrangements in one context',
+    async (id) => {
+      const tracks = arrangements(id, PAD);
+      expect(tracks).toHaveLength(3);
+      expect(tracks[0].audio).toBe(PAD);
+      const audio = new AmbientAudio();
+      audio.start(PAD, tracks);
+      const ctx = FakeAudioContext.instances[0];
+      await wake(ctx);
+      for (const track of tracks.slice(1)) {
+        expect(track.melody).toHaveLength(track.audio.chords.length);
+        const before = ctx.oscs.length;
+        await vi.advanceTimersByTimeAsync(144000);
+        const latest = ctx.oscs.slice(-8 - 2 * track.melody![0].length);
+        expect(ctx.oscs.length).toBeGreaterThan(before);
+        expect(latest[0].frequency.value).toBe(track.audio.chords[0][0]);
+        expect(latest[8].frequency.value).toBe(frequency(track.melody![0][0]));
+      }
+      expect(FakeAudioContext.instances).toHaveLength(1);
+      audio.stop();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(ctx.closed).toBe(true);
+    },
+  );
   it('schedules nothing into a suspended clock, and starts when it runs', async () => {
     const audio = new AmbientAudio();
     audio.start(PAD);

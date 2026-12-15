@@ -6,7 +6,7 @@
  */
 
 import { QueryClientContext } from '@tanstack/react-query';
-import { useContext, useCallback, useEffect, useRef, useState } from 'react';
+import { useContext, useCallback, useEffect, useRef, useState, useMemo } from 'react';
 
 import { remoteImage } from '../../-lib/images';
 import { continueQuery } from '../../-player.api';
@@ -15,6 +15,7 @@ import { AmbientAudio } from './audio';
 import { SceneRenderer } from './engine';
 import { holidayFor } from './holidays';
 import { loadImage, loadScenes, playbackScene, playbackImages, type SceneDef } from './scenes';
+import { arrangements, readScore, rememberScore } from './scores';
 import s from './screensaver.module.css';
 import { closeScreensaver, IDLE_CHOICES, type ScreensaverPrefs } from './store';
 import { fetchLocalWeather, WEATHER_REFRESH_MS, type LocalWeather } from './weather';
@@ -107,6 +108,13 @@ export function ScreensaverOverlay({
   }, [weather]);
 
   const scene = readyScene;
+  const [choices, setChoices] = useState<Record<string, string>>({});
+  const scores = useMemo(() => (scene?.audio ? arrangements(scene.id, scene.audio) : []), [scene]);
+  const choice = useMemo(
+    () => (scene ? (choices[scene.id] ?? readScore(scene.id)) : 'Original'),
+    [scene, choices],
+  );
+  const selected = scores.find((score) => score.title === choice) ?? scores[0];
   const reduced = useRef(
     typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
   );
@@ -222,15 +230,15 @@ export function ScreensaverOverlay({
 
   // the mood, when this device wants it
   useEffect(() => {
-    if (!prefs.audio || !scene?.audio) return;
+    if (!prefs.audio || !scene?.audio || !selected) return;
     const audio = new AmbientAudio();
     audioRef.current = audio;
-    audio.start(scene.audio);
+    audio.start(selected.audio, choice === 'Rotate' ? scores : [selected]);
     return () => {
       audio.stop();
       audioRef.current = null;
     };
-  }, [prefs.audio, scene]);
+  }, [prefs.audio, scene, choice, selected, scores]);
 
   /** is this input aimed at the strip? its controls take keys and
    * gamepad presses like anywhere else in the player; the strip is
@@ -346,6 +354,28 @@ export function ScreensaverOverlay({
         >
           {prefs.audio ? <SoundIcon /> : <SoundOffIcon />}
         </button>
+        {scene && scores.length > 1 && (
+          <label className={s.idlePick}>
+            <span aria-hidden="true">♫</span>
+            <select
+              aria-label="Screensaver music"
+              data-nav
+              value={choice === 'Rotate' ? choice : selected.title}
+              onChange={(e) => {
+                const title = e.target.value;
+                rememberScore(scene.id, title);
+                setChoices((prev) => ({ ...prev, [scene.id]: title }));
+              }}
+            >
+              {scores.map((track) => (
+                <option key={track.title} value={track.title}>
+                  {track.title}
+                </option>
+              ))}
+              <option value="Rotate">Rotate all</option>
+            </select>
+          </label>
+        )}
         <label className={s.idlePick}>
           <MoonIcon />
           <select

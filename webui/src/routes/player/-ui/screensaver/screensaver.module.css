@@ -126,10 +126,25 @@
 }
 
 .idlePick select {
+  color-scheme: dark;
+  max-width: min(16vw, 11em);
   border: none;
   background: transparent;
   color: inherit;
   font: inherit;
   font-size: calc(var(--u) * 0.95);
   cursor: pointer;
+}
+
+@media (max-width: 700px) {
+  .strip {
+    width: max-content;
+    max-width: 96vw;
+    flex-wrap: wrap;
+    justify-content: center;
+    border-radius: 1.25rem;
+  }
+  .idlePick select {
+    max-width: 28vw;
+  }
 }
