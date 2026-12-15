@@ -1203,6 +1203,28 @@ class GamesDatabase:
             conn.commit()
             return int(kept) + int(gone)
 
+    def close_interrupted_jobs(self, download_id: int | None = None) -> int:
+        """'running' job rows nothing is running any more: a restart cut the
+        work off (it runs again as a new row). for one download, or (no id) every
+        running row whose download isn't extracting or verifying right now"""
+        detail = "Interrupted: the server restarted while this ran (it ran again)"
+        with self.connect() as conn:
+            if download_id is not None:
+                cur = conn.execute(
+                    "UPDATE game_download_jobs SET status = 'failed', detail = ? "
+                    "WHERE status = 'running' AND download_id = ?",
+                    (detail, int(download_id)),
+                )
+            else:
+                cur = conn.execute(
+                    "UPDATE game_download_jobs SET status = 'failed', detail = ? "
+                    "WHERE status = 'running' AND (download_id IS NULL OR download_id NOT IN "
+                    "(SELECT id FROM game_downloads WHERE status IN ('extracting', 'verifying')))",
+                    (detail,),
+                )
+            conn.commit()
+            return int(cur.rowcount)
+
     def clean_finished_downloads(self, older_than_days: int = 7) -> dict:
         """The cleanup automation: finished downloads older than N days leave
         the list. done and failed ones are deleted; a failed check is kept,

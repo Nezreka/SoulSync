@@ -179,6 +179,9 @@ def extract_wanted_from_set(
         raise ValueError(f"no catalog ingested for system {system_code!r}")
 
     report = SetExtractionReport(system_code=system_code)
+    if download_id is not None:
+        # an earlier run of this download a restart cut off
+        db.close_interrupted_jobs(download_id)
     job = db.record_download_job(
         download_id=download_id,
         game_id=primary_game_id,

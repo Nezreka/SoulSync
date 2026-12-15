@@ -50,3 +50,31 @@ def test_clear_failed_and_delete_keep_a_failed_check_remembered(library: GamesLi
     assert db.clear_failed_downloads() == 2
     assert db.list_downloads() == []
     assert db.failed_refs_for_game(gid) == {"t:bad", "t:bad2"}
+
+
+def test_a_download_the_client_lost_closes_when_owned_or_fails_after_the_wait(library: GamesLibrary) -> None:
+    from core.games.acquisition import GamesAcquisition
+
+    db = library.db
+    games = db.list_games()
+    owned_gid, wanted_gid = games[0]["id"], games[1]["id"]
+    rom = db.roms_for_game(owned_gid)[0]
+    db.record_owned_file(rom["id"], "/x/owned.sfc", size=1, sha1="a")
+    acq = GamesAcquisition(db, library.settings, torrent_status_fn=lambda ref, cid=None: None)
+    a = db.create_download({"game_id": owned_gid, "system_code": "snes", "source": "torrent",
+                            "release_title": "set", "client_ref": "h1", "status": "downloading"})
+    b = db.create_download({"game_id": wanted_gid, "system_code": "snes", "source": "torrent",
+                            "release_title": "set", "client_ref": "h2", "status": "downloading"})
+    job = db.record_download_job(download_id=a["id"], system_code="snes", job_type="set_extraction",
+                                 title="set", status="running")
+    acq.poll_active_downloads()
+    assert db.get_download(a["id"])["status"] == "completed"
+    assert db.get_download(b["id"])["status"] == "downloading"  # waits first
+    # the restart's leftover 'running' row is closed
+    with db.connect() as conn:
+        st = conn.execute("SELECT status FROM game_download_jobs WHERE id = ?", (job["id"],)).fetchone()[0]
+    assert st == "failed"
+    # past the wait, a lost download that isn't owned fails (and retries)
+    acq._progress_marks[b["id"]] = (-1.0, "gone", -1e9)
+    acq.poll_active_downloads()
+    assert db.get_download(b["id"])["status"] != "downloading"

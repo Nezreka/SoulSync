@@ -381,6 +381,7 @@ class GamesAcquisition:
         # each active download's last progress and since when (stall detection;
         # a restart starts the clock again, which only errs toward patience)
         self._progress_marks: dict[int, tuple[float, str, float]] = {}
+        self._swept_interrupted_jobs = False
         self._path_resolver = path_resolver or default_path_resolver
         self._slskd_download_dir = Path(slskd_download_dir) if slskd_download_dir else None
         self._ensure_dat_fn = ensure_dat_fn
@@ -1559,6 +1560,13 @@ class GamesAcquisition:
     def poll_active_downloads(self) -> dict[str, Any]:
         """Poll torrent, usenet, and Soulseek transfers and drive completed ones
         straight into the DAT hash-verification gate."""
+        if not self._swept_interrupted_jobs:
+            # once a run: rows a restart left 'running' forever
+            self._swept_interrupted_jobs = True
+            try:
+                self.db.close_interrupted_jobs()
+            except Exception:  # noqa: BLE001
+                logger.exception("could not close interrupted download jobs")
         active = self.db.list_active_downloads()
         if not active:
             return {"polled": 0, "completed": 0, "failed": 0, "active": 0}
@@ -1612,7 +1620,7 @@ class GamesAcquisition:
         status_fn = self._torrent_status_fn if dl["source"] == "torrent" else self._usenet_status_fn
         status = status_fn(ref, dl.get("client_id"))
         if status is None:
-            return {"outcome": "active"}
+            return self._client_lost(dl, "The download client no longer has this download")
 
         state = str(getattr(status, "state", "") or "").lower()
         if state in _CLIENT_FAILED_STATES:
@@ -1648,8 +1656,29 @@ class GamesAcquisition:
                 resolved = resolved / job_name
             else:
                 self.db.update_download(dl["id"], {"progress": 100.0})
-                return {"outcome": "active"}
+                return self._client_lost(dl, "The finished download's files are gone")
         return self.verify_and_file_download(dl["id"], resolved)
+
+    def _client_lost(self, dl: dict, why: str) -> dict[str, Any]:
+        """the client no longer has the download, or its files are gone (a
+        shared set cleared after another wish was filed from it). already in
+        the library: it's done. otherwise it fails after the usual wait and is
+        tried again, never 'downloading' forever (Mario Kart 64 sat for hours)"""
+        game_id = dl.get("game_id")
+        if game_id is not None and not dl.get("is_upgrade") and self.db.game_is_owned(int(game_id)):
+            self.db.close_interrupted_jobs(int(dl["id"]))
+            self.db.update_download(dl["id"], {
+                "status": "completed",
+                "progress": 100.0,
+                "error": None,
+                "completed_at": _utc_now_iso(),
+            })
+            self._progress_marks.pop(int(dl["id"]), None)
+            return {"outcome": "already_owned"}
+        stalled = self._stalled(dl, -1.0, "gone")
+        if stalled:
+            return self._fail_and_retry(dl["id"], why, hash_failed=False)
+        return {"outcome": "active"}
 
     def _poll_soulseek_download(
         self, dl: dict, transfers: list[dict[str, Any]] | None
