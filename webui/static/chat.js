@@ -4181,7 +4181,9 @@
 
     function arcNewGame(color, opponent, variant, vsRoom) {
         var gid = _newGid();
-        var known = { connect4: 1, battleship: 1 };
+        // every variant chat-games.js folds. othello and gomoku were missing,
+        // so their tiles (and challenges) quietly opened chess tables
+        var known = { connect4: 1, battleship: 1, othello: 1, gomoku: 1 };
         var f = { g: gid, v: known[variant] ? variant : 'chess',
                   c: color === 'b' ? 'b' : 'w' };
         if (vsRoom) f.r = 1;
@@ -6530,8 +6532,8 @@
             if (!g || g.status !== 'open' || g.expired) return;
             if (typeof showToast === 'function') {
                 showToast('⚔ ' + e.username + ' challenged you to ' +
-                    (g.variant === 'connect4' ? 'Connect 4'
-                        : g.variant === 'battleship' ? 'Battleship' : 'chess') +
+                    ({ connect4: 'Connect 4', battleship: 'Battleship', othello: 'Othello',
+                       gomoku: 'Gomoku' }[g.variant] || 'chess') +
                     ' — it’s waiting in the Arcade', 'info', 6000);
             }
         });
