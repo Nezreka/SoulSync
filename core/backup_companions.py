@@ -7,6 +7,9 @@ hold things nobody can get back from a rescan, and nothing backed them up:
                  watchlist, notes, guide channels and lineups, its page
                  layouts and settings, which libraries are hidden from whom
   audiobooks.db  the audiobook library, its wishlist, listening positions
+  games_library.db  the games library: what's owned and verified, the
+                 wishlist and watchlist, play time, favourites, save
+                 state records
 
 they are small, so they are backed up whenever the music database is (by
 hand or on the schedule), each beside itself as ``<db>.backup_<stamp>`` with
@@ -48,6 +51,17 @@ def companion_databases() -> List[Tuple[str, str]]:
             out.append(("audiobooks", books))
     except Exception:  # noqa: BLE001
         logger.debug("no audiobook database path", exc_info=True)
+    try:
+        from database.games_database import default_path as games_default
+        games = str(games_default())
+        # the audiobooks' rule: only this install's, set by its variable or
+        # beside the music database (never reach back to a working folder's)
+        music = os.environ.get("DATABASE_PATH", "database/music_library.db")
+        beside = os.path.dirname(os.path.abspath(games)) == os.path.dirname(os.path.abspath(music))
+        if os.environ.get("GAMES_DATABASE_PATH") or beside:
+            out.append(("games", games))
+    except Exception:  # noqa: BLE001
+        logger.debug("no games database path", exc_info=True)
     return [(name, path) for name, path in out if path and os.path.exists(path)]
 
 
@@ -115,11 +129,12 @@ def backup_key_file(stamp: str, max_keep: int = KEY_KEEP) -> Dict[str, Any]:
 
 # ── listing and restoring a companion ─────────────────────────────────────
 
-LABELS = {"player": "Player", "audiobooks": "Audiobooks"}
+LABELS = {"player": "Player", "audiobooks": "Audiobooks", "games": "Games"}
 ABOUT = {
     "player": "What each profile watched and where it stopped, watchlists, notes, guide lineups, "
               "page layouts and player settings.",
     "audiobooks": "The audiobook library, its wishlist and listening positions.",
+    "games": "The games library, its wishlist and watchlist, play time, favourites and save state records.",
 }
 PRE_RESTORE_KEEP = 3
 

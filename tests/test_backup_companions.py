@@ -132,3 +132,28 @@ def test_a_companion_restore_that_should_not_happen_changes_nothing(tmp_path, mo
         assert err.value.status == status, (name, filename)
     assert _get(player) == "live"
     assert not [p for p in tmp_path.iterdir() if ".pre-restore_" in p.name], "nothing was set aside for a restore that never ran"
+
+
+def test_the_games_database_rides_along(tmp_path, monkeypatch):
+    """the games library (what's owned and verified, wishlist, play time,
+    save state records) had no backup at all"""
+    from core.backup_companions import backup_companions, companion_databases
+
+    games = tmp_path / "games_library.db"
+    _db(games)
+    monkeypatch.setenv("GAMES_DATABASE_PATH", str(games))
+    monkeypatch.setenv("PLAYER_DATABASE_PATH", str(tmp_path / "none" / "player.db"))
+    monkeypatch.delenv("AUDIOBOOK_DATABASE_PATH", raising=False)
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "music_library.db"))
+    assert ("games", str(games)) in companion_databases()
+    res = {r["name"]: r for r in backup_companions("20261215_070000", 5)}
+    assert res["games"]["ok"] is True
+    assert (tmp_path / res["games"]["file"]).exists()
+
+
+def test_the_default_games_database_only_counts_beside_the_music_one(tmp_path, monkeypatch):
+    from core.backup_companions import companion_databases
+
+    monkeypatch.delenv("GAMES_DATABASE_PATH", raising=False)
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "elsewhere" / "music_library.db"))
+    assert "games" not in dict(companion_databases())
