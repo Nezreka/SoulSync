@@ -515,7 +515,7 @@ def test_checklist_asks_slskd_and_remembers_a_yes(monkeypatch):
     monkeypatch.setattr(onboarding_api, "_prober", lambda: _P())
     monkeypatch.setattr(onboarding_api, "_shares_checked_at", 0.0)
     clock = iter([1000.0, 1010.0, 1200.0, 1300.0])
-    monkeypatch.setattr(onboarding_api.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(onboarding_api, "_monotonic", lambda: next(clock))
 
     def item():
         data = client.get("/api/onboarding/checklist").get_json()
