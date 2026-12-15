@@ -225,3 +225,14 @@ def test_mgk_holding_machine_gun_kellys_id_fills_from_a_file():
     conn.commit()
     reconcile_library(conn, {"/m/honor.mp3": {"artist": "mgk", "deezer_artist_id": MGK}}.get)
     assert _deezer_id(conn) == MGK
+
+
+@pytest.mark.parametrize("id_name, credit", [
+    ("Hank Williams", "Hank Williams Jr."),
+    ("Lea Salonga", "Lea Salonga Tribute"),
+])
+def test_a_namesakes_or_tribute_acts_id_is_left_out(id_name, credit):
+    pp = _pp({"DEEZER_ARTIST_ID": "dz-1"}, names={"DEEZER_ARTIST_ID": id_name})
+    assert S.drop_misfit_artist_id_tags(pp, _metadata(credit), {}) == ["DEEZER_ARTIST_ID"]
+    pp = _pp({"DEEZER_ARTIST_ID": "dz-1"}, names={"DEEZER_ARTIST_ID": credit})
+    assert S.drop_misfit_artist_id_tags(pp, _metadata(credit), {}) == []

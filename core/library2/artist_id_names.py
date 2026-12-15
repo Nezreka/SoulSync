@@ -85,20 +85,41 @@ def _keys(name: Any) -> Set[str]:
     "The" off, discogs' namesake number off, quotes and punctuation out,
     "&"/"and" one, spacing aside, "!" and "$" as themselves and as "i"/"s"
     (P!nk, Ke$ha)"""
-    from core.text.normalize import credit_name_key
+    import unicodedata
+
+    from core.text.normalize import artist_name_key
     text = _DISCOGS_NUMBER.sub("", str(name or "").strip())
-    base = credit_name_key(text)
+    decomposed = unicodedata.normalize("NFKD", artist_name_key(text))
+    base = " ".join("".join(ch for ch in decomposed if not unicodedata.combining(ch)).split())
+    variants = [base]
+    if re.search(r"[^\W\d_]", base):
+        # "!" and "$" read as letters only beside letters: "!!!" is not "III"
+        variants.append(base.replace("!", "i").replace("$", "s"))
     out: Set[str] = set()
-    for variant in (base, base.replace("!", "i").replace("$", "s")):
+    for variant in variants:
         v = _AND.sub(" and ", variant)
         v = re.sub(r"[^\w\s]", " ", v)
         v = " ".join(v.split())
-        if v.startswith("the "):
-            v = v[4:]
+        # a leading article off only when a name is left that isn't one:
+        # "The The" is not "The"
+        m = re.match(r"(?:the|a)\s+(.+)$", v)
+        if m and m.group(1) not in ("the", "a"):
+            v = m.group(1)
         if v:
             out.add(v)
             out.add(v.replace(" ", ""))
     return out
+
+
+# words that make a name another artist's, however close the rest:
+# "Hank Williams Jr.", "Lea Salonga Tribute"
+_MARKERS = frozenset({"jr", "sr", "junior", "senior", "ii", "iii", "iv", "tribute", "karaoke",
+                      "cover", "covers", "instrumental"})
+
+
+def distinct_markers(name: Any) -> Set[str]:
+    words = re.findall(r"[a-z]+", _fold(name))
+    return {w for w in words if w in _MARKERS}
 
 
 def _aliases_named(conn, name: Any) -> Set[str]:
@@ -273,15 +294,19 @@ def belongs_elsewhere(conn, holder_name: Any, provider: Any, provider_id: Any,
     one that agrees; each is only weighed as possible proof.
 
     Proof is a name that is a production's group credit while the holder
-    isn't one, another library artist so called holding the same id, or one
-    of the provider's credit lists naming the two apart."""
+    isn't one, or one of the provider's credit lists naming the two apart.
+    Two library rows sharing one id is no proof (a user's "mgk" beside a
+    stray "Machine Gun Kelly", a renamed "Ye"): that is the duplicate merge's
+    to settle. An alias row (``canonical_artist_id``) is its group: what
+    the group's other names could be counts as the holder's."""
     provider = str(provider or "").strip().lower()
     names = [str(n).strip() for n in names or () if str(n or "").strip()]
     download = [str(n).strip() for n in download_names or () if str(n or "").strip()]
     holder_name = str(holder_name or "")
     if not provider_id or not _fold(holder_name) or not (names or download):
         return None
-    if any(could_be(n, holder_name, conn) for n in names):
+    holder_names = [holder_name] + _alias_group_names(conn, holder_id)
+    if any(could_be(n, h, conn) for n in names for h in holder_names):
         return None
     if is_ensemble_credit(holder_name):
         return None             # a cast row holding a cast id, spelled its own way
@@ -290,14 +315,28 @@ def belongs_elsewhere(conn, holder_name: Any, provider: Any, provider_id: Any,
         if is_ensemble_credit(n):
             return n
     if conn is not None and provider and candidates:
-        for other_id, other_name in _holders(conn, provider, str(provider_id)):
-            if other_id != holder_id and any(names_agree(n, other_name, conn) for n in candidates) \
-                    and not names_agree(other_name, holder_name, conn):
-                return other_name
         apart = _credited_apart(conn, provider, str(provider_id), holder_name)
-        if apart:
+        if apart and not any(could_be(apart, h, conn) for h in holder_names):
             return apart
     return None
+
+
+def _alias_group_names(conn, artist_id: Optional[int]) -> List[str]:
+    """the other names of an artist's alias group (``canonical_artist_id``
+    either way): the same artist under another row"""
+    if conn is None or artist_id is None:
+        return []
+    try:
+        row = conn.execute("SELECT COALESCE(canonical_artist_id, id) FROM lib2_artists WHERE id=?",
+                           (int(artist_id),)).fetchone()
+        if row is None:
+            return []
+        root = int(row[0])
+        return [str(r[0]) for r in conn.execute(
+            "SELECT name FROM lib2_artists WHERE (id = ? OR canonical_artist_id = ?) AND id <> ?",
+            (root, root, int(artist_id))) if r[0]]
+    except Exception:  # noqa: BLE001 - no alias column, no group
+        return []
 
 
 def id_fits_name(conn, name: Any, provider: Any, provider_id: Any,
@@ -401,7 +440,9 @@ def id_names_fit_credits(id_names: Iterable[Any], credits: Iterable[Any], *,
 
     def fits(name: str) -> bool:
         spellings = [name] + ([swap[_fold(name)]] if swap.get(_fold(name)) else [])
-        return any(could_be(s, c) for s in spellings for c in pool)
+        # "Hank Williams" is not "Hank Williams Jr.", a tribute act not the act
+        return any(could_be(s, c) and distinct_markers(s) == distinct_markers(c)
+                   for s in spellings for c in pool)
 
     for name in names:
         if fits(name):
@@ -437,7 +478,6 @@ _asked: Dict[tuple, float] = {}
 # the full pass (group credit ids, shared ids) runs at most this often from
 # the sweep; the twin check every time
 FULL_INTERVAL = 24 * 3600.0
-_last_full: Dict[str, float] = {}
 
 
 def _row_ids(spotify_id: Any, musicbrainz_id: Any, external_ids: Any) -> Dict[str, str]:
@@ -518,13 +558,6 @@ def _twin_groups(conn) -> List[List[Any]]:
     return groups
 
 
-def _db_key(conn) -> str:
-    try:
-        return str(conn.execute("PRAGMA database_list").fetchone()[2] or "")
-    except Exception:  # noqa: BLE001
-        return ""
-
-
 def heal_misnamed_artist_ids(conn, *, fetch_name: Optional[Callable[[str, str], Optional[str]]] = None,
                              fetch_limit: int = FETCH_LIMIT, full: bool = True,
                              should_stop: Optional[Callable[[], bool]] = None) -> Dict[str, Any]:
@@ -537,7 +570,8 @@ def heal_misnamed_artist_ids(conn, *, fetch_name: Optional[Callable[[str, str], 
          (at most ``fetch_limit`` asks a run, each remembered for a day).
       2. ``full`` only: every id the library knows as a production's group
          credit, on whichever artist holds it.
-      3. ``full`` only: ids two library artists share.
+    Two rows sharing one id are left to the duplicate merge: that is no
+    proof either way.
 
     Everything is read first; the strips are written at the end in one go,
     so the write lock is never held through the reads. A track the stripped
@@ -548,7 +582,7 @@ def heal_misnamed_artist_ids(conn, *, fetch_name: Optional[Callable[[str, str], 
     "artist_ids", "tracks", "files", "tracks_left", "stopped"}``; the caller
     commits, and the next duplicate merge folds the twins."""
     stats: Dict[str, Any] = {"stripped": 0, "artist_ids": [], "tracks": 0, "files": 0,
-                             "tracks_left": 0, "stopped": False}
+                             "tracks_left": 0, "albums": 0, "stopped": False}
     fetched = {"n": 0}
     memo: Dict[tuple, List[str]] = {}
     pending: Dict[tuple, tuple] = {}
@@ -603,43 +637,43 @@ def heal_misnamed_artist_ids(conn, *, fetch_name: Optional[Callable[[str, str], 
                 judge(holder_id, holder_name, provider, provider_id, ask=False)
         if stop():
             return stats
-        # 3. ids two library artists share
-        for provider in _PROVIDERS:
-            if stop():
-                return stats
-            try:
-                expr = _holders_sql(provider).replace(" = ?", "")
-                shared = conn.execute(
-                    f"SELECT {expr} FROM lib2_artists WHERE {expr} IS NOT NULL AND {expr} <> '' "  # noqa: S608 - fixed map
-                    f"GROUP BY {expr} HAVING COUNT(*) > 1").fetchall()
-            except Exception as exc:  # noqa: BLE001
-                logger.debug("shared %s ids not read: %s", provider, exc)
-                continue
-            for (provider_id,) in shared:
-                for holder_id, holder_name in _holders(conn, provider, str(provider_id)):
-                    judge(holder_id, holder_name, provider, str(provider_id), ask=False)
 
-    # every read done: the writes, together
-    relinks: List[tuple] = []
+    # every read done: the writes. each strip and its relink are one unit,
+    # so a failure can't leave an id gone with its tracks still misfiled
+    moved: List[int] = []
     for (holder_id, provider), (holder_name, provider_id, whose) in pending.items():
         if _locked(conn, holder_id):
             continue
-        _strip_id(conn, holder_id, provider)
+        conn.execute("SAVEPOINT misnamed_artist_id")
+        try:
+            _strip_id(conn, holder_id, provider)
+            got, left, albums = [], 0, 0
+            if is_ensemble_credit(whose):
+                # only a group credit's id says whose the tracks are; two rows
+                # sharing an id say nothing about any one track
+                got, left = _relink_tracks(conn, holder_id, holder_name, provider, provider_id, whose)
+                albums = _relink_albums(conn, holder_id, holder_name, provider, provider_id, whose)
+            conn.execute("RELEASE SAVEPOINT misnamed_artist_id")
+        except Exception as exc:  # noqa: BLE001 - this one stays as it was, the rest go on
+            conn.execute("ROLLBACK TO SAVEPOINT misnamed_artist_id")
+            conn.execute("RELEASE SAVEPOINT misnamed_artist_id")
+            logger.warning("[Artist Id] %s id %s on #%s left as it was: %s",
+                           provider, provider_id, holder_id, exc)
+            continue
         stats["stripped"] += 1
         if holder_id not in stats["artist_ids"]:
             stats["artist_ids"].append(holder_id)
+        stats["albums"] = stats.get("albums", 0) + albums
+        stats["tracks_left"] += left
+        moved += got
         logger.info("[Artist Id] took %s id %s off %r (#%s): it is %r", provider, provider_id,
                     holder_name, holder_id, whose)
-        relinks.append((holder_id, holder_name, provider, provider_id, whose))
-    moved: List[int] = []
-    for holder_id, holder_name, provider, provider_id, whose in relinks:
-        got, left = _relink_tracks(conn, holder_id, holder_name, provider, provider_id, whose)
-        moved += got
-        stats["tracks_left"] += left
     stats["tracks"] = len(moved)
     if moved:
         from core.library2.various_artists_guard import queue_findings_followup
         stats["files"] = queue_findings_followup(conn, moved, reason="misnamed_artist_id")
+    if full:
+        _mark_full_pass(conn)
     if stats["stripped"]:
         logger.info("[Artist Id] took %d provider ids off artists they aren't; %d tracks back "
                     "to their own artist, %d left as they are", stats["stripped"],
@@ -676,7 +710,8 @@ def _relink_tracks(conn, holder_id: int, holder_name: str, provider: str, provid
                 locks.blocks_track(track_id, "metadata", "Artist id name check", conn=conn):
             left += 1
             continue
-        target = _artist_for(conn, whose, {int(holder_id)})
+        own = _own_credit(conn, track_id, credits, provider_id, holder_name) or whose
+        target = _artist_for(conn, own, {int(holder_id)})
         if conn.execute("SELECT 1 FROM lib2_track_artists WHERE track_id=? AND artist_id=?",
                         (track_id, target)).fetchone():
             conn.execute("DELETE FROM lib2_track_artists WHERE track_id=? AND artist_id=?",
@@ -688,20 +723,95 @@ def _relink_tracks(conn, holder_id: int, holder_name: str, provider: str, provid
                          (target, track_id, holder_id))
         moved.append(track_id)
         logger.info("[Artist Id] track %s was filed under %r by %r's id; back to %r",
-                    track_id, holder_name, whose, whose)
+                    track_id, holder_name, whose, own)
     return moved, left
 
 
-def sweep_heal(conn, *, fetch_name=None) -> Dict[str, Any]:
+def _own_credit(conn, track_id: int, credits: List[tuple], provider_id: str,
+                holder_name: str) -> Optional[str]:
+    """the artist a track is by: its own track artist, else the first person
+    its provider credit list names (a cast's song sung by Donny Osmond is
+    his), else None for the group credit itself"""
+    try:
+        row = conn.execute("SELECT track_artist FROM lib2_tracks WHERE id=?", (int(track_id),)).fetchone()
+    except Exception:  # noqa: BLE001 - no track_artist column
+        row = None
+    credit = str(row[0] or "").strip() if row else ""
+    if credit and not could_be(credit, holder_name, conn) and not is_ensemble_credit(credit):
+        return credit
+    for name, pid in credits:
+        if str(pid or "") != str(provider_id) and name and not is_ensemble_credit(name) \
+                and not could_be(name, holder_name, conn):
+            return str(name)
+    return None
+
+
+def _relink_albums(conn, holder_id: int, holder_name: str, provider: str, provider_id: str,
+                   whose: str) -> int:
+    """albums filed under ``holder_id`` whose own provider credit list names
+    the stripped id's group credit and not the holder: filed under it"""
+    from core.library2 import locks
+    from core.library2.various_artists_guard import _artist_for
+    count = 0
+    try:
+        albums = [int(r[0]) for r in conn.execute(
+            "SELECT id FROM lib2_albums WHERE primary_artist_id = ?", (int(holder_id),))]
+    except Exception:  # noqa: BLE001
+        return 0
+    for album_id in albums:
+        credits = conn.execute(
+            "SELECT name, source_artist_id FROM lib2_provider_credits "
+            "WHERE entity_type = 'album' AND entity_id = ? AND source = ?",
+            (album_id, provider)).fetchall()
+        if not any(str(pid or "") == str(provider_id) for _n, pid in credits) or \
+                any(could_be(n, holder_name, conn) for n, _pid in credits) or \
+                locks.blocks("album", album_id, "metadata", "Artist id name check", conn=conn):
+            continue
+        target = _artist_for(conn, whose, {int(holder_id)})
+        conn.execute("UPDATE lib2_albums SET primary_artist_id=?, updated_at=CURRENT_TIMESTAMP WHERE id=?",
+                     (target, album_id))
+        try:
+            conn.execute("UPDATE lib2_album_artists SET artist_id=? WHERE album_id=? AND artist_id=? "
+                         "AND NOT EXISTS (SELECT 1 FROM lib2_album_artists WHERE album_id=? AND artist_id=?)",
+                         (target, album_id, holder_id, album_id, target))
+        except Exception:  # noqa: BLE001,S110 - no album credit junction
+            pass
+        count += 1
+        logger.info("[Artist Id] album %s was filed under %r by %r's id; back to %r",
+                    album_id, holder_name, whose, whose)
+    return count
+
+
+_FULL_MARK = "misnamed_artist_ids_full_pass"
+
+
+def _mark_full_pass(conn) -> None:
+    """when the full pass last ran, kept in the database so a restart's
+    startup pass and the sweep don't both run it"""
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS lib2_upgrade_repairs "
+                     "(name TEXT PRIMARY KEY, applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)")
+        conn.execute("INSERT OR REPLACE INTO lib2_upgrade_repairs(name, applied_at) "
+                     "VALUES(?, CURRENT_TIMESTAMP)", (_FULL_MARK,))
+    except Exception as exc:  # noqa: BLE001 - the next sweep just runs it again
+        logger.debug("full pass time not kept: %s", exc)
+
+
+def _full_pass_due(conn) -> bool:
+    try:
+        row = conn.execute(
+            "SELECT 1 FROM lib2_upgrade_repairs WHERE name=? AND applied_at > datetime('now', ?)",
+            (_FULL_MARK, f"-{int(FULL_INTERVAL)} seconds")).fetchone()
+        return row is None
+    except Exception:  # noqa: BLE001 - no table yet: never ran
+        return True
+
+
+def sweep_heal(conn, *, fetch_name=None, should_stop=None) -> Dict[str, Any]:
     """the library sweep's run: the twin check every time, the full pass at
-    most once a day per database"""
-    key = _db_key(conn)
-    now = time.monotonic()
-    full = now - _last_full.get(key, -FULL_INTERVAL) >= FULL_INTERVAL
-    stats = heal_misnamed_artist_ids(conn, fetch_name=fetch_name, full=full)
-    if full and not stats.get("stopped"):
-        _last_full[key] = now
-    return stats
+    most once a day per database (the time is kept in the database)"""
+    return heal_misnamed_artist_ids(conn, fetch_name=fetch_name, full=_full_pass_due(conn),
+                                    should_stop=should_stop)
 
 
 def deezer_artist_name(provider: str, provider_id: str) -> Optional[str]:
@@ -721,6 +831,6 @@ def deezer_artist_name(provider: str, provider_id: str) -> Optional[str]:
     return str(info.get("name") or "").strip() or None
 
 
-__all__ = ["FETCH_LIMIT", "belongs_elsewhere", "could_be", "deezer_artist_name", "download_id_names",
+__all__ = ["FETCH_LIMIT", "belongs_elsewhere", "could_be", "deezer_artist_name", "distinct_markers", "download_id_names",
            "heal_misnamed_artist_ids", "holder_fits_credit", "id_fits_name", "id_names_fit_credits",
            "is_ensemble_credit", "names_agree", "stored_id_names", "sweep_heal"]

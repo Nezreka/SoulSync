@@ -2170,6 +2170,7 @@ def reconcile_unmapped_native_artists(
     cooldown_hours: Optional[float] = None,
     combined_only: bool = False,
     sweep: bool = True,
+    should_stop: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """Resolve every still-unmapped artist by name (the backlog healer).
 
@@ -2208,7 +2209,7 @@ def reconcile_unmapped_native_artists(
         try:
             from core.library2.artist_id_names import deezer_artist_name, sweep_heal
             # the twin check each sweep, the full pass once a day
-            misnamed = sweep_heal(conn, fetch_name=deezer_artist_name)
+            misnamed = sweep_heal(conn, fetch_name=deezer_artist_name, should_stop=should_stop)
             conn.commit()
             released["artist_ids"] = list(dict.fromkeys(
                 list(released.get("artist_ids") or []) + misnamed["artist_ids"]))

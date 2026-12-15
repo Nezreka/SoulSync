@@ -895,6 +895,7 @@ def drop_misfit_artist_id_tags(pp: dict, metadata: dict, context: Optional[dict]
     to the credits by name already. Returns the tags changed."""
     from core.library2.artist_id_names import (
         could_be,
+        distinct_markers,
         download_id_names,
         id_names_fit_credits,
         is_ensemble_credit,
@@ -930,7 +931,10 @@ def drop_misfit_artist_id_tags(pp: dict, metadata: dict, context: Optional[dict]
                   if isinstance(c, str) and c.strip()
                   and not any(could_be(c, mine) for mine in credits)]
         proof = next((n for n in names if is_ensemble_credit(n)
-                      or any(names_agree(n, other) for other in others)), None)
+                      or any(names_agree(n, other) for other in others)
+                      # the act's "Jr." or a tribute to it: someone else
+                      or any(could_be(n, c) and distinct_markers(n) != distinct_markers(c)
+                             for c in credits)), None)
         if not proof:
             continue            # spelled another way: not proof, the id stays
         own = next((pid for pid, name in choices.get(tag, ())
