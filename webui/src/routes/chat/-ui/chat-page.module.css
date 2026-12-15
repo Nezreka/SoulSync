@@ -218,3 +218,34 @@
   justify-content: flex-end;
   margin-bottom: 10px;
 }
+
+/* the Watch Together picker: chat.js made each result a div role=button
+   with buttons nested inside. here the card holds a real pick button (the
+   poster, title and meta, in the card's own row) and Start now beside it;
+   the season/episode row wraps under both */
+.watchCard {
+  flex-wrap: wrap;
+}
+
+.watchPick {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+  flex: 1 1 0;
+  min-width: 0;
+  border: none;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.watchNow {
+  align-self: center;
+}
+
+.watchSe {
+  flex-basis: 100%;
+}

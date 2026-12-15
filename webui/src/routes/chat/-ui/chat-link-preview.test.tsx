@@ -126,6 +126,10 @@ describe('in the room', () => {
       leaveRoom: vi.fn(async () => ({ ok: true })),
       jukeboxResolve: vi.fn(async () => ({ results: [] })),
       jukeboxRadio: vi.fn(async () => ({ query: null })),
+      watchLibrary: vi.fn(async () => ({ results: [] })),
+      watchOwned: vi.fn(async () => ({ owned: {}, art: {} })),
+      watchPlayable: vi.fn(async () => ({ verdict: 'yes' })),
+      watchGrab: vi.fn(async () => ({ success: true })),
       metaSearch: vi.fn(async () => ({})),
     };
     return a as unknown as ChatApi;

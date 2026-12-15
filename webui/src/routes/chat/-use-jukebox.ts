@@ -64,8 +64,16 @@ export function useJukebox(o: {
   canSend: boolean;
   api: Pick<ChatApi, 'protocol' | 'jukeboxResolve' | 'jukeboxRadio'>;
   toast: (m: string, t?: 'success' | 'error' | 'info') => void;
+  /** a bus event went out: fetch the room so its echo shows now */
+  onSent?: () => void;
+  /** tuning in: one pair of ears, so a watch party we're in stops */
+  onTuneIn?: () => void;
 }) {
   const { room, inRoom, events, users, selfName, canSend, api, toast } = o;
+  const onSentRef = useRef(o.onSent);
+  onSentRef.current = o.onSent;
+  const onTuneInRef = useRef(o.onTuneIn);
+  onTuneInRef.current = o.onTuneIn;
   const cp = chatProtocol();
   const [open, setOpen] = useState(false);
   const [tunedIn, setTunedIn] = useState(false);
@@ -112,6 +120,8 @@ export function useJukebox(o: {
       if (!room || !canSend) return false;
       try {
         await api.protocol(room, p as { k: string });
+        // the echo folds in at once, not at the next poll
+        onSentRef.current?.();
         return true;
       } catch {
         return false;
@@ -342,6 +352,7 @@ export function useJukebox(o: {
   // ── what the panel does ──────────────────────────────────────────────
   const tuneIn = useCallback(() => {
     if (!room || !stRef.current.now) return;
+    onTuneInRef.current?.();
     tunedRoom.current = room;
     setTunedIn(true);
     void send({ k: 'jbx.tune', on: 1 });

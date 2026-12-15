@@ -39,6 +39,7 @@ export interface ChatProtocolModule {
   nextTrack?: (st: import('./-chat.jukebox').JbxState) => import('./-chat.jukebox').JbxTrack | null;
   reduceTuned?: (events: ChatProtocolEvent[]) => Record<string, 1>;
   electCoordinator?: (names: string[]) => string | null;
+  reduceWatch?: (events: ChatProtocolEvent[]) => import('./-chat.watch').WatchState;
   parseProtocol: (env: { p: unknown }) => { k: string; [key: string]: unknown } | null;
   isModerator: (name: string) => boolean;
   reduceHidden: (events: ChatProtocolEvent[]) => Record<string, true>;

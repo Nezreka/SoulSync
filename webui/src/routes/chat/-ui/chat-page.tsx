@@ -47,6 +47,7 @@ import { availableCommands, SHRUG } from '../-chat.slash';
 import { problemShown, reconnecting } from '../-chat.store';
 import { store, useChat, type UseChatOptions } from '../-use-chat';
 import { useJukebox } from '../-use-jukebox';
+import { useWatch } from '../-use-watch';
 import { ChatShareBrowser } from './chat-browse';
 import { ChatComposer, setDraft, type ChatComposerHandle } from './chat-composer';
 import { JukeboxBar, JukeboxPanel, JukeboxSearch } from './chat-jukebox';
@@ -61,6 +62,7 @@ import { JukeboxAdd } from './chat-text';
 import { uploadedMeta } from './chat-tools';
 import { ChatUserCard } from './chat-user-card';
 import { ChatWanted } from './chat-wanted';
+import { WatchCard, WatchPicker } from './chat-watch';
 
 function toast(message: string, type: 'success' | 'error' | 'warning' | 'info' = 'success') {
   (globalThis as { showToast?: (m: string, t?: string) => void }).showToast?.(message, type);
@@ -163,7 +165,24 @@ export function ChatView(props: {
     canSend: state.canSend,
     api: shareApi,
     toast,
+    onTuneIn: () => leaveParty.current(),
+    onSent: () => void actions.refresh(),
   });
+  const watch = useWatch({
+    room: busRoom.current || null,
+    inRoom: isRoom,
+    events: state.protocol,
+    selfName,
+    canSend: state.canSend,
+    isMod: !!chatProtocol()?.isModerator(selfName),
+    api: shareApi,
+    toast,
+    onJoin: jb.tuneOut,
+    onSent: () => void actions.refresh(),
+  });
+  const leaveParty = useRef<() => void>(() => undefined);
+  leaveParty.current = watch.leave;
+  const [watchPicker, setWatchPicker] = useState(false);
   // a 🎵 chip on a YouTube link: its real title (one oEmbed lookup), then the queue
   const { pick: jbPick, resolve: jbResolve } = jb;
   const jukeboxAdd = useCallback(
@@ -862,6 +881,7 @@ export function ChatView(props: {
           />
         </div>
       ) : null}
+      {watchPicker ? <WatchPicker w={watch} onClose={() => setWatchPicker(false)} /> : null}
       {jbxPicker ? (
         <JukeboxSearch jb={jb} initial={jbxPicker} onClose={() => setJbxPicker(null)} />
       ) : null}
@@ -1242,6 +1262,16 @@ export function ChatView(props: {
                 ♫ Jukebox
               </button>
             ) : null}
+            {isRoom && state.canSend ? (
+              <button
+                type="button"
+                className="chat-filter-btn"
+                title="Watch Together: nominate something, the room votes, owners watch together"
+                onClick={() => setWatchPicker(true)}
+              >
+                🎬 Watch Together
+              </button>
+            ) : null}
             {isRoom ? (
               <button
                 type="button"
@@ -1439,6 +1469,13 @@ export function ChatView(props: {
               canSend={state.canSend}
               selfName={selfName}
               shown={jb.open && isRoom}
+            />
+            <WatchCard
+              w={watch}
+              canSend={state.canSend}
+              selfName={selfName}
+              isMod={!!chatProtocol()?.isModerator(selfName)}
+              onNominate={() => setWatchPicker(true)}
             />
             {state.users.length ? (
               <aside className="chat-users" aria-label="People in the room">

@@ -168,6 +168,30 @@ export const chatApi = {
       apiClient.post('chat/jukebox/radio', { json: { title, avoid }, timeout: 30_000 }),
       'Auto-DJ found nothing',
     ),
+  /** Watch Together: titles in OUR video library (it runs on what someone can press play on) */
+  watchLibrary: (q: string) =>
+    call<{ results?: import('./-chat.watch').LibraryResult[] }>(
+      apiClient.get('video/watch/library', { searchParams: { q }, timeout: 20_000 }),
+      'Search failed, try again.',
+    ),
+  /** which of these our library has (403: a profile with no video side) */
+  watchOwned: (items: Record<string, unknown>[]) =>
+    call<{ owned?: Record<string, boolean>; art?: Record<string, string> }>(
+      apiClient.post('video/watch/owned', { json: { items } }),
+      'Could not check your library',
+    ),
+  /** will our copy play in this browser, and why not */
+  watchPlayable: (params: URLSearchParams) =>
+    call<import('./-chat.watch').PlayVerdict>(
+      apiClient.get('video/watch/playable', { searchParams: params }),
+      'Could not check that file',
+    ),
+  /** send a title we don't have to the video wishlist, and search now */
+  watchGrab: (p: Record<string, unknown>) =>
+    call<{ success?: boolean; error?: string }>(
+      apiClient.post('video/watch/grab', { json: p }),
+      'Grab failed. Is the video side set up?',
+    ),
   /** metadata search for a Wanted card (the app's enhanced search; one source, or all) */
   metaSearch: (query: string, source: string) =>
     call<Record<string, unknown>>(

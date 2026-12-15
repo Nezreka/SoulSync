@@ -65,6 +65,10 @@ function renderAs(self: string, protocol: ChatProtocolEvent[]) {
     leaveRoom: vi.fn(async () => ({ ok: true })),
     jukeboxResolve: vi.fn(async () => ({ results: [] })),
     jukeboxRadio: vi.fn(async () => ({ query: null })),
+    watchLibrary: vi.fn(async () => ({ results: [] })),
+    watchOwned: vi.fn(async () => ({ owned: {}, art: {} })),
+    watchPlayable: vi.fn(async () => ({ verdict: 'yes' })),
+    watchGrab: vi.fn(async () => ({ success: true })),
     metaSearch: vi.fn(async () => ({})),
   };
   render(<ChatView options={{ api: api as unknown as ChatApi, pollMs: 0 }} />);
