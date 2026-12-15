@@ -517,19 +517,25 @@ def _import_titles(db, dl) -> list:
         return []
     if kind not in ("movie", "episode"):
         return []
-    titles = ctx.get("titles")
-    if titles:
-        return list(titles)
-    primary = ctx.get("title") or dl.get("title")
+    titles = list(ctx.get("titles") or [])
+    primary = ctx.get("title") or dl.get("title") or (titles[0] if titles else None)
     if not primary:
-        return []
+        return titles
     try:
         from core.automation.handlers.video_process_wishlist import _acceptable_titles
-        return _acceptable_titles(primary, "movie" if kind == "movie" else "show",
-                                  tmdb_id, season)
+        known = _acceptable_titles(primary, "movie" if kind == "movie" else "show",
+                                   tmdb_id, season)
     except Exception:   # noqa: BLE001 - same
         logger.debug("import titles unavailable for %s", dl.get("id"), exc_info=True)
-        return [primary]
+        known = [primary]
+    if not titles:
+        return known
+    # the search's list, plus every name TMDB knows the title by (its
+    # translations, its aliases). a french pack tags its files with the
+    # french name ('La Legende de Vox Machina S01E02'), and with only the
+    # search's names every episode was refused as another show (#2755)
+    seen = {str(t).lower() for t in titles}
+    return titles + [t for t in known if str(t).lower() not in seen]
 
 
 def keep_probe(db, dest_path, probe_info) -> None:
@@ -2328,6 +2334,29 @@ def settle_outcome(db, dl, upd) -> None:
         _publish_terminal(dl, upd, owners)     # event triggers (completed/upgrade/import-failed)
 
 
+# rows a hand placement is importing right now (api/video/manual_import,
+# #2755): status 'importing' with import_phase 'placing'. the request's own
+# thread owns them; the poll below leaves them alone
+hand_placing: set = set()
+hand_placing_lock = threading.Lock()
+
+
+def _release_stranded_placements(db, rows) -> None:
+    """a hand placement a restart cut off: its thread is gone. the files are
+    still where they were, so the row goes back to Needs a hand."""
+    for d in rows:
+        if d.get("import_phase") != "placing" or d.get("status") != "importing":
+            continue
+        with hand_placing_lock:
+            if d.get("id") in hand_placing:
+                continue
+        try:
+            db.update_video_download(d["id"], status="import_failed", import_phase=None,
+                                     error="Placing it was interrupted, place it again")
+        except Exception:   # noqa: BLE001 - tried again next tick
+            logger.debug("couldn't release placement %s", d.get("id"), exc_info=True)
+
+
 def _tick(db) -> bool:
     """Poll the non-YouTube active downloads once. Returns True when any row
     was in flight (the caller keeps the fast poll cadence), False when the
@@ -2340,6 +2369,9 @@ def _tick(db) -> bool:
     too). _recover_youtube by contrast reports only its own actions
     (recovered / started), so _run ORs the two."""
     all_active = db.get_active_video_downloads()
+    _release_stranded_placements(db, all_active)
+    # a pack being placed by hand is its request thread's, never this poll's
+    all_active = [d for d in all_active if d.get("import_phase") != "placing"]
     # Re-adopt any 'searching' row whose requery thread is gone (its state is in-memory,
     # so a restart/crash mid-requery would otherwise strand it forever — _tick skips
     # 'searching'). _spawn_requery is a no-op if a thread is already running.
