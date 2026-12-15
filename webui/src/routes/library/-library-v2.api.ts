@@ -3151,6 +3151,8 @@ export interface SourceSearchResult {
   } | null;
   /** The download pipeline's verdict on this hit, for a library-entity search. */
   decision?: CandidateDecision;
+  /** The exact track a pasted Tidal/Qobuz/Deezer link names (#932, #2751). */
+  linked?: boolean;
 }
 
 /** Rank a search result's quality for sorting/picking (lossless hi-res >

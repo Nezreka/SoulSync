@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { HttpResponse, http, server } from '@/test/msw';
@@ -1466,4 +1466,86 @@ describe('library v2 interactive grab', () => {
     expect(grabs[1]).not.toHaveProperty('name');
     expect(grabs[1]).not.toHaveProperty('artist');
   });
+
+  it.each([
+    ['wishlist', { wishlistTrackId: 'w-9' }, '/api/wishlist/inspect/download'],
+    ['task', { downloadTaskId: 't-9' }, '/api/downloads/task/t-9/download-candidate'],
+    [
+      'request',
+      { requestPick: { profileId: 3, trackId: '9' } },
+      '/api/requests/music/pick/download',
+    ],
+  ] as const)(
+    'a pasted link shows its exact track first, marked, and a %s pick downloads that track',
+    async (_kind, context, grabUrl) => {
+      const grabs: Record<string, unknown>[] = [];
+      const linked = {
+        result_type: 'track',
+        source: 'deezer',
+        username: 'deezer_dl',
+        filename: '3135556||Mazzy Star - Fade Into You (Remix)',
+        title: 'Fade Into You (Remix)',
+        artist: 'Mazzy Star',
+        quality: 'mp3',
+        bitrate: 128,
+        size: 3_000_000,
+        linked: true,
+        // the link is what was asked for: shown on top even when filtered
+        decision: {
+          accepted: false,
+          code: 'version_conflict',
+          stage: 'version',
+          detail: 'remix',
+          score: 0.6,
+        },
+      };
+      const better = {
+        ...linked,
+        filename: '1||Mazzy Star - Fade Into You',
+        title: 'Fade Into You',
+        quality: 'flac',
+        bitrate: 1411,
+        size: 30_000_000,
+        linked: false,
+        decision: { accepted: true, code: 'accepted', stage: 'decision', detail: '', score: 0.99 },
+      };
+      const reply = () => HttpResponse.json({ results: [better, linked] });
+      server.use(
+        http.get('/api/search/sources', () =>
+          HttpResponse.json({
+            mode: 'soulseek',
+            sources: [{ name: 'soulseek', display_name: 'Soulseek' }],
+          }),
+        ),
+        http.post('/api/search', reply),
+        http.post('/api/requests/music/pick/search', reply),
+        http.post(grabUrl, async ({ request }) => {
+          grabs.push((await request.json()) as Record<string, unknown>);
+          return HttpResponse.json({ success: true });
+        }),
+      );
+      window.showConfirmDialog = vi.fn(async () => true);
+
+      render(
+        <QueryClientProvider client={createTestQueryClient()}>
+          <InteractiveSearchModal
+            canWrite
+            initialQuery="Mazzy Star"
+            onClose={vi.fn()}
+            {...context}
+          />
+        </QueryClientProvider>,
+      );
+
+      const badge = await screen.findByText('Linked track');
+      const rows = screen.getAllByRole('row').slice(1);
+      expect(rows[0]).toContainElement(badge);
+      expect(rows[0]).toHaveTextContent('Fade Into You (Remix)');
+      expect(rows[1]).toHaveTextContent('Fade Into You');
+      fireEvent.click(within(rows[0]).getByRole('button', { name: 'Download' }));
+      await waitFor(() => expect(grabs).toHaveLength(1));
+      expect(JSON.stringify(grabs[0])).toContain('3135556||Mazzy Star - Fade Into You (Remix)');
+      delete window.showConfirmDialog;
+    },
+  );
 });

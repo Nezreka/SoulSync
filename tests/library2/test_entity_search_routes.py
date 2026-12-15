@@ -159,7 +159,7 @@ def test_wishlist_track_search_returns_verdicts_and_404_when_absent(env, monkeyp
     assert resp.status_code == 200, resp.get_data(as_text=True)
     body = resp.get_json()
     assert body['target'] == {'title': 'Fade Into You', 'album': 'So Tonight That I Might See',
-                              'artists': ['Mazzy Star']}
+                              'artists': ['Mazzy Star'], 'duration_ms': 238_000}
     verdicts = {row['username']: row['decision'] for row in body['results']}
     assert verdicts['alice']['accepted'] is True
     assert verdicts['bob']['accepted'] is False and verdicts['bob']['code'] == 'version_conflict'
@@ -215,8 +215,27 @@ def test_an_unchanged_retype_leaves_the_song_as_it_is(env, monkeypatch):  # noqa
     assert 'note' not in body
 
 
+def _deezer_hit(track_id, title, **over):
+    return _hit(username='deezer_dl', filename=f'{track_id}||Mazzy Star - {title}', title=title,
+                _source_metadata={'source': 'deezer', 'track_id': str(track_id)}, **over)
+
+
 def test_a_pasted_link_searches_its_own_source_for_what_it_names(env, monkeypatch):  # noqa: F811
-    deezer = _Source(lambda: [_hit(username='deezer_dl')])
+    """#932 kept (#2751): the exact track the link names goes first, marked,
+    over the source's own search results, and isn't shown twice."""
+    exact = _deezer_hit(3135556, 'Fade Into You (2010 Remaster)')
+
+    class _Deezer(_Source):
+        def get_track_result(self, track_id):
+            fetched.append(track_id)
+            return exact
+
+    fetched = []
+    deezer = _Deezer(lambda: [
+        _deezer_hit(999, 'Fade Into You'),
+        # the same track found by text, under a thinner name: shown once, as fetched
+        _deezer_hit(3135556, 'Fade Into You', bitrate=128, quality='mp3'),
+    ])
     asked = []
 
     class _Orch:
@@ -238,15 +257,46 @@ def test_a_pasted_link_searches_its_own_source_for_what_it_names(env, monkeypatc
         'download_task_id': 'linked-t', 'name': 'https://www.deezer.com/en/track/3135556'}).get_json()
 
     assert resolved == [('deezer', '3135556', 'track', 'Fade Into You')]
+    assert fetched == ['3135556']
     assert body['queries'] == ['Mazzy Star Fade Into You']
     assert deezer.queries == ['Mazzy Star Fade Into You'] and set(asked) == {'deezer'}
+    rows = body['results']
+    assert [(r['filename'], r.get('linked', False)) for r in rows] == [
+        ('3135556||Mazzy Star - Fade Into You (2010 Remaster)', True),
+        ('999||Mazzy Star - Fade Into You', False),
+    ]
     # still judged against the song the task is for
-    assert body['results'][0]['decision']['accepted'] is True
+    assert rows[0]['decision']['accepted'] is True
 
     monkeypatch.setattr(web_server, '_list_available_download_sources', lambda: ('soulseek', []))
     resp = env['client'].post('/api/search', json={
         'download_task_id': 'linked-t', 'name': 'https://www.deezer.com/en/track/3135556'})
     assert resp.status_code == 400 and "isn't connected" in resp.get_json()['error']
+
+
+def test_a_link_the_source_cant_fetch_still_puts_its_track_first(env, monkeypatch):  # noqa: F811
+    tidal = _Source(lambda: [
+        _deezer_hit(7, 'Fade Into You', size=40_000_000, bitrate=1411),
+        _deezer_hit(42, 'Fade Into You', size=10_000_000, bitrate=320, quality='mp3'),
+    ])
+
+    class _Orch:
+        def client(self, name):
+            return tidal if name == 'tidal' else None
+
+    monkeypatch.setattr(web_server, 'download_orchestrator', _Orch())
+    monkeypatch.setattr(web_server, '_list_available_download_sources',
+                        lambda: ('hybrid', [{'id': 'tidal', 'label': 'Tidal'}]))
+    monkeypatch.setattr(web_server, '_resolve_link_track_query',
+                        lambda src, eid, kind='track', prefer_title='': ('Mazzy Star Fade Into You', eid, None))
+    download_tasks['tidal-t'] = {'status': 'failed', 'track_info': {
+        'name': 'Fade Into You', 'artists': [{'name': 'Mazzy Star'}]}}
+
+    rows = env['client'].post('/api/search', json={
+        'download_task_id': 'tidal-t', 'name': 'https://tidal.com/browse/track/42'}).get_json()['results']
+
+    assert rows[0]['filename'].startswith('42||') and rows[0]['linked'] is True
+    assert len(rows) == 2 and not rows[1].get('linked')
 
 
 def test_a_held_request_is_searched_as_its_requester(env, monkeypatch):  # noqa: F811

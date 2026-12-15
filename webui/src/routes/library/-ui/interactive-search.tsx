@@ -665,22 +665,28 @@ export function InteractiveSearchModal({
     [],
   );
 
-  const sorted = useMemo(
-    () => sortSourceSearchResults(results, sort.key, sort.dir),
-    [results, sort],
-  );
+  // the exact track a pasted link names stays on top, whatever the sort
+  const sorted = useMemo(() => {
+    const all = sortSourceSearchResults(results, sort.key, sort.dir);
+    return [...all.filter((r) => r.linked), ...all.filter((r) => !r.linked)];
+  }, [results, sort]);
   const canFilterByCutoff = !!effectiveProfile && effectiveProfile.ranked_targets.length > 0;
   // What the download pipeline would take; the rest waits behind one row.
   const filtered = useMemo(
     () =>
       sorted.filter(
         (r) =>
-          r.decision?.accepted !== false &&
-          (!cutoffOnly || !effectiveProfile || meetsCutoffOnly(r, effectiveProfile)),
+          // the linked track is what was asked for: it shows, with its verdict
+          r.linked ||
+          (r.decision?.accepted !== false &&
+            (!cutoffOnly || !effectiveProfile || meetsCutoffOnly(r, effectiveProfile))),
       ),
     [sorted, cutoffOnly, effectiveProfile],
   );
-  const rejected = useMemo(() => sorted.filter((r) => r.decision?.accepted === false), [sorted]);
+  const rejected = useMemo(
+    () => sorted.filter((r) => !r.linked && r.decision?.accepted === false),
+    [sorted],
+  );
   // Why hits were filtered, most common first: one chip per reason.
   const rejectionCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -1475,6 +1481,11 @@ export function InteractiveSearchModal({
           ) : null}
         </td>
         <td title={resultTitle(r)}>
+          {r.linked ? (
+            <span className={styles.linkedBadge} title="The exact track the pasted link names">
+              Linked track
+            </span>
+          ) : null}
           <span className={styles.isTitle}>{resultTitle(r)}</span>
           {r.matched_track_title || r.matched_album_title ? (
             <span className={styles.releaseMatch}>

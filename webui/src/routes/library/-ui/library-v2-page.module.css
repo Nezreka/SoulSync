@@ -2537,6 +2537,18 @@ button.statusWarn:disabled {
   flex-wrap: wrap;
 }
 
+/* the exact track a pasted link names (#932) */
+.linkedBadge {
+  display: inline-block;
+  margin-bottom: 3px;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--accent-ink);
+  font-size: 10px;
+  font-weight: 700;
+}
+
 /* a Soulseek peer's name opens a message to them (chat.js) */
 .peerLink {
   padding: 0;
