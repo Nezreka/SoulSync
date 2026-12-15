@@ -790,7 +790,7 @@ export class Journey {
       width +
       hash(turn + 3) * Math.max(0, w - 2 * width - travel) +
       travel * (1 - phase / plan.findDuration);
-    const y = sea ? 908 + hash(turn + 7) * 104 : 185 + hash(turn + 4) * 720;
+    const y = sea ? 908 + hash(turn + 7) * 104 : 185 + hash(turn + 4) * 465;
     c.translate(x, y);
     if (!sea) {
       c.translate(0, 17 * Math.sin(t * 0.4));

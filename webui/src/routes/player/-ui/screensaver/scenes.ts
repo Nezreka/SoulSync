@@ -3467,14 +3467,12 @@ export function playbackScene(sc: SceneDef): SceneDef {
   if (sc.id === 'voyage') {
     return {
       ...sc,
-      layers: sc.layers.map((l, i) => (i === 0 ? { ...l, opacity: 0.64 } : l)),
-      sprites: sc.sprites.filter(
-        (sp) =>
-          sp.holiday ||
-          !['sp-astro.png', 'sp-derelict.png', 'sp-rocket.png', 'sp-shuttle.png'].includes(
-            sp.image,
-          ),
-      ),
+      layers: [],
+      sprites: [],
+      stars: [],
+      fog: [],
+      motes: false,
+      starBand: false,
     };
   }
   if (sc.id !== 'city') return sc;
@@ -3493,7 +3491,8 @@ export function playbackScene(sc: SceneDef): SceneDef {
   };
 }
 export function playbackImages(sc: SceneDef) {
+  if (sc.id === 'voyage') return [...plan.voyage];
   return sc.id === 'city'
     ? [...plan.art, ...sceneImages(sc)]
-    : [...sceneImages(sc), ...(sc.id === 'sea' ? plan.sea : sc.id === 'voyage' ? plan.voyage : [])];
+    : [...sceneImages(sc), ...(sc.id === 'sea' ? plan.sea : [])];
 }

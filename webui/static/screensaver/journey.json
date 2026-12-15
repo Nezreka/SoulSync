@@ -82,7 +82,18 @@
     }
   ],
   "sea": ["reef-wreck.png", "reef-ruins.png","thalassa.png","pelagic.png","relics.png"],
-  "voyage": ["orbit.png", "saturn.png","cosmos.png","odyssey.png","relics.png","meridian.png","visiting.png","biosphere.png","imperial.png"],
+  "voyage": ["cockpit.png","starships.png","deepsky.png","relics.png","saturn.png","vf-moon-2.png","vf-giant.png","vf-blackhole.png","vm-rock-1.png","vm-rock-2.png","vm-rock-3.png"],
+  "flight": {
+    "seconds": 50,
+    "order": [0,2,1,3,1,2,0,3],
+    "worlds":["saturn","vf-moon-2","vf-giant","vf-blackhole"],
+    "fleet":[
+      {"name":"DESTROYER","rect":[0,28,768,465],"engines":[[237,267],[386,265],[534,267]]},
+      {"name":"ENTERPRISE","rect":[780,124,753,317],"engines":[[825,205],[1480,205]]},
+      {"name":"ORVILLE","rect":[0,610,767,326],"engines":[]},
+      {"name":"KRILL","rect":[771,550,765,440],"engines":[]}
+    ]
+  },
   "visiting":[[92,0,1490,332],[166,334,1336,274],[80,610,1510,331]],
   "imperial":[[50,50,520,535],[626,162,628,274],[18,774,605,346],[680,679,541,518]],
   "expeditions": {

@@ -233,7 +233,7 @@ export function ScreensaverOverlay({
     if (!prefs.audio || !scene?.audio || !selected) return;
     const audio = new AmbientAudio();
     audioRef.current = audio;
-    audio.start(selected.audio, choice === 'Rotate' ? scores : [selected]);
+    audio.start(selected.audio, choice === 'Rotate' ? scores : [selected], scene.id === 'voyage');
     return () => {
       audio.stop();
       audioRef.current = null;

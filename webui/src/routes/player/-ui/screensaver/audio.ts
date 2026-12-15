@@ -64,8 +64,10 @@ export class AmbientAudio {
 
   private onWake = () => this.tryResume();
 
-  start(audio: SceneAudio, playlist: Arrangement[] = []) {
+  private bridge = false;
+  start(audio: SceneAudio, playlist: Arrangement[] = [], bridge = false) {
     this.stop();
+    this.bridge = bridge;
     const clean = cleanAudioInput(audio);
     if (!clean) return;
     const AC: typeof AudioContext | undefined =
@@ -189,6 +191,26 @@ export class AmbientAudio {
     this.voice = { oscs, gain };
     const arrangement = this.playlist[this.track];
     if (arrangement) playMotif(ctx, gain, arrangement, at, now);
+    if (this.bridge && at % 2 === 0) {
+      // A quiet two-note acknowledgement through the same mute and fade path.
+      for (const i of [0, 1]) {
+        const tone = ctx.createOscillator(),
+          envelope = ctx.createGain();
+        const start = now + 3.2 + i * 0.17;
+        tone.frequency.value = (freqs[0] ?? 110) * (i ? 4 : 3);
+        envelope.gain.setValueAtTime(0, start);
+        envelope.gain.linearRampToValueAtTime(0.095, start + 0.012);
+        envelope.gain.exponentialRampToValueAtTime(0.0001, start + 0.15);
+        tone.connect(envelope);
+        envelope.connect(gain);
+        tone.onended = () => {
+          tone.disconnect();
+          envelope.disconnect();
+        };
+        tone.start(start);
+        tone.stop(start + 0.16);
+      }
+    }
   }
 
   stop() {
