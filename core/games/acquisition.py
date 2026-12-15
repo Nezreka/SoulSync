@@ -336,11 +336,33 @@ STALL_SOULSEEK_MIN = 15          # started, then nothing arrives
 STALL_CLIENT_MIN = 120           # torrent / usenet: no progress at all
 
 
+_MOVED_ARTICLE_RE = re.compile(r"^(.*?), (the|a|an)\b(.*)$", re.IGNORECASE)
+
+
 def _base_title_key(name: str | None) -> str:
-    """Normalize a game title for IGDB-stub -> DAT-entry matching (strip region/rev tags)."""
-    raw = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", str(name or ""))
+    """Normalize a game title for IGDB-stub -> DAT-entry matching (strip region/rev tags).
+    a DAT's moved article reads as the title: "Legend of Zelda, The" is
+    "The Legend of Zelda" (NES Zelda was refused 9 times over it)"""
+    raw = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", str(name or "")).strip()
+    m = _MOVED_ARTICLE_RE.match(raw)
+    if m:
+        raw = f"{m.group(2)} {m.group(1)}{m.group(3)}"
     raw = re.sub(r"[^a-z0-9]+", " ", raw.casefold()).strip()
     return raw
+
+
+def _same_title(found_name: str | None, target_key: str) -> bool:
+    """is a verified dump the wanted title: the same base title, or the
+    title after a compilation's " - " ("Final Fantasy Chronicles - Chrono
+    Trigger" is how the US PS1 Chrono Trigger is catalogued)"""
+    if not target_key:
+        return False
+    if _base_title_key(found_name) == target_key:
+        return True
+    bare = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]", "", str(found_name or ""))
+    if " - " in bare:
+        return _base_title_key(bare.rsplit(" - ", 1)[1]) == target_key
+    return False
 
 
 # ── Acquisition orchestrator ────────────────────────────────────────────────
@@ -1027,7 +1049,7 @@ class GamesAcquisition:
             if target_key:
                 matched = [
                     r for r in scan_results
-                    if r.status == STATUS_VERIFIED and _base_title_key(r.game_name) == target_key
+                    if r.status == STATUS_VERIFIED and _same_title(r.game_name, target_key)
                 ]
                 if matched and matched[0].game_id is not None:
                     stub_game_id = game_id
