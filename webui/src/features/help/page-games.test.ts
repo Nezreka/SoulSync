@@ -27,7 +27,7 @@ describe('help on the games side', () => {
       const help = pageHelpFor(id);
       expect(help.articles?.length ?? 0, id).toBeGreaterThan(0);
       expect(
-        help.articles.every((a) => a.id.startsWith('games-')),
+        (help.articles ?? []).every((a) => a.id.startsWith('games-')),
         id,
       ).toBe(true);
     }
