@@ -1,6 +1,8 @@
 import re
 import requests
+import threading
 import time
+from contextlib import contextmanager
 from typing import Dict, List, Optional, Any
 from functools import wraps
 from dataclasses import dataclass
@@ -15,6 +17,32 @@ from core.matching.artist_aliases import split_artist_credit
 from core.worker_utils import artist_name_matches
 
 logger = get_logger("deezer_client")
+
+# a failed request answers None, and the methods above it turn that into []
+# or None: a caller can't tell "deezer said nothing" from "deezer didn't
+# answer". one that needs to (a cache that mustn't remember an outage as
+# "nothing found", #2754) listens with failures_noted()
+_failures = threading.local()
+
+
+@contextmanager
+def failures_noted():
+    """the requests on this thread that failed while inside: a status that
+    isn't 200, an error answer (a quota, a bad token), no connection, a
+    timeout. "not found" (DataException) is an answer, not a failure"""
+    outer = getattr(_failures, "seen", None)
+    seen: List[str] = []
+    _failures.seen = seen
+    try:
+        yield seen
+    finally:
+        _failures.seen = outer
+
+
+def _note_failure(endpoint: str, why: str) -> None:
+    seen = getattr(_failures, "seen", None)
+    if seen is not None:
+        seen.append(f"{endpoint}: {why}")
 
 def rate_limited(func):
     """Enforce the shared Deezer budget on an API call.
@@ -570,6 +598,7 @@ class DeezerClient:
 
                 if response.status_code != 200:
                     logger.error(f"Deezer API returned status {response.status_code} for {endpoint}")
+                    _note_failure(endpoint, f"status {response.status_code}")
                     return None
 
                 data = response.json()
@@ -582,12 +611,14 @@ class DeezerClient:
                         logger.debug(f"Deezer data not found: {endpoint}")
                     else:
                         logger.error(f"Deezer API error ({error_type}): {error_msg}")
+                        _note_failure(endpoint, f"{error_type}: {error_msg}")
                     return None
 
                 return data
 
             except ServicePausedError as e:
                 logger.debug("Deezer request skipped (%s): %s", endpoint, e)
+                _note_failure(endpoint, "paused")
                 return None
             except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
                 if attempt < max_retries:
@@ -597,11 +628,14 @@ class DeezerClient:
                     time.sleep(0.25 * (attempt + 1))
                     continue
                 logger.error(f"Error in Deezer API request ({endpoint}): {e}")
+                _note_failure(endpoint, str(e))
                 return None
             except Exception as e:
                 logger.error(f"Error in Deezer API request ({endpoint}): {e}")
+                _note_failure(endpoint, str(e))
                 return None
 
+        _note_failure(endpoint, "no answer")
         return None
 
     # ==================== Metadata Source Methods (iTunesClient parity) ====================
@@ -1772,6 +1806,7 @@ class DeezerClient:
             items = self._fetch_album_tracks(aid)
         except Exception as e:
             logger.debug("album tracklist %s failed: %s", aid, e)
+            _note_failure(f"album/{aid}/tracks", str(e))
             return []
         if items and cache is not None:
             try:
@@ -1896,6 +1931,8 @@ class DeezerClient:
             data = response.json()
             if 'error' in data:
                 logger.error(f"Deezer API error getting album {album_id}: {data['error']}")
+                if (data['error'] or {}).get('type') != 'DataException':
+                    _note_failure(f"album/{album_id}", str(data['error']))
                 return None
 
             # Cache the full album (includes genres, label, explicit)
@@ -1909,6 +1946,7 @@ class DeezerClient:
 
         except Exception as e:
             logger.error(f"Error getting album {album_id}: {e}")
+            _note_failure(f"album/{album_id}", str(e))
             return None
 
     @rate_limited

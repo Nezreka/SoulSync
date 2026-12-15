@@ -201,6 +201,35 @@ def track_key(track: Dict[str, Any]) -> Tuple[str, str]:
     return (artist_key, title_key)
 
 
+def _origin_of(track: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+    extra = track.get('extra_data')
+    if isinstance(extra, str):
+        try:
+            extra = json.loads(extra)
+        except (json.JSONDecodeError, TypeError):
+            extra = None
+    origin = extra.get('origin') if isinstance(extra, dict) else None
+    if isinstance(origin, dict) and origin.get('source') and origin.get('id'):
+        return (str(origin['source']), str(origin['id']))
+    return None
+
+
+def _names_of(track: Dict[str, Any]) -> Tuple[str, str, str]:
+    return tuple(' '.join(str(track.get(k) or '').split()).casefold()
+                 for k in ('track_name', 'artist_name', 'album_name'))
+
+
+def _same_song(track: Dict[str, Any], row: Dict[str, Any]) -> bool:
+    """exactly this song, not one LIKELY the same (track_key): by the id it
+    came with when both have one, else by its exact title, artist and album.
+    a heart on a song you don't own isn't "Song (Remastered)" you liked
+    before (#2753)"""
+    mine, theirs = _origin_of(track), _origin_of(row)
+    if mine and theirs:
+        return mine == theirs
+    return _names_of(track) == _names_of(row)
+
+
 def _stored_tracks(db: Any, playlist_id: int) -> List[Dict[str, Any]]:
     """the current rows in mirror_playlist's input shape, discovery data kept."""
     out = []
@@ -360,6 +389,7 @@ def add_tracks(
     prepend: bool = False,
     actor: Optional[int] = None,
     at: Optional[int] = None,
+    exact: bool = False,
 ) -> Dict[str, Any]:
     """append tracks. a song already in the playlist is skipped and reported
     unless allow_duplicates, so the ui can ask "add anyway?". prepend puts
@@ -386,7 +416,13 @@ def add_tracks(
         duplicates: List[Dict[str, Any]] = []
         for track in incoming:
             key = track_key(track)
-            if key in have and not allow_duplicates:
+            if exact:
+                # exact: the same song, not a likely one (_same_song)
+                same = next((t for t in current + added if _same_song(track, t)), None)
+                if same is not None and not allow_duplicates:
+                    duplicates.append({'track': track, 'existing': same})
+                    continue
+            elif key in have and not allow_duplicates:
                 duplicates.append({'track': track, 'existing': have[key]})
                 continue
             have.setdefault(key, track)
@@ -506,15 +542,20 @@ def reorder_tracks(db: Any, playlist: Dict[str, Any], order: Iterable[Any], *,
 
 
 def remove_matching(db: Any, playlist: Dict[str, Any], raw_tracks: Iterable[Any], *,
-                    actor: Optional[int] = None) -> Dict[str, Any]:
+                    actor: Optional[int] = None, exact: bool = False) -> Dict[str, Any]:
     """drop every row that is LIKELY one of these songs (track_key), for the
-    picker's untick and for unliking. returns how many went."""
-    keys = {track_key(t) for t in (clean_track(r) for r in raw_tracks or []) if t}
+    picker's untick and for unliking; ``exact``: only rows that are exactly
+    one of them (_same_song). returns how many went."""
+    tracks = [t for t in (clean_track(r) for r in raw_tracks or []) if t]
+    keys = {track_key(t) for t in tracks}
     if not keys:
         raise UserPlaylistError('No track to remove')
     with _edit_lock:
         current = _stored_tracks(db, playlist['id'])
-        kept = [t for t in current if track_key(t) not in keys]
+        if exact:
+            kept = [t for t in current if not any(_same_song(x, t) for x in tracks)]
+        else:
+            kept = [t for t in current if track_key(t) not in keys]
         removed = len(current) - len(kept)
         if removed:
             _write(db, playlist, kept)
@@ -559,18 +600,19 @@ def liked_playlist(db: Any, profile_id: int, *, create: bool = False) -> Optiona
     return db.get_mirrored_playlist(playlist_id, profile_id=int(profile_id))
 
 
-def like(db: Any, profile_id: int, raw_tracks: Iterable[Any]) -> Dict[str, Any]:
-    """heart these songs. one already liked stays where it is."""
+def like(db: Any, profile_id: int, raw_tracks: Iterable[Any], *, exact: bool = False) -> Dict[str, Any]:
+    """heart these songs. one already liked stays where it is. ``exact``:
+    already liked means this very song (_same_song), not a likely one"""
     playlist = liked_playlist(db, profile_id, create=True)
-    result = add_tracks(db, playlist, raw_tracks, prepend=True, actor=profile_id)
+    result = add_tracks(db, playlist, raw_tracks, prepend=True, actor=profile_id, exact=exact)
     return {'id': int(playlist['id']), 'added': result['added'], 'track_count': result['track_count']}
 
 
-def unlike(db: Any, profile_id: int, raw_tracks: Iterable[Any]) -> Dict[str, Any]:
+def unlike(db: Any, profile_id: int, raw_tracks: Iterable[Any], *, exact: bool = False) -> Dict[str, Any]:
     playlist = liked_playlist(db, profile_id)
     if not playlist:
         return {'id': None, 'removed': 0, 'track_count': 0}
-    result = remove_matching(db, playlist, raw_tracks)
+    result = remove_matching(db, playlist, raw_tracks, exact=exact)
     return {'id': int(playlist['id']), **result}
 
 

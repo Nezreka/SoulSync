@@ -140,3 +140,99 @@ def test_a_playlist_entry_keeps_the_song_id_and_artists():
                             "source_id": SPOTIFY_ID, "artists": ["A", {"name": "B"}, "A"]})
     assert track["extra_data"] == {"origin": {"source": "spotify", "id": SPOTIFY_ID}, "artists": ["A", "B"]}
     assert "extra_data" not in up.clean_track({"name": "Solo", "artist": "A", "artists": ["A"]})
+
+
+def test_liked_songs_rows_are_matched_once_per_version(app, monkeypatch):
+    """a liked song you don't own made the playlist cache miss on every
+    request: every row matched against the library again, each time"""
+    import api.subsonic as API
+    mdb, _pid, call, sid = app
+    call("star", id=sid)
+    call("getAlbumList2", type="newest")
+    seen = []
+    real = API._row_track_id
+    monkeypatch.setattr(API, "_row_track_id", lambda lib, r: seen.append(1) or real(lib, r))
+    keys = []
+    real_rows = API._playlist_rows_otf
+    monkeypatch.setattr(API, "_playlist_rows_otf", lambda *a: keys.append(1) or real_rows(*a))
+    call("getAlbumList2", type="newest")
+    call("getSong", id=sid)
+    assert seen == [] and keys == []
+
+
+def test_listing_starred_songs_writes_nothing(app, monkeypatch):
+    from core.subsonic import catalogue as C
+    mdb, _pid, call, sid = app
+    row = C.album_row_for(mdb, 77, name="Recollect", artist_name="Konomi Suzuki", artist_provider_id=88)
+    OTF.link_ext_album(mdb, int(sid.split("-")[1]), int(row["id"]))
+    call("star", id=sid)
+    from api import subsonic as API
+    monkeypatch.setattr(API, "_catalogue_on", lambda ctx: True)
+    first = call("getStarred2")["starred2"]["song"]
+    assert first[0]["albumId"] == "xal-%d" % row["id"]
+
+    def no_writes(*a, **k):
+        raise AssertionError("a write on a read")
+    monkeypatch.setattr(C, "_remember", no_writes)
+    again = call("getStarred2")
+    assert again["status"] == "ok" and again["starred2"]["song"][0]["albumId"] == first[0]["albumId"]
+
+
+def test_only_answers_with_songs_are_looked_through(app, monkeypatch):
+    import api.subsonic as API
+    _mdb, _pid, call, sid = app
+    walked = []
+    monkeypatch.setattr(API, "_mark_otf_stars", lambda ctx, out: walked.append(1))
+    call("getAlbumList2", type="newest")
+    call("getArtists")
+    assert walked == []
+    call("getSong", id=sid)
+    assert walked == [1]
+
+
+def test_a_heart_is_not_a_likely_match(app):
+    """an owned "Recollect (Remastered)" already liked is not this song: the
+    heart still goes in, and taking it back leaves the owned one liked"""
+    mdb, _pid, call, sid = app
+    s = Seed(mdb)
+    tid = s.track(s.album(s.artist("Konomi Suzuki"), "Best Of", year=2021), "Recollect (Remastered)", n=1,
+                  duration=191000, path="/music/recollect.flac")
+    call("star", id="tr-%d" % tid)
+    call("star", id=sid)
+    assert call("getSong", id=sid)["song"].get("starred")
+    call("unstar", id=sid)
+    assert [e["id"] for e in _liked(call)[1]] == ["tr-%d" % tid]
+    assert call("getSong", id=sid)["song"].get("starred") is None
+
+
+def test_unstar_leaves_a_song_the_library_monitors(app):
+    """its album monitored in the library: the wish stays and the track gets
+    no "not wanted" rule that would beat the album's"""
+    from contextlib import closing
+    from core.library2.monitor_rules import PROVENANCE_USER, record_rule
+    mdb, pid, call, sid = app
+    s = Seed(mdb)
+    al = s.album(s.artist("Konomi Suzuki"), "Recollect", year=2020)
+    with closing(mdb._get_connection()) as conn:
+        conn.execute("INSERT INTO lib2_tracks (album_id, title, track_number, disc_number, duration, spotify_id) "
+                     "VALUES (?, 'Recollect', 1, 1, 190965, ?)", (al, SPOTIFY_ID))
+        record_rule(conn, "album", al, True, PROVENANCE_USER, profile_id=pid)
+        conn.commit()
+    call("star", id=sid)
+    call("unstar", id=sid)
+    assert [w[0] for w in _wishes(mdb)] == [SPOTIFY_ID]
+    with closing(mdb._get_connection()) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM lib2_monitor_rules WHERE entity_type = 'track' "
+                            "AND monitored = 0").fetchone()[0] == 0
+
+
+def test_a_song_put_in_liked_songs_is_a_heart(app):
+    mdb, pid, call, sid = app
+    up.liked_playlist(mdb, pid, create=True)
+    lid, _ = _liked(call)
+    call("updatePlaylist", playlistId=lid, songIdToAdd=sid)
+    assert SPOTIFY_ID in [w[0] for w in _wishes(mdb)]
+    entries = _liked(call)[1]
+    idx = [e["id"] for e in entries].index(sid)
+    call("updatePlaylist", playlistId=lid, songIndexToRemove=str(idx))
+    assert SPOTIFY_ID not in [w[0] for w in _wishes(mdb)], "a removal takes it back, as an unstar does"

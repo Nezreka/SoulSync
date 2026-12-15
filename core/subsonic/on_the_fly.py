@@ -289,6 +289,19 @@ def key_for(
                      provider_id=clean_pid, lib2_track_id=lib2_track_id)
 
 
+def get_tracks(db, otf_ids: List[int]) -> List[Dict[str, Any]]:
+    """rows for these ids, in one query a chunk"""
+    ids = sorted({int(i) for i in otf_ids})
+    out: List[Dict[str, Any]] = []
+    with _conn(db) as conn:
+        _ensure_once(db, conn)
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            out.extend(dict(r) for r in conn.execute(
+                "SELECT * FROM subsonic_otf_tracks WHERE id IN (%s)" % ",".join("?" for _ in chunk), chunk))
+    return out
+
+
 def ids_for_keys(db, keys: List[str]) -> Dict[str, int]:
     """{track_key: row id} for the keys that have a row"""
     out: Dict[str, int] = {}

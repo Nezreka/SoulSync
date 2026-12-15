@@ -262,7 +262,7 @@ def rest(name):
             ctx = Ctx(conn)
             with library_scope(ctx.scope):
                 out = handler(ctx)
-                if not isinstance(out, Response):
+                if name in SONG_METHODS and not isinstance(out, Response):
                     try:
                         _mark_otf_stars(ctx, out)
                     except Exception:  # noqa: BLE001 - a heart is a nicety on an answer
@@ -275,6 +275,15 @@ def rest(name):
     if isinstance(out, Response):
         return out
     return ok(out)
+
+
+# the methods whose answer can list a song you don't own: only these are
+# looked through for hearts (getStarred lists starred songs as such)
+SONG_METHODS = frozenset({
+    "getAlbum", "getSong", "getMusicDirectory", "getRandomSongs", "getSongsByGenre", "search2", "search3",
+    "getNowPlaying", "getPlayQueue", "getPlayQueueByIndex", "getPlaylist", "createPlaylist",
+    "getSimilarSongs", "getSimilarSongs2", "getTopSongs", "getBookmarks",
+})
 
 
 def _mark_otf_stars(ctx, out: Any) -> None:
@@ -431,29 +440,38 @@ def _catalogue_on(ctx) -> bool:
     return C.enabled(_cfg) and _otf_on(ctx)
 
 
+# one deadline for finding a library artist on deezer: the chain below can
+# ask up to ten things, each with its own timeout on a three-worker pool
+LIBRARY_ARTIST_BUDGET_S = 8.0
+
+
 def _library_artist_catalogue(ctx, aid: int, name: str) -> Optional[Dict[str, Any]]:
     """the catalogue's row for a library artist: by the deezer id it has,
-    else the one found before, else by its name, the other names it goes
-    by, its albums' deezer ids, its albums' titles. by name only, an artist
-    deezer spells another way (彩糸乃七 / Saishinonana) got none of their
-    releases you don't own (#2754). what's found is remembered on the
-    catalogue's row, so it's looked for once"""
+    else what was found before while that's fresh, else by its name, the
+    other names it goes by, its albums' deezer ids, its albums' titles. by
+    name only, an artist deezer spells another way (彩糸乃七 / Saishinonana)
+    got none of their releases you don't own (#2754).
+
+    what's found is remembered, and so is "not on deezer", each with when it
+    was checked: an artist deezer doesn't have isn't asked about on every
+    page view. a search that failed or ran out of time remembers nothing"""
     from core.subsonic import catalogue as C
     row = ctx.conn.execute("SELECT name, external_ids, aliases FROM lib2_artists WHERE id = ?",
                            (int(aid),)).fetchone()
     name = name or (row["name"] if row else "")
     deezer = _json(row["external_ids"]).get("deezer") if row else None
     if deezer:
-        return C.link_library_artist(ctx.db, C.artist_for_provider_id(ctx.db, deezer, name), aid)
-    found = C.library_link(ctx.db, aid)
-    if found:
-        return found
-    found = C.find_artist(ctx.db, name)
-    if not found and row:
-        for alias in _alias_names(row["aliases"])[:3]:
-            found = C.find_artist(ctx.db, alias)
-            if found:
-                break
+        return C.artist_for_provider_id(ctx.db, deezer, name)
+    link = C.library_link(ctx.db, aid)
+    if link and link["fresh"]:
+        return link["row"]
+    budget = C.Budget(LIBRARY_ARTIST_BUDGET_S)
+    found, via = C.find_artist(ctx.db, name, budget), "name"
+    aliases = _alias_names(row["aliases"])[:3] if row else []
+    for alias in aliases:
+        if found:
+            break
+        found, via = C.find_artist(ctx.db, alias, budget), "alias"
     if not found and row:
         albums = ctx.conn.execute(
             "SELECT title, COALESCE(NULLIF(expected_track_count, 0), NULLIF(track_count, 0), "
@@ -463,12 +481,29 @@ def _library_artist_catalogue(ctx, aid: int, name: str) -> Optional[Dict[str, An
             (int(aid),)).fetchall()
         for al in albums:
             if al["deezer"]:
-                found = C.artist_by_album_id(ctx.db, al["deezer"])
+                found, via = C.artist_by_album_id(ctx.db, al["deezer"], budget), "album_id"
                 if found:
                     break
         if not found and albums:
-            found = C.artist_by_albums(ctx.db, [(al["title"], int(al["n"] or 0)) for al in albums])
-    return C.link_library_artist(ctx.db, found, aid) if found else None
+            found, via = C.artist_by_albums(ctx.db, [(al["title"], int(al["n"] or 0)) for al in albums],
+                                            [name, *aliases], budget), "titles"
+    if found:
+        C.save_link(ctx.db, aid, found, via)
+        return found
+    if not budget.failed:
+        C.save_link(ctx.db, aid, None, "none")      # looked everywhere: not there
+        return None
+    # deezer didn't answer: nothing new is known, the old link stands
+    return (link or {}).get("row")
+
+
+def _lib2_artists_by_deezer_sql(n: int) -> str:
+    """library artists by deezer id, on the external_ids expression index
+    (idx_lib2_artists_ext_deezer): the same expression text or sqlite reads
+    every artist, on every search. a number in the JSON compares as text"""
+    from core.library2.provider_ids import external_id_sql
+    expr = external_id_sql("external_ids", "deezer")
+    return f"SELECT id, {expr} FROM lib2_artists WHERE {expr} IN ({','.join('?' for _ in range(n))})"
 
 
 def _alias_names(raw: Any) -> List[str]:
@@ -600,7 +635,10 @@ def _catalogue_album(ctx, n: int) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         raise R.not_found("Album")
     artist_id = None
     if row.get("artist_provider_id"):
-        arow = C.artist_for_provider_id(ctx.db, row["artist_provider_id"], row.get("artist_name") or "")
+        # read, filed only the first time: an answer listing songs
+        # shouldn't write a row per song (#2753)
+        arow = (C.find(ctx.db, "artist", row["artist_provider_id"])
+                or C.artist_for_provider_id(ctx.db, row["artist_provider_id"], row.get("artist_name") or ""))
         lib_ids = _library_ids_for(ctx, row.get("artist_name") or "")
         artist_id = (L.sid(L.ARTIST, lib_ids["artist_id"]) if lib_ids.get("artist_id")
                      else "%s-%s" % (C.XARTIST, arow["id"]))
@@ -705,17 +743,23 @@ def get_song(ctx):
 
 
 def _otf_song(ctx, row: Dict[str, Any]) -> Dict[str, Any]:
-    """an on-the-fly song with its album link, as getSong answers it"""
+    """an on-the-fly song with its album link, as getSong answers it. an
+    album read once per request, however many of its songs are listed"""
     from core.subsonic import on_the_fly as OTF
     song = OTF.to_subsonic_song(row)
-    album = _otf_album(ctx, row)
-    if album is None and row.get("ext_album_id"):
-        # a song of an album you don't own keeps its link (#2564)
-        try:
-            album = _catalogue_album(ctx, int(row["ext_album_id"]))[1]
-        except R.SubsonicError:
-            album = None
-    return _in_album(song, album) if album else song
+    seen = ctx.__dict__.setdefault("_otf_albums", {})
+    key = (row.get("lib2_track_id"), row.get("ext_album_id"))
+    if key not in seen:
+        album = _otf_album(ctx, row)
+        if album is None and row.get("ext_album_id"):
+            # a song of an album you don't own keeps its link (#2564)
+            try:
+                album = _catalogue_album(ctx, int(row["ext_album_id"]))[1]
+            except R.SubsonicError:
+                album = None
+        seen[key] = album
+    album = seen[key]
+    return _in_album(song, dict(album)) if album else song
 
 
 @method("getMusicDirectory")
@@ -950,11 +994,7 @@ def _search_catalogue(ctx, artist_list: List[Dict[str, Any]], album_list: List[D
         # a deezer artist that is a library artist under another name
         # (#2754): by the deezer id the library has, or the link found before
         by_pid = C.library_links(ctx.db, pids)
-        marks = ",".join("?" for _ in pids)
-        for r in ctx.conn.execute(
-                # a number or a string in the JSON: compared as text
-                f"SELECT id, CAST(json_extract(external_ids, '$.deezer') AS TEXT) FROM lib2_artists "
-                f"WHERE CAST(json_extract(external_ids, '$.deezer') AS TEXT) IN ({marks})", pids).fetchall():
+        for r in ctx.conn.execute(_lib2_artists_by_deezer_sql(len(pids)), pids).fetchall():
             by_pid[str(r[1])] = int(r[0])
         out: Dict[str, Dict[str, Any]] = {}
         for pid, aid in by_pid.items():
@@ -997,7 +1037,7 @@ def search2(ctx):
 
 # ── stars and ratings ────────────────────────────────────────────────────
 
-_liked_cache: Dict[tuple, Dict[int, str]] = {}
+_liked_cache: Dict[tuple, Any] = {}
 _liked_lock = threading.Lock()
 
 
@@ -1011,14 +1051,15 @@ def _playlist_track_ids(ctx, playlist: Dict[str, Any], rows: Optional[list] = No
                         lib: Optional[L.Library] = None) -> List[tuple]:
     """[(lib2 id or None, row)] for a playlist's rows, by the library match
     identify stamped, else by name. cached per playlist version."""
-    key = (ctx.profile_id, int(playlist["id"]), str(playlist.get("updated_at") or ""),
-           int(playlist.get("track_count") or 0), str(ctx.scope), ctx.hide_explicit)
+    key = _playlist_version(ctx, playlist)
     with _liked_lock:
         hit = _liked_cache.get(key)
     if rows is None:
         rows = ctx.db.get_mirrored_playlist_tracks(playlist["id"], profile_id=ctx.profile_id) or []
-    if hit is not None and len(hit) == len(rows):
-        return [(hit.get(i), r) for i, r in enumerate(rows)]
+    # the rows it was worked out for, not how many matched: a playlist with a
+    # song you don't own never hit, and every request matched every row again
+    if hit is not None and hit[0] == len(rows):
+        return [(hit[1].get(i), r) for i, r in enumerate(rows)]
     out, ids = [], {}
     for i, r in enumerate(rows):
         tid = _row_track_id(lib or ctx.lib, r)
@@ -1028,7 +1069,44 @@ def _playlist_track_ids(ctx, playlist: Dict[str, Any], rows: Optional[list] = No
     with _liked_lock:
         if len(_liked_cache) > 500:
             _liked_cache.clear()
-        _liked_cache[key] = ids
+        _liked_cache[key] = (len(rows), ids)
+    return out
+
+
+def _playlist_version(ctx, playlist: Dict[str, Any]) -> tuple:
+    return (ctx.profile_id, int(playlist["id"]), str(playlist.get("updated_at") or ""),
+            int(playlist.get("track_count") or 0), str(ctx.scope), ctx.hide_explicit)
+
+
+def _liked_otf_stars(ctx, p: Dict[str, Any], pairs: List[tuple]) -> Dict[tuple, str]:
+    """{(otf, id): when liked} for the Liked Songs you don't own (#2753).
+    which song each row is gets worked out once per playlist version; only a
+    row whose song isn't filed yet (Liked Songs not opened since) is looked
+    up again, one query for all of them"""
+    from core.subsonic import on_the_fly as OTF
+    key = ("otf",) + _playlist_version(ctx, p)
+    with _liked_lock:
+        hit = _liked_cache.get(key)
+    if hit is None or hit[0] != len(pairs):
+        unowned = [r for tid, r in pairs if tid is None]
+        kws = _playlist_rows_otf(ctx, p, unowned)
+        keyed = [(OTF.key_for(**kw), L._iso(r.get("added_at")) or "")
+                 for kw, r in zip(kws, unowned, strict=True) if kw]
+        hit = (len(pairs), keyed, {})
+    keyed, found = hit[1], hit[2]
+    missing = [k for k, _ in keyed if k not in found]
+    if missing:
+        found = {**found, **OTF.ids_for_keys(ctx.db, missing)}
+        hit = (hit[0], keyed, found)
+    with _liked_lock:
+        if len(_liked_cache) > 500:
+            _liked_cache.clear()
+        _liked_cache[key] = hit
+    now = L._iso(time.time())
+    out: Dict[tuple, str] = {}
+    for k, when in keyed:
+        if k in found:
+            out.setdefault((L.OTF, found[k]), when or now)
     return out
 
 
@@ -1064,15 +1142,9 @@ def _starred_map(ctx) -> Dict[tuple, str]:
                     out.setdefault((L.TRACK, tid), L._iso(r.get("added_at")) or L._iso(time.time()))
             # and the ones you don't own, as the on-the-fly songs they are
             # in a music app (#2753)
-            unowned = [r for tid, r in pairs if tid is None]
-            if unowned and _otf_on(ctx):
-                from core.subsonic import on_the_fly as OTF
-                kws = _playlist_rows_otf(ctx, p, unowned)
-                keys = [(OTF.key_for(**kw), r) for kw, r in zip(kws, unowned, strict=True) if kw]
-                ids = OTF.ids_for_keys(ctx.db, [k for k, _ in keys])
-                for k, r in keys:
-                    if k in ids:
-                        out.setdefault((L.OTF, ids[k]), L._iso(r.get("added_at")) or L._iso(time.time()))
+            if any(tid is None for tid, _r in pairs) and _otf_on(ctx):
+                for k, when in _liked_otf_stars(ctx, p, pairs).items():
+                    out.setdefault(k, when)
     except Exception:  # noqa: BLE001 - stars are a nicety on a list
         logger.debug("liked songs unreadable", exc_info=True)
     return out
@@ -1221,6 +1293,8 @@ def _withdraw_otf_wish(ctx, row: Dict[str, Any]) -> bool:
     if not rows or not all(r.get("source_type") == "music_app"
                            and (r.get("source_info") or {}).get("heart") for r in rows):
         return False
+    if _library_wants(ctx, rows):
+        return False
     if not ctx.db.remove_from_wishlist(wish_id, profile_id=ctx.profile_id):
         return False
     try:
@@ -1231,6 +1305,34 @@ def _withdraw_otf_wish(ctx, row: Dict[str, Any]) -> bool:
     except Exception:  # noqa: BLE001 - the wish is gone either way
         logger.debug("wishlist release after an unstar failed", exc_info=True)
     return True
+
+
+def _library_wants(ctx, rows: List[Dict[str, Any]]) -> bool:
+    """the library wants the wished song on its own: its album or artist is
+    monitored by hand or for new releases. the wish then stays, and nothing
+    is released: the release writes a "not wanted" rule on the track, which
+    beats the album's (core/library2/monitor_sync.release_removed_wishes)"""
+    from contextlib import closing as _closing
+    from core.library2 import ADMIN_PROFILE_ID
+    from core.library2.monitor_rules import PROVENANCE_NEW_RELEASE, PROVENANCE_USER
+    from core.library2.monitor_sync import _descriptor_lib2_track_ids
+    try:
+        with _closing(ctx.db._get_connection()) as conn:
+            ids = _descriptor_lib2_track_ids(conn, rows)
+            if not ids:
+                return False
+            marks = ",".join("?" for _ in ids)
+            hit = conn.execute(
+                f"SELECT 1 FROM lib2_tracks t JOIN lib2_albums al ON al.id = t.album_id "
+                f"JOIN lib2_monitor_rules r ON r.monitored = 1 AND r.profile_id IN (?, ?) "
+                f" AND r.provenance IN (?, ?) AND ((r.entity_type = 'album' AND r.entity_id = al.id) "
+                f"  OR (r.entity_type = 'artist' AND r.entity_id = al.primary_artist_id)) "
+                f"WHERE t.id IN ({marks}) LIMIT 1",
+                (ctx.profile_id, ADMIN_PROFILE_ID, PROVENANCE_USER, PROVENANCE_NEW_RELEASE, *ids)).fetchone()
+            return hit is not None
+    except Exception:  # noqa: BLE001 - can't tell: keep the wish, the safe side
+        logger.debug("library wants check failed", exc_info=True)
+        return True
 
 
 def _otf_entry(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -1300,11 +1402,11 @@ def _star(ctx, on: bool):
                 raise R.not_found("Song")
             if on:
                 _promote_otf(ctx, otf_row, "Starred on-the-fly track in music app", heart=True)
-                up.like(ctx.db, ctx.profile_id, [_otf_entry(otf_row)])
+                up.like(ctx.db, ctx.profile_id, [_otf_entry(otf_row)], exact=True)
             else:
                 # unstar took nothing back (#2753): the Liked Songs entry and
                 # the wish the heart made both go
-                up.unlike(ctx.db, ctx.profile_id, [_otf_entry(otf_row)])
+                up.unlike(ctx.db, ctx.profile_id, [_otf_entry(otf_row)], exact=True)
                 _withdraw_otf_wish(ctx, otf_row)
         elif kind == L.TRACK:
             row = _track_any(ctx, n)
@@ -1393,15 +1495,13 @@ def _starred(ctx):
 
 
 def _starred_otf(ctx) -> List[Tuple[str, Dict[str, Any]]]:
+    """the starred songs you don't own, read in one query"""
     from core.subsonic import on_the_fly as OTF
-    out = []
-    for (kind, n), when in ctx.lib.starred.items():
-        if kind != L.OTF:
-            continue
-        row = OTF.get_track(ctx.db, n)
-        if row:
-            out.append((when or "", {**_otf_song(ctx, row), "starred": when}))
-    return out
+    when = {n: w for (kind, n), w in ctx.lib.starred.items() if kind == L.OTF}
+    if not when:
+        return []
+    return [(when[int(row["id"])] or "", {**_otf_song(ctx, row), "starred": when[int(row["id"])]})
+            for row in OTF.get_tracks(ctx.db, list(when))]
 
 
 def _starred_catalogue(ctx) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
@@ -1905,7 +2005,7 @@ def get_playlist(ctx):
     return {"playlist": entry}
 
 
-def _raw_tracks(ctx, raw_ids: List[str]) -> List[Dict[str, Any]]:
+def _raw_tracks(ctx, raw_ids: List[str], *, heart: bool = False) -> List[Dict[str, Any]]:
     from core.subsonic import on_the_fly as OTF
     parsed = [L.parse_id(r, L.TRACK, L.OTF) for r in raw_ids]
     track_ids = [n for kind, n in parsed if kind == L.TRACK]
@@ -1917,7 +2017,7 @@ def _raw_tracks(ctx, raw_ids: List[str]) -> List[Dict[str, Any]]:
             otf_row = OTF.get_track(ctx.db, n)
             if not otf_row:
                 raise R.not_found("Song")
-            _promote_otf(ctx, otf_row, "Added on-the-fly track to playlist in music app")
+            _promote_otf(ctx, otf_row, "Added on-the-fly track to playlist in music app", heart=heart)
             out.append(_otf_entry(otf_row))
             continue
         if n not in by:
@@ -2009,7 +2109,8 @@ def update_playlist(ctx):
     adds = _ids("songIdToAdd")
     if adds:
         if liked:
-            up.like(ctx.db, ctx.profile_id, _raw_tracks(ctx, adds))
+            # a song put in Liked Songs is a heart: a removal takes it back
+            up.like(ctx.db, ctx.profile_id, _raw_tracks(ctx, adds, heart=True), exact=True)
         else:
             up.add_tracks(ctx.db, ctx.db.get_mirrored_playlist(p["id"], profile_id=ctx.profile_id),
                           _raw_tracks(ctx, adds), allow_duplicates=True)
