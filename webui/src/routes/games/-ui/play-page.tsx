@@ -244,7 +244,17 @@ export function GamesPlayPage({ sessionId }: { sessionId: string }) {
           {sess.disc_count > 1 ? (
             <section className={styles.panelCard}>
               <div className={styles.wishlistTitleRow}>
-                <strong>Multi-disc swap (.m3u unified save)</strong>
+                <strong>
+                  Disc {sess.active_disc_index + 1} of {sess.disc_count}
+                </strong>
+                <button
+                  type="button"
+                  className={styles.button}
+                  disabled={discMut.isPending}
+                  onClick={() => discMut.mutate((sess.active_disc_index + 1) % sess.disc_count)}
+                >
+                  Next disc
+                </button>
                 {Array.from({ length: sess.disc_count }, (_, idx) => (
                   <button
                     key={idx}

@@ -501,7 +501,8 @@ class GamesAcquisition:
             item["game_id"], upgrade_policy=item.get("upgrade_policy", "verified_and_chd")
         )
         item["effective_regions"] = self.effective_region_preferences(item)
-        item["active_download"] = self.db.has_active_download_for_game(item["game_id"])
+        item["active_download"] = any(self.db.has_active_download_for_game(int(d["id"]))
+                                      for d in self.db.disc_set_games(item["game_id"]))
         boxart = self.db.art_for(item["game_id"], "boxart")
         item["boxart_path"] = boxart["local_path"] if boxart else None
         return item

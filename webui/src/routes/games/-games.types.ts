@@ -794,7 +794,19 @@ export interface GamesSimilarItem {
   rating: number | null;
 }
 
+/** one disc of a multi-disc game */
+export interface GameDisc {
+  number: number;
+  game_id: number;
+  name: string;
+  owned: boolean;
+}
+
 export interface GamesTitleDetail {
+  /** a multi-disc game's discs (empty for one disc or a cart) */
+  discs?: GameDisc[];
+  disc_count?: number;
+  discs_owned?: number;
   source: 'catalog' | 'igdb';
   title_id: string;
   catalog_game_id: number | null;

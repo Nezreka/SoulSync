@@ -416,6 +416,19 @@ function PlayerGamePlayPage() {
             <span>{activeController ? activeController.name : 'USB / BT Controller'}</span>
           </button>
 
+          {/* a multi-disc game: the next disc in one press, whenever the game asks */}
+          {sess && sess.disc_count > 1 ? (
+            <button
+              type="button"
+              className={k.btn}
+              disabled={discMut.isPending}
+              onClick={() => discMut.mutate((sess.active_disc_index + 1) % sess.disc_count)}
+              title="Swap to the next disc"
+              data-nav
+            >
+              {`Disc ${sess.active_disc_index + 1} of ${sess.disc_count} · Next disc`}
+            </button>
+          ) : null}
           <button type="button" className={k.btn} onClick={() => setHudOpen((v) => !v)} data-nav>
             {hudOpen ? 'Hide HUD' : 'HUD (F9)'}
           </button>

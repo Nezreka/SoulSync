@@ -201,3 +201,28 @@ def test_redownload_deletes_and_searches_for_a_fresh_copy(lib, tmp_path, monkeyp
     assert searched == [res["wishlist_id"]]
     assert lib.db.get_wishlist_for_game(ge)["status"] in ("wanted", "searching")
     assert not lib.db.game_is_owned(ge)
+
+
+def test_any_disc_opens_the_whole_game(lib, tmp_path):
+    """FF IX had a page a disc; every disc's page is the game's now"""
+    _own(lib, _gid(lib, "Final Fantasy IX (USA, Canada) (Disc 1)"), tmp_path)
+    for n in (1, 3):
+        d = lib.game_detail(_gid(lib, f"Final Fantasy IX (USA, Canada) (Disc {n})"))
+        assert d["name"] == "Final Fantasy IX (USA, Canada)"
+        assert d["id"] == _gid(lib, "Final Fantasy IX (USA, Canada) (Disc 1)")
+        assert [(x["number"], x["owned"]) for x in d["discs"]] == [(1, True), (2, False), (3, False), (4, False)]
+        assert {r["disc_number"] for r in d["roms"]} == {1, 2, 3, 4}
+    # a single-disc game has no disc list
+    assert lib.game_detail(_gid(lib, "GoldenEye 007 (USA)"))["discs"] == []
+
+
+def test_a_set_wish_is_named_for_the_game_with_its_discs(lib, tmp_path):
+    from core.games.acquisition import GamesAcquisition
+
+    acq = GamesAcquisition(lib.db, lib.settings)
+    d1 = _gid(lib, "Final Fantasy IX (USA, Canada) (Disc 1)")
+    _own(lib, d1, tmp_path)
+    wish = acq.add_wishlist_item(d1)
+    row = next(w for w in lib.db.list_wishlist() if w["id"] == wish["id"])
+    assert row["game_name"] == "Final Fantasy IX (USA, Canada)"
+    assert (row["disc_count"], row["discs_owned"]) == (4, 1)

@@ -645,6 +645,8 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                       owned: data.owned,
                       roms_owned: data.roms_owned,
                       roms_total: data.roms_total,
+                      disc_count: data.disc_count,
+                      discs_owned: data.discs_owned,
                     })}
                   </Badge>
                 ) : (
@@ -1322,6 +1324,28 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                       </Link>
                     );
                   })}
+                </div>
+              </section>
+            ) : null}
+
+            {/* a multi-disc game is one game: its discs, each filed or still coming */}
+            {(data.discs?.length ?? 0) > 1 ? (
+              <section className={styles.section}>
+                <div className={styles.sectionHead}>
+                  <h2 className={styles.sectionTitle}>
+                    Discs
+                    <span className={styles.sectionCount}>
+                      {data.discs_owned ?? 0} of {data.disc_count ?? data.discs?.length} in the
+                      library
+                    </span>
+                  </h2>
+                </div>
+                <div className={styles.tagsRow} aria-label="Discs">
+                  {data.discs!.map((disc) => (
+                    <Badge key={disc.game_id} tone={disc.owned ? 'success' : 'neutral'}>
+                      Disc {disc.number} · {disc.owned ? 'In library' : 'Missing'}
+                    </Badge>
+                  ))}
                 </div>
               </section>
             ) : null}

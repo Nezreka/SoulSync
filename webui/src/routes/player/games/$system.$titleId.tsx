@@ -475,7 +475,20 @@ function PlayerGameDetailPage() {
                   <dd>{d.revision}</dd>
                 </div>
               ) : null}
-              {d.roms_total > 0 ? (
+              {(d.disc_count ?? 0) > 1 ? (
+                <div className={g.infoItem}>
+                  <dt>Discs</dt>
+                  <dd>
+                    {d.discs_owned ?? 0} of {d.disc_count} in the library
+                    {d.discs?.some((disc) => !disc.owned)
+                      ? ` (missing ${d.discs
+                          .filter((disc) => !disc.owned)
+                          .map((disc) => disc.number)
+                          .join(', ')})`
+                      : ''}
+                  </dd>
+                </div>
+              ) : d.roms_total > 0 ? (
                 <div className={g.infoItem}>
                   <dt>Verified dumps</dt>
                   <dd>

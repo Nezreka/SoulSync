@@ -438,7 +438,8 @@ class GamesDatabase:
         """One catalog game with its system code, or None."""
         with self.connect() as conn:
             row = conn.execute(
-                "SELECT g.id, g.system_id, s.code AS system, g.name, g.region, g.revision "
+                "SELECT g.id, g.system_id, s.code AS system, g.name, g.region, g.revision, "
+                "g.disc_set, g.disc_number "
                 "FROM games g JOIN game_systems s ON s.id = g.system_id WHERE g.id = ?",
                 (game_id,),
             ).fetchone()
@@ -1373,7 +1374,9 @@ _DOWNLOAD_COLUMNS = frozenset({
 _WISHLIST_SELECT_SQL = (
     "SELECT w.id, w.game_id, w.region_preference, w.monitored, w.upgrade_policy, "
     "w.status, w.last_searched_at, w.last_result, w.added_at, w.updated_at, "
-    "g.name AS game_name, g.region AS region, g.revision AS revision, "
+    # a disc set's wish is the game's: its name, and how many of its discs are in
+    "COALESCE(g.disc_set, g.name) AS game_name, g.region AS region, g.revision AS revision, "
+    f"{_DISCS_TOTAL_SQL} AS disc_count, {_DISCS_OWNED_SQL} AS discs_owned, "
     "g.system_id AS system_id, s.code AS system, s.name AS system_name, "
     "m.igdb_id AS igdb_id, m.cover_url AS cover_url, m.developer AS developer, "
     "m.publisher AS publisher, m.release_date AS release_date, m.rating AS rating, "

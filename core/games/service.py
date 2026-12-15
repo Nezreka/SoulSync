@@ -160,7 +160,8 @@ class GamesLibrary:
             placeholders = ", ".join("?" for _ in igdb_ids)
             with self.db.connect() as conn:
                 rows = conn.execute(
-                    "SELECT m.igdb_id, g.id AS game_id, g.name, g.region, g.revision, s.code AS system "
+                    "SELECT m.igdb_id, g.id AS game_id, COALESCE(g.disc_set, g.name) AS name, g.region, "
+                    "g.revision, s.code AS system "
                     "FROM game_metadata m "
                     "JOIN games g ON g.id = m.game_id "
                     "JOIN game_systems s ON s.id = g.system_id "
@@ -1965,27 +1966,59 @@ class GamesLibrary:
         its roms each with owned status — owned follows the full-set
         rule, with roms_owned/roms_total carrying partial progress.
         None when the game does not exist.
+
+        A multi-disc game is one game: any of its discs answers with the
+        whole set, under the set's name and its first disc's id, every
+        disc's roms (each with its disc number) and ``discs``: one entry a
+        disc with whether it's filed. The wish, metadata and art are the
+        set's, wherever a disc holds them.
         """
-        game = self.db.get_game(game_id)
+        discs = self.db.disc_set_games(int(game_id))
+        if not discs:
+            return None
+        first = int(discs[0]["id"])
+        game = self.db.get_game(first)
         if game is None:
             return None
+        is_set = len(discs) > 1
         roms = []
-        for rom in self.db.roms_for_game(game_id):
-            owned_file = self.db.owned_file_for_rom(rom["id"])
-            roms.append({**rom, "owned": owned_file is not None, "owned_file": owned_file})
+        disc_rows = []
+        for disc in discs:
+            filed = True
+            any_rom = False
+            for rom in self.db.roms_for_game(int(disc["id"])):
+                any_rom = True
+                owned_file = self.db.owned_file_for_rom(rom["id"])
+                filed = filed and owned_file is not None
+                roms.append({**rom, "owned": owned_file is not None, "owned_file": owned_file,
+                             "disc_number": int(disc["disc_number"] or 0)})
+            if is_set:
+                disc_rows.append({"number": int(disc["disc_number"] or 0), "game_id": int(disc["id"]),
+                                  "name": disc["name"], "owned": bool(any_rom and self.db.disc_is_owned(int(disc["id"])))})
         # owned by the library's rule (a set's discs, one of a cart's byte
         # orders): this counted every rom, so GoldenEye filed as .z64 was in
         # the library and "not in library" here, with no Play button
-        own = self.db.ownership(game_id)
-        metadata = self.db.get_metadata(game_id)
-        wish = self.db.get_wishlist_for_game(game_id)
+        own = self.db.ownership(first)
+
+        def _first_of(fetch):
+            for disc in discs:
+                got = fetch(int(disc["id"]))
+                if got:
+                    return got
+            return None
+
+        metadata = _first_of(self.db.get_metadata)
+        wish = _first_of(self.db.get_wishlist_for_game)
         upgrade_reason = self.acquisition.upgrade_reason_for_game(
-            game_id,
+            int(wish["game_id"]) if wish else first,
             upgrade_policy=(wish or {}).get("upgrade_policy", "verified_and_chd"),
         )
+        art = _first_of(self.db.list_art) or []
         return {
             **game,
             **own,
+            "name": (game.get("disc_set") or game["name"]) if is_set else game["name"],
+            "discs": disc_rows,
             "wishlisted": wish is not None,
             "wishlist_id": wish["id"] if wish else None,
             "wishlist_status": wish["status"] if wish else None,
@@ -1995,7 +2028,7 @@ class GamesLibrary:
             "upgrade_reason": upgrade_reason,
             "enrichment_state": (metadata or {}).get("enrichment_state", "pending"),
             "metadata": metadata,
-            "art": self.db.list_art(game_id),
+            "art": art,
             "roms": roms,
         }
 
@@ -2132,6 +2165,10 @@ class GamesLibrary:
                 "owned": bool(catalog_detail.get("owned")),
                 "roms_owned": int(catalog_detail.get("roms_owned") or 0),
                 "roms_total": int(catalog_detail.get("roms_total") or 0),
+                # a multi-disc game: its discs, each filed or not
+                "discs": catalog_detail.get("discs") or [],
+                "disc_count": int(catalog_detail.get("disc_count") or 0),
+                "discs_owned": int(catalog_detail.get("discs_owned") or 0),
                 "wishlisted": bool(catalog_detail.get("wishlisted")),
                 "wishlist_id": catalog_detail.get("wishlist_id"),
                 "wishlist_status": catalog_detail.get("wishlist_status"),
