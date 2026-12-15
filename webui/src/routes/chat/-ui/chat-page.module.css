@@ -210,3 +210,11 @@
   color: var(--text-1);
   margin-bottom: 4px;
 }
+
+/* the jukebox bar: chat.js keeps it in the page header, which this page
+   doesn't draw, so it sits on its own row above the shell, to the right */
+.jbxTop {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 10px;
+}

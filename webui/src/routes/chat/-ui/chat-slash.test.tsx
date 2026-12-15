@@ -53,6 +53,8 @@ function renderAs(self: string) {
     roomsAvailable: vi.fn(async () => ({ rooms: [], joined: [] })),
     joinRoom: vi.fn(async () => ({ ok: true })),
     leaveRoom: vi.fn(async () => ({ ok: true })),
+    jukeboxResolve: vi.fn(async () => ({ results: [] })),
+    jukeboxRadio: vi.fn(async () => ({ query: null })),
     metaSearch: vi.fn(async () => ({
       albums: [
         {
@@ -98,9 +100,9 @@ describe('slash commands, now playing and wanted', () => {
       .getAllByRole('option')
       .map((o) => o.textContent ?? '');
     expect(names.some((n) => n.startsWith('/np'))).toBe(true);
-    // not a moderator, and no jukebox here yet
+    // not a moderator: no /pin; the jukebox's own are offered
     expect(names.some((n) => n.startsWith('/pin'))).toBe(false);
-    expect(names.some((n) => n.startsWith('/play'))).toBe(false);
+    expect(names.some((n) => n.startsWith('/play'))).toBe(true);
     type(b, '/shrug fine');
     fireEvent.keyDown(b, { key: 'Enter' });
     await waitFor(() => expect(api.send).toHaveBeenCalled());

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useReactPageShell } from '@/platform/shell/route-controllers';
 
 import type { ChatLinkPreview, ChatMediaApi } from '../-chat.api';
+import type { JbxResult } from '../-chat.jukebox';
 import type { ChatMessage } from '../-chat.types';
 
 import { chatApi } from '../-chat.api';
@@ -45,8 +46,10 @@ import {
 import { availableCommands, SHRUG } from '../-chat.slash';
 import { problemShown, reconnecting } from '../-chat.store';
 import { store, useChat, type UseChatOptions } from '../-use-chat';
+import { useJukebox } from '../-use-jukebox';
 import { ChatShareBrowser } from './chat-browse';
 import { ChatComposer, setDraft, type ChatComposerHandle } from './chat-composer';
+import { JukeboxBar, JukeboxPanel, JukeboxSearch } from './chat-jukebox';
 import { ChatMessages, type LineHandlers } from './chat-messages';
 import styles from './chat-page.module.css';
 import { PollCard } from './chat-poll';
@@ -54,6 +57,7 @@ import { ChatRoomBrowser } from './chat-rooms';
 import { ChatSettings } from './chat-settings';
 import { ChatShareSheet } from './chat-share';
 import { ChatSocial } from './chat-social';
+import { JukeboxAdd } from './chat-text';
 import { uploadedMeta } from './chat-tools';
 import { ChatUserCard } from './chat-user-card';
 import { ChatWanted } from './chat-wanted';
@@ -147,6 +151,30 @@ export function ChatView(props: {
   const [offer, setOffer] = useState<ShareOffer | null>(null);
   const [shareBusy, setShareBusy] = useState(false);
   const shareApi = props.options?.api ?? chatApi;
+  // the jukebox follows the room the bus is for, also while a DM is open
+  const busRoom = useRef('');
+  if (room) busRoom.current = room;
+  const jb = useJukebox({
+    room: busRoom.current || null,
+    inRoom: isRoom,
+    events: state.protocol,
+    users: state.users,
+    selfName,
+    canSend: state.canSend,
+    api: shareApi,
+    toast,
+  });
+  // a 🎵 chip on a YouTube link: its real title (one oEmbed lookup), then the queue
+  const { pick: jbPick, resolve: jbResolve } = jb;
+  const jukeboxAdd = useCallback(
+    (id: string) => {
+      void jbResolve(`https://youtu.be/${id}`).then(
+        (r) => jbPick(r.results?.find((x) => x.id === id) ?? { id, title: 'YouTube Video' }),
+        () => jbPick({ id, title: 'YouTube Video' }),
+      );
+    },
+    [jbPick, jbResolve],
+  );
   const composer = useRef<ChatComposerHandle>(null);
   const [userFilter, setUserFilter] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -155,6 +183,8 @@ export function ChatView(props: {
   const [cardUser, setCardUser] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [roomsOpen, setRoomsOpen] = useState(false);
+  // the jukebox picker a search opened
+  const [jbxPicker, setJbxPicker] = useState<{ results: JbxResult[]; q: string } | null>(null);
   // Friends / Blocklist / Bookmarks, on the tab it opened at
   const [social, setSocial] = useState<SocialTab | null>(null);
   // this browser's quiet channels and closed DMs (chat.js keeps the same keys)
@@ -494,6 +524,7 @@ export function ChatView(props: {
     if (isRoom) {
       slashNames.add('browse').add('topic').add('shrug');
       slashNames.add('friends').add('blocklist').add('bookmarks');
+      slashNames.add('play').add('skip').add('tune');
       // the board only folds a moderator's pin: anyone else's would do nothing
       if (isMod) slashNames.add('pin');
       if (cardsOk) slashNames.add('np').add('want').add('iso').add('poll').add('gif');
@@ -518,6 +549,28 @@ export function ChatView(props: {
         return true;
       case 'upload':
         composer.current?.openPanel('attach');
+        return true;
+      case 'play':
+        if (!arg) {
+          jb.setOpen(true);
+          toast('Say what: /play <song or link>', 'info');
+          return true;
+        }
+        void jb.resolve(arg).then(
+          (r) => {
+            const first = (r.results ?? []).find((x) => x?.id);
+            if (first) void jb.pick(first);
+            else toast(r.error || 'Nothing found for that', 'error');
+          },
+          (e: unknown) => toast(e instanceof Error ? e.message : 'Nothing found for that', 'error'),
+        );
+        return true;
+      case 'skip':
+        if (jb.view.now) jb.skip(jb.view.now.id);
+        else toast('Nothing is playing', 'info');
+        return true;
+      case 'tune':
+        jb.tuneToggle();
         return true;
       case 'friends':
         setSocial('friends');
@@ -799,6 +852,18 @@ export function ChatView(props: {
           }}
           onListsChanged={() => setListsVersion((v) => v + 1)}
         />
+      ) : null}
+      {isRoom ? (
+        <div className={styles.jbxTop}>
+          <JukeboxBar
+            jb={jb}
+            canSend={state.canSend}
+            onPicker={(results, q) => setJbxPicker({ results, q })}
+          />
+        </div>
+      ) : null}
+      {jbxPicker ? (
+        <JukeboxSearch jb={jb} initial={jbxPicker} onClose={() => setJbxPicker(null)} />
       ) : null}
       <div className="chat-shell">
         <nav className="chat-guilds" aria-label="Rooms">
@@ -1169,6 +1234,17 @@ export function ChatView(props: {
             {isRoom ? (
               <button
                 type="button"
+                className={`chat-filter-btn${jb.open ? ' chat-filter-btn--on' : ''}`}
+                title="Room jukebox: listen together, vote on what plays next"
+                aria-expanded={jb.open}
+                onClick={jb.toggle}
+              >
+                ♫ Jukebox
+              </button>
+            ) : null}
+            {isRoom ? (
+              <button
+                type="button"
                 className={`chat-filter-btn${ssOnly ? ' chat-filter-btn--on' : ''}`}
                 aria-pressed={ssOnly}
                 title={
@@ -1273,30 +1349,32 @@ export function ChatView(props: {
               </span>
             </div>
           ) : (
-            <ChatMessages
-              items={items}
-              edits={fold.edits}
-              pendingReactions={pendingReactions}
-              caps={caps}
-              handlers={handlers}
-              viewKey={viewKey}
-              loadingOlder={state.loadingOlder}
-              historyDone={state.historyDone || !!state.search || !isRoom}
-              hiddenExt={state.search ? 0 : view.hiddenExt}
-              muted={state.search ? 0 : view.muted}
-              onShowAll={() => actions.setSsOnly(false)}
-              onLoadOlder={() => {
-                if (!state.search) void actions.loadOlder();
-              }}
-              onAtBottom={actions.setAtBottom}
-              empty={
-                !state.loaded
-                  ? 'Loading…'
-                  : state.search
-                    ? 'Nothing matches that.'
-                    : 'No messages yet, say hi 👋'
-              }
-            />
+            <JukeboxAdd.Provider value={jukeboxAdd}>
+              <ChatMessages
+                items={items}
+                edits={fold.edits}
+                pendingReactions={pendingReactions}
+                caps={caps}
+                handlers={handlers}
+                viewKey={viewKey}
+                loadingOlder={state.loadingOlder}
+                historyDone={state.historyDone || !!state.search || !isRoom}
+                hiddenExt={state.search ? 0 : view.hiddenExt}
+                muted={state.search ? 0 : view.muted}
+                onShowAll={() => actions.setSsOnly(false)}
+                onLoadOlder={() => {
+                  if (!state.search) void actions.loadOlder();
+                }}
+                onAtBottom={actions.setAtBottom}
+                empty={
+                  !state.loaded
+                    ? 'Loading…'
+                    : state.search
+                      ? 'Nothing matches that.'
+                      : 'No messages yet, say hi 👋'
+                }
+              />
+            </JukeboxAdd.Provider>
           )}
           <ChatComposer
             ref={composer}
@@ -1354,51 +1432,59 @@ export function ChatView(props: {
           />
         </main>
 
-        {isRoom && state.users.length ? (
-          <div className="chat-rail">
-            <aside className="chat-users" aria-label="People in the room">
-              <input
-                className="chat-user-search"
-                type="search"
-                placeholder="Find a user…"
-                aria-label="Find a user"
-                value={userFilter}
-                onChange={(e) => setUserFilter(e.target.value)}
-              />
-              <div>
-                {usersShown.you.length ? (
-                  <>
-                    <div className="chat-users-label chat-users-label--sub">You</div>
-                    {usersShown.you.map((n) => userRow(n, ' chat-user--self'))}
-                  </>
-                ) : null}
-                {usersShown.fr.length ? (
-                  <>
-                    <div className="chat-users-label chat-users-label--sub">
-                      ⭐ Friends · {usersShown.fr.length}
-                    </div>
-                    {usersShown.fr.map((n) => userRow(n))}
-                  </>
-                ) : null}
-                {usersShown.apps.length ? (
-                  <>
-                    <div className="chat-users-label chat-users-label--sub">
-                      SoulSync · {usersShown.apps.length}
-                    </div>
-                    {usersShown.apps.map((n) => userRow(n))}
-                  </>
-                ) : null}
-                {usersShown.rest.length ? (
-                  <>
-                    <div className="chat-users-label chat-users-label--sub">
-                      Other clients · {usersShown.rest.length}
-                    </div>
-                    {usersShown.rest.map((n) => userRow(n))}
-                  </>
-                ) : null}
-                {usersShown.none ? <div className="chat-side-none">No users match</div> : null}
-              </div>
-            </aside>
+        {isRoom || jb.tunedIn ? (
+          <div className="chat-rail" hidden={!isRoom}>
+            <JukeboxPanel
+              jb={jb}
+              canSend={state.canSend}
+              selfName={selfName}
+              shown={jb.open && isRoom}
+            />
+            {state.users.length ? (
+              <aside className="chat-users" aria-label="People in the room">
+                <input
+                  className="chat-user-search"
+                  type="search"
+                  placeholder="Find a user…"
+                  aria-label="Find a user"
+                  value={userFilter}
+                  onChange={(e) => setUserFilter(e.target.value)}
+                />
+                <div>
+                  {usersShown.you.length ? (
+                    <>
+                      <div className="chat-users-label chat-users-label--sub">You</div>
+                      {usersShown.you.map((n) => userRow(n, ' chat-user--self'))}
+                    </>
+                  ) : null}
+                  {usersShown.fr.length ? (
+                    <>
+                      <div className="chat-users-label chat-users-label--sub">
+                        ⭐ Friends · {usersShown.fr.length}
+                      </div>
+                      {usersShown.fr.map((n) => userRow(n))}
+                    </>
+                  ) : null}
+                  {usersShown.apps.length ? (
+                    <>
+                      <div className="chat-users-label chat-users-label--sub">
+                        SoulSync · {usersShown.apps.length}
+                      </div>
+                      {usersShown.apps.map((n) => userRow(n))}
+                    </>
+                  ) : null}
+                  {usersShown.rest.length ? (
+                    <>
+                      <div className="chat-users-label chat-users-label--sub">
+                        Other clients · {usersShown.rest.length}
+                      </div>
+                      {usersShown.rest.map((n) => userRow(n))}
+                    </>
+                  ) : null}
+                  {usersShown.none ? <div className="chat-side-none">No users match</div> : null}
+                </div>
+              </aside>
+            ) : null}
           </div>
         ) : null}
       </div>

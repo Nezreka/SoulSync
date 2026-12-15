@@ -70,6 +70,8 @@ function fakeApi(over: Partial<Record<keyof ChatApi, FakeFn>> = {}) {
     roomsAvailable: vi.fn(async () => ({ rooms: [], joined: [] })),
     joinRoom: vi.fn(async () => ({ ok: true })),
     leaveRoom: vi.fn(async () => ({ ok: true })),
+    jukeboxResolve: vi.fn(async () => ({ results: [] })),
+    jukeboxRadio: vi.fn(async () => ({ query: null })),
     metaSearch: vi.fn(async () => ({})),
     ...over,
   };

@@ -156,6 +156,18 @@ export const chatApi = {
       apiClient.post('chat/rooms/leave', { json: { room } }),
       'Could not leave',
     ),
+  /** a jukebox search or a pasted link: one result for a link, a few for words */
+  jukeboxResolve: (q: string) =>
+    call<{ results?: import('./-chat.jukebox').JbxResult[]; error?: string }>(
+      apiClient.post('chat/jukebox/resolve', { json: { q }, timeout: 30_000 }),
+      'Nothing found, try a link or a different search.',
+    ),
+  /** auto-DJ: a search for something different that fits what the room just heard */
+  jukeboxRadio: (title: string, avoid: string[]) =>
+    call<{ query?: string | null; why?: string }>(
+      apiClient.post('chat/jukebox/radio', { json: { title, avoid }, timeout: 30_000 }),
+      'Auto-DJ found nothing',
+    ),
   /** metadata search for a Wanted card (the app's enhanced search; one source, or all) */
   metaSearch: (query: string, source: string) =>
     call<Record<string, unknown>>(

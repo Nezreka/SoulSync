@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { createContext, memo, useContext } from 'react';
 
 import { splitText } from '../-chat.logic';
 
@@ -10,6 +10,21 @@ import { splitText } from '../-chat.logic';
 // into plain nodes with mentions and links, never html.
 
 type Renderer = (text: string) => string;
+
+/** queue a YouTube id on the room jukebox (the 🎵 chip renderRich draws) */
+export const JukeboxAdd = createContext<((id: string) => void) | null>(null);
+
+type EmbedAction = (target: Element, onJukebox?: (id: string) => void) => boolean;
+
+/**
+ * the chips renderRich draws (▶ play, 🎵 jukebox, spotify, deezer,
+ * soundcloud, image) run chat.js's own handler, so both pages swap in the
+ * same players
+ */
+function embedAction(): EmbedAction | null {
+  const fn = (globalThis as { ChatPage?: { embedAction?: EmbedAction } }).ChatPage?.embedAction;
+  return typeof fn === 'function' ? fn : null;
+}
 
 function vanillaRenderer(rich: boolean): Renderer | null {
   const page = (globalThis as { ChatPage?: { renderRich?: Renderer; renderPlain?: Renderer } })
@@ -28,6 +43,7 @@ export const ChatText = memo(function ChatText({
   selfName: string;
 }) {
   const render = vanillaRenderer(rich);
+  const onJukebox = useContext(JukeboxAdd);
   if (render) {
     let html: string | null = null;
     try {
@@ -36,8 +52,18 @@ export const ChatText = memo(function ChatText({
       html = null;
     }
     if (html !== null) {
-      // eslint-disable-next-line react/no-danger -- chat.js's escaped renderer (see above)
-      return <span className="chat-text" dangerouslySetInnerHTML={{ __html: html }} />;
+      return (
+        <span
+          className="chat-text"
+          // the chips inside are buttons: a key press on one clicks it, and the click lands here
+          onClick={(e) => {
+            const act = embedAction();
+            if (act && act(e.target as Element, onJukebox ?? undefined)) e.stopPropagation();
+          }}
+          // eslint-disable-next-line react/no-danger -- chat.js's escaped renderer (see above)
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      );
     }
   }
   return (

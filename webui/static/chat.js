@@ -9252,6 +9252,142 @@
         });
     }
 
+    // the embed chips renderRich draws (▶ play, 🎵 jukebox, spotify, deezer,
+    // soundcloud, image) and their cards' ✕. one place for both pages: this
+    // page's click handler and the React chat page (ChatPage.embedAction)
+    // call it; true when the click was one of these. the cards swap in
+    // where the chip was, inside the message's own html.
+    function _embedAction(target, onJukebox) {
+        if (!target || !target.closest) return false;
+        var t = target.closest('[data-chat-embed-yt]');
+        if (t) {
+            var vid = t.getAttribute('data-chat-embed-yt');
+            var jbxBtn = t.nextElementSibling && t.nextElementSibling.matches('[data-chat-jbx-add]') ? t.nextElementSibling : null;
+            if (jbxBtn) jbxBtn.remove();
+            t.outerHTML = '<div class="chat-embed-card chat-embed-card--yt" data-embed-yt="' + attr(vid) + '">' +
+                '<div class="chat-embed-card-head">' +
+                    '<div class="chat-embed-card-brand">' +
+                        '<span class="chat-embed-dot chat-embed-dot--yt"></span>' +
+                        '<span class="chat-embed-brand-label">YouTube Video</span>' +
+                    '</div>' +
+                    '<div class="chat-embed-card-actions">' +
+                        '<button type="button" class="chat-embed-card-btn chat-embed-card-btn--jbx" data-chat-jbx-add="' + attr(vid) + '" title="Queue to Room Jukebox">🎵 Jukebox</button>' +
+                        '<a href="https://www.youtube.com/watch?v=' + encodeURIComponent(vid) + '" target="_blank" rel="noopener noreferrer" class="chat-embed-card-btn" title="Open on YouTube">↗ Watch</a>' +
+                        '<button type="button" class="chat-embed-card-btn chat-embed-card-btn--close" data-chat-embed-close title="Close Player">✕</button>' +
+                    '</div>' +
+                '</div>' +
+                '<div class="chat-embed-card-body">' +
+                    '<span class="chat-embed-frame"><iframe src="https://www.youtube-nocookie.com/embed/' +
+                    attr(vid) +
+                    '?autoplay=1&rel=0&playsinline=1" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen ' +
+                    'referrerpolicy="strict-origin-when-cross-origin" loading="lazy"></iframe></span>' +
+                '</div>' +
+            '</div>';
+            return true;
+        }
+        t = target.closest('[data-chat-jbx-add]');
+        if (t) {
+            var jvid = t.getAttribute('data-chat-jbx-add');
+            if (jvid && onJukebox) onJukebox(jvid);
+            return true;
+        }
+        t = target.closest('[data-chat-embed-spotify]');
+        if (t) {
+            var spPath = t.getAttribute('data-chat-embed-spotify');
+            var isAlbum = spPath.indexOf('album') === 0 || spPath.indexOf('playlist') === 0;
+            var sph = isAlbum ? 352 : 152;
+            t.outerHTML = '<div class="chat-embed-card chat-embed-card--spotify">' +
+                '<div class="chat-embed-card-head">' +
+                    '<div class="chat-embed-card-brand">' +
+                        '<span class="chat-embed-dot chat-embed-dot--sp"></span>' +
+                        '<span class="chat-embed-brand-label">Spotify Player</span>' +
+                    '</div>' +
+                    '<div class="chat-embed-card-actions">' +
+                        '<a href="https://open.spotify.com/' + attr(spPath) + '" target="_blank" rel="noopener noreferrer" class="chat-embed-card-btn" title="Open on Spotify">↗ Open</a>' +
+                        '<button type="button" class="chat-embed-card-btn chat-embed-card-btn--close" data-chat-embed-close title="Close Player">✕</button>' +
+                    '</div>' +
+                '</div>' +
+                '<div class="chat-embed-card-body">' +
+                    '<iframe class="chat-embed-spotify-frame" src="https://open.spotify.com/embed/' + attr(spPath) + '?utm_source=generator&theme=0" ' +
+                    'width="100%" height="' + sph + '" frameborder="0" allowfullscreen="" ' +
+                    'allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" ' +
+                    'loading="lazy" referrerpolicy="no-referrer"></iframe>' +
+                '</div>' +
+            '</div>';
+            return true;
+        }
+        t = target.closest('[data-chat-embed-deezer]');
+        if (t) {
+            var dzPath = t.getAttribute('data-chat-embed-deezer');
+            var isDzAlb = dzPath.indexOf('album') === 0 || dzPath.indexOf('playlist') === 0;
+            var dzh = isDzAlb ? 300 : 150;
+            t.outerHTML = '<div class="chat-embed-card chat-embed-card--deezer">' +
+                '<div class="chat-embed-card-head">' +
+                    '<div class="chat-embed-card-brand">' +
+                        '<span class="chat-embed-dot chat-embed-dot--dz"></span>' +
+                        '<span class="chat-embed-brand-label">Deezer Player</span>' +
+                    '</div>' +
+                    '<div class="chat-embed-card-actions">' +
+                        '<a href="https://www.deezer.com/' + attr(dzPath) + '" target="_blank" rel="noopener noreferrer" class="chat-embed-card-btn" title="Open on Deezer">↗ Open</a>' +
+                        '<button type="button" class="chat-embed-card-btn chat-embed-card-btn--close" data-chat-embed-close title="Close Player">✕</button>' +
+                    '</div>' +
+                '</div>' +
+                '<div class="chat-embed-card-body">' +
+                    '<iframe class="chat-embed-deezer-frame" src="https://widget.deezer.com/widget/dark/' + attr(dzPath) + '" ' +
+                    'width="100%" height="' + dzh + '" frameborder="0" allowtransparency="true" ' +
+                    'allow="encrypted-media; clipboard-write" loading="lazy" referrerpolicy="no-referrer"></iframe>' +
+                '</div>' +
+            '</div>';
+            return true;
+        }
+        t = target.closest('[data-chat-embed-sc]');
+        if (t) {
+            var scRaw = decodeURIComponent(t.getAttribute('data-chat-embed-sc'));
+            t.outerHTML = '<div class="chat-embed-card chat-embed-card--sc">' +
+                '<div class="chat-embed-card-head">' +
+                    '<div class="chat-embed-card-brand">' +
+                        '<span class="chat-embed-dot chat-embed-dot--sc"></span>' +
+                        '<span class="chat-embed-brand-label">SoundCloud Player</span>' +
+                    '</div>' +
+                    '<div class="chat-embed-card-actions">' +
+                        '<a href="' + attr(scRaw) + '" target="_blank" rel="noopener noreferrer" class="chat-embed-card-btn" title="Open on SoundCloud">↗ Open</a>' +
+                        '<button type="button" class="chat-embed-card-btn chat-embed-card-btn--close" data-chat-embed-close title="Close Player">✕</button>' +
+                    '</div>' +
+                '</div>' +
+                '<div class="chat-embed-card-body">' +
+                    '<iframe class="chat-embed-sc-frame" width="100%" height="166" scrolling="no" frameborder="no" allow="autoplay" ' +
+                    'src="https://w.soundcloud.com/player/?url=' + encodeURIComponent(scRaw) + '&color=%23ff5500&auto_play=true&hide_related=true&show_comments=false&show_user=true&show_reposts=false&show_teaser=false" ' +
+                    'loading="lazy" referrerpolicy="no-referrer"></iframe>' +
+                '</div>' +
+            '</div>';
+            return true;
+        }
+        t = target.closest('[data-chat-embed-close]');
+        if (t) {
+            var card = t.closest('.chat-embed-card');
+            if (card) {
+                var ytid = card.getAttribute('data-embed-yt');
+                if (ytid) {
+                    card.outerHTML = '<button type="button" class="chat-embed-chip chat-embed-chip--yt" data-chat-embed-yt="' +
+                        attr(ytid) + '" title="Play YouTube video inline in chat">▶ play</button>' +
+                        ' <button type="button" class="chat-embed-action chat-embed-action--jbx" data-chat-jbx-add="' +
+                        attr(ytid) + '" title="Queue to Room Jukebox">🎵 jukebox</button>';
+                } else {
+                    card.remove();
+                }
+            }
+            return true;
+        }
+        t = target.closest('[data-chat-embed-img]');
+        if (t) {
+            t.outerHTML = '<img class="chat-embed-img" loading="lazy" referrerpolicy="no-referrer" src="' +
+                t.getAttribute('data-chat-embed-img').replace(/"/g, '&quot;') + '" ' +
+                'onerror="this.replaceWith(document.createTextNode(\'(image failed to load)\'))">';
+            return true;
+        }
+        return false;
+    }
+
     function openWebPreviewModal(url) {
         var modal = document.getElementById('chat-web-preview-modal');
         if (!modal) {
@@ -9732,125 +9868,8 @@
             if (g) { toggleGifPicker(); return; }
             g = e.target.closest('[data-chat-gif-send]');
             if (g) { sendGif(g.getAttribute('data-chat-gif-send')); return; }
-            var t = e.target.closest('[data-chat-embed-yt]');
-            if (t) {
-                var vid = t.getAttribute('data-chat-embed-yt');
-                var jbxBtn = t.nextElementSibling && t.nextElementSibling.matches('[data-chat-jbx-add]') ? t.nextElementSibling : null;
-                if (jbxBtn) jbxBtn.remove();
-                t.outerHTML = '<div class="chat-embed-card chat-embed-card--yt" data-embed-yt="' + attr(vid) + '">' +
-                    '<div class="chat-embed-card-head">' +
-                        '<div class="chat-embed-card-brand">' +
-                            '<span class="chat-embed-dot chat-embed-dot--yt"></span>' +
-                            '<span class="chat-embed-brand-label">YouTube Video</span>' +
-                        '</div>' +
-                        '<div class="chat-embed-card-actions">' +
-                            '<button type="button" class="chat-embed-card-btn chat-embed-card-btn--jbx" data-chat-jbx-add="' + attr(vid) + '" title="Queue to Room Jukebox">🎵 Jukebox</button>' +
-                            '<a href="https://www.youtube.com/watch?v=' + encodeURIComponent(vid) + '" target="_blank" rel="noopener noreferrer" class="chat-embed-card-btn" title="Open on YouTube">↗ Watch</a>' +
-                            '<button type="button" class="chat-embed-card-btn chat-embed-card-btn--close" data-chat-embed-close title="Close Player">✕</button>' +
-                        '</div>' +
-                    '</div>' +
-                    '<div class="chat-embed-card-body">' +
-                        '<span class="chat-embed-frame"><iframe src="https://www.youtube-nocookie.com/embed/' +
-                        attr(vid) +
-                        '?autoplay=1&rel=0&playsinline=1" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen ' +
-                        'referrerpolicy="strict-origin-when-cross-origin" loading="lazy"></iframe></span>' +
-                    '</div>' +
-                '</div>';
-                return;
-            }
-            t = e.target.closest('[data-chat-jbx-add]');
-            if (t) {
-                var jvid = t.getAttribute('data-chat-jbx-add');
-                if (jvid) _jbxPick({ id: jvid, title: 'YouTube Video' });
-                return;
-            }
-            t = e.target.closest('[data-chat-embed-spotify]');
-            if (t) {
-                var spPath = t.getAttribute('data-chat-embed-spotify');
-                var isAlbum = spPath.indexOf('album') === 0 || spPath.indexOf('playlist') === 0;
-                var sph = isAlbum ? 352 : 152;
-                t.outerHTML = '<div class="chat-embed-card chat-embed-card--spotify">' +
-                    '<div class="chat-embed-card-head">' +
-                        '<div class="chat-embed-card-brand">' +
-                            '<span class="chat-embed-dot chat-embed-dot--sp"></span>' +
-                            '<span class="chat-embed-brand-label">Spotify Player</span>' +
-                        '</div>' +
-                        '<div class="chat-embed-card-actions">' +
-                            '<a href="https://open.spotify.com/' + attr(spPath) + '" target="_blank" rel="noopener noreferrer" class="chat-embed-card-btn" title="Open on Spotify">↗ Open</a>' +
-                            '<button type="button" class="chat-embed-card-btn chat-embed-card-btn--close" data-chat-embed-close title="Close Player">✕</button>' +
-                        '</div>' +
-                    '</div>' +
-                    '<div class="chat-embed-card-body">' +
-                        '<iframe class="chat-embed-spotify-frame" src="https://open.spotify.com/embed/' + attr(spPath) + '?utm_source=generator&theme=0" ' +
-                        'width="100%" height="' + sph + '" frameborder="0" allowfullscreen="" ' +
-                        'allow="autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture" ' +
-                        'loading="lazy" referrerpolicy="no-referrer"></iframe>' +
-                    '</div>' +
-                '</div>';
-                return;
-            }
-            t = e.target.closest('[data-chat-embed-deezer]');
-            if (t) {
-                var dzPath = t.getAttribute('data-chat-embed-deezer');
-                var isDzAlb = dzPath.indexOf('album') === 0 || dzPath.indexOf('playlist') === 0;
-                var dzh = isDzAlb ? 300 : 150;
-                t.outerHTML = '<div class="chat-embed-card chat-embed-card--deezer">' +
-                    '<div class="chat-embed-card-head">' +
-                        '<div class="chat-embed-card-brand">' +
-                            '<span class="chat-embed-dot chat-embed-dot--dz"></span>' +
-                            '<span class="chat-embed-brand-label">Deezer Player</span>' +
-                        '</div>' +
-                        '<div class="chat-embed-card-actions">' +
-                            '<a href="https://www.deezer.com/' + attr(dzPath) + '" target="_blank" rel="noopener noreferrer" class="chat-embed-card-btn" title="Open on Deezer">↗ Open</a>' +
-                            '<button type="button" class="chat-embed-card-btn chat-embed-card-btn--close" data-chat-embed-close title="Close Player">✕</button>' +
-                        '</div>' +
-                    '</div>' +
-                    '<div class="chat-embed-card-body">' +
-                        '<iframe class="chat-embed-deezer-frame" src="https://widget.deezer.com/widget/dark/' + attr(dzPath) + '" ' +
-                        'width="100%" height="' + dzh + '" frameborder="0" allowtransparency="true" ' +
-                        'allow="encrypted-media; clipboard-write" loading="lazy" referrerpolicy="no-referrer"></iframe>' +
-                    '</div>' +
-                '</div>';
-                return;
-            }
-            t = e.target.closest('[data-chat-embed-sc]');
-            if (t) {
-                var scRaw = decodeURIComponent(t.getAttribute('data-chat-embed-sc'));
-                t.outerHTML = '<div class="chat-embed-card chat-embed-card--sc">' +
-                    '<div class="chat-embed-card-head">' +
-                        '<div class="chat-embed-card-brand">' +
-                            '<span class="chat-embed-dot chat-embed-dot--sc"></span>' +
-                            '<span class="chat-embed-brand-label">SoundCloud Player</span>' +
-                        '</div>' +
-                        '<div class="chat-embed-card-actions">' +
-                            '<a href="' + attr(scRaw) + '" target="_blank" rel="noopener noreferrer" class="chat-embed-card-btn" title="Open on SoundCloud">↗ Open</a>' +
-                            '<button type="button" class="chat-embed-card-btn chat-embed-card-btn--close" data-chat-embed-close title="Close Player">✕</button>' +
-                        '</div>' +
-                    '</div>' +
-                    '<div class="chat-embed-card-body">' +
-                        '<iframe class="chat-embed-sc-frame" width="100%" height="166" scrolling="no" frameborder="no" allow="autoplay" ' +
-                        'src="https://w.soundcloud.com/player/?url=' + encodeURIComponent(scRaw) + '&color=%23ff5500&auto_play=true&hide_related=true&show_comments=false&show_user=true&show_reposts=false&show_teaser=false" ' +
-                        'loading="lazy" referrerpolicy="no-referrer"></iframe>' +
-                    '</div>' +
-                '</div>';
-                return;
-            }
-            t = e.target.closest('[data-chat-embed-close]');
-            if (t) {
-                var card = t.closest('.chat-embed-card');
-                if (card) {
-                    var ytid = card.getAttribute('data-embed-yt');
-                    if (ytid) {
-                        card.outerHTML = '<button type="button" class="chat-embed-chip chat-embed-chip--yt" data-chat-embed-yt="' +
-                            attr(ytid) + '" title="Play YouTube video inline in chat">▶ play</button>' +
-                            ' <button type="button" class="chat-embed-action chat-embed-action--jbx" data-chat-jbx-add="' +
-                            attr(ytid) + '" title="Queue to Room Jukebox">🎵 jukebox</button>';
-                    } else {
-                        card.remove();
-                    }
-                }
-                return;
-            }
+            var t = null;
+            if (_embedAction(e.target, function (id) { _jbxPick({ id: id, title: 'YouTube Video' }); })) return;
             t = e.target.closest('[data-chat-preview-url]');
             if (t) {
                 var pUrl = t.getAttribute('data-chat-preview-url');
@@ -9950,13 +9969,6 @@
             if (t) {
                 var uc = t.closest('.chat-unfurl-card');
                 if (uc) uc.remove();
-                return;
-            }
-            t = e.target.closest('[data-chat-embed-img]');
-            if (t) {
-                t.outerHTML = '<img class="chat-embed-img" loading="lazy" referrerpolicy="no-referrer" src="' +
-                    t.getAttribute('data-chat-embed-img').replace(/"/g, '&quot;') + '" ' +
-                    'onerror="this.replaceWith(document.createTextNode(\'(image failed to load)\'))">';
                 return;
             }
             t = e.target.closest('[data-chat-file-audio]');
@@ -13212,6 +13224,7 @@
                             return m.overlay && m.overlay.n ? _overlayCardHtml(m) : null;
                         },
                         musicCardAction: _musicCardAction,
+                        embedAction: _embedAction,
                         // the React page hands its bus log to the card builders
                         // (a wanted card's "offered by" / "fulfilled by" badge)
                         // and rings the same ping for a share offered to us
