@@ -210,6 +210,14 @@ export function buildSummary(model: Model, eff: PermMap, isAdmin: boolean): Edit
           good: !!eff['games.play'],
         },
       ];
+      // how a game they want arrives, as music's and video's lines say it
+      if (model.rowsById.has('games.get') && MODE_SHORT[str(eff['games.get'])])
+        gbits.push({
+          text: MODE_SHORT[str(eff['games.get'])]!,
+          good: eff['games.get'] === 'download',
+        });
+      if (eff['games.play'] && eff['games.coop']) gbits.push({ text: 'co-op' });
+      if (eff['games.play'] && eff['games.handoff']) gbits.push({ text: 'handoff' });
       const gmRow = model.rowsById.get('games.max_rating');
       const gmVal = eff['games.max_rating'];
       if (gmRow && gmVal && gmVal !== 'any')
