@@ -778,7 +778,7 @@ Assign a title its own **quality profile** ("this show is always 1080p, that mov
 
 **When a grab fails and SoulSync takes the next release**, the card you grabbed lists what it tried after (each release and whether it downloaded or failed too), and the result card of the release that replaced it is marked *Grabbed instead* or *Downloaded instead*. The episode row shows the newest attempt.
 
-A title with no profile of its own uses its kind's default: set **New movies use** and **New shows use** under Settings > Quality (both start on **Default**). Set a show's **series type** so numbering and matching behave correctly:
+A title with no profile of its own uses its kind's default: set **New movies use** and **New shows use** under Settings > Quality (both start on **Default**). With the anime folder set, **New anime use** is there too (and **New 4K anime use** while Anime 4K is on): it is the Anime library's own quality profile, the same setting as on its card, and an anime show falls back to New shows use when it has none. Set a show's **series type** so numbering and matching behave correctly:
 
 | Series type | For |
 |-------------|-----|
@@ -1029,9 +1029,13 @@ A later step only matters when everything above it ties, so a +100 format beats 
 
 **Preferred size** (per movie and per episode, off by default) sits beside the max size: releases closest to it win a tie. It never rejects anything, and it can't be set past the max size.
 
+## Used for
+
+A named profile is **Used for** Movies, TV, Anime or Both. The request sheet, Get and Manual search for members, and Seerr apps only offer the profiles that fit the title: a movie gets Movies and Both, a TV show gets TV and Both, an anime show gets Anime, TV and Both. **Anime** is there once the anime folder is set. The Default profile is always Both.
+
 ## Save to
 
-**Save to** picks the library new titles on the profile are filed in: **Main library**, or **4K library** once that folder is switched on in Settings > Library > Folders. Until then a 4K profile files into the main folder. See [4K libraries](#vid-sources).
+**Save to** picks the library new titles on the profile are filed in: **Main library**, or **4K library** once that folder is switched on in Settings > Library > Folders. Until then a 4K profile files into the main folder. See [4K libraries](#vid-sources). An anime show with no profile of its own goes to Anime 4K when Anime 4K is switched on and the profile under **New shows use** saves to 4K, and to Anime otherwise.
 
 ## Custom formats
 
@@ -1218,7 +1222,7 @@ Admins and moderators see every profile's wishlist: on **Wishlist**, set **Whose
 
 ## Anime
 
-With the anime folder set, an anime show is asked for as anime. Its Request button follows the profile's anime requests switch (Settings > People, after TV shows), the sheet says **Anime** or **Anime episode**, and the quality list is anime's, starting on the profile's anime default or, without one, the anime library's default quality profile. The ask counts against the anime request limit. It is still filed as the show or the episode, so it is approved, picked and followed like any other show.
+With the anime folder set, an anime show is asked for as anime. Its Request button follows the profile's anime requests switch (Settings > People, after TV shows), the sheet says **Anime** or **Anime episode**, and the quality list is anime's (profiles Used for Anime, TV or Both), starting on the profile's anime default or, without one, the anime library's default quality profile. The ask counts against the anime request limit. Get and Manual search, a movie night grab and the calendar's Get missing hold an anime show to the same anime quality rows. It is still filed as the show or the episode, so it is approved, picked and followed like any other show.
 
 The Requests page keeps anime apart: the filter has **Anime** and **Anime episodes** beside Movies, TV Shows and Episodes, anime rows say so, and Requests under **Wanted** gets a second count for the anime asks waiting (the first counts the rest). **Approval settings** gets an **Anime** row. It starts on TV's choice and keeps its own once you save it.
 `
@@ -2023,6 +2027,7 @@ Base path: \`/api/video\`. Download *triggers* require \`can_download\`; config 
 | POST | \`/downloads/remove\` | Take one failed or cancelled row off the list, no retry | admin |
 | DELETE/POST | \`/downloads/history/{id}\`, \`/downloads/history/clear\` | Forget one grab / clear the history | admin |
 | GET/POST | \`/downloads/quality\`, \`/downloads/quality/profiles\`, \`/downloads/quality/formats\` | Quality profiles & custom formats | admin (write) |
+| PUT | \`/downloads/quality/profiles/{id}/media-type\` | What a profile is Used for: \`movie\`, \`tv\`, \`anime\` (only with the anime folder set, \`400\` otherwise) or \`null\` for both | admin |
 | GET/POST | \`/downloads/config\`, \`/downloads/config/import-lists\` | Download & import-list config | admin (write) |
 | GET/POST/DELETE | \`/downloads/blocklist\` | Release blocklist | video (GET open); admin (writes) |
 | GET/POST | \`/downloads/slskd\` | Soulseek credentials/config | admin |
