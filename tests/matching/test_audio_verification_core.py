@@ -134,8 +134,6 @@ def test_empty_expected_artist_does_not_fail():
     ("Heartbreak Anthem", "Galantis", "Galantis, David Guetta & Little Mix"),
     # Hostile: band containing '&' inside a larger collab credit stays intact
     ("Thing Called Love", "Above & Beyond", "Above & Beyond, Mat Zo, Richard Bedford & Justine Suissa"),
-    # Reverse: expected holds the multi-artist credit, AcoustID lists one act
-    ("Slide", "Calvin Harris, Frank Ocean & Migos", "Calvin Harris"),
 ])
 def test_multi_artist_credit_passes_without_aliases(title, expected_artist, acoustid_artist):
     # Multi-artist credit splitting must run even when no aliases exist and

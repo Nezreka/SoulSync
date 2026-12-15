@@ -177,10 +177,12 @@ def artist_names_match(
 
     # Multi-value credit compare: AcoustID + media-server clients often surface
     # the FULL credit ("Jéja, Cartoon & Daniel Levi") while the catalogue/source
-    # carries one artist ("Cartoon"), or vice versa. Split each side via the
-    # shared credit tokenizer while keeping the other side's whole name intact
-    # so bands containing '&' or ',' ("Above & Beyond" inside "Above & Beyond,
-    # Mat Zo") are not torn apart before comparing.
+    # carries the primary artist ("Cartoon"). Split only `actual` via the shared
+    # credit tokenizer (`artist_credit.split_names`) while keeping `expected`
+    # whole via `known` so bands containing '&' or ',' ("Above & Beyond" inside
+    # "Above & Beyond, Mat Zo, ...") are not torn apart. Never split `expected`
+    # here: callers like Album Completeness rely on `expected` staying whole so
+    # a band name ("Above & Beyond") cannot fuzzily match "Beyonder".
     #
     # Only promote a split-credit comparison when a constituent credit actually
     # clears `threshold`: raising `best_score` on a non-match would let an
@@ -189,7 +191,6 @@ def artist_names_match(
     from core.matching.artist_credit import name_key
 
     expected_key = name_key(expected)
-    actual_key = name_key(actual)
     actual_credits = split_artist_credit(
         actual,
         known=(lambda n: name_key(n) == expected_key) if expected_key else None,
@@ -199,19 +200,6 @@ def artist_names_match(
             score = sim(expected, credit)
             if score >= threshold:
                 return True, score
-
-    actual_keys = {k for k in (actual_key, *(name_key(c) for c in actual_credits)) if k}
-    expected_credits = split_artist_credit(
-        expected,
-        known=(lambda n: name_key(n) in actual_keys) if actual_keys else None,
-    )
-    if len(expected_credits) > 1:
-        targets = actual_credits if len(actual_credits) > 1 else [actual]
-        for exp_credit in expected_credits:
-            for target in targets:
-                score = sim(exp_credit, target)
-                if score >= threshold:
-                    return True, score
 
     # Alias compare: each alias is a known alternate spelling of the
     # EXPECTED artist; match it against the ACTUAL name we observed.

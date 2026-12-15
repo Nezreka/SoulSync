@@ -401,21 +401,22 @@ class TestMultiValueCreditMatching:
         assert matched is True
         assert score == 1.0
 
-    def test_multi_artist_expected_matches_single_or_overlapping_actual(self):
-        matched, score = artist_names_match(
-            'Cartoon, Jéja & Daniel Levi',
-            'Jéja, Cartoon, Daniel Levi & Coleman Trapp',
-            threshold=0.95,
+    def test_expected_band_is_not_split_to_fuzzily_match_unrelated_artist(self):
+        # Album completeness relies on artist_names_match never splitting
+        # `expected`: "Above & Beyond" must not match "Beyonder" via "Beyond".
+        matched, _ = artist_names_match(
+            'Above & Beyond',
+            'Beyonder',
+            threshold=0.82,
         )
-        assert matched is True
-        assert score == 1.0
+        assert matched is False
 
-        matched_single, score_single = artist_names_match(
-            'Calvin Harris, Frank Ocean & Migos',
-            'Calvin Harris',
+        matched_solo, _ = artist_names_match(
+            'Simon & Garfunkel',
+            'Simon',
+            threshold=0.60,
         )
-        assert matched_single is True
-        assert score_single == 1.0
+        assert matched_solo is False
 
     def test_best_alias_match_finds_alias_inside_collab(self):
         winner, score = best_alias_match(
