@@ -33,6 +33,10 @@ _ALLOWED_GET = frozenset({
     '/api/setup/status',      # #842: first-run check runs before the PIN screen;
                               # blocking it made the frontend think setup wasn't
                               # done and re-launch the wizard on every visit.
+    '/player/screensaver-embed',  # the apps' screensaver: scenes and art only,
+                              # all static. locked, an app with a launch pin set
+                              # never showed it (its check read the 401 as "this
+                              # server has none")
 })
 
 # POST endpoints that drive selection + unlock. Selecting a profile only sets
