@@ -2195,6 +2195,12 @@ def _write_embedded_metadata(audio_file, metadata: dict, pp: dict, cfg, symbols)
 def _update_album_year_in_database(db, metadata: dict, release_year) -> None:
     if db is None:
         return
+    # no year found for the release: nothing to write (int(None) was logged
+    # as an error for every such import)
+    try:
+        release_year = int(release_year)
+    except (TypeError, ValueError):
+        return
 
     try:
         album_name_for_db = metadata.get("album", "")

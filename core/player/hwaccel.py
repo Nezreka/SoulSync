@@ -407,6 +407,29 @@ def chosen() -> Optional[Enc]:
         return _chosen if _checked else None
 
 
+# what ffmpeg says when the GPU can't decode a stream. it doesn't stop: it
+# says so for every frame and writes nothing (a GTX 1080 asked for AV1), so
+# a job waiting for it to exit waited forever (Dec 13 2026)
+_DECODE_REFUSED = (
+    "doesn't support hardware accelerated",
+    "hardware is lacking required capabilities",
+    "hwaccel initialisation returned error",
+    "failed setup for format cuda",
+    "failed setup for format vaapi",
+    "failed setup for format qsv",
+    "no decoder surfaces left",
+    "cuvid decode error",
+)
+# a GPU decode with nothing written after this long is a hang, not a slow start
+DECODE_STALL_SECONDS = 15.0
+
+
+def decode_refused(stderr_text: str) -> bool:
+    """ffmpeg said the GPU can't decode this stream"""
+    text = (stderr_text or "").lower()
+    return any(phrase in text for phrase in _DECODE_REFUSED)
+
+
 def mark_failed(ffmpeg: str, enc: Enc, decoded: Optional[Tuple[str, int]], reason: str,
                 tester=None) -> str:
     """a GPU job failed before it wrote anything. a GPU decode that failed is

@@ -35,7 +35,7 @@ from core.webui.mimetypes_fix import corrected_script_content_type, ensure_web_m
 # registry (Windows: .js -> text/plain) otherwise blanks the module-loaded React
 # pages (Import/Stats) via strict module MIME checking. (#979)
 ensure_web_mimetypes()
-from flask import Flask, abort, render_template, request, jsonify, redirect, send_file, send_from_directory, Response, session, g
+from flask import Flask, abort, render_template, request, jsonify, redirect, send_file, send_from_directory, Response, session, g, make_response
 from flask_socketio import SocketIO, emit, join_room, leave_room
 from utils.logging_config import SafeFormatter as _SafeFormatter, app_log_path, get_logger, redact as _redact_log_line, setup_logging
 from utils.async_helpers import run_async
@@ -362,6 +362,24 @@ _install_compression(app)
 # (utils/log_context, the structured log in app.jsonl), and the response
 # says it in X-Request-ID, so "it failed at 10:02" finds its lines.
 from utils import log_context as _log_context
+
+
+@app.before_request
+def _note_request_for_warmer():
+    # #2614: the discover warmer warms the people seen lately and gives way
+    # while someone waits on a page. its own requests don't count
+    if session.get('internal_warmup'):
+        return
+    from core.discovery import warm_scope
+    g._warm_token = warm_scope.note_request_start(session.get('profile_id'))
+
+
+@app.teardown_request
+def _end_request_for_warmer(_exc=None):
+    token = g.pop('_warm_token', None)
+    if token is not None:
+        from core.discovery import warm_scope
+        warm_scope.note_request_end(token)
 
 
 @app.before_request
@@ -1113,7 +1131,8 @@ def _profile_key_gate():
 # what pairing and the music apps need. home addresses are unchanged.
 _CONNECT_OPEN_PREFIXES = (
     "/api/devices/local/", "/api/devices/redeem", "/api/devices/reachability/",
-    "/rest/", "/api/player/cast-stream/", "/api/player/cast-hls/", "/api/devices/whoami",
+    "/rest/", "/api/player/cast-stream/", "/api/player/cast-hls/",
+    "/api/player/token-stream/", "/api/player/token-transcode/", "/api/devices/whoami",
 )
 # a cloudflare tunnel lands on the web port from cloudflared on this machine,
 # so it looks like a home visit. it gets the same rules as the connect port,
@@ -1387,7 +1406,8 @@ def _set_profile_context():
     if _session_pid is None:
         try:
             from core.security.session_profile import counted_profiles
-            _profile_count = counted_profiles(get_database().get_all_profiles())
+            _profile_count = counted_profiles(get_database().get_all_profiles(),
+                                              setup_done=_setup_finished())
         except Exception as e:
             logger.debug("profile count for session resolve: %s", e)
     pid = resolve_session_profile(session_pid=_session_pid,
@@ -1607,6 +1627,14 @@ def _guest_plays_only():
     return None
 
 
+def _path_for_log(full_path):
+    """a request path as it may be logged: the signed stream token in
+    ?ct= is a credential (docs/roku-stream-urls.md), so its value is
+    blanked. the parameter name and the rest of the query stay, so the
+    line still says what was asked for"""
+    return re.sub(r"([?&;]ct=)[^&\s\"'<>#)\]]+", r"\1***", full_path or "")
+
+
 @app.after_request
 def _log_slow_request(response):
     """Log slow HTTP requests so we can identify UI stall sources."""
@@ -1631,7 +1659,7 @@ def _log_slow_request(response):
             logger.warning(
                 "Slow request: %s %s -> %s in %.1fms (cpu %.0fms)",
                 request.method,
-                request.full_path.rstrip('?'),
+                _path_for_log(request.full_path.rstrip('?')),
                 response.status_code,
                 elapsed_ms,
                 cpu_ms,
@@ -2213,6 +2241,27 @@ def _download_pool_size():
     return max(3, min(wanted, 16))
 
 
+def _post_processing_pool_size():
+    """Worker threads for post-processing a finished download.
+
+    A task counts as active while it is post-processed, so this pool caps how
+    many downloads a batch can have going. With a fixed 3 workers and the
+    setting at 8, a big wishlist ran with 5-8 tasks sitting in
+    ``post_processing`` and new downloads waiting for their slots: the
+    transfers (one source, a few seconds each) were never the limit.
+
+    Post-processing is mostly waiting on lookups (MusicBrainz, Genius,
+    AcoustID), so it grows with the setting, at half of it: the fingerprint
+    is CPU work, and the lookups share rate limits. Floor of 3 (the old
+    size), ceiling of 8. Built at import, like the download pool.
+    """
+    try:
+        wanted = int(config_manager.get('download_source.max_concurrent', 3) or 3)
+    except (TypeError, ValueError):
+        wanted = 3
+    return max(3, min((wanted + 1) // 2, 8))
+
+
 missing_download_executor = ThreadPoolExecutor(max_workers=_download_pool_size(), thread_name_prefix="MissingTrackWorker")
 
 # Dedicated pool for per-album bundle downloads (#740). An album-bundle batch
@@ -2242,9 +2291,8 @@ scoped_search_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="S
 # The task is marked 'post_processing' the moment the transfer ends, so it read
 # "Processing" for all 52s AND counted as active, which stops its batch
 # starting the next song — "stuck on processing, blocks other downloads".
-# Still 3 workers: that is what post-processing could already reach on the
-# shared pool, so this decouples the queue without raising concurrency.
-post_processing_executor = ThreadPoolExecutor(max_workers=3, thread_name_prefix="PostProcessWorker")
+# Sized from the concurrent downloads setting (_post_processing_pool_size).
+post_processing_executor = ThreadPoolExecutor(max_workers=_post_processing_pool_size(), thread_name_prefix="PostProcessWorker")
 
 # Parallelizes the per-file metadata-lookup + post-processing in
 # /api/import/singles/process. Single-file work is dominated by
@@ -4115,6 +4163,27 @@ def index():
     return render_template('index.html')
 
 
+@app.route('/player/screensaver-embed')
+@public
+def screensaver_embed():
+    """the screensaver alone, full screen, for the apps' web view: the
+    scenes and their art are public static files, so the page needs no
+    sign-in (webui/src/screensaver-embed/main.tsx)"""
+    entry = 'src/screensaver-embed/main.tsx'
+    html = (
+        '<!doctype html><html><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<title>SoulSync screensaver</title>'
+        + build_webui_vite_assets('head', entry=entry, import_css=True)
+        + '</head><body><div id="screensaver-root"></div>'
+        + build_webui_vite_assets('body', entry=entry, import_css=True)
+        + '</body></html>'
+    )
+    response = make_response(html)
+    response.headers['Cache-Control'] = 'no-cache'
+    return response
+
+
 @app.route('/sw.js')
 @public
 def service_worker():
@@ -5076,8 +5145,15 @@ def handle_settings():
             _login_before = bool(config_manager.get('security.require_login', False))
             if _sec_in.get('require_login') and not config_manager.get('security.require_login', False):
                 if not get_database().profile_has_password(1):
-                    return jsonify({"success": False,
-                                    "error": "Set an admin password before enabling login mode."}), 400
+                    # a read that failed isn't a missing password (#2607):
+                    # has_password says no for both, so ask which it was
+                    _pw_state = get_database().profile_password_state(1)
+                    if _pw_state is None:
+                        return jsonify({"success": False,
+                                        "error": "Couldn't check the admin password just now. Try again in a moment."}), 503
+                    if not _pw_state:
+                        return jsonify({"success": False,
+                                        "error": "Set an admin password before enabling login mode."}), 400
             # No-gaps: every member keeps a way in (a password, or a plex or
             # oidc link whose sign-in is on), and oidc-only (#1839) only turns
             # on from a session that signed in with oidc, with everyone linked.
@@ -5158,8 +5234,18 @@ def handle_settings():
                 if isinstance(_experimental_in, dict):
                     for key, value in _experimental_in.items():
                         config_manager.set(f'experimental.{key}', value)
+                # the setup wizard's first save says setup is under way (#2598).
+                # that save writes the download source, which alone used to
+                # read as "setup finished" (installs from before the wizard),
+                # so the guest counted again mid-setup and the wizard's later
+                # saves got 401 profile_required. only this one key, only
+                # before setup is completed; /api/setup/complete clears it
+                _setup_in = new_settings.get('setup')
+                if isinstance(_setup_in, dict) and _setup_in.get('in_progress') is True \
+                        and not config_manager.get('setup.completed', False):
+                    config_manager.set('setup.in_progress', True)
 
-                for service in ['spotify', 'plex', 'jellyfin', 'navidrome', 'music_assistant', 'soulseek', 'download_source', 'settings', 'database', 'metadata_enhancement', 'file_organization', 'playlist_sync', 'tidal', 'tidal_download', 'qobuz', 'hifi', 'hifi_download', 'soundcloud_download', 'deezer_download', 'amazon_download', 'lidarr_download', 'prowlarr', 'flaresolverr', 'lrclib', 'torrent_client', 'usenet_client', 'listenbrainz', 'acoustid', 'lastfm', 'genius', 'pollinations', 'fanart', 'import', 'lossy_copy', 'album_downloads', 'listening_stats', 'holiday_music', 'ui_appearance', 'youtube', 'content_filter', 'itunes', 'm3u_export', 'musicbrainz', 'deezer', 'audiodb', 'metadata', 'hydrabase', 'security', 'discogs', 'concerts', 'library', 'discover', 'wishlist', 'genre_whitelist', 'post_processing', 'loudness', 'playlists', 'podcasts', 'audiobooks', 'experimental', 'image_cache', 'beatport', 'lidarr_compat', 'seerr_compat', 'mcp', 'server_activity']:
+                for service in ['spotify', 'plex', 'jellyfin', 'navidrome', 'music_assistant', 'soulseek', 'download_source', 'settings', 'database', 'metadata_enhancement', 'file_organization', 'playlist_sync', 'tidal', 'tidal_download', 'qobuz', 'hifi', 'hifi_download', 'soundcloud_download', 'deezer_download', 'amazon_download', 'lidarr_download', 'prowlarr', 'flaresolverr', 'lrclib', 'torrent_client', 'usenet_client', 'listenbrainz', 'acoustid', 'lastfm', 'genius', 'pollinations', 'fanart', 'import', 'lossy_copy', 'album_downloads', 'listening_stats', 'holiday_music', 'ui_appearance', 'youtube', 'content_filter', 'itunes', 'm3u_export', 'musicbrainz', 'deezer', 'audiodb', 'metadata', 'hydrabase', 'security', 'discogs', 'concerts', 'library', 'discover', 'wishlist', 'genre_whitelist', 'post_processing', 'loudness', 'playlists', 'podcasts', 'audiobooks', 'experimental', 'image_cache', 'beatport', 'lidarr_compat', 'seerr_compat', 'readmeabook', 'mcp', 'server_activity']:
                     if service in new_settings:
                         if service == 'experimental' and isinstance(_experimental_in, dict):
                             continue
@@ -5595,18 +5681,27 @@ def rebuild_playlist_materialization_endpoint():
         logger.error(f"[Playlist Materialize] Rebuild endpoint failed: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
 
+def _setup_finished() -> bool:
+    """first-run setup is done: its flag, or a download source the user set
+    up (installs from before the wizard). unreadable counts as done, the
+    stricter side for the profile gate"""
+    try:
+        if config_manager.get('setup.completed', False):
+            return True
+        return bool(config_manager.get('download_source.mode', '')) and \
+            not config_manager.get('setup.in_progress', False)
+    except Exception:  # noqa: BLE001
+        return True
+
+
 @app.route('/api/setup/status', methods=['GET'])
 @signed_in
 def setup_status_endpoint():
     """Check if first-run setup has been completed."""
     # The setup wizard sets this flag when completed. download_source.mode is only
     # set by user action (wizard or settings page), never by config.json defaults.
-    setup_done = config_manager.get('setup.completed', False)
-    download_mode = config_manager.get('download_source.mode', '')
-    # Either the explicit flag or a user-configured download source means setup is done
-    has_user_config = bool(setup_done) or (bool(download_mode) and not config_manager.get('setup.in_progress', False))
     return jsonify({
-        "setup_complete": has_user_config,
+        "setup_complete": _setup_finished(),
     })
 
 @app.route('/api/setup/complete', methods=['POST'])
@@ -7318,19 +7413,74 @@ def search_music():
     from core.download_plugins.candidate_store import candidate_binding
     from core.library2 import entity_search
     from core.library2.grab_context import resolve_lib2_grab_context
+    download_task_id = data.get('download_task_id')
+    wishlist_track_id = data.get('wishlist_track_id')
     _lib2_state, _lib2_ctx = resolve_lib2_grab_context(get_database(), data)
     if _lib2_state == 'invalid':
         return jsonify({"error": "Unknown Library entity for this search."}), 400
-    # A Library-v2 Interactive Search sends no text: it asks the sources what
-    # an automatic download would ask, and every hit carries the verdict.
+    _search_ctx = _lib2_ctx
+    _bind_lib2 = bool(_lib2_ctx)
+    if download_task_id:
+        if not is_admin_request():
+            return jsonify({"success": False, "error": "Admin access required"}), 403
+        with tasks_lock:
+            _task = download_tasks.get(str(download_task_id))
+            _task_info = dict(_task.get('track_info') or {}) if isinstance(_task, dict) else None
+        if _task_info is None:
+            return jsonify({"error": "Task not found"}), 404
+        from core.downloads.origin import _parse_source_info
+        _entity_ref = _task_info.get('lib2_entity')
+        _claimed_tid = (
+            (_entity_ref.get('track_id') if isinstance(_entity_ref, dict) else None)
+            or _parse_source_info(_task_info.get('source_info')).get('lib2_track_id')
+        )
+        _task_lib2_ctx = None
+        if _claimed_tid:
+            _t_state, _t_ctx = resolve_lib2_grab_context(
+                get_database(), {'lib2_track_id': _claimed_tid}
+            )
+            if _t_state == 'ok' and _t_ctx:
+                _task_lib2_ctx = dict(_t_ctx)
+                if _task_info.get('quality_profile_id') is not None:
+                    _task_lib2_ctx['quality_profile_id'] = _task_info.get('quality_profile_id')
+        _search_ctx = _task_lib2_ctx or entity_search.task_search_context(_task_info)
+        if not _search_ctx and not query:
+            return jsonify({"error": "This download has no track name to search for"}), 400
+        # A task retry resolves its candidate token under profile binding only
+        # (/download-candidate has no lib2_track_id binding), so don't pin
+        # tokens to a lib2 entity here.
+        _bind_lib2 = False
+    elif wishlist_track_id:
+        _wish_track = _wishlist_track_for_inspector(wishlist_track_id)
+        if not _wish_track:
+            return jsonify({"error": "That track isn't on your wishlist"}), 404
+        from core.downloads.origin import _parse_source_info
+        _claimed_tid = _parse_source_info(_wish_track.get('source_info')).get('lib2_track_id')
+        _wish_lib2_ctx = None
+        if _claimed_tid:
+            _w_state, _w_ctx = resolve_lib2_grab_context(
+                get_database(), {'lib2_track_id': _claimed_tid}
+            )
+            if _w_state == 'ok' and _w_ctx:
+                _wish_lib2_ctx = dict(_w_ctx)
+                if _wish_track.get('quality_profile_id') is not None:
+                    _wish_lib2_ctx['quality_profile_id'] = _wish_track.get('quality_profile_id')
+        _search_ctx = _wish_lib2_ctx or entity_search.task_search_context(_wish_track)
+        if not _search_ctx and not query:
+            return jsonify({"error": "This wishlist item has no track name to search for"}), 400
+        _bind_lib2 = False
+
+    # A Library-v2, download-task, or wishlist Interactive Search sends no text:
+    # it asks the sources what an automatic download would ask, and every hit
+    # carries the verdict.
     queries = [query] if query else (
-        entity_search.entity_search_queries(_lib2_ctx, matching_engine) if _lib2_ctx else [])
+        entity_search.entity_search_queries(_search_ctx, matching_engine) if _search_ctx else [])
     if not queries:
         return jsonify({"error": "No search query provided."}), 400
     judge = None
-    if _lib2_ctx:
+    if _search_ctx:
         def judge(tracks, albums, q):
-            return entity_search.judge_results(get_database(), _lib2_ctx, tracks, albums, q)
+            return entity_search.judge_results(get_database(), _search_ctx, tracks, albums, q)
 
     logger.info(f"Web UI Search initiated for: {queries}" + (f" (source={requested_source})" if requested_source else ""))
     add_activity_item("", "Search Started", f"'{queries[0]}'", "Now")
@@ -7338,17 +7488,23 @@ def search_music():
     try:
         warnings = []
         with candidate_binding(get_current_profile_id(),
-                               lib2_track_id=(_lib2_ctx or {}).get('track_id'),
-                               lib2_album_id=(_lib2_ctx or {}).get('album_id')):
+                               lib2_track_id=(_lib2_ctx or {}).get('track_id') if _bind_lib2 else None,
+                               lib2_album_id=(_lib2_ctx or {}).get('album_id') if _bind_lib2 else None):
             results = _search_basic.run_basic_search(
                 queries[0], download_orchestrator, run_async,
-                source=requested_source, entity_context=_lib2_ctx, judge=judge,
+                source=requested_source, entity_context=_search_ctx, judge=judge,
                 more_queries=queries[1:],
-                track_hint=entity_search.entity_track_hint(_lib2_ctx) if not query and _lib2_ctx else None,
+                track_hint=entity_search.entity_track_hint(_search_ctx) if not query and _search_ctx else None,
                 warnings=warnings)
         add_activity_item("", "Search Complete", f"'{queries[0]}' - {len(results)} results", "Now")
-        return jsonify({"results": results, "queries": queries, "warnings": warnings,
-                        **({"target": entity_search.entity_search_target(_lib2_ctx)} if _lib2_ctx else {})})
+        _qp_id = (_search_ctx or {}).get('quality_profile_id')
+        return jsonify({
+            "results": results,
+            "queries": queries,
+            "warnings": warnings,
+            **({"target": entity_search.entity_search_target(_search_ctx)} if _search_ctx else {}),
+            **({"quality_profile_id": _qp_id} if _qp_id is not None else {}),
+        })
     except ValueError as ve:
         # user-facing config problem (e.g. SoundCloud link with the source
         # disabled) — a clear 400, not a silent empty result
@@ -9820,9 +9976,17 @@ def download_selected_candidate(task_id):
             # pick something else if it fails". Stays set until the task
             # reaches a terminal state.
             task['_user_manual_pick'] = True
-            # a "grab anyway" on a below-profile row in the inspector
+            # a "grab anyway" on a below-profile row in the inspector, or
+            # Quality check turned off in Interactive Search
             from core.downloads.decisions import is_quality_override
-            task['_override_quality'] = is_quality_override(data.get('override'))
+            task['_override_quality'] = (
+                is_quality_override(data.get('override')) or (data.get('quality_check') is False)
+            )
+            # Interactive Search exposes an AcoustID toggle; legacy inspector
+            # callers omit skip_acoustid and keep the existing AcoustID bypass.
+            task['_manual_skip_acoustid'] = (
+                True if 'skip_acoustid' not in data else bool(data.get('skip_acoustid'))
+            )
             # Reset retry counters so previous auto-attempts don't
             # immediately exhaust the manual pick.
             task.pop('stuck_retry_count', None)
@@ -11324,39 +11488,71 @@ def _reconcile_after_scan(worker):
     `lib2_media_server_mappings`. Passing them bare would look up catalogue
     rows by number and quietly reconcile the wrong tracks.
 
+    The list is kept in the database (core/library/pending_tag_reads) and a
+    chunk leaves it once read: a restart during this phase, hours long on a
+    big library, lost the rest of the list, and no later scan read those
+    tracks. Each scan reads what an earlier one left first.
+
     Best-effort throughout: it never raises into the scan flow.
     """
+    from core.library import pending_tag_reads
+
+    chunk_size = 500
     try:
         new_ids = list(getattr(worker, '_new_track_ids', None) or [])
-        if not new_ids:
-            return
-        n = len(new_ids)
-        try:
-            _db_update_phase_callback(
-                f"Reading file tags for {n} new track{'s' if n != 1 else ''}…")
-        except Exception:  # noqa: S110 — best-effort UI phase, never block the reconcile
-            pass
-
-        def _on_progress(totals, title):
-            try:
-                pct = (totals.processed / totals.total * 100) if totals.total else 100
-                _db_update_progress_callback(title, totals.processed, totals.total, pct,
-                                             unit="tracks")
-            except Exception:  # noqa: S110 — best-effort UI progress tick
-                pass
-
+        source = getattr(worker, 'server_type', None)
         database = get_database()
         conn = database._get_connection()
         try:
-            totals = _reconcile_library_tracks(
-                conn, track_ids=new_ids, on_progress=_on_progress,
-                should_stop=lambda: bool(getattr(worker, 'should_stop', False)),
-                server_source=getattr(worker, 'server_type', None))
+            pending_tag_reads.add(conn, source, new_ids)
+            todo = pending_tag_reads.pending(conn)
+            n = sum(len(ids) for ids in todo.values())
+            if not n:
+                return
+            try:
+                _db_update_phase_callback(
+                    f"Reading file tags for {n} new track{'s' if n != 1 else ''}…")
+            except Exception:  # noqa: S110 — best-effort UI phase, never block the reconcile
+                pass
+
+            should_stop = lambda: bool(getattr(worker, 'should_stop', False))  # noqa: E731
+            sums = {'processed': 0, 'ids_filled': 0, 'entities_updated': 0,
+                    'unreadable': 0, 'conflicts': 0, 'errors': 0}
+
+            def _on_progress(totals, title):
+                try:
+                    processed = sums['processed'] + totals.processed
+                    pct = processed / n * 100 if n else 100
+                    _db_update_progress_callback(title, processed, n, pct, unit="tracks")
+                except Exception:  # noqa: S110 — best-effort UI progress tick
+                    pass
+
+            stopped = False
+            for stored_source, ids in todo.items():
+                for start in range(0, len(ids), chunk_size):
+                    if should_stop():
+                        stopped = True
+                        break
+                    chunk = ids[start:start + chunk_size]
+                    totals = _reconcile_library_tracks(
+                        conn, track_ids=chunk, on_progress=_on_progress,
+                        should_stop=should_stop,
+                        server_source=stored_source or None)
+                    for key in sums:
+                        sums[key] += getattr(totals, key, 0) or 0
+                    if should_stop():
+                        # a chunk cut short is read again next time
+                        stopped = True
+                        break
+                    pending_tag_reads.done(conn, stored_source, chunk)
+                if stopped:
+                    break
             logger.info(
                 "[Reconcile] Post-scan: filled %d id(s) across %d row(s) from %d newly "
-                "mapped track(s) (%d unreadable, %d conflicts, %d errors)",
-                totals.ids_filled, totals.entities_updated, totals.processed,
-                totals.unreadable, totals.conflicts, totals.errors,
+                "mapped track(s) (%d unreadable, %d conflicts, %d errors)%s",
+                sums['ids_filled'], sums['entities_updated'], sums['processed'],
+                sums['unreadable'], sums['conflicts'], sums['errors'],
+                " — stopped, the rest is read by the next scan" if stopped else "",
             )
         finally:
             conn.close()
@@ -11804,10 +12000,28 @@ def _resolve_library_file_path(file_path):
             logger.debug("[PathResolve] direct join: %r → %r", file_path, candidate)
             return candidate
 
+    # --- Exact suffix join, every root, before any folding ---
+    # A path stored under another mount ("/mnt/music/Artist/Album/x.flac"
+    # read in a container that has the library at /app/Transfer) is found by
+    # dropping its leading segments. The folding scan below did the same, but
+    # it lists and folds the whole library root for every leading segment that
+    # is not there: about 37 tracks a minute on a 40k-artist root, so a scan's
+    # tag read of 22k new tracks ran for hours. Same suffix order as
+    # core/library/path_resolver: a suffix is tried in every root first.
+    path_parts = clean_rel.split('/')
+    for i in range(1, len(path_parts)):
+        suffix = [part for part in path_parts[i:] if part]
+        if not suffix:
+            break
+        for abs_base in abs_bases:
+            candidate = os.path.join(abs_base, *suffix)
+            if os.path.isfile(candidate):
+                logger.debug("[PathResolve] suffix join: %r → %r", file_path, candidate)
+                return candidate
+
     # --- Slow path: confusable-tolerant suffix scan ---
     # Handles paths with typographic apostrophes/dashes that differ between the
     # DB metadata and the actual on-disk filename (#833).
-    path_parts = clean_rel.split('/')
     from core.library.path_resolve import find_on_disk
     for abs_base in abs_bases:
         for i in range(0, len(path_parts)):
@@ -11938,6 +12152,16 @@ def library_play_track():
             return jsonify({"success": False, "error": "file_path is required"}), 400
 
         file_path = data['file_path']
+        better_copy = None
+        if data.get('lib2_track_id'):
+            # the same recording on another release in better quality (#2679)
+            try:
+                from core.player.sources.music import better_copy_file
+                better_copy = better_copy_file(data.get('lib2_track_id'))
+            except Exception as e:  # noqa: BLE001 - the song asked for still plays
+                logger.debug("better copy lookup failed: %s", e)
+            if better_copy:
+                file_path = better_copy.pop('path')
 
         # Resolve server-side paths (e.g. /mnt/musicBackup/...) to local transfer path
         resolved = _resolve_library_file_path(file_path)
@@ -11996,7 +12220,8 @@ def library_play_track():
                 _CONTENT_GUARD_VOUCHED: stream_url or file_path,
             })
 
-        return jsonify({"success": True, "message": "Library track ready for playback"})
+        return jsonify({"success": True, "message": "Library track ready for playback",
+                        **({"better_copy": better_copy} if better_copy else {})})
 
     except Exception as e:
         logger.error(f"Error playing library track: {e}")
@@ -12936,11 +13161,20 @@ def download_wishlist_pick():
             name=name, profile_id=get_current_profile_id(),
             source_page='Wishlist', playlist_prefix='wishlist_pick',
         )
-        if is_quality_override(data.get('override')):
+        override_quality = (
+            is_quality_override(data.get('override')) or (data.get('quality_check') is False)
+        )
+        manual_skip_acoustid = (
+            True if 'skip_acoustid' not in data else bool(data.get('skip_acoustid'))
+        )
+        if override_quality or 'skip_acoustid' in data:
             with tasks_lock:
                 for task_id in task_ids:
                     if task_id in download_tasks:
-                        download_tasks[task_id]['_override_quality'] = True
+                        if override_quality:
+                            download_tasks[task_id]['_override_quality'] = True
+                        if 'skip_acoustid' in data:
+                            download_tasks[task_id]['_manual_skip_acoustid'] = manual_skip_acoustid
         _pinned_batch.dispatch_pinned_batch(batch_id, task_ids, _pinned_batch_deps())
         add_activity_item("", "Wishlist Download Started", name, "Now")
         return jsonify({"success": True, "batch_id": batch_id, "task_id": task_ids[0]})
@@ -13022,11 +13256,20 @@ def download_request_pick():
             name=name, profile_id=owner,
             source_page='Requests', playlist_prefix='request_pick',
         )
-        if is_quality_override(data.get('override')):
+        override_quality = (
+            is_quality_override(data.get('override')) or (data.get('quality_check') is False)
+        )
+        manual_skip_acoustid = (
+            True if 'skip_acoustid' not in data else bool(data.get('skip_acoustid'))
+        )
+        if override_quality or 'skip_acoustid' in data:
             with tasks_lock:
                 for task_id in task_ids:
                     if task_id in download_tasks:
-                        download_tasks[task_id]['_override_quality'] = True
+                        if override_quality:
+                            download_tasks[task_id]['_override_quality'] = True
+                        if 'skip_acoustid' in data:
+                            download_tasks[task_id]['_manual_skip_acoustid'] = manual_skip_acoustid
         _pinned_batch.dispatch_pinned_batch(batch_id, task_ids, _pinned_batch_deps())
         try:
             from api.music_requests import music_pick_started
@@ -16538,6 +16781,8 @@ def _process_wishlist_automatically(
     apply_backoff=None,
     track_ids=None,
     profile_ids=None,
+    category=None,
+    release_filter=None,
 ):
     """Main automatic processing logic that runs in background thread."""
     from core.wishlist_service import get_wishlist_service
@@ -16586,6 +16831,8 @@ def _process_wishlist_automatically(
         apply_backoff=apply_backoff,
         track_ids=track_ids,
         profile_ids=profile_ids,
+        category=category,
+        release_filter=release_filter,
     )
 
 
@@ -24003,9 +24250,12 @@ def _discover_warm_sweep(paths=None, recompute=True):
     returns {'ok': n, 'skipped': n, 'failed': [(profile_id, path, status)]}.
     a 403 is a profile that may not open discover, so it is skipped, not failed."""
     stats = {'ok': 0, 'skipped': 0, 'failed': []}
+    from core.discovery import warm_scope
     try:
         db = get_database()
-        profiles = [p for p in (db.get_all_profiles() or []) if not p.get('disabled')]
+        # #2614: everyone on a small install; on a big one the admin and the
+        # people seen lately. the rest compute on their first visit
+        profiles = warm_scope.profiles_to_warm(db.get_all_profiles() or [], db)
     except Exception as e:
         logger.debug(f"discover warmup: could not list profiles: {e}")
         return stats
@@ -24017,7 +24267,8 @@ def _discover_warm_sweep(paths=None, recompute=True):
             epoch = int((db.get_profile(pid) or {}).get('session_epoch') or 0)
         except Exception:
             epoch = 0
-        with app.test_client() as client:
+        from core.request_watchdog import in_process_client
+        with in_process_client(app) as client:
             with client.session_transaction() as sess:
                 sess['profile_id'] = pid
                 sess['profile_epoch'] = epoch
@@ -24026,6 +24277,8 @@ def _discover_warm_sweep(paths=None, recompute=True):
                 # in-process, no device row: oidc-only (#1839) leaves it be
                 sess['internal_warmup'] = True
             for p in (paths or _DISCOVER_WARM_PATHS):
+                # #2614: someone is waiting on a page. let it go first
+                warm_scope.wait_for_quiet()
                 try:
                     # recompute, don't read. a sweep inside the 30 min ttl
                     # otherwise finds every answer still valid and refreshes
@@ -24057,9 +24310,20 @@ def _start_discover_warmer():
     import threading
     import time as _t
 
+    def upgrade_running():
+        try:
+            from core.library2.migration_gate import migration_required
+            return migration_required(get_database())
+        except Exception:  # noqa: BLE001 - unknown is not a reason to stop warming
+            return False
+
     def loop():
         _t.sleep(15)  # let boot finish before the first sweep
         while True:
+            # #2614: the library upgrade has the database. warming every
+            # shelf on top of it slowed every page while it ran
+            while upgrade_running():
+                _t.sleep(60)
             started = _t.time()
             # library first: it's the page people open first. a cache hit when
             # nothing changed, so it costs nothing on a quiet library
@@ -25409,7 +25673,8 @@ def _ws_session_profile():
     if _session_pid is None:
         try:
             from core.security.session_profile import counted_profiles
-            _count = counted_profiles(get_database().get_all_profiles())
+            _count = counted_profiles(get_database().get_all_profiles(),
+                                      setup_done=_setup_finished())
         except Exception:
             _count = 2
     pid = resolve_session_profile(session_pid=_session_pid,
@@ -25582,6 +25847,14 @@ def _spotify_resume_pre_check():
     return None
 
 
+def _amazon_resume_pre_check():
+    """Amazon only runs against a self-hosted T2Tunes: resuming with no
+    amazon.base_url (or the dead public host) would just error per artist (#2631)."""
+    if not _amazon_host_configured(config_manager):
+        return (400, 'Set amazon.base_url to your self-hosted T2Tunes instance first, the public host is gone')
+    return None
+
+
 _register_enrichment_services([
     _EnrichmentService(
         id='musicbrainz', display_name='MusicBrainz',
@@ -25643,6 +25916,7 @@ _register_enrichment_services([
         id='amazon', display_name='Amazon Music',
         worker_getter=lambda: amazon_worker,
         config_paused_key='amazon_enrichment_paused',
+        pre_resume_check=_amazon_resume_pre_check,
     ),
     _EnrichmentService(
         id='jiosaavn', display_name='JioSaavn',
@@ -26197,6 +26471,11 @@ from api.seerr_compat import configure as _cfg_sc, create_blueprint as _bp_sc
 _cfg_sc(get_database=get_database, config_manager=config_manager)
 app.register_blueprint(_bp_sc())
 
+# readmeabook's audiobook requests, filled by soulsync (#2592)
+from api.readmeabook import configure as _cfg_rmab, create_blueprint as _bp_rmab
+_cfg_rmab(get_database=get_database, config_manager=config_manager)
+app.register_blueprint(_bp_rmab())
+
 # mcp: an ai client drives soulsync through /mcp with an api key
 from api.mcp import configure as _cfg_mcp, create_blueprint as _bp_mcp
 _cfg_mcp(get_database=get_database, config_manager=config_manager,
@@ -26209,6 +26488,11 @@ from api.library_coverage import configure as _cfg_cov, create_blueprint as _bp_
 _cfg_cov(get_database=get_database, config_manager=config_manager,
          media_server_engine_getter=lambda: media_server_engine)
 app.register_blueprint(_bp_cov())
+
+# the server comparison: counts side by side, unlinked tracks, linking (#2722 #2723)
+from api.library_reconcile import configure as _cfg_recon, create_blueprint as _bp_recon
+_cfg_recon(get_database=get_database, media_server_engine_getter=lambda: media_server_engine)
+app.register_blueprint(_bp_recon())
 
 # live folder watching: what is watched and how (Settings > Library > Folders)
 from api.folder_watch import create_blueprint as _bp_folder_watch
@@ -26372,6 +26656,10 @@ app.register_blueprint(_bp_sp())
 from api.video import create_video_blueprint as _create_video_blueprint
 app.register_blueprint(_create_video_blueprint(), url_prefix='/api/video')
 
+# Games side API (isolated: reads database/games_library.db only, never music/video)
+from api.games import create_games_blueprint as _create_games_blueprint
+app.register_blueprint(_create_games_blueprint(), url_prefix='/api/games')
+
 # Podcasts API (isolated: public discovery, RSS parsing, episode downloads)
 from api.podcasts import create_podcasts_blueprint as _create_podcasts_blueprint
 app.register_blueprint(_create_podcasts_blueprint())
@@ -26454,6 +26742,13 @@ try:
     _ensure_video_download_monitor(_get_video_db)
 except Exception:
     logger.warning("could not start the video download monitor at boot", exc_info=True)
+
+# Resume games downloads at boot (mirrors video download monitor).
+try:
+    from core.games.download_monitor import ensure_started as _ensure_games_download_monitor
+    _ensure_games_download_monitor(wake=False)
+except Exception:
+    logger.warning("could not start the games download monitor at boot", exc_info=True)
 
 # the video import folder's automatic pass (#2129). it checks its own setting
 # every pass, so it costs a sleep when the folder isn't set up.
@@ -27904,6 +28199,13 @@ def start_runtime_services():
             _seerr_status_loop()
         except Exception as _seerr_loop_err:
             logger.warning("seerr status loop failed to start: %s", _seerr_loop_err)
+        # readmeabook's audiobook requests (#2592): the poller reads its
+        # settings every round, so it is started off and switched on later
+        try:
+            from api.readmeabook import start_poller as _rmab_poller
+            _rmab_poller()
+        except Exception as _rmab_err:
+            logger.warning("readmeabook poller failed to start: %s", _rmab_err)
 
         # Establish the barrier before any runtime service that can mutate the
         # music catalogue. It treats an unclaimed-but-required upgrade as
@@ -28174,4 +28476,9 @@ if _DIRECT_RUN:
     logger.info(f"Open your browser and navigate to http://{display_host}:{web_run_port}")
     logger.info("Tip: For production, use gunicorn -c gunicorn.conf.py wsgi:application")
     start_runtime_services()
+    # the dev server starts a thread per request with no limit: count them and
+    # shed api calls past this many (#2630), as gunicorn's fixed pool does
+    os.environ.setdefault("SOULSYNC_REQUEST_THREADS", "48")
+    from core.request_watchdog import track_requests
+    app.wsgi_app = track_requests(app.wsgi_app)
     socketio.run(app, host=web_run_host, port=web_run_port, debug=False, allow_unsafe_werkzeug=True)

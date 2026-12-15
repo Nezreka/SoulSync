@@ -190,11 +190,15 @@ class ListenBrainzPlaylistSource(PlaylistSource):
             conn = manager._get_db_connection()
             try:
                 cur = conn.cursor()
+                # the date listenbrainz made it breaks a tie of one title
+                # (#2291); a cache from before that column orders as before
+                cols = {r[1] for r in cur.execute("PRAGMA table_info(listenbrainz_playlists)")}
+                made = "COALESCE(source_created, '') DESC, " if "source_created" in cols else ""
                 cur.execute(
-                    """
+                    f"""
                     SELECT playlist_mbid FROM listenbrainz_playlists
                     WHERE profile_id = ? AND title LIKE ?
-                    ORDER BY title DESC, last_updated DESC
+                    ORDER BY title DESC, {made}last_updated DESC
                     LIMIT 1
                     """,
                     (manager.profile_id, like_pattern),

@@ -1,0 +1,583 @@
+/* the games section: dashboard, library, detail, setup, settings.
+   built from the same theme vars and spacing as the other manager
+   pages (shows, video library) — no new visual language. */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.nav {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.navLink {
+  padding: 6px 14px;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: var(--radius-pill);
+  transition:
+    color var(--dur-fast) ease,
+    background-color var(--dur-fast) ease;
+}
+
+.navLink:hover {
+  color: var(--text-1);
+}
+
+.navLinkActive {
+  color: var(--text-1);
+  background: var(--elev-a08);
+}
+
+/* ── dashboard ─────────────────────────────────────────────────── */
+
+.sectionTitle {
+  margin: 8px 0 0;
+  color: var(--text-1);
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.recentList {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recentRow {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--elev-a06);
+  font-size: 13.5px;
+}
+
+.recentRow:last-child {
+  border-bottom: none;
+}
+
+.recentGame {
+  color: var(--text-1);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.recentGame:hover {
+  text-decoration: underline;
+}
+
+.recentMeta {
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+
+.empty {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 13.5px;
+}
+
+/* ── library ───────────────────────────────────────────────────── */
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.searchInput,
+.select,
+.fieldInput {
+  padding: 8px 12px;
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13.5px;
+  background: var(--elev-a04);
+  border: 1px solid var(--elev-a10);
+  border-radius: var(--radius-control);
+}
+
+.searchInput {
+  min-width: 240px;
+}
+
+.searchInput:focus,
+.select:focus,
+.fieldInput:focus {
+  border-color: rgb(var(--accent-rgb));
+  outline: none;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 16px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.cardArt {
+  position: relative;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  background: var(--elev-a06);
+  border: 1px solid var(--elev-a08);
+  border-radius: var(--radius-control);
+}
+
+.cardArt img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.cardArtMissing img {
+  opacity: 0.45;
+  filter: grayscale(0.6);
+}
+
+.cardPlaceholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 10px;
+  color: var(--text-3);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+}
+
+.cardBadge {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+}
+
+.cardName {
+  color: var(--text-1);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.cardMeta {
+  color: var(--text-3);
+  font-size: 12px;
+}
+
+.pager {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-3);
+  font-size: 13px;
+}
+
+/* ── detail ────────────────────────────────────────────────────── */
+
+.detailHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+}
+
+.detailArt {
+  width: 190px;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  background: var(--elev-a06);
+  border: 1px solid var(--elev-a08);
+  border-radius: var(--radius-card);
+}
+
+.detailArt img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.detailMain {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 260px;
+}
+
+.summary {
+  max-width: 68ch;
+  margin: 0;
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 0;
+  color: var(--text-3);
+  font-size: 13px;
+}
+
+.facts b {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  padding: 3px 10px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--elev-a06);
+  border-radius: var(--radius-pill);
+}
+
+.shots {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.shots img {
+  height: 150px;
+  border: 1px solid var(--elev-a08);
+  border-radius: var(--radius-control);
+}
+
+.romTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.romTable th,
+.romTable td {
+  padding: 8px 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--elev-a06);
+}
+
+.romTable th {
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* ── forms (setup + settings) ──────────────────────────────────── */
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 560px;
+}
+
+.fieldGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  background: var(--elev-a03);
+  border: 1px solid var(--elev-a08);
+  border-radius: var(--radius-card);
+}
+
+.fieldGroupTitle {
+  margin: 0;
+  color: var(--text-1);
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
+.fieldGroupSub {
+  margin: -4px 0 2px;
+  color: var(--text-3);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.fieldLabel {
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.fieldHelp {
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.configuredTag {
+  color: var(--success);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 8px 18px;
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  text-decoration: none;
+  background: rgb(var(--accent-rgb));
+  border: none;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  transition: opacity var(--dur-fast) ease;
+}
+
+.button:visited,
+.button:hover {
+  color: var(--text-1);
+  text-decoration: none;
+}
+
+.button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.buttonPlain {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  background: var(--elev-a06);
+  border: 1px solid var(--elev-a10);
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+
+.buttonPlain:visited,
+.buttonPlain:hover {
+  color: var(--text-1);
+  text-decoration: none;
+}
+
+.buttonPlain:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+/* ── setup checklist ───────────────────────────────────────────── */
+
+.checklist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checkRow {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  font-size: 14px;
+}
+
+.checkMark {
+  font-weight: 700;
+}
+
+.checkDone {
+  color: var(--success);
+}
+
+.checkTodo {
+  color: var(--warning);
+}
+
+.checkLabel {
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.checkSub {
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+
+/* ── wishlist & acquisition ─────────────────────────────────────── */
+
+.actionRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.wishlistTitleRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.checkboxRow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--text-2);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* ── play, spectate, cores, bios, tools ─────────────────────────── */
+
+.playerLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 960px) {
+  .playerLayout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.viewportWrap {
+  position: relative;
+  overflow: hidden;
+  background: var(--elev-a05);
+  border: 1px solid var(--elev-a10);
+  border-radius: var(--radius-card);
+  aspect-ratio: 16 / 9;
+}
+
+.viewportVideo {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.viewportPlaceholder {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 24px;
+  color: var(--text-2);
+  text-align: center;
+}
+
+.hudOverlay {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  color: var(--text-1);
+  font-size: 12px;
+  background: var(--bg-raised);
+  border: 1px solid var(--elev-a12);
+  border-radius: var(--radius-control);
+}
+
+.driverBanner {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  padding: 6px 12px;
+  color: var(--text-1);
+  font-size: 12.5px;
+  font-weight: 700;
+  background: var(--bg-raised);
+  border: 1px solid var(--elev-a12);
+  border-radius: var(--radius-pill);
+}
+
+.sidePanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.panelCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: var(--elev-a03);
+  border: 1px solid var(--elev-a08);
+  border-radius: var(--radius-card);
+}
+
+.chatList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 220px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  font-size: 13px;
+}
+
+.chatRow {
+  padding: 6px 8px;
+  background: var(--elev-a04);
+  border-radius: var(--radius-control);
+}

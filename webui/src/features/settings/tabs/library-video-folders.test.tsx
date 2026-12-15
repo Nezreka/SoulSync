@@ -13,6 +13,7 @@ import {
   VideoFoldersPanel,
   composeLines,
   drivePrefix,
+  queuedCheck,
   streamSummary,
   videoFoldersSummary,
 } from './library-video-folders';
@@ -341,6 +342,41 @@ describe('the rules', () => {
   });
 });
 
+describe('drive checks', () => {
+  it('run two at a time, so they never hold every connection the browser has', async () => {
+    let running = 0;
+    let most = 0;
+    const releases: Array<() => void> = [];
+    const settle = async () => {
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    };
+    const all = Array.from({ length: 9 }, () =>
+      queuedCheck(async () => {
+        running++;
+        most = Math.max(most, running);
+        await new Promise<void>((resolve) => releases.push(resolve));
+        running--;
+      }),
+    );
+    try {
+      await settle();
+      expect(running).toBe(2);
+      // each one finishing lets exactly one more start
+      for (let done = 0; done < 7; done++) {
+        releases[done]();
+        await settle();
+        expect(running).toBe(2);
+      }
+      releases[7]();
+      releases[8]();
+      await Promise.all(all);
+      expect(most).toBe(2);
+    } finally {
+      releases.forEach((release) => release());
+    }
+  });
+});
+
 describe('the import folder (#2129)', () => {
   const URL = '/api/video/import/folder/settings';
   const sent = () => calls.filter((c) => c.method === 'POST' && c.url === URL).map((c) => c.body);
@@ -357,13 +393,17 @@ describe('the import folder (#2129)', () => {
     fireEvent.click(lockOf('video-import-folder-path'));
     expect(el('video-import-folder-path').readOnly).toBe(false);
     typeAndLeave(el('video-import-folder-path'), '/drop');
-    await waitFor(() => expect(sent()).toEqual([{ path: '/drop', auto: true }]));
+    await waitFor(() => expect(sent()).toEqual([{ path: '/drop', auto: true, adopt: false }]));
     expect(shell.showToast).toHaveBeenCalledWith('Import folder saved', 'success');
     fireEvent.click(el('video-import-folder-auto'));
     await waitFor(() => expect(sent()).toHaveLength(2));
-    expect(sent()[1]).toEqual({ path: '/drop', auto: false });
+    expect(sent()[1]).toEqual({ path: '/drop', auto: false, adopt: false });
     expect(el('video-import-folder-auto').checked).toBe(false);
     expect(posts()).toEqual([]);
+    // #2570: torrents added to the client by hand, saved with the rest
+    expect(el('video-adopt-client').checked).toBe(false);
+    fireEvent.click(el('video-adopt-client'));
+    await waitFor(() => expect(sent()[2]).toEqual({ path: '/drop', auto: false, adopt: true }));
   });
 
   it('a failed save says so', async () => {

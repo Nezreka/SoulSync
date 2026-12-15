@@ -60,6 +60,9 @@ export function runAction(item: Pick<ChecklistItem, 'id' | 'href'>) {
     case 'video':
       window.location.assign(appURL('/video-settings'));
       return;
+    case 'games':
+      window.location.assign(appURL('/settings?media=games&tab=connections&view=games'));
+      return;
     case 'invite':
       if (w.openInviteCreator) w.openInviteCreator();
       else w.openProfileManager?.();
@@ -147,6 +150,7 @@ export function FinishSetupCard() {
             <button
               type="button"
               className={c.tick}
+              data-own-size=""
               aria-pressed={item.done}
               aria-label={item.done ? `${item.title}, done` : `Mark ${item.title} done`}
               title={item.done ? 'Done' : 'Mark as done'}

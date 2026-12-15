@@ -473,6 +473,8 @@ async function runMove(kind: TitleKind, id: number, target: MoveTarget): Promise
       library_id: target.libraryId,
       folder: target.folder,
       by_hand: true,
+      adopt_profile: Boolean(target.adoptProfile),
+      ...(target.fileIds?.length ? { file_ids: target.fileIds } : {}),
     });
     let status = await fetchBulkStatus();
     // a show crossing to another drive takes a while: there is no deadline
@@ -501,10 +503,13 @@ async function runMove(kind: TitleKind, id: number, target: MoveTarget): Promise
 export function MoveTitleDialog({
   kind,
   id,
+  fileIds,
   onClose,
 }: {
   kind: TitleKind;
   id: number;
+  /** one copy of the title, from its file row (#2656) */
+  fileIds?: number[];
   onClose: () => void;
 }) {
   return (
@@ -512,6 +517,7 @@ export function MoveTitleDialog({
       kind={kind}
       side={kind === 'movie' ? 'movies' : 'shows'}
       ids={[id]}
+      fileIds={fileIds}
       byHand
       onClose={onClose}
       onRun={(target) => {

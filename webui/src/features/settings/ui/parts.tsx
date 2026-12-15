@@ -18,6 +18,7 @@ import {
   type Ref,
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
+  isValidElement,
   useEffect,
   useId,
   useRef,
@@ -371,6 +372,8 @@ export function Row({
         wide && s.rowWide,
         (field || stack || wide) && s.rowField,
         error && s.rowError,
+        // a lone switch stays beside its label on a phone; anything else goes under it
+        isValidElement(children) && children.type === Switch && s.rowSwitch,
       )}
     >
       <div className={mark ? s.rowMark : undefined}>

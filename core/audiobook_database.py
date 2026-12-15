@@ -520,12 +520,14 @@ class AudiobookDatabase:
         row = conn.execute(sql, (str(asin or "").strip(), int(profile_id))).fetchone()
         return self._wishlist_row(row) if row else None
 
-    def get_wishlist(self, profile_id: int = 1, status: Optional[str] = None) -> List[Dict[str, Any]]:
+    def get_wishlist(self, profile_id: Optional[int] = 1, status: Optional[str] = None) -> List[Dict[str, Any]]:
+        """one profile's wanted books, or every profile's for None (#2640)"""
         conn = self._connect()
         sql = """SELECT *, (SELECT d.status FROM audiobook_downloads d
                  WHERE d.asin = audiobook_wishlist.asin ORDER BY d.created_at DESC, d.rowid DESC LIMIT 1) AS download_status
-                 FROM audiobook_wishlist WHERE profile_id = ?"""
-        params: List[Any] = [int(profile_id)]
+                 FROM audiobook_wishlist WHERE (? IS NULL OR profile_id = ?)"""
+        pid = None if profile_id is None else int(profile_id)
+        params: List[Any] = [pid, pid]
         if status:
             sql += " AND status = ?"
             params.append(status)
@@ -811,12 +813,15 @@ class AudiobookDatabase:
                 owned.add(str(asin))
         return owned
 
-    def wishlist_counts(self, profile_id: int = 1) -> Dict[str, int]:
+    def wishlist_counts(self, profile_id: Optional[int] = 1) -> Dict[str, int]:
+        """by status for one profile, or every profile for None (#2640)"""
         conn = self._connect()
         counts = {status: 0 for status in _STATUSES}
+        pid = None if profile_id is None else int(profile_id)
         for row in conn.execute(
-            "SELECT status, COUNT(*) AS n FROM audiobook_wishlist WHERE profile_id = ? GROUP BY status",
-            (int(profile_id),),
+            "SELECT status, COUNT(*) AS n FROM audiobook_wishlist WHERE (? IS NULL OR profile_id = ?) "
+            "GROUP BY status",
+            (pid, pid),
         ):
             counts[row["status"]] = row["n"]
         counts["total"] = sum(counts[status] for status in _STATUSES)

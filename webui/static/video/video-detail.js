@@ -2759,7 +2759,7 @@
         if (yt) { host.innerHTML = ''; return; }
         host.innerHTML = VIEWS.map(function (v) {
             return '<button class="vd-vt-btn' + (v.id === seasonView ? ' vd-vt-btn--active' : '') +
-                '" type="button" data-vd-view="' + v.id + '" title="' + v.label + '">' +
+                '" type="button" data-own-size data-vd-view="' + v.id + '" title="' + v.label + '">' +
                 '<span class="vd-vt-ic">' + v.ic + '</span></button>';
         }).join('');
     }
@@ -3490,12 +3490,22 @@
                 data = d; menuOpen = false; missingOnly = false; restoreView();
                 selectedSeason = initialSeasonNum(d);
                 if (hideSpecials && selectedSeason === 0 && hasHideableSpecials(d)) selectedSeason = defaultSeasonNum(navSeasons());
+                var asked = wantSeason;
+                if (asked != null && seasonByNum(asked)) selectedSeason = asked;
+                wantSeason = null;
                 var mt = q('[data-vd-missing-toggle]');
                 if (mt) { mt.hidden = !(d.seasons && d.seasons.length); mt.classList.remove('vd-missing-toggle--on'); }
                 syncSpecialsToggle(d);
                 renderBillboard(d);
                 renderFacts(null, [], []);
                 renderViewToggle(); renderSeasonNav(); ensureSeasonEpisodes();
+                if (asked != null && selectedSeason === asked) {
+                    // the season it was opened for: its episodes in view
+                    requestAnimationFrame(function () {
+                        var eps = q('[data-vd-episodes]');
+                        if (eps && eps.scrollIntoView) eps.scrollIntoView({ block: 'start' });
+                    });
+                }
                 startDlTracking();   // resume any in-flight grabs for this show
                 var sub = document.querySelector('.video-subpage[data-video-subpage="video-show-detail"]');
                 if (sub) sub.scrollTop = 0;
@@ -4209,8 +4219,21 @@
     }
 
     // ── events ────────────────────────────────────────────────────────────────
+    // a season asked for by the link that opened the show (a request's season
+    // badge, #2716): selected and in view once the show loads. a reload or Back
+    // reads it from the address (?season=N); a redirect to the library copy keeps it
+    var wantSeason = null;
+    function seasonInUrl() {
+        try {
+            var v = new URLSearchParams(window.location.search).get('season');
+            return v == null || v === '' || isNaN(+v) ? null : +v;
+        } catch (e) { return null; }
+    }
     function onOpen(e) {
         if (!e || !e.detail) return;
+        if (e.detail.season != null && !isNaN(+e.detail.season)) wantSeason = +e.detail.season;
+        else if (e.detail._restore) wantSeason = seasonInUrl();
+        else if (!e.detail._replace) wantSeason = null;
         stopDlTracking(); _dlReset();   // fresh download-tracking state per opened title
         var src = e.detail.source || 'library';
         if (e.detail.kind === 'movie') loadMovie(e.detail.id, src);

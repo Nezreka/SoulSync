@@ -55,26 +55,45 @@ describe('the tabs', () => {
       view: 'activity',
     });
   });
-  it('Quality has a pill per kind; the video side shows its own first and opens on it', () => {
+  it('Quality has a pill per kind; each side shows its own first and opens on it', () => {
     const quality = tabDef('quality');
     expect(viewsFor(quality, 'music').map((v) => v.label)).toEqual([
       'Music',
       'Audiobooks',
       'Movies and TV',
       'YouTube',
+      'Games',
     ]);
     expect(viewsFor(quality, 'video').map((v) => v.label)).toEqual([
       'Movies and TV',
       'YouTube',
       'Music',
       'Audiobooks',
+      'Games',
     ]);
+    expect(viewsFor(quality, 'games').map((v) => v.label)).toEqual([
+      'Music',
+      'Audiobooks',
+      'Movies and TV',
+      'YouTube',
+      'Games',
+    ]);
+    expect(viewsFor(tabDef('connections'), 'games').at(-1)?.key).toBe('games');
+    expect(viewsFor(tabDef('library'), 'games').at(-1)?.key).toBe('emulation');
     expect(resolveTab('quality')).toEqual({ tab: 'quality', view: 'music' });
     document.body.setAttribute('data-side', 'video');
     try {
       expect(resolveTab('quality')).toEqual({ tab: 'quality', view: 'video' });
       // a pill named outright still wins
       expect(resolveTab('quality', 'music')).toEqual({ tab: 'quality', view: 'music' });
+    } finally {
+      document.body.removeAttribute('data-side');
+    }
+    document.body.setAttribute('data-side', 'games');
+    try {
+      expect(resolveTab('quality')).toEqual({ tab: 'quality', view: 'games' });
+      expect(resolveTab('connections')).toEqual({ tab: 'connections', view: 'games' });
+      expect(resolveTab('downloads')).toEqual({ tab: 'downloads', view: 'sources' });
     } finally {
       document.body.removeAttribute('data-side');
     }

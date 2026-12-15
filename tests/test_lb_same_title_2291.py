@@ -1,0 +1,30 @@
+"""#2291: listenbrainz gives this week's and last week's exploration the same
+title. the rolling series reads the newer one, by the date listenbrainz made
+it, not by whichever row was touched last."""
+
+from __future__ import annotations
+
+from core.listenbrainz_manager import ListenBrainzManager, _source_created
+from core.playlists.sources.listenbrainz import ListenBrainzPlaylistSource
+
+TITLE = "Weekly Exploration for bloop, week of 2026-11-09 Mon"
+
+
+def test_the_newer_of_two_same_titled_weeks_is_the_series(tmp_path):
+    mgr = ListenBrainzManager(str(tmp_path / "lb.db"), profile_id=1)
+    conn = mgr._get_db_connection()
+    conn.executemany(
+        "INSERT INTO listenbrainz_playlists (playlist_mbid, title, playlist_type, profile_id, "
+        "source_created, last_updated) VALUES (?, ?, 'created_for', 1, ?, ?)",
+        [("this-week", TITLE, "2026-11-16T00:00:00", "2026-11-16 01:00:00"),
+         # last week's copy, touched later by a refresh
+         ("last-week", TITLE, "2026-11-09T00:00:00", "2026-11-16 02:00:00")])
+    conn.commit()
+    conn.close()
+    src = ListenBrainzPlaylistSource(lambda: mgr)
+    assert src._resolve_series_to_latest_mbid(mgr, "lb_weekly_exploration_bloop") == "this-week"
+
+
+def test_the_jspf_date_is_kept():
+    assert _source_created({"date": "2026-11-16T00:00:00+00:00"}) == "2026-11-16T00:00:00+00:00"
+    assert _source_created({}) is None

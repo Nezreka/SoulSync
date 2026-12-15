@@ -1994,6 +1994,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                     op = remove_entity_file_records(
                         db, entity="albums", entity_id=aid, file_ids=fids,
                         actor="user", actor_profile_id=_profile())
+                    _songs_not_wanted_again(op.get("track_ids") or [])
                     _reproject_after_file_removal(op.get("track_ids") or [])
                     deleted_count += len(op.get("track_ids") or [])
                 else:
@@ -2003,6 +2004,7 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                         preview_token=preview.get("preview_token"),
                         file_ids=fids, actor="user", actor_profile_id=_profile(),
                         unlink=quarantine_mover(transfer, "library_delete"), mode="quarantine")
+                    _songs_not_wanted_again(op.get("track_ids") or [])
                     _reproject_after_file_removal(op.get("track_ids") or [])
                     deleted_count += len(op.get("track_ids") or [])
                     items = op.get("items") or []
@@ -3455,6 +3457,31 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                                payload["release_id"])
         return jsonify(payload)
 
+    @_route("/api/library/v2/albums/<int:album_id>/stray-tracks", methods=["GET", "POST"])
+    def lib2_album_stray_tracks(album_id):
+        """songs the album holds that its matched release doesn't: leftovers
+        from earlier matches and downloads (a second track 1, a second track
+        2). GET lists them; POST {"track_ids": [...]} removes those still
+        strays. a song with a file or one you hearted is never one"""
+        from core.library2.completeness import remove_stray_tracks, stray_tracks
+        db = get_database()
+        with closing(db._get_connection()) as conn:
+            if not conn.execute("SELECT 1 FROM lib2_albums WHERE id=?", (album_id,)).fetchone():
+                return _fail("Album not found", 404)
+            if request.method == "POST":
+                body = request.get_json(silent=True) or {}
+                ids = body.get("track_ids")
+                if not isinstance(ids, list) or not all(isinstance(v, int) for v in ids):
+                    return _fail("track_ids must be a list of integers")
+                removed = remove_stray_tracks(conn, album_id, ids)
+                conn.commit()
+                if removed:
+                    from core.library2.validation import notify_changes
+                    notify_changes([])
+                return jsonify({"success": True, "removed": removed,
+                                "tracks": stray_tracks(conn, album_id)})
+            return jsonify({"success": True, "tracks": stray_tracks(conn, album_id)})
+
     @_route("/api/library/v2/albums/<int:album_id>/edition-retag/preview", methods=["POST"])
     def lib2_album_edition_retag_preview(album_id):
         """What writing a release into the album's files changes, file by
@@ -4432,6 +4459,45 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 mirror_pending = len(outbox_ids) - mirrored
         return jsonify({"success": True, "monitored": monitored,
                         "mirrored": mirrored, "mirror_pending": mirror_pending})
+
+    @_route("/api/library/v2/albums/<int:album_id>/unwant-missing", methods=["POST"])
+    def lib2_unwant_missing(album_id):
+        """#2594: stop wanting the songs of an album you don't have, in one go.
+        each becomes a user choice like un-hearting it by hand: scans, the
+        watchlist and new-release rules leave it alone, files you have and the
+        artist's watchlist stay as they are. the album's own heart (add all to
+        wishlist) or a song's heart takes it back"""
+        from core.library2.mirror_outbox import drain as drain_mirror_outbox
+        from core.library2.mirror_outbox import enqueue_projected_tracks
+        from core.library2.monitor_rules import PROVENANCE_USER, record_rules
+        from core.library2.wanted import recompute_wanted_for_entity
+        db = get_database()
+        pid = _intent_profile()
+        with closing(db._get_connection()) as conn:
+            if not conn.execute("SELECT 1 FROM lib2_albums WHERE id=?", (album_id,)).fetchone():
+                return _fail("Not found", 404)
+            track_ids = [int(r[0]) for r in conn.execute(
+                """SELECT t.id FROM lib2_tracks t
+                     JOIN lib2_wanted_tracks w
+                       ON w.track_id = t.id AND w.profile_id = ? AND w.wanted = 1
+                    WHERE t.album_id = ?
+                      AND NOT EXISTS (
+                          SELECT 1 FROM lib2_track_files f
+                           WHERE f.track_id = t.id
+                             AND COALESCE(f.file_state, 'active') NOT IN ('missing_confirmed', 'deleted'))""",
+                (pid, album_id))]
+            if not track_ids:
+                return jsonify({"success": True, "unwanted": 0})
+            marks = ",".join("?" for _ in track_ids)
+            if _shared_intent():
+                conn.execute(f"UPDATE lib2_tracks SET monitored=0 WHERE id IN ({marks})", track_ids)
+            record_rules(conn, "track", track_ids, False, PROVENANCE_USER, profile_id=pid)
+            recompute_wanted_for_entity(conn, "albums", album_id, profile_id=pid)
+            outbox_ids = enqueue_projected_tracks(conn, track_ids, profile_id=pid, user_initiated=True)
+            conn.commit()
+        if outbox_ids:
+            drain_mirror_outbox(db, ids=outbox_ids)
+        return jsonify({"success": True, "unwanted": len(track_ids)})
 
     @_route("/api/library/v2/<entity>/<int:eid>/quality-profile", methods=["POST"])
     def lib2_set_quality_profile(entity, eid):
@@ -5820,6 +5886,14 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
         for kind, target in targets:
             _apply_monitor(kind, int(target), False)
 
+    def _songs_not_wanted_again(track_ids) -> None:
+        """a song you deleted by hand is not wanted again (#2591). it stayed
+        monitored, so the re-projection made it Wanted and it was downloaded
+        right back. the same as the delete dialog's "Don't download again";
+        monitoring the song again brings it back"""
+        for track_id in sorted({int(t) for t in track_ids or ()}):
+            _apply_monitor("tracks", track_id, False)
+
     def _reproject_after_file_removal(track_ids: List[int]) -> None:
         """A removed file can turn a monitored track into Wanted again."""
         ids = sorted({int(track_id) for track_id in track_ids})
@@ -5940,6 +6014,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 operation = remove_entity_file_records(
                     db, entity=entity, entity_id=eid, file_ids=file_ids,
                     actor="user", actor_profile_id=_profile())
+                if track_id is not None:
+                    _songs_not_wanted_again(operation.get("track_ids") or [])
                 _reproject_after_file_removal(operation.get("track_ids") or [])
                 count = len(operation.get("track_ids") or [])
                 return jsonify({"success": True, "deleted_count": count, "tracks_deleted": count,
@@ -5953,6 +6029,8 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 db, entity=entity, entity_id=eid, preview_token=preview.get("preview_token"),
                 file_ids=file_ids, actor="user", actor_profile_id=_profile(),
                 unlink=quarantine_mover(transfer, "library_delete"), mode="quarantine")
+            if track_id is not None:
+                _songs_not_wanted_again(operation.get("track_ids") or [])
             _reproject_after_file_removal(operation.get("track_ids") or [])
             count = len(operation.get("track_ids") or [])
             items = operation.get("items") or []

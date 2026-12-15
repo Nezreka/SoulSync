@@ -1757,3 +1757,51 @@ def test_a_released_identity_is_gone_from_the_id_list_too(imported_conn, namespa
     assert kept["col"] == "ID-ML" and json.loads(kept["external_ids"])[namespace] == "ID-ML"
     # and the next pass has nothing to take back
     assert NE.release_borrowed_artist_identities(imported_conn)["released"] == 0
+
+
+def test_no_provider_lookup_runs_inside_an_open_write(imported_conn, monkeypatch):
+    """a write the sweep left open (dec 11: 141 s) is saved before the first
+    provider call, and each artist's before the next one's"""
+    first = _insert_native_artist(imported_conn, "Lonely Artist One")
+    second = _insert_native_artist(imported_conn, "Lonely Artist Two")
+    imported_conn.commit()
+    real_split = NE.split_combined_credits_locally
+
+    def split_that_writes(conn, **kwargs):
+        stats = real_split(conn, **kwargs)
+        conn.execute("UPDATE lib2_artists SET name=name WHERE id=?", (first,))
+        return stats
+
+    monkeypatch.setattr(NE, "split_combined_credits_locally", split_that_writes)
+    open_at_lookup = []
+
+    def resolver(name):
+        open_at_lookup.append(imported_conn.in_transaction)
+        return None
+
+    NE.reconcile_unmapped_native_artists(imported_conn, resolver=resolver)
+    assert len(open_at_lookup) >= 2 and not any(open_at_lookup)
+    assert {first, second}
+
+
+def test_each_sweep_pass_is_saved_before_the_next_one_reads(imported_conn, monkeypatch):
+    seen = {}
+
+    def release(conn):
+        conn.execute("UPDATE lib2_artists SET name=name WHERE id=(SELECT MIN(id) FROM lib2_artists)")
+        return {"released": 0, "ambiguous": 0, "artist_ids": []}
+
+    def prune(conn):
+        seen["prune"] = conn.in_transaction
+        conn.execute("UPDATE lib2_artists SET name=name WHERE id=(SELECT MIN(id) FROM lib2_artists)")
+        return {"pruned": 0, "artist_ids": []}
+
+    def placeholders(conn):
+        seen["placeholders"] = conn.in_transaction
+        return {"cleared": 0, "artist_ids": []}
+
+    monkeypatch.setattr(NE, "release_borrowed_artist_identities", release)
+    monkeypatch.setattr(NE, "prune_browse_only_artists", prune)
+    monkeypatch.setattr(NE, "clear_placeholder_artist_images", placeholders)
+    NE.reconcile_unmapped_native_artists(imported_conn, resolver=lambda name: None)
+    assert seen == {"prune": False, "placeholders": False}

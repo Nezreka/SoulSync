@@ -1103,6 +1103,7 @@ def remove_tracks_already_in_library(
     max_rows: int | None = None,
     recheck_after_s: float | None = None,
     clock: Callable[[], float] = time.monotonic,
+    progress: dict | None = None,
 ) -> int:
     """Remove wishlist entries that are already present in the library.
 
@@ -1113,6 +1114,7 @@ def remove_tracks_already_in_library(
     and a wishlist batch checks its own unchecked tracks before downloading
     them (``check_batch_tracks_owned``), so stopping early never sends an
     owned track to download. Without them it checks every row, as before.
+    ``progress``, when given, is filled with ``checked``, ``due`` and ``total``.
     """
     from core.library import manual_library_match as _mlm
 
@@ -1177,6 +1179,9 @@ def remove_tracks_already_in_library(
             kept_ids.append(track['wishlist_id'])
 
     _stamp_owned_checked(music_database, kept_ids, logger)
+    if progress is not None:
+        progress.update({'checked': checked, 'due': len(cleanup_tracks), 'total': total_rows,
+                         'stopped_early': stopped_early})
     if incremental or stopped_early:
         left = len(cleanup_tracks) - checked
         logger.info(
@@ -1190,6 +1195,12 @@ def remove_tracks_already_in_library(
 _DEFAULT_OWNED_SWEEP_SECONDS = 60.0
 _DEFAULT_OWNED_SWEEP_MAX_ROWS = 5000
 _DEFAULT_OWNED_RECHECK_HOURS = 24.0
+# a batch's own owned checks stop after this long: the rest stay in the
+# wishlist for the next cycles, and the batch downloads what it checked
+_DEFAULT_BATCH_OWNED_CHECK_SECONDS = 300.0
+# kept rows are stamped in groups this size as the batch goes, so a restart
+# keeps what was checked
+_OWNED_STAMP_EVERY = 50
 
 
 def owned_sweep_limits() -> tuple[float, int, float]:
@@ -1206,6 +1217,46 @@ def owned_sweep_limits() -> tuple[float, int, float]:
     return (_num('wishlist.owned_sweep_seconds', _DEFAULT_OWNED_SWEEP_SECONDS, float),
             _num('wishlist.owned_sweep_max_rows', _DEFAULT_OWNED_SWEEP_MAX_ROWS, int),
             _num('wishlist.owned_recheck_hours', _DEFAULT_OWNED_RECHECK_HOURS, float) * 3600.0)
+
+
+_DEFAULT_MAX_TRACKS_PER_CYCLE = 300
+
+
+def max_tracks_per_cycle() -> int:
+    """how many tracks one automatic wishlist cycle takes
+    (``wishlist.max_tracks_per_cycle``, 0 = no cap)"""
+    try:
+        from core.settings import config_manager
+        value = int(config_manager.get('wishlist.max_tracks_per_cycle',
+                                       _DEFAULT_MAX_TRACKS_PER_CYCLE))
+        return max(0, value)
+    except Exception:  # noqa: BLE001 - garbage config falls back to the default
+        return _DEFAULT_MAX_TRACKS_PER_CYCLE
+
+
+def cap_cycle_tracks(tracks: list, cap: int) -> list:
+    """the ``cap`` least-tried tracks (ties keep their order); all of them
+    when ``cap`` is 0 or they fit"""
+    if not cap or len(tracks) <= cap:
+        return tracks
+    def _tries(track):
+        try:
+            return int(track.get('retry_count') or 0)
+        except (TypeError, ValueError, AttributeError):
+            return 0
+    return sorted(tracks, key=_tries)[:cap]
+
+
+def batch_owned_check_seconds() -> float:
+    """how long one wishlist batch spends on its own owned checks
+    (``wishlist.batch_owned_check_seconds``)"""
+    try:
+        from core.settings import config_manager
+        value = float(config_manager.get('wishlist.batch_owned_check_seconds',
+                                         _DEFAULT_BATCH_OWNED_CHECK_SECONDS))
+        return value if value > 0 else _DEFAULT_BATCH_OWNED_CHECK_SECONDS
+    except Exception:  # noqa: BLE001 - garbage config falls back to the default
+        return _DEFAULT_BATCH_OWNED_CHECK_SECONDS
 
 
 def _owned_check_cutoff(recheck_after_s: float) -> str:
@@ -1276,7 +1327,8 @@ class BatchOwnedChecker:
 
     def __init__(self, music_database, profile_id: int, tracks: list, active_server: str, *,
                  recheck_after_s: float | None = None, logger=logger,
-                 log_prefix: str = "[Wishlist Batch]"):
+                 log_prefix: str = "[Wishlist Batch]", budget_s: float | None = None,
+                 clock=None):
         from core.library import manual_library_match as _mlm
         self._mlm = _mlm
         self.db = music_database
@@ -1295,6 +1347,34 @@ class BatchOwnedChecker:
         self._kept: list = []
         self.checked = 0
         self.owned = 0
+        # None: no budget (the callers that check a whole list at once)
+        self._budget_s = budget_s
+        self._clock = clock or time.monotonic
+        self._started: float | None = None
+        self.deferred = 0
+
+    def _needs_check(self, track) -> bool:
+        from core.library2.upgrade_attempts import is_upgrade_wish
+        if not isinstance(track, dict):
+            return False
+        stamp = self._stamps.get(track.get('wishlist_id'))
+        if stamp and str(stamp) >= self._cutoff:
+            return False
+        return not is_upgrade_wish(track.get('source_info'))
+
+    def should_defer(self, track) -> bool:
+        """this track still needs its check and the batch's time for checks
+        is spent: leave it in the wishlist for a later cycle. checked one by
+        one at 3-6 s each on a busy library, a cycle of 6,800 tracks spent
+        hours checking before its first download (dec 11)"""
+        if self._budget_s is None or self._started is None:
+            return False
+        if self._clock() - self._started < self._budget_s:
+            return False
+        if not self._needs_check(track):
+            return False
+        self.deferred += 1
+        return True
 
     def check(self, track) -> tuple[bool, Any]:
         """``(owned, library track or None)``. owned tracks lose their
@@ -1309,6 +1389,8 @@ class BatchOwnedChecker:
         if is_upgrade_wish(track.get('source_info')):
             return False, None
         self.checked += 1
+        if self._started is None:
+            self._started = self._clock()
         found: list = []
         token = set_library_scope(library_scope_for_profile(self.profile_id))
         try:
@@ -1322,6 +1404,9 @@ class BatchOwnedChecker:
             return True, (found[0] if found else None)
         if outcome == 'kept' and track.get('wishlist_id') is not None:
             self._kept.append(track['wishlist_id'])
+            if len(self._kept) >= _OWNED_STAMP_EVERY:
+                _stamp_owned_checked(self.db, self._kept, self.logger)
+                self._kept = []
         return False, None
 
     def finish(self) -> None:
@@ -1330,6 +1415,9 @@ class BatchOwnedChecker:
         if self.checked:
             self.logger.info(f"{self.log_prefix} Checked {self.checked} track(s) against the library "
                              f"before download, {self.owned} already owned")
+        if self.deferred:
+            self.logger.info(f"{self.log_prefix} {self.deferred} track(s) left in the wishlist for a "
+                             f"later cycle: this batch's time for library checks is spent")
 
 
 def check_batch_tracks_owned(music_database, profile_id: int, tracks: list, active_server: str,
@@ -1719,21 +1807,36 @@ def cleanup_wishlist_against_library(
 
         logger.info(f"[Wishlist Cleanup] Found {len(wishlist_tracks)} tracks in wishlist")
 
-        removed_count = remove_tracks_already_in_library(
-            wishlist_service,
-            SimpleNamespace(get_all_profiles=lambda: [{"id": profile_id}]),
-            music_database,
-            active_server,
-            logger=logger,
-            log_prefix="[Wishlist Cleanup]",
-        )
+        if not _claim_cleanup():
+            return {"success": False,
+                    "error": "A wishlist cleanup is already running, try again in a minute"}, 409
+        progress: dict = {}
+        try:
+            removed_count = remove_tracks_already_in_library(
+                wishlist_service,
+                SimpleNamespace(get_all_profiles=lambda: [{"id": profile_id}]),
+                music_database,
+                active_server,
+                logger=logger,
+                log_prefix="[Wishlist Cleanup]",
+                progress=progress,
+                **_bounded_sweep_kwargs(),
+            )
+        finally:
+            _release_cleanup()
 
+        checked = int(progress.get('checked') or 0)
+        left = max(0, int(progress.get('due') or 0) - checked)
         logger.info(f"[Wishlist Cleanup] Completed cleanup: {removed_count} tracks removed from wishlist")
+        message = f"Wishlist cleanup completed: {removed_count} tracks removed"
+        if progress.get('stopped_early') and left:
+            message += f" ({checked} checked, run it again for the other {left})"
         return {
             "success": True,
-            "message": f"Wishlist cleanup completed: {removed_count} tracks removed",
+            "message": message,
             "removed_count": removed_count,
-            "processed_count": len(wishlist_tracks),
+            "processed_count": checked,
+            "remaining_count": left,
         }, 200
 
     except Exception as e:
@@ -1811,8 +1914,19 @@ def process_wishlist_automatically(
     apply_backoff=None,
     track_ids: Optional[Iterable[str]] = None,
     profile_ids: Optional[Iterable[int]] = None,
+    category: Optional[str] = None,
+    release_filter: Optional[str] = None,
 ):
     """Run automatic Wishlist processing, optionally within an exact scope.
+
+    ``category`` 'albums' or 'singles' (a Process Wishlist action set to one)
+    processes only that category on every run and leaves the shared
+    albums/singles cycle alone; 'all' or unset keeps the alternating cycle
+    (#2686).
+
+    ``release_filter`` overrides the Wishlist's release-type setting for this
+    run ('all', 'watchlist' or 'custom'; core/wishlist/release_filter). Only
+    a scheduled run is filtered: one you start yourself takes everything.
 
     ``track_ids`` is used by a single-playlist Pipeline run. In that mode the
     processor reads and dispatches only matching Wishlist rows, skips global
@@ -1825,6 +1939,7 @@ def process_wishlist_automatically(
     """
     logger = runtime.logger
     scoped = track_ids is not None
+    fixed_category = category if category in ('albums', 'singles') and not scoped else None
     requested_track_ids = _normalize_track_scope(track_ids or ())
     requested_profile_ids = {
         int(profile_id) for profile_id in (profile_ids or ())
@@ -2044,14 +2159,26 @@ def process_wishlist_automatically(
 
                 # A playlist run must cover every one of its tracks in this
                 # invocation. The timer retains its alternating category cycle.
-                current_cycle = 'playlist' if scoped else get_wishlist_cycle(
+                current_cycle = 'playlist' if scoped else (fixed_category or get_wishlist_cycle(
                     lambda: music_database
-                )
+                ))
                 filtered_tracks = wishlist_tracks
                 if not scoped:
                     filtered_tracks, _ = filter_wishlist_tracks_by_category(
                         wishlist_tracks, current_cycle
                     )
+                if not scoped and automation_id is not None:
+                    # the release types a scheduled run retries (#2685): the
+                    # rest stay wished, unsearched and uncounted
+                    from core.settings import config_manager as _cfg
+                    from core.wishlist import release_filter as _rf
+                    filtered_tracks, _left_out = _rf.split(
+                        filtered_tracks, _rf.rules_for(_cfg, release_filter))
+                    if _left_out:
+                        _said = ', '.join(f'{n} {why}' for why, n in sorted(_left_out.items()))
+                        logger.info(f"[Auto-Wishlist] Release types this run skips: {_said}")
+                        runtime.update_automation_progress(
+                            automation_id, log_line=f'Skipped by release type: {_said}', log_type='info')
 
                 logger.info(f"[Auto-Wishlist] Current cycle: {current_cycle}")
                 logger.info(f"[Auto-Wishlist] Filtered {len(filtered_tracks)}/{len(wishlist_tracks)} tracks for '{current_cycle}' category")
@@ -2059,6 +2186,13 @@ def process_wishlist_automatically(
                                                    log_line=f'Cycle: {current_cycle} — {len(filtered_tracks)} tracks to process', log_type='info')
 
                 # If no tracks in this category, skip to next cycle immediately
+                if len(filtered_tracks) == 0 and fixed_category:
+                    # an action set to one category waits for its own turn:
+                    # it never switches, and never moves the shared cycle
+                    logger.info(f"[Auto-Wishlist] No {fixed_category} tracks to process")
+                    runtime.update_automation_progress(
+                        automation_id, log_line=f'No {fixed_category} tracks to process', log_type='info')
+                    return
                 if len(filtered_tracks) == 0 and not scoped:
                     next_cycle = 'singles' if current_cycle == 'albums' else 'albums'
 
@@ -2089,6 +2223,18 @@ def process_wishlist_automatically(
 
                 # Use filtered tracks for processing — stamp original index
                 wishlist_tracks = filtered_tracks
+
+                # one cycle takes at most this many tracks, the least tried
+                # first: the other category's turn only comes when this
+                # cycle's batch is done, and a singles cycle of 6,861 tracks
+                # (mostly ones that failed before) kept the albums from
+                # downloading for days at ~80 attempts an hour (dec 11). the
+                # rest stay in the wishlist for the next turn of this category
+                if not scoped:
+                    wishlist_tracks = cap_cycle_tracks(wishlist_tracks, max_tracks_per_cycle())
+                    if len(wishlist_tracks) < len(filtered_tracks):
+                        logger.info(f"[Auto-Wishlist] {current_cycle}: taking the {len(wishlist_tracks)} "
+                                    f"least-tried of {len(filtered_tracks)} tracks this cycle")
 
                 # A manual run is the user saying "the source is back, try
                 # again". Selection already ignored backoff for these, but the
@@ -2140,6 +2286,9 @@ def process_wishlist_automatically(
                     'wishlist_scope': 'playlist',
                     'toggle_wishlist_cycle': False,
                 } if scoped else {FULL_RUN_KEY: True}
+                if fixed_category:
+                    # one category every run: the shared cycle stays where it is
+                    _cycle_extra['toggle_wishlist_cycle'] = False
                 _runtime_profile = runtime.profile_id
                 if len(_track_profiles) == 1:
                     # one profile's tracks: dispatched under THAT profile, which
@@ -2214,8 +2363,37 @@ def process_wishlist_automatically(
 # completed downloads queued behind them forever. One cleanup at a time —
 # a request that arrives while one is running is SKIPPED (the next DB update
 # will fire another against fresher state; nothing is lost by not stacking).
+#
+# #2625: the button and the after-update run share this guard (a manual run
+# used to stack on an automatic one), and both are bounded: one run checks
+# the rows checked longest ago inside the owned-sweep time and row limits,
+# so the rest roll to the next update or click. a whole pass on a 6k
+# wishlist took hours and starved every other writer.
 _auto_cleanup_lock = threading.Lock()
 _auto_cleanup_running = False
+
+
+def _claim_cleanup() -> bool:
+    global _auto_cleanup_running
+    with _auto_cleanup_lock:
+        if _auto_cleanup_running:
+            return False
+        _auto_cleanup_running = True
+        return True
+
+
+def _release_cleanup() -> None:
+    global _auto_cleanup_running
+    with _auto_cleanup_lock:
+        _auto_cleanup_running = False
+
+
+def _bounded_sweep_kwargs() -> dict:
+    """one bounded pass: every row is due (recheck 0, the library just
+    changed), never-checked first then oldest, inside the owned-sweep limits"""
+    budget_s, max_rows, _recheck_s = owned_sweep_limits()
+    return {'incremental': True, 'time_budget_s': budget_s, 'max_rows': max_rows,
+            'recheck_after_s': 0.0}
 
 
 def automatic_wishlist_cleanup_after_db_update(
@@ -2230,12 +2408,9 @@ def automatic_wishlist_cleanup_after_db_update(
 
     Overlap-guarded: only one cleanup runs at a time; concurrent requests are
     skipped (returning 0), never queued."""
-    global _auto_cleanup_running
-    with _auto_cleanup_lock:
-        if _auto_cleanup_running:
-            logger.info("[Auto Cleanup] Previous cleanup still running — skipping this one")
-            return 0
-        _auto_cleanup_running = True
+    if not _claim_cleanup():
+        logger.info("[Auto Cleanup] Previous cleanup still running, skipping this one")
+        return 0
     try:
         return _automatic_wishlist_cleanup_inner(
             wishlist_service=wishlist_service,
@@ -2245,8 +2420,7 @@ def automatic_wishlist_cleanup_after_db_update(
             logger=logger,
         )
     finally:
-        with _auto_cleanup_lock:
-            _auto_cleanup_running = False
+        _release_cleanup()
 
 
 def _automatic_wishlist_cleanup_inner(
@@ -2286,6 +2460,7 @@ def _automatic_wishlist_cleanup_inner(
             active_server,
             logger=logger,
             log_prefix="[Auto Cleanup]",
+            **_bounded_sweep_kwargs(),
         )
 
         logger.info(f"[Auto Cleanup] Completed automatic cleanup: {removed_count} tracks removed from wishlist")

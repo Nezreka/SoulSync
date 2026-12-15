@@ -597,6 +597,64 @@ SYSTEM_AUTOMATIONS = [
         'action_type': 'video_purge_recycle_bin',
         'owned_by': 'video',
     },
+    # ── Games side (isolated games_library.db, shared automation engine) ──────
+    # owned_by='games' keeps these off the music and video Automations pages and
+    # ON the Games Automations page (/automations?media=games). Mirrors the exact
+    # music/video cadence: wishlist drain, wishlist cleanup, watchlist scan,
+    # seeding sweep, scheduled save backups, and weekly health audit.
+    {
+        'name': 'Auto-Process Games Wishlist',
+        'trigger_type': 'schedule',
+        'trigger_config': {'interval': 1, 'unit': 'hours'},
+        'action_type': 'games_process_wishlist',
+        'initial_delay': 1800,
+        'owned_by': 'games',
+    },
+    {
+        'name': 'Auto-Clean Up Games Wishlist',
+        'trigger_type': 'daily_time',
+        'trigger_config': {'time': '04:15'},
+        'action_type': 'games_clean_wishlist',
+        'owned_by': 'games',
+    },
+    {
+        'name': 'Auto-Scan Games Watchlist',
+        'trigger_type': 'schedule',
+        'trigger_config': {'interval': 6, 'unit': 'hours'},
+        'action_type': 'games_scan_watchlist',
+        'initial_delay': 1260,
+        'owned_by': 'games',
+    },
+    {
+        'name': 'Games Seeding Sweep',
+        'trigger_type': 'schedule',
+        'trigger_config': {'interval': 30, 'unit': 'minutes'},
+        'action_type': 'games_seeding_sweep',
+        'initial_delay': 1140,
+        'owned_by': 'games',
+    },
+    {
+        'name': 'Clean Up Game Downloads',
+        'trigger_type': 'schedule',
+        'trigger_config': {'interval': 6, 'unit': 'hours'},
+        'action_type': 'games_clean_downloads',
+        'initial_delay': 1500,
+        'owned_by': 'games',
+    },
+    {
+        'name': 'Backup Game Saves',
+        'trigger_type': 'daily_time',
+        'trigger_config': {'time': '03:30'},
+        'action_type': 'games_backup_saves',
+        'owned_by': 'games',
+    },
+    {
+        'name': 'Games Library Health Audit',
+        'trigger_type': 'weekly_time',
+        'trigger_config': {'time': '04:00', 'days': ['sun']},
+        'action_type': 'games_audit_health',
+        'owned_by': 'games',
+    },
 ]
 
 
@@ -662,23 +720,37 @@ class AutomationEngine:
     # Stored in the engine DB's `metadata` KV (music_library.db — the same DB
     # the automations themselves live in), NOT config.json.
     MASTER_KEYS = {'music': 'automation_master_music_enabled',
-                   'video': 'automation_master_video_enabled'}
-    # Video ships paused: most installs predate the video side and only asked
-    # for music automation. Music keeps its historic always-on behaviour.
-    MASTER_DEFAULTS = {'music': True, 'video': False}
+                   'video': 'automation_master_video_enabled',
+                   'games': 'automation_master_games_enabled'}
+    # Video and Games ship paused until turned on (most installs predate them).
+    # Music keeps its historic always-on behaviour.
+    MASTER_DEFAULTS = {'music': True, 'video': False, 'games': False}
 
     @staticmethod
     def automation_side(auto) -> str:
-        """Which side an automation belongs to — 'video' when the system row is
-        video-owned or a custom automation uses a video trigger/action."""
+        """Which side an automation belongs to — 'video', 'games', or 'music'."""
         auto = auto or {}
-        if auto.get('owned_by') == 'video':
+        owner = auto.get('owned_by')
+        if owner in ('video', 'games'):
+            return owner
+        action = str(auto.get('action_type') or '')
+        trigger = str(auto.get('trigger_type') or '')
+        if action.startswith('video_') or trigger.startswith('video_'):
             return 'video'
-        if str(auto.get('action_type') or '').startswith('video_'):
-            return 'video'
-        if str(auto.get('trigger_type') or '').startswith('video_'):
-            return 'video'
+        if action.startswith('games_') or trigger.startswith('games_'):
+            return 'games'
         return 'music'
+
+    # the database & save backups keep running when a side is paused (#2586): the
+    # pause is for downloads and media work, and a paused side shouldn't skip
+    # backups while their own switch says on.
+    PAUSE_EXEMPT_ACTIONS = frozenset({'backup_database', 'video_backup_database', 'games_backup_saves'})
+
+    def side_paused(self, auto, side: str | None = None) -> bool:
+        """this automation's side is paused and it isn't one the pause leaves running"""
+        if (auto or {}).get('action_type') in self.PAUSE_EXEMPT_ACTIONS:
+            return False
+        return not self.master_enabled(side or self.automation_side(auto))
 
     def master_enabled(self, side: str) -> bool:
         """Live DB read — flipping the toggle applies to the very next run.
@@ -778,9 +850,20 @@ class AutomationEngine:
                 # initial_delay must NOT take this path — _calc_delay_seconds
                 # on {'time': '03:30'} yields a meaningless 3600, causing a
                 # duplicate run ~1h after the scheduled one on restart.
-                if spec.get('initial_delay') is not None and spec.get('trigger_type') == 'schedule':
+                # the row's own trigger, not the spec's: a user who moved the
+                # weekly deep scan to monthly had it put back to "7 days after
+                # the last run" on every restart
+                row_type = existing.get('trigger_type') or spec['trigger_type']
+                try:
+                    row_cfg = json.loads(existing.get('trigger_config') or 'null')
+                except (TypeError, ValueError):
+                    row_cfg = None
+                if not isinstance(row_cfg, dict):
+                    row_type, row_cfg = spec['trigger_type'], spec['trigger_config']
+                if (spec.get('initial_delay') is not None and spec.get('trigger_type') == 'schedule'
+                        and row_type == 'schedule'):
                     # Compute full interval from trigger config
-                    full_interval = self._calc_delay_seconds(spec['trigger_config'])
+                    full_interval = self._calc_delay_seconds(row_cfg)
                     initial_delay = spec['initial_delay']
 
                     # Only respect last_run for longer intervals (>= 1 hour).
@@ -791,7 +874,11 @@ class AutomationEngine:
                     # Check if last_run exists and is recent enough to skip the startup scan
                     last_run_str = existing.get('last_run')
                     last_error = existing.get('last_error')
-                    if full_interval >= min_interval_for_skip and last_run_str and not last_error:
+                    # a failed run of a long job (a weekly deep scan) waits
+                    # for its interval like a good one: retrying it 15 minutes
+                    # after every restart started a multi-day scan each time
+                    retry_soon = bool(last_error) and full_interval <= 86400
+                    if full_interval >= min_interval_for_skip and last_run_str and not retry_soon:
                         try:
                             last_run = datetime.strptime(last_run_str, '%Y-%m-%d %H:%M:%S').replace(tzinfo=timezone.utc)
                             elapsed = (_utcnow() - last_run).total_seconds()
@@ -808,7 +895,7 @@ class AutomationEngine:
                                 logger.info(f"System automation '{spec['name']}' last ran {elapsed/3600:.1f}h ago (overdue), running in {initial_delay}s")
                         except (ValueError, TypeError):
                             pass  # Malformed timestamp — fall through to initial delay
-                    elif last_run_str and last_error:
+                    elif last_run_str and retry_soon:
                         logger.info(f"System automation '{spec['name']}' last run had error, retrying in {initial_delay}s")
 
                     # No last_run or overdue — use initial delay
@@ -822,7 +909,7 @@ class AutomationEngine:
                     # triggers (batch_complete, scan_done) have no next_run, so
                     # next_run_at returns None and we leave them alone. Don't clobber
                     # an existing future next_run (manual edit / restart-resume).
-                    nr_dt = next_run_at(spec['trigger_type'], spec['trigger_config'],
+                    nr_dt = next_run_at(row_type, row_cfg,
                                         now_utc=_utcnow(), default_tz=self._default_tz)
                     if nr_dt is not None and not existing.get('next_run'):
                         self.db.update_automation(existing['id'], next_run=_dt_to_db_str(nr_dt))
@@ -1264,7 +1351,7 @@ class AutomationEngine:
                     # Direct-effect callers honor the per-side master pause too —
                     # otherwise a paused side's effects would still fire through
                     # the code paths that never route via _run_event_automation.
-                    return (self.master_enabled(self.automation_side(auto))
+                    return (not self.side_paused(auto)
                             and self.feature_paused(auto) is None)
             return False
         except Exception as e:
@@ -1467,7 +1554,7 @@ class AutomationEngine:
         # side is paused (nothing to reschedule; the next event fires normally
         # once the master is back on).
         side = self.automation_side(auto)
-        if not self.master_enabled(side):
+        if self.side_paused(auto, side):
             logger.info(f"Event automation '{auto.get('name')}' skipped — {side} automations are paused")
             return
         paused = self.feature_paused(auto)
@@ -1520,7 +1607,7 @@ class AutomationEngine:
                 # this method ran before the sleep, so a delayed event
                 # automation would otherwise clear the check and still fire
                 # minutes later, after the user paused the side.
-                if not self.master_enabled(side):
+                if self.side_paused(auto, side):
                     logger.info(
                         f"Event automation '{auto.get('name')}' abandoned mid-delay — "
                         f"{side} automations were paused")
@@ -1635,7 +1722,7 @@ class AutomationEngine:
         # burst of catch-up runs. Manual run_now (skip_delay=True) bypasses.
         side = self.automation_side(auto)
         if not skip_delay:
-            if not self.master_enabled(side):
+            if self.side_paused(auto, side):
                 logger.info(f"Automation '{auto.get('name')}' skipped — {side} automations are paused")
                 self._finish_run(auto, automation_id,
                                  {'status': 'skipped', 'reason': f'{side} automations are paused'},
@@ -1737,7 +1824,7 @@ class AutomationEngine:
                 # configured delay would otherwise clear the check at 00:30,
                 # sleep, and still fire at 01:00 despite being paused at 00:35
                 # — the user watches it start while the page says "Paused".
-                if not self.master_enabled(side):
+                if self.side_paused(auto, side):
                     result = {'status': 'skipped',
                               'reason': f'{side} automations are paused'}
                     logger.info(

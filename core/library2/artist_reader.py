@@ -64,6 +64,16 @@ def upgradable_track_counts(conn, predicate: str, params: Dict[str, Any]) -> Dic
 # does on its own (imports, upgrades) is picked up by a background recheck once
 # the counts are older than this, so it shows on the next click.
 _UPGRADE_FRESH = 30.0
+# like the worker progress snapshot: a recount never takes more than a tenth
+# of the time between recounts. on a library whose count takes minutes, a
+# 30s window meant an open tab recounted it back to back while downloads ran
+_UPGRADE_COST_FACTOR = 10.0
+_UPGRADE_FRESH_MAX = 1800.0
+
+
+def _upgrade_ttl(hit: Dict[str, Any]) -> float:
+    cost = float(hit.get("cost") or 0.0)
+    return max(_UPGRADE_FRESH, min(_UPGRADE_FRESH_MAX, cost * _UPGRADE_COST_FACTOR))
 _upgrade_cache: Dict[Any, Dict[str, Any]] = {}
 _upgrade_lock = threading.Lock()
 _upgrade_refreshing: set = set()
@@ -96,8 +106,16 @@ def forget_upgradable_counts() -> None:
 
 def refresh_upgradable_counts() -> None:
     """Recheck every cached count in the background now, not on the next
-    click (core/library2/library_watch calls it once new files settle)."""
-    for key in list(_upgrade_cache):
+    click (core/library2/library_watch calls it once new files settle).
+
+    A count recounted less than its own window ago (``_upgrade_ttl``: ten
+    times what it cost, 30 s to 30 min) waits for the window. While downloads
+    run, files settle every minute or two, and on a library whose recount
+    takes minutes each settle started one: the refresh thread never rested."""
+    now = time.monotonic()
+    for key, hit in list(_upgrade_cache.items()):
+        if now - hit.get("at", 0.0) < _upgrade_ttl(hit) and hit.get("cost", 0.0) * _UPGRADE_COST_FACTOR > _UPGRADE_FRESH:
+            continue
         _refresh_in_background(key, key[1])
 
 
@@ -111,7 +129,7 @@ def _cached_counts(conn, owner: str) -> Dict[int, int] | None:
     hit = _upgrade_cache.get(key)
     if hit is None or hit["profiles"] != _profiles_state(conn):
         return None
-    if time.monotonic() - hit["at"] > _UPGRADE_FRESH:
+    if time.monotonic() - hit["at"] > _upgrade_ttl(hit):
         _refresh_in_background(key, owner)
     return hit["counts"]
 
@@ -133,12 +151,13 @@ def library_upgradable_counts(conn) -> Dict[int, int]:
         cached = _cached_counts(conn, owner)
         if cached is not None:
             return cached
+        began = time.monotonic()
         fingerprint = _upgrade_fingerprint(conn)
         profiles = _profiles_state(conn)
         counts = _count_upgradable(conn, "", {}, owner)
         _upgrade_cache[key] = {
             "at": time.monotonic(), "fingerprint": fingerprint, "profiles": profiles,
-            "counts": counts}
+            "counts": counts, "cost": time.monotonic() - began}
         return counts
 
 
@@ -154,6 +173,7 @@ def _refresh_in_background(key, owner: str) -> None:
             with closing(get_database()._get_connection()) as conn:
                 if _upgrade_key(conn, owner) != key:
                     return
+                began = time.monotonic()
                 fingerprint = _upgrade_fingerprint(conn)
                 profiles = _profiles_state(conn)
                 hit = _upgrade_cache.get(key)
@@ -163,7 +183,7 @@ def _refresh_in_background(key, owner: str) -> None:
                 counts = _count_upgradable(conn, "", {}, owner)
                 _upgrade_cache[key] = {
                     "at": time.monotonic(), "fingerprint": fingerprint, "profiles": profiles,
-                    "counts": counts}
+                    "counts": counts, "cost": time.monotonic() - began}
         except Exception as exc:  # noqa: BLE001 - the old counts stay until the next try
             logger.debug("could-be-better refresh failed: %s", exc)
         finally:
@@ -216,7 +236,9 @@ def _count_upgradable(conn, predicate: str, params: Dict[str, Any], owner: str) 
           JOIN lib2_tracks t ON t.id=at.track_id
           JOIN lib2_albums al ON al.id=t.album_id
           LEFT JOIN lib2_artists ar ON ar.id=al.primary_artist_id
-    """, params).fetchall()
+    """, params)
+    # read row by row: fetchall() held every file of the library as Python
+    # rows at once, several GB on a library of a million files
     default_id = default_quality_profile_id(conn)
     profiles = {int(row['id']): dict(row) for row in conn.execute("SELECT * FROM quality_profiles")}
     settings = {}

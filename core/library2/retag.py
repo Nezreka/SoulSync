@@ -217,6 +217,10 @@ def _lyrics_for_row(row):
     return (getattr(lyrics, 'synced_lyrics', None) or getattr(lyrics, 'plain_lyrics', None)) if lyrics else data.get('lyrics')
 
 
+class FileOwnershipChanged(ValueError):
+    """the reviewed file belongs to another track (or library) now"""
+
+
 def repair_field_protection(database, file_path, fields, *, track_id=None, file_id=None,
                             follows_file_tags=False):
     """Revalidate file ownership and manual fields immediately before a repair.
@@ -247,7 +251,7 @@ def repair_field_protection(database, file_path, fields, *, track_id=None, file_
         target = resolve_lib2_path(file_path) or file_path
         if not any((file_id is None or f['id'] == file_id) and
                    (f['path'] == file_path or resolve_lib2_path(f['path']) == target) for f in files):
-            raise ValueError('Reviewed file no longer belongs to this track/library')
+            raise FileOwnershipChanged('Reviewed file no longer belongs to this track/library')
         rows = _track_rows(conn, [int(track_id)])
         if not rows:
             raise ValueError('Track no longer exists')

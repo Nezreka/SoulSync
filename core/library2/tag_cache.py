@@ -78,7 +78,14 @@ def _same_snapshot(stored_json: Any, snapshot: Dict[str, Any]) -> bool:
     except (TypeError, ValueError):
         return False
     # through json both ways: tuples, int keys and the like compare as stored
-    return same_validation(stored, json.loads(json.dumps(snapshot, sort_keys=True)))
+    fresh = json.loads(json.dumps(snapshot, sort_keys=True))
+    # which job read the file last is not what the file says: a retag over a
+    # library cached by the precache rewrote ~98% of its rows (and took the
+    # write lock for each) with nothing changed but this name
+    for value in (stored, fresh):
+        if isinstance(value, dict) and isinstance(value.get('_validation'), dict):
+            value['_validation'] = {k: v for k, v in value['_validation'].items() if k != 'source'}
+    return same_validation(stored, fresh)
 
 
 def _same_list(stored_json: Any, value: Any) -> bool:
@@ -146,7 +153,7 @@ def persist_tag_cache_changed(conn, file_id: int, file_tags: Dict[str, Any], con
     from core.library2.compilation_credits import heal_compilation_credit
     changed |= bool(heal_compilation_credit(conn, int(file_id), file_tags))
     before = getattr(conn, "total_changes", None)
-    persist_validation(conn, file_id, validation)
+    persist_validation(conn, file_id, validation, config_manager)
     changed |= before is None or conn.total_changes != before
     changed |= adopt_file_bpm(conn, int(file_id), file_tags.get("bpm"))
     changed |= adopt_file_isrc(conn, int(file_id), file_tags.get("isrc"))

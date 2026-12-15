@@ -322,3 +322,16 @@ def test_a_same_name_orphan_can_be_moved_to_staging(worker, tmp_path):
 
     assert result["action"] == "moved_to_staging"
     assert (tmp_path / "Staging" / track.name).read_bytes() == b"audio"
+
+
+def test_a_scoped_run_checks_only_its_own_files(worker, tmp_path):
+    """a three-file run after an import walked every pending finding of the
+    job on disk (45k for Re-tag), holding the queue for over half an hour"""
+    (tmp_path / "a").mkdir()
+    mine = tmp_path / "a" / "mine.flac"          # gone, in scope
+    other = tmp_path / "a" / "other.flac"        # gone, not in scope
+    mine_id, other_id = _add(worker, mine), _add(worker, other)
+    assert worker.retire_vanished_findings(
+        "audio_corruption_detector", only_paths=[str(mine)]) == 1
+    status = dict(worker.db._conn.execute("SELECT id, status FROM repair_findings").fetchall())
+    assert status[mine_id] == "resolved" and status[other_id] == "pending"

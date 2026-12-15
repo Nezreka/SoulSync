@@ -387,6 +387,7 @@ export function MoveDialog({
   side,
   ids,
   byHand = false,
+  fileIds,
   onClose,
   onRun,
 }: {
@@ -395,6 +396,8 @@ export function MoveDialog({
   ids: number[];
   /** one title moved from its own page: a padlock does not hold it */
   byHand?: boolean;
+  /** only these files of the title (one copy), from its file row (#2656) */
+  fileIds?: number[];
   onClose: () => void;
   onRun: (target: MoveTarget) => void;
 }) {
@@ -402,6 +405,7 @@ export function MoveDialog({
   const [picked, setPicked] = useState<MoveTarget | null>(null);
   const [plan, setPlan] = useState<MovePreview | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [adopt, setAdopt] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -418,7 +422,7 @@ export function MoveDialog({
     let live = true;
     setPlan(null);
     setError(null);
-    fetchMovePreview(kind, ids, picked, byHand)
+    fetchMovePreview(kind, ids, { ...picked, fileIds }, byHand)
       .then((p) => live && setPlan(p))
       .catch((e: Error) => live && setError(e.message));
     return () => {
@@ -431,7 +435,11 @@ export function MoveDialog({
   return (
     <DialogFrame open onOpenChange={(open) => !open && onClose()} className={s.dialog}>
       <DialogHeader
-        title={`Move ${ids.length.toLocaleString()} ${noun(side, ids.length)} to another drive or library`}
+        title={
+          fileIds?.length
+            ? `Move ${fileIds.length === 1 ? 'this copy' : `${fileIds.length} copies`} to another drive or library`
+            : `Move ${ids.length.toLocaleString()} ${noun(side, ids.length)} to another drive or library`
+        }
         closeLabel="Close"
         compact
       />
@@ -541,6 +549,25 @@ export function MoveDialog({
                   That drive has {formatSize(plan.free_bytes)} free, which is not enough.
                 </p>
               ) : null}
+              {plan.links_broken ? (
+                <p className={s.dialogWarn}>
+                  {plural(plan.links_broken, 'file is', 'files are')} hardlinked (a torrent may
+                  still be seeding {plan.links_broken === 1 ? 'it' : 'them'}) and{' '}
+                  {plan.links_broken === 1 ? 'crosses' : 'cross'} to another drive, so the copy
+                  there won’t be linked. The seeding file stays where it is. A move on the same
+                  drive keeps the link.
+                </p>
+              ) : null}
+              {plan.profile ? (
+                <label className={s.dialogNote} style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    type="checkbox"
+                    checked={adopt}
+                    onChange={(e) => setAdopt(e.target.checked)}
+                  />
+                  Use this library’s quality profile, {plan.profile.name}
+                </label>
+              ) : null}
               {plan.moves.length ? (
                 <ul className={s.changes}>
                   {plan.moves.slice(0, 40).map((move) => (
@@ -563,7 +590,7 @@ export function MoveDialog({
           type="button"
           className="pgf-btn pgf-btn--main"
           disabled={picked == null || !plan || plan.files === 0 || short}
-          onClick={() => picked != null && onRun(picked)}
+          onClick={() => picked != null && onRun({ ...picked, fileIds, adoptProfile: adopt })}
         >
           {plan?.files ? `Move ${plural(plan.files, 'file', 'files')}` : 'Move'}
         </button>

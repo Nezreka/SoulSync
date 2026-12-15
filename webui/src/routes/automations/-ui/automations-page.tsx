@@ -61,7 +61,10 @@ import { GroupDropdown } from './group-dropdown';
  * master switch it flips; the video side reaches it on /automations?media=video.
  */
 export function AutomationsPage({ side = 'music' }: { side?: AutomationsSide }) {
-  useReactPageShell('automations', side === 'video' ? '?media=video' : undefined);
+  useReactPageShell(
+    'automations',
+    side === 'video' ? '?media=video' : side === 'games' ? '?media=games' : undefined,
+  );
 
   const { profileId, isAdmin } = useProfile();
   const search = Route.useSearch();
@@ -114,11 +117,15 @@ export function AutomationsPage({ side = 'music' }: { side?: AutomationsSide }) 
   });
 
   const toggle = useMutation({
-    mutationFn: (a: Automation) => toggleAutomation(a.id),
+    mutationFn: (a: Automation) => toggleAutomation(a.id, !a.enabled),
     // Silent on success, as the vanilla toggle was — the switch itself is the
     // feedback, and a toast per flick would be noise.
     onSuccess: () => refresh(),
-    onError: fail,
+    // a slow answer may still have landed: show what the server has now (#2582)
+    onError: (error: Error) => {
+      fail(error);
+      void refresh();
+    },
   });
 
   const run = useMutation({
@@ -164,8 +171,9 @@ export function AutomationsPage({ side = 'music' }: { side?: AutomationsSide }) 
   const master = useMutation({
     mutationFn: (enabled: boolean) => setAutomationsMaster(side, enabled),
     onSuccess: async (_v, enabled) => {
+      const sideLabel = side === 'video' ? 'Video' : side === 'games' ? 'Games' : 'Music';
       window.showToast?.(
-        `${side === 'video' ? 'Video' : 'Music'} automations ${enabled ? 'resumed' : 'paused'}`,
+        `${sideLabel} automations ${enabled ? 'resumed' : 'paused'}`,
         enabled ? 'success' : 'info',
       );
       await refresh();
@@ -352,10 +360,14 @@ export function AutomationsPage({ side = 'music' }: { side?: AutomationsSide }) 
   } | null>(null);
   const [deletingGroup, setDeletingGroup] = useState<{ name: string; count: number } | null>(null);
 
-  // music runs unless someone paused it; video starts paused (most installs
-  // predate it), so it is on only once the engine says so
+  // music runs unless someone paused it; video and games start paused until
+  // turned on, so they are on only once the engine says so
   const masterOn =
-    side === 'video' ? masterQuery.data?.video === true : masterQuery.data?.music !== false;
+    side === 'video'
+      ? masterQuery.data?.video === true
+      : side === 'games'
+        ? masterQuery.data?.games === true
+        : masterQuery.data?.music !== false;
 
   const idsInGroup = (name: string) =>
     collectionAutomations(automations, `group:${name}`).map((a) => a.id);

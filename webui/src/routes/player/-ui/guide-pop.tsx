@@ -11,7 +11,9 @@ import { createPortal } from 'react-dom';
 import type { Picked } from './guide-grid';
 
 import { clock } from '../-lib/format';
+import { liveBadges } from '../-lib/live-marks';
 import { blockArtists } from '../-lib/schedule';
+import { LiveBadges } from './guide-grid';
 import p from './guide-pop.module.css';
 import { Art } from './kit';
 
@@ -129,48 +131,131 @@ export function GuidePop({
   );
 }
 
-/** one line above the guide: the program the pointer or focus rests on */
-export function GuideStrip({ picked, now }: { picked: Picked; now: number }) {
+/** a description longer than this folds behind "More" */
+const LONG_DESCRIPTION = 180;
+
+/**
+ * the program preview above the guide (#2692): what the pointer or focus
+ * rests on, labelled as a preview (its cell in the grid is outlined too), and
+ * folded away with Hide. a live airing shows what its guide feed says: the
+ * episode, the description (all of it behind More), the rating, the marks
+ * and its categories. Details opens it without playing anything.
+ */
+export function GuideStrip({
+  picked,
+  now,
+  onOpen,
+  collapsed = false,
+  onToggle,
+}: {
+  picked: Picked;
+  now: number;
+  /** the strip opens what it shows, like picking it in the grid (#2670) */
+  onOpen?: (at: HTMLElement) => void;
+  collapsed?: boolean;
+  onToggle?: () => void;
+}) {
   const { channel, program, block } = picked;
+  const [more, setMore] = useState(false);
   const start = block?.start ?? program.start;
   const end = block?.end ?? program.end;
   const live = start <= now && end > now;
   const airing = block?.items.find((x) => x.start <= now && x.end > now) ?? program;
   const title = block ? blockArtists(block, 3) : program.title;
   const sub = block ? `${block.items.length} songs` : program.subtitle;
+  const facts = block ? undefined : program.live;
+  const badges = liveBadges(facts, title);
+  const description = facts?.description ?? '';
+  const long = description.length > LONG_DESCRIPTION;
+  useEffect(() => setMore(false), [program.key, start]);
   return (
-    <div
+    <section
       className={p.strip}
-      aria-live="polite"
+      aria-label="Program preview"
+      data-collapsed={collapsed ? 'true' : undefined}
       data-premiere={program.premiere ? 'true' : undefined}
     >
-      <span className={p.stripArt}>
-        <Art src={(block ? airing : program).art} alt="" />
-      </span>
-      <span className={p.stripChannel}>
-        <span className={p.stripNum}>{channel.number}</span>
-        {channel.name}
-      </span>
-      <span className={p.stripTitle}>
-        {program.premiere ? <span className={p.stripNew}>New</span> : null}
-        {title}
-        {sub ? <span className={p.stripSub}> · {sub}</span> : null}
-      </span>
-      <span className={p.stripTime}>
-        {live ? (
-          <>
-            <span className={p.stripLive}>On now</span>
-            {Math.max(1, Math.round((end - now) / 60000))}m left
-          </>
-        ) : (
-          `${clock(start)} – ${clock(end)}`
-        )}
-      </span>
-      {live ? (
-        <span className={p.stripBar} aria-hidden="true">
-          <span style={{ width: `${((now - start) / (end - start)) * 100}%` }} />
-        </span>
-      ) : null}
-    </div>
+      <div className={p.stripHead}>
+        <span className={p.stripLabel}>Program preview</span>
+        {onToggle ? (
+          <button
+            type="button"
+            className={p.stripToggle}
+            onClick={onToggle}
+            aria-expanded={!collapsed}
+            data-nav
+          >
+            {collapsed ? 'Show' : 'Hide'}
+          </button>
+        ) : null}
+      </div>
+      {collapsed ? null : (
+        <div className={p.stripBody} aria-live="polite">
+          <span className={p.stripArt}>
+            <Art src={(block ? airing : program).art} alt="" />
+          </span>
+          <div className={p.stripMain}>
+            <span className={p.stripChannel}>
+              <span className={p.stripNum}>{channel.number}</span>
+              {channel.name}
+            </span>
+            <span className={p.stripTitle}>
+              {program.premiere ? <span className={p.stripNew}>New</span> : null}
+              <LiveBadges badges={badges} />
+              {title}
+              {sub ? <span className={p.stripSub}> · {sub}</span> : null}
+            </span>
+            <span className={p.stripFacts}>
+              <span className={p.stripTime}>
+                {live ? (
+                  <>
+                    <span className={p.stripLive}>On now</span>
+                    {Math.max(1, Math.round((end - now) / 60000))}m left ·{' '}
+                  </>
+                ) : null}
+                {clock(start)} – {clock(end)}
+              </span>
+              {facts?.rating ? <span className={p.stripRating}>{facts.rating}</span> : null}
+              {facts?.categories.length ? (
+                <span className={p.stripCats}>{facts.categories.slice(0, 3).join(' · ')}</span>
+              ) : null}
+            </span>
+            {description ? (
+              <p className={p.stripDesc} data-more={more ? 'true' : undefined}>
+                {long && !more
+                  ? `${description.slice(0, LONG_DESCRIPTION).trimEnd()}…`
+                  : description}{' '}
+                {long ? (
+                  <button
+                    type="button"
+                    className={p.stripMore}
+                    onClick={() => setMore((m) => !m)}
+                    aria-expanded={more}
+                    data-nav
+                  >
+                    {more ? 'Less' : 'More'}
+                  </button>
+                ) : null}
+              </p>
+            ) : null}
+          </div>
+          {onOpen ? (
+            <button
+              type="button"
+              className={p.stripOpen}
+              onClick={(e) => onOpen(e.currentTarget)}
+              data-nav
+            >
+              Details
+            </button>
+          ) : null}
+          {live ? (
+            <span className={p.stripBar} aria-hidden="true">
+              <span style={{ width: `${((now - start) / (end - start)) * 100}%` }} />
+            </span>
+          ) : null}
+        </div>
+      )}
+    </section>
   );
 }

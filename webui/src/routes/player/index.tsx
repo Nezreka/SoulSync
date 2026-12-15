@@ -57,6 +57,7 @@ import {
   discoverPlaylistsQuery,
   finishProgress,
   homeLayoutQuery,
+  playerGamesCatalogQuery,
   podcastSubsQuery,
   removeProgress,
   resetHomeLayout,
@@ -97,6 +98,9 @@ const FALLBACK_ROWS = [
   'seasonal',
   'because',
   'recent-music',
+  'continue-games',
+  'live-games',
+  'recent-games',
 ];
 
 const day = () => new Date().toISOString().slice(0, 10);
@@ -189,6 +193,10 @@ function PlayerHome() {
   const podcasts = useQuery({
     ...podcastSubsQuery(),
     enabled: sections.podcasts && secondaryReady,
+  });
+  const gamesCat = useQuery({
+    ...playerGamesCatalogQuery(),
+    enabled: sections.games && secondaryReady,
   });
   const saved = useQuery(homeLayoutQuery(device));
   const { customize } = Route.useSearch();
@@ -470,6 +478,49 @@ function PlayerHome() {
       })),
       '/player/podcasts',
     );
+    if (sections.games && gamesCat.data) {
+      one(
+        'continue-games',
+        'Continue playing',
+        gamesCat.data.continue_playing.map((g) => ({
+          key: `gcont:${g.game_id}`,
+          title: g.game_name,
+          subtitle: `${g.system.toUpperCase()}${g.has_instant_resume ? ' · Instant Resume' : ' · Saved'}`,
+          art: remoteImage(g.boxart_url),
+          href: `/player/games/play/${g.game_id}`,
+          shape: 'poster' as const,
+          badge: g.has_instant_resume ? 'RESUME' : undefined,
+        })),
+        '/player/games',
+      );
+      one(
+        'live-games',
+        'Live games right now',
+        gamesCat.data.live_sessions.map((sess) => ({
+          key: `glive:${sess.id}`,
+          title: sess.game_name,
+          subtitle: `${sess.system_code.toUpperCase()} · ${sess.viewer_count} watching${sess.coop_available ? ' · Co-op' : ''}`,
+          art: remoteImage(sess.boxart_url),
+          href: `/player/games/watch/${encodeURIComponent(sess.id)}`,
+          shape: 'wide' as const,
+          badge: 'LIVE',
+        })),
+        '/player/games',
+      );
+      one(
+        'recent-games',
+        'Recently added games',
+        gamesCat.data.games.slice(0, 30).map((g) => ({
+          key: `game:${g.id}`,
+          title: g.name,
+          subtitle: [g.system_name, g.year].filter(Boolean).join(' · ') || g.system.toUpperCase(),
+          art: remoteImage(g.boxart_url),
+          href: `/player/games/${encodeURIComponent(g.system)}/${g.id}`,
+          shape: 'poster' as const,
+        })),
+        '/player/games',
+      );
+    }
     for (const r of layout.rows) {
       const g = parseGenreRow(r.id);
       if (!g) continue;
@@ -545,6 +596,8 @@ function PlayerHome() {
     albums.data,
     books.data,
     podcasts.data,
+    gamesCat.data,
+    sections.games,
     layout.rows,
   ]);
 

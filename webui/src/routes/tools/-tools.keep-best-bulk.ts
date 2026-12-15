@@ -36,6 +36,9 @@ function countedWords(reason: string, n: number): string {
       return `${n} with a copy in a playlist the kept copy is not in`;
     case 'protected':
       return `${n} where every other copy is protected`;
+    case 'acoustid_pick':
+      // #2609: a fingerprint also matches samples, so wrong-song findings never fix on their own
+      return `${n} wrong song${one ? '' : 's'} where you pick Retag, Re-download or Delete`;
     default:
       return `${n} for another reason`;
   }

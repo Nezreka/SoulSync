@@ -33,6 +33,7 @@ from __future__ import annotations
 from utils.logging_config import get_logger
 import os
 import re
+import time
 from difflib import SequenceMatcher
 from typing import Optional, Tuple
 
@@ -59,6 +60,19 @@ _QUARANTINE_DIRNAME = 'ss_quarantine'
 # below this is treated as "no match" so we don't drag in unrelated
 # files.
 _FUZZY_THRESHOLD = 0.85
+_DEFAULT_LIBRARY_SEARCH_SECONDS = 60.0
+
+
+def library_search_seconds() -> Optional[float]:
+    """how long one search of the music library folder may walk
+    (``downloads.library_file_search_seconds``, 0 = no limit)"""
+    try:
+        from core.settings import config_manager
+        value = float(config_manager.get('downloads.library_file_search_seconds',
+                                         _DEFAULT_LIBRARY_SEARCH_SECONDS))
+    except Exception:  # noqa: BLE001 - garbage config falls back to the default
+        return _DEFAULT_LIBRARY_SEARCH_SECONDS
+    return value if value > 0 else None
 
 
 def _is_audio_candidate(path: str) -> bool:
@@ -190,8 +204,16 @@ def _search_in_directory(
     target_basename: str,
     normalized_target: str,
     api_dirs: list[str],
+    budget_s: Optional[float] = None,
+    clock=time.monotonic,
 ) -> Tuple[Optional[str], float]:
     """Walk ``search_dir`` once, return (best_match, similarity).
+
+    ``budget_s`` stops the walk after that many seconds with the best match
+    found so far: the music library folder holds the whole collection, and an
+    unbounded walk of it (a download whose file had already gone) kept every
+    post-processing worker busy for most of an hour, the whole download queue
+    stalled behind them (dec 11).
 
     Priority order, highest first:
       1. Exact basename match with directory-structure confirmation
@@ -203,7 +225,14 @@ def _search_in_directory(
     highest_fuzzy_similarity = 0.0
     exact_matches: list[str] = []
 
+    deadline = None if not budget_s else clock() + budget_s
     for root, dirs, files in os.walk(search_dir):
+        if deadline is not None and clock() >= deadline:
+            logger.warning(
+                "Stopped searching %s after %.0fs without an exact match for %s",
+                location_name, budget_s, target_basename,
+            )
+            break
         # Strip quarantine subdir from the walk in place — these
         # files are known-bad and matching them would re-poison the
         # post-process pipeline.
@@ -362,6 +391,7 @@ def find_completed_audio_file(
     if transfer_dir and os.path.exists(transfer_dir):
         best_tx_path, tx_sim = _search_in_directory(
             transfer_dir, 'transfer', target_basename, normalized_target, api_dirs,
+            budget_s=library_search_seconds(),
         )
         if tx_sim > _FUZZY_THRESHOLD:
             if tx_sim < 1.0:

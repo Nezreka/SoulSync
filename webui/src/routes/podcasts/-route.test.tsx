@@ -130,7 +130,8 @@ describe('podcasts route', () => {
     await waitFor(() => {
       expect(screen.getByRole('tab', { name: /Trending/i })).toBeInTheDocument();
     });
-  });
+    // the show page is a heavy first render: 12-13 s here, past 15 s on a busy ci runner (dec 10)
+  }, 30_000);
 
   it('renders carousel controls when multiple featured shows are provided', async () => {
     vi.spyOn(podcastApi, 'fetchFeaturedPodcasts').mockResolvedValue([
@@ -249,7 +250,7 @@ describe('podcasts route', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
-  });
+  }, 30_000);
 
   it('opens Category Explorer modal, searches categories, and selects a category', async () => {
     const fetchSpy = vi.spyOn(podcastApi, 'fetchFeaturedPodcasts').mockResolvedValue([]);

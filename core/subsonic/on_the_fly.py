@@ -413,6 +413,16 @@ def row_artists(row: Dict[str, Any]) -> List[str]:
     return [name] if name else []
 
 
+def link_ext_album(db, otf_id: int, ext_album_id: int) -> None:
+    """remember the catalogue album an on-the-fly song belongs to, so getSong
+    links it too (#2574). a link it has already is kept"""
+    with _conn(db) as conn:
+        _ensure_once(db, conn)
+        conn.execute("UPDATE subsonic_otf_tracks SET ext_album_id = ? "
+                     "WHERE id = ? AND ext_album_id IS NULL", (int(ext_album_id), int(otf_id)))
+        conn.commit()
+
+
 def get_track(db, otf_id: int) -> Optional[Dict[str, Any]]:
     with _conn(db) as conn:
         _ensure_once(db, conn)

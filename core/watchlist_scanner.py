@@ -2654,10 +2654,14 @@ class WatchlistScanner:
             try:
                 new_id = match_fn(artist.artist_name)
                 if new_id:
-                    update_fn(artist.id, new_id)
-                    setattr(artist, id_attr, new_id)
-                    matched_count += 1
-                    logger.info(f"Matched '{artist.artist_name}' to {provider}: {new_id}")
+                    # False: the id was not stored (another watchlist artist
+                    # of the profile has it), so it is not counted as matched
+                    if update_fn(artist.id, new_id) is False:
+                        unmatched_names.append(artist.artist_name)
+                    else:
+                        setattr(artist, id_attr, new_id)
+                        matched_count += 1
+                        logger.info(f"Matched '{artist.artist_name}' to {provider}: {new_id}")
                 else:
                     unmatched_names.append(artist.artist_name)
 
@@ -3354,6 +3358,28 @@ class WatchlistScanner:
             logger.warning(f"Error checking if track exists: {track_name}: {e}")
             return True  # Assume missing if we can't check
     
+
+    # a wishlist add that met a locked database waits this long and tries again (#2580)
+    WISHLIST_LOCK_RETRY_WAITS = (2.0, 5.0)
+
+    def _add_to_wishlist_waiting_out_locks(self, **kwargs) -> bool:
+        """add_to_wishlist, tried again when the database was locked: a scan
+        may not look at this album again, so a missing track dropped on a
+        busy moment stayed missing (#2580). True for a new row, as before"""
+        waits = list(self.WISHLIST_LOCK_RETRY_WAITS)
+        while True:
+            try:
+                return bool(self.database.add_to_wishlist(raise_on_error=True, **kwargs))
+            except Exception as e:  # noqa: BLE001 - any failure is False, as before
+                reason = str(e).lower()
+                if "locked" not in reason and "busy" not in reason:
+                    return False
+                if not waits:
+                    logger.warning("wishlist add still found the database locked after %d tries",
+                                   len(self.WISHLIST_LOCK_RETRY_WAITS) + 1)
+                    return False
+            time.sleep(waits.pop(0))
+
     def add_track_to_wishlist(self, track, album, watchlist_artist: WatchlistArtist,
                               scan_run_id: str = '') -> bool:
         """Add a missing track to the wishlist"""
@@ -3440,7 +3466,7 @@ class WatchlistScanner:
                 return False
 
             # Add to wishlist with watchlist context (scoped to artist's profile)
-            success = self.database.add_to_wishlist(
+            success = self._add_to_wishlist_waiting_out_locks(
                 spotify_track_data=spotify_track_data,
                 failure_reason="Missing from library (found by watchlist scan)",
                 source_type="watchlist",

@@ -954,18 +954,35 @@
         return isAdmin() ? 'No requests yet.' : 'You haven’t asked for anything yet.';
     }
 
+    // ── the title's own page (#2715 #2716) ──────────────────────────────────
+    // a real link (a new tab, a copied address), opened in place on a plain
+    // click: the movie or show, or one of its seasons (?season=N). its data
+    // comes from TMDB, so a title not in the library yet opens too
+    function detailHref(g, season) {
+        if (g.kind === 'youtube' || !g.tmdb_id) return null;
+        var kind = g.kind === 'episode' ? 'show' : g.kind;   // an episode opens its show
+        return '/video-detail/tmdb/' + esc(kind) + '/' + esc(g.tmdb_id) + (season != null ? '?season=' + esc(season) : '');
+    }
+    function seasonLink(g, season, text, label) {
+        var href = detailHref(g, season);
+        if (!href) return '<span class="vreq-season-pill">' + esc(text) + '</span>';
+        return '<a class="vreq-season-pill vreq-season-link" href="' + href + '" data-vreq-open data-vreq-season="' +
+            esc(season) + '" aria-label="' + esc(label) + '" title="' + esc(label) + '">' + esc(text) + '</a>';
+    }
+
     // ── render ──────────────────────────────────────────────────────────────
     function seasonsHtml(g) {
         if (g.kind === 'episode' && g.season_number != null && g.episode_number != null) {
+            var ep = 'S' + String(g.season_number).padStart(2, '0') + 'E' + String(g.episode_number).padStart(2, '0');
             return '<div class="vreq-seasons"><span class="vreq-seasons-lbl">Episode</span>' +
-                '<span class="vreq-season-pill">S' + String(g.season_number).padStart(2, '0') +
-                'E' + String(g.episode_number).padStart(2, '0') + '</span></div>';
+                seasonLink(g, g.season_number, ep, 'View ' + g.title + ' season ' + g.season_number) + '</div>';
         }
         if (g.kind !== 'show') return '';
         if (g.requested_seasons && g.requested_seasons.length) {
             return '<div class="vreq-seasons"><span class="vreq-seasons-lbl">Seasons</span>' +
                 g.requested_seasons.map(function (s) {
-                    return '<span class="vreq-season-pill">' + esc(s === 0 ? 'Specials' : String(s)) + '</span>';
+                    return seasonLink(g, s, s === 0 ? 'Specials' : String(s),
+                        'View ' + g.title + (s === 0 ? ' specials' : ' season ' + s));
                 }).join('') + '</div>';
         }
         var label = MONITOR_LABELS[g.monitor];
@@ -1059,6 +1076,12 @@
         var poster = g.poster_url
             ? '<img class="vreq-poster" src="' + esc(g.poster_url) + '" alt="" loading="lazy" onerror="this.style.visibility=\'hidden\'">'
             : '<div class="vreq-poster vreq-poster--ph">' + (g.kind === 'movie' ? '🎬' : g.kind === 'youtube' ? '▶️' : '📺') + '</div>';
+        var href = detailHref(g, null);
+        // the poster opens it too: one tab stop (the title), the poster a big target for the pointer
+        if (href) poster = '<a class="vreq-poster-link" href="' + href + '" data-vreq-open tabindex="-1" aria-hidden="true">' + poster + '</a>';
+        var titleText = href
+            ? '<a class="vreq-title-t vreq-title-link" href="' + href + '" data-vreq-open>' + esc(g.title) + '</a>'
+            : '<span class="vreq-title-t">' + esc(g.title) + '</span>';
         var headerMeta = [g.year, kindDisplay(g.kind)].filter(Boolean).join(' · ');
         var st = requestStatus(g.lead);
         var pct = progressPct(g.lead);
@@ -1143,7 +1166,7 @@
             '<div class="vreq-card-head">' +
                 poster +
                 '<div class="vreq-main">' +
-                    '<div class="vreq-title"><span class="vreq-title-t">' + esc(g.title) + '</span></div>' +
+                    '<div class="vreq-title">' + titleText + '</div>' +
                     (headerMeta ? '<div class="vreq-sub">' + esc(headerMeta) + '</div>' : '') +
                     seasonsHtml(g) +
                     '<div class="vreq-status-row"><span class="vreq-status vreq-status-pill vreq-status--' + st.tone + '">' + esc(st.text) + '</span></div>' +
@@ -1347,14 +1370,22 @@
         return null;
     }
 
-    function setBadge(n) {
+    /** the badge counts what waits for an answer. the button hides only
+     *  when nothing waits and nothing is on the way (#2593: an admin with
+     *  13 on the way lost the button). active undefined: the page's own
+     *  list, which can only bring the button back */
+    function setBadge(n, active) {
         var b = $('[data-video-requests-badge]');
         if (!b) return;
         b.textContent = n;
         b.classList.toggle('hidden', !n);
-        // nothing pending = no button
         var nav = b.closest('.nav-button');
-        if (nav) nav.classList.toggle('nav-idle', !n);
+        if (!nav) return;
+        if (active === undefined) {
+            if (n) nav.classList.remove('nav-idle');
+        } else {
+            nav.classList.toggle('nav-idle', !(n || active));
+        }
     }
 
     function load() {
@@ -1374,6 +1405,12 @@
                 setBadge(d.pending || 0);
                 remember(d);
                 render();
+                // back from a title opened here: the same card, in view (#2715)
+                if (state.returnTo) {
+                    var back = document.querySelector('[data-vreq-row="' + (window.CSS && CSS.escape ? CSS.escape(state.returnTo) : state.returnTo) + '"]');
+                    state.returnTo = null;
+                    if (back) back.scrollIntoView({ block: 'center' });
+                }
             })
             .catch(function () { /* keep last */ });
     }
@@ -1600,6 +1637,22 @@
             if (state.loaded) load();
         });
         page.addEventListener('click', function (e) {
+            // a poster, title or season opens the title's page in place; a new
+            // tab (a modified or middle click) is the browser's (#2715 #2716)
+            var open = e.target.closest('[data-vreq-open]');
+            if (open) {
+                if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+                var orow = open.closest('[data-vreq-row]');
+                var og = orow && findGroup(orow.getAttribute('data-vreq-row'));
+                if (!og || !og.tmdb_id) return;
+                e.preventDefault();
+                state.returnTo = og.key;   // Back lands on this card again
+                var season = open.getAttribute('data-vreq-season');
+                document.dispatchEvent(new CustomEvent('soulsync:video-open-detail', { detail: {
+                    kind: og.kind === 'episode' ? 'show' : og.kind, id: Number(og.tmdb_id), source: 'tmdb',
+                    season: season == null || season === '' ? null : Number(season) } }));
+                return;
+            }
             var tab = e.target.closest('[data-vreq-tab]');
             if (tab) {
                 state.tab = tab.getAttribute('data-vreq-tab');
@@ -1996,7 +2049,7 @@
     function pollBadge() {
         fetch('/api/video/requests/counts', { headers: { 'Accept': 'application/json' } })
             .then(function (r) { return r.ok ? r.json() : null; })
-            .then(function (d) { if (d && d.success) setBadge(d.pending || 0); })
+            .then(function (d) { if (d && d.success) setBadge(d.pending || 0, d.active || 0); })
             .catch(function () { /* non-critical */ });
     }
 

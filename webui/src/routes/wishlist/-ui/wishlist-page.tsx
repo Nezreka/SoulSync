@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -23,7 +23,9 @@ import {
   removeWishlistAlbum,
   removeWishlistTrack,
   setWishlistRetryProfile,
+  WISHLIST_ARTIST_IMAGE_CHUNK,
   WISHLIST_QUERY_KEY,
+  wishlistArtistImagesQueryOptions,
   wishlistArtistPhotosQueryOptions,
   wishlistCycleQueryOptions,
   wishlistRetryProfileQueryOptions,
@@ -150,8 +152,10 @@ function MusicWishlistPage() {
   // each view remembers how you like to scan it.
   const [nebulaSort, setNebulaSort] = useState<NebulaSort>('busiest');
 
-  const statsQuery = useQuery(wishlistStatsQueryOptions(profileId));
-  const cycleQuery = useQuery(wishlistCycleQueryOptions(profileId));
+  // the music hero's figures: the audiobook tab never waits on them (#2603)
+  const musicTab = media !== 'audiobooks';
+  const statsQuery = useQuery({ ...wishlistStatsQueryOptions(profileId), enabled: musicTab });
+  const cycleQuery = useQuery({ ...wishlistCycleQueryOptions(profileId), enabled: musicTab });
   const retryProfileQuery = useQuery(wishlistRetryProfileQueryOptions(profileId));
   // "Whole album via Lidarr": on, grabs go to Lidarr (whole albums); off, to
   // the next hybrid source. Starts at the setting's default.
@@ -173,22 +177,6 @@ function MusicWishlistPage() {
   // are shown under Audiobooks instead, so they are taken out of the music
   // figures below (see routedGroups).
   const currentCycle = cycleQuery.data?.cycle || 'albums';
-
-  const artistImages = useMemo(
-    () =>
-      buildArtistImageMap(
-        [albumsQuery.data ?? {}, singlesQuery.data ?? {}],
-        photosQuery.data ?? [],
-      ),
-    [albumsQuery.data, singlesQuery.data, photosQuery.data],
-  );
-
-  // Painted only when a primary photo fails to load, which for a Library-v2
-  // artist means the local artwork build is still cold.
-  const artistImageFallbacks = useMemo(
-    () => buildArtistImageFallbackMap([albumsQuery.data ?? {}, singlesQuery.data ?? {}]),
-    [albumsQuery.data, singlesQuery.data],
-  );
 
   const allGroups = useMemo(() => {
     const parse = (rows: unknown[] | undefined, type: 'album' | 'single') =>
@@ -219,9 +207,95 @@ function MusicWishlistPage() {
     0,
   );
   const routedSingleTracks = routedGroups.reduce((sum, group) => sum + group.singles.length, 0);
-  const albumCount = Math.max(0, (statsQuery.data?.albums ?? 0) - routedAlbumTracks);
-  const singleCount = Math.max(0, (statsQuery.data?.singles ?? 0) - routedSingleTracks);
-  const total = Math.max(0, (statsQuery.data?.total ?? 0) - routedAlbumTracks - routedSingleTracks);
+
+  // what the list holds, from the tracks themselves (#2689): the stats are a
+  // separate read that can be slow or fail, and a missing answer is not zero.
+  // the page used to say "your wishlist is empty" when the stats hadn't come
+  const tracksReady = albumsQuery.data !== undefined && singlesQuery.data !== undefined;
+  const tracksFailed =
+    (albumsQuery.isError && albumsQuery.data === undefined) ||
+    (singlesQuery.isError && singlesQuery.data === undefined);
+  const listedAlbumTracks = groups.reduce(
+    (sum, group) => sum + group.albums.reduce((n, album) => n + album.tracks.length, 0),
+    0,
+  );
+  const listedSingleTracks = groups.reduce((sum, group) => sum + group.singles.length, 0);
+  const stats = statsQuery.data;
+  const albumCount = stats
+    ? Math.max(0, (stats.albums ?? 0) - routedAlbumTracks)
+    : listedAlbumTracks;
+  const singleCount = stats
+    ? Math.max(0, (stats.singles ?? 0) - routedSingleTracks)
+    : listedSingleTracks;
+  const total = stats
+    ? Math.max(0, (stats.total ?? 0) - routedAlbumTracks - routedSingleTracks)
+    : listedAlbumTracks + listedSingleTracks;
+  const listState: 'loading' | 'failed' | 'empty' | 'ready' = tracksFailed
+    ? 'failed'
+    : !tracksReady
+      ? 'loading'
+      : listedAlbumTracks + listedSingleTracks === 0
+        ? 'empty'
+        : 'ready';
+  const retryList = () => {
+    void albumsQuery.refetch();
+    void singlesQuery.refetch();
+    void statsQuery.refetch();
+  };
+
+  // the artists' photos (#2690): the biggest orbs first, a chunk at a time,
+  // each chunk asked once the last one answered, while the list is already up
+  const imageChunks = useMemo(() => {
+    const names = [...allGroups].sort((a, b) => b.total - a.total).map((g) => g.name);
+    const out: string[][] = [];
+    for (let i = 0; i < names.length; i += WISHLIST_ARTIST_IMAGE_CHUNK) {
+      out.push(names.slice(i, i + WISHLIST_ARTIST_IMAGE_CHUNK));
+    }
+    return out;
+  }, [allGroups]);
+  const [imageChunksAllowed, setImageChunksAllowed] = useState(1);
+  const imageQueries = useQueries({
+    queries: imageChunks.map((names, i) => ({
+      ...wishlistArtistImagesQueryOptions(profileId, names),
+      enabled: i < imageChunksAllowed,
+    })),
+  });
+  const imageChunksFetched = imageQueries.filter((q) => q.isFetched).length;
+  useEffect(() => {
+    if (imageChunksFetched >= imageChunksAllowed && imageChunksAllowed < imageChunks.length) {
+      setImageChunksAllowed((n) => n + 1);
+    }
+  }, [imageChunksFetched, imageChunksAllowed, imageChunks.length]);
+  const imageMaps = imageQueries.map((q) => q.data);
+  const imageMapsKey = imageQueries.map((q) => q.dataUpdatedAt).join(',');
+
+  const artistImages = useMemo(
+    () =>
+      buildArtistImageMap(
+        [
+          albumsQuery.data ?? {},
+          singlesQuery.data ?? {},
+          ...imageMaps.filter((m): m is NonNullable<typeof m> => m !== undefined),
+        ],
+        photosQuery.data ?? [],
+      ),
+    // imageMapsKey stands for imageMaps (a fresh array each render)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [albumsQuery.data, singlesQuery.data, photosQuery.data, imageMapsKey],
+  );
+
+  // Painted only when a primary photo fails to load, which for a Library-v2
+  // artist means the local artwork build is still cold.
+  const artistImageFallbacks = useMemo(
+    () =>
+      buildArtistImageFallbackMap([
+        albumsQuery.data ?? {},
+        singlesQuery.data ?? {},
+        ...imageMaps.filter((m): m is NonNullable<typeof m> => m !== undefined),
+      ]),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [albumsQuery.data, singlesQuery.data, imageMapsKey],
+  );
 
   const visibleGroups = useMemo(
     () => filterWishlistGroups(groups, search.q, search.failing),
@@ -278,7 +352,7 @@ function MusicWishlistPage() {
 
   const { processing: liveProcessing, batchId: liveBatchId } = useLiveWishlist(() => {
     void refresh();
-  });
+  }, musicTab);
   // the id from our own start shows the strip at once; the live poll takes over
   // within a tick and also picks up runs the auto timer started
   const [startedBatchId, setStartedBatchId] = useState<string | null>(null);
@@ -715,7 +789,22 @@ function MusicWishlistPage() {
               </div>
             )}
 
-            {total === 0 ? (
+            {listState === 'loading' ? (
+              <div className="wlp-empty" role="status" aria-live="polite">
+                <h3>Loading your wishlist…</h3>
+                <p>A big wishlist takes a moment.</p>
+              </div>
+            ) : listState === 'failed' ? (
+              <div className="wlp-empty" role="alert">
+                <h3>Your wishlist didn’t load</h3>
+                <p>
+                  The server didn’t answer in time or had a problem. Nothing was lost; try again.
+                </p>
+                <button type="button" className="wlp-btn" onClick={retryList}>
+                  Try again
+                </button>
+              </div>
+            ) : listState === 'empty' ? (
               <div className="wlp-empty">
                 <div className="wlp-empty-icon" aria-hidden="true">
                   <svg

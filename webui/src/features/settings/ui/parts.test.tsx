@@ -33,6 +33,7 @@ import {
   TextField,
   Tile,
 } from './parts';
+import s from './settings.module.css';
 import { SHEET_OPEN_CLASS, Sheet, SheetField } from './sheet';
 
 describe('Btn', () => {
@@ -687,5 +688,27 @@ describe('Sheet', () => {
     expect(on()).toBe(true);
     fireEvent.click(screen.getByText('close outer'));
     expect(on()).toBe(false);
+  });
+});
+
+describe('Row on a phone (#2569)', () => {
+  it('marks a row whose control is a lone switch, so only that one stays beside its label', () => {
+    render(
+      <>
+        <Row label="A switch" id="sw">
+          <Switch aria-label="On" />
+        </Row>
+        <Row label="A picker" id="pick">
+          <Select aria-label="Pick" options={[{ value: 'a', label: 'A' }]} />
+        </Row>
+        <Row label="Two buttons" id="btns">
+          <Btn>One</Btn>
+          <Btn>Two</Btn>
+        </Row>
+      </>,
+    );
+    expect(document.getElementById('sw')).toHaveClass(s.rowSwitch);
+    expect(document.getElementById('pick')).not.toHaveClass(s.rowSwitch);
+    expect(document.getElementById('btns')).not.toHaveClass(s.rowSwitch);
   });
 });

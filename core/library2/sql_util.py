@@ -95,9 +95,17 @@ def _resolve_scope(scope):
         # SCOPE_PARKED is the kill switch; `any_own_library_exists()` is every
         # install where nobody keeps a second directory -- there is nothing to
         # separate, so the predicate must be ABSENT and not merely true.
-        if SCOPE_PARKED or not any_own_library_exists():
+        if SCOPE_PARKED:
             return ANY_OWNER
-        return current_library_scope()
+        scope = current_library_scope()
+        # a personal view of the shared pool (#2652) filters even where
+        # nobody keeps a library of their own
+        from core.library.personal_library import PersonalScope
+        if isinstance(scope, PersonalScope):
+            return scope
+        if not any_own_library_exists():
+            return ANY_OWNER
+        return scope
     except Exception:  # noqa: BLE001 - unreadable scope means do not filter
         return ANY_OWNER
 
@@ -122,6 +130,12 @@ def owner_clause(scope=_AMBIENT, column: str = "owned_f.owner_profile_id") -> st
     if resolved is ANY_OWNER or resolved is None:
         return ""
     if resolved == "shared":
+        personal = getattr(resolved, "profile_id", None)
+        if personal is not None:
+            # the shared pool, only the tracks that are this profile's (#2652)
+            from core.library.personal_library import membership_sql
+            track = column.rsplit(".", 1)[0] + ".track_id" if "." in column else "track_id"
+            return f" AND +{column} IS NULL" + membership_sql(personal, track)
         return f" AND +{column} IS NULL"
     return f" AND +{column} = {int(resolved)}"
 

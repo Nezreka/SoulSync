@@ -1,0 +1,486 @@
+/* Best-in-class Emulator Cores & BIOS Verification Manager (desktop & mobile).
+   Uses full-width console brand header strips so official vector logos read
+   crisply at a glance with subtle per-console ambient glow. */
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  min-width: 0;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px 22px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-card);
+  background: rgb(var(--c18-rgb));
+}
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+}
+
+.headLeft {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  color: var(--text-1);
+}
+
+.sub {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.headActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ── BIOS upload dropzone ───────────────────────────────────────────────── */
+
+.dropzone {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 22px 18px;
+  border: 1.5px dashed var(--line-a16);
+  border-radius: var(--radius-lg);
+  background: var(--elev-a035);
+  text-align: center;
+  cursor: pointer;
+  transition:
+    border-color var(--dur-fast),
+    background var(--dur-fast);
+}
+
+.dropzone:hover,
+.dropzoneActive {
+  border-color: rgba(var(--accent-rgb), 0.72);
+  background: rgba(var(--accent-rgb), 0.1);
+}
+
+.dropzoneDisabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.dropInput {
+  display: none;
+}
+
+.dropTitle {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.dropHint {
+  font-size: 12px;
+  color: var(--text-secondary);
+  max-width: 52ch;
+}
+
+.uploadReport {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-md);
+  background: var(--elev-a04);
+}
+
+.reportRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+/* ── shared brand-banner card shell (BIOS + Emulator Cores) ─────────────── */
+
+.biosGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  gap: 14px;
+}
+
+.coreGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+}
+
+.biosCard,
+.coreCard {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-card);
+  background: rgb(var(--c16-rgb));
+  overflow: hidden;
+  transition:
+    border-color var(--dur-fast) ease,
+    transform var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease;
+}
+
+.coreCard:hover,
+.biosCard:hover {
+  border-color: rgba(var(--console-rgb, var(--accent-rgb)), 0.42);
+  box-shadow: 0 10px 26px -16px rgba(var(--console-rgb, var(--accent-rgb)), 0.5);
+}
+
+.biosCardReady,
+.coreCardInstalled {
+  border-color: rgba(var(--success-rgb), 0.42);
+}
+
+.biosCardWrong {
+  border-color: rgba(var(--danger-rgb), 0.5);
+}
+
+.cardBanner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 68px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line-a07);
+  background:
+    radial-gradient(
+      95% 130% at 18% 50%,
+      rgba(var(--console-rgb, var(--accent-rgb)), 0.22) 0%,
+      transparent 72%
+    ),
+    rgb(var(--c20-rgb));
+}
+
+.brandLogo {
+  height: 34px;
+  width: auto;
+  max-width: 196px;
+  object-fit: contain;
+  object-position: left center;
+  display: block;
+  filter: drop-shadow(0 2px 8px var(--shadow-a50));
+}
+
+.bannerRight {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.cardBody {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 15px 18px 16px;
+  flex: 1;
+}
+
+/* ── BIOS card internals ────────────────────────────────────────────────── */
+
+.biosMetaBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.biosName {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.biosSubfolder {
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.biosFileList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.biosFile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-a07);
+  background: rgb(var(--c12-rgb));
+}
+
+.biosFileTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.biosFileName {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.biosFileDesc {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.biosFileMatch {
+  font-size: 11.5px;
+  color: var(--fg-a85);
+}
+
+.hashRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.hashBtn {
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-xs);
+  background: var(--elev-a04);
+  color: var(--fg-a75);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+
+.hashBtn:hover {
+  background: var(--elev-a08);
+  color: var(--text-1);
+}
+
+/* ── unrecognized files diagnostic ──────────────────────────────────────── */
+
+.diagBox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid rgba(var(--warning-rgb), 0.35);
+  border-radius: var(--radius-lg);
+  background: rgba(var(--warning-rgb), 0.06);
+}
+
+.diagTitle {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.diagList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.diagRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 12px;
+  color: var(--fg-a80);
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--elev-a04);
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--fg-a65);
+  overflow-wrap: anywhere;
+}
+
+/* ── emulator core card internals ───────────────────────────────────────── */
+
+.coreTitleBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.coreName {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  color: var(--text-1);
+}
+
+.coreSystemsRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.sysTag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
+  background: rgba(var(--console-rgb, var(--accent-rgb)), 0.14);
+  border: 1px solid rgba(var(--console-rgb, var(--accent-rgb)), 0.32);
+  color: var(--fg-a85);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.coreSpecs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.specDot {
+  color: var(--fg-a35);
+}
+
+.coreNote {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--fg-a65);
+}
+
+.coreFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-a07);
+}
+
+.coreActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.filterRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.filterPill {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-a08);
+  background: var(--elev-a04);
+  color: var(--fg-a75);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast),
+    border-color var(--dur-fast),
+    color var(--dur-fast);
+}
+
+.filterPill:hover {
+  background: var(--elev-a08);
+  color: var(--text-1);
+}
+
+.filterPill[aria-pressed='true'] {
+  background: rgba(var(--accent-rgb), 0.22);
+  border-color: rgba(var(--accent-rgb), 0.5);
+  color: var(--text-1);
+}
+
+@media (max-width: 700px) {
+  .section {
+    padding: 16px;
+  }
+
+  .biosGrid,
+  .coreGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .cardBanner {
+    min-height: 60px;
+    padding: 12px 14px;
+  }
+
+  .brandLogo {
+    height: 30px;
+    max-width: 170px;
+  }
+
+  .cardBody {
+    padding: 13px 14px 14px;
+  }
+
+  .coreActions {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .coreActions > * {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}

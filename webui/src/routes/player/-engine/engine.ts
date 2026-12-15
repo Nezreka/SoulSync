@@ -1464,6 +1464,29 @@ export class PlayerEngine {
   }
 
   private autoRun = 0;
+  /** where a cut-short converted stream was picked up last (one try per spot) */
+  private cutResume: { id: string; at: number } | null = null;
+
+  /**
+   * a converted stream that ended well before the video does: the server
+   * freed a paused screen's slot for another viewer (#2575), or the
+   * connection dropped. pick it up at the same spot instead of calling the
+   * video watched and moving on. once per spot, so a file shorter than its
+   * listed length still ends
+   */
+  private cutShort(): boolean {
+    const item = this.state.item;
+    if (!item || !this.playable?.transcode || this.state.live || this.state.kind !== 'video') {
+      return false;
+    }
+    const { position, duration } = this.state;
+    if (!(duration > 0) || position >= duration - 30) return false;
+    const last = this.cutResume;
+    if (last && last.id === item.id && Math.abs(last.at - position) < 5) return false;
+    this.cutResume = { id: item.id, at: position };
+    void this.load({ startAt: position, keepTracks: true });
+    return true;
+  }
   /** this play of a song, for the listening history (checkListened) */
   private listen: { run: number; logged: boolean; counted: boolean; id: number | null } = {
     run: 0,
@@ -1509,6 +1532,7 @@ export class PlayerEngine {
       void this.loadPart(this.partIndex + 1, 0, true);
       return;
     }
+    if (this.cutShort()) return;
     this.save(true);
     this.stopSaving();
     this.tellEnded();

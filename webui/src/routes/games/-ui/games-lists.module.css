@@ -1,0 +1,1465 @@
+/* Games Wishlist & Watchlist — Best-in-class parity with Music & Video Wishlist/Watchlist. */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-bottom: 84px;
+  min-width: 0;
+  color: var(--text-1);
+}
+
+/* ── Shared top header (mirrors Music Watchlist & Video Wishlist) ───────── */
+
+.top {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px 20px;
+  flex-wrap: wrap;
+}
+
+.topText {
+  flex: 1 1 320px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.title {
+  margin: 0;
+  font-size: clamp(26px, 3vw, 34px);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 1.08;
+  color: var(--text-1);
+}
+
+.subtitle {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--text-2);
+  line-height: 1.45;
+}
+
+.topActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Capsule header actions matching SoulSync page-frame grammar */
+.ctaBtn,
+.ghostBtn,
+.toolsBtn {
+  height: 36px;
+  border-radius: var(--radius-pill);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  text-decoration: none;
+  transition:
+    background var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    transform var(--dur-fast) ease;
+}
+
+.ctaBtn {
+  padding: 0 18px 0 15px;
+  border: 0;
+  background: var(--text-1);
+  color: var(--bg-primary);
+}
+
+.ctaBtn:hover:not(:disabled) {
+  transform: scale(1.02);
+}
+
+.ctaBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.ghostBtn {
+  padding: 0 15px;
+  border: 1px solid var(--line-a14);
+  background: var(--elev-a08);
+  color: var(--text-1);
+}
+
+.ghostBtn:hover:not(:disabled) {
+  background: var(--elev-a14);
+  border-color: var(--line-a22);
+}
+
+.ghostBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.toolsBtn {
+  padding: 0 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+}
+
+.toolsBtn:hover,
+.toolsBtn[aria-expanded='true'] {
+  background: var(--elev-a08);
+  color: var(--text-1);
+}
+
+.toolItem {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+}
+
+.toolName {
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.toolDesc {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+/* ── Inline Hero Stats (mirrors wlp-stats) ──────────────────────────────── */
+
+.heroStats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 22px;
+}
+
+.heroStat {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  cursor: pointer;
+  transition: color var(--dur-fast) ease;
+}
+
+.heroStat:hover {
+  color: var(--text-1);
+}
+
+.heroStatActive .heroStatValue {
+  color: var(--accent-light);
+}
+
+.heroStatValue {
+  font-size: 19px;
+  font-weight: 800;
+  color: var(--text-1);
+  font-variant-numeric: tabular-nums;
+}
+
+.heroStatWarn {
+  color: var(--warning);
+}
+
+.heroStatOk {
+  color: var(--success);
+}
+
+.heroStatLabel {
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+
+/* ── Triage Alert Banner (mirrors wlp-triage) ───────────────────────────── */
+
+.triageBanner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: var(--radius-lg);
+  border: 1px solid rgba(var(--warning-rgb), 0.35);
+  background: rgba(var(--warning-rgb), 0.1);
+  color: var(--text-1);
+  font-size: 13px;
+}
+
+.triageIcon {
+  font-size: 16px;
+  color: var(--warning);
+  flex-shrink: 0;
+}
+
+.triageText {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.45;
+  color: var(--fg-a85);
+}
+
+.triageText strong {
+  color: var(--text-1);
+}
+
+.triageActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* ── Command Bar (mirrors wlp-cmdbar & watchlist bar2) ──────────────────── */
+
+.cmdBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line-a08);
+  background: var(--elev-a04);
+}
+
+.warnChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(var(--warning-rgb), 0.35);
+  background: rgba(var(--warning-rgb), 0.1);
+  color: var(--warning);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) ease,
+    border-color var(--dur-fast) ease;
+}
+
+.warnChip:hover {
+  background: rgba(var(--warning-rgb), 0.18);
+}
+
+.warnChip[aria-pressed='true'] {
+  background: rgba(var(--warning-rgb), 0.28);
+  border-color: rgba(var(--warning-rgb), 0.7);
+  color: var(--text-1);
+}
+
+.sectionPills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sectionPill {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  border: 0;
+  background: var(--elev-a08);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--dur-fast) ease;
+}
+
+.sectionPill:hover {
+  background: var(--elev-a14);
+}
+
+.sectionPillOn,
+.sectionPillOn:hover {
+  background: var(--text-1);
+  color: var(--bg-primary);
+}
+
+.pillCount {
+  font-size: 12px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.sectionPillOn .pillCount {
+  color: var(--black-a60);
+}
+
+.searchWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 1 1 200px;
+  min-width: 170px;
+  max-width: 320px;
+}
+
+.searchIcon {
+  position: absolute;
+  left: 11px;
+  color: var(--text-3);
+  pointer-events: none;
+}
+
+.searchInput {
+  width: 100%;
+  height: 34px;
+  padding: 0 12px 0 34px;
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-pill);
+  background: rgb(var(--c20-rgb));
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13px;
+}
+
+.searchInput:focus {
+  outline: none;
+  border-color: rgba(var(--accent-rgb), 0.6);
+}
+
+.select {
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-md);
+  background: rgb(var(--c20-rgb));
+  color: var(--text-1);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.cmdGrow {
+  flex: 1 1 auto;
+}
+
+.viewSwitch {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-md);
+  background: var(--elev-a04);
+}
+
+.viewBtn {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--fg-a60);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.viewBtn[aria-pressed='true'] {
+  background: var(--elev-a14);
+  color: var(--text-1);
+}
+
+.moreBtn {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-circle);
+  border: 1px solid var(--line-a12);
+  background: var(--elev-a06);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 16px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.moreBtn:hover {
+  background: var(--elev-a14);
+}
+
+/* ── Nebula Stage + Slide-Over Inspector Sheet (Wishlist) ───────────────── */
+
+.stage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.stageWithSheet {
+  grid-template-columns: minmax(0, 1fr) 380px;
+}
+
+.zones {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  min-width: 0;
+}
+
+.zone {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.zoneHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.zoneTitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--text-1);
+  white-space: nowrap;
+}
+
+.zoneTitleWarn {
+  color: var(--warning);
+}
+
+.zoneTitleLive {
+  color: var(--accent-light);
+}
+
+.zoneTitleOk {
+  color: var(--success);
+}
+
+.zoneSub {
+  font-size: 12.5px;
+  color: var(--text-3);
+  white-space: nowrap;
+}
+
+.zoneRule {
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--line-a08);
+}
+
+/* ── Poster Grid (mirrors Video Movies NebulaPoster) ────────────────────── */
+
+.posterGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
+  gap: 16px;
+}
+
+.posterCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-card);
+  border: 1px solid var(--line-a08);
+  background: var(--elev-a035);
+  transition:
+    transform var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    background var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease;
+}
+
+.posterCard:hover {
+  transform: translateY(-2px);
+  border-color: var(--line-a18);
+  background: var(--elev-a06);
+}
+
+.posterCardStuck {
+  border-color: rgba(var(--warning-rgb), 0.35);
+}
+
+.posterCardSelected {
+  border-color: rgba(var(--accent-rgb), 0.7);
+  box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.45);
+  background: rgba(var(--accent-rgb), 0.08);
+}
+
+.posterHit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.posterArt {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: rgb(var(--c24-rgb));
+  display: grid;
+  place-items: center;
+}
+
+.posterArt img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.posterPh {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--fg-a45);
+  font-weight: 800;
+  font-size: 16px;
+}
+
+.posterTop {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  right: 7px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.posterConsolePill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: var(--radius-sm);
+  background: var(--black-a75);
+  backdrop-filter: blur(8px);
+  color: var(--text-1);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.posterTitle {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-1);
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.posterMeta {
+  font-size: 11.5px;
+  color: var(--text-2);
+  line-height: 1.35;
+}
+
+.posterMetaWarn {
+  color: var(--warning);
+}
+
+.posterRegion {
+  font-size: 11px;
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.posterActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+.posterQuickBtn {
+  flex: 1 1 auto;
+  height: 29px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-a12);
+  background: var(--elev-a08);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--dur-fast) ease;
+}
+
+.posterQuickBtn:hover:not(:disabled) {
+  background: var(--elev-a16);
+}
+
+.posterQuickBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ── Dense List View (Wishlist) ─────────────────────────────────────────── */
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-card);
+  background: var(--elev-a035);
+  overflow: hidden;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line-a06);
+  cursor: pointer;
+  transition: background var(--dur-fast) ease;
+}
+
+.row:last-child {
+  border-bottom: none;
+}
+
+.row:hover {
+  background: var(--elev-a06);
+}
+
+.rowSelected {
+  background: rgba(var(--accent-rgb), 0.1);
+}
+
+.thumb {
+  width: 48px;
+  aspect-ratio: 3 / 4;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: rgb(var(--c24-rgb));
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.rowMain {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.rowTitleLine {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.rowTitle {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-1);
+  text-decoration: none;
+}
+
+.rowTitle:hover {
+  text-decoration: underline;
+}
+
+.rowMeta {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.rowNote {
+  margin: 0;
+  font-size: 12px;
+  color: var(--fg-a75);
+}
+
+.rowActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* ── Slide-Over Inspector Side Sheet (mirrors NebulaSheet) ──────────────── */
+
+.sheetScrim {
+  display: none;
+}
+
+.sheet {
+  position: sticky;
+  top: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 18px;
+  border-radius: var(--radius-sheet);
+  border: 1px solid var(--line-a12);
+  background: rgb(var(--c18-rgb));
+  overflow: hidden;
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+}
+
+.sheetBackdrop {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 150px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0.24;
+  mask-image: linear-gradient(to bottom, var(--black-a90), transparent);
+}
+
+.sheetBackdrop img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(22px) saturate(1.3);
+  transform: scale(1.15);
+}
+
+.sheetClose {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-circle);
+  border: 1px solid var(--line-a14);
+  background: var(--black-a55);
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.sheetClose:hover {
+  background: var(--black-a80);
+}
+
+.sheetHead {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  padding-right: 32px;
+}
+
+.sheetCover {
+  width: 82px;
+  aspect-ratio: 3 / 4;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: rgb(var(--c24-rgb));
+  border: 1px solid var(--line-a12);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.sheetCover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.sheetHeadText {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sheetTitle {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1.2;
+  color: var(--text-1);
+}
+
+.sheetTitleLink {
+  color: inherit;
+  text-decoration: none;
+}
+
+.sheetTitleLink:hover {
+  text-decoration: underline;
+}
+
+.sheetBadges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sheetMetaLine {
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.sheetCallout {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  gap: 10px;
+  padding: 11px 13px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(var(--warning-rgb), 0.35);
+  background: rgba(var(--warning-rgb), 0.12);
+  font-size: 12.5px;
+}
+
+.sheetCalloutIcon {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-circle);
+  background: rgba(var(--warning-rgb), 0.25);
+  color: var(--warning);
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.sheetCalloutTitle {
+  font-weight: 700;
+  color: var(--text-1);
+  margin-bottom: 2px;
+}
+
+.sheetCalloutText {
+  margin: 0;
+  color: var(--fg-a80);
+  line-height: 1.4;
+}
+
+.sheetActions {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sheetSection {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-a08);
+}
+
+.sheetSectionTitle {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
+}
+
+.sheetField {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.sheetSelect {
+  width: 100%;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-a12);
+  background: rgb(var(--c22-rgb));
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13px;
+}
+
+.sheetKv {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.sheetKv dt {
+  color: var(--text-3);
+}
+
+.sheetKv dd {
+  margin: 0;
+  color: var(--text-1);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+/* ── Watchlist Status Deck (mirrors WatchlistScanDeck) ──────────────────── */
+
+.statusDeck {
+  padding: 18px 20px;
+  border-radius: var(--radius-sheet);
+  border: 1px solid var(--line-a08);
+  background: var(--elev-a05);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 20px;
+  flex-wrap: wrap;
+}
+
+.statusDeckMain {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.statusOrb {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-circle);
+  background: rgba(var(--accent-rgb), 0.16);
+  color: var(--accent-light);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.statusOrbWarn {
+  background: rgba(var(--warning-rgb), 0.18);
+  color: var(--warning);
+}
+
+.statusText {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.statusHeadline {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.statusSub {
+  font-size: 13px;
+  color: var(--text-2);
+  line-height: 1.4;
+}
+
+.statusSide {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ── Watchlist Roster (mirrors Music Watchlist grid & cards) ────────────── */
+
+.sectHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.sectHeadText {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.sectTitle {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.sectCount {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.chipBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-a10);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition:
+    background var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease;
+}
+
+.chip:hover {
+  background: var(--elev-a08);
+  color: var(--text-1);
+}
+
+.chipOn {
+  background: rgba(var(--accent-rgb), 0.2);
+  border-color: rgba(var(--accent-rgb), 0.45);
+  color: var(--text-1);
+}
+
+.watchGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+  gap: 12px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.watchCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 15px 16px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-card);
+  background: var(--elev-a035);
+  transition:
+    border-color var(--dur-fast) ease,
+    background var(--dur-fast) ease,
+    transform var(--dur-fast) ease;
+}
+
+.watchCard:hover {
+  background: var(--elev-a06);
+  border-color: var(--line-a16);
+}
+
+.watchCardSelected {
+  border-color: rgba(var(--accent-rgb), 0.65);
+  background: rgba(var(--accent-rgb), 0.1);
+}
+
+.watchCardTop {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.watchCheck {
+  margin-top: 12px;
+  width: 17px;
+  height: 17px;
+  accent-color: var(--accent-light);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.watchIcon {
+  flex-shrink: 0;
+  width: 46px;
+  height: 46px;
+  border-radius: var(--radius-md);
+  background: var(--elev-a08);
+  border: 1px solid var(--line-a10);
+  display: grid;
+  place-items: center;
+  font-size: 19px;
+  font-weight: 800;
+  color: var(--text-1);
+}
+
+.watchCardFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-a06);
+  flex-wrap: wrap;
+}
+
+.watchFootMeta {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.watchFootWarn {
+  color: var(--warning);
+  font-weight: 600;
+}
+
+.watchCardActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ── Floating Batch Selection Bar (mirrors Music Watchlist selbar) ──────── */
+
+.selBar {
+  position: sticky;
+  bottom: 18px;
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line-a16);
+  background: rgb(var(--c22-rgb));
+  box-shadow: 0 14px 36px var(--black-a55);
+  align-self: center;
+}
+
+.selBarCount {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-1);
+  padding-right: 4px;
+}
+
+/* ── Add Watch Modal / Sheet ────────────────────────────────────────────── */
+
+.modalBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-dialog-backdrop);
+  background: var(--black-a70);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.modalDialog {
+  width: min(640px, 100%);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-sheet);
+  border: 1px solid var(--line-a14);
+  background: rgb(var(--c18-rgb));
+  box-shadow: 0 24px 64px var(--black-a75);
+  overflow: hidden;
+}
+
+.modalHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--line-a08);
+}
+
+.modalTitle {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.modalSub {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.modalBody {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.modalFormGrid {
+  display: grid;
+  grid-template-columns: minmax(140px, 180px) minmax(0, 1fr);
+  gap: 10px;
+}
+
+.modalInput {
+  height: 38px;
+  padding: 0 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-a12);
+  background: rgb(var(--c22-rgb));
+  color: var(--text-1);
+  font: inherit;
+  font-size: 13.5px;
+}
+
+.modalInput:focus {
+  outline: none;
+  border-color: rgba(var(--accent-rgb), 0.65);
+}
+
+.studioHitList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.studioHit {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line-a08);
+  background: var(--elev-a04);
+}
+
+.studioLogoPlate {
+  width: 52px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: var(--white-a90);
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.studioLogoPlate img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.studioHitText {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.studioHitName {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.studioHitMeta {
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.studioHitActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.quickChips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.quickChip {
+  padding: 5px 11px;
+  border: 1px solid var(--line-a10);
+  border-radius: var(--radius-pill);
+  background: var(--elev-a06);
+  color: var(--fg-a85);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.quickChip:hover:not(:disabled) {
+  background: var(--elev-a14);
+  color: var(--text-1);
+}
+
+/* ── Empty State ────────────────────────────────────────────────────────── */
+
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 48px 24px;
+  text-align: center;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-sheet);
+  background: var(--elev-a035);
+}
+
+.emptyTitle {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text-1);
+}
+
+.emptySub {
+  margin: 0;
+  max-width: 460px;
+  font-size: 13.5px;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+
+/* ── Responsive (Tablet & Phone) ────────────────────────────────────────── */
+
+@media (max-width: 1100px) {
+  .stageWithSheet {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sheetScrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-dialog-backdrop);
+    background: var(--black-a65);
+    backdrop-filter: blur(4px);
+  }
+
+  .sheet {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: var(--z-dialog);
+    width: min(400px, 100vw);
+    max-height: 100vh;
+    border-radius: var(--radius-sheet) 0 0 var(--radius-sheet);
+  }
+}
+
+@media (max-width: 720px) {
+  .posterGrid {
+    grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
+    gap: 12px;
+  }
+
+  .watchGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .modalFormGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .row {
+    grid-template-columns: 44px minmax(0, 1fr);
+  }
+
+  .rowActions {
+    grid-column: 1 / -1;
+  }
+
+  .sheet {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100vw;
+    max-height: 86vh;
+    border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+  }
+}

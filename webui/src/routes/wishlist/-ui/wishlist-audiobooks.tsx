@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 
 import { Link } from '@tanstack/react-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type {
   AudiobookNarratorMode,
@@ -107,6 +107,10 @@ export function WishlistAudiobooks({
   const [counts, setCounts] = useState<AudiobookWishlistCounts | null>(null);
   const [worker, setWorker] = useState<AudiobookWishlistSummary | null>(null);
   const [loading, setLoading] = useState(true);
+  // the last read failed (#2603): with nothing shown yet that's an error to
+  // retry, never "No audiobooks wanted yet"; with a list shown it stays
+  const [loadFailed, setLoadFailed] = useState(false);
+  const loadingNow = useRef(false);
   const [filter, setFilter] = useState<AudiobookWishlistStatus | 'all'>('all');
   const [query, setQuery] = useState('');
   useEffect(() => {
@@ -116,6 +120,13 @@ export function WishlistAudiobooks({
   const [searchingAsin, setSearchingAsin] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [releasesFor, setReleasesFor] = useState<AudiobookWishlistEntry | null>(null);
+  // an admin's view of every profile's books (#2640), each row named
+  const [everyone, setEveryone] = useState(false);
+  const [canSeeEveryone, setCanSeeEveryone] = useState(false);
+  /** whose wish an action is for: the row's owner in everyone's view, else your own */
+  const owner = (item: AudiobookWishlistEntry) => (everyone ? item.profile_id : undefined);
+  const sameRow = (item: AudiobookWishlistEntry, asin: string, profileId?: number) =>
+    item.asin === asin && (profileId === undefined || item.profile_id === profileId);
   // searching indexers and picking a release is getting books right away
   // (#2198): a profile that asks first, or can't get books, keeps its list
   // and each book's status, and the server refuses the rest
@@ -140,12 +151,22 @@ export function WishlistAudiobooks({
   };
 
   const load = useCallback(async () => {
-    const view = await fetchWishlist();
-    setItems(view.items);
-    setCounts(view.counts);
-    setWorker(view.worker);
-    setLoading(false);
-  }, []);
+    if (loadingNow.current) return; // one read at a time, however slow
+    loadingNow.current = true;
+    try {
+      const view = await fetchWishlist(everyone);
+      setLoadFailed(Boolean(view.failed));
+      if (!view.failed) {
+        setCanSeeEveryone(Boolean(view.canSeeEveryone));
+        setItems(view.items);
+        setCounts(view.counts);
+        setWorker(view.worker);
+      }
+      setLoading(false);
+    } finally {
+      loadingNow.current = false;
+    }
+  }, [everyone]);
 
   useEffect(() => {
     void load();
@@ -195,10 +216,10 @@ export function WishlistAudiobooks({
     await load();
   };
 
-  const searchBook = async (asin: string) => {
+  const searchBook = async (asin: string, profileId?: number) => {
     setSearchingAsin(asin);
     setNotice('');
-    const res = await searchWishlistBook(asin);
+    const res = await searchWishlistBook(asin, profileId);
     setSearchingAsin(null);
     if (!res.success) {
       setNotice(`Search failed for ${asin}: ${res.error || 'Unknown error'}`);
@@ -212,29 +233,35 @@ export function WishlistAudiobooks({
     await load();
   };
 
-  const changeNarratorMode = async (asin: string, mode: AudiobookNarratorMode) => {
+  const changeNarratorMode = async (
+    asin: string,
+    mode: AudiobookNarratorMode,
+    profileId?: number,
+  ) => {
     setItems((current) =>
-      current.map((item) => (item.asin === asin ? { ...item, narrator_mode: mode } : item)),
+      current.map((item) =>
+        sameRow(item, asin, profileId) ? { ...item, narrator_mode: mode } : item,
+      ),
     );
-    const ok = await setNarratorMode(asin, mode);
+    const ok = await setNarratorMode(asin, mode, profileId);
     if (!ok) await load();
   };
 
-  const remove = async (asin: string) => {
-    setItems((current) => current.filter((item) => item.asin !== asin));
-    await removeFromWishlist(asin);
+  const remove = async (asin: string, profileId?: number) => {
+    setItems((current) => current.filter((item) => !sameRow(item, asin, profileId)));
+    await removeFromWishlist(asin, profileId);
     await load();
   };
 
-  const lookAgain = async (asin: string) => {
+  const lookAgain = async (asin: string, profileId?: number) => {
     setItems((current) =>
       current.map((item) =>
-        item.asin === asin
+        sameRow(item, asin, profileId)
           ? { ...item, status: 'wanted', last_error: '', last_attempt_at: 0 }
           : item,
       ),
     );
-    const ok = await retryWishlistEntry(asin);
+    const ok = await retryWishlistEntry(asin, profileId);
     if (!ok) await load();
   };
 
@@ -383,6 +410,20 @@ export function WishlistAudiobooks({
           </button>
         </div>
 
+        {canSeeEveryone ? (
+          <button
+            type="button"
+            className={`pgf-pill wlp-chip${everyone ? ' active' : ''}`}
+            aria-pressed={everyone}
+            title="Every profile's wanted audiobooks, with whose each one is"
+            onClick={() => {
+              setEveryone((v) => !v);
+              setLoading(true);
+            }}
+          >
+            Everyone&apos;s books
+          </button>
+        ) : null}
         {counts && counts.total > 0 && (
           <nav aria-label="Filter by status" className={styles.chipNav}>
             {FILTERS.map((entry) => {
@@ -455,6 +496,14 @@ export function WishlistAudiobooks({
       {/* ── Content Presentation ───────────────────────────────────────── */}
       {loading ? (
         <Skeleton className={styles.skeleton} />
+      ) : loadFailed && items.length === 0 ? (
+        <div className="wlp-empty" role="alert">
+          <h3>Couldn&apos;t load your audiobook wishlist</h3>
+          <p>The server didn&apos;t answer in time. Your books are still there.</p>
+          <button type="button" className="wlp-btn wlp-btn--primary" onClick={() => void load()}>
+            Try again
+          </button>
+        </div>
       ) : shown.length === 0 ? (
         <div className="wlp-empty">
           <div className="wlp-empty-icon" aria-hidden="true">
@@ -488,7 +537,7 @@ export function WishlistAudiobooks({
         /* ── Bookshelf Detailed List View ─────────────────────────────── */
         <ul className={styles.shelfList}>
           {shown.map((item) => (
-            <li className={styles.shelfRow} key={item.asin}>
+            <li className={styles.shelfRow} key={`${item.profile_id ?? 0}:${item.asin}`}>
               <div className={styles.shelfThumb}>
                 <Link to="/audiobooks/$asin" params={{ asin: item.asin }}>
                   {item.cover_url ? (
@@ -511,6 +560,7 @@ export function WishlistAudiobooks({
                 </Link>
                 <div className={styles.shelfMeta}>
                   <span>{item.authors.join(', ')}</span>
+                  {everyone && item.profile_name ? <span>For {item.profile_name}</span> : null}
                   {item.narrators.length > 0 && (
                     <button
                       type="button"
@@ -521,6 +571,7 @@ export function WishlistAudiobooks({
                         void changeNarratorMode(
                           item.asin,
                           item.narrator_mode === 'exact' ? 'any' : 'exact',
+                          owner(item),
                         )
                       }
                       title={
@@ -577,7 +628,7 @@ export function WishlistAudiobooks({
                       title="Search indexers and grab now"
                       aria-label={`Search for ${item.title} now`}
                       disabled={searchingAsin === item.asin}
-                      onClick={() => void searchBook(item.asin)}
+                      onClick={() => void searchBook(item.asin, owner(item))}
                     >
                       {searchingAsin === item.asin ? 'Searching…' : 'Search'}
                     </button>
@@ -587,7 +638,7 @@ export function WishlistAudiobooks({
                       type="button"
                       className={styles.action}
                       title="Look again on next pass"
-                      onClick={() => void lookAgain(item.asin)}
+                      onClick={() => void lookAgain(item.asin, owner(item))}
                     >
                       Look again
                     </button>
@@ -604,7 +655,7 @@ export function WishlistAudiobooks({
                   <button
                     type="button"
                     className={`${styles.action} ${styles.actionDanger}`}
-                    onClick={() => void remove(item.asin)}
+                    onClick={() => void remove(item.asin, owner(item))}
                   >
                     Remove
                   </button>
@@ -617,7 +668,7 @@ export function WishlistAudiobooks({
         /* ── Gallery Poster Grid View ─────────────────────────────────── */
         <ul className={styles.grid}>
           {shown.map((item) => (
-            <li className={styles.card} key={item.asin}>
+            <li className={styles.card} key={`${item.profile_id ?? 0}:${item.asin}`}>
               <div className={styles.coverContainer}>
                 <Link
                   to="/audiobooks/$asin"
@@ -660,7 +711,7 @@ export function WishlistAudiobooks({
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    void remove(item.asin);
+                    void remove(item.asin, owner(item));
                   }}
                 >
                   ✕
@@ -672,6 +723,9 @@ export function WishlistAudiobooks({
                   {item.title}
                 </Link>
                 <span className={styles.byline}>{item.authors.join(', ')}</span>
+                {everyone && item.profile_name ? (
+                  <span className={styles.byline}>For {item.profile_name}</span>
+                ) : null}
 
                 {item.narrators.length > 0 && (
                   <button
@@ -685,6 +739,7 @@ export function WishlistAudiobooks({
                       void changeNarratorMode(
                         item.asin,
                         item.narrator_mode === 'exact' ? 'any' : 'exact',
+                        owner(item),
                       );
                     }}
                     title={
@@ -727,7 +782,7 @@ export function WishlistAudiobooks({
                     onClick={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
-                      void searchBook(item.asin);
+                      void searchBook(item.asin, owner(item));
                     }}
                   >
                     {searchingAsin === item.asin ? 'Searching…' : 'Search'}
@@ -748,6 +803,7 @@ export function WishlistAudiobooks({
                       void changeNarratorMode(
                         item.asin,
                         item.narrator_mode === 'exact' ? 'any' : 'exact',
+                        owner(item),
                       );
                     }}
                   >
@@ -766,7 +822,7 @@ export function WishlistAudiobooks({
                     onClick={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
-                      void lookAgain(item.asin);
+                      void lookAgain(item.asin, owner(item));
                     }}
                   >
                     Look again
@@ -791,7 +847,7 @@ export function WishlistAudiobooks({
                   onClick={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    void remove(item.asin);
+                    void remove(item.asin, owner(item));
                   }}
                 >
                   Remove

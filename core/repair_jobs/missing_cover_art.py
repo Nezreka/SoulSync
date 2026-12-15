@@ -4,7 +4,7 @@ import hashlib
 import json
 from contextlib import nullcontext
 
-from core.library2.maintenance_subjects import active_album_subjects
+from core.library2.maintenance_subjects import active_album_subjects, active_album_subject_chunks
 from core.library2.maintenance_subjects import subject_details
 from core.lookup_failures import LookupFailures, watch_lookup_failures
 from core.repair_jobs import register_job
@@ -85,44 +85,142 @@ def _source_words(source) -> str:
             'embedded': 'the cover inside the files'}.get(str(source or ''), str(source or 'a source'))
 
 
+# findings closed per transaction by _resolve_complete
+_RESOLVE_BATCH = 100
+# albums judged between two rounds of closes in a run
+_RESOLVE_EVERY = 1000
+# a batch that meets a locked database is tried again this many times, after
+# these pauses (seconds): the connection already waits its busy timeout first
+_RESOLVE_RETRY_PAUSES = (2.0, 5.0, 10.0)
+
+
 def _resolve_complete(db, job_id, album_ids) -> int:
     """#2202: an album the scan found complete has nothing left to fill. its
     open finding, filed before a check was fixed or a cover was added by
-    hand, stayed open with nothing to change"""
+    hand, stayed open with nothing to change
+
+    committed per small batch: one transaction over a chunk's albums held the
+    write lock 14-22 s for ~700 closes. a batch that meets a locked database
+    is tried again; before, the first "database is locked" dropped every
+    close of the chunk, said only at debug level, and a whole pass on a busy
+    library closed nothing."""
+    import sqlite3
+    import time
+
     ids = [f"lib2:{int(album_id)}" for album_id in album_ids if album_id is not None]
     if not ids:
         return 0
-    resolved = 0
+    resolved = failed = 0
     conn = db._get_connection()
     try:
-        for start in range(0, len(ids), 500):
-            chunk = ids[start:start + 500]
-            resolved += conn.execute(
-                "UPDATE repair_findings SET status = 'resolved', user_action = 'obsolete', "
-                "resolved_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP "
-                "WHERE job_id = ? AND status = 'pending' AND finding_type = 'missing_cover_art' "
-                f"AND entity_type = 'album' AND entity_id IN ({','.join('?' for _ in chunk)})",
-                [job_id, *chunk]).rowcount or 0
-        conn.commit()
+        for start in range(0, len(ids), _RESOLVE_BATCH):
+            chunk = ids[start:start + _RESOLVE_BATCH]
+            for attempt in range(len(_RESOLVE_RETRY_PAUSES) + 1):
+                try:
+                    closed = conn.execute(
+                        "UPDATE repair_findings SET status = 'resolved', user_action = 'obsolete', "
+                        "resolved_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP "
+                        # the unary + keeps the planner on the entity index: with
+                        # a hundred ids it chose (status, job_id, finding_type)
+                        # and walked every pending finding of the job (90k,
+                        # 1-2 s with the write lock held) for each batch
+                        "WHERE +job_id = ? AND +status = 'pending' AND +finding_type = 'missing_cover_art' "
+                        f"AND entity_type = 'album' AND entity_id IN ({','.join('?' for _ in chunk)})",
+                        [job_id, *chunk]).rowcount or 0
+                    conn.commit()
+                    resolved += closed
+                    break
+                except sqlite3.OperationalError as exc:
+                    try:
+                        conn.rollback()
+                    except Exception as rb:  # noqa: BLE001
+                        logger.debug("[Cover Art Filler] rollback failed: %s", rb)
+                    if "locked" not in str(exc).lower() or attempt == len(_RESOLVE_RETRY_PAUSES):
+                        failed += len(chunk)
+                        logger.warning("[Cover Art Filler] could not close the findings of %d complete "
+                                       "album(s): %s", len(chunk), exc)
+                        break
+                    time.sleep(_RESOLVE_RETRY_PAUSES[attempt])
         if resolved:
             logger.info("[Cover Art Filler] closed %d finding(s) for albums that have every cover", resolved)
     except Exception as exc:  # noqa: BLE001 - tidying old rows never fails a scan
-        logger.debug("[Cover Art Filler] closing complete findings failed: %s", exc)
+        logger.warning("[Cover Art Filler] closing complete findings failed: %s", exc)
     finally:
         conn.close()
     return resolved
 
 
-def _drop_hand_tagged_albums(context, albums):
-    from core.library2.maintenance_subjects import active_file_subjects
+def _hand_tagged_filter(context):
+    """a function that drops the hand-tagged albums from a list of album
+    subjects: any hand-tagged file protects its album (3.6.1's album lock).
+    The locked album ids are read once, a chunk of whole albums at a time
+    (not every file's subject: past 14 GB on a 1.2M-file library)."""
+    from core.library2.maintenance_subjects import active_file_subject_chunks, active_file_subjects
     from core.repair_jobs.base import hand_tagged_path_keys, is_hand_tagged_path
     keys = hand_tagged_path_keys(getattr(context, 'db', None))
     if not keys:
-        return list(albums)
-    locked = {s.get('album_id') for s in active_file_subjects(context.db, context.config_manager)
-              if is_hand_tagged_path(s.get('path'), keys)}
-    return [a for a in albums if a.get('album_id') not in locked
-            and not is_hand_tagged_path(a.get('rep_path'), keys)]
+        return list
+    locked = set()
+    for chunk in active_file_subject_chunks(context.db, context.config_manager,
+                                            read=active_file_subjects):
+        locked.update(s.get('album_id') for s in chunk
+                      if is_hand_tagged_path(s.get('path'), keys))
+    return lambda albums: [a for a in albums if a.get('album_id') not in locked
+                           and not is_hand_tagged_path(a.get('rep_path'), keys)]
+
+
+def _drop_hand_tagged_albums(context, albums, keep=None):
+    """``keep``: a run's _hand_tagged_filter, read once for all its chunks"""
+    return (keep or _hand_tagged_filter(context))(albums)
+
+
+def _kept_artist_photo(stored, signature):
+    """the photo a past run found for this artist, if it was found for the
+    same provider ids"""
+    if not stored:
+        return None
+    try:
+        data = json.loads(stored)
+        if data.get("sig") != signature or not data.get("url"):
+            return None
+        from core.library2.provider_adapters import ArtworkProviderResult
+        return ArtworkProviderResult(kind="artist", source=data.get("source") or "",
+                                     provider_entity_id=data.get("id"), url=data["url"])
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _stored_cover_tags(conn, file_id, path, config):
+    """the cover verdict stored for this file, when the file has not changed
+    since it was read: the same size on disk as the row says. ``None`` means
+    read the file.
+
+    a whole pass opened one audio file per album to see whether it carries
+    a cover (hours on a quarter of a million albums, most of the pass),
+    though the tag cache already says so for every file read before.
+    embedding or removing a cover changes the size, so such a file is read
+    again. the folder's cover file is looked up live when it counts."""
+    if conn is None or not file_id or not path:
+        return None
+    try:
+        row = conn.execute("SELECT size, tags_json FROM lib2_track_files WHERE id=?",
+                           (int(file_id),)).fetchone()
+        if not row or row[0] is None:
+            return None
+        stored = json.loads(row[1] or "{}")
+        if not isinstance(stored, dict) or "cover" not in stored:
+            return None
+        import os
+        if os.stat(path).st_size != int(row[0]):
+            return None
+    except Exception:  # noqa: BLE001 - anything unclear: read the file
+        return None
+    tags = {"has_cover_art": bool(stored["cover"])}
+    if (config or {}).get("metadata_enhancement.cover_art_download", True):
+        import os
+        from core.metadata.art_apply import folder_has_cover_sidecar
+        tags["cover_sidecar"] = folder_has_cover_sidecar(os.path.dirname(path))
+    return tags
 
 
 @register_job
@@ -171,6 +269,7 @@ class MissingCoverArtJob(RepairJob):
 
     def scan(self, context: JobContext) -> JobResult:
         result = JobResult()
+        self._artist_photos = {}  # _artist_photo, one run's answers
         settings = self._get_settings(context)
         configured_order = (
             context.config_manager.get("metadata_enhancement.album_art_order")
@@ -185,9 +284,28 @@ class MissingCoverArtJob(RepairJob):
         # bootleg the studio cover
         # any hand-tagged file protects its album, not only the one the album
         # row happens to show (3.6.1's album lock)
-        albums = _drop_hand_tagged_albums(
-            context, active_album_subjects(context.db, context.config_manager))
-        total = len(albums)
+        # a chunk of albums at a time: the whole list of album subjects went
+        # past 6 GB on a 250k-album library. only the album ids are kept
+        # across chunks (the empty-lookup memory prunes by them)
+        keep = _hand_tagged_filter(context)
+        plan = {'total': 0}
+        # a whole-library run judges only the albums that changed since this
+        # job last judged them, and every album once a month (album_changes)
+        changes = getattr(context, 'album_changes', None)
+        chunks = active_album_subject_chunks(
+            context.db, context.config_manager, changes=changes,
+            on_plan=lambda count: plan.update(total=count))
+        seen_ids: list = []
+
+        def _albums():
+            for chunk in chunks:
+                kept = _drop_hand_tagged_albums(context, chunk, keep=keep)
+                seen_ids.extend(subject['album_id'] for subject in kept)
+                yield from kept
+                # the run judged the whole chunk (a stop leaves the generator
+                # here, unresumed): a restart goes on after it
+                if changes is not None:
+                    changes.checked(subject['album_id'] for subject in chunk)
         # Opt-in (#1708): an album no source had art for is not searched again
         # until what is asked changes or the recheck time passes.
         memory = None
@@ -197,26 +315,118 @@ class MissingCoverArtJob(RepairJob):
             except (TypeError, ValueError):
                 recheck_days = 7.0
             memory = EmptyLookupMemory.open(context.db, self.job_id, recheck_days)
+            # artists no source had a photo for, kept apart from the albums
+            # (a whole pass prunes the album keys it did not see)
+            self._artist_memory = EmptyLookupMemory.open(
+                context.db, f"{self.job_id}:artist_photo", recheck_days)
+            # and the photo a source did have: it is only suggested, so the
+            # artist stays photo-less until the suggestion is accepted and
+            # every pass searched for the same photo again
+            self._artist_found = EmptyLookupMemory.open(
+                context.db, f"{self.job_id}:artist_photo_found", recheck_days)
         # The provider clients turn a failed request into an empty result, so
         # the requests are watched: a throttled lookup is not an empty answer.
         watching = watch_lookup_failures() if memory else nullcontext(LookupFailures())
         try:
             with watching as health:
-                finished = self._scan_albums(context, result, albums, source_order, memory, health)
+                self._artist_health = health
+                finished = self._scan_albums(context, result, _albums(), source_order, memory, health,
+                                             total_of=lambda: plan['total'])
                 if finished and settings.get('include_artists', True):
                     self._scan_artists(context, result)
-            if memory and finished and whole_library_run(context):
+            if (memory and finished and whole_library_run(context)
+                    and (changes is None or changes.album_count is None)):
                 # only a scan that saw every album may forget the missing ones,
-                # and a run in one library saw that library's albums only
-                memory.prune(str(subject['album_id']) for subject in albums)
+                # and a run in one library saw that library's albums only. a
+                # changed-albums run, or the rest of a whole pass, saw a part
+                memory.prune(str(album_id) for album_id in seen_ids)
         finally:
             if memory:
                 memory.close()
+            for attr in ('_artist_memory', '_artist_found'):
+                kept = self.__dict__.pop(attr, None)
+                if kept:
+                    kept.close()
+            self.__dict__.pop('_artist_health', None)
+        total = plan['total']
         if context.update_progress:
             context.update_progress(total, total)
         return result
 
-    def _scan_albums(self, context, result, albums, source_order, memory, health):
+    def _artist_photo(self, subject):
+        """a photo for an artist that has none, asked once per run: the same
+        searches ran again for every album of the artist (a DJ with a thousand
+        albums, a thousand identical lookups across every source). an artist
+        no source had a photo for is remembered too: the next run asks again"""
+        cache = self.__dict__.setdefault('_artist_photos', {})
+        key = (subject.get("artist_id") or subject.get("artist_name") or "",
+               tuple(sorted((subject.get("artist_source_ids") or {}).items())))
+        if key in cache:
+            return cache[key]
+        # with remember_empty_lookups on, an artist no source had a photo for
+        # is not asked again until the recheck time passes, across restarts
+        # too: after a restart every photo-less artist was searched again, at
+        # one MusicBrainz request a second (16 albums/min instead of ~150)
+        artist_memory = self.__dict__.get('_artist_memory')
+        memory_key = str(key[0])
+        memory_sig = repr(key[1])
+        if artist_memory and artist_memory.recently_empty(memory_key, memory_sig):
+            cache[key] = None
+            return None
+        found = self.__dict__.get('_artist_found')
+        kept = _kept_artist_photo(found.recent(memory_key) if found else None, memory_sig)
+        if kept is not None:
+            cache[key] = kept
+            return kept
+        health = self.__dict__.get('_artist_health')
+        failures_before = getattr(health, 'count', 0)
+        from core.library2.provider_adapters import fetch_artwork_url
+        artist_result = fetch_artwork_url(
+            "artist",
+            artist_name=subject.get("artist_name") or "",
+            source_ids=subject.get("artist_source_ids") or {},
+        )
+        if artist_result is None:
+            # no provider id reaches this artist: search by name, as 3.6.1 did
+            url, source = _artist_art_by_name(subject.get("artist_name"))
+            if url:
+                from core.library2.provider_adapters import ArtworkProviderResult
+                artist_result = ArtworkProviderResult(
+                    kind="artist", source=source, provider_entity_id=None, url=url)
+        cache[key] = artist_result
+        if found is not None:
+            if artist_result is not None:
+                found.remember(memory_key, json.dumps({
+                    "sig": memory_sig, "source": artist_result.source,
+                    "id": artist_result.provider_entity_id, "url": artist_result.url}))
+            else:
+                found.forget(memory_key)
+        if artist_memory:
+            if artist_result is not None:
+                artist_memory.forget(memory_key)
+            elif getattr(health, 'count', 0) == failures_before:
+                # a throttled or failed request is not "no photo"
+                artist_memory.remember(memory_key, memory_sig)
+        return artist_result
+
+    def _scan_albums(self, context, result, albums, source_order, memory, health, total_of=None):
+        # one connection for the stored tag reads (_stored_cover_tags)
+        try:
+            conn = context.db._get_connection()
+        except Exception:  # noqa: BLE001 - no connection: every file is read
+            conn = None
+        try:
+            return self._scan_album_list(context, result, albums, source_order, memory, health,
+                                         total_of=total_of, conn=conn)
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("closing the stored tag connection failed: %s", exc)
+
+    def _scan_album_list(self, context, result, albums, source_order, memory, health,
+                         total_of=None, conn=None):
         import os
 
         from core.library2.paths import resolve_lib2_path
@@ -224,18 +434,35 @@ class MissingCoverArtJob(RepairJob):
         from core.library2.tag_cache import observe_file_tags
         from core.library2.validation import artwork_checks
 
-        complete, flagged = set(), set()
+        complete, flagged, closed = set(), set(), set()
         for index, subject in enumerate(albums):
             if context.check_stop() or (index % 10 == 0 and context.wait_if_paused()):
                 return False
             if memory and index % 25 == 0:
                 memory.commit()
+                for attr in ('_artist_memory', '_artist_found'):
+                    if self.__dict__.get(attr):
+                        self.__dict__[attr].commit()
+            # closed as the run goes: kept to the end of a whole pass (hours on
+            # a large library), every close was lost to a restart while the
+            # pass itself resumed after the albums already judged
+            if index and index % _RESOLVE_EVERY == 0:
+                closing = complete - flagged - closed
+                _resolve_complete(context.db, self.job_id, closing)
+                closed |= closing
+            # the bar moves while the run works, not only at its end
+            if index % 25 == 0 and context.update_progress and total_of is not None:
+                total = total_of()
+                context.update_progress(index, max(total, index))
             result.scanned += 1
             raw_path = str(subject.get("rep_path") or "")
             resolved = raw_path if os.path.isfile(raw_path) else resolve_lib2_path(
                 raw_path, config_manager=context.config_manager,
             )
-            tags = observe_file_tags(context.db, subject['file_id'], resolved, context.config_manager, self.job_id) if resolved else {}
+            tags = (_stored_cover_tags(conn, subject.get('file_id'), resolved, context.config_manager)
+                    if resolved else {})
+            if tags is None:
+                tags = observe_file_tags(context.db, subject['file_id'], resolved, context.config_manager, self.job_id)
             if tags.get('error'):
                 result.errors += 1
                 continue
@@ -292,18 +519,9 @@ class MissingCoverArtJob(RepairJob):
             # #2169: an artist photo is only suggested for an artist with no
             # photo at all. offering one beside a photo they have put avatars
             # in a cover tool, often the same picture twice
-            artist_result = None if _has_photo(subject.get("artist_image")) else fetch_artwork_url(
-                "artist",
-                artist_name=subject.get("artist_name") or "",
-                source_ids=subject.get("artist_source_ids") or {},
-            )
-            if artist_result is None and not _has_photo(subject.get("artist_image")):
-                # no provider id reaches this artist: search by name, as 3.6.1 did
-                url, source = _artist_art_by_name(subject.get("artist_name"))
-                if url:
-                    from core.library2.provider_adapters import ArtworkProviderResult
-                    artist_result = ArtworkProviderResult(
-                        kind="artist", source=source, provider_entity_id=None, url=url)
+            artist_result = None
+            if not _has_photo(subject.get("artist_image")):
+                artist_result = self._artist_photo(subject)
             details = {
                 "album_id": f"lib2:{subject['album_id']}",
                 "library_owner_id": subject.get("owner_profile_id"),
@@ -362,7 +580,7 @@ class MissingCoverArtJob(RepairJob):
                     result.findings_skipped_dedup += 1
         # an album listed twice (one row per library) closes only when no
         # row of it is missing anything
-        _resolve_complete(context.db, self.job_id, complete - flagged)
+        _resolve_complete(context.db, self.job_id, complete - flagged - closed)
         return True
 
     def _scan_artists(self, context, result) -> None:
@@ -487,6 +705,12 @@ class MissingCoverArtJob(RepairJob):
 
     def estimate_scope(self, context: JobContext) -> int:
         try:
-            return len(active_album_subjects(context.db, context.config_manager))
+            # the plan's light id query, not the whole list of subjects
+            count = {'n': 0}
+            chunks = active_album_subject_chunks(context.db, context.config_manager, chunk_albums=1,
+                                                 on_plan=lambda n: count.update(n=n))
+            next(chunks, None)
+            chunks.close()
+            return count['n']
         except Exception:
             return 0

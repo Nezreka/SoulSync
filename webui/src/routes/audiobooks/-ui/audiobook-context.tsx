@@ -17,7 +17,13 @@ import type {
   AudiobookWishlistCounts,
 } from '../-audiobooks.types';
 
-import { addToWishlist, fetchWishlist, removeFromWishlist, requestBook } from '../-audiobooks.api';
+import {
+  addToWishlist,
+  fetchWishlist,
+  type HouseholdBook,
+  removeFromWishlist,
+  requestBook,
+} from '../-audiobooks.api';
 
 /**
  * Sample playback, shared by every /audiobooks/* route.
@@ -45,6 +51,8 @@ export interface AudiobookContextValue {
   isWishlistBusy: (asin: string) => boolean;
   /** True when this profile asked an admin for the book and is waiting (#2188). */
   isRequested: (asin: string) => boolean;
+  /** an admin: someone else already asked for or wants this book (#2636) */
+  householdFor: (asin: string) => HouseholdBook | undefined;
   /**
    * Add or remove; returns the state it ended up in. The narrator mode only
    * applies when adding — removing needs no question.
@@ -83,13 +91,16 @@ export function AudiobookProvider({ children }: { children: ReactNode }) {
   const [wishlisted, setWishlisted] = useState<Set<string>>(() => new Set());
   const [wishlistCounts, setWishlistCounts] = useState<AudiobookWishlistCounts>(EMPTY_COUNTS);
   const [requested, setRequested] = useState<Set<string>>(() => new Set());
+  const [household, setHousehold] = useState<Record<string, HouseholdBook>>({});
   const [busy, setBusy] = useState<Set<string>>(() => new Set());
 
   const refreshWishlist = useCallback(async () => {
     const view = await fetchWishlist();
+    if (view.failed) return; // keep what we knew (#2603)
     setWishlisted(new Set(view.items.map((item) => item.asin)));
     setWishlistCounts(view.counts);
     setRequested(new Set(view.requested));
+    setHousehold(view.household ?? {});
   }, []);
 
   useEffect(() => {
@@ -99,6 +110,7 @@ export function AudiobookProvider({ children }: { children: ReactNode }) {
   const isWishlisted = useCallback((asin: string) => wishlisted.has(asin), [wishlisted]);
   const isWishlistBusy = useCallback((asin: string) => busy.has(asin), [busy]);
   const isRequested = useCallback((asin: string) => requested.has(asin), [requested]);
+  const householdFor = useCallback((asin: string) => household[asin], [household]);
 
   /** Ask first (#2188): the heart files a request for an admin instead */
   const askForBook = useCallback(
@@ -228,6 +240,7 @@ export function AudiobookProvider({ children }: { children: ReactNode }) {
       isWishlisted,
       isWishlistBusy,
       isRequested,
+      householdFor,
       toggleWishlist,
       wishlistCounts,
       refreshWishlist,
@@ -242,6 +255,7 @@ export function AudiobookProvider({ children }: { children: ReactNode }) {
       isWishlisted,
       isWishlistBusy,
       isRequested,
+      householdFor,
       toggleWishlist,
       wishlistCounts,
       refreshWishlist,

@@ -3,14 +3,18 @@
 from __future__ import annotations
 
 import json
+import pickle
 import re
+import sqlite3
 import threading
+import time
+import functools
 from dataclasses import dataclass
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, Optional
 
 from core.metadata import normalize_image_url
 from core.metadata.artwork import is_internal_image_host, is_soulsync_image_url
-from core.wishlist.reporting import build_wishlist_stats_payload
+from core.wishlist.reporting import count_wishlist_tracks_by_category
 from core.wishlist.selection import prepare_wishlist_tracks_for_display
 from core.wishlist.service import get_wishlist_service
 from core.wishlist.state import get_wishlist_cycle as _get_wishlist_cycle
@@ -241,10 +245,154 @@ def get_wishlist_count(runtime: WishlistRouteRuntime) -> tuple[Dict[str, Any], i
         return {"error": str(exc)}, 500
 
 
-def get_wishlist_stats(runtime: WishlistRouteRuntime) -> tuple[Dict[str, Any], int]:
-    """Return wishlist statistics for the UI."""
+# the counts behind /api/wishlist/stats, per profile (#2603). on a big wishlist
+# they take a while, and the page, its live poll and the downloads page all
+# ask: one read answers everyone asking at once, and it's reused while the
+# rows are unchanged. "unchanged" covers more than their count and newest id
+# (#2707): a retry, a new failure, a fixed match or an upgrade mark moves the
+# retry total, the newest attempt or a column's summed length, all read
+# without parsing any json. the photos the page asks for a chunk at a time
+# read the whole wishlist again every time the reuse ran out
+_STATS_TTL_S = 60.0
+_stats_lock = threading.Lock()
+_stats_cache: Dict[tuple, tuple] = {}     # (db, profile) -> (at, fingerprint, tracks)
+_stats_inflight: Dict[tuple, threading.Event] = {}
+
+
+def _rows_fingerprint(service, profile_id: int) -> Optional[tuple]:
+    """what the profile's wishlist rows look like (count, newest id, retry
+    total, newest attempt, summed lengths), or None"""
+    database = getattr(service, "database", None)
+    connect = getattr(database, "_get_connection", None)
+    if not callable(connect):
+        return None
     try:
-        raw_tracks = get_wishlist_service().get_wishlist_tracks_for_download(profile_id=runtime.profile_id)
+        with connect() as conn:
+            try:
+                row = conn.execute(
+                    "SELECT COUNT(*), COALESCE(MAX(id), 0), TOTAL(retry_count), MAX(last_attempted), "
+                    "TOTAL(length(spotify_data)), TOTAL(length(failure_reason)), TOTAL(length(source_info)) "
+                    "FROM wishlist_tracks WHERE profile_id = ?", (profile_id,)).fetchone()
+            except sqlite3.OperationalError:  # a table without those columns
+                row = conn.execute("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM wishlist_tracks "
+                                   "WHERE profile_id = ?", (profile_id,)).fetchone()
+        return tuple(row) if row else None
+    except Exception:  # noqa: BLE001 - no fingerprint: read it fresh
+        return None
+
+
+def _shared_read(kind: str, profile_id: int, read: Any) -> list:
+    """one read of a profile's wishlist rows, shared (#2603, #2615).
+
+    ``kind`` names what is read (the stats' rows, the page's rows). everyone
+    asking at once waits for one reader, and the answer is reused for a few
+    seconds while the rows are unchanged (their count and newest id), so
+    switching Albums / Singles or the live poll don't read it all again. a
+    change made through these routes forgets it straight away
+    (:func:`forget_wishlist_reads`). callers get their own copy.
+    """
+    service = get_wishlist_service()
+    # the db file, not the object: an object's id is reused once it's freed
+    database = getattr(service, "database", None)
+    where = getattr(database, "database_path", None) or getattr(database, "path", None)
+    if where is None:
+        return read(service)
+    key = (str(where), profile_id, kind)
+    while True:
+        print_ = _rows_fingerprint(service, profile_id)
+        with _stats_lock:
+            hit = _stats_cache.get(key)
+            if (hit and print_ is not None and hit[1] == print_
+                    and time.monotonic() - hit[0] < _STATS_TTL_S):
+                snapshot = hit[2]
+                break
+            snapshot = None
+            waiting = _stats_inflight.get(key)
+            if waiting is None:
+                mine = _stats_inflight[key] = threading.Event()
+                break
+        # someone is reading it now: wait for theirs. a reader that failed
+        # leaves no cache, so the loop reads it itself
+        waiting.wait(timeout=120)
+    if snapshot is not None:
+        # each caller gets its own copy. the rows are kept pickled: one
+        # C-level load per caller, where a deepcopy of a 20k-row wishlist in
+        # and out of the cache took seconds of every request (#2649)
+        return pickle.loads(snapshot)
+    try:
+        tracks = read(service)
+        with _stats_lock:
+            frozen = None
+            if print_ is not None:
+                try:
+                    frozen = pickle.dumps(tracks, protocol=pickle.HIGHEST_PROTOCOL)
+                except Exception:  # noqa: BLE001 - rows that won't pickle are read fresh
+                    frozen = None
+            if frozen is not None:
+                _stats_cache[key] = (time.monotonic(), print_, frozen)
+            else:
+                _stats_cache.pop(key, None)
+        return tracks
+    finally:
+        with _stats_lock:
+            _stats_inflight.pop(key, None)
+        mine.set()
+
+
+def forget_wishlist_reads(profile_id: Optional[int] = None) -> None:
+    """drop the shared reads (one profile's, or all): the rows just changed"""
+    with _stats_lock:
+        for key in list(_stats_cache):
+            if profile_id is None or key[1] == profile_id:
+                _stats_cache.pop(key, None)
+
+
+def _forgets_reads(fn):
+    """a route that changes the wishlist forgets the shared reads after it"""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            forget_wishlist_reads()
+    return wrapper
+
+
+def _counted_tracks(profile_id: int) -> list:
+    def read(service):
+        counted = getattr(service, "get_wishlist_tracks_for_count", None)
+        return (counted(profile_id=profile_id) if callable(counted)
+                else service.get_wishlist_tracks_for_download(profile_id=profile_id))
+    return _shared_read("count", profile_id, read)
+
+
+def _display_tracks(profile_id: int) -> list:
+    def read(service):
+        try:
+            return service.get_wishlist_tracks_for_download(profile_id=profile_id, slim=True)
+        except TypeError:  # a service without the slim read
+            return service.get_wishlist_tracks_for_download(profile_id=profile_id)
+    return _shared_read("display", profile_id, read)
+
+
+def _category_counts(profile_id: int) -> Dict[str, int]:
+    """{singles, albums, total} for the stats, shared like the rows were.
+    sqlite counts them out of the json (#2706); a service that can't, or a
+    database without json functions, counts the rows as before."""
+    service = get_wishlist_service()
+    if callable(getattr(service, "count_wishlist_by_category", None)):
+        counts = _shared_read("counts", profile_id,
+                              lambda svc: svc.count_wishlist_by_category(profile_id=profile_id))
+        if counts is not None:
+            return counts
+    return count_wishlist_tracks_by_category(_counted_tracks(profile_id))
+
+
+def get_wishlist_stats(runtime: WishlistRouteRuntime, *, light: bool = False) -> tuple[Dict[str, Any], int]:
+    """Return wishlist statistics for the UI. ``light`` leaves out the
+    counts: the page's live poll only asks whether a run is going (#2706)."""
+    try:
+        counts = None if light else _category_counts(int(runtime.profile_id or 1))
         next_run_in_seconds = runtime.get_next_run_seconds("process_wishlist") if runtime.get_next_run_seconds else 0
         is_processing = runtime.is_wishlist_actually_processing()
         current_cycle = _get_wishlist_cycle(runtime.get_music_database)
@@ -257,12 +405,12 @@ def get_wishlist_stats(runtime: WishlistRouteRuntime) -> tuple[Dict[str, Any], i
                 and batch.get("phase") not in ["complete", "error", "cancelled"]
             )
 
-        payload = build_wishlist_stats_payload(
-            raw_tracks,
-            next_run_in_seconds=next_run_in_seconds,
-            is_auto_processing=is_processing,
-            current_cycle=current_cycle,
-        )
+        payload = {
+            **(counts or {}),
+            "next_run_in_seconds": next_run_in_seconds,
+            "is_auto_processing": is_processing,
+            "current_cycle": current_cycle,
+        }
         payload["active_batches"] = active_batches
         return payload, 200
     except Exception as exc:
@@ -338,13 +486,23 @@ def _needs_image_fix(url: str | None) -> bool:
     media-server URL by `normalize_image_url`."""
     if not url or not isinstance(url, str):
         return False
-    if is_soulsync_image_url(url):
+    # only a url with /api/ in it can be one of soulsync's own; a wishlist
+    # holds tens of thousands of cdn urls, each parsed twice before (#2649)
+    if '/api/' in url and is_soulsync_image_url(url):
         return False
     if url.startswith('/') and not url.startswith('//'):
         return True
     if url.startswith('http://') or url.startswith('https://'):
-        return is_internal_image_host(url)
+        scheme, _, rest = url.partition('://')
+        host = rest.split('/', 1)[0].split('?', 1)[0].split('#', 1)[0]
+        return _host_is_internal(scheme + '://' + host)
     return False
+
+
+@functools.lru_cache(maxsize=4096)
+def _host_is_internal(origin: str) -> bool:
+    """is_internal_image_host for one scheme://host, asked once per host"""
+    return is_internal_image_host(origin + '/')
 
 
 # How many bind parameters one lookup may use. SQLite's compiled-in limit is
@@ -479,7 +637,7 @@ def _lib2_artists_by_name(conn, names: list[str]) -> dict[str, tuple[int, Any]]:
 
 
 def _enrich_wishlist_images(
-    tracks: list[dict[str, Any]], db: Any,
+    tracks: list[dict[str, Any]], db: Any, *, artists: bool = True,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Make wishlist art browser-renderable using the library data we already have.
 
@@ -559,6 +717,10 @@ def _enrich_wishlist_images(
 
     artist_images: dict[str, str] = {}
     artist_fallbacks: dict[str, str] = {}
+    if not artists:
+        # the covers only (#2690): the artist photos are their own request
+        # now, for the artists on screen (artist_images_for_names)
+        artist_names, album_artist_names, lib2_track_ids = set(), set(), []
     if not artist_names and not album_artist_names and not lib2_album_rows:
         return artist_images, artist_fallbacks
 
@@ -581,6 +743,8 @@ def _enrich_wishlist_images(
             except Exception as exc:  # noqa: BLE001
                 logger.debug("Could not backfill Library wishlist covers: %s", exc)
 
+            if not artists:
+                return artist_images, artist_fallbacks
             artist_id_by_track = (
                 _lib2_artist_ids_for_tracks(conn, sorted(set(lib2_track_ids)))
                 if lib2_track_ids else {}
@@ -634,11 +798,43 @@ def _enrich_wishlist_images(
     return artist_images, artist_fallbacks
 
 
+# artist names one artist-images request may ask for (#2690)
+ARTIST_IMAGES_MAX_NAMES = 300
+
+
+def artist_images_for_names(runtime: WishlistRouteRuntime, names: list) -> tuple[Dict[str, Any], int]:
+    """the artist photo map of /api/wishlist/tracks for some artists only
+    (#2690): the page asks for the artists on screen, a chunk at a time,
+    while the list is already up. the same resolution (the wishlist rows'
+    own Library-v2 track -> artist edge, else the name), over just their rows"""
+    try:
+        wanted = {str(n).strip().casefold() for n in (names or [])[:ARTIST_IMAGES_MAX_NAMES]
+                  if str(n or '').strip()}
+        if not wanted:
+            return {"success": True, "artist_images": {}, "artist_images_fallback": {}}, 200
+        from core.wishlist.selection import wishlist_track_names
+        rows = [t for t in _display_tracks(int(runtime.profile_id or 1))
+                if any(n.casefold() in wanted for n in wishlist_track_names(t)[1::2] if n)]
+        photos, fallbacks = _enrich_wishlist_images(rows, runtime.get_music_database())
+        return {"success": True,
+                "artist_images": {k: v for k, v in photos.items() if k in wanted},
+                "artist_images_fallback": {k: v for k, v in fallbacks.items() if k in wanted}}, 200
+    except Exception as exc:  # noqa: BLE001 - photos are decoration
+        runtime.logger.error("Error getting wishlist artist images: %s", exc)
+        return {"success": False, "error": str(exc)}, 500
+
+
 def get_wishlist_tracks(
     runtime: WishlistRouteRuntime,
     *,
     category: str | None = None,
     limit: int | None = None,
+    offset: int = 0,
+    q: str | None = None,
+    failing: bool = False,
+    artist: str | None = None,
+    compact: bool = False,
+    images: bool = True,
 ) -> tuple[Dict[str, Any], int]:
     """Return wishlist tracks for the modal UI.
 
@@ -655,26 +851,34 @@ def get_wishlist_tracks(
     try:
         db = runtime.get_music_database()
 
-        raw_tracks = get_wishlist_service().get_wishlist_tracks_for_download(profile_id=runtime.profile_id)
-        prepared = prepare_wishlist_tracks_for_display(raw_tracks, category=category, limit=limit)
+        raw_tracks = _display_tracks(int(runtime.profile_id or 1))
+        prepared = prepare_wishlist_tracks_for_display(
+            raw_tracks, category=category, limit=limit, offset=offset, q=q, failing=failing,
+            artist=artist)
 
         # Rows the API drops are reported, not just logged. The production
         # report saw `/api/wishlist/count` = 614 and this endpoint = 611 with
         # no way to tell which stage ate the difference; `hidden_rows` names it
         # in the response itself so the next such gap explains itself.
         stored_rows = len(raw_tracks)
-        hidden_rows = stored_rows - len(prepared["tracks"]) if not (category or limit) else 0
+        hidden_rows = (stored_rows - len(prepared["tracks"])
+                       if not (category or limit or offset or q or failing or artist) else 0)
         if prepared["duplicates_found"] > 0:
             runtime.logger.warning(
                 "[API-Wishlist-Tracks] Hid %s duplicate track id(s) during sanitization",
                 prepared["duplicates_found"],
             )
 
-        # Make library-sourced art renderable + supply artist photos (see _enrich_wishlist_images).
-        artist_images, artist_fallbacks = _enrich_wishlist_images(prepared["tracks"], db)
+        # Make library-sourced art renderable + supply artist photos (see
+        # _enrich_wishlist_images; the rows are this request's own copy)
+        tracks = prepared["tracks"]
+        artist_images, artist_fallbacks = _enrich_wishlist_images(tracks, db, artists=images)
+        if compact:
+            from core.wishlist.selection import compact_wishlist_track
+            tracks = [compact_wishlist_track(t) for t in tracks]
 
         payload: Dict[str, Any] = {
-            "tracks": prepared["tracks"],
+            "tracks": tracks,
             "total": prepared["total"],
             "artist_images": artist_images,
             # The CDN stand-in a client paints while a cold local build runs —
@@ -684,6 +888,9 @@ def get_wishlist_tracks(
             "stored_rows": stored_rows,
             "hidden_rows": hidden_rows,
             "duplicates_found": prepared["duplicates_found"],
+            # the page this is (#2690): total counts every match
+            "offset": int(offset or 0),
+            "returned": len(tracks),
         }
         if category:
             runtime.logger.info(
@@ -700,6 +907,7 @@ def get_wishlist_tracks(
         return {"error": str(exc)}, 500
 
 
+@_forgets_reads
 def clear_wishlist(runtime: WishlistRouteRuntime) -> tuple[Dict[str, Any], int]:
     """Clear the wishlist and cancel active wishlist batches."""
     try:
@@ -746,6 +954,7 @@ def clear_wishlist(runtime: WishlistRouteRuntime) -> tuple[Dict[str, Any], int]:
         return {"success": False, "error": str(exc)}, 500
 
 
+@_forgets_reads
 def remove_track_from_wishlist(
     runtime: WishlistRouteRuntime,
     spotify_track_id: str | None,
@@ -797,6 +1006,7 @@ def remove_track_from_wishlist(
         return {"success": False, "error": str(exc)}, 500
 
 
+@_forgets_reads
 def remove_album_from_wishlist(
     runtime: WishlistRouteRuntime,
     *,
@@ -888,6 +1098,7 @@ def _primary_artist_name(spotify_data: Dict[str, Any]) -> str:
     return ""
 
 
+@_forgets_reads
 def remove_artist_from_wishlist(
     runtime: WishlistRouteRuntime,
     artist_name: str,
@@ -946,6 +1157,7 @@ def remove_artist_from_wishlist(
         return {"success": False, "error": str(exc)}, 500
 
 
+@_forgets_reads
 def remove_batch_from_wishlist(
     runtime: WishlistRouteRuntime,
     spotify_track_ids,
@@ -1036,6 +1248,7 @@ def _bulk_results(ids, outcomes):
     return {"success": False, "results": results}, 207
 
 
+@_forgets_reads
 def bulk_wishlist_action(runtime: WishlistRouteRuntime, action, track_ids, *,
                          start_batch=None) -> tuple[Dict[str, Any], int]:
     """Apply one bulk action to the selected wishlist tracks.
@@ -1177,6 +1390,7 @@ def _client_source_context(source_context: Any) -> Dict[str, Any]:
     return context
 
 
+@_forgets_reads
 def add_album_track_to_wishlist(
     runtime: WishlistRouteRuntime,
     *,

@@ -34,3 +34,15 @@ def test_profile_list_NOT_exposed_pre_auth():
 def test_key_authed_public_api_allowed():
     assert blocked('/api/v1/search', 'GET', require_login=True, authenticated=False) is False
     assert blocked('/api/v1/api-keys-internal', 'GET', require_login=True, authenticated=False) is True
+
+
+def test_signed_stream_routes_allowed_unauthenticated():
+    # A player fetching a signed stream URL has no session to sign in
+    # with: the ?ct= token is its credential, and the route checks it.
+    for p in ('/api/player/cast-stream/movie/5',
+              '/api/player/cast-hls/movie/5/index.m3u8',
+              '/api/player/token-stream/movie/5', '/api/player/token-transcode/movie/5'):
+        assert blocked(p, 'GET', require_login=True, authenticated=False) is False
+    # reads only: a write to one stays blocked
+    assert blocked('/api/player/token-stream/movie/5', 'POST',
+                   require_login=True, authenticated=False) is True

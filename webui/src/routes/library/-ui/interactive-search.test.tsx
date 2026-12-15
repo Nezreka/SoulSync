@@ -1063,4 +1063,152 @@ describe('library v2 interactive grab', () => {
     ).toBeDisabled();
     expect(queryClient.getQueryState(staleAlbumKey)?.isInvalidated).toBe(true);
   }, 10_000);
+
+  it('retries a failed download task in its batch via /download-candidate', async () => {
+    const searches: unknown[] = [];
+    const retries: unknown[] = [];
+    const onClose = vi.fn();
+    server.use(
+      http.get('/api/search/sources', () =>
+        HttpResponse.json({
+          mode: 'soulseek',
+          sources: [{ name: 'soulseek', display_name: 'Soulseek' }],
+        }),
+      ),
+      http.post('/api/search', async ({ request }) => {
+        searches.push(await request.json());
+        return HttpResponse.json({
+          target: { title: 'Lost Forever', album: 'Utopia', artists: ['Travis Scott'] },
+          queries: ['Travis Scott Lost Forever'],
+          results: [
+            {
+              result_type: 'album',
+              source: 'usenet',
+              username: 'usenet',
+              filename: '',
+              title: 'Utopia Full Album',
+              artist: 'Travis Scott',
+              size: 1000,
+            },
+            {
+              result_type: 'track',
+              source: 'soulseek',
+              username: 'alice',
+              filename: 'Travis Scott/Lost Forever.flac',
+              title: 'Lost Forever',
+              artist: 'Travis Scott',
+              album: 'Utopia',
+              quality: 'flac',
+              bitrate: 1411,
+              size: 32_000_000,
+            },
+          ],
+        });
+      }),
+      http.post('/api/downloads/task/task-42/download-candidate', async ({ request }) => {
+        retries.push(await request.json());
+        return HttpResponse.json({ success: true });
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <InteractiveSearchModal
+          canWrite
+          initialQuery="Travis Scott Lost Forever"
+          downloadTaskId="task-42"
+          onClose={onClose}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(searches).toEqual([{ source: 'soulseek', download_task_id: 'task-42' }]),
+    );
+    expect(await screen.findByRole('button', { name: 'Album result' })).toBeDisabled();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(retries).toHaveLength(1));
+    expect(retries[0]).toMatchObject({
+      username: 'alice',
+      filename: 'Travis Scott/Lost Forever.flac',
+      quality_check: true,
+      skip_acoustid: false,
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('grabs a wrong-song wishlist track via /api/wishlist/inspect/download and blocks whole releases', async () => {
+    const searches: unknown[] = [];
+    const grabs: unknown[] = [];
+    const onClose = vi.fn();
+    server.use(
+      http.get('/api/search/sources', () =>
+        HttpResponse.json({
+          mode: 'soulseek',
+          sources: [{ name: 'soulseek', display_name: 'Soulseek' }],
+        }),
+      ),
+      http.post('/api/search', async ({ request }) => {
+        searches.push(await request.json());
+        return HttpResponse.json({
+          results: [
+            {
+              result_type: 'track',
+              source: 'torrent',
+              username: 'torrent',
+              filename: 'ssc1-tok',
+              title: 'Dead or Alive (Torrent)',
+              artist: 'Lil Yee',
+              quality: 'flac',
+              size: 20_000_000,
+            },
+            {
+              result_type: 'track',
+              source: 'soulseek',
+              username: 'bob',
+              filename: 'Lil Yee/Dead or Alive.flac',
+              title: 'Dead or Alive',
+              artist: 'Lil Yee',
+              quality: 'flac',
+              size: 25_000_000,
+            },
+          ],
+        });
+      }),
+      http.post('/api/wishlist/inspect/download', async ({ request }) => {
+        grabs.push(await request.json());
+        return HttpResponse.json({ success: true });
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <InteractiveSearchModal
+          canWrite
+          initialQuery="Lil Yee Dead or Alive"
+          wishlistTrackId="sp-1"
+          onClose={onClose}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(searches).toEqual([{ source: 'soulseek', wishlist_track_id: 'sp-1' }]),
+    );
+    expect(await screen.findByRole('button', { name: 'Whole release' })).toBeDisabled();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(grabs).toHaveLength(1));
+    expect(grabs[0]).toMatchObject({
+      track_id: 'sp-1',
+      candidate: expect.objectContaining({
+        username: 'bob',
+        filename: 'Lil Yee/Dead or Alive.flac',
+      }),
+      quality_check: true,
+      skip_acoustid: false,
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

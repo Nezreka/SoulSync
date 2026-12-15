@@ -16,11 +16,22 @@ const VIDEO_SUBPAGE = 'video-automations';
  * setting it hands the screen to the video shell's own host.
  */
 export const VIDEO_BUILDING_CLASS = 'vauto-building';
+/**
+ * On the body while the games builder is open. video-side.css holds
+ * #webui-react-root at display:block !important on data-side="games" unless
+ * this class is present, so setting it hands the screen cleanly to the shared
+ * #automations-page builder host until it closes.
+ */
+export const GAMES_BUILDING_CLASS = 'gauto-building';
 
 type ShowBuilder = (automationId?: number) => unknown;
 
-function showKey(side: AutomationsSide): 'showAutomationBuilder' | 'showVideoAutomationBuilder' {
-  return side === 'video' ? 'showVideoAutomationBuilder' : 'showAutomationBuilder';
+function showKey(
+  side: AutomationsSide,
+): 'showAutomationBuilder' | 'showVideoAutomationBuilder' | 'showGamesAutomationBuilder' {
+  if (side === 'video') return 'showVideoAutomationBuilder';
+  if (side === 'games') return 'showGamesAutomationBuilder';
+  return 'showAutomationBuilder';
 }
 
 /** Give the screen to the vanilla container that holds this side's builder. */
@@ -36,6 +47,9 @@ function showVanilla(side: AutomationsSide) {
     document.body.classList.add(VIDEO_BUILDING_CLASS);
     return;
   }
+  if (side === 'games') {
+    document.body.classList.add(GAMES_BUILDING_CLASS);
+  }
   document.getElementById(ROUTER_ROOT_ID)?.classList.remove('active');
   document.getElementById(LEGACY_PAGE_ID)?.classList.add('active');
 }
@@ -49,6 +63,9 @@ function showReact(side: AutomationsSide) {
       ?.querySelector<HTMLElement>(`.video-subpage[data-video-subpage="${VIDEO_SUBPAGE}"]`);
     if (page) page.hidden = true;
     return;
+  }
+  if (side === 'games') {
+    document.body.classList.remove(GAMES_BUILDING_CLASS);
   }
   document.getElementById(LEGACY_PAGE_ID)?.classList.remove('active');
   document.getElementById(ROUTER_ROOT_ID)?.classList.add('active');

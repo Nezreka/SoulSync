@@ -132,15 +132,19 @@ function ReportIssueModal({
 
   const createMutation = useMutation({
     mutationFn: async (values: ReportIssueFormValues) =>
-      createIssue({
-        entity_type: payload.entityType,
-        entity_id: String(payload.entityId),
-        category: values.category,
-        title: values.title,
-        description: values.description,
-        // members don't pick priority, the admin does when triaging
-        priority: isAdmin ? values.priority : undefined,
-      }),
+      createIssue(
+        {
+          entity_type: payload.entityType,
+          entity_id: String(payload.entityId),
+          category: values.category,
+          title: values.title,
+          description: values.description,
+          // members don't pick priority, the admin does when triaging
+          priority: isAdmin ? values.priority : undefined,
+        },
+        // a game's report goes to the games side's issues
+        payload.entityType === 'game' ? 'games' : 'music',
+      ),
     onSuccess: (result) => {
       const toast = createIssueToast(result);
       notify(toast.message, toast.type);

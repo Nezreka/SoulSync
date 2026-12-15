@@ -106,9 +106,35 @@ class TrackNumberRepairJob(RepairJob):
         dry_run = bool(settings.get('dry_run', True))
         scope_artist = get_scope_artist(context)
         scope_key = scope_artist.casefold() if scope_artist else None
+        # a chunk of whole albums at a time: every rule below is per album,
+        # and the whole library's subjects at once don't fit on a big library
+        from core.library2.maintenance_subjects import active_file_subject_chunks
+        from core.repair_jobs.base import get_scope_file_paths
+        allowed = get_scope_file_paths(context)
+        if allowed is not None and not allowed:
+            return result
+        progress = {'total': None}
+        reads = [MAX_FILE_READS]
+        for everything in active_file_subject_chunks(
+                context.db, context.config_manager, allowed_paths=allowed,
+                on_plan=lambda files: progress.update(total=files), read=active_file_subjects,
+                changes=getattr(context, "album_changes", None)):
+            if self._scan_albums(context, everything, result, settings, threshold, similarity,
+                                 dry_run, scope_key, reads, progress):
+                return result
+            # this chunk's albums are judged: a run cut short after this
+            # point goes on from the next chunk
+            changes = getattr(context, "album_changes", None)
+            if changes is not None:
+                changes.checked({s.get('album_id') for s in everything})
+        return result
+
+    def _scan_albums(self, context: JobContext, everything: List[Dict[str, Any]], result: JobResult,
+                     settings: dict, threshold: int, similarity: float, dry_run: bool,
+                     scope_key, reads: list, progress: dict) -> bool:
+        """One chunk of whole albums; True when the run was stopped."""
         # one hand-tagged file keeps its whole album: renumbering the rest
         # against a service's tracklist would split the release the user typed
-        everything = active_file_subjects(context.db, context.config_manager)
         kept = drop_hand_tagged(context, everything)
         kept_ids = {id(row) for row in kept}
         hand_albums = {int(row['album_id']) for row in everything if id(row) not in kept_ids}
@@ -120,12 +146,14 @@ class TrackNumberRepairJob(RepairJob):
         by_album: Dict[int, List[Dict[str, Any]]] = {}
         for subject in subjects:
             by_album.setdefault(int(subject['album_id']), []).append(subject)
-        total = len(subjects)
-        reads = [MAX_FILE_READS]
+        if progress['total'] is None:
+            total = len(subjects)
+        else:
+            total = progress['total']
 
         for album_id, files in by_album.items():
             if context.check_stop() or context.wait_if_paused():
-                return result
+                return True
             result.scanned += len(files)
             try:
                 with closing(context.db._get_connection()) as conn:
@@ -152,8 +180,8 @@ class TrackNumberRepairJob(RepairJob):
                 self._file_finding(context, plan, result,
                                    reorganize=bool(settings.get('reorganize_files', True)))
             if context.update_progress:
-                context.update_progress(result.scanned, total)
-        return result
+                context.update_progress(result.scanned, max(total, result.scanned))
+        return False
 
     def _file_finding(self, context: JobContext, plan: Dict[str, Any], result: JobResult, *,
                       reorganize: bool = True) -> None:

@@ -982,6 +982,23 @@
       "asked": "15",
       "shows": ["wishlist.ignore_ttl_days"]
     },
+    "#wishlist-release-filter": {
+      "sel": "#wishlist-release-filter",
+      "kind": "radiogroup",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "all",
+      "to": "watchlist",
+      "saves": {
+        "settings": {
+          "wishlist": {
+            "auto_release_filter": "watchlist"
+          }
+        }
+      },
+      "asked": "watchlist",
+      "shows": ["wishlist.auto_release_filter"]
+    },
     "#music-seed-ratio": {
       "sel": "#music-seed-ratio",
       "kind": "number",
@@ -3872,6 +3889,24 @@
       "asked": "live",
       "shows": ["library.watch_root_modes./app/Transfer"]
     },
+    "#best-copy": {
+      "sel": "#best-copy",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "requests": [
+          {
+            "method": "PUT",
+            "url": "/api/library/best-copy",
+            "body": "{\"enabled\":true}"
+          }
+        ]
+      },
+      "asked": true
+    },
     "#staging-path": {
       "sel": "#staging-path",
       "kind": "text",
@@ -4372,7 +4407,7 @@
           {
             "method": "POST",
             "url": "/api/video/import/folder/settings",
-            "body": "{\"path\":\"/media/import-guard\",\"auto\":true}"
+            "body": "{\"path\":\"/media/import-guard\",\"auto\":true,\"adopt\":false}"
           }
         ]
       },
@@ -4392,11 +4427,30 @@
           {
             "method": "POST",
             "url": "/api/video/import/folder/settings",
-            "body": "{\"path\":\"/media/import\",\"auto\":false}"
+            "body": "{\"path\":\"/media/import\",\"auto\":false,\"adopt\":false}"
           }
         ]
       },
       "asked": false,
+      "showsEndpoint": "/api/video/import/folder/settings"
+    },
+    "#video-adopt-client": {
+      "sel": "#video-adopt-client",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "requests": [
+          {
+            "method": "POST",
+            "url": "/api/video/import/folder/settings",
+            "body": "{\"path\":\"/media/import\",\"auto\":true,\"adopt\":true}"
+          }
+        ]
+      },
+      "asked": true,
       "showsEndpoint": "/api/video/import/folder/settings"
     },
     "#video-movies-path": {
@@ -10658,6 +10712,108 @@
       "asked": "guard-secret",
       "shows": ["seerr_compat.seerr_api_key"]
     },
+    "#rmab-enabled": {
+      "sel": "#rmab-enabled",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "readmeabook": {
+            "enabled": true
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["readmeabook.enabled"]
+    },
+    "#rmab-url": {
+      "sel": "#rmab-url",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "http://guard.example:4321",
+      "saves": {
+        "settings": {
+          "readmeabook": {
+            "url": "http://guard.example:4321"
+          }
+        }
+      },
+      "asked": "http://guard.example:4321",
+      "shows": ["readmeabook.url"]
+    },
+    "#rmab-token": {
+      "sel": "#rmab-token",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "guard-secret",
+      "saves": {
+        "settings": {
+          "readmeabook": {
+            "api_token": "guard-secret"
+          }
+        }
+      },
+      "asked": "guard-secret",
+      "shows": ["readmeabook.api_token"]
+    },
+    "#rmab-unmatched": {
+      "sel": "#rmab-unmatched",
+      "kind": "select",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "hold",
+      "to": "profile",
+      "saves": {
+        "settings": {
+          "readmeabook": {
+            "unmatched": "profile"
+          }
+        }
+      },
+      "asked": "profile",
+      "shows": ["readmeabook.unmatched"]
+    },
+    "#rmab-take-searching": {
+      "sel": "#rmab-take-searching",
+      "kind": "checkbox",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": false,
+      "to": true,
+      "saves": {
+        "settings": {
+          "readmeabook": {
+            "take_searching": true
+          }
+        }
+      },
+      "asked": true,
+      "shows": ["readmeabook.take_searching"]
+    },
+    "#rmab-interval": {
+      "sel": "#rmab-interval",
+      "kind": "number",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "60",
+      "to": "61",
+      "saves": {
+        "settings": {
+          "readmeabook": {
+            "interval_seconds": 61
+          }
+        }
+      },
+      "asked": "61",
+      "shows": ["readmeabook.interval_seconds"]
+    },
     "#imgcache-max-mb": {
       "sel": "#imgcache-max-mb",
       "kind": "number",
@@ -14010,6 +14166,12 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#stg-pill-connections-games": {
+      "id": "stg-pill-connections-games",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#stg-server-card \"Test server\"": {
       "label": "Test server",
       "anchor": "stg-server-card",
@@ -14508,6 +14670,13 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#dlchain-tabs \"Games\"": {
+      "label": "Games",
+      "anchor": "dlchain-tabs",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#test-all-sources-btn": {
       "id": "test-all-sources-btn",
       "count": 1,
@@ -14862,6 +15031,13 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#stg-libdl-filter \"Games\"": {
+      "label": "Games",
+      "anchor": "stg-libdl-filter",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#libdl-card-music \"Configure Music\"": {
       "label": "Configure Music",
       "anchor": "libdl-card-music",
@@ -14900,6 +15076,27 @@
     "#libdl-card-video_library-2 \"Edit policies\"": {
       "label": "Edit policies",
       "anchor": "libdl-card-video_library-2",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#libdl-card-games \"Configure Games download sources\"": {
+      "label": "Configure Games download sources",
+      "anchor": "libdl-card-games",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#libdl-card-games \"Folders\"": {
+      "label": "Folders",
+      "anchor": "libdl-card-games",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#libdl-card-games \"Edit policies\"": {
+      "label": "Edit policies",
+      "anchor": "libdl-card-games",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
@@ -14967,6 +15164,13 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#stg-behaviour-kind \"Games\"": {
+      "label": "Games",
+      "anchor": "stg-behaviour-kind",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#stg-behaviour-shared \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-behaviour-shared",
@@ -14984,14 +15188,14 @@
     "#stg-behaviour-shared \"Edit\"": {
       "label": "Edit",
       "anchor": "stg-behaviour-shared",
-      "count": 3,
+      "count": 4,
       "sides": ["music", "video"],
       "scenario": "music"
     },
     "#stg-behaviour-music \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-behaviour-music",
-      "count": 13,
+      "count": 14,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -15005,6 +15209,27 @@
     "#version-mismatch-min-count-row \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "version-mismatch-min-count-row",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#wishlist-release-filter \"Everything\"": {
+      "label": "Everything",
+      "anchor": "wishlist-release-filter",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#wishlist-release-filter \"My Watchlist rules\"": {
+      "label": "My Watchlist rules",
+      "anchor": "wishlist-release-filter",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#wishlist-release-filter \"Pick\"": {
+      "label": "Pick",
+      "anchor": "wishlist-release-filter",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
@@ -16138,10 +16363,17 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#stg-library-folders-kind \"Games\"": {
+      "label": "Games",
+      "anchor": "stg-library-folders-kind",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#stg-library-folders-music \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-library-folders-music",
-      "count": 7,
+      "count": 8,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -16360,7 +16592,7 @@
     "#folders-video-panel \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "folders-video-panel",
-      "count": 5,
+      "count": 6,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -16529,6 +16761,13 @@
       "sides": ["music", "video"],
       "scenario": "music"
     },
+    "#stg-library-naming-kind \"Games\"": {
+      "label": "Games",
+      "anchor": "stg-library-naming-kind",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
     "#path-preview-scenarios \"Standard\"": {
       "label": "Standard",
       "anchor": "path-preview-scenarios",
@@ -16676,6 +16915,13 @@
     },
     "#stg-library-tags-kind \"Video\"": {
       "label": "Video",
+      "anchor": "stg-library-tags-kind",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-library-tags-kind \"Games\"": {
+      "label": "Games",
       "anchor": "stg-library-tags-kind",
       "count": 1,
       "sides": ["music", "video"],
@@ -17012,6 +17258,13 @@
     },
     "#stg-library-import-kind \"Video\"": {
       "label": "Video",
+      "anchor": "stg-library-import-kind",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#stg-library-import-kind \"Games\"": {
+      "label": "Games",
       "anchor": "stg-library-import-kind",
       "count": 1,
       "sides": ["music", "video"],
@@ -17608,7 +17861,7 @@
     "#stg-view-advanced-api \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-view-advanced-api",
-      "count": 6,
+      "count": 10,
       "sides": ["music", "video"],
       "scenario": "music"
     },
@@ -17635,6 +17888,12 @@
     },
     "#seerr-compat-test-btn": {
       "id": "seerr-compat-test-btn",
+      "count": 1,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#rmab-test-btn": {
+      "id": "rmab-test-btn",
       "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"

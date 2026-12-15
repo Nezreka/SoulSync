@@ -272,6 +272,8 @@ export interface FileActions {
   onUpgrade?: (f: LibraryFile) => void;
   /** a show's file can be handed to another episode */
   onReassign?: (f: LibraryFile) => void;
+  /** one copy of a movie to another library or drive, the others stay (#2656) */
+  onMoveCopy?: (f: LibraryFile) => void;
 }
 
 function fileMenu(f: LibraryFile, a: FileActions): ActionMenuItem[] {
@@ -308,6 +310,15 @@ function fileMenu(f: LibraryFile, a: FileActions): ActionMenuItem[] {
           ? 'Already named by your template'
           : undefined,
       onSelect: () => a.onRename(f),
+    });
+  }
+  if (a.canManage && a.onMoveCopy) {
+    items.push({
+      key: 'move-copy',
+      label: 'Move this copy…',
+      disabled: !reachable,
+      title: !reachable ? "SoulSync can't reach this file" : undefined,
+      onSelect: () => a.onMoveCopy?.(f),
     });
   }
   if (a.canManage && a.onReassign) {
@@ -528,7 +539,13 @@ function FileCard({
           ) : (
             <div className={s.status} data-tone="warn">
               <span className={s.statusDot} aria-hidden="true" />
-              <span>Your template names it {f.naming.expected_name ?? 'differently'}</span>
+              <span>
+                {f.naming.change === 'folder' ||
+                f.naming.change === 'both' ||
+                f.naming.change === 'case'
+                  ? namingChangeText(f)
+                  : `Your template names it ${f.naming.expected_name ?? 'differently'}`}
+              </span>
               {actions.canManage ? (
                 <button type="button" className={s.linkBtn} onClick={() => actions.onRename(f)}>
                   Rename
@@ -593,6 +610,41 @@ export function FileCards({
   );
 }
 
+/** what a rename to the template changes, in words: the part of the path
+ * under the library folder that differs, so two equal file names never
+ * leave you guessing (#2658). */
+export function namingChangeText(f: LibraryFile): string | undefined {
+  const n = f.naming;
+  if (!n) return undefined;
+  const cur = n.current_rel;
+  const want = n.expected_rel;
+  const dir = (p: string) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/') + 1) : './');
+  if (cur && want) {
+    if (n.change === 'folder')
+      return `Moves from folder “${dir(cur)}” to “${dir(want)}”. The file name stays.`;
+    if (n.change === 'case')
+      return `Only the letter case or a character's spelling differs: “${cur}” becomes “${want}”.`;
+    if (n.change === 'both') return `“${cur}” becomes “${want}”.`;
+  }
+  return n.expected_name ? `Would become “${n.expected_name}”.` : undefined;
+}
+
+/** the TMDB id the title carries has no page there any more (#2662) */
+function goneIdIssue(
+  kind: TitleKind,
+  tmdbId: number,
+  canManage: boolean,
+  onFix: () => void,
+): Issue {
+  return {
+    key: 'match-gone',
+    tone: 'warn',
+    title: `TMDB no longer has this ${kind === 'movie' ? 'movie' : 'show'}`,
+    detail: `Its TMDB id ${tmdbId} has no page there now, so its details can’t refresh. Artwork and details stay as they are until you pick the right title.`,
+    action: canManage ? { label: 'Fix match', onClick: onFix } : undefined,
+  };
+}
+
 /* ── shared action handlers ───────────────────────────────────────────────── */
 
 export function useFileActions(reload: () => void, kind: TitleKind, titleId: number) {
@@ -603,7 +655,7 @@ export function useFileActions(reload: () => void, kind: TitleKind, titleId: num
       const ok = await confirm({
         title: 'Rename to your template?',
         message: want
-          ? `“${f.filename}” becomes “${want}”. Subtitles and sidecars move with it, and nothing is overwritten.`
+          ? `${f.naming?.change && f.naming.change !== 'name' ? namingChangeText(f) : `“${f.filename}” becomes “${want}”.`} Subtitles and sidecars move with it, and nothing is overwritten.`
           : `“${f.filename}” is renamed to your naming template.`,
         confirmText: 'Rename',
       });
@@ -732,7 +784,9 @@ function FreshLine({ fresh }: { fresh: ReturnType<typeof useFreshness> }) {
       ? 'Not checked'
       : state.notes?.server
         ? 'Media server not reached'
-        : 'Up to date';
+        : state.notes?.metadata
+          ? 'Details not refreshed'
+          : 'Up to date';
   return (
     <span className={s.fresh} title={state ? lines.join('\n') : undefined}>
       <span className={s.freshDot} data-busy={busy || undefined} aria-hidden="true" />
@@ -826,6 +880,7 @@ function MovieView({
   const fresh = useFreshness('movie', data.id, reload);
   const [copies, setCopies] = useState(false);
   const [aiSubs, setAiSubs] = useState(false);
+  const [movingCopy, setMovingCopy] = useState<LibraryFile | null>(null);
   const [busy, setBusy] = useState(false);
   const best = data.files.find((f) => f.best) ?? data.files[0];
   const q = data.quality;
@@ -840,6 +895,7 @@ function MovieView({
       : undefined,
     onUpgrade: b.manualSearch ? () => b.manualSearch?.('movie') : undefined,
     onAiSubtitles: () => setAiSubs(true),
+    onMoveCopy: data.files.length > 1 ? (f) => setMovingCopy(f) : undefined,
   };
 
   const upgrade = async () => {
@@ -896,6 +952,11 @@ function MovieView({
       detail: 'A grab for this movie is on its way. It shows here when it lands.',
     });
   }
+  if (data.identity.tmdb_id && data.identity.match_status === 'review') {
+    issues.push(
+      goneIdIssue('movie', data.identity.tmdb_id, data.can_manage, () => setFixing(true)),
+    );
+  }
   if (!data.identity.tmdb_id) {
     issues.push({
       key: 'match',
@@ -937,9 +998,7 @@ function MovieView({
       key: 'naming',
       tone: 'info',
       title: `${plural(drifted.length, 'file')} not named by your template`,
-      detail: drifted[0]?.naming?.expected_name
-        ? `Would become “${drifted[0].naming.expected_name}”.`
-        : undefined,
+      detail: drifted[0] ? namingChangeText(drifted[0]) : undefined,
       action: data.can_manage
         ? {
             label: drifted.length === 1 ? 'Rename' : 'Rename all',
@@ -1049,6 +1108,14 @@ function MovieView({
           </span>
         </div>
         <FileCards files={data.files} actions={actions} label="File" />
+        {movingCopy ? (
+          <MoveTitleDialog
+            kind="movie"
+            id={data.id}
+            fileIds={[movingCopy.id]}
+            onClose={() => setMovingCopy(null)}
+          />
+        ) : null}
       </section>
 
       {data.files.length ? (
@@ -1262,6 +1329,9 @@ function ShowView({
       title: `${plural(moving, 'episode')} downloading now`,
       detail: 'Each one shows its progress on its own row below.',
     });
+  }
+  if (tmdb && data.identity.match_status === 'review') {
+    issues.push(goneIdIssue('show', tmdb, data.can_manage, () => setFixing(true)));
   }
   if (!tmdb) {
     issues.push({

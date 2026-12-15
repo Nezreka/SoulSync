@@ -1267,7 +1267,10 @@ async function cleanupWishlistOverview() {
         if (result.success) {
             const removedCount = result.removed_count || 0;
 
-            if (removedCount > 0) {
+            if (result.remaining_count > 0) {
+                // one run is bounded on big wishlists (#2625): the server says what is left
+                showToast(result.message, removedCount > 0 ? 'success' : 'info');
+            } else if (removedCount > 0) {
                 showToast(`Cleanup complete! Removed ${removedCount} tracks that already exist in your library`, 'success');
             } else {
                 showToast('No tracks needed to be removed', 'info');

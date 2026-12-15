@@ -331,6 +331,8 @@ export async function postWishlistCleanup(): Promise<{
   success?: boolean;
   removed_count?: number;
   processed_count?: number;
+  remaining_count?: number;
+  message?: string;
   error?: string;
 }> {
   return readJson(await fetch('/api/wishlist/cleanup', { method: 'POST' }));

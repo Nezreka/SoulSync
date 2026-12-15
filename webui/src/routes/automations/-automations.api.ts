@@ -65,7 +65,7 @@ export function automationsActivityQueryOptions(
     queryKey: [...AUTOMATIONS_QUERY_KEY, 'activity', profileId, side] as const,
     queryFn: () =>
       readJson<AutomationActivity>(
-        apiClient.get('automations/activity', side === 'video' ? { searchParams: { side } } : {}),
+        apiClient.get('automations/activity', side !== 'music' ? { searchParams: { side } } : {}),
       ),
     refetchOnMount: 'always',
     staleTime: 30_000,
@@ -78,7 +78,7 @@ export function automationsOutboxQueryOptions(profileId: number, side: Automatio
     queryKey: [...AUTOMATIONS_QUERY_KEY, 'outbox', profileId, side] as const,
     queryFn: () =>
       readJson<OutboxProblems>(
-        apiClient.get('automations/outbox', side === 'video' ? { searchParams: { side } } : {}),
+        apiClient.get('automations/outbox', side !== 'music' ? { searchParams: { side } } : {}),
       ),
     refetchOnMount: 'always',
     staleTime: 15_000,
@@ -116,9 +116,12 @@ function assertOk(payload: MutationResponse, fallback: string): MutationResponse
   return payload;
 }
 
-export async function toggleAutomation(id: number): Promise<void> {
+/** switch it on or off: the state asked for, so asking again lands the same (#2582) */
+export async function toggleAutomation(id: number, enabled: boolean): Promise<void> {
   assertOk(
-    await readJson<MutationResponse>(apiClient.post(`automations/${id}/toggle`)),
+    await readJson<MutationResponse>(
+      apiClient.post(`automations/${id}/toggle`, { json: { enabled } }),
+    ),
     'Could not toggle the automation',
   );
 }
@@ -167,10 +170,7 @@ export async function bulkToggleAutomations(ids: number[], enabled: boolean): Pr
  * The per-side master pause. Admin-only server-side (403 otherwise), and NOT
  * profile-scoped — it silences the whole side for everyone.
  */
-export async function setAutomationsMaster(
-  side: 'music' | 'video',
-  enabled: boolean,
-): Promise<void> {
+export async function setAutomationsMaster(side: AutomationsSide, enabled: boolean): Promise<void> {
   assertOk(
     await readJson<MutationResponse>(
       apiClient.post('automations/master', { json: { side, enabled } }),
@@ -251,7 +251,13 @@ export function automationBlocksQueryOptions(side: AutomationsSide = 'music') {
     queryKey: [...AUTOMATIONS_QUERY_KEY, 'blocks', side] as const,
     queryFn: () =>
       readJson<AutomationBlocks>(
-        apiClient.get(side === 'video' ? 'video/automations/blocks' : 'automations/blocks'),
+        apiClient.get(
+          side === 'video'
+            ? 'video/automations/blocks'
+            : side === 'games'
+              ? 'games/automations/blocks'
+              : 'automations/blocks',
+        ),
       ),
     staleTime: Infinity,
   });

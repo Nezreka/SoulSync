@@ -151,6 +151,33 @@ describe('everything in one file', () => {
     );
   });
 
+  it('a download being prepared can be cancelled (#2589)', async () => {
+    const state = base();
+    const calls = serve(state);
+    let deleted = 0;
+    server.use(
+      http.delete('*/api/database/bundle/export', () => {
+        deleted += 1;
+        state.export = {
+          ...state.export!,
+          state: 'cancelling',
+          stage: 'Stopping once the database check that is running is done',
+        };
+        return HttpResponse.json({ success: true, discarded: true });
+      }),
+    );
+    window.showToast = vi.fn() as never;
+    render(<WholeBackup shown />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(deleted).toBe(1));
+    expect(await screen.findByText(/Stopping once the database check/)).toBeInTheDocument();
+    // it's gone: the page goes back to offering a download
+    state.export = null;
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull());
+  });
+
   it('the key stays out unless the switch is on, and there is no switch without a key', async () => {
     const state = { ...base(), key_file: false };
     const calls = serve(state);

@@ -8,6 +8,8 @@
  * can't pretend to a guarantee the server doesn't make.
  */
 
+import type { ScanHistory } from '@/routes/dashboard/-dash.library';
+
 /**
  * A known set of values that the server is nonetheless free to extend.
  *
@@ -234,6 +236,8 @@ export interface DatabaseStats {
   last_deep_scan?: string | null;
   /** Drives the "<Plex|Jellyfin|Navidrome> Database Updater" card title. */
   server_source?: string | null;
+  /** when each scan kind last finished for this server (#2721) */
+  scan_history?: ScanHistory | null;
 }
 
 export type DbRefreshType = 'incremental' | 'full' | 'deep';

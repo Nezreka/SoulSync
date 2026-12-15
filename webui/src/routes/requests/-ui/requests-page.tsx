@@ -1,6 +1,6 @@
 import { Menu } from '@base-ui/react/menu';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useNavigate } from '@tanstack/react-router';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import clsx from 'clsx';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -47,6 +47,7 @@ import {
 import {
   REQUEST_TABS,
   type RequestFilters,
+  type RequestItemKind,
   type RequestSortKey,
   applyFiltersAndSort,
   buildRequestItems,
@@ -79,7 +80,7 @@ import {
   tabLabel,
   whoAsked,
 } from '../-requests.helpers';
-import { Route } from '../route';
+import { requestSearchSchema } from '../-requests.types';
 import { AccessRequests } from './access-requests';
 import { ApprovalSettingsDialog } from './approval-settings';
 import { PickQueue, pickItems, type PickItem } from './pick-queue';
@@ -134,8 +135,11 @@ export function alternateApproval(
     : { mode: 'manual', label: 'Approve & pick release' };
 }
 
-export function RequestsPage() {
-  useReactPageShell('requests');
+/** every request (/requests), or one kind's on its own side's page: the
+ *  games side's at /games/requests shows its game requests */
+export function RequestsPage({ only }: { only?: RequestItemKind } = {}) {
+  // the games side's pages sit under its own chrome (the /games route)
+  useReactPageShell(only === 'game' ? 'games' : 'requests');
   const { isAdmin: shellAdmin, profileId } = useProfile();
   // who answers and who sees whose (#2166): admins everything; a moderator
   // answers other people's asks, never their own; see-everyone's shows the
@@ -145,8 +149,9 @@ export function RequestsPage() {
   const answerRights = { isAdmin, moderate: rights.moderate };
   const showNames = isAdmin || rights.seeAll;
   const queryClient = useQueryClient();
-  const navigate = useNavigate({ from: Route.fullPath });
-  const { tab } = Route.useSearch();
+  const navigate = useNavigate();
+  const { tab } = requestSearchSchema.parse(useSearch({ strict: false }));
+  const pagePath = only === 'game' ? '/games/requests' : '/requests';
   const [declining, setDeclining] = useState<RequestItem | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sort, setSort] = useState<RequestSortKey>('requested_desc');
@@ -193,10 +198,10 @@ export function RequestsPage() {
     return () => window.removeEventListener(PROFILE_NOTIFY_EVENT, onNotify);
   }, [queryClient]);
 
-  const items = useMemo(
-    () => (listQuery.data ? buildRequestItems(listQuery.data) : []),
-    [listQuery.data],
-  );
+  const items = useMemo(() => {
+    const all = listQuery.data ? buildRequestItems(listQuery.data) : [];
+    return only ? all.filter((item) => itemKind(item) === only) : all;
+  }, [listQuery.data, only]);
   const tabVisible = useMemo(() => filterRequestItems(items, tab), [items, tab]);
   const visible = useMemo(
     () => applyFiltersAndSort(tabVisible, filters, sort),
@@ -434,7 +439,7 @@ export function RequestsPage() {
   };
 
   const setTab = (next: RequestTab) => {
-    void navigate({ to: Route.fullPath, search: { tab: next }, replace: true });
+    void navigate({ to: pagePath, search: { tab: next } as never, replace: true });
   };
 
   const busy =
@@ -450,7 +455,7 @@ export function RequestsPage() {
       <div className="pgf-page pgf-page--plain">
         <header className={styles.head}>
           <div className={styles.headText}>
-            <h1 className="pgf-title">Requests</h1>
+            <h1 className="pgf-title">{only === 'game' ? 'Game Requests' : 'Requests'}</h1>
             <p className="pgf-status">
               {isAdmin
                 ? 'What your household asked for. Approve once, everyone who asked hears about it.'
@@ -774,7 +779,14 @@ function RequestRow({
   const [showTracks, setShowTracks] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
+  const go = useNavigate();
   const kind = itemKind(item);
+  // a book links to its own page from the request (#2635)
+  const bookAsin =
+    (item.source === 'media-pending' || item.source === 'media-history') &&
+    item.media.kind === 'audiobook'
+      ? item.media.item_key
+      : '';
   const image = itemImage(item);
   const tracks = itemTracks(item);
   const pending = item.status === 'pending';
@@ -817,7 +829,9 @@ function RequestRow({
                       ? '▤'
                       : kind === 'podcast'
                         ? '◉'
-                        : '▶'}
+                        : kind === 'game'
+                          ? '◆'
+                          : '▶'}
             </span>
           )}
         </div>
@@ -888,6 +902,12 @@ function RequestRow({
               Approve
             </Button>
           ) : null}
+          {/* held for a pick: the way there is on the card, not only in the menu (#2634, #2635) */}
+          {item.status === 'awaiting_selection' && onGoPick ? (
+            <Button variant="primary" size="sm" disabled={busy} onClick={onGoPick}>
+              Pick a release
+            </Button>
+          ) : null}
           <Menu.Root>
             <Menu.Trigger className={styles.more} aria-label={`More for ${itemTitle(item)}`}>
               ⋯
@@ -908,9 +928,14 @@ function RequestRow({
                       {alternate.label}
                     </Menu.Item>
                   ) : null}
-                  {item.status === 'awaiting_selection' && onGoPick ? (
-                    <Menu.Item className={styles.menuItem} onClick={onGoPick}>
-                      Pick a release
+                  {bookAsin ? (
+                    <Menu.Item
+                      className={styles.menuItem}
+                      onClick={() =>
+                        void go({ to: '/audiobooks/$asin', params: { asin: bookAsin } })
+                      }
+                    >
+                      View audiobook
                     </Menu.Item>
                   ) : null}
                   {answer ? (

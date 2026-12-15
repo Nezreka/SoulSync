@@ -29,6 +29,10 @@ logger = get_logger("content_filter")
 _NAMED_AGES = {
     "G": 0, "PG": 8, "PG-13": 13, "R": 17, "NC-17": 18, "X": 18,
     "TV-Y": 0, "TV-G": 0, "TV-Y7": 7, "TV-Y7-FV": 7, "TV-PG": 8, "TV-14": 14, "TV-MA": 17,
+    # ESRB and PEGI game ratings (E10+ maps to 8 so PG/E10+ cap lets E10+ through;
+    # T=13 passes PG-13/T cap=14; M=17 passes R/M cap=17; AO=18 requires "any")
+    "EC": 3, "E": 0, "E10": 8, "E10+": 8, "T": 13, "M": 17, "AO": 18, "RP": 18,
+    "PEGI-3": 3, "PEGI-7": 7, "PEGI-12": 12, "PEGI-16": 16, "PEGI-18": 18,
     # a few common non-us words with no number in them
     "U": 0, "ALL": 0, "AL": 0, "TP": 0,
 }

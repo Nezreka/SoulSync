@@ -30,14 +30,65 @@ def _source_ids(row) -> Dict[str, str]:
                                   isrc=data.get("isrc"), upc=data.get("upc"))
 
 
+_PREFETCH_CHUNK = 500
+
+
+def prefetch_album_rows(conn, album_ids: Iterable[int]) -> Dict[int, Dict[str, Any]]:
+    """``{album_id: {'album', 'artist', 'edition'}}``: the rows
+    album_metadata_context reads, for many albums in a few queries.
+
+    a subject enumeration read three rows per album one query at a time
+    (album, artist, default edition): with a busy process every query hands
+    the GIL back and waits for it, and a chunk of 2000 albums took eight
+    minutes, a third of a whole-library cover art pass."""
+    ids = sorted({int(value) for value in album_ids})
+    albums: Dict[int, Any] = {}
+    editions: Dict[int, Any] = {}
+    for start in range(0, len(ids), _PREFETCH_CHUNK):
+        part = ids[start:start + _PREFETCH_CHUNK]
+        marks = ",".join("?" for _ in part)
+        for row in conn.execute(f"SELECT * FROM lib2_albums WHERE id IN ({marks})", part):
+            albums[int(row["id"])] = row
+        # the lowest id first, as the single-row read finds it
+        for row in conn.execute(
+                f"SELECT * FROM lib2_release_editions WHERE release_group_id IN ({marks}) "
+                "AND is_default=1 ORDER BY id", part):
+            editions.setdefault(int(row["release_group_id"]), row)
+    artist_ids = sorted({int(row["primary_artist_id"]) for row in albums.values()
+                         if row["primary_artist_id"] is not None})
+    artists: Dict[int, Any] = {}
+    for start in range(0, len(artist_ids), _PREFETCH_CHUNK):
+        part = artist_ids[start:start + _PREFETCH_CHUNK]
+        marks = ",".join("?" for _ in part)
+        for row in conn.execute(f"SELECT * FROM lib2_artists WHERE id IN ({marks})", part):
+            artists[int(row["id"])] = row
+    out: Dict[int, Dict[str, Any]] = {}
+    for album_id in ids:
+        album = albums.get(album_id)
+        artist_id = album["primary_artist_id"] if album is not None else None
+        out[album_id] = {"album": album,
+                         "artist": artists.get(int(artist_id)) if artist_id is not None else None,
+                         "edition": editions.get(album_id)}
+    return out
+
+
 def album_metadata_context(conn, album_id: int, *, purpose: str,
-                           edition_id: Optional[int] = None) -> Optional[Dict[str, Any]]:
+                           edition_id: Optional[int] = None,
+                           prefetched: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+    """``prefetched``: this album's rows from prefetch_album_rows, read with
+    the rest of its chunk instead of here."""
     validate_metadata_purpose(purpose)
-    row = conn.execute("SELECT * FROM lib2_albums WHERE id=?", (int(album_id),)).fetchone()
+    if prefetched is not None:
+        row = prefetched["album"]
+    else:
+        row = conn.execute("SELECT * FROM lib2_albums WHERE id=?", (int(album_id),)).fetchone()
     if row is None:
         return None
     album = dict(row)
-    artist = conn.execute("SELECT * FROM lib2_artists WHERE id=?", (album["primary_artist_id"],)).fetchone()
+    if prefetched is not None:
+        artist = prefetched["artist"]
+    else:
+        artist = conn.execute("SELECT * FROM lib2_artists WHERE id=?", (album["primary_artist_id"],)).fetchone()
     edition = None
     if edition_id is not None:
         edition = conn.execute("SELECT * FROM lib2_release_editions WHERE id=? AND release_group_id=?",
@@ -45,8 +96,11 @@ def album_metadata_context(conn, album_id: int, *, purpose: str,
     if edition is None:
         # Also a moved track's stale binding to its old album's edition: one
         # such row must not fail every job's subject enumeration.
-        edition = conn.execute("SELECT * FROM lib2_release_editions WHERE release_group_id=? AND is_default=1",
-                               (int(album_id),)).fetchone()
+        if prefetched is not None:
+            edition = prefetched["edition"]
+        else:
+            edition = conn.execute("SELECT * FROM lib2_release_editions WHERE release_group_id=? AND is_default=1",
+                                   (int(album_id),)).fetchone()
     provider = dict(album)
     # A concrete edition owns its identity; the group pin is only the fallback.
     album_ids = _source_ids(edition) if edition is not None else {}
@@ -94,6 +148,11 @@ def track_metadata_contexts(conn, track_ids: Iterable[int], *, purpose: str) -> 
     ids = sorted({int(value) for value in track_ids})
     result = {}
     albums = {}
+    # a credited artist's context, once per artist like the album's: every
+    # track of an artist used to carry its own copy of the artist row, a
+    # million copies on a million-track library. read-only for every reader
+    # (maintenance_subjects._display_subject_fields)
+    artists = {}
     for start in range(0, len(ids), MAX_TRACKS):
         batch = ids[start:start + MAX_TRACKS]
         marks = ','.join('?' for _ in batch)
@@ -133,10 +192,17 @@ def track_metadata_contexts(conn, track_ids: Iterable[int], *, purpose: str) -> 
                                                      edition_id=data.get("edition_id"))
             album = albums[key]
             credited = credits.get(tid)
-            artist_data = dict(credited) if credited is not None else album["artist_metadata"]
-            if credited and purpose != "provider_lookup":
-                artist_data = project_metadata(conn, entity_type="artist", entity_id=credited["id"],
-                                               provider_fields=artist_data)[0]
+            if credited is not None:
+                shared = artists.get(credited["id"])
+                if shared is None:
+                    artist_data = dict(credited)
+                    if purpose != "provider_lookup":
+                        artist_data = project_metadata(conn, entity_type="artist", entity_id=credited["id"],
+                                                       provider_fields=artist_data)[0]
+                    shared = artists[credited["id"]] = (artist_data, _source_ids(credited))
+                artist_data = shared[0]
+            else:
+                artist_data = album["artist_metadata"]
             name = artist_data.get("name") or ""
             # Retag uses artist_name for ALBUMARTIST and track_artist for ARTIST.
             # Preserve that existing write contract; lookup/display use the lead credit.
@@ -146,7 +212,7 @@ def track_metadata_contexts(conn, track_ids: Iterable[int], *, purpose: str) -> 
                         artist_id=credited["id"] if credited else album["artist_id"],
                         album_artist_id=album["artist_id"], album_artist_name=album["artist_name"],
                         track_source_ids=_source_ids(row), album_source_ids=album["album_source_ids"],
-                        artist_source_ids=_source_ids(credited) if credited else album["artist_source_ids"],
+                        artist_source_ids=shared[1] if credited else album["artist_source_ids"],
                         album_artist_source_ids=album["artist_source_ids"],
                         album_metadata=album, artist_metadata=artist_data,
                         canonical_locked=album["canonical_locked"], metadata_purpose=purpose)

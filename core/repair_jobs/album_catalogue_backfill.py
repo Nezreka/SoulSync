@@ -86,7 +86,7 @@ class AlbumCatalogueBackfillJob(RepairJob):
             # does not tell the edition: totals and numbers are judged there.
             from core.library2.editions import sync_edition_facts
             with closing(context.db._get_connection()) as conn:
-                sync_edition_facts(conn)
+                sync_edition_facts(conn, commit=conn.commit, should_stop=context.check_stop)
                 conn.commit()
         except Exception as exc:  # noqa: BLE001 - never blocks the catalogue pass
             logger.warning('Edition facts sync failed: %s', exc)

@@ -1,7 +1,10 @@
+import { useNavigate } from '@tanstack/react-router';
+
 import { usePermMode } from '@/platform/shell/my-permissions';
 
 import type { AudiobookItem } from '../-audiobooks.types';
 
+import { householdWords } from '../-audiobooks.api';
 import { useAudiobookContext } from './audiobook-context';
 import styles from './audiobooks-page.module.css';
 
@@ -32,7 +35,9 @@ const HEART_PATH =
  * id, not an ASIN, and wishlisting one would store a row nothing could search.
  */
 export function AudiobookWishlistButton({ book, variant = 'icon' }: AudiobookWishlistButtonProps) {
-  const { isWishlisted, isWishlistBusy, isRequested, toggleWishlist } = useAudiobookContext();
+  const { isWishlisted, isWishlistBusy, isRequested, householdFor, toggleWishlist } =
+    useAudiobookContext();
+  const navigate = useNavigate();
   // Ask first for books (#2188): the heart asks an admin instead of wishing
   const asks = usePermMode('books') === 'ask';
 
@@ -40,6 +45,10 @@ export function AudiobookWishlistButton({ book, variant = 'icon' }: AudiobookWis
 
   const wanted = isWishlisted(book.asin);
   const requested = !wanted && asks && isRequested(book.asin);
+  // an admin: someone else already asked for it or wants it (#2636). the
+  // button says so and leads there, never a second acquisition of it
+  const other = !wanted && !requested ? householdFor(book.asin) : undefined;
+  const elsewhere = other ? householdWords(other) : null;
   const busy = isWishlistBusy(book.asin) || requested;
   // a wished book is grabbed by the wishlist pass, so adding is a download:
   // hidden for a profile that can't get books (body[data-books-get=none]), like
@@ -62,7 +71,7 @@ export function AudiobookWishlistButton({ book, variant = 'icon' }: AudiobookWis
         : 'Add to wishlist';
 
   const icon =
-    wanted || requested ? (
+    wanted || requested || elsewhere ? (
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d={HEART_PATH} fill="currentColor" />
       </svg>
@@ -71,6 +80,31 @@ export function AudiobookWishlistButton({ book, variant = 'icon' }: AudiobookWis
         <path d={HEART_PATH} fill="none" stroke="currentColor" strokeWidth="1.8" />
       </svg>
     );
+
+  if (elsewhere) {
+    const go = () => void navigate({ to: elsewhere.to });
+    return variant === 'full' ? (
+      <button type="button" className={styles.wishlistFull} onClick={go} aria-pressed={true}>
+        {icon}
+        {elsewhere.label}
+      </button>
+    ) : (
+      <button
+        type="button"
+        className={styles.wishlistIcon}
+        onClick={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          go();
+        }}
+        aria-pressed={true}
+        aria-label={elsewhere.label}
+        title={elsewhere.label}
+      >
+        {icon}
+      </button>
+    );
+  }
 
   if (variant === 'full') {
     return (

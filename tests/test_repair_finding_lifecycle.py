@@ -580,6 +580,69 @@ def test_a_dismissal_fingerprinted_the_old_way_still_holds(worker, tmp_path):
     assert _file_finding(worker, song) is False
 
 
+def _stored_with_device(worker, song, dev, status):
+    """a row as the code before #2677 stored it: the inode plus a device number"""
+    import hashlib
+    details = json.loads(_rows(worker)[-1][3])
+    payload = {k: v for k, v in details.items() if not k.startswith('_')}
+    identity = {"ino": os.stat(song).st_ino, "dev": dev}
+    payload["_file_stat"] = identity
+    details["_dedup_fingerprint"] = hashlib.sha256(json.dumps(
+        payload, sort_keys=True, separators=(',', ':'), default=str).encode()).hexdigest()
+    details["_file_identity"] = identity
+    worker.db._conn.execute("UPDATE repair_findings SET status=?, details_json=? WHERE id=?",
+                            (status, json.dumps(details), _rows(worker)[-1][0]))
+    worker.db._conn.commit()
+
+
+def test_a_dismissal_survives_a_remount_that_changes_the_device_number(worker, tmp_path):
+    """#2677: zfs gives a dataset a new device number on every mount, and the
+    fingerprint carried it, so 583 dismissals came back after one reboot"""
+    song = tmp_path / "song.flac"
+    song.write_bytes(b"audio")
+    _file_finding(worker, song)
+    _stored_with_device(worker, song, dev=46, status='dismissed')  # mounted as 46 then
+    assert _file_finding(worker, song) is False                      # a different device now
+    assert [r[1] for r in _rows(worker)] == ['dismissed']
+    assert json.loads(_rows(worker)[0][3])["_file_identity"]["dev"] == 46  # the dismissal is kept as it was
+
+
+def test_a_finding_a_remount_already_brought_back_returns_to_dismissed(worker, tmp_path):
+    song = tmp_path / "song.flac"
+    song.write_bytes(b"audio")
+    _file_finding(worker, song)
+    _stored_with_device(worker, song, dev=46, status='dismissed')
+    worker.db._conn.execute(
+        "INSERT INTO repair_findings (job_id, finding_type, severity, status, entity_type,"
+        " entity_id, file_path, title, description, details_json)"
+        " SELECT job_id, finding_type, severity, 'pending', entity_type, entity_id, file_path,"
+        " title, description, details_json FROM repair_findings")
+    worker.db._conn.commit()
+    _stored_with_device(worker, song, dev=50, status='pending')  # refiled after the remount
+    assert _file_finding(worker, song) is False
+    assert [r[1] for r in _rows(worker)] == ['dismissed', 'dismissed']
+
+
+def test_new_rows_leave_the_device_number_out(worker, tmp_path):
+    song = tmp_path / "song.flac"
+    song.write_bytes(b"audio")
+    _file_finding(worker, song)
+    assert json.loads(_rows(worker)[0][3])["_file_identity"] == {"ino": os.stat(song).st_ino}
+
+
+def test_a_replaced_file_beside_a_remount_era_dismissal_still_surfaces(worker, tmp_path):
+    song = tmp_path / "song.flac"
+    song.write_bytes(b"old")
+    _file_finding(worker, song)
+    _stored_with_device(worker, song, dev=46, status='dismissed')
+    keep = tmp_path / "keep.flac"
+    os.link(song, keep)
+    replacement = tmp_path / "new.flac"
+    replacement.write_bytes(b"a new download")
+    os.replace(replacement, song)
+    assert _file_finding(worker, song) is True
+
+
 # --- #2005: the unreachable-library question, through the real fix path ------
 
 def _ask_unreachable(worker):

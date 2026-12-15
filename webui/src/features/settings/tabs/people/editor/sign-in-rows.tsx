@@ -155,3 +155,94 @@ export function ProfileKeysRow({ profileId }: { profileId: number }) {
     </>
   );
 }
+
+type Personal = {
+  mode: 'personal' | 'all';
+  tracks: number;
+  by_reason: Record<string, number>;
+  played_days: number;
+};
+
+const REASONS: Record<string, string> = {
+  acquired: 'asked for',
+  liked: 'liked',
+  playlist: 'in playlists',
+  played: 'played lately',
+};
+
+/** what a profile on the shared library sees (#2652): every track, or
+ *  only its own (asked for, liked, in its playlists, played lately). the
+ *  files stay one pool; this is what the profile is shown */
+export function PersonalLibraryRow({ profileId }: { profileId: number }) {
+  const [data, setData] = useState<Personal | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let live = true;
+    fetch(`/api/profiles/${profileId}/personal-library`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: Personal | null) => live && setData(d))
+      .catch(() => {
+        /* the row still offers the switch */
+      });
+    return () => {
+      live = false;
+    };
+  }, [profileId]);
+
+  async function setMode(mode: 'personal' | 'all') {
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/profiles/${profileId}/personal-library`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode }),
+      });
+      const d = (await r.json().catch(() => ({}))) as Personal & { error?: string };
+      if (r.ok) {
+        setData(d);
+        say(
+          mode === 'personal'
+            ? 'They now see only their own music. Their set fills in within a minute.'
+            : 'They see the whole shared library again.',
+          'success',
+        );
+      } else {
+        say(d.error || "Couldn't save that", 'error');
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const reasons = data
+    ? Object.entries(data.by_reason)
+        .map(([k, n]) => `${n} ${REASONS[k] ?? k}`)
+        .join(', ')
+    : '';
+  return (
+    <div className={styles.row}>
+      <div className={styles.rowText}>
+        <div className={styles.rowTitle} id={`pe-personal-${profileId}`}>
+          What they see
+        </div>
+        <div className={styles.rowDesc}>
+          {data?.mode === 'personal'
+            ? `Only their own music: ${data.tracks.toLocaleString()} songs${reasons ? ` (${reasons})` : ''}. What they asked for, liked, keep in playlists or played in the last ${data.played_days} days. Files stay shared.`
+            : 'The whole shared library.'}
+        </div>
+      </div>
+      <div className={styles.rowCtl}>
+        <select
+          className={styles.select}
+          aria-labelledby={`pe-personal-${profileId}`}
+          value={data?.mode ?? 'all'}
+          disabled={busy}
+          onChange={(e) => void setMode(e.target.value as 'personal' | 'all')}
+        >
+          <option value="all">Whole library</option>
+          <option value="personal">Only their own music</option>
+        </select>
+      </div>
+    </div>
+  );
+}

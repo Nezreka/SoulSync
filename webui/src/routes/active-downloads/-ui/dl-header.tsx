@@ -14,7 +14,7 @@ import { DlMore } from './dl-parts';
 
 // ── the side switch ───────────────────────────────────────────────────────
 
-export type DownloadsMedia = 'music' | 'video';
+export type DownloadsMedia = 'music' | 'video' | 'games';
 
 export interface DownloadsMediaState {
   media: DownloadsMedia;
@@ -66,6 +66,22 @@ const VideoIcon = (
     <path d="M7 4v16M17 4v16M2 12h20" />
   </svg>
 );
+const GamesIcon = (
+  <svg
+    width="15"
+    height="15"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <rect x="2" y="6" width="20" height="12" rx="4" />
+    <path d="M6 12h4M8 10v4M15 11h.01M18 13h.01" />
+  </svg>
+);
 
 function MediaSwitch({ ctx }: { ctx: DownloadsMediaState }) {
   const side = (media: DownloadsMedia, label: string, icon: React.ReactNode) => {
@@ -96,6 +112,7 @@ function MediaSwitch({ ctx }: { ctx: DownloadsMediaState }) {
     <div className="dlh-switch" role="tablist" aria-label="Downloads media">
       {side('music', 'Music', MusicIcon)}
       {side('video', 'Video', VideoIcon)}
+      {side('games', 'Games', GamesIcon)}
     </div>
   );
 }
@@ -374,6 +391,7 @@ export function DlHeader({
               <button
                 key={chip.value}
                 type="button"
+                data-own-size=""
                 className={`dlh-chip${filter === chip.value ? ' dlh-chip-on' : ''}${chip.count ? '' : ' dlh-chip-zero'}${chip.bad && chip.count ? ' dlh-chip-bad' : ''}`}
                 data-filter={chip.value}
                 aria-pressed={filter === chip.value}

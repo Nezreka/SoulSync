@@ -149,14 +149,14 @@ def list_automations():
 @bp.route('/api/automations/master', methods=['GET'])
 @requires_any(*_ROUTE_PERMS)
 def get_automations_master():
-    """The per-side global pause state ({music: bool, video: bool}).
+    """The per-side global pause state ({music: bool, video: bool, games: bool}).
     It gates whether ANY automation runs on that side — individual enabled
     flags are untouched, so un-pausing restores exactly what the user had."""
     try:
         from core.automation_engine import AutomationEngine
         return jsonify({side: (automation_engine.master_enabled(side) if automation_engine
                                else AutomationEngine.MASTER_DEFAULTS[side])
-                        for side in ('music', 'video')})
+                        for side in ('music', 'video', 'games')})
     except Exception as e:
         logger.error(f"Error reading automations master state: {e}")
         return jsonify({"error": str(e)}), 500
@@ -170,8 +170,8 @@ def set_automations_master():
     try:
         data = request.get_json(silent=True) or {}
         side = (data.get('side') or '').strip().lower()
-        if side not in ('music', 'video'):
-            return jsonify({"success": False, "error": "side must be music or video"}), 400
+        if side not in ('music', 'video', 'games'):
+            return jsonify({"success": False, "error": "side must be music, video, or games"}), 400
         if automation_engine is None:
             return jsonify({"success": False, "error": "Automation engine unavailable"}), 503
         enabled = bool(data.get('enabled'))
@@ -321,7 +321,10 @@ def toggle_automation_endpoint(automation_id):
         refused = _refused([automation_id], _auto_access.may_change) or _rows_refused([automation_id])
         if refused:
             return refused
-        body, status = _auto_api.toggle_automation(get_database(), automation_engine, automation_id)
+        # the state the page wants, so a retry after a slow answer can't flip it back (#2582)
+        want = (request.get_json(silent=True) or {}).get('enabled')
+        body, status = _auto_api.toggle_automation(get_database(), automation_engine, automation_id,
+                                                   want if isinstance(want, bool) else None)
         return jsonify(body), status
     except Exception as e:
         logger.error(f"Error toggling automation: {e}")
@@ -363,7 +366,8 @@ def get_automation_progress():
 def get_automations_activity():
     """The last 24 hours by automation and the last week by day, for one side."""
     try:
-        side = 'video' if request.args.get('side') == 'video' else 'music'
+        raw_side = (request.args.get('side') or '').strip().lower()
+        side = raw_side if raw_side in ('video', 'games') else 'music'
         profile_id = session.get('profile_id', 1)
         return jsonify(_auto_api.get_activity(get_database(), profile_id, side=side))
     except Exception as e:
@@ -485,7 +489,8 @@ def get_notification_outbox():
     with the reason. an admin sees everyone's, a member their own."""
     try:
         from core.notify.outbox import get_outbox
-        side = 'video' if request.args.get('side') == 'video' else 'music'
+        raw_side = (request.args.get('side') or '').strip().lower()
+        side = raw_side if raw_side in ('video', 'games') else 'music'
         who = None if is_admin_request() else get_current_profile_id()
         return jsonify(get_outbox().problems(side, profile_id=who))
     except Exception as e:

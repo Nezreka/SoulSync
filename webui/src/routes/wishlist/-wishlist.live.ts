@@ -20,21 +20,26 @@ export interface LiveWishlistState {
   batchId: string | null;
 }
 
-async function readProcessing(): Promise<{
+/**
+ * `counts` asks for the totals too. Idle, the poll only needs to know whether
+ * a run started, and the light answer skips counting a big wishlist every 5s
+ * (#2706); while a run goes, the total shows tracks landing.
+ */
+async function readProcessing(counts: boolean): Promise<{
   processing: boolean;
-  total: number;
+  total: number | null;
   batchId: string | null;
 }> {
   let processing = false;
-  let total = 0;
+  let total: number | null = null;
   let batchId: string | null = null;
 
   try {
-    const statsResp = await fetch('/api/wishlist/stats');
+    const statsResp = await fetch(counts ? '/api/wishlist/stats' : '/api/wishlist/stats?light=1');
     if (statsResp.ok) {
       const stats: WishlistStatsResponse = await statsResp.json();
       processing = Boolean(stats.is_auto_processing);
-      total = stats.total || 0;
+      total = counts ? stats.total || 0 : null;
     }
   } catch {
     /* a blip must not tear the page down */
@@ -71,7 +76,7 @@ async function readProcessing(): Promise<{
  * `onRefresh` is held in a ref so a re-render cannot restart the interval and
  * silently double the poll rate.
  */
-export function useLiveWishlist(onRefresh: () => void): LiveWishlistState {
+export function useLiveWishlist(onRefresh: () => void, enabled = true): LiveWishlistState {
   const [processing, setProcessing] = useState(false);
   const [batchId, setBatchId] = useState<string | null>(null);
   const lastTotal = useRef<number | null>(null);
@@ -88,18 +93,26 @@ export function useLiveWishlist(onRefresh: () => void): LiveWishlistState {
   }, []);
 
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
 
     const tick = async () => {
-      const { processing: active, total, batchId: runId } = await readProcessing();
+      const {
+        processing: active,
+        total,
+        batchId: runId,
+      } = await readProcessing(wasProcessing.current);
       if (cancelled) return;
 
       setProcessing(active);
       setBatchId(runId);
 
       if (active) {
-        if (lastTotal.current !== null && total < lastTotal.current) refresh.current();
-        lastTotal.current = total;
+        if (total !== null) {
+          if (lastTotal.current !== null && total < lastTotal.current) refresh.current();
+          lastTotal.current = total;
+        }
       } else if (wasProcessing.current) {
         // Settle once on the falling edge, not on every idle tick.
         lastTotal.current = null;
@@ -108,14 +121,20 @@ export function useLiveWishlist(onRefresh: () => void): LiveWishlistState {
       wasProcessing.current = active;
     };
 
-    const timer = setInterval(() => void tick(), POLL_MS);
-    void tick();
+    // the next read starts POLL_MS after the last one answered, never on a
+    // fixed beat: a stats read that takes a minute on a big wishlist stacked
+    // a dozen up and took every connection the browser had (#2603)
+    const loop = async () => {
+      await tick();
+      if (!cancelled) timer = setTimeout(() => void loop(), POLL_MS);
+    };
+    void loop();
 
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      if (timer !== undefined) clearTimeout(timer);
     };
-  }, []);
+  }, [enabled]);
 
   return { processing, batchId };
 }

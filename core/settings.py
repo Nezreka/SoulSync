@@ -140,6 +140,8 @@ class ConfigManager:
         'security.oidc_client_secret',
         # the seerr in front of soulsync (#2324)
         'seerr_compat.seerr_api_key',
+        # readmeabook's api token (#2592)
+        'readmeabook.api_token',
         # give back (#2335): the person's musicbrainz tokens, the pkce
         # verifier of a link in progress, a self-registered app's secret
         'giveback.musicbrainz_auth',
@@ -786,6 +788,22 @@ class ConfigManager:
                 "seerr_url": "",
                 "seerr_api_key": "",
             },
+            # audiobook requests made in readmeabook, picked up and filled by
+            # soulsync (#2592). off by default. someone who isn't matched to a
+            # profile is held until the admin maps them (#2602); "profile"
+            # files them as profile_id instead. searching ones are left to
+            # readmeabook unless take_searching, and then only once they've
+            # sat searching_stale_days (#2605)
+            "readmeabook": {
+                "enabled": False,
+                "url": "",
+                "api_token": "",
+                "interval_seconds": 60,
+                "profile_id": 0,
+                "unmatched": "hold",
+                "take_searching": False,
+                "searching_stale_days": 7,
+            },
             # ai clients over /mcp, with an api key. off by default
             "mcp": {
                 "enabled": False,
@@ -1271,6 +1289,11 @@ class ConfigManager:
                 # source left nameless stay out either way. OFF by default —
                 # behavior is byte-for-byte today's.
                 "wing_it_guesses": False,
+                # which release types a scheduled Process Wishlist run retries
+                # (#2685): all, watchlist (its default rules) or custom
+                # (auto_release_rules). all is today's behaviour
+                "auto_release_filter": "all",
+                "auto_release_rules": {},
             },
             "scripts": {
                 "path": "./scripts",

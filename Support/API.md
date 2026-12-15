@@ -281,6 +281,7 @@ Your artists' releases around today: every artist with something in your library
 - `GET /api/library/v2/release-calendar?start=YYYY-MM-DD&days=7&scope=all|watchlist`: `{today, start, end, days, scope, total, counts: {owned, wanted, upcoming, missing}, releases: [{id, title, type, date, image_url, artist_id, artist_name, on_watchlist, state, musicbrainz_release_group_id?}], sweep: {swept_at, running, last_error}}`. `days` is 1 to 400. `type` is `album`, `ep` or `single`. `state`: `owned`, `wanted` (monitored: the wishlist gets it, on release day when it isn't out), `upcoming` or `missing` (out, not owned). A release only MusicBrainz knows so far has an id like `mb-<release group id>`. Opening the calendar starts the day's MusicBrainz check when the last one is a day old.
 - `POST /api/library/v2/release-calendar/refresh`: ask MusicBrainz about your artists now (releases 90 days either side of today, only artist MusicBrainz ids are sent). `{started}`, false when a check is already running.
 - To want a release: `POST /api/library/v2/albums/<id>/monitor` `{monitored: true}`.
+- To stop wanting the songs of a release you don't have (#2594): `POST /api/library/v2/albums/<id>/unwant-missing`. `{unwanted}`, how many. Each is saved as your own choice, so scans, new releases and the Watchlist leave it alone; `{monitored: true}` on the album wants them again. `404` for an unknown album.
 
 ### Charts (web UI routes)
 
@@ -445,6 +446,25 @@ How much of the media server's music SoulSync can read directly, folder by folde
 - `GET /api/library/coverage`: the last check, or a new one when there is none. `?refresh=1` always runs a new one. `{server, folders_from: "server"|"inferred", relative_paths, total_tracks, outside_folders, reachable_tracks, reachable_pct, docker, folders}`. Each folder: `{library, server_folder, tracks, local_folder, found_by: "override"|"same"|"learned"|"suffix"|null, status: "covered"|"partly_covered"|"not_library"|"not_mounted", library_folder, library_parts, volume_example (Docker, not mounted), sampled, readable, readable_pct, reasons: {reason: count}, examples: [{server_path, local_path, reason, why}], reachable_tracks}`. Reasons: `ok`, `not_mounted`, `missing`, `permission`, `size`, `unreadable`, `not_a_file`, `not_library`. Navidrome doesn't say which folders it uses, so its folders are worked out from its track paths (`folders_from: "inferred"`); `relative_paths: true` means Report Real Path is off.
 - `POST /api/library/coverage/folder` `{server_folder, local_folder?, library?}`: one folder, checked now. With `local_folder` it is checked as if SoulSync saw it there; nothing is saved.
 - `POST /api/library/coverage/check-path` `{path}`: `{exists, is_dir, readable, entries, sample, library_folder}` for a typed folder.
+
+### Games: requests, issues and managing a game
+
+- `POST /api/games/title/wishlist` follows `games.get`: on Require approval it answers `{requested: true, already, request_id}` and files a `game` request (approve/decline through `/api/requests/media/<id>/...`; approving wishlists the game and searches now); on Requests off it's 403.
+- `GET|POST /api/games/issues`, `GET|PUT|DELETE /api/games/issues/<id>`, `POST /api/games/issues/<id>/comments`, `POST /api/games/issues/bulk`, `GET /api/games/issues/counts`, `GET /api/games/issues/categories`: the music `/api/issues` contract for games. `entity_type` is `game`, `entity_id` the catalog game id; categories `wont_start`, `controls`, `performance`, `graphics`, `saves`, `wrong_game`, `discs`, `wrong_metadata`, `other`.
+- `POST /api/games/library/<game_id>/remove` `{delete_files}` (admin): takes an owned game (every disc of a set) out of the library; with `delete_files` its files and a set's `.m3u` are deleted. Saves are kept. 409 while it's being played.
+- `POST /api/games/library/<game_id>/redownload` (admin): deletes its files, wishlists it and searches now.
+
+### Server comparison (web UI routes, admins only)
+
+SoulSync next to the active media server (Tools → Server Comparison). Counts a server can't give are listed in `unavailable`, never sent as 0. Every comparison is kept (30), and a deep scan or full refresh keeps SoulSync's side before and after (`kind`: `manual`, `deep_before`, `deep_after`, `full_before`, `full_after`).
+
+- `GET /api/library/reconcile`: `{server, latest, history, notes, census, job}`. A snapshot: `{at, server, kind, soulsync: {measured_at, artists, albums, tracks, tracks_with_file, tracks_linked, tracks_unlinked}, server_side: {measured_at, artists, albums, tracks, unavailable, error} | null}`.
+- `POST /api/library/reconcile/compare`: both sides now; `{snapshot}`.
+- `POST /api/library/reconcile/census` / `GET .../census`: read every track the server has (id, path, size, names) into `server_census.db` beside the library database, in the background. `{census: {finished_at, tracks} | null, job: {running, read, error}}`.
+- `GET /api/library/reconcile/unlinked?offset=&limit=&q=&folder=`: SoulSync tracks with a live file and no link to the server. `{total, items: [{track_id, title, artist, album, path, size, file_state}]}`.
+- `GET /api/library/reconcile/server-only?offset=&limit=&q=`: the server's tracks (per the census) SoulSync has no link to.
+- `POST /api/library/reconcile/propose` `{track_ids}` (up to 500): what each is on the server. `status`: `confident` (the same file: artist folder, album folder and file name, or file name and byte size; or one track with the same artist, album and title), `ambiguous` (more than one could be it), `none`. 409 when the server hasn't been read yet.
+- `POST /api/library/reconcile/link` `{pairs: [{track_id, server_id}]}`: writes the link for each pair a fresh proposal still calls confident for that very server track; the rest are skipped. Files, metadata and other servers' links are untouched, and a second run writes nothing. `{linked, skipped, unresolved, failed, errors}`.
 - `GET /api/library/path-mappings` `?media_type=music|video`: folder overrides, `[{id, media_type, server_kind, server_prefix, local_prefix, enabled, verified_at, verify}]`.
 - `POST /api/library/path-mappings` `{server_prefix, local_prefix, media_type?: "music", server_kind?: "", this_server?: bool}` adds one (the same server folder saves over itself); `PUT /api/library/path-mappings/<id>` changes one; `DELETE` removes it. `this_server: true` limits it to the active media server.
 - `POST /api/library/path-mappings/<id>/verify`: samples the files under it and stores `verify` and `verified_at`.
@@ -590,6 +610,8 @@ The device itself:
 - `GET /api/devices/me`: `{device, server, addresses, public_url}`: its name, `state`, profile and how long it has left to pick. `addresses` are the connect names the app races (home, Tailscale, public); `public_url` is the saved https remote address (a tunnel), or null.
 - `GET /api/devices/me/profiles`: `{profiles: [{id, name, avatar_color, avatar_url, needs}]}`, the profiles it may pick. `needs` is `password` in login mode, `pin` for a profile with a PIN, else null. A music app only sees profiles with **Use music apps** (`music.apps`). `409` once it has picked.
 - `POST /api/devices/me/profile` `{profile_id, pin?, password?}`: the pick, once. The same checks as `POST /api/profiles/select` (wrong tries throttled the same way); a profile with a PIN always asks for it here. `404` for a profile that isn't on its list, `409` once picked or past its 15 minutes.
+
+Sign in with Plex is `POST /api/auth/plex/start` (a Plex PIN for this browser and Plex's page to approve it), then `POST /api/auth/plex/check` until it answers. When the approved account is a Plex Home it answers `{choose: true, users: [{id, title, thumb, protected}]}` instead of signing in, and `POST /api/auth/plex/home` with `{user_id, pin?}` signs in as that person (#2612): Plex checks the PIN, five wrong ones end the attempt, the pick expires after five minutes and only works in the browser Plex approved. Who they are comes from their own Plex token, so a managed user is never the server owner's admin.
 
 Import Plex users (#2319) is Settings > People > Import from Plex, admin only. `GET /api/profiles/plex-import` lists everyone the Plex server is shared with (friends and home users who can see this server): `{users: [{id, username, title, name, email, thumb, home, managed, profile, match}], signin_enabled, signup_template_id}`. `match` is `linked` for the profile already linked to that Plex account, `home` or `name` for one that only looks like them, else null. `POST /api/profiles/plex-import` takes `{users: [{id, profile_id?}], template_id?}`: each `id` gets a new profile linked to the Plex account on that template (the sign-up template when left out), or with `profile_id` that profile gets the link (never an admin, never one linked to another Plex account). Users are read from Plex again, so nothing but the ids is taken from the request. It answers `{results: [{plex_id, name, status, profile_id, message}]}`, `status` one of `created`, `linked`, `exists`, `skipped`, `failed`; importing again answers `exists`. `503` when Plex can't be reached, `404` for a missing template. Sign in with Plex then lands on that profile, and the Seerr API lists profiles linked to Plex with `userType` 1 and their `plexUsername`.
 
@@ -746,6 +768,26 @@ All under `/seerr/api/v1`: `status`, `auth/me`, `user`, `discover/trending`, `di
 
 ---
 
+## ReadMeABook
+
+SoulSync can fill audiobook requests made in [ReadMeABook](https://github.com/kikootwo/ReadMeABook) (#2592). It only reads ReadMeABook, through ReadMeABook's own API: `GET /api/requests?type=audiobook` with `Authorization: Bearer rmab_...` (an admin's API token). Approving a request there would start ReadMeABook's own download, so SoulSync never calls it.
+
+Turn it on in **Settings → System → API**: the URL, the token, and how often to check (60 seconds unless changed, 30 at least). A request still waiting (`pending`, `awaiting_approval`, `awaiting_search`, `awaiting_release`, `failed`, `warn`) is matched by its Audible ASIN and filed for the asker's profile the way that profile asks in SoulSync. Each request is handled once, across restarts. ReadMeABook marks it available when its library scan finds the book.
+
+Who asked (#2602, #2604): your mapping of that ReadMeABook user (kept by ReadMeABook's own user id, so a renamed Plex account still matches), then their Plex account, then a profile of exactly their name when only one profile has it. A disabled or Guest profile never matches. Someone unmatched is held until you map them (`readmeabook.unmatched: "hold"`, the default), then filed on the next check. Set it to `"profile"` to file them as `readmeabook.profile_id` with that profile's permissions instead.
+
+Requests ReadMeABook is still `searching` are left to it. Turn on `readmeabook.take_searching` to take ones that have sat searching (by `updatedAt`) for `readmeabook.searching_stale_days` (7 unless changed), for when ReadMeABook has no indexers left (#2605).
+
+The connection test reads every request with the same rule and says how many SoulSync would take, how many are held, handled, owned or still searching, beside ReadMeABook's own open count. It files nothing (#2606).
+
+| Method | Path | What it does |
+|---|---|---|
+| `GET` | `/api/readmeabook/status` | The last check, any error, and the 20 requests handled most recently with what came of each (`wishlisted`, `requested`, `owned`, `refused`, `no_asin`, `failed`). Admin. |
+| `POST` | `/api/readmeabook/check` | Check ReadMeABook now instead of waiting for the next round. Admin. |
+| `GET` | `/api/readmeabook/users` | The ReadMeABook users seen: `rmab_user_id`, `name`, `mapped_profile_id`, the profile they file as now and how (`mapped`, `plex`, `name`, `unmatched`), and how many requests are `held` or `filed`. Admin. |
+| `PUT` | `/api/readmeabook/users/<rmab_user_id>` | Map someone to a profile, `{"profile_id": 3}`, or `{"profile_id": null}` to take it off. Disabled and Guest profiles are refused. Admin. |
+| `POST` | `/api/readmeabook/users/<rmab_user_id>/reconcile` | Their requests filed under another profile before they were mapped, moved to their profile by its own rules. `{"apply": true}` moves them; without it, it only says what would happen. A wishlist row comes off the old profile only when the request made it. Books owned, downloading, or waiting as a request are left. Admin. |
+
 ## Player home layout
 
 The player's home page is laid out per profile and per screen, so a TV and a phone on one profile can each look different. Every player app (web, phone, TV) reads the same layout and draws it the same way. The contract lives in `core/player/home_layout.py`.
@@ -834,7 +876,7 @@ How the player, and paired apps, play something. Both routes take the signed-in 
 
 `item_type` is `track` (library v2 id), `movie` or `episode` (library id), `youtube` (a downloaded video's id) or `audiobook` (its library key). `?part=` picks a movie or episode file version (a media file id), or an audiobook's part (0 based).
 
-- `GET /api/player/playable/<item_type>/<item_id>`: `{mode, url, mime, duration, parts, chapters, verdict}`, how to play it, never where the file is. `parts` and `chapters` are an audiobook's timeline, read from its files: each part's `start` and `duration` in seconds on the book's clock, and each chapter's `start` and `title`. `verdict` is a video file's direct-play verdict (`yes`, `maybe` or `no`, with `reasons`).
+- `GET /api/player/playable/<item_type>/<item_id>`: `{mode, url, mime, duration, parts, chapters, verdict}`, how to play it, never where the file is. `parts` and `chapters` are an audiobook's timeline, read from its files: each part's `start` and `duration` in seconds on the book's clock, and each chapter's `start` and `title`. `verdict` is a video file's direct-play verdict (`yes`, `maybe` or `no`, with `reasons`). For a player that can't send headers (Roku), the answer also carries signed twins of its addresses: `stream_url` (what `url` plays), `stream_fallback_url` and `stream_transcode_url`. Each is the same path on `/api/player/token-stream/...` or `/api/player/token-transcode/...` (with `/start` for a converted seek) and a `?ct=` token for this profile, this item and its file, good for six hours. A token made by a paired device stops working as soon as that device is revoked, removed, or moved to another profile. The converter also answers as VOD HLS: the same `stream_url` or `stream_transcode_url` with `/index.m3u8` before the query is a playlist of the whole item in 6-second MPEG-TS segments, each carrying the same token and picks (`q`, `audio`, `burn`, `delay` and the declared codecs), for a player that can't play the converter's fragmented MP4 (Roku's video node). The answer says so with `token_transcode_hls: true`; a new pick starts a new conversion and stops the old one. A device that plays more than a browser (Roku) says so with `containers` (e.g. `mkv,mp4`) and `acodecs` (e.g. `aac,ac3,eac3`) beside `codecs`: the file is then judged for that device (`verdict.for` is `device`), plays as it is when the device decodes it, and when it can't, only the part it can't decode is converted (its converter links carry the same three, so seeking plans the same way). Without both, the browser rules apply.
 - `GET /api/audiobooks/library/<asin>/about`: one library book's page for a player, readable with a paired device's token. `{book, about, series, by_author}`. `book` is the book as the library lists it. `about` is the catalogue's `summary` (plain text, paragraphs split by a blank line), `subtitle`, `publisher`, `release_date`, `language`, `genres` and `rating` (`{average, count}`), or `{}` when the book has no settled match or the catalogue doesn't answer. `series` is every book of its series in your library in reading order, this one included (empty when it has no series). `by_author` is up to 12 more of the author's books in your library, newest first.
 - `GET /api/player/stream/<item_type>/<item_id>`: the bytes, with `Range` support (`206`), so a player can seek. A file SoulSync can't reach is relayed from your media server.
 
@@ -1018,6 +1060,7 @@ A paired screen that can be driven (the TV app) waits on its inbox while it's op
 - `POST /api/player/guide/channels` with `{scope: mine|server, spec}`: make one (a server one needs an admin). `PUT /api/player/guide/channels/<id>` with `{spec}` changes it, `DELETE` removes it: your own, or for an admin a server one.
 - A spec: `{name, kinds: [movies, tv], genres, decades, studios, networks, collection, min_score, kids, added_days, show, people: [{id, name}], order: shuffle|in_order}`. `people` (up to five) makes a channel of their films and shows. Lists match any of their values; `show` makes a marathon (one show, start to finish). The guide schedules it from its catalog like the channels it makes itself.
 - `GET /api/player/guide/lineup`: this profile's arrangement, `[{channel_id, position, hidden, name}]`, for any channel (the guide's own too). `PUT` with `{entries: [{channel_id, hidden?, name?}]}` in order replaces it; an empty list puts the guide's order back. Kept in player.db, the same on every screen.
+- `GET /api/player/guide/schedule?from=&to=&offset=&limit=&ids=`: the guide scheduled on the server for this profile, the web guide's own schedule (core/player/guide is a port of it, parity-tested), so a TV or phone app needn't build and schedule every channel itself. `from` / `to` are epoch ms (the half hour before now and four hours on by default, at most a day); `offset` and `limit` page the channels, `ids` picks some. Answers `{total, base_s, fields, channels: [{id, number, name, kind, blurb, music, ordered, art, programs}]}`, each program a row `[start, end, type, id, detail_id, title, subtitle, art, premiere]` with start and end in seconds after `base_s`. Built from the same routes the guide page reads, with the caller's own credentials, and kept five minutes; while the day's first schedule is still being made the answer is `202 {building: true}`: ask again. `500` means it could not be built (the catalog unreadable): schedule the guide yourself. A `503` is the server being busy for a moment: ask again.
 
 #### What the guide knows beyond its catalog
 
@@ -1966,6 +2009,11 @@ Cancel all active downloads and clear completed ones.
 ### Wishlist
 
 Tracks that failed to download, queued for retry. Profile-scoped via `X-Profile-Id`.
+
+The web page's own session routes for a big wishlist (#2689, #2690):
+
+- `GET /api/wishlist/tracks` takes, beside `category` and `limit`: `offset` (paging in the stored order; `total` counts every match, `offset` and `returned` say which page this is), `q` (track, artist or album name, any case), `failing=1` (stuck tracks only), `artist` (a track's lead or its album's artist), `view=compact` (only what the page draws: the ids, retry state, upgrade marks, and the name, artists, album name, album artist and first two covers; the stored provider objects made 50 tracks 15 MB) and `images=0` (no artist photo map: ask for it separately). Without them the answer is as before.
+- `POST /api/wishlist/artist-images` `{names: [...]}` (up to 300): `{artist_images, artist_images_fallback}` for those artists only, resolved as the tracks route does. The page asks for the biggest orbs first, a chunk at a time, while the list is already up.
 
 #### `GET /api/v1/wishlist`
 
@@ -3904,14 +3952,17 @@ Admin source/channel management and shared-tuner HLS playback for HDHomeRun tune
 - `DELETE /api/live/sources/<source_id>` (admin) — remove a source and its channels.
 - `POST /api/live/sources/<source_id>/refresh` (admin) — refresh a source's channels or EPG programs.
 - `POST /api/live/hdhomerun/discover` (admin) — discover HDHomeRun tuners on the LAN via UDP 65001 (or probe an explicit `{host}`).
-- `GET /api/live/channels` — list enabled live channels (`?all=1` includes hidden channels).
-- `PATCH /api/live/channels/<channel_id>` (admin) — update `enabled`, `custom_name`, `guide_number`, or `epg_id`.
-- `GET /api/live/programs` — list EPG programs in a time window (`?start=&end=&channel_ids=`), filling gaps with 1-hour placeholders.
+- `GET /api/live/channels` — list the live channels this profile may watch (`?all=1` includes hidden channels). Each has `logo` and `logo_source` (`custom`, `playlist` or `guide`: an admin's own logo, then the playlist's `tvg-logo`, then the XMLTV channel icon; `null` when there is none) and `groups` (the playlist's `group-title`, split on `;`). The answer also has `groups`, every group this profile sees with its channel count.
+- `PATCH /api/live/channels/<channel_id>` (admin) — update `enabled`, `custom_name`, `guide_number`, `epg_id` or `custom_logo_url` (an `http(s)` address or a `data:image/…` one; `""` puts the playlist's or guide's logo back). A bad logo address is refused with 400.
+- `GET /api/live/programs` — list EPG programs in a time window (`?start=&end=&channel_ids=`), filling gaps with 1-hour placeholders. Each airing carries what the guide feed says: `is_live`, `is_new`, `is_repeat` (marked previously-shown and not new), `is_premiere`, `video_quality` (`SD`, `HD`, `UHD` or null), `rating`, `categories` and `description`; a mark the feed leaves out is false or null, never guessed. Placeholders have no marks and no category.
+- `GET /api/live/group-access` (admin) — which channel groups each permission template and profile may watch (#2696): `{rules: {templates: {id: {allow, deny}}, profiles: {...}}, groups, channels, templates, profiles}`, each template and profile with `sees` (how many channels it leaves) and each profile with `rule_from` (`profile`, `template` or null). A rule with any `allow` keeps only those groups; `deny` always wins; a profile's own rule replaces its template's; no rule at all sees every channel. Applied to channels, programs, tuning, the stream, heartbeat, time-shift and diagnostics: a channel outside the rule answers 403.
+- `PUT /api/live/group-access` (admin) — save `{rules}`; answers as the GET does, so the counts update.
 - `POST /api/live/tune/<channel_id>` — start or join the shared HLS relay for a channel (`{viewer_id?}`), enforcing per-source tuner limits.
 - `POST /api/live/heartbeat/<channel_id>` — keep a viewer's lease active (`{viewer_id}`).
 - `POST /api/live/leave/<channel_id>` — release a viewer's lease (`{viewer_id}`), tearing down the ffmpeg relay when the last viewer leaves.
+- `POST /api/live/convert/<channel_id>` — the player got sound but no picture: convert the channel for everyone on it, once. `{converted, reason, ready}`; `reason` is `no_video` (radio), `already` (converting already), `always_copy` (the admin set Video to always copy) or `no_session`. In Auto each channel's video is read from ffmpeg's own report and kept: only 8-bit progressive H.264 is copied, MPEG-2, HEVC, 10-bit and interlaced video is converted; a channel not seen before is copied and switched to converting before its first playlist if it needs to be.
+- `GET /api/live/sessions` (admin) — the relays running (viewers, mode, why, encoding speed, falling behind) and the last 20 stopped and why. A viewer is a paired device, a browser tab (the `X-SoulSync-Client-Id` header) or else an address; a viewer who tunes another channel leaves the last one, one not heard from for 45 s has gone, and a channel nobody is on stops 20 s later.
 - `GET /api/live/stream/<channel_id>/<filename>` — serve the live HLS manifest and `.ts` segments.
-- `GET /api/live/sessions` — list active live relay sessions and viewer counts.
 
 ### Multi-Client & Per-Library Download Routing (`api/download_clients.py`)
 
@@ -3924,6 +3975,41 @@ Manage multiple simultaneous torrent/usenet client instances and per-library rou
 - `GET /api/download-clients/routing` — list per-library download routing overrides and effective resolved values.
 - `PUT /api/download-clients/routing/<library_key>` — save per-library overrides (`torrent_client_id`, `usenet_client_id`, `torrent_category`, `usenet_category`, `torrent_save_path`, `completed_path`, `prowlarr_indexer_ids`, `download_source_priority`).
 - `DELETE /api/download-clients/routing/<library_key>` — reset a library back to global defaults.
+
+### Games (`api/games/`, all under `/api/games`)
+
+The games side keeps its own database (`database/games_library.db`, `GAMES_DATABASE_PATH`). Play is server-hosted: each session runs one native game host (`services/emu_host`) that streams over WebRTC.
+
+**Setup and library**
+- `GET /setup`, `POST /settings` — what's configured, and the games settings (folders, region preference order, disc format, session limit, sources, and how a game plays: `stream_resolution` 720/1080/1440 with its bitrate 8/15/25 Mbps, `enhanced_graphics` (3D cores render above native, matched to the stream), `console_intro` (the console's start-up intro, not fast boot)). The games db defaults beside the music db (`DATABASE_PATH`) when `GAMES_DATABASE_PATH` isn't set; the Docker image sets it to `/app/data/games_library.db`.
+- `GET /library` (`?q=&system=&owned=&page=&per_page=`), `GET /library/<game_id>` — the catalog (DAT entries) and one game with its ROMs, ownership and art. A game shown before a metadata provider is set up is enriched once one is.
+- `GET /search` (catalog + IGDB), `GET /browse`, `GET /console/<system>`, `GET /company/<ref>`, `GET /title/<system>/<title_id>`, `GET /player/catalog`.
+- `POST /import` / `POST /import/scan` `{folder, system, background?, reuse?}` — file every DAT-verified dump from a folder, or preview it. With `background: true` the preview is a job (`202 {job_id, status, phase, processed, total, elapsed_s}`): follow it with `GET /import/scan/<job_id>` (the `preview` comes with `status: done`) and stop it with `POST /import/scan/<job_id>/cancel`. The same folder + system joins a running scan; `reuse` also returns one that finished in the last 10 minutes. A file's hashes are kept while its path, size and modified time are unchanged, so a rescan reads only what changed. Scans never open artwork, video, manual or NAS metadata files (`scan_exclusions` in settings adds folder names, path globs and extensions). `GET /import/unverified`. Fires the `games_rom_imported` trigger.
+- `POST /platforms/detect` `{root}` — the platform folders of a Batocera / RomM / EmulationStation collection, each with the console it maps to (`mapped`, `ambiguous`, `unsupported`, `unknown`, `skipped`). `platform_folder_map` in settings holds the user's own choices (`""` skips a folder).
+- `POST /library/index-in-place` `{root}` — record a collection's verified roms where they sit, read-only (inside zips and 7z too), as a job followed like a preview. Those files are never written: delete only forgets them, redownload is refused, upgrades and CHD conversion skip them, a zipped rom is unpacked into SoulSync's own cache to play, and a multi-disc playlist is written there too. Indexing again drops records whose files are gone.
+- `POST /dats/sync` `{system?}` or `{systems: [..] | "all", background: true}` (a job, `GET /dats/sync/<job_id>`, one row per console; a failure never stops the others), `POST /enrich`, `POST /enrich/<game_id>`, `GET /enrichment/status-all`, `GET /art/<key>`.
+
+**Finding and downloading**
+- `POST /search/files` `{query, system, sources?, game_id?}` — search Prowlarr (torrent/usenet) and Soulseek. With a catalog `game_id` the game's own system is searched whatever `system` says. Results are ranked: a file named like a DAT entry of the game first, then the region preference order, disc format, and source health. A numbered sequel must carry its number (2 or II), a disc system never takes a cartridge file, a No-Intro set or a file too small to be a disc image, and a file that already failed verification for the game is refused.
+- `POST /search/grab` `{ref_key, system, title, game_id?}` — grab one result. A result found under another system than the game's is refused (`"Search again"`).
+- `GET /downloads`, `POST /downloads/<id>/retry` (next untried candidate), `POST /downloads/<id>/cancel` (stops the torrent or the slskd transfer too), `DELETE /downloads/<id>`, `POST /downloads/clear-failed`, `POST /downloads/poll`, `POST /downloads/seeding/sweep`.
+- Every download is checked against the DAT before it's filed. A file that verifies as another region or revision of the same title is filed under that entry and fulfils the wish; another game is refused. A download that stalls (30 min in a Soulseek peer's queue, 15 min without progress on Soulseek, 2 h on torrent/usenet) is stopped and the next candidate tried. Triggers: `games_download_verified`, `games_download_failed` (every source tried).
+
+**Wishlist and watchlist**
+- `GET/POST /wishlist`, `PATCH/DELETE /wishlist/<id>`, `POST /wishlist/<id>/search` (now, always), `POST /wishlist/search-all`, `POST /wishlist/cleanup`, `DELETE /wishlist/clear`. The scheduled pass backs off on a game it hasn't found: hourly its first day, every 6 hours its first week, then daily. Trigger: `games_wishlist_processed`.
+- `GET/POST /watchlist`, `PATCH/DELETE /watchlist/<id>`, `POST /watchlist/scan`, `POST /watchlist/<id>/scan`, `GET/PUT /watchlist/config`, `POST /watchlist/config/reset`. A watch matches whole words (publisher "EA" isn't in "Team17"). Trigger: `games_watchlist_scan_completed`.
+
+**Playing**
+- `POST /sessions/start` `{game_id, client_kind?, instant_resume?}` — start (or Instant Resume) a session as the signed-in profile; `profile_id` in the body counts only for an admin. Starting a game this profile already has running returns that session. At the session limit it answers `429` `{code: "concurrency_limit", sessions: [{id, game_name, started_at, mine, can_control}]}` so the page can offer Park or End. A missing core answers `{code: "core_missing", core_id}`.
+- `GET /sessions`, `GET /sessions/<id>`; `POST /sessions/<id>/end` and `/park` (its host or an admin), `/pause`, `/disc`, `/load-state`, `/insurance/restore` (also whoever is driving); `/input`, `/save-state`, `/telemetry`, `/help`, `/preflight/*`, `/idle-check`, `/coop/join|leave`, `/watch/join|leave`, `/chat`.
+- `GET /sessions/<id>/webrtc/ice-config`, `POST /sessions/<id>/webrtc/offer` `{sdp, type}` (`503` `{simulated: true, reason: "no_host" | "no_core" | "needs_3d" | "host_failed", error}` when the session can't stream, with the host's own words; `ice-config` carries the same `reason` and `unavailable_reason` when `native_host` is false), `POST /sessions/<id>/webrtc/ice`; watchers: `GET /sessions/<id>/hls/index.m3u8`.
+- Sessions with no host behind them (a server restart) end as soon as sessions are counted. While any session runs, a pass every 30 s keeps one with a connected stream alive, parks one nobody has been on for 3 minutes (Instant Resume saved), and ends one whose host stopped.
+- `GET /saves/<game_id>`, `POST /saves/<game_id>/backup`, `POST /saves/backups/<id>/restore`, `DELETE /saves/states/<id>`, `GET /continue-playing`. Trigger: `games_save_backed_up`.
+
+**Cores, BIOS and the game host (admin)**
+- `GET /cores`, `POST /cores/<core_id>/install`, `DELETE /cores/<core_id>`; `GET /bios`, `POST /bios/upload`, `POST /bios/organize`; `GET/POST /overrides/<game_id>`; `GET/POST /permissions/<profile_id>`; `GET/POST /controllers`; `GET /clients`.
+- `GET /host` — the game host: `{installed, path, fingerprint, installed_fingerprint, outdated, can_install, download_url}`. `POST /host/install` (a Windows x64 server) downloads the host built for this server's own source (CI release `emu-host-<fingerprint>`, `.github/workflows/emu-host-windows.yml`), checks its sha256, and swaps it in (`502` with the reason on failure; a running game must end first). Docker images have the host built in.
+- `GET /tools/audit`, `GET /tools/1g1r`, `GET /tools/duplicates`, `GET /tools/chdman`, `POST /tools/chdman/install`, `POST /tools/chd/<game_id>`, `POST /tools/migrate`; `GET /dashboard`; `GET /automations/blocks`.
 
 ## The other SoulSync projects (web UI route)
 

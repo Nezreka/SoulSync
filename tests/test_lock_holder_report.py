@@ -308,3 +308,126 @@ def test_a_running_read_is_not_a_holder(tmp_path):
     finally:
         release.set()
         th.join(5)
+
+
+def test_a_writer_waiting_on_its_first_write_is_not_named_the_holder(tmp_path):
+    """#2579: an import worker keeps one connection for its batch, then waits
+    at its first UPDATE. its transaction has no start yet, so it was aged
+    from when it took the connection and named the holder (122 s) while the
+    real holder, a younger transaction, was listed below it"""
+    import time
+    path = str(tmp_path / "lib.db")
+    setup = sqlite3.connect(path)
+    setup.execute("PRAGMA journal_mode=WAL")
+    setup.execute("CREATE TABLE t (x)")
+    setup.commit()
+    setup.close()
+
+    waiter_has_conn = threading.Event()
+    holding = threading.Event()
+    done = threading.Event()
+
+    def waiter():
+        conn = connection_pool.acquire(path, _opener(path))
+        waiter_has_conn.set()
+        assert holding.wait(5)
+        time.sleep(0.6)                                   # its connection is older than the holder's write
+        try:
+            conn.execute("INSERT INTO t VALUES (2)")       # waits for the holder
+            conn.rollback()
+        except sqlite3.OperationalError:
+            pass
+        conn.close()
+
+    def holder():
+        assert waiter_has_conn.wait(5)
+        time.sleep(0.3)
+        conn = connection_pool.acquire(path, _opener(path))
+        conn.execute("INSERT INTO t VALUES (1)")
+        holding.set()
+        done.wait(5)
+        conn.rollback()
+        conn.close()
+
+    tw = threading.Thread(target=waiter, name="AutoImport_0")
+    th = threading.Thread(target=holder, name="real-holder")
+    tw.start()
+    th.start()
+    try:
+        assert holding.wait(5)
+        deadline = time.monotonic() + 5
+        holders = []
+        while time.monotonic() < deadline:
+            holders = connection_pool.open_transactions()
+            if any(h.get("waiting") for h in holders):
+                break
+            time.sleep(0.05)
+        assert [h["thread"] for h in holders] == ["real-holder", "AutoImport_0"]
+        assert holders[1]["waiting"] and holders[1]["age_s"] < 1.0
+        assert "real-holder" in db_lock_watchdog.summarize_holder()
+        assert "AutoImport_0: on its first write" in db_lock_watchdog.format_open_transactions()
+    finally:
+        done.set()
+        th.join(10)
+        tw.join(10)
+
+
+def test_the_report_never_asks_a_connection_another_thread_is_using(tmp_path):
+    """#2584: from sqlite 3.51 asking a connection whether it is in a
+    transaction waits for the statement running on it, so the watchdog froze
+    for as long as the write it was reporting. it reads what the owner thread
+    recorded; with the connection out of reach the report still names it"""
+    path = str(tmp_path / "lib.db")
+    setup = sqlite3.connect(path)
+    setup.execute("CREATE TABLE t (x)")
+    setup.commit()
+    setup.close()
+    held, done = threading.Event(), threading.Event()
+    box = {}
+
+    def writer():
+        conn = connection_pool.acquire(path, _opener(path))
+        conn.execute("INSERT INTO t VALUES (1)")
+        box["proxy"] = conn
+        held.set()
+        done.wait(5)
+        conn.rollback()
+        conn.close()
+
+    th = threading.Thread(target=writer, name="tag-writer")
+    th.start()
+    try:
+        assert held.wait(5)
+        proxy = box["proxy"]
+        slot = proxy._slot
+        object.__setattr__(proxy, "_slot", None)          # the connection out of reach
+        try:
+            holders = connection_pool.open_transactions()
+        finally:
+            object.__setattr__(proxy, "_slot", slot)
+        assert [h["thread"] for h in holders] == ["tag-writer"] and holders[0]["in_transaction"]
+    finally:
+        done.set()
+        th.join(5)
+    assert connection_pool.open_transactions() == []      # the rollback was seen
+
+
+def test_a_transaction_begun_on_a_temp_table_is_not_named_the_holder(monkeypatch):
+    from database import connection_pool
+    holders = [
+        {"thread": "progress", "age_s": 270.0, "path": "db", "in_transaction": True,
+         "began_with": "CREATE TEMP TABLE lib2_q_unresolved(id INTEGER PRIMARY KEY)"},
+        {"thread": "writer", "age_s": 9.0, "path": "db", "in_transaction": True,
+         "began_with": "UPDATE lib2_tracks SET title=? WHERE id=?"},
+    ]
+    monkeypatch.setattr(connection_pool, "open_transactions", lambda: holders)
+    line = db_lock_watchdog.summarize_holder()
+    assert "most likely: writer (transaction open 9.0s)" in line
+
+
+def test_only_temp_transactions_still_name_the_oldest(monkeypatch):
+    from database import connection_pool
+    holders = [{"thread": "progress", "age_s": 5.0, "path": "db", "in_transaction": True,
+                "began_with": "INSERT INTO temp.lib2_q_album SELECT 1"}]
+    monkeypatch.setattr(connection_pool, "open_transactions", lambda: holders)
+    assert "most likely: progress" in db_lock_watchdog.summarize_holder()

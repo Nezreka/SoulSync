@@ -401,3 +401,26 @@ def test_tagging_a_file_that_is_not_audio_fails_quietly(tmp_path):
 def test_tagging_a_file_that_is_not_there_fails_quietly(tmp_path):
     from core.audiobook_post_processor import embed_tags
     assert embed_tags(tmp_path / "gone.mp3", BOOK) is False
+
+
+# ── #2647: the ASIN inside an m4b ─────────────────────────────────────────────
+
+def test_an_m4b_carries_the_matched_asin():
+    from core.audiobook_post_processor import MP4_ASIN_KEYS, _mp4_asin
+    tags: dict = {}
+    _mp4_asin(tags, "B0GTN8FDBN", "book.m4b")
+    assert {k: bytes(v[0]) for k, v in tags.items()} == {k: b"B0GTN8FDBN" for k in MP4_ASIN_KEYS}
+
+
+def test_an_m4b_asin_that_says_another_edition_is_left_alone():
+    from core.audiobook_post_processor import MP4_ASIN_KEYS, _mp4_asin
+    tags = {MP4_ASIN_KEYS[0]: [b"B0OTHER000"]}
+    _mp4_asin(tags, "B0GTN8FDBN", "book.m4b")
+    assert tags == {MP4_ASIN_KEYS[0]: [b"B0OTHER000"]}
+
+
+def test_the_same_asin_already_there_is_written_to_both_keys():
+    from core.audiobook_post_processor import MP4_ASIN_KEYS, _mp4_asin
+    tags = {MP4_ASIN_KEYS[0]: [b"B0GTN8FDBN"]}
+    _mp4_asin(tags, "B0GTN8FDBN", "book.m4b")
+    assert all(bytes(tags[k][0]) == b"B0GTN8FDBN" for k in MP4_ASIN_KEYS)

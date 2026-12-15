@@ -133,6 +133,8 @@ declare global {
     showAutomationBuilder?: (automationId?: number) => void;
     /** the same builder on the video side's blocks, saving `owned_by: 'video'` */
     showVideoAutomationBuilder?: (automationId?: number) => void;
+    /** the same builder on the games side's blocks, saving `owned_by: 'games'` */
+    showGamesAutomationBuilder?: (automationId?: number) => void;
     /**
      * Closes the shared builder. Wrapped by the React automations page so it
      * can reclaim the shell — every exit path (Back, Cancel, Save) calls it.

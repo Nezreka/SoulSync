@@ -2077,6 +2077,16 @@ export async function startLibraryV2AlbumReplayGain(albumId: number): Promise<st
   return payload.job_id;
 }
 
+/** #2594: stop wanting the album's songs you don't have. each is un-hearted
+ *  as your own choice; the album's heart takes them back. returns how many */
+export async function unwantLibraryV2AlbumMissing(albumId: number): Promise<number> {
+  const payload = await lib2Json<Ok & { unwanted?: number }>(
+    apiClient.post(`library/v2/albums/${albumId}/unwant-missing`, { json: {} }),
+    "Couldn't change what's wanted",
+  );
+  return payload.unwanted ?? 0;
+}
+
 /** Analyze one track and write its track-level ReplayGain tags (synchronous).
  *  Returns the track gain in dB. */
 export async function analyzeLibraryV2TrackReplayGain(trackId: number): Promise<number | null> {
@@ -3121,6 +3131,7 @@ export interface SourceSearchResult {
   matched_track_title?: string | null;
   track_count?: number | null;
   free_upload_slots?: number | null;
+  upload_speed?: number | null;
   queue_length?: number | null;
   quality_score?: number | null;
   // Album-result fields (when result_type === 'album'):
@@ -3196,20 +3207,29 @@ export interface SourceSearchResponse {
    *  without one, the queries an automatic download would ask. */
   queries: string[];
   target?: SourceSearchTarget;
+  /** Effective quality profile resolved server-side for task/wishlist searches. */
+  quality_profile_id?: number | null;
 }
 
-/** Search one source. With no query a library entity is searched for by the
- *  server itself (its track and its release), and every hit carries the
- *  download pipeline's verdict. */
+export interface SearchScopeRef {
+  downloadTaskId?: string;
+  wishlistTrackId?: string;
+}
+
+/** Search one source. With no query a library entity, failed download task, or
+ *  wishlist track is searched for by the server itself, and every hit carries
+ *  the download pipeline's verdict. */
 export async function searchSources(
   query: string | undefined,
   source?: string,
   entity?: Lib2EntityRef,
+  scope?: SearchScopeRef,
 ): Promise<SourceSearchResponse> {
   const payload = await readJson<{
     results?: SourceSearchResult[];
     queries?: string[];
     target?: SourceSearchTarget;
+    quality_profile_id?: number | null;
     error?: string;
   }>(
     apiClient.post('search', {
@@ -3217,6 +3237,8 @@ export async function searchSources(
         ...(query ? { query } : {}),
         ...(source ? { source } : {}),
         ...lib2EntityFields(entity),
+        ...(scope?.downloadTaskId ? { download_task_id: scope.downloadTaskId } : {}),
+        ...(scope?.wishlistTrackId ? { wishlist_track_id: scope.wishlistTrackId } : {}),
       },
       timeout: 90_000, // source search (Soulseek etc.) can take up to ~75s
     }),
@@ -3226,6 +3248,9 @@ export async function searchSources(
     results: payload.results ?? [],
     queries: payload.queries ?? (query ? [query] : []),
     ...(payload.target ? { target: payload.target } : {}),
+    ...(payload.quality_profile_id != null
+      ? { quality_profile_id: payload.quality_profile_id }
+      : {}),
   };
 }
 
@@ -3343,6 +3368,76 @@ export async function startSourceDownload(
   // A non-2xx with neither `blocked` nor `error` must still fail -- without
   // this, dropping throwHttpErrors turns every other server error into a
   // silent success.
+  if (payload.success === false) throw new Error(payload.message || 'Download was refused');
+}
+
+function taskCandidateFields(result: SourceSearchResult) {
+  return {
+    username: result.username,
+    filename: result.filename,
+    size: result.size ?? 0,
+    bitrate: result.bitrate ?? 0,
+    duration: result.duration ?? 0,
+    quality: result.quality ?? '',
+    free_upload_slots: result.free_upload_slots ?? 0,
+    upload_speed: result.upload_speed ?? 0,
+    queue_length: result.queue_length ?? 0,
+    artist: result.artist ?? '',
+    title: result.title ?? '',
+    album: result.album ?? result.album_title ?? '',
+  };
+}
+
+function decisionOverride(result: SourceSearchResult) {
+  const d = result.decision;
+  return d && !d.accepted ? { code: d.code, stage: d.stage } : undefined;
+}
+
+/** Retry a failed or not-found download task inside its own batch using a
+ *  result chosen in Interactive Search. Preserves batch totals, playlist
+ *  folder placement, and wishlist cleanup. */
+export async function retryDownloadTaskCandidate(
+  taskId: string,
+  result: SourceSearchResult,
+  options: DownloadOptions = {},
+): Promise<void> {
+  const payload = await readJson<{ success?: boolean; error?: string; message?: string }>(
+    apiClient.post(`downloads/task/${encodeURIComponent(taskId)}/download-candidate`, {
+      json: {
+        ...taskCandidateFields(result),
+        quality_check: options.qualityCheck !== false,
+        skip_acoustid: options.skipAcoustid === true,
+        override: decisionOverride(result),
+      },
+      timeout: 30_000,
+      throwHttpErrors: false,
+    }),
+  );
+  if (payload.error) throw new Error(payload.error);
+  if (payload.success === false) throw new Error(payload.message || 'Retry was refused');
+}
+
+/** Grab a specific track result for a wishlist row (e.g. opened from Review ->
+ *  "Wrong song") through the pinned wishlist download route. */
+export async function grabWishlistCandidate(
+  trackId: string,
+  result: SourceSearchResult,
+  options: DownloadOptions = {},
+): Promise<void> {
+  const payload = await readJson<{ success?: boolean; error?: string; message?: string }>(
+    apiClient.post('wishlist/inspect/download', {
+      json: {
+        track_id: trackId,
+        candidate: taskCandidateFields(result),
+        quality_check: options.qualityCheck !== false,
+        skip_acoustid: options.skipAcoustid === true,
+        override: decisionOverride(result),
+      },
+      timeout: 30_000,
+      throwHttpErrors: false,
+    }),
+  );
+  if (payload.error) throw new Error(payload.error);
   if (payload.success === false) throw new Error(payload.message || 'Download was refused');
 }
 

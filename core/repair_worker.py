@@ -468,6 +468,32 @@ def _split_acoustid_credit(credit: str) -> List[str]:
         return [credit] if credit else []
 
 
+def _acoustid_lead_artist(conn, credit: str, credited: List[str]) -> str:
+    """The artist an accepted fingerprint files under (#2609).
+
+    The whole credit when the library knows it ("Iron & Wine", a band whose
+    name has an ampersand) or when nothing better is known. Otherwise the
+    first credited name the library already has ("€URO TRA$H & Almanac" goes
+    to €URO TRA$H), so a collaboration never becomes an artist of its own.
+    """
+    def known(name: str) -> bool:
+        if not name:
+            return False
+        try:
+            return conn.execute(
+                "SELECT 1 FROM lib2_artists WHERE LOWER(name)=LOWER(?) LIMIT 1",
+                (name,)).fetchone() is not None
+        except Exception:  # noqa: BLE001 - unknown is the safe answer
+            return False
+
+    if len(credited) < 2 or known(credit):
+        return credit
+    for name in credited:
+        if known(name):
+            return name
+    return credit
+
+
 def _resolve_file_path(file_path, transfer_folder, download_folder=None,
                        config_manager=None, plex_client=None):
     """Resolve a stored DB path to an actual file on disk.
@@ -960,6 +986,22 @@ _COVER_PICK_WORDS = {
 }
 
 
+
+def _is_lock_error(error) -> bool:
+    """sqlite says "database is locked" or "database table is locked"."""
+    return isinstance(error, sqlite3.OperationalError) and "locked" in str(error).lower()
+
+
+def _findings_put_back():
+    """the file -> finding map reads the pending count only now and then;
+    a finding put back to pending must be seen at once"""
+    try:
+        from core.library2.validation import forget_pending_count
+        forget_pending_count()
+    except Exception:  # noqa: BLE001, S110 - the map counts again within 30 s anyway
+        pass
+
+
 class RepairWorker:
     """Multi-job background maintenance worker.
 
@@ -1009,6 +1051,8 @@ class RepairWorker:
 
         # Forced job queue (for "Run Now" button — processed by main loop)
         self._force_run_queue: List[str] = []
+        # job id -> runs in a row that failed on a locked database
+        self._lock_retries: Dict[str, int] = {}
         self._force_run_lock = threading.Lock()
         # Optional per-run scope for user-triggered runs (job_id -> scope dict,
         # e.g. {'artist_name': ...}); consumed by _run_job, never persisted.
@@ -1606,21 +1650,27 @@ class RepairWorker:
             conn = self.db._get_connection()
             try:
                 marks = ','.join('?' for _ in NATIVE_SUBJECT_FINDING_TYPES)
-                cursor = conn.execute(
-                    f"DELETE FROM repair_findings WHERE status = 'pending' "
-                    f"AND finding_type IN ({marks}) "
+                legacy_subject = (
+                    f"status = 'pending' AND finding_type IN ({marks}) "
                     f"AND entity_id IS NOT NULL AND entity_id <> '' "
-                    f"AND entity_id NOT LIKE 'lib2:%'",
-                    tuple(sorted(NATIVE_SUBJECT_FINDING_TYPES)),
-                )
-                pruned = cursor.rowcount
+                    f"AND entity_id NOT LIKE 'lib2:%'")
                 # Track Number Repair's old folder scan named files, not
                 # tracks; its findings wrote tags and renamed files itself.
                 # The healer raises them again against the track
-                pruned += conn.execute(
-                    "DELETE FROM repair_findings WHERE status = 'pending' "
-                    "AND finding_type = 'track_number_mismatch' "
-                    "AND COALESCE(entity_id, '') = ''").rowcount
+                file_subject = ("status = 'pending' AND finding_type = 'track_number_mismatch' "
+                                "AND COALESCE(entity_id, '') = ''")
+                types = tuple(sorted(NATIVE_SUBJECT_FINDING_TYPES))
+                pruned = 0
+                # look with a plain read first: a DELETE takes the write lock
+                # before it searches, and on a large findings table that search
+                # ran at every startup with the lock held (79 s once, behind the
+                # startup writers) to delete nothing
+                for where, params in ((legacy_subject, types), (file_subject, ())):
+                    if conn.execute(f"SELECT 1 FROM repair_findings WHERE {where} LIMIT 1",
+                                    params).fetchone() is None:
+                        continue
+                    pruned += conn.execute(f"DELETE FROM repair_findings WHERE {where}",
+                                           params).rowcount
                 if pruned:
                     logger.info(
                         "Pruned %d pending findings whose subject predates "
@@ -2001,6 +2051,20 @@ class RepairWorker:
             report_change=_report_change,
             outage_services=tuple(getattr(job, 'outage_services', ()) or ()),
         )
+        # a whole-library run of a job that judges albums from their rows
+        # reads only the albums changed since its last run, with a whole pass
+        # every full_pass_days (30): hours less per run on a big library
+        try:
+            from core.library2.album_changes import changes_for_run
+            context.album_changes = changes_for_run(self.db, self._config_manager, job_id, run_scope)
+        except Exception as exc:  # noqa: BLE001 - a whole pass, as before
+            logger.warning("change check for %s skipped: %s", job_id, exc)
+            context.album_changes = None
+        if context.album_changes is not None:
+            _report_progress(phase=('Whole library' if context.album_changes.full else
+                                    f'Changed albums only: {context.album_changes.album_count}'
+                                    f' of {context.album_changes.total_albums}'),
+                             log_line=context.album_changes.reason, log_type='info')
 
         start_time = time.time()
         result = JobResult()
@@ -2040,6 +2104,9 @@ class RepairWorker:
             result.errors += 1
             run_status = 'failed'
             run_error = f"{type(e).__name__}: {e}"[:500]
+            self._requeue_after_lock(job_id, e, context, run_scope)
+        else:
+            self._lock_retries.pop(job_id, None)
 
         # A user-requested stop is not a failure — record it as its own state
         # so history can say "you stopped this" instead of implying a crash.
@@ -2067,8 +2134,18 @@ class RepairWorker:
         # A completed sweep is the moment we know the library's real state, so
         # it is also the moment to close findings whose file has since gone.
         # Skipped after a failure or a user stop: a partial view is not evidence.
+        if run_status == 'completed' and context.album_changes is not None:
+            context.album_changes.record_run()
         if run_status == 'completed':
-            self.retire_vanished_findings(job_id)
+            # a scoped run (a few files after an import, one artist) is not a
+            # sweep: it checks only its own files' findings. it used to walk
+            # every pending finding of the job on disk, 45k for Re-tag, and a
+            # three-file run held the queue for over half an hour
+            scoped = {k: v for k, v in (run_scope or {}).items() if k != 'library'}
+            if not scoped:
+                self.retire_vanished_findings(job_id)
+            elif scoped.get('file_paths'):
+                self.retire_vanished_findings(job_id, only_paths=scoped['file_paths'])
             if job_id == 'orphan_file_detector':
                 self.retire_tracked_orphan_findings()
             elif job_id == 'dead_file_cleaner':
@@ -2188,6 +2265,32 @@ class RepairWorker:
             self._stop_event.wait(chunk)
             remaining -= chunk
         return self._stop_event.is_set()
+
+    # a job that resumes where it was (album_changes) and failed only because
+    # another writer held the database past the busy timeout is queued again,
+    # this many times in a row at most. On a big library a scan's ANALYZE or a
+    # progress pass held the write lock for minutes, and an hours-long whole
+    # pass failed at "database is locked" and waited for its next interval.
+    LOCK_RETRIES = 3
+
+    def _requeue_after_lock(self, job_id, error, context, run_scope) -> bool:
+        if not _is_lock_error(error) or getattr(context, 'album_changes', None) is None:
+            self._lock_retries.pop(job_id, None)
+            return False
+        tries = self._lock_retries.get(job_id, 0) + 1
+        if tries > self.LOCK_RETRIES:
+            logger.warning("Job %s failed on a locked database %d times in a row; "
+                           "not queued again", job_id, tries - 1)
+            self._lock_retries.pop(job_id, None)
+            return False
+        self._lock_retries[job_id] = tries
+        logger.warning("Job %s failed on a locked database; queued again (%d of %d), "
+                       "it goes on from its last finished chunk", job_id, tries, self.LOCK_RETRIES)
+        try:
+            return bool(self.run_job_now(job_id, scope=run_scope, background=True))
+        except Exception as exc:  # noqa: BLE001 - the next interval runs it
+            logger.debug("requeue of %s failed: %s", job_id, exc)
+            return False
 
     def run_job_now(self, job_id: str, scope: Optional[dict] = None,
                     respect_enabled: bool = False, background: bool = False) -> bool:
@@ -2514,16 +2617,21 @@ class RepairWorker:
             # and mtime change on every in-place tag write, so with them a
             # ReplayGain, lyrics or BPM pass on the same file brought every
             # dismissed finding back. the size/mtime form is still accepted
-            # below for rows dismissed before this
+            # below for rows dismissed before this. the device number is left
+            # out (#2677): zfs and other per-mount filesystems hand the same
+            # dataset a new one on every mount, which brought every dismissal
+            # back after a reboot. the path is already the lookup key
             legacy_payloads = []
             file_identity = None
             if file_path and os.path.isfile(file_path):
                 try:
                     stat = os.stat(file_path)
-                    file_identity = {"ino": stat.st_ino, "dev": stat.st_dev}
+                    file_identity = {"ino": stat.st_ino}
                     # rows dismissed under the earlier fingerprints still match
                     legacy_payloads.append({**full_payload, "_file_stat": {
                         "size": stat.st_size, "mtime_ns": stat.st_mtime_ns}})
+                    legacy_payloads.append({**full_payload, "_file_stat": {
+                        "ino": stat.st_ino, "dev": stat.st_dev}})
                     legacy_payloads.append({**full_payload, "_file_stat": dict(file_identity)})
                     fingerprint_payload["_file_stat"] = dict(file_identity)
                 except OSError:
@@ -2560,11 +2668,23 @@ class RepairWorker:
                     for side in (mine, theirs):
                         side.pop('library_v2', None)
                         side.pop('library_owner_id', None)
-                if old.get('_file_identity') is not None:
-                    theirs["_file_stat"] = old['_file_identity']
+                old_identity = old.get('_file_identity')
+                if isinstance(old_identity, dict):
+                    # a row stored with the device number is judged on the
+                    # inode alone, so a remount does not undo it (#2677)
+                    theirs["_file_stat"] = {"ino": old_identity.get("ino")}
                     if file_identity is not None:
                         mine["_file_stat"] = dict(file_identity)
                 return _fingerprint(mine) == _fingerprint(theirs)
+
+            def _dismissal_holds(row) -> bool:
+                try:
+                    details = json.loads(row[3] or "{}")
+                except (TypeError, ValueError):
+                    details = {}
+                fingerprint = details.get("_dedup_fingerprint")
+                return (not fingerprint or fingerprint in same_fingerprints
+                        or _same_problem(details))
 
             # A file finding is keyed by its concrete path, not merely by its
             # parent track: multiple active files for one track are independent
@@ -2605,7 +2725,30 @@ class RepairWorker:
                                          WHEN 'dismissed' THEN 1 ELSE 2 END,
                              id DESC
                 """, (job_id, finding_type, *subject_params))
-            for previous in cursor.fetchall():
+            previous_rows = cursor.fetchall()
+
+            def _identity(row) -> dict:
+                try:
+                    found = json.loads(row[3] or "{}").get("_file_identity")
+                except (TypeError, ValueError, AttributeError):
+                    return {}
+                return found if isinstance(found, dict) else {}
+
+            def _refiled_by_a_remount(pending, rows) -> bool:
+                """the pending row is a dismissed one filed again only because
+                the device number moved: same inode, same problem"""
+                mine = _identity(pending)
+                if "dev" not in mine:
+                    return False
+                for row in rows:
+                    theirs = _identity(row)
+                    if (row[1] == "dismissed" and "dev" in theirs
+                            and theirs.get("ino") == mine.get("ino")
+                            and theirs.get("dev") != mine.get("dev")
+                            and _dismissal_holds(row)):
+                        return True
+                return False
+            for previous in previous_rows:
                 # Some lightweight tests deliberately use sqlite's default
                 # tuple rows; production connections use sqlite.Row. Keep the
                 # lifecycle boundary valid for both connection shapes.
@@ -2613,10 +2756,16 @@ class RepairWorker:
                 existing_status = previous[1]
                 resolved_at = previous[2]
                 if existing_status == "pending":
-                    cursor.execute("""
+                    # a pending row filed again beside a dismissal of the same
+                    # problem (a remount before #2677 did this) goes back to
+                    # dismissed instead of waiting for a second dismissal
+                    refiled = (not supersede and file_path is not None
+                               and _refiled_by_a_remount(previous, previous_rows))
+                    cursor.execute(f"""
                         UPDATE repair_findings
                         SET severity=?, title=?, description=?, details_json=?,
                             last_error=NULL, updated_at=CURRENT_TIMESTAMP
+                            {", status='dismissed', resolved_at=CURRENT_TIMESTAMP" if refiled else ""}
                         WHERE id=?
                     """, (
                         severity, title, description,
@@ -2641,9 +2790,7 @@ class RepairWorker:
                     # historical meaning of a permanent dismissal. Once both
                     # sides are fingerprinted, only the exact dismissed
                     # snapshot is suppressed; a new file/target may surface.
-                    if (not old_fingerprint
-                            or old_fingerprint in same_fingerprints
-                            or _same_problem(old_details)):
+                    if _dismissal_holds(previous):
                         return False
                     continue
                 # A replaced file or changed target is new information and may
@@ -3426,6 +3573,7 @@ class RepairWorker:
                 (json.dumps({'at': datetime.now(timezone.utc).isoformat(), 'kept': sorted(set(kept)),
                              'cover_left': cover_left}), finding_id))
             conn.commit()
+            _findings_put_back()
         finally:
             if conn:
                 conn.close()
@@ -3458,6 +3606,7 @@ class RepairWorker:
                 WHERE id = ? AND status IN ('resolved', 'dismissed')
             """, (finding_id,))
             conn.commit()
+            _findings_put_back()
             return cursor.rowcount > 0
         except Exception as e:
             logger.error("Error reopening finding %s: %s", finding_id, e)
@@ -3506,6 +3655,7 @@ class RepairWorker:
                 query += f" AND {library}"
             cursor.execute(query, params)
             conn.commit()
+            _findings_put_back()
             count = cursor.rowcount
             logger.info("Reopened %d dismissed findings (job_id=%s, finding_type=%s)",
                         count, job_id, finding_type)
@@ -3586,7 +3736,7 @@ class RepairWorker:
         except Exception:
             return False
 
-    def retire_vanished_findings(self, job_id: str) -> int:
+    def retire_vanished_findings(self, job_id: str, only_paths=None) -> int:
         """Close this job's pending findings whose file is no longer on disk.
 
         A finding carries its own snapshot of a path, and nothing ever closed one
@@ -3603,6 +3753,8 @@ class RepairWorker:
         file is not: the folder is the proof that we are looking at the real
         library and the file really did go away.
 
+        ``only_paths`` limits it to the findings of those files (a scoped run).
+
         Returns the number retired. Best-effort — a maintenance sweep must never
         be the reason a scan reports failure.
         """
@@ -3611,13 +3763,21 @@ class RepairWorker:
         try:
             conn = self.db._get_connection()
             marks = ','.join('?' for _ in _ABSENCE_IS_THE_FINDING)
-            rows = conn.execute(
-                "SELECT id, file_path FROM repair_findings "
-                "WHERE job_id = ? AND status = 'pending' "
-                "AND file_path IS NOT NULL AND file_path <> '' "
-                f"AND finding_type NOT IN ({marks})",
-                (job_id, *sorted(_ABSENCE_IS_THE_FINDING)),
-            ).fetchall()
+            sql = ("SELECT id, file_path FROM repair_findings "
+                   "WHERE job_id = ? AND status = 'pending' "
+                   "AND file_path IS NOT NULL AND file_path <> '' "
+                   f"AND finding_type NOT IN ({marks})")
+            params = [job_id, *sorted(_ABSENCE_IS_THE_FINDING)]
+            if only_paths is not None:
+                paths = sorted({str(p) for p in only_paths if p})
+                rows = []
+                for i in range(0, len(paths), 500):
+                    part = paths[i:i + 500]
+                    rows.extend(conn.execute(
+                        sql + f" AND file_path IN ({','.join('?' for _ in part)})",
+                        (*params, *part)).fetchall())
+            else:
+                rows = conn.execute(sql, params).fetchall()
             download_folder = None
             if self._config_manager:
                 download_folder = self._config_manager.get('soulseek.download_path', '')
@@ -4020,6 +4180,12 @@ class RepairWorker:
 
         except Exception as e:
             logger.error("Error fixing finding %s: %s", finding_id, e, exc_info=True)
+            # keep the reason on the row, or the UI shows a finding that
+            # won't fix and no reason why (#2624)
+            try:
+                self._set_finding_error(finding_id, str(e))
+            except Exception as set_err:  # noqa: BLE001
+                logger.debug("finding %s error not saved: %s", finding_id, set_err)
             return {'success': False, 'error': str(e)}
         finally:
             if conn:
@@ -4328,8 +4494,11 @@ class RepairWorker:
         called the re-identify helpers directly — with signatures they do not
         have, so it could only fail. Nothing sends that action; it is not
         carried over."""
+        # skipped by design: a Fix All can never do these, so it doesn't count
+        # them as failed on every run (#2624)
         return {
             'success': False,
+            'skipped_by_design': True,
             'error': 'Please use the Re-identify button to select the target album release.',
         }
 
@@ -5471,6 +5640,12 @@ class RepairWorker:
                                          {'album_name': reference.get('album_title'), 'album_image_url': reference.get('thumb_url')})
                 from core.library2.scan import rescan_files
                 rescan_files(self.db, file_ids=[validation['file_id']])
+        except retag.FileOwnershipChanged as exc:
+            # the file belongs to another track now: this finding can never
+            # apply. retire it, the next scan files one for the file's
+            # current track if it still needs one (#2624)
+            logger.info("Library re-tag finding for %s is stale: %s", entity_id, exc)
+            return {'success': False, 'stale': True, 'error': str(exc)}
         except Exception as exc:  # noqa: BLE001 - surface as a fix failure
             logger.error("Library re-tag apply failed for %s: %s",
                          entity_id, exc, exc_info=True)
@@ -6232,10 +6407,20 @@ class RepairWorker:
         # that only had to reach the folder said "No artwork URL found"
         picked, cover_bytes = (self._cover_for_apply(native_album_id, wanted, artwork_url)
                                if native_album_id is not None else (None, None))
-        if cover_bytes is None and not artwork_url:
+        # a found link that answered 404/410 (the #2383 heal marks it, and
+        # so does the read just above) is no cover: storing it put the dead
+        # link back right after the heal cleared it, and the two undid each
+        # other on every Fix All (#2624)
+        from core.library2.artwork import _gone_urls
+        found_gone = bool(artwork_url) and artwork_url in _gone_urls
+        if cover_bytes is None and (not artwork_url or found_gone):
             # 'both' but no album art — report the artist outcome if that ran.
             if artist_result is not None:
                 return artist_result
+            if found_gone and not wanted:
+                return {'success': False, 'error': (
+                    'The cover a source had when this was found no longer loads, and there is '
+                    'no other cover to copy. Use Change cover to pick one')}
             if wanted:
                 return {'success': False, 'error': (
                     f"{_COVER_PICK_WORDS[wanted].capitalize()} could not be read any more. "
@@ -7006,11 +7191,26 @@ class RepairWorker:
 
     def _fix_acoustid_mismatch(self, entity_type, entity_id, file_path, details):
         """Fix an AcoustID mismatch. Actions:
-           'retag' (default): Update DB title/artist to match the actual audio content
+           'retag': Update DB title/artist to match the actual audio content
            'redownload': Add the expected (correct) track to wishlist and delete the wrong file
            'delete': Just delete the wrong file and DB record
+
+        There is no default (#2609 #2610 #2611). A fingerprint also matches a
+        sample, a shared beat or an instrumental (a G-Unit freestyle over The
+        Game's "Hot Shit", ARTBAT's "Walking" over "Walking on Thin Ice"), and
+        a Fix All that retagged on its own wrote those guesses into the files
+        and filed them under other artists. Every finding needs a person's
+        pick; a bulk run leaves them for one.
         """
-        fix_action = details.get('_fix_action', 'retag')
+        fix_action = details.get('_fix_action')
+        if not fix_action:
+            return {
+                'success': False,
+                'skipped_by_design': True,
+                'needs_you': 'acoustid_pick',
+                'error': ('A fingerprint can match a sample or a shared beat, so this one needs '
+                          'you: open it and pick Retag, Re-download or Delete.'),
+            }
         track_id = entity_id
         stale = _stale_legacy_subject(track_id)
         if stale:
@@ -7145,7 +7345,12 @@ class RepairWorker:
                 find_or_create_artist,
                 find_or_create_track,
             )
-            artist_id = find_or_create_artist(conn, actual_artist, source='acoustid')
+            # the lead of the credit, never the whole credit: "€URO TRA$H &
+            # Almanac" became an artist of its own with one single (#2609). the
+            # full credit still goes into the file's artist tag below
+            credited = _split_acoustid_credit(actual_artist)
+            lead_artist = _acoustid_lead_artist(conn, actual_artist, credited)
+            artist_id = find_or_create_artist(conn, lead_artist, source='acoustid')
             album_id = find_or_create_album(
                 conn,
                 artist_id,
@@ -7160,6 +7365,11 @@ class RepairWorker:
                 actual_title,
                 track_number=details.get('track_number') or 1,
             )
+            if len(credited) > 1:
+                # the track keeps the whole credit the fingerprint named
+                conn.execute(
+                    "UPDATE lib2_tracks SET track_artist=COALESCE(NULLIF(track_artist,''), ?) "
+                    "WHERE id=?", (actual_artist, actual_track_id))
             file_ids = [int(value) for value in
                         (details.get('library_v2') or {}).get('file_ids') or []]
             if file_ids:
@@ -7272,7 +7482,12 @@ class RepairWorker:
             from core.repair_jobs.album_tag_consistency import split_catalogue_state
             conn = self.db._get_connection()
             try:
-                if split_catalogue_state(conn, details.get('album_ids') or []) != details.get('split_catalogue_state'):
+                try:
+                    state = split_catalogue_state(conn, details.get('album_ids') or [])
+                except ValueError as exc:
+                    # an album of the split is gone: nothing left to repair (#2624)
+                    return {'success': False, 'stale': True, 'error': str(exc)}
+                if state != details.get('split_catalogue_state'):
                     return {'success': False, 'retryable': True, 'error': 'Reviewed releases changed; rerun Album Tag Consistency'}
             finally:
                 conn.close()

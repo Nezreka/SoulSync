@@ -81,6 +81,31 @@ export interface VideoScanStatus {
   kept?: number;
   error?: string | null;
   last_scan_at?: string | null;
+  /** one server library scanned on its own (#2655) */
+  library?: string | null;
+}
+
+/** a server library SoulSync reads, scannable on its own (#2655) */
+export interface VideoScanLibrary {
+  kind: 'movie' | 'show';
+  title: string;
+}
+
+export async function fetchVideoScanLibraries(): Promise<VideoScanLibrary[]> {
+  const got = await getJson<{ libraries?: VideoScanLibrary[] }>('/api/video/scan/libraries');
+  return got?.libraries ?? [];
+}
+
+/** scan one server library: incremental, full or deep, kept inside it */
+export function requestLibraryScan(
+  library: VideoScanLibrary,
+  mode: VideoScanMode,
+): Promise<{ status?: string; error?: string }> {
+  return sendJson('/api/video/scan/request', 'POST', {
+    mode,
+    media_type: library.kind,
+    library: library.title,
+  });
 }
 
 /** a removal a scan held back (#2488) */

@@ -145,6 +145,7 @@ describe('what a member gets on the music side (S6, S14)', () => {
       'BackupManagerCard',
       'MetadataCacheCard',
       'BlacklistCard',
+      'ServerCompareCard',
     ]) {
       expect(member).not.toContain(`<${card} />`);
     }

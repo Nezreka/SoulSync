@@ -10,6 +10,11 @@ alike, at 2% cpu. Nothing errors, so the log said nothing.
 This keeps a list of the requests in flight. When every thread has been busy
 for a minute it logs what each one is serving and every thread's stack, once
 per five minutes, so the next hang names its cause.
+
+It also sheds load (#2630): once all but a few threads are taken, a new api
+call is answered 503 at once (Retry-After) instead of taking one of the last
+threads. Those stay for the pages and the healthcheck, so a stuck database
+writer slows the api down but never takes the whole ui with it.
 """
 
 from __future__ import annotations
@@ -25,6 +30,12 @@ from utils.logging_config import get_logger
 logger = get_logger("request_watchdog")
 
 FULL_FOR_SECONDS = 60
+# threads kept free for the pages and the healthcheck while the api waits
+SHED_RESERVE_MIN = 2
+# api paths that are never turned away: the healthcheck and the boot screen
+_NEVER_SHED = ("/api/startup-status",)
+_BUSY_BODY = (b'{"success": false, "error": "busy", '
+              b'"message": "SoulSync is busy right now, try again in a few seconds."}')
 CHECK_EVERY_SECONDS = 10
 COOLDOWN_SECONDS = 300
 
@@ -38,6 +49,25 @@ def capacity() -> int:
         return max(1, int(os.environ.get("SOULSYNC_REQUEST_THREADS") or 8))
     except ValueError:
         return 8
+
+
+def reserve() -> int:
+    """threads an api call never takes: an eighth of them, at least two, but
+    never more than a quarter (a pool of two or three sheds nothing)"""
+    cap = capacity()
+    return min(max(SHED_RESERVE_MIN, cap // 8), cap // 4)
+
+
+def should_shed(path: str, in_flight: int) -> bool:
+    """turn this request away now: an api call (or a socket.io connection,
+    which holds its thread while the tab is open and reconnects by itself)
+    while only the reserve is left. pages, static files and the healthcheck
+    always get through"""
+    if in_flight < capacity() - reserve():
+        return False
+    if path.startswith(_NEVER_SHED):
+        return False
+    return path.startswith("/api/") or path.startswith("/socket.io")
 
 
 class _Tracked:
@@ -81,9 +111,41 @@ def _hook_close(result, key):
     return _Tracked(result, key)
 
 
+_shed = {"count": 0, "logged": 0.0}
+
+
+def _note_shed(path: str, in_flight: int) -> None:
+    """one warning a minute while it sheds, with how many it turned away"""
+    now = time.monotonic()
+    with _lock:
+        _shed["count"] += 1
+        if now - _shed["logged"] < 60:
+            return
+        count, _shed["count"], _shed["logged"] = _shed["count"], 0, now
+    logger.warning("Busy: %d of %d request threads taken, turned away %d api call(s) with 503 "
+                   "(latest %s) so the pages stay up", in_flight, capacity(), count, path)
+
+
 def _finish(key) -> None:
     with _lock:
         _active.pop(key, None)
+
+
+IN_PROCESS = "soulsync.in_process"
+
+
+def in_process_client(app, **kwargs):
+    """app.test_client() for a request the server sends itself (the guide's
+    inputs, MCP tools, the Discover warmer): marked, so the watchdog neither
+    counts nor sheds it. it holds no server thread of its own, and a test
+    client's response is not closed unless the caller closes it: counted,
+    each one stayed in the list for good, and the guide's ~15 reads a build
+    took the count to the shed line in minutes (every api call refused)"""
+    client = app.test_client(**kwargs)
+    base = getattr(client, "environ_base", None)  # flask's own client always has it
+    if isinstance(base, dict):
+        base[IN_PROCESS] = True
+    return client
 
 
 def track_requests(app: Callable) -> Callable:
@@ -91,9 +153,19 @@ def track_requests(app: Callable) -> Callable:
     counter = iter(range(1, 1 << 62))
 
     def wrapped(environ, start_response):
+        if environ.get(IN_PROCESS):
+            return app(environ, start_response)
         _ensure_watchdog()
         key = next(counter)
         path = environ.get("PATH_INFO") or "/"
+        with _lock:
+            in_flight = len(_active)
+        if should_shed(path, in_flight):
+            _note_shed(path, in_flight)
+            start_response("503 Service Unavailable", [
+                ("Content-Type", "application/json"), ("Retry-After", "5"),
+                ("Content-Length", str(len(_BUSY_BODY)))])
+            return [_BUSY_BODY]
         query = environ.get("QUERY_STRING") or ""
         if "transport=" in query:  # socket.io: polling or websocket says a lot
             path += "?" + "&".join(p for p in query.split("&") if p.startswith("transport="))
@@ -177,4 +249,5 @@ def _ensure_watchdog() -> None:
     threading.Thread(target=run, name="RequestWatchdog", daemon=True).start()
 
 
-__all__ = ["track_requests", "check", "snapshot", "capacity"]
+__all__ = ["IN_PROCESS", "in_process_client", "track_requests", "check", "snapshot", "capacity",
+           "reserve", "should_shed"]

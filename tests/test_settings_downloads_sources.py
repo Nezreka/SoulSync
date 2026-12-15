@@ -84,9 +84,10 @@ def test_the_widget_has_somewhere_to_render_and_keeps_its_hook(view):
         assert "#download-chain-widget" in (_ROOT / reader).read_text(encoding="utf-8")
 
 
-def test_the_three_orders_share_one_list(view, model):
+def test_the_orders_share_one_list(view, model):
+    # music, video, audiobooks, and games since the games side
     kinds = model.split("export const CHAIN_KINDS", 1)[1].split("\n};", 1)[0]
-    assert re.findall(r"^  (\w+): \{$", kinds, re.M) == ["music", "video", "audiobooks"]
+    assert re.findall(r"^  (\w+): \{$", kinds, re.M) == ["music", "video", "audiobooks", "games"]
     assert view.count("<OrderList") == 1
     # the kind switch is a tablist over the one panel
     assert 'id="dlchain-tabs"' in view and 'panel="dlchain-panel"' in view

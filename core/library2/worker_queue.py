@@ -502,6 +502,15 @@ def _attempt_rows(conn, entity_type: str, windows: tuple, source: str, where: st
         {"entity": entity_type}).fetchall()
 
 
+def _end_read(conn) -> None:
+    """close the transaction a temp-table write opened (and its snapshot)"""
+    try:
+        if getattr(conn, "in_transaction", False):
+            conn.commit()
+    except Exception:  # noqa: BLE001, S110 - the next statement opens a new one anyway
+        pass
+
+
 def _compute_progress_fast(conn) -> Dict[str, Dict[str, Any]]:
     from core.library2.artist_credit_gate import held_from_workers_sql
 
@@ -514,6 +523,11 @@ def _compute_progress_fast(conn) -> Dict[str, Dict[str, Any]]:
             conn.execute(f"CREATE TEMP TABLE {name}(id INTEGER PRIMARY KEY)")
         conn.execute("INSERT INTO temp.lib2_q_unresolved "
                      f"SELECT a.id FROM lib2_artists a WHERE {held_from_workers_sql('a')}")
+        # end the read after every step: the temp tables stay (they belong to
+        # the connection), and a pass kept as one transaction held its read
+        # snapshot for up to 20 minutes on a busy library, so no checkpoint
+        # could run past it and the WAL grew past a gigabyte
+        _end_read(conn)
         for entity_type in ENTITY_ORDER:
             table = _TABLES[entity_type]
             ids = f"temp.lib2_q_{entity_type}"
@@ -521,6 +535,7 @@ def _compute_progress_fast(conn) -> Dict[str, Dict[str, Any]]:
                 f"INSERT INTO {ids} SELECT e.id FROM {table} e "
                 f"WHERE {owned_sql(entity_type, 'e', scope=ANY_OWNER)} "
                 f"AND {_READY_FROM_TEMP[entity_type]} AND {_unlocked(entity_type, 'e')}")
+            _end_read(conn)
             total = int(conn.execute(f"SELECT COUNT(*) FROM {ids}").fetchone()[0] or 0)
             rows_in_table = int(conn.execute(
                 f"SELECT COUNT(*) FROM {table}").fetchone()[0] or 0)
@@ -555,6 +570,7 @@ def _compute_progress_fast(conn) -> Dict[str, Dict[str, Any]]:
                     conn, entity_type, windows,
                     f"{ids} q CROSS JOIN lib2_provider_attempts a",
                     "AND a.entity_id = q.id"), 1)
+            _end_read(conn)
             processed: Dict[str, int] = {}
             attempts: Dict[str, Dict[str, Any]] = {}
             for (service, status), numbers in tally.items():
@@ -631,9 +647,11 @@ def _refresh_progress(key: str) -> None:
 
 
 # a pass is never more than a tenth of the time between passes: a library
-# whose pass takes 30s is recounted every five minutes, not every two
+# whose pass takes 30s is recounted every five minutes, not every two. the
+# cap is half an hour: at ten minutes a big library's two-minute pass (three
+# long reads that hold back every WAL checkpoint) ran every 12-15 minutes
 _SNAPSHOT_COST_FACTOR = 10.0
-_SNAPSHOT_TTL_MAX = 600.0
+_SNAPSHOT_TTL_MAX = 1800.0
 
 
 def _snapshot_ttl(snap: Dict[str, Any]) -> float:

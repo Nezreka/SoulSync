@@ -147,8 +147,9 @@ def run_round(connect: Callable[[], Any], cfg=None, *,
             verdict = confidence.judge(row, tags, read.get('duration') or None)
             if not verdict.ok:
                 if verdict.reason in _FINAL_REASONS:
-                    store.record(conn, KIND, code, recording, store.SKIPPED,
-                                 detail=verdict.reason, track_id=row['track_id'])
+                    # committed now: the loop goes on reading files (#2628)
+                    store.record_now(conn, KIND, code, recording, store.SKIPPED,
+                                     detail=verdict.reason, track_id=row['track_id'])
                     out['skipped'] += 1
                 continue
             keys.add((recording, code))
@@ -163,11 +164,12 @@ def run_round(connect: Callable[[], Any], cfg=None, *,
                     known[item['mbid']] = ws.recording_isrcs(item['mbid'])
                 have = known[item['mbid']]
                 if have is None:
-                    store.record(conn, KIND, item['isrc'], item['mbid'], store.REJECTED,
-                                 detail='MusicBrainz has no such recording', track_id=item['track_id'])
+                    # committed now: the next item waits on musicbrainz (#2628)
+                    store.record_now(conn, KIND, item['isrc'], item['mbid'], store.REJECTED,
+                                     detail='MusicBrainz has no such recording', track_id=item['track_id'])
                 elif item['isrc'] in have:
-                    store.record(conn, KIND, item['isrc'], item['mbid'], store.PRESENT,
-                                 track_id=item['track_id'])
+                    store.record_now(conn, KIND, item['isrc'], item['mbid'], store.PRESENT,
+                                     track_id=item['track_id'])
                     out['present'] += 1
                 else:
                     to_send.append(item)
@@ -192,6 +194,8 @@ def _send(conn, ws: MusicBrainzWS, items: List[Dict[str, Any]], out: Dict[str, A
     if code == 200:
         for i in items:
             store.record(conn, KIND, i['isrc'], i['mbid'], store.SUBMITTED, track_id=i['track_id'])
+        # committed before the caller's next submit goes out (#2628)
+        conn.commit()
         out['sent'] += len(items)
         return
     if code in (401, 403):
@@ -206,8 +210,8 @@ def _send(conn, ws: MusicBrainzWS, items: List[Dict[str, Any]], out: Dict[str, A
         return
     if code == 400:
         i = items[0]
-        store.record(conn, KIND, i['isrc'], i['mbid'], store.REJECTED,
-                     detail='MusicBrainz refused it', track_id=i['track_id'])
+        store.record_now(conn, KIND, i['isrc'], i['mbid'], store.REJECTED,
+                         detail='MusicBrainz refused it', track_id=i['track_id'])
         return
     # 503 (slow down) or anything else: nothing written, next round retries
     out['error'] = f'MusicBrainz answered HTTP {code}; trying again later'

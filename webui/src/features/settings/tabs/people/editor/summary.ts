@@ -8,7 +8,7 @@ import type { Count, IdList, PermMap, QualityOption } from './types';
 
 import { ALL, type Model, daysWord, ratingWord, softLabel, str } from './model';
 
-export type SummaryIcon = 'music' | 'movies' | 'tv' | 'books' | 'requests';
+export type SummaryIcon = 'music' | 'movies' | 'tv' | 'books' | 'games' | 'requests';
 
 /** a run of words; strong ones are bold, good ones bold and green */
 export type Bit = { text: string; strong?: boolean; good?: boolean };
@@ -194,6 +194,38 @@ export function buildSummary(model: Model, eff: PermMap, isAdmin: boolean): Edit
     title: 'Books & podcasts',
     bits: books.length ? books : [{ text: 'Off' }],
   });
+
+  if (model.rowsById.has('games.access')) {
+    if (eff['games.access']) {
+      const gbits: Bit[] = [
+        {
+          text:
+            eff['games.play'] && eff['games.watch']
+              ? 'Play & watch'
+              : eff['games.play']
+                ? 'Play'
+                : eff['games.watch']
+                  ? 'Watch only'
+                  : 'Browse only',
+          good: !!eff['games.play'],
+        },
+      ];
+      const gmRow = model.rowsById.get('games.max_rating');
+      const gmVal = eff['games.max_rating'];
+      if (gmRow && gmVal && gmVal !== 'any')
+        gbits.push({ text: `up to ${ratingWord(gmRow, gmVal)}` });
+      lines.push({ icon: 'games', title: 'Games', bits: gbits });
+    } else {
+      // watching live games doesn't need Games (Watching now, any device)
+      lines.push({
+        icon: 'games',
+        title: 'Games',
+        bits: eff['games.watch']
+          ? [{ text: 'Off' }, { text: 'can watch live games' }]
+          : [{ text: 'Off' }],
+      });
+    }
+  }
 
   const req: Bit[] = [
     {

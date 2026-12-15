@@ -85,7 +85,9 @@ const AUDIOBOOK_SOURCE_EMOJI: Record<string, string> = {
   soulseek: '\u{1F3B5}',
 };
 
-export type ChainKind = 'music' | 'video' | 'audiobooks';
+export const GAMES_SOURCES = ['torrent', 'usenet', 'soulseek'];
+
+export type ChainKind = 'music' | 'video' | 'audiobooks' | 'games';
 
 export interface ChainSpec {
   label: string;
@@ -125,6 +127,17 @@ export const CHAIN_KINDS: Record<ChainKind, ChainSpec> = {
       icon: null,
     }),
   },
+  games: {
+    label: 'Games',
+    help: 'Games try each acquisition source in order, top first. Every grab enters the same DAT hash-verification gate. Saves at once.',
+    sources: () => GAMES_SOURCES.slice(),
+    meta: (id) =>
+      ({
+        torrent: { id, name: 'Torrent', emoji: '🧲', icon: null },
+        usenet: { id, name: 'Usenet', emoji: '📰', icon: null },
+        soulseek: { id, name: 'Soulseek', emoji: '🎵', icon: '/static/img/brands/slskd.png' },
+      })[id] || { id, name: id, emoji: '🎮', icon: null },
+  },
 };
 
 /** the hidden selects the old page saved download_source.hybrid_primary and
@@ -157,6 +170,12 @@ export interface SourcesState {
   warned: Record<string, boolean>;
   /** the video chain, read from video.db; null until read */
   video: string[] | null;
+  /** the games acquisition chain, read from games_library.db; null until read */
+  games: string[] | null;
+  /** games is set up (its setup says ready): only then is its chain tested.
+   *  an unset chain reads as every source, which tested torrent and usenet
+   *  for people who never use games */
+  gamesReady: boolean;
   /** the chain on screen in the widget */
   kind: ChainKind;
   /** the person picked a chain tab: the side no longer decides */
@@ -275,6 +294,7 @@ export interface SourcesModel {
   /** the widget changed the open chain */
   commit: (order: string[]) => void;
   loadVideoChain: () => Promise<void>;
+  loadGamesChain: () => Promise<void>;
   /** one source's test, from its modal: the dot and what was said */
   testOne: (id: string) => Promise<SourceState | null>;
   /** the source has a connection test (its modal shows Test) */
@@ -301,6 +321,8 @@ export function createSourcesModel({
     said: {},
     warned: {},
     video: null,
+    games: null,
+    gamesReady: false,
     kind: 'music',
     kindChosen: false,
     order: [],
@@ -343,7 +365,8 @@ export function createSourcesModel({
   /** each source's test; the same endpoints its own Test button uses */
   const probes: Record<string, () => Promise<boolean>> = {
     soulseek: () => testConnection('soulseek'),
-    tidal: () => testConnection('tidal'),
+    // the download source's own session, not the metadata client (#2616)
+    tidal: () => testConnection('tidal_download'),
     qobuz: () => fetchJson('/api/qobuz/auth/status').then((j) => j.authenticated === true),
     hifi: () => fetchJson('/api/hifi/status').then((j) => j.available === true),
     // POST with an empty body tests the SAVED ARL; a GET 405s
@@ -388,6 +411,29 @@ export function createSourcesModel({
     }
   }
 
+  async function readGames(): Promise<{ order: string[]; ready: boolean }> {
+    const data = (await fetchJson('/api/games/setup')) || {};
+    const ready = data.ready === true;
+    const acq = (data.acquisition || {}) as Record<string, unknown>;
+    const raw = acq.acquisition_sources;
+    if (Array.isArray(raw)) {
+      const valid = raw.filter(
+        (id): id is string => typeof id === 'string' && GAMES_SOURCES.includes(id),
+      );
+      if (valid.length) return { order: valid, ready };
+    }
+    return { order: [...GAMES_SOURCES], ready };
+  }
+
+  async function loadGamesChain() {
+    try {
+      const { order, ready } = await readGames();
+      set({ games: order.slice(), gamesReady: ready });
+    } catch {
+      // keep the last known order
+    }
+  }
+
   async function readVideo(): Promise<string[]> {
     const cfg = (await fetchJson('/api/video/downloads/config')) || {};
     const hybrid = cfg.hybrid_order;
@@ -401,7 +447,10 @@ export function createSourcesModel({
 
   function syncKindToSide() {
     if (model.getState().kindChosen) return;
-    set({ kind: document.body.getAttribute('data-side') === 'video' ? 'video' : 'music' });
+    const sideAttr = document.body.getAttribute('data-side');
+    set({
+      kind: sideAttr === 'video' ? 'video' : sideAttr === 'games' ? 'games' : 'music',
+    });
   }
 
   async function loadChain() {
@@ -412,12 +461,16 @@ export function createSourcesModel({
       if (kind === 'video') {
         order = await readVideo();
         set({ video: order.slice() });
+      } else if (kind === 'games') {
+        const read = await readGames();
+        order = read.order;
+        set({ games: order.slice(), gamesReady: read.ready });
       } else if (kind === 'audiobooks') {
         order = audiobookChain();
       } else {
         order = model.getState().music.slice();
       }
-      // the kind may have changed while the video chain was read
+      // the kind may have changed while the video/games chain was read
       if (model.getState().kind === kind) set({ order: order.slice() });
     } catch {
       if (model.getState().kind === kind) set({ order: [] });
@@ -461,13 +514,24 @@ export function createSourcesModel({
     set({ video: order.slice() });
   }
 
+  async function writeGames(order: string[]) {
+    await fetchJson('/api/games/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ acquisition_sources: order }),
+    });
+    set({ games: order.slice() });
+  }
+
   function commit(order: string[]) {
     const kind = model.getState().kind;
     set({ order: order.slice() });
     try {
       if (kind === 'music') writeMusic(order);
       else if (kind === 'audiobooks') writeAudiobooks(order);
-      else {
+      else if (kind === 'games') {
+        writeGames(order.slice()).catch(() => toast('Could not save the download chain', 'error'));
+      } else {
         writeVideo(order.slice()).catch(() => toast('Could not save the download chain', 'error'));
       }
     } catch {
@@ -505,15 +569,24 @@ export function createSourcesModel({
       // the audiobook chain is its own setting: books over torrent drew a
       // grey torrent tile forever when only music was probed
       for (const id of audiobookActive()) sources.add(id);
-      // and the video chain (#2026)
+      // and the video & games chains (#2026)
       if (model.getState().video === null) await loadVideoChain();
       for (const id of model.getState().video || []) if (probes[id]) sources.add(id);
+      if (model.getState().games === null) await loadGamesChain();
+      if (model.getState().gamesReady) {
+        for (const id of model.getState().games || []) if (probes[id]) sources.add(id);
+      }
 
       // torrent and usenet go through Prowlarr: test it first, and record it
       // (it is not in a chain, so the loop below never reaches it). On the
-      // video side it is the main path, so it is always tested there.
-      const videoSide = document.body.getAttribute('data-side') === 'video';
-      if (sources.has('torrent') || sources.has('usenet') || videoSide) {
+      // video/games side it is the main path, so it is always tested there.
+      const sideAttr = document.body.getAttribute('data-side');
+      if (
+        sources.has('torrent') ||
+        sources.has('usenet') ||
+        sideAttr === 'video' ||
+        sideAttr === 'games'
+      ) {
         setStatus('prowlarr', 'testing');
         try {
           setStatus('prowlarr', result('prowlarr', await testConnection('prowlarr')));
@@ -626,6 +699,7 @@ export function createSourcesModel({
       { label: 'Music', order: model.getState().music },
       { label: 'Video', order: model.getState().video || [] },
       { label: 'Audiobooks', order: audiobookActive() },
+      { label: 'Games', order: model.getState().games || [] },
     ],
     loadChain,
     switchChain(kind) {
@@ -636,6 +710,7 @@ export function createSourcesModel({
     },
     commit,
     loadVideoChain,
+    loadGamesChain,
     testOne,
     canTest: (id) => id in probes,
     testAll,

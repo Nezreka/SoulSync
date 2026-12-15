@@ -23,6 +23,7 @@ import {
   Btn,
   Card,
   FieldLine,
+  Note,
   NumberField,
   PathField,
   Pre,
@@ -1085,6 +1086,25 @@ export function drivePrefix(server: string, local: string) {
   };
 }
 
+/** drive checks two at a time. each one reads 40 files off the drive and can
+ *  take seconds on a nas; fired all at once they held every connection the
+ *  browser keeps to the server, and anything else clicked meanwhile (add a
+ *  device) waited behind them */
+const CHECKS_AT_ONCE = 2;
+let checksRunning = 0;
+const checkQueue: Array<() => void> = [];
+export async function queuedCheck<T>(run: () => Promise<T>): Promise<T> {
+  if (checksRunning >= CHECKS_AT_ONCE)
+    await new Promise<void>((resolve) => checkQueue.push(resolve));
+  checksRunning++;
+  try {
+    return await run();
+  } finally {
+    checksRunning--;
+    checkQueue.shift()?.();
+  }
+}
+
 function DriveMap({ loads }: { loads: number }) {
   const [drives, setDrives] = useState<Drive[] | null>(null);
   const [local, setLocal] = useState<Record<string, string>>({});
@@ -1118,12 +1138,16 @@ function DriveMap({ loads }: { loads: number }) {
     }
     setStatus((st) => ({ ...st, [server]: { text: 'Checking…', tone: 'busy' } }));
     try {
-      const r = await fetch(`${DRIVES_URL}/check`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ server, local: value }),
+      const res = await queuedCheck(async () => {
+        if ((localNow.current[server] || '').trim() !== value) return null; // typed on while queued
+        const r = await fetch(`${DRIVES_URL}/check`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ server, local: value }),
+        });
+        return (await r.json()) as { ok?: boolean; message?: string };
       });
-      const res = (await r.json()) as { ok?: boolean; message?: string };
+      if (!res) return;
       if ((localNow.current[server] || '').trim() !== value) return; // typed on meanwhile
       setStatus((st) => ({
         ...st,
@@ -1396,9 +1420,13 @@ function ImportFolder() {
   const { loads } = useVideoDownloads();
   const [path, setPath] = useState('');
   const [auto, setAuto] = useState(false);
+  // torrents added to the client by hand, in soulsync's categories (#2570)
+  const [adopt, setAdopt] = useState(false);
+  const [adoptLeft, setAdoptLeft] = useState<{ name: string; why: string }[]>([]);
   const [locked, setLocked] = useState(true);
   const pathEl = useRef<HTMLInputElement | null>(null);
   const autoEl = useRef<HTMLInputElement | null>(null);
+  const adoptEl = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!loads) return;
@@ -1406,10 +1434,19 @@ function ImportFolder() {
     void (async () => {
       try {
         const r = await fetch(IMPORT_FOLDER_URL, { headers: { Accept: 'application/json' } });
-        const d = r.ok ? ((await r.json()) as { path?: string; auto?: boolean } | null) : null;
+        const d = r.ok
+          ? ((await r.json()) as {
+              path?: string;
+              auto?: boolean;
+              adopt?: boolean;
+              adopt_left?: { name: string; why: string }[];
+            } | null)
+          : null;
         if (!live || !d) return;
         setPath(d.path || '');
         setAuto(!!d.auto);
+        setAdopt(!!d.adopt);
+        setAdoptLeft(d.adopt_left || []);
         shell().SoulSyncFolderCheck?.refresh('video');
       } catch {
         // as before: a failed load leaves the fields as they are
@@ -1428,6 +1465,7 @@ function ImportFolder() {
         body: JSON.stringify({
           path: pathEl.current ? pathEl.current.value : '',
           auto: !!autoEl.current?.checked,
+          adopt: !!adoptEl.current?.checked,
         }),
       });
       if (!r.ok) throw new Error('save');
@@ -1438,6 +1476,7 @@ function ImportFolder() {
   }
   const commitPath = useCommit<HTMLInputElement>(() => void save());
   const commitAuto = useCommit<HTMLInputElement>(() => void save());
+  const commitAdopt = useCommit<HTMLInputElement>(() => void save());
 
   return (
     <>
@@ -1484,6 +1523,31 @@ function ImportFolder() {
           onChange={(event) => setAuto(event.target.checked)}
         />
       </Row>
+      <Row
+        label="Pick up torrents added to the client by hand"
+        htmlFor="video-adopt-client"
+        help="A torrent you add yourself in SoulSync's video category (or a library's own) shows on Downloads and is imported like one SoulSync grabbed. Only a sure match is taken, and it keeps seeding."
+      >
+        <Switch
+          id="video-adopt-client"
+          ref={(el: HTMLInputElement | null) => {
+            adoptEl.current = el;
+            commitAdopt(el);
+          }}
+          checked={adopt}
+          onChange={(event) => setAdopt(event.target.checked)}
+        />
+      </Row>
+      {adopt && adoptLeft.length ? (
+        <Note>
+          Left for you to import by hand:{' '}
+          {adoptLeft
+            .slice(0, 5)
+            .map((x) => `${x.name} (${x.why})`)
+            .join(', ')}
+          {adoptLeft.length > 5 ? ` and ${adoptLeft.length - 5} more` : ''}
+        </Note>
+      ) : null}
     </>
   );
 }

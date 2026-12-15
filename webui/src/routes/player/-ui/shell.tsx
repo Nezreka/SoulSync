@@ -55,6 +55,7 @@ import s from './player.module.css';
 import { gateNeeded, ProfileChip, WhoGate } from './profiles';
 import { RatePromptHost } from './ratings/rate-prompt';
 import { RateSheetHost } from './ratings/rate-sheet';
+import { ScreensaverButton, ScreensaverHost } from './screensaver/screensaver';
 import { Search } from './search';
 import { NAV, NAV_GROUPS, useSections, type NavEntry } from './sections';
 import { Sheet } from './sheet';
@@ -81,6 +82,7 @@ const TOP_LEVEL_PATHS = new Set([
   '/player/video-playlists',
   '/player/settings',
   '/player/home-videos',
+  '/player/games',
 ]);
 
 function fallbackParentFor(pathname: string): string {
@@ -91,6 +93,7 @@ function fallbackParentFor(pathname: string): string {
   if (pathname.startsWith('/player/podcasts/')) return '/player/podcasts';
   if (pathname.startsWith('/player/audiobooks/')) return '/player/audiobooks';
   if (pathname.startsWith('/player/collections/')) return '/player/collections';
+  if (pathname.startsWith('/player/games/')) return '/player/games';
   return '/player';
 }
 
@@ -553,6 +556,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
           {!TOP_LEVEL_PATHS.has(pathname) ? <SmartBackButton pathname={pathname} /> : null}
           <Search />
           <div className={s.headerEnd}>
+            <ScreensaverButton />
             <NotificationBell />
             <ProfileChip
               currentId={profileId}
@@ -588,6 +592,7 @@ export function PlayerShell({ profileId }: { profileId: number | null }) {
       ) : null}
       <PlayerSetupHost />
       <PlayerBootOverlay ready={!!playerSettings} />
+      <ScreensaverHost />
     </div>,
     document.body,
   );

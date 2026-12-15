@@ -36,6 +36,12 @@ const TILES: { id: Purpose; title: string; desc: string; icon: string }[] = [
     desc: 'Browse the Audible catalogue, follow authors, fetch new books.',
     icon: 'M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2zM4 21a2 2 0 0 1 2-2h12v2',
   },
+  {
+    id: 'games',
+    title: 'Games',
+    desc: 'Retro ROM catalogs, DAT-verified imports, wishlist downloads and server-hosted play.',
+    icon: 'M6 11h4M8 9v4M15 12h.01M18 10h.01M17.32 5H6.68a4.68 4.68 0 0 0-4.57 5.6l1.05 5.25A3 3 0 0 0 6.1 18.5c.61 0 1.19-.24 1.62-.67L9.5 16h5l1.78 1.83c.43.43 1.01.67 1.62.67a3 3 0 0 0 2.94-2.65l1.05-5.25A4.68 4.68 0 0 0 17.32 5z',
+  },
 ];
 
 export function PurposeStep() {
@@ -95,7 +101,7 @@ export function PurposeStep() {
           );
         })}
       </div>
-      <p className={s.note}>Later, each profile can be given music, video or both.</p>
+      <p className={s.note}>Later, each profile can be given music, video, games, or any mix.</p>
     </StepFrame>
   );
 }

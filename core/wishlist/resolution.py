@@ -358,6 +358,33 @@ def _record_exact_match(track_id, track_info, published_path, database, owner_pr
         logger.debug("[Wishlist] exact upload match not recorded for %s: %s", track_id, exc)
 
 
+def _rows_for_track_key(wishlist_service, database, profile_ids, key: str) -> Optional[List[Dict[str, Any]]]:
+    """the wishlist rows a track key can match, formatted like the sweep's,
+    read by the spotify_track_id index instead of parsing every row's JSON.
+    a 30k-row wishlist is ~66 MB of JSON, parsed once per finished download.
+    None when the service or database can't narrow (a test double): the
+    caller reads everything as before."""
+    fmt = getattr(wishlist_service, "format_track_for_download", None)
+    database = database or get_database()
+    read = getattr(database, "get_wishlist_tracks", None)
+    if not callable(fmt) or not callable(read):
+        return None
+    ids = list(profile_ids) if profile_ids else [p["id"] for p in database.get_all_profiles()]
+    out: List[Dict[str, Any]] = []
+    for pid in ids:
+        rows = read(profile_id=pid, track_key=key)
+        if not isinstance(rows, list):
+            return None
+        for raw in rows:
+            row = fmt(raw)
+            if not isinstance(row, dict):
+                return None
+            row = dict(row)
+            row.setdefault("_profile_id", pid)
+            out.append(row)
+    return out
+
+
 def _queue_playlist_sync_for_lone_download(wishlist_service, database, profile_ids, track_id) -> None:
     """A wishlist song grabbed on its own (the wishlist's Search, a manual pick)
     finishes as a quick download with no batch, and only a batch re-synced its
@@ -365,12 +392,20 @@ def _queue_playlist_sync_for_lone_download(wishlist_service, database, profile_i
     playlist on the media server (#1981). read the row's playlist before it's
     removed and queue that playlist the way a finished batch does."""
     try:
-        rows = _all_profile_wishlist_tracks(wishlist_service, database=database,
-                                            profile_ids=profile_ids)
         wanted = str(track_id)
-        row = next((r for r in rows if wanted in {
-            str(r.get("track_id") or ""), str(r.get("spotify_track_id") or ""),
-            str(r.get("id") or "")}), None)
+
+        def find(rows):
+            return next((r for r in rows if wanted in {
+                str(r.get("track_id") or ""), str(r.get("spotify_track_id") or ""),
+                str(r.get("id") or "")}), None)
+
+        # spotify_track_id is NOT NULL, so a formatted row's ids are its
+        # spotify_track_id: the index finds every row the full read would
+        narrowed = _rows_for_track_key(wishlist_service, database, profile_ids, wanted)
+        if narrowed is None:
+            narrowed = _all_profile_wishlist_tracks(wishlist_service, database=database,
+                                                    profile_ids=profile_ids)
+        row = find(narrowed)
         if not row or row.get("source_type") != "playlist":
             return
         source_info = row.get("source_info") or {}

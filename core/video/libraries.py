@@ -923,17 +923,28 @@ def attribute_files(db) -> int:
         by_kind = {k: [x for x in libs if x["kind"] == k] for k in KINDS}
         conn = db.connect()
         try:
-            # a file's library is its folder's: worked out once per folder
-            # (a show's hundred episodes share a handful)
+            # Cache by the folder seen by library_for_path, not the server's
+            # folder: the drive map can translate even two sibling files apart.
             folder_lib: Dict[tuple, Optional[int]] = {}
+            roots = {os.path.normcase(os.path.abspath(lib["path"])) for lib in libs
+                     if lib.get("path") and lib.get("enabled")}
 
             def lib_of(kind: str, path: Any) -> Optional[int]:
                 if not path:
                     return None
-                folder = os.path.dirname(str(path))
-                key = (kind, folder)
+                local = _local_path(str(path), entries).strip()
+                if not local:
+                    return None
+                effective = os.path.normcase(os.path.abspath(local))
+                # An exact library root can match itself without its siblings
+                # matching it. On POSIX commonpath also collapses a leading
+                # double slash that abspath preserves, so look those up directly.
+                if effective in roots or (os.name == "posix" and effective.startswith("//")):
+                    lib = library_for_path(db, local, libs=by_kind[kind])
+                    return lib["id"] if lib else None
+                key = (kind, os.path.dirname(effective))
                 if key not in folder_lib:
-                    lib = library_for_path(db, _local_path(str(path), entries), libs=by_kind[kind])
+                    lib = library_for_path(db, local, libs=by_kind[kind])
                     folder_lib[key] = lib["id"] if lib else None
                 return folder_lib[key]
 

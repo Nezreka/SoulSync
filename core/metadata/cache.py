@@ -203,6 +203,10 @@ def _delete_ids_in_chunks(conn, table: str, ids) -> int:
     return removed
 
 
+
+# rows written per transaction by store_entities_bulk
+BULK_STORE_CHUNK = 25
+
 class MetadataCache:
     """Caches Spotify and iTunes API responses with structured fields + raw JSON."""
 
@@ -492,11 +496,19 @@ class MetadataCache:
             conn = db._get_connection()
             try:
                 cursor = conn.cursor()
+                # the rows are prepared and the skip checks read first, with no
+                # write open: one transaction for the whole list (each REPLACE
+                # touches 14 indexes on a large cache) held the write lock 7 s
+                rows = []
+                queued = set()
                 for entity_id, raw_data in items:
                     if not entity_id or not raw_data:
                         continue
 
                     if skip_if_exists:
+                        # written in this list already counts as existing
+                        if entity_id in queued:
+                            continue
                         cursor.execute("""
                             SELECT 1 FROM metadata_cache_entities
                             WHERE source = ? AND entity_type = ? AND entity_id = ?
@@ -507,22 +519,8 @@ class MetadataCache:
                     fields = self._extract_fields(source, entity_type, raw_data)
                     if self._is_junk_entity(fields):
                         continue
-                    raw_json = json.dumps(raw_data, default=str)
-                    cursor.execute("""
-                        INSERT OR REPLACE INTO metadata_cache_entities
-                        (source, entity_type, entity_id, name, image_url, external_urls,
-                         genres, popularity, followers,
-                         artist_name, artist_id, release_date, total_tracks, album_type, label,
-                         album_name, album_id, duration_ms, track_number, disc_number, explicit, isrc, preview_url,
-                         raw_json, updated_at, last_accessed_at, access_count)
-                        VALUES (?, ?, ?, ?, ?, ?,
-                                ?, ?, ?,
-                                ?, ?, ?, ?, ?, ?,
-                                ?, ?, ?, ?, ?, ?, ?, ?,
-                                ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
-                                COALESCE((SELECT access_count FROM metadata_cache_entities
-                                          WHERE source = ? AND entity_type = ? AND entity_id = ?), 0) + 1)
-                    """, (
+                    queued.add(entity_id)
+                    rows.append((
                         source, entity_type, entity_id,
                         fields.get('name', ''),
                         fields.get('image_url'),
@@ -544,10 +542,28 @@ class MetadataCache:
                         fields.get('explicit'),
                         fields.get('isrc'),
                         fields.get('preview_url'),
-                        raw_json,
+                        json.dumps(raw_data, default=str),
                         source, entity_type, entity_id,
                     ))
-                conn.commit()
+                # a cache needs no all-or-nothing list: a short transaction per
+                # chunk lets the other writers in between
+                for start in range(0, len(rows), BULK_STORE_CHUNK):
+                    cursor.executemany("""
+                        INSERT OR REPLACE INTO metadata_cache_entities
+                        (source, entity_type, entity_id, name, image_url, external_urls,
+                         genres, popularity, followers,
+                         artist_name, artist_id, release_date, total_tracks, album_type, label,
+                         album_name, album_id, duration_ms, track_number, disc_number, explicit, isrc, preview_url,
+                         raw_json, updated_at, last_accessed_at, access_count)
+                        VALUES (?, ?, ?, ?, ?, ?,
+                                ?, ?, ?,
+                                ?, ?, ?, ?, ?, ?,
+                                ?, ?, ?, ?, ?, ?, ?, ?,
+                                ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP,
+                                COALESCE((SELECT access_count FROM metadata_cache_entities
+                                          WHERE source = ? AND entity_type = ? AND entity_id = ?), 0) + 1)
+                    """, rows[start:start + BULK_STORE_CHUNK])
+                    conn.commit()
             finally:
                 conn.close()
         except Exception as e:
@@ -2028,24 +2044,41 @@ class MetadataCache:
             logger.error(f"Genre explorer error: {e}")
             return []
 
-    def backfill_deezer_album_genres(self):
-        """One-time backfill: extract genres from raw_json for Deezer albums that have genres: '[]'.
+    #: the last metadata_cache_entities id the deezer genre backfill read. a
+    #: row it found no genres in has none to find next boot either
+    DEEZER_GENRE_BACKFILL_MARK = 'deezer_album_genre_backfill_last_id'
+
+    def backfill_deezer_album_genres(self, wait=None):
+        """Backfill: extract genres from raw_json for Deezer albums that have genres: '[]'.
         Deezer album API responses include genres in data.genres.data[].name but this wasn't
-        extracted in earlier versions. This parses the stored raw_json and updates the genres field."""
+        extracted in earlier versions. This parses the stored raw_json and updates the genres field.
+
+        #2613: it ran in full on every boot, during the library upgrade, and
+        its two scans took 18s and 67s while every page waited. it now waits
+        for the upgrade, reads only the rows added since the last run, and
+        skips the artist pass when no album changed."""
         try:
             db = self._get_db()
+            (wait or self._wait_for_library_upgrade)(db)
+            try:
+                since = int(db.get_metadata(self.DEEZER_GENRE_BACKFILL_MARK) or 0)
+            except (TypeError, ValueError):
+                since = 0
             conn = db._get_connection()
             try:
                 cursor = conn.cursor()
                 cursor.execute("""
                     SELECT id, raw_json FROM metadata_cache_entities
-                    WHERE source = 'deezer' AND entity_type = 'album'
+                    WHERE id > ? AND source = 'deezer' AND entity_type = 'album'
                       AND (genres IS NULL OR genres = '' OR genres = '[]')
                       AND raw_json IS NOT NULL
+                    ORDER BY id
                     LIMIT 50000
-                """)
+                """, (since,))
                 updated = 0
+                last_id = since
                 for row in cursor.fetchall():
+                    last_id = max(last_id, int(row['id']))
                     try:
                         raw = json.loads(row['raw_json'])
                         genre_names = []
@@ -2073,6 +2106,11 @@ class MetadataCache:
                         continue
                 conn.commit()
                 logger.info(f"Deezer album genre backfill: updated {updated} albums")
+                if last_id > since:
+                    db.set_metadata(self.DEEZER_GENRE_BACKFILL_MARK, str(last_id))
+                if updated == 0 and since:
+                    # no album got genres, so no artist has new ones to take
+                    return 0
 
                 # Phase 2: Propagate album genres to Deezer artist entities
                 # Match by artist_name or artist_id on album entities that have genres
@@ -2121,3 +2159,14 @@ class MetadataCache:
         except Exception as e:
             logger.error(f"Deezer genre backfill error: {e}")
             return 0
+
+    @staticmethod
+    def _wait_for_library_upgrade(db, poll_seconds: float = 60.0) -> None:
+        """hold a startup backfill while the library upgrade has the database"""
+        import time
+        try:
+            from core.library2.migration_gate import migration_required
+            while migration_required(db):
+                time.sleep(poll_seconds)
+        except Exception as e:  # noqa: BLE001 - an unknown state is not a reason to never run
+            logger.debug("library upgrade check failed: %s", e)

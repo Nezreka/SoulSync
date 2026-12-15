@@ -131,7 +131,8 @@ _WORKERS = [
     pytest.param(
         AmazonWorker, amazon_worker,
         dict(_outage_streak=0),
-        [],
+        # a self-hosted instance: with none the worker pauses itself (#2631)
+        [lambda mp: mp.setattr(AmazonWorker, "_host_ok", staticmethod(lambda: True))],
         id="amazon",
     ),
 ]

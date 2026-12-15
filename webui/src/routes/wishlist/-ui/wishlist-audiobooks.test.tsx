@@ -50,7 +50,11 @@ function entry(asin: string, title: string, status: string, over: Record<string,
 
 type Recorded = { method: string; url: string; body: string };
 
-function stubFetch(items: ReturnType<typeof entry>[], record: Recorded[] = []) {
+function stubFetch(
+  items: ReturnType<typeof entry>[],
+  record: Recorded[] = [],
+  extra: Record<string, unknown> = {},
+) {
   const counts: Record<string, number> = {
     wanted: 0,
     searching: 0,
@@ -81,6 +85,7 @@ function stubFetch(items: ReturnType<typeof entry>[], record: Recorded[] = []) {
           success: true,
           items,
           counts,
+          ...extra,
           worker: {
             retry_after_seconds: 21600,
             batch_size: 5,
@@ -269,5 +274,62 @@ describe('a member who asks first for books (#2198)', () => {
     expect(screen.getAllByRole('button', { name: /Search now/ }).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByRole('button', { name: 'Search for Catching Fire now' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Find releases' })).toBeTruthy();
+  });
+});
+
+describe('a slow server never empties the list (#2603)', () => {
+  it('the tab never asks the music stats, and a failed read is an error to retry, not an empty list', async () => {
+    const record = stubFetch([entry('B1', 'The Final Empire', 'wanted')]);
+    const answer = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    const real = answer.getMockImplementation() as (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => Promise<Response>;
+    let failNext = true;
+    answer.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.includes('/api/audiobooks/wishlist') && failNext) {
+        failNext = false;
+        throw new TypeError('Failed to fetch');
+      }
+      return real(input, init);
+    });
+    renderTab();
+
+    await screen.findByText("Couldn't load your audiobook wishlist");
+    expect(screen.queryByText('No audiobooks wanted yet')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByText('The Final Empire');
+    // the music hero's figures can take a minute on a big wishlist: the
+    // audiobook tab doesn't wait on them, or poll them
+    expect(record.some((r) => r.url.includes('/api/wishlist/stats'))).toBe(false);
+    expect(record.some((r) => r.url.includes('/api/wishlist/cycle'))).toBe(false);
+  });
+
+  it("lets an admin see everyone's books and act for their owner (#2640)", async () => {
+    const record = stubFetch(
+      [entry('B1', 'The Witch', 'failed', { profile_id: 3, profile_name: 'Kid' })],
+      [],
+      { can_see_everyone: true },
+    );
+    renderTab();
+
+    const all = await screen.findByRole('button', { name: "Everyone's books" });
+    fireEvent.click(all);
+    await waitFor(() =>
+      expect(record.some((r) => r.method === 'GET' && r.url.includes('everyone=1'))).toBe(true),
+    );
+    expect((await screen.findAllByText('For Kid')).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getAllByRole('button', { name: /look again/i })[0]);
+    await waitFor(() =>
+      expect(record.some((r) => r.method === 'PATCH' && r.url.includes('profile_id=3'))).toBe(true),
+    );
+  });
+
+  it('offers no everyone view to a plain profile', async () => {
+    stubFetch([entry('B1', 'The Witch', 'failed')]);
+    renderTab();
+    await screen.findByText('The Witch');
+    expect(screen.queryByRole('button', { name: "Everyone's books" })).toBeNull();
   });
 });

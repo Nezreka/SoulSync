@@ -531,20 +531,32 @@
 
 /* ── section label, card, rows ── */
 
+/* a section's title outranks everything in it (#2684): it was an 11.5px grey
+   capital line under 14px bright setting labels, so the eye found the
+   settings and missed the groups. now larger and brighter than any row or
+   card title, with room above and a hairline that opens the section */
 .eyebrow {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 10px;
-  margin: 30px 2px 10px;
+  gap: 4px 12px;
+  margin: 40px 2px 12px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line-a06);
+}
+
+.eyebrow:first-child {
+  margin-top: 8px;
+  padding-top: 0;
+  border-top: 0;
 }
 
 .eyebrowLabel {
   margin: 0;
-  color: var(--fg-a65);
-  font-size: 11.5px;
+  color: var(--text-bright);
+  font-size: 18px;
   font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: -0.01em;
 }
 
 .eyebrowHint {
@@ -1924,6 +1936,9 @@ button.chip:hover:not(:disabled) {
 /* a card's content that is not rows */
 .cardPad {
   display: grid;
+  /* the column is the card's width, never its longest one-line item's: a long
+     stop message pushed the list and its Add button off the card (#2569) */
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   padding: 16px 20px;
 }
@@ -2908,6 +2923,19 @@ button.chip:hover:not(:disabled) {
   .rowWide,
   .rowField {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* so does anything else that isn't a lone switch: a picker or a pair of
+     buttons beside the label left it one word a line (#2569). Row marks a
+     lone switch itself (rowSwitch): a :has() here cost every test that
+     renders settings two seconds in jsdom */
+  .row:not(.rowSwitch) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .row:not(.rowSwitch) > .rowCtl {
+    flex-wrap: wrap;
+    justify-content: flex-start;
   }
 
   .rowField .rowCtl {

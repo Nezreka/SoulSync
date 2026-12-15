@@ -299,3 +299,72 @@ export function youtubeVideoInfoQueryOptions(videoId: string) {
     retry: false,
   });
 }
+
+// ── where each wanted title files into (#2657) ───────────────────────────────
+
+export interface VideoDestination {
+  id: number;
+  name: string;
+  /** 'picked' | 'assigned' | 'profile' | 'rule: ...' | 'default' */
+  why: string;
+  /** the same, in words */
+  why_text: string;
+}
+
+export interface VideoDestinationTitle {
+  tmdb_id: number;
+  title: string;
+  year: number | null;
+  poster_url: string | null;
+  /** it has files in the library already: they stay where they are */
+  owned: boolean;
+  /** wish rows with a grab on its way: it lands where it was headed */
+  on_the_way: number;
+  destination: VideoDestination | null;
+}
+
+export interface VideoDestinationLibrary {
+  id: number;
+  name: string;
+  folder: string;
+  torrent_category: string | null;
+  usenet_category: string | null;
+  profile_id: number;
+  profile_name: string | null;
+}
+
+export interface VideoDestinations {
+  success?: boolean;
+  titles: VideoDestinationTitle[];
+  libraries: VideoDestinationLibrary[];
+  error?: string;
+}
+
+export function fetchVideoDestinations(kind: 'movie' | 'show'): Promise<VideoDestinations> {
+  return readJson<VideoDestinations>(
+    apiClient.get('video/wishlist/destinations', { searchParams: { kind } }),
+  );
+}
+
+export interface VideoReassignResult {
+  success?: boolean;
+  changed: number;
+  on_the_way: number;
+  owned: number;
+  titles: { tmdb_id: number; destination: VideoDestination | null }[];
+  error?: string;
+}
+
+/** file the titles into a library; libraryId 0 hands them back to the rules */
+export function reassignVideoDestinations(
+  kind: 'movie' | 'show',
+  tmdbIds: number[],
+  libraryId: number,
+  adoptProfile: boolean,
+): Promise<VideoReassignResult> {
+  return readJson<VideoReassignResult>(
+    apiClient.post('video/wishlist/destinations', {
+      json: { kind, tmdb_ids: tmdbIds, library_id: libraryId, adopt_profile: adoptProfile },
+    }),
+  );
+}

@@ -10,12 +10,16 @@
 
 **Music apps.** Artists and albums you don't own, an album's missing tracks, more Discover lists as playlists, and edits made in your apps kept on your playlists.
 
-**Video.** A movie in two libraries, Leaving Soon, download cleanup, Play buttons, stream folders for .strm files, an audio language fallback and search from the wishlist.
+**Video.** A movie in two libraries, Leaving Soon, download cleanup, Play buttons, .strm folders, an audio language fallback and wishlist search.
 
 **Downloads.** Search grabs from torrents and usenet now import, files finish in hidden staging, and one status read per torrent client.
 
-**Library and more.** Genre-sorted libraries, a Library that scrolls, suggested songs in your playlists, ReplayGain on a night schedule, kids profiles kept off explicit music and shared household weather.
+**Library and more.** Keep only the songs you like, ReadMeABook audiobook requests filled by SoulSync, Plex Home users picked at sign in, genre-sorted libraries, suggested songs in your playlists, ReplayGain on a night schedule, kids profiles kept off explicit music and shared household weather.
 
-**Fixes.** #2454 to #2567. Thanks @DCFrost, @hedigrrr1, @nick2000713, @savemosca, @TaunGadd, @zhyph, @Gambit-Checkmate and @SHANNWD for PRs, and @PfannkuchenWolf, @SeadogsBooty, @cremonies, @QT3496 and everyone who reported.
+**Backups.** A backup folder of your own, how many to keep, a full export that finishes on a busy library, and SQLite 3.54.1 in Docker.
+
+**Big libraries.** Repair jobs, Navidrome updates and the wishlist keep up on a million files, and a stuck database write can't hang the server.
+
+**Fixes.** #2454 to #2631. Thanks @DCFrost, @hedigrrr1, @nick2000713, @savemosca, @TaunGadd, @zhyph, @Gambit-Checkmate, @SHANNWD, @Gamttae and @rogerr90 for PRs, and @PfannkuchenWolf, @SeadogsBooty, @cremonies, @QT3496, @katdotmov and everyone who reported.
 
 Full notes on GitHub.

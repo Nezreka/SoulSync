@@ -86,6 +86,25 @@
 /* studio settings + maintenance panel — quick overlay config right on the gallery */
 .voe-gallery-head { text-align: center; margin-bottom: 26px; }
 .voe-studio-settings { display: flex; gap: 16px; flex-wrap: wrap; align-items: stretch; max-width: 980px; margin: 0 auto 36px; }
+/* the running overlay job, or the last one's outcome, on the page (#2718) */
+.voe-run { max-width: 980px; margin: 0 auto 16px; padding: 14px 18px; border-radius: 15px;
+    background: rgba(var(--a), .06); border: 1px solid rgba(var(--a), .28); display: flex; flex-direction: column; gap: 10px; }
+.voe-run[hidden] { display: none; }
+.voe-run-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.voe-run-t { font-size: 14px; font-weight: 800; color: var(--text-1); }
+.voe-run-head { font-size: 13px; color: var(--fg-a60); font-variant-numeric: tabular-nums; }
+.voe-run-sub { font-size: 12.5px; color: var(--fg-a60); font-variant-numeric: tabular-nums; }
+.voe-run-now { color: var(--text-1); font-weight: 600; }
+.voe-run-bad { color: var(--danger-light); font-weight: 700; }
+.voe-run-live { width: 8px; height: 8px; border-radius: var(--radius-circle); background: rgb(var(--a));
+    box-shadow: 0 0 0 0 rgba(var(--a), .6); animation: voe-run-pulse 1.6s ease-out infinite; }
+@keyframes voe-run-pulse { to { box-shadow: 0 0 0 8px rgba(var(--a), 0); } }
+@media (prefers-reduced-motion: reduce) { .voe-run-live { animation: none; } }
+.voe-run-fails { list-style: none; margin: 0; padding: 0; max-height: 260px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+.voe-run-fails li { display: flex; align-items: center; gap: 12px; padding: 6px 8px; border-radius: 9px; background: var(--elev-a03); }
+.voe-run-fail-t { flex: 0 1 auto; min-width: 0; font-size: 13px; font-weight: 650; color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.voe-run-fail-r { flex: 1 1 auto; min-width: 0; font-size: 12px; color: var(--fg-a50); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.voe-run-more { font-size: 12px; color: var(--fg-a50); }
 .voe-studio-panel { flex: 1 1 300px; min-width: 0; padding: 18px 18px 16px; border-radius: 15px;
     background: var(--elev-a03); border: 1px solid var(--line-a08); }
 .voe-studio-panel--assign { flex: 2 1 460px; }
@@ -526,6 +545,9 @@ select.voe-input option { background: rgb(var(--c22-rgb)); }
 
 /* ── little confirm dialog (delete) ──────────────────────────────────────── */
 .voe-confirm-back {
+    /* the dialogs sit on <body>, outside .voe-overlay: they need the accent
+       too, or a switch that's on shows no colour (#2717) */
+    --a: var(--accent-rgb);
     position: fixed; inset: 0; z-index: 9400; display: grid; place-items: center;
     background: rgba(var(--s4-rgb), 0.6); backdrop-filter: blur(4px); opacity: 0; transition: opacity var(--dur-fast);
 }
@@ -632,6 +654,8 @@ select.voe-input option { background: rgb(var(--c22-rgb)); }
 .voe-apply-card--on { background: rgba(var(--a),.08); border-color: rgba(var(--a),.4); }
 .voe-apply-card-h { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .voe-apply-card-name { font-size: 14px; font-weight: 700; color: var(--text-1); }
+.voe-apply-state { margin-left: auto; font-size: 11.5px; font-weight: 700; letter-spacing: .02em; color: var(--fg-a40); }
+.voe-apply-card--on .voe-apply-state { color: rgb(var(--a)); }
 .voe-apply-card .voe-input { width: 100%; }
 .voe-apply-card-empty { font-size: 11.5px; color: var(--fg-a40); }
 .voe-apply-card-note { font-size: 11px; color: var(--fg-a40); line-height: 1.45; }

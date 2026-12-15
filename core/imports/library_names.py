@@ -254,7 +254,13 @@ def _equivalent(conn, name: str, ids: Dict[str, str]) -> Optional[str]:
     id from these providers that disagrees."""
     from core.library2.artist_equivalence import equivalent_artist_names
     found: set = set()
-    for other in equivalent_artist_names(conn, name):
+    # cached per database like the other caller: without a key every unknown
+    # name rebuilt the alias index from the whole artists table
+    try:
+        db_key = str(conn.execute("PRAGMA database_list").fetchone()[2] or "")
+    except Exception:  # noqa: BLE001 - no key just means no cache
+        db_key = ""
+    for other in equivalent_artist_names(conn, name, cache_key=db_key or None):
         found.update(_going_by(conn, other))
     if len(found) != 1:
         return None

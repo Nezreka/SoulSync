@@ -58,6 +58,7 @@ def file_facts(path: str, dl: dict) -> Dict[str, Any]:
     """what's known about the placed file without a server: its size, and
     resolution, source, codec, HDR and Atmos from its release name. audio and
     subtitle languages come from the probe the importer kept."""
+    from core.video.library_paths import file_quality
     from core.video.release_parse import parse_release
     from core.video.sources import _format_from_name
     name = os.path.basename(path)
@@ -73,7 +74,9 @@ def file_facts(path: str, dl: dict) -> Dict[str, Any]:
         "resolution": own.get("resolution") or rel.get("resolution"),
         "release_source": own.get("source") or rel.get("source"),
         "video_codec": own.get("codec") or rel.get("codec"),
-        "quality": dl.get("quality_label") or None,
+        # the file's own quality tag, the one a rename renders: the grab's
+        # label is the search badge ('1080p · WEBRIP · X264'), not a tag (#2659)
+        "quality": file_quality(dl.get("quality_label"), name) or None,
     }
     out.update(_format_from_name(dl.get("release_title") or name))
     out.update(_format_from_name(name))

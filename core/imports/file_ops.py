@@ -368,9 +368,18 @@ _STAGING_AUDIO_EXTS = {
 }
 
 
+# folders a NAS or an OS writes into every folder it indexes: what's in them
+# isn't the user's, so they never keep a finished folder (#2687)
+_SYSTEM_DIRS = {'@eadir', '#recycle', '.appledouble', '__macosx', '.spotlight-v100', '.trashes'}
+_SYSTEM_FILES = {'thumbs.db', 'desktop.ini', '.ds_store'}
+
+
 def _only_sidecars_left(folder: str) -> bool:
-    for _root, _dirs, files in os.walk(folder):
+    for _root, dirs, files in os.walk(folder):
+        dirs[:] = [d for d in dirs if d.lower() not in _SYSTEM_DIRS]
         for name in files:
+            if name.lower() in _SYSTEM_FILES:
+                continue
             ext = os.path.splitext(name)[1].lower()
             if ext in _STAGING_AUDIO_EXTS or ext not in _STAGING_SIDECAR_EXTS:
                 if not name.startswith('.'):

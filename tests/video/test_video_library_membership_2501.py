@@ -10,6 +10,8 @@ per-library switches that act on one file all follow the file's own library.
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 import core.video.libraries as libs
@@ -68,6 +70,126 @@ def _filter_total(db, lib_id):
 
 
 # ── membership by file ───────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["scan-order", "reversed"])
+def test_bulk_attribution_maps_windows_paths_before_matching_libraries(db, reverse):
+    from core.video import drive_map
+
+    main, four_k = _lib(db, "main")["id"], _lib(db, "4k")["id"]
+    comedy = libs.create_library(db, {"kind": "movie", "name": "Stand-Up", "path": "/media/comedy"})["id"]
+    hd = r"M:\Libraries\1080p\Film\Film.1080p.mkv"
+    uhd = r"M:\Libraries\4K\Film\Film.2160p.mkv"
+    stand_up = r"M:\Libraries\Comedy/Stand-Up.mkv"
+    legacy = r"N:\Legacy\Old.mkv"
+    drive_map.save(db, [
+        {"server": r"M:\Libraries\1080p", "local": "/media/movies"},
+        {"server": r"M:\Libraries\4K", "local": "/media/movies-4k"},
+        {"server": r"M:\Libraries\Comedy", "local": "/media/comedy"},
+    ])
+    versions = [(hd, "1080p", 5), (uhd, "2160p", 50)]
+    movies = [("stand-up", 100, [(stand_up, "1080p", 8)]),
+              ("film", 200, versions), ("old", 300, [(legacy, "720p", 3)])]
+    if reverse:
+        versions.reverse()
+        movies.reverse()
+    titles = {sid: _movie(db, sid, tmdb, files) for sid, tmdb, files in movies}
+
+    def attribution():
+        conn = db.connect()
+        try:
+            return (
+                dict(conn.execute("SELECT relative_path, library_id FROM video_file_libraries")),
+                {tuple(r) for r in conn.execute("SELECT title_id, library_id, files FROM video_title_memberships")},
+                dict(conn.execute("SELECT server_id, video_library_id FROM movies")),
+            )
+        finally:
+            conn.close()
+
+    libs.attribute_files(db)
+    bulk = attribution()
+    assert bulk == (
+        {hd: main, uhd: four_k, stand_up: comedy, legacy: None},
+        {(titles["film"], main, 1), (titles["film"], four_k, 1), (titles["stand-up"], comedy, 1)},
+        {"film": four_k, "stand-up": comedy, "old": None},
+    )
+    for movie_id in titles.values():
+        libs.attribute_title(db, "movie", movie_id)
+    assert attribution() == bulk
+
+
+def test_bulk_attribution_honors_a_more_specific_mapping_for_one_file(db):
+    from core.video import drive_map
+
+    main, four_k = _lib(db, "main")["id"], _lib(db, "4k")["id"]
+    hd, uhd = "M:/Libraries/Film/Film.1080p.mkv", "M:/Libraries/Film/Film.2160p.mkv"
+    drive_map.save(db, [
+        {"server": "M:/Libraries", "local": "/media/movies"},
+        {"server": uhd, "local": "/media/movies-4k/Film/Film.2160p.mkv"},
+    ])
+    mid = _movie(db, "film", 200, [(hd, "1080p", 5), (uhd, "2160p", 50)])
+
+    libs.attribute_files(db)
+
+    assert [(m["id"], m["files"], m["main"]) for m in libs.memberships(db, "movie", mid)] == [
+        (four_k, 1, True), (main, 1, False),
+    ]
+
+
+@pytest.mark.parametrize("local", ["/media/movies", pytest.param(
+    "//media/movies", id="posix-double-slash",
+    marks=pytest.mark.skipif(os.name != "posix", reason="double slash semantics are POSIX-specific"),
+)])
+def test_bulk_attribution_does_not_reuse_a_lookup_for_an_exact_library_root(db, local):
+    from core.video import drive_map
+
+    main = _lib(db, "main")["id"]
+    drive_map.save(db, [{"server": "M:/elsewhere/Film.mkv", "local": local}])
+    inside = _movie(db, "mapped", 100, [("M:/elsewhere/Film.mkv", "1080p", 5)])
+    outside = _movie(db, "unmapped", 200, [(local.rsplit("/", 1)[0] + "/Other.mkv", "1080p", 5)])
+
+    libs.attribute_files(db)
+
+    assert [m["id"] for m in libs.memberships(db, "movie", inside)] == [main]
+    assert libs.memberships(db, "movie", outside) == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="backslashes are literal on POSIX")
+def test_bulk_attribution_preserves_unmapped_literal_backslashes(db):
+    main = _lib(db, "main")["id"]
+    inside = _movie(db, "inside", 100, [("/media/movies/Film.mkv", "1080p", 5)])
+    outside = _movie(db, "outside", 200, [(r"/media/movies\Other.mkv", "1080p", 5)])
+
+    libs.attribute_files(db)
+
+    assert [m["id"] for m in libs.memberships(db, "movie", inside)] == [main]
+    assert libs.memberships(db, "movie", outside) == []
+
+
+def test_bulk_attribution_maps_windows_episode_paths(db):
+    from core.video import drive_map
+
+    db.set_setting("tv_4k_enabled", "1")
+    db.set_setting("tv_4k_path", "/media/tv-4k")
+    main, four_k = _lib(db, "main", "show")["id"], _lib(db, "4k", "show")["id"]
+    drive_map.save(db, [
+        {"server": r"M:\TV\HD", "local": "/media/tv"},
+        {"server": r"M:\TV\4K", "local": "/media/tv-4k"},
+    ])
+    sid = db.upsert_show_tree("plex", {
+        "server_id": "show", "title": "Show",
+        "seasons": [{"season_number": 1, "episodes": [
+            {"server_id": f"ep{n}", "episode_number": n, "files": [{"relative_path": path}]}
+            for n, path in enumerate(
+                [r"M:\TV\HD\Show\S01E01.mkv", r"M:\TV\4K\Show\S01E02.mkv", r"M:\TV\4K\Show\S01E03.mkv"], 1)
+        ]}],
+    })
+
+    libs.attribute_files(db)
+
+    assert [(m["id"], m["files"], m["main"]) for m in libs.memberships(db, "show", sid)] == [
+        (four_k, 2, True), (main, 1, False),
+    ]
+
 
 def test_a_movie_with_both_versions_is_in_both_libraries(db):
     _reporter_library(db)
@@ -246,3 +368,47 @@ def test_no_copy_is_offered_in_a_library_it_is_already_in(db, monkeypatch):
     ids = _reporter_library(db)
     monkeypatch.setattr(videoapi, "get_video_db", lambda: db)
     assert ps._copy_offer("movie", {"item_id": ids["both1"]}) is None
+
+
+# ── #2571: a windows server's paths on linux ─────────────────────────────────
+
+def test_windows_server_paths_go_to_each_files_own_library(db):
+    """plex on windows, soulsync in linux docker: M:\\Libraries\\... mapped to
+    /media/Libraries/... os.path.dirname of a backslash path is '' on linux,
+    so every file used to share the first file's library (all of the
+    reporter's movies landed in Stand-Up Comedy)"""
+    from core.video import drive_map
+    db.set_setting("movies_path", "/media/Libraries/Movies/1080p")
+    db.set_setting("movies_4k_path", "/media/Libraries/Movies/4K")
+    comedy = libs.create_library(db, {"kind": "movie", "name": "Stand-Up Comedy",
+                                      "path": "/media/Libraries/Stand-Up Comedy"})["id"]
+    drive_map.save(db, [{"server": "M:\\Libraries", "local": "/media/Libraries", "kind": "movie"}])
+    main, four_k = _lib(db, "main")["id"], _lib(db, "4k")["id"]
+    # the comedy file first: it used to set the cached '' folder for the rest
+    stand = _movie(db, "s", 501, [("M:\\Libraries\\Stand-Up Comedy\\Bit\\Bit.mkv", "1080p", 5)])
+    hd = _movie(db, "h", 502, [("M:\\Libraries\\Movies\\1080p\\Film\\Film.mkv", "1080p", 5)])
+    both = _movie(db, "b", 503, [("M:\\Libraries\\Movies\\1080p\\Two\\Two.mkv", "1080p", 5),
+                                 ("M:/Libraries/Movies/4K/Two/Two.mkv", "2160p", 50)])
+    lost = _movie(db, "l", 504, [("Q:\\Elsewhere\\Lost\\Lost.mkv", "1080p", 5)])
+    libs.attribute_files(db)
+    conn = db.connect()
+    try:
+        got = {r[0]: r[1] for r in conn.execute("SELECT id, video_library_id FROM movies")}
+        members = sorted(tuple(r) for r in conn.execute("SELECT title_id, library_id FROM video_title_memberships "
+                                      "WHERE kind='movie'").fetchall())
+    finally:
+        conn.close()
+    assert got[stand] == comedy and got[hd] == main and got[both] == four_k
+    # an unmapped path inherits nobody's library
+    assert got[lost] is None
+    assert members == sorted([(stand, comedy), (hd, main), (both, main), (both, four_k)])
+    # one title at a time agrees with the bulk pass
+    libs.attribute_title(db, "movie", both)
+    conn = db.connect()
+    try:
+        again = sorted(tuple(r) for r in conn.execute("SELECT title_id, library_id FROM video_title_memberships "
+                                    "WHERE kind='movie'").fetchall())
+    finally:
+        conn.close()
+    assert again == members
+

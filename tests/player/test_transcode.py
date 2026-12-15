@@ -453,6 +453,28 @@ def test_the_admin_slots_setting_is_the_limit(monkeypatch):
     assert T._slots.in_use == 0
 
 
+def test_interlaced_video_is_deinterlaced_not_copied():
+    # a 1080i hdtv recording copied into the converter's mp4 stuttered on a
+    # shield (frames dropped, sound fine); the file played direct was fine
+    cpu = ("libx264", "CPU", [], "")
+    i = T.plan("h264", "ac3", codec_facts={"interlaced": True})
+    assert (i.copy_video, i.copy_audio, i.deinterlace) == (False, False, True)
+    assert i.reasons == ["interlaced video deinterlaced", "AC3 audio to AAC"]
+    vf = T.command("ffmpeg", "x.mkv", i, 0, cpu)
+    assert vf[vf.index("-vf") + 1].startswith("bwdif=mode=send_field:deint=interlaced,scale=")
+    # a gpu encode still deinterlaces: the frames come back to the cpu for it
+    from core.player import hwaccel
+    job = T.build("ffmpeg", "x.mkv", i, 0, hwaccel.make("nvenc"))
+    assert "bwdif=mode=send_field:deint=interlaced" in " ".join(job.cmd)
+    # progressive is copied as before, and never deinterlaced
+    p = T.plan("h264", "ac3", codec_facts={"interlaced": False})
+    assert (p.copy_video, p.deinterlace) == (True, False)
+    assert "bwdif" not in " ".join(T.command("ffmpeg", "x", T.plan("hevc", "aac"), 0, cpu))
+    # a shrink still says why it shrinks, and still deinterlaces
+    small = T.plan("h264", "aac", quality="720p", height=1080, codec_facts={"interlaced": True})
+    assert small.deinterlace and small.reasons == ["H264 video to H.264 at 720p"]
+
+
 def test_build_keeps_a_cpu_twin_only_for_gpu_jobs():
     from core.player import hwaccel
     hevc = T.plan("hevc", "aac", quality="720p")
@@ -477,3 +499,51 @@ def test_mp3_is_never_copied_into_a_converted_stream():
     assert T.plan("mpeg4", "aac", height=352).copy_audio is True
     cast = ({"h264"}, {"aac", "mp3"})
     assert T.plan("h264", "mp3", quality="cast", height=720, copyable=cast).copy_audio is True
+
+
+def test_a_paused_viewers_slot_goes_to_the_next_one(monkeypatch):
+    """#2575: a paused browser keeps the connection open, the request thread
+    sits on a full socket and close never comes. three of those and every
+    conversion after was Busy until a restart. a full house now stops the one
+    nobody has read from longest (past STALL_SECONDS); a run still being read
+    is never touched"""
+    procs = []
+    clock = [1000.0]
+    monkeypatch.setattr(T.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(T, "_slots", __import__("threading").BoundedSemaphore(2))
+    monkeypatch.setattr(T, "_owners", {})
+    monkeypatch.setattr(T.subprocess, "Popen", lambda *a, **k: procs.append(FakeProc([b"a" * T.PRIME_BYTES] * 50)) or procs[-1])
+    paused = T.stream(["ffmpeg"], owner="1:tab-one")
+    watching = T.stream(["ffmpeg"], owner="2:tab-two")
+    next(paused)
+    clock[0] += 20
+    next(watching)
+    # every slot taken and nobody stalled long enough yet: busy, as before
+    with pytest.raises(T.Busy):
+        T.stream(["ffmpeg"], owner="3:tab-three")
+    clock[0] += T.STALL_SECONDS
+    next(watching)                       # still being read
+    third = T.stream(["ffmpeg"], owner="3:tab-three")
+    assert paused.closed and procs[0].killed
+    assert not watching.closed and not procs[1].killed
+    assert set(T._owners) == {"2:tab-two", "3:tab-three"}
+    # the paused screen's thread wakes up later: its stream just ends
+    with pytest.raises(StopIteration):
+        next(paused)
+    third.close()
+    watching.close()
+    assert T._live == set()
+
+
+def test_a_long_abandoned_conversion_ends_with_slots_to_spare(monkeypatch):
+    procs = []
+    clock = [1000.0]
+    monkeypatch.setattr(T.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(T, "_slots", __import__("threading").BoundedSemaphore(3))
+    monkeypatch.setattr(T.subprocess, "Popen", lambda *a, **k: procs.append(FakeProc([b"ab"])) or procs[-1])
+    gone = T.stream(["ffmpeg"])
+    clock[0] += T.ABANDONED_SECONDS
+    assert T._reclaim() == 1 and gone.closed
+    fresh = T.stream(["ffmpeg"])
+    assert T._reclaim() == 0 and not fresh.closed
+    fresh.close()

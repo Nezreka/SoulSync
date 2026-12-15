@@ -68,6 +68,11 @@ class ListenBrainzManager:
                 UNIQUE(playlist_id, position)
             )
         """)
+        # when listenbrainz made the playlist: two of a series can share a
+        # title (this week's and "last week's" exploration, #2291)
+        cursor.execute("PRAGMA table_info(listenbrainz_playlists)")
+        if "source_created" not in {r[1] for r in cursor.fetchall()}:
+            cursor.execute("ALTER TABLE listenbrainz_playlists ADD COLUMN source_created TEXT")
         conn.commit()
         conn.close()
 
@@ -302,9 +307,10 @@ class ListenBrainzManager:
             # Update playlist metadata
             cursor.execute("""
                 UPDATE listenbrainz_playlists
-                SET title = ?, creator = ?, track_count = ?, last_updated = CURRENT_TIMESTAMP
+                SET title = ?, creator = ?, track_count = ?, source_created = ?,
+                    last_updated = CURRENT_TIMESTAMP
                 WHERE id = ?
-            """, (title, creator, track_count, db_id))
+            """, (title, creator, track_count, _source_created(playlist), db_id))
 
             playlist_id = db_id
             result_type = "updated"
@@ -326,6 +332,8 @@ class ListenBrainzManager:
                 json.dumps(playlist.get('annotation', {})),
                 self.profile_id
             ))
+            cursor.execute("UPDATE listenbrainz_playlists SET source_created = ? WHERE id = ?",
+                           (_source_created(playlist), cursor.lastrowid))
 
             playlist_id = cursor.lastrowid
             result_type = "new"
@@ -384,6 +392,11 @@ class ListenBrainzManager:
             from core.playlists.lb_series import detect_series
             match = detect_series(playlist_title or "")
             if match is None:
+                return
+            # the user deleted this one: it stays deleted (#2590). it came
+            # back after every refresh, auto-refresh job on or off
+            from database.music_database import mirror_was_dismissed
+            if mirror_was_dismissed(cursor, match.source_for_mirror, match.series_id, self.profile_id):
                 return
             cursor.execute(
                 """
@@ -952,3 +965,10 @@ class ListenBrainzManager:
 
         conn.close()
         return tracks
+
+
+
+def _source_created(playlist: dict):
+    """when listenbrainz made the playlist (the jspf date), or None"""
+    created = playlist.get('date') or playlist.get('created')
+    return str(created) if created else None

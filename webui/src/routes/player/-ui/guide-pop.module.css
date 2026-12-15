@@ -54,21 +54,112 @@
   }
 }
 
-/* one line above the guide: what the pointer rests on */
+/* the program preview above the guide: what the pointer or focus rests on (#2692) */
 .strip {
   position: relative;
   display: flex;
   flex: none;
-  align-items: center;
-  gap: calc(var(--u) * 0.9);
+  flex-direction: column;
   min-width: 0;
-  height: calc(var(--u) * 3.6);
   margin-bottom: calc(var(--u) * 0.8);
-  padding: 0 calc(var(--u) * 1.1) 0 calc(var(--u) * 0.4);
   overflow: hidden;
   border: 1px solid var(--pl-line);
   border-radius: var(--radius-lg);
   background: var(--elev-a03);
+}
+
+.stripHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: calc(var(--u) * 0.3) calc(var(--u) * 0.8) 0;
+}
+
+.strip[data-collapsed='true'] .stripHead {
+  padding-bottom: calc(var(--u) * 0.3);
+}
+
+.stripLabel {
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.62);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.stripToggle,
+.stripMore,
+.stripOpen {
+  padding: calc(var(--u) * 0.15) calc(var(--u) * 0.55);
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--elev-a08);
+  color: var(--pl-text-2);
+  font: inherit;
+  font-size: calc(var(--u) * 0.68);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.stripToggle:hover,
+.stripMore:hover,
+.stripOpen:hover {
+  background: var(--elev-a14);
+  color: var(--pl-text);
+}
+
+.stripMore {
+  padding: 0 calc(var(--u) * 0.35);
+}
+
+.stripOpen {
+  flex: none;
+  align-self: center;
+}
+
+.stripBody {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.9);
+  min-width: 0;
+  min-height: calc(var(--u) * 3.6);
+  padding: calc(var(--u) * 0.3) calc(var(--u) * 1.1) calc(var(--u) * 0.45) calc(var(--u) * 0.4);
+}
+
+.stripMain {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.15);
+  min-width: 0;
+}
+
+.stripFacts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--u) * 0.6);
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.72);
+}
+
+.stripRating {
+  padding: 0 calc(var(--u) * 0.3);
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 0 1px var(--elev-a30);
+  font-weight: 700;
+}
+
+.stripCats {
+  color: var(--pl-text-3);
+}
+
+.stripDesc {
+  margin: 0;
+  color: var(--pl-text-2);
+  font-size: calc(var(--u) * 0.75);
+  line-height: 1.4;
 }
 
 .strip[data-premiere='true'] {

@@ -33,11 +33,17 @@ export interface SuggestedTrack extends UserPlaylistTrack {
 
 export async function fetchPlaylistSuggestions(
   playlistId: number,
-): Promise<{ tracks: SuggestedTrack[]; based_on: string[] }> {
-  const data = await send<{ tracks?: SuggestedTrack[]; based_on?: string[] }>(
-    `/api/user-playlists/${playlistId}/suggestions`,
-  );
-  return { tracks: data.tracks ?? [], based_on: data.based_on ?? [] };
+): Promise<{ tracks: SuggestedTrack[]; based_on: string[]; from_listening: boolean }> {
+  const data = await send<{
+    tracks?: SuggestedTrack[];
+    based_on?: string[];
+    from_listening?: boolean;
+  }>(`/api/user-playlists/${playlistId}/suggestions`);
+  return {
+    tracks: data.tracks ?? [],
+    based_on: data.based_on ?? [],
+    from_listening: Boolean(data.from_listening),
+  };
 }
 
 export interface UserPlaylistSummary {

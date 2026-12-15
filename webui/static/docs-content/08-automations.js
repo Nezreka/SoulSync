@@ -164,7 +164,7 @@ Automations can be organized into named **groups** (e.g. "Nightly Operations", "
 
 | Action | What it does |
 |--------|--------------|
-| **Process Wishlist** | Retry downloads — all, albums only, or singles only |
+| **Process Wishlist** | Retry downloads — all (alternating albums and singles), albums only or singles only on every run, and which release types to retry |
 | **Clean Up Wishlist** | Remove duplicate or already-owned tracks from the wishlist |
 | **Search & Download** | Search for a query and download the result |
 | **Seeding Sweep** | Release music torrents once seed goals are met |
@@ -218,7 +218,7 @@ Automations can be organized into named **groups** (e.g. "Nightly Operations", "
 | **Clean Search History** | Remove old Soulseek searches (keeps the 50 most recent) |
 | **Clean Completed Downloads** | Clear completed downloads and empty directories from the input folder |
 | **Full Cleanup** | Quarantine, download queue, import folder, and search history in one sweep |
-| **Backup Database** | Create a timestamped, verified backup of the music database, and of the player and audiobook databases with it (newest five kept) |
+| **Backup Database** | Create a timestamped, verified backup of the music database, and of the player and audiobook databases with it (the newest ones kept, as many as Settings > System > Backups says: five unless changed) |
 
 ## Utility
 

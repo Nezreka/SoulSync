@@ -208,6 +208,9 @@ def _stub_plex(monkeypatch, *, approve_after=1, account=None):
     monkeypatch.setattr(plex_signin, 'server_machine_id', lambda plex: 'machine-1')
     acct = account or PlexAccount(str(int(uuid4().int % 10**9)), f'Routed{_uid()}', 'route-token')
     monkeypatch.setattr(plex_signin, 'resolve_account', lambda token, machine: acct)
+    # a plain account, no plex home to pick from (#2612), and no call to plex.tv
+    from core.security import plex_home
+    monkeypatch.setattr(plex_home, 'home_users', lambda token, account=None: [])
     return acct
 
 
@@ -526,3 +529,141 @@ def test_connect_needs_a_profile_and_is_rate_limited(monkeypatch):
     c = _signed_in_as(_member())
     codes = [c.post('/api/profiles/me/plex-connect/start').status_code for _ in range(10)]
     assert codes[:8] == [200] * 8 and codes[8] == 429
+
+
+# -- plex home: pick who's signing in (#2612) --
+
+_HOME = [
+    {'id': '1', 'title': 'Dad', 'thumb': 'https://plex.tv/a', 'protected': True, 'admin': True},
+    {'id': '22', 'title': 'Kid', 'thumb': '', 'protected': False, 'admin': False},
+]
+
+
+def _stub_home(monkeypatch, *, pins=None):
+    """the approved account is a plex home of Dad (pin 1234, owns the server)
+    and Kid. switching hands back that person's own token, and the account
+    read from a token is that person: Dad owns the server, Kid doesn't"""
+    from core.security import plex_home
+    pins = pins if pins is not None else {'1': '1234'}
+    switched = []
+    monkeypatch.setattr(plex_home, 'home_users', lambda token, account=None: [dict(u) for u in _HOME])
+
+    def switch(token, user_id, pin='', account=None):
+        assert token == 'acct-token'
+        if pins.get(user_id) and pin != pins[user_id]:
+            raise plex_home.WrongPin()
+        switched.append((user_id, pin))
+        return f'token-{user_id}'
+    monkeypatch.setattr(plex_home, 'switch_home_user', switch)
+    kid = PlexAccount(str(int(uuid4().int % 10**9)), f'Kid{_uid()}', 'kid-server-token')
+    dad = PlexAccount('dad-id', 'Dad', 'dad-server-token', owns_server=True)
+    accounts = {'token-22': kid, 'token-1': dad}
+    monkeypatch.setattr(plex_signin, 'resolve_account', lambda token, machine: accounts[token])
+    plex_home._reset_for_tests()
+    return switched, kid
+
+
+def _approved(client, monkeypatch):
+    _config(monkeypatch)
+    _stub_plex(monkeypatch, approve_after=0)
+    client.post('/api/auth/plex/start')
+    return client.post('/api/auth/plex/check').get_json()
+
+
+def test_a_plex_home_is_offered_before_anyone_is_signed_in(client, monkeypatch):
+    _config(monkeypatch)
+    _stub_plex(monkeypatch, approve_after=0)
+    _stub_home(monkeypatch)
+    client.post('/api/auth/plex/start')
+    body = client.post('/api/auth/plex/check').get_json()
+    assert body['choose'] is True and body['pending'] is False
+    # names, pictures and who has a pin: nothing else leaves the server
+    assert body['users'] == [
+        {'id': '1', 'title': 'Dad', 'thumb': 'https://plex.tv/a', 'protected': True},
+        {'id': '22', 'title': 'Kid', 'thumb': '', 'protected': False},
+    ]
+    assert client.get(_GATED).status_code == 401
+
+
+def test_picking_a_home_user_signs_in_as_them_not_the_home_admin(client, monkeypatch):
+    _config(monkeypatch)
+    _stub_plex(monkeypatch, approve_after=0)
+    switched, kid = _stub_home(monkeypatch)
+    client.post('/api/auth/plex/start')
+    client.post('/api/auth/plex/check')
+    r = client.post('/api/auth/plex/home', json={'user_id': '22'})
+    body = r.get_json()
+    assert r.status_code == 200 and body['success'] is True
+    assert switched == [('22', '')]
+    assert body['profile']['name'] == kid.username
+    assert body['profile']['is_admin'] is False
+    # their own profile, found again by their own plex identity next time
+    profile = web_server.get_database().get_profile_by_plex_account(kid.id)
+    assert profile and profile['id'] == body['profile']['id']
+    assert client.get(_GATED).status_code == 200
+
+
+def test_a_home_user_with_a_pin_needs_the_right_one(client, monkeypatch):
+    _config(monkeypatch)
+    _stub_plex(monkeypatch, approve_after=0)
+    switched, _ = _stub_home(monkeypatch)
+    client.post('/api/auth/plex/start')
+    client.post('/api/auth/plex/check')
+    assert client.post('/api/auth/plex/home', json={'user_id': '1'}).status_code == 400
+    wrong = client.post('/api/auth/plex/home', json={'user_id': '1', 'pin': '0000'})
+    assert wrong.status_code == 403 and 'PIN' in wrong.get_json()['error']
+    assert client.get(_GATED).status_code == 401
+    right = client.post('/api/auth/plex/home', json={'user_id': '1', 'pin': '1234'})
+    assert right.status_code == 200
+    # the server's owner is the admin, as with a plain plex sign-in
+    assert right.get_json()['profile']['id'] == 1
+    assert switched == [('1', '1234')]
+
+
+def test_wrong_pins_run_out(client, monkeypatch):
+    from core.security import plex_home
+    _config(monkeypatch)
+    _stub_plex(monkeypatch, approve_after=0)
+    _stub_home(monkeypatch)
+    client.post('/api/auth/plex/start')
+    client.post('/api/auth/plex/check')
+    codes = [client.post('/api/auth/plex/home', json={'user_id': '1', 'pin': '0000'}).status_code
+             for _ in range(plex_home.MAX_PIN_TRIES)]
+    assert codes == [403] * plex_home.MAX_PIN_TRIES
+    # used up: even the right pin needs a fresh plex sign-in now
+    r = client.post('/api/auth/plex/home', json={'user_id': '1', 'pin': '1234'})
+    assert r.status_code == 410 and r.get_json()['expired'] is True
+    assert client.get(_GATED).status_code == 401
+
+
+def test_the_pick_belongs_to_the_browser_plex_approved(client, monkeypatch):
+    _config(monkeypatch)
+    _stub_plex(monkeypatch, approve_after=0)
+    _stub_home(monkeypatch)
+    client.post('/api/auth/plex/start')
+    client.post('/api/auth/plex/check')
+    stranger = web_server.app.test_client()
+    r = stranger.post('/api/auth/plex/home', json={'user_id': '22'})
+    assert r.status_code == 410
+    assert stranger.get(_GATED).status_code == 401
+
+
+def test_only_someone_from_that_home_can_be_picked(client, monkeypatch):
+    _config(monkeypatch)
+    _stub_plex(monkeypatch, approve_after=0)
+    switched, _ = _stub_home(monkeypatch)
+    client.post('/api/auth/plex/start')
+    client.post('/api/auth/plex/check')
+    assert client.post('/api/auth/plex/home', json={'user_id': '999'}).status_code == 400
+    assert switched == []
+
+
+def test_a_one_person_home_signs_straight_in(client, monkeypatch):
+    from core.security import plex_home
+    _config(monkeypatch)
+    _stub_plex(monkeypatch, approve_after=0)
+    monkeypatch.setattr(plex_home, 'home_users', lambda token, account=None: [dict(_HOME[1])])
+    client.post('/api/auth/plex/start')
+    body = client.post('/api/auth/plex/check').get_json()
+    assert 'choose' not in body and body['success'] is True
+    assert client.get(_GATED).status_code == 200

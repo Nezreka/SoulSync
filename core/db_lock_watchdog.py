@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import sqlite3
 import sys
+import re
 import threading
 import time
 import traceback
@@ -44,6 +45,9 @@ PROBE_INTERVAL_SECONDS = 15
 # the first dump already contains the answer; repeating it every 15s would bury
 # the log it is meant to make readable.
 DUMP_COOLDOWN_SECONDS = 300
+# a held lock asks the pool for abandoned transactions at most this often: it
+# runs a full garbage collection, which a big heap pays for in seconds
+RECLAIM_EVERY_SECONDS = 60
 
 
 def probe_write_lock(database: Any, *, timeout_ms: int = PROBE_TIMEOUT_MS) -> bool:
@@ -175,20 +179,90 @@ def format_thread_stacks() -> str:
     return "\n".join(blocks)
 
 
-def report_blocked_writer(*, log: Optional[Callable[..., None]] = None) -> None:
-    """Log why writes are failing: the stack of every thread in the process."""
-    emit = log or (lambda message: logger.error("%s", message))
-    emit(
-        f"SQLite write lock is held longer than {PROBE_TIMEOUT_MS}ms, so every "
-        "other writer in this process is queued behind it.\n"
-        + format_open_transactions()
-        + "Dumping all thread stacks — the holder is the thread parked inside a "
-        "database call, or inside a network/filesystem call it made after writing:\n"
-        + format_thread_stacks()
-    )
+DUMP_KEEP = 5
+_emitter: Optional[threading.Thread] = None
+
+
+def _dump_dir():
+    """next to app.log: the folder of the soulsync file handler, else logs/"""
+    from pathlib import Path
+    import logging
+    for handler in logging.getLogger("soulsync").handlers:
+        base = getattr(handler, "baseFilename", None)
+        if base:
+            return Path(base).parent
+    return Path("logs")
+
+
+def write_dump(text: str, folder=None) -> Optional[str]:
+    """the report as its own file, db-lock-<time>.txt, keeping the newest
+    DUMP_KEEP. plain file i/o: no logging lock, no handler, nothing the
+    wedge it describes can hold up (#2627). None when it can't be written."""
+    try:
+        folder = folder if folder is not None else _dump_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / time.strftime("db-lock-%Y%m%d-%H%M%S.txt")
+        path.write_text(text, encoding="utf-8", errors="replace")
+        for old in sorted(folder.glob("db-lock-*.txt"))[:-DUMP_KEEP]:
+            try:
+                old.unlink()
+            except OSError as exc:
+                logger.debug("old lock dump not removed: %s", exc)
+        return str(path)
+    except Exception as exc:  # noqa: BLE001 - diagnostics never break the app
+        logger.debug("lock dump not written: %s", exc)
+        return None
+
+
+def _emit_detached(messages) -> bool:
+    """log on a thread of its own, so a log handler that blocks (a console
+    pipe nobody reads, a full disk) can't take the watchdog down with it.
+    False when the last report's thread is still stuck in logging."""
+    global _emitter
+    if _emitter is not None and _emitter.is_alive():
+        return False
+
+    def run():
+        for message in messages:
+            logger.error("%s", message)
+    _emitter = threading.Thread(target=run, name="DbLockReport", daemon=True)
+    _emitter.start()
+    return True
+
+
+def report_blocked_writer(*, log: Optional[Callable[..., None]] = None, dump_dir=None) -> Optional[str]:
+    """Say why writes are failing: who holds a transaction, and every thread's
+    stack. Answers the dump file's path when there is one.
+
+    The full stack dump goes to its own file first (``write_dump``), and the
+    log gets the holder, the open transactions and where the file is, from a
+    thread of its own. In five multi-hour wedges the report was due and never
+    appeared (#2627): a few hundred KB of stacks to a console nobody drained
+    can block in the handler, and then the file handler never sees it either.
+    ``log`` (tests) gets the whole report the old way."""
+    header = (f"SQLite write lock is held longer than {PROBE_TIMEOUT_MS}ms, so every "
+              "other writer in this process is queued behind it.\n")
+    holders = format_open_transactions()
+    stacks = ("Dumping all thread stacks: the holder is the thread parked inside a "
+              "database call, or inside a network/filesystem call it made after writing:\n"
+              + format_thread_stacks())
     # the dump runs to hundreds of lines and reports get pasted in pieces, the
     # piece with the answer usually missing (#2000). one short line says it
-    emit(summarize_holder())
+    summary = summarize_holder()
+    if log is not None:
+        log(header + holders + stacks)
+        log(summary)
+        return None
+    blocked_note = ""
+    if _emitter is not None and _emitter.is_alive():
+        blocked_note = ("Logging is blocked: the last lock report is still waiting on a log "
+                        "handler (console or log file), so the app stalls on every log line.\n")
+    path = write_dump(header + blocked_note + holders + stacks + "\n" + summary + "\n", dump_dir)
+    if path is None:
+        _emit_detached([header + holders + stacks, summary])
+        return None
+    _emit_detached([header + holders + f"All thread stacks: {path}", summary])
+    return path
 
 
 def _innermost_app_frame(thread_name: str) -> str:
@@ -210,6 +284,16 @@ def _innermost_app_frame(thread_name: str) -> str:
     return "no SoulSync frame"
 
 
+_TEMP_WRITE = re.compile(r"^\s*(CREATE\s+TEMP(ORARY)?\s|DROP\s+TABLE\s+(IF\s+EXISTS\s+)?temp\.|"
+                         r"(INSERT(\s+OR\s+\w+)?\s+INTO|DELETE\s+FROM|UPDATE)\s+temp\.)", re.I)
+
+
+def _temp_only_start(holder: Dict[str, Any]) -> bool:
+    """the transaction was begun by a write to a TEMP table"""
+    return bool(holder.get("in_transaction", True) and holder.get("began_with")
+                and _TEMP_WRITE.match(str(holder["began_with"])))
+
+
 def summarize_holder() -> str:
     """One line: the oldest open transaction, its thread and where it is."""
     try:
@@ -220,7 +304,17 @@ def summarize_holder() -> str:
     if not holders:
         return ("Write lock holder: not on a pooled connection (a dedicated "
                 "connection or another process has the file)")
-    oldest = holders[0]
+    # a transaction begun by a TEMP table write holds no lock on the database:
+    # named as the holder, it hid the one that did (a progress count building
+    # temp tables was blamed for 4-minute holds it never had)
+    oldest = next((h for h in holders if not _temp_only_start(h)), holders[0])
+    if oldest.get("waiting"):
+        # no pooled transaction has got past its first statement: that one is
+        # waiting for the lock, or is the write holding it (#2579)
+        return (f"Write lock holder: no open transaction; {oldest['thread']} has been on "
+                f"its first write {oldest['age_s']}s (waiting for the lock, or the write "
+                f"holding it): {oldest.get('running') or 'a statement'} "
+                f"at {_innermost_app_frame(oldest['thread'])}")
     what = (f"transaction open {oldest['age_s']}s" if oldest.get("in_transaction", True)
             else f"running {oldest.get('running') or 'a statement'} for {oldest['age_s']}s")
     return (f"Write lock holder, most likely: {oldest['thread']} ({what}) "
@@ -229,7 +323,9 @@ def summarize_holder() -> str:
 
 def _holder_line(h: Dict[str, Any]) -> str:
     """one open transaction (or a lone writing statement) and what it is doing"""
-    if h.get("in_transaction", True):
+    if h.get("waiting"):
+        line = f"  {h['thread']}: on its first write {h['age_s']}s (waiting, or holding) on {h['path']}"
+    elif h.get("in_transaction", True):
         line = f"  {h['thread']}: open {h['age_s']}s on {h['path']}"
         if h.get("began_with"):
             # a transaction begun by a TEMP table write holds no database lock
@@ -273,11 +369,18 @@ def run_watchdog(
     cpu_report: Optional[Callable[[str], None]] = None,
     max_iterations: Optional[int] = None,
     now: Callable[[], float] = time.monotonic,
+    reclaim: Optional[Callable[[], list]] = None,
+    reclaim_every: float = RECLAIM_EVERY_SECONDS,
 ) -> int:
     """Watch the write lock forever. Returns how many dumps it emitted.
 
     ``max_iterations`` bounds the loop for tests; production passes nothing and
     the thread runs for the life of the process.
+
+    ``reclaim`` (the live watchdog: ``connection_pool.reclaim_abandoned``)
+    runs first when the lock is refused, at most every ``reclaim_every``
+    seconds: a transaction nobody can finish is freed instead of reported
+    (#2626), and the report only follows when the lock is still held.
     """
     stop_event = stop_event or threading.Event()
     do_probe = probe or (lambda: probe_write_lock(database))
@@ -292,6 +395,7 @@ def run_watchdog(
     last_dump: Optional[float] = None
     last_loop_dump: Optional[float] = None
     last_cpu_report: Optional[float] = None
+    last_reclaim: Optional[float] = None
     cpu_before = cpu_snapshot() if cpu_snapshot else None
     cpu_at = now()
     iterations = 0
@@ -300,7 +404,20 @@ def run_watchdog(
             break
         iterations += 1
         try:
-            if not do_probe():
+            blocked = not do_probe()
+            if blocked and reclaim is not None:
+                moment = now()
+                if last_reclaim is None or (moment - last_reclaim) >= reclaim_every:
+                    last_reclaim = moment
+                    freed = reclaim() or []
+                    for entry in freed:
+                        logger.warning(
+                            "Freed the write lock from %s: its transaction was open %ss and "
+                            "the thread that used it has ended (began with: %s)",
+                            entry.get("thread"), entry.get("age_s"), entry.get("began_with"))
+                    if freed:
+                        blocked = not do_probe()
+            if blocked:
                 moment = now()
                 if last_dump is None or (moment - last_dump) >= cooldown_seconds:
                     last_dump = moment
@@ -336,6 +453,12 @@ def start_watchdog(database: Any, **kwargs: Any) -> threading.Thread:
     # run_watchdog directly and pass their own probes
     kwargs.setdefault("loop_probe", probe_shared_loop)
     kwargs.setdefault("cpu_snapshot", thread_cpu_snapshot)
+    if "reclaim" not in kwargs:
+        try:
+            from database.connection_pool import reclaim_abandoned
+            kwargs["reclaim"] = reclaim_abandoned
+        except Exception as exc:  # noqa: BLE001 - no pool, nothing to reclaim
+            logger.debug("lock watchdog runs without reclaim: %s", exc)
     thread = threading.Thread(
         target=run_watchdog, args=(database,), kwargs=kwargs,
         name="DbLockWatchdog", daemon=True,
@@ -357,4 +480,5 @@ __all__ = [
     "report_blocked_writer",
     "run_watchdog",
     "start_watchdog",
+    "write_dump",
 ]

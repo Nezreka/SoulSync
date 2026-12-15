@@ -30,6 +30,10 @@ from utils.logging_config import get_logger
 
 logger = get_logger("video_database")
 
+# the same name and this many exact bytes is the same video file. a tiny file
+# (a sample, a stub) could match by chance; a film or an episode can't (#2642)
+_SAME_FILE_MIN_BYTES = 10 * 1024 * 1024
+
 # Library Maintenance recurrence: how long a resolved finding keeps
 # suppressing a re-raise of the same problem (music's repair worker uses
 # the same window). Covers fixes that land asynchronously; past it, a
@@ -1645,7 +1649,7 @@ class VideoDatabase:
 
     def enrichment_apply(self, service: str, kind: str, item_id: int, matched: bool,
                          external_id=None, metadata: dict | None = None,
-                         error: bool = False) -> None:
+                         error: bool = False, review: bool = False) -> None:
         """Record a match result: set match_status + last_attempted, the external
         id (when matched), and any whitelisted metadata columns.
 
@@ -1653,13 +1657,16 @@ class VideoDatabase:
         lookup CALL failed (network/rate-limit/timeout) — distinct from a genuine
         'not_found' so a transient blip isn't permanently recorded as "no match"
         (mirrors the music workers). Both 'not_found' and 'error' are retried by
-        enrichment_next after retry_days."""
+        enrichment_next after retry_days. ``review``: the id the row carries is
+        gone from the provider (#2662); the row keeps its id and its art and
+        waits for the person, never asked again on its own."""
         spec = _ENRICH.get(service, {}).get(kind)
         if not spec:
             return
         tbl, idc, sc, ac = spec
         allowed = _ENRICH_META_COLS.get(tbl, set())
-        status = "matched" if matched else "error" if error else "not_found"
+        status = ("matched" if matched else "review" if review
+                  else "error" if error else "not_found")
         # On legacy DBs tmdb_id/tvdb_id may still carry a UNIQUE index; if a match
         # would collide with another row's id we drop the id columns and keep the
         # existing (authoritative) id, still recording status + metadata.
@@ -6144,6 +6151,12 @@ class VideoDatabase:
         return re.split(r"[\\/]", str(path or ""))[-1]
 
     @staticmethod
+    def _folder_name(path) -> str:
+        """the folder a file sits in, by name, whichever separator"""
+        parts = [p for p in re.split(r"[\\/]", str(path or "")) if p]
+        return parts[-2].casefold() if len(parts) > 1 else ""
+
+    @staticmethod
     def _file_probe(conn, path, size_bytes):
         """the probe recorded for this file (by name + size), or None"""
         name = VideoDatabase._file_name(path)
@@ -6685,8 +6698,30 @@ class VideoDatabase:
     PRUNE_HOLD_MIN_ROWS = 100
     _HELD_KEY = "video_prune_held"
 
+    @staticmethod
+    def _path_key(path) -> str:
+        return str(path or "").replace("\\", "/").rstrip("/").casefold()
+
+    def _rows_within(self, conn, table: str, server_source: str, within) -> set:
+        """the server ids of this server's rows whose files ALL sit under one
+        of these folders (the server's view): what one library's deep scan
+        may judge. a row with no file says nothing and is left out (#2655)"""
+        roots = [self._path_key(w) + "/" for w in within or [] if self._path_key(w)]
+        if not roots:
+            return set()
+        sql = ("SELECT m.server_id, f.relative_path FROM movies m JOIN media_files f ON f.movie_id=m.id "
+               "WHERE m.server_source=?" if table == "movies" else
+               "SELECT s.server_id, f.relative_path FROM shows s JOIN episodes e ON e.show_id=s.id "
+               "JOIN media_files f ON f.episode_id=e.id WHERE s.server_source=?")
+        inside: dict = {}
+        for sid, path in conn.execute(sql, (server_source,)):
+            p = self._path_key(path)
+            ok = any(p.startswith(r) for r in roots)
+            inside[str(sid)] = inside.get(str(sid), True) and ok
+        return {sid for sid, ok in inside.items() if ok}
+
     def prune_missing_report(self, table: str, server_source: str, seen_ids, *,
-                             trusted: bool = False) -> dict:
+                             trusted: bool = False, within=None) -> dict:
         """Delete top-level rows for a server that the scan no longer saw.
         ``table`` is internal ('movies'|'shows'); cascades clean children.
 
@@ -6696,6 +6731,11 @@ class VideoDatabase:
         title failed, not stopped: the library really did shrink, #2488).
         A removal held back is kept for an admin to look at and confirm
         (held_prunes / confirm_held_prune) instead of retrying forever.
+
+        ``within``: one library's folders (the server's view). only rows
+        whose files all sit there are judged, so a deep scan of one library
+        never removes another's titles (#2655); a big removal is kept, not
+        held for confirming, and the library-wide hold is left as it is.
 
         Returns {table, existing, stale, removed, kept, reason}. Database
         rows only: no file is ever touched."""
@@ -6708,6 +6748,9 @@ class VideoDatabase:
             existing = [r["server_id"] for r in conn.execute(
                 f"SELECT server_id FROM {table} WHERE server_source=?", (server_source,)
             ).fetchall()]
+            if within is not None:
+                fenced = self._rows_within(conn, table, server_source, within)
+                existing = [sid for sid in existing if str(sid) in fenced]
             stale = [sid for sid in existing if str(sid) not in seen]
             # a title soulsync placed that the server hasn't scanned in yet
             # stays while a file of it is on disk
@@ -6724,6 +6767,12 @@ class VideoDatabase:
             out.update(existing=len(existing), stale=len(stale))
             big = (len(stale) > len(existing) * self.PRUNE_HOLD_SHARE
                    and len(existing) > self.PRUNE_HOLD_MIN_ROWS)
+            if big and not trusted and within is not None:
+                reason = ("%d of %d %s in this library weren't in the server's answer; kept"
+                          % (len(stale), len(existing), table))
+                logger.warning("Video scan: %s", reason)
+                out.update(kept=len(stale), reason=reason)
+                return out
             if big and not trusted:
                 reason = ("%d of %d %s weren't in the server's answer, and the scan couldn't confirm "
                           "it read the whole library" % (len(stale), len(existing), table))
@@ -6741,7 +6790,8 @@ class VideoDatabase:
             if stale:
                 self._sweep_overlay_ledger(conn)
             # a scan that settled this library leaves nothing waiting on it
-            self._hold_prune(conn, table, server_source, [], len(existing), None)
+            if within is None:
+                self._hold_prune(conn, table, server_source, [], len(existing), None)
             conn.commit()
             out["removed"] = len(stale)
         finally:
@@ -6977,6 +7027,40 @@ class VideoDatabase:
                 logger.info("video scan: %s took over soulsync's %s row %s",
                             server_source, table[:-1], row["id"])
                 return
+        # no id from the server yet (a title it hasn't matched, or matched in
+        # another language): the very file soulsync placed, by name and size,
+        # is the same movie, never a second card (#2642)
+        if table != "movies":
+            return
+        files = item.get("files") or ([item["file"]] if item.get("file") else [])
+        for f in files:
+            if not isinstance(f, dict):
+                continue
+            where = f.get("relative_path") or f.get("path")
+            name, size = VideoDatabase._file_name(where), f.get("size_bytes")
+            if not name or (size and size < _SAME_FILE_MIN_BYTES):
+                continue
+            if size:
+                found = conn.execute(
+                    "SELECT m.id, f.relative_path FROM media_files f JOIN movies m ON m.id = f.movie_id "
+                    "WHERE f.size_bytes=? AND m.server_id LIKE 'ss:%' AND m.server_source IN (?, 'soulsync') "
+                    "ORDER BY m.id", (size, server_source)).fetchall()
+            else:
+                # a file the server found before reading its size (#2661): the
+                # same name in a folder of the same name, at least 10 MB on our side
+                folder = VideoDatabase._folder_name(where)
+                found = [r for r in conn.execute(
+                    "SELECT m.id, f.relative_path FROM media_files f JOIN movies m ON m.id = f.movie_id "
+                    "WHERE f.size_bytes >= ? AND m.server_id LIKE 'ss:%' AND m.server_source IN (?, 'soulsync') "
+                    "ORDER BY m.id", (_SAME_FILE_MIN_BYTES, server_source)).fetchall()
+                    if folder and VideoDatabase._folder_name(r["relative_path"]) == folder]
+            for r in found:
+                if VideoDatabase._file_name(r["relative_path"]) == name:
+                    conn.execute("UPDATE movies SET server_source=?, server_id=? WHERE id=?",
+                                 (server_source, sid, r["id"]))
+                    logger.info("video scan: %s took over soulsync's movie row %s by its file",
+                                server_source, r["id"])
+                    return
 
     @classmethod
     def _rehome_owned(cls, conn, table: str, server_source: str, item: dict) -> None:
@@ -11816,7 +11900,111 @@ class VideoDatabase:
                     "WHERE e.show_id=?", (sid,))]
                 if paths and all(in_soulsync_folder(p) for p in paths):
                     out["show"].append(int(sid))
+            # a title named after the bin itself, with or without file rows
+            # left (plex's "ss recycle", #2643)
+            from core.video.recycle import is_soulsync_folder_title
+            for kind, table in (("movie", "movies"), ("show", "shows")):
+                for rid, title in conn.execute(
+                        f"SELECT id, title FROM {table} WHERE title LIKE '%recycle%' "
+                        "OR title LIKE '%quarantine%' OR title LIKE '%staging%'"):
+                    if is_soulsync_folder_title(title) and int(rid) not in out[kind]:
+                        out[kind].append(int(rid))
             return out
+        finally:
+            conn.close()
+
+    def movies_sharing_a_file(self, server_source: str) -> list:
+        """movie rows of one server that hold the very same file as another
+        row of it, the one to forget from each pair (#2642): soulsync's own
+        row ("ss:") when the server's has its file by name and size, else the
+        newer of two rows at one path. rows only, files untouched"""
+        conn = self._get_connection()
+        try:
+            drop: set = set()
+            # one path, two rows
+            for r in conn.execute(
+                    "SELECT GROUP_CONCAT(DISTINCT m.id) AS ids FROM media_files f JOIN movies m ON m.id=f.movie_id "
+                    "WHERE m.server_source=? GROUP BY f.relative_path HAVING COUNT(DISTINCT m.id) > 1",
+                    (server_source,)):
+                ids = sorted(int(i) for i in str(r["ids"]).split(","))
+                rows = {x["id"]: x for x in conn.execute(
+                    f"SELECT id, server_id FROM movies WHERE id IN ({','.join('?' * len(ids))})", ids)}
+                keep = next((i for i in ids if not str(rows[i]["server_id"]).startswith("ss:")), ids[0])
+                drop.update(i for i in ids if i != keep)
+            # soulsync's row next to the server's, same file by name and size
+            ours = conn.execute(
+                "SELECT m.id, m.tmdb_id, f.relative_path, f.size_bytes FROM movies m "
+                "JOIN media_files f ON f.movie_id=m.id "
+                "WHERE m.server_id LIKE 'ss:%' AND m.server_source IN (?, 'soulsync') AND f.size_bytes >= ?",
+                (server_source, _SAME_FILE_MIN_BYTES)).fetchall()
+            files: dict = {}
+            tmdb_of: dict = {}
+            for r in ours:
+                files.setdefault(r["id"], set()).add(
+                    (self._file_name(r["relative_path"]), r["size_bytes"], self._folder_name(r["relative_path"])))
+                tmdb_of[r["id"]] = r["tmdb_id"]
+            for mid, mine in files.items():
+                if mid in drop:
+                    continue
+                twins = None
+                for name, size, folder in mine:
+                    # the same file: its name and size. a file the server has
+                    # only just found has no size yet (plex reads it later):
+                    # then its name, in a folder of the same name or under the
+                    # same movie, is the file (#2661)
+                    holders = set()
+                    for x in conn.execute(
+                            "SELECT f.movie_id, f.relative_path, f.size_bytes, m.tmdb_id FROM media_files f "
+                            "JOIN movies m ON m.id=f.movie_id "
+                            "WHERE (f.size_bytes=? OR f.size_bytes IS NULL OR f.size_bytes=0) "
+                            "AND m.server_source=? AND m.server_id NOT LIKE 'ss:%'",
+                            (size, server_source)):
+                        if self._file_name(x["relative_path"]) != name:
+                            continue
+                        if x["size_bytes"] == size or (
+                                self._folder_name(x["relative_path"]) == folder
+                                or (x["tmdb_id"] is not None and x["tmdb_id"] == tmdb_of.get(mid))):
+                            holders.add(x["movie_id"])
+                    twins = holders if twins is None else twins & holders
+                if twins:
+                    drop.add(mid)
+            return sorted(drop)
+        finally:
+            conn.close()
+
+    def movie_files_sharing_tmdb(self, server_source: str) -> list:
+        """[{movie_id, tmdb_id, relative_path}]: the files of this server's
+        owned movie rows that share a TMDB id with another of its owned rows,
+        what core/video/stale_copies.py checks after a scan (#2663)"""
+        conn = self._get_connection()
+        try:
+            return [dict(r) for r in conn.execute(
+                "SELECT m.id AS movie_id, m.tmdb_id, f.relative_path FROM movies m "
+                "JOIN media_files f ON f.movie_id=m.id "
+                "WHERE m.server_source=? AND m.has_file=1 AND m.tmdb_id IN ("
+                "  SELECT tmdb_id FROM movies WHERE server_source=? AND has_file=1 "
+                "  AND tmdb_id IS NOT NULL GROUP BY tmdb_id HAVING COUNT(*) > 1)",
+                (server_source, server_source))]
+        finally:
+            conn.close()
+
+    def forget_movie_files(self, movie_ids) -> int:
+        """the file rows of these movies go and each is marked fileless; the
+        movie rows stay, with their history (#2663). how many rows changed"""
+        ids = [int(i) for i in movie_ids or []]
+        if not ids:
+            return 0
+        conn = self._get_connection()
+        try:
+            n = 0
+            for at in range(0, len(ids), 500):
+                chunk = ids[at:at + 500]
+                ph = ",".join("?" * len(chunk))
+                conn.execute(f"DELETE FROM media_files WHERE movie_id IN ({ph})", chunk)
+                n += conn.execute(f"UPDATE movies SET has_file=0, updated_at=datetime('now') "
+                                  f"WHERE id IN ({ph}) AND has_file=1", chunk).rowcount
+            conn.commit()
+            return n
         finally:
             conn.close()
 
@@ -15521,6 +15709,21 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    def video_requests_active_count(self, profile_id=None) -> int:
+        """approved and not here yet: the "on the way" rows (#2593)"""
+        sql = "SELECT COUNT(*) FROM video_requests WHERE status='approved' AND available_at IS NULL"
+        args = ()
+        if profile_id is not None:
+            sql += " AND profile_id=?"
+            args = (int(profile_id),)
+        conn = self._get_connection()
+        try:
+            return conn.execute(sql, args).fetchone()[0]
+        except sqlite3.Error:
+            return 0
+        finally:
+            conn.close()
+
     def wishlist_owned_media_resolutions(self) -> dict:
         """Owned-file resolutions for wishlist rows whose media is in the library —
         {'movie:<tmdb>': 'res,res', 'ep:<tmdb>:<s>:<e>': 'res'}. Feeds the wishlist
@@ -15757,6 +15960,34 @@ class VideoDatabase:
                         "SELECT season_number, episode_number FROM video_wishlist "
                         "WHERE profile_id=? AND kind='episode' AND tmdb_id=?", (int(profile_id), int(show_tmdb_id),)):
                     out["episodes"].add("%s_%s" % (r["season_number"], r["episode_number"]))
+            return out
+        finally:
+            conn.close()
+
+    def movie_get_state(self, tmdb_id: int, profile_id: int = 1) -> dict:
+        """Where one movie stands for the Get panel (#2720): the profile's
+        wish ({status, attempts}) and the newest download of it ({id, status,
+        progress, error, quality_label, release_title}), whichever id space
+        the download was started in (a tmdb grab, or a library re-grab)."""
+        out: dict = {"wish": None, "download": None}
+        tmdb_id = int(tmdb_id)
+        conn = self._get_connection()
+        try:
+            w = conn.execute(
+                "SELECT status, search_attempts FROM video_wishlist "
+                "WHERE profile_id=? AND kind='movie' AND tmdb_id=? ORDER BY id DESC LIMIT 1",
+                (int(profile_id), tmdb_id)).fetchone()
+            if w:
+                out["wish"] = {"status": w["status"], "attempts": int(w["search_attempts"] or 0)}
+            d = conn.execute(
+                "SELECT id, status, progress, error, quality_label, release_title, updated_at "
+                "FROM video_downloads WHERE kind='movie' AND ("
+                "(COALESCE(media_source, 'tmdb')='tmdb' AND media_id=?) OR "
+                "(media_source='library' AND media_id IN "
+                "(SELECT CAST(id AS TEXT) FROM movies WHERE tmdb_id=?))) "
+                "ORDER BY id DESC LIMIT 1", (str(tmdb_id), tmdb_id)).fetchone()
+            if d:
+                out["download"] = {k: d[k] for k in d.keys()}
             return out
         finally:
             conn.close()

@@ -64,16 +64,17 @@ def _lib(tmp_path):
     s = Seed(mdb)
     a = s.artist("Known Artist")
     al = s.album(a, "Owned Album", year=2020)
-    s.track(al, "Owned Song", n=1, path="/music/owned.flac")
+    # the deezer track's length: a copy has to be the same song, not only its title (#2574)
+    s.track(al, "Owned Song", n=1, duration=200000, path="/music/owned.flac")
     return mdb, a, al
 
 
 def _get(mdb, cfg, method, data):
-    if id(mdb) not in _auths:
-        _auths[id(mdb)] = _make_auth(mdb)[1]
+    if str(mdb.database_path) not in _auths:
+        _auths[str(mdb.database_path)] = _make_auth(mdb)[1]
     app = _make_app(mdb, cfg)
     with app.test_client() as c:
-        return c.post(f"/rest/{method}", data={**_auths[id(mdb)], **data}).get_json()["subsonic-response"]
+        return c.post(f"/rest/{method}", data={**_auths[str(mdb.database_path)], **data}).get_json()["subsonic-response"]
 
 
 def _lib2_counts(mdb):
@@ -115,7 +116,7 @@ def test_an_unowned_artist_and_album_open_and_play(tmp_path):
     # a song you own plays from your copy, the rest on the fly, all in this album
     assert songs == [("One More Time", "otf"), ("Owned Song", "tr-")]
     # your copy's length for the one you own
-    assert album["songCount"] == 2 and album["duration"] == 320 + 180
+    assert album["songCount"] == 2 and album["duration"] == 320 + 200
     otf = album["song"][0]
     assert otf["albumId"] == disc["id"]
     assert _get(mdb, ON, "getSong", {"id": otf["id"]})["song"]["albumId"] == disc["id"]

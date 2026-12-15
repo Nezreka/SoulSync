@@ -1118,8 +1118,6 @@ def match_profile(database, profile_id: int, *, full: bool = False,
     matcher = Matcher(artists)
     found = 0
     with _conn(database) as conn:
-        if rematch:
-            conn.execute("DELETE FROM news_matches WHERE profile_id = ?", (profile_id,))
         top = conn.execute("SELECT COALESCE(MAX(id), 0) FROM news_articles").fetchone()[0]
         rows = conn.execute("SELECT id, title, summary, categories, link, published FROM news_articles WHERE id > ?",
                             (since,)).fetchall() if matcher else []
@@ -1139,6 +1137,11 @@ def match_profile(database, profile_id: int, *, full: bool = False,
             watched = [a for a in hit if a.get("reason") == "watchlist"]
             if watched and not rematch and (published or 0) >= time.time() - NOTIFY_WITHIN_S:
                 tell.append((watched[0]["name"], title, link))
+        # the old matches go only now, next to the new ones: deleted first, the
+        # write lock was held through the whole matching pass (8 s and more
+        # on a big library, every other writer queued behind it)
+        if rematch:
+            conn.execute("DELETE FROM news_matches WHERE profile_id = ?", (profile_id,))
         conn.executemany("INSERT OR REPLACE INTO news_matches (profile_id, article_id, artist_key, artist_name, "
                          "artist_id, reason, ids) VALUES (?, ?, ?, ?, ?, ?, ?)", batch)
     database.set_metadata(_MATCH_STATE.format(profile_id),

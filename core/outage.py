@@ -140,7 +140,9 @@ def failure_reason(exc: BaseException) -> Optional[str]:
 # what a client's own error says when the whole source is down. for a caller
 # that sees the answer after the transport did: amazon's proxy says "Amazon
 # Music API is not initialized" or sends an error page instead of json (#759)
-_OUTAGE_STATUS = {500, 502, 503, 504}
+# 52x and 530 are cloudflare saying the origin behind it is down or gone
+# (a dead proxy host answers 530 forever)
+_OUTAGE_STATUS = {500, 502, 503, 504, 520, 521, 522, 523, 524, 525, 526, 530}
 _OUTAGE_PHRASES = (
     "not initialized", "not configured", "service unavailable",
     "bad gateway", "gateway time", "request failed", "response not json",

@@ -148,14 +148,21 @@ def get_dashboard_tile_pictures():
             watched_faces, watchlist_facts, wished_sleeves, wishlist_facts)
         database = get_database()
         profile_id = get_current_profile_id()
+        # one read of the wishlist for both its tiles: it was read twice,
+        # and on a big wishlist each read is the slow part (#2613)
+        try:
+            wished = database.get_wishlist_tracks(profile_id=profile_id) or []
+        except Exception as e:  # noqa: BLE001 - the tiles show nothing, as before
+            logger.debug("dashboard tiles: wishlist unavailable: %s", e)
+            wished = []
         return jsonify({
             "success": True,
             "faces": watched_faces(database, profile_id),
-            "sleeves": wished_sleeves(database, profile_id),
+            "sleeves": wished_sleeves(database, profile_id, tracks=wished),
             # what each count is made of, and the newest thing in it
             "facts": {
                 "watchlist": watchlist_facts(database, profile_id),
-                "wishlist": wishlist_facts(database, profile_id),
+                "wishlist": wishlist_facts(database, profile_id, tracks=wished),
             },
         })
     except Exception as e:

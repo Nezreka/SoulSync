@@ -61,7 +61,7 @@ _os.environ.setdefault('SOULSYNC_STATUS_COUNTS_TTL', '0')
 _XDIST_WORKER = _os.environ.get('PYTEST_XDIST_WORKER', '')
 if _XDIST_WORKER and 'soulsync-testdb-' in _os.environ.get('DATABASE_PATH', ''):
     for _var in ('SOULSYNC_TEST_DB_READY', 'DATABASE_PATH',
-                 'VIDEO_DATABASE_PATH', 'SOULSYNC_CONFIG_PATH'):
+                 'VIDEO_DATABASE_PATH', 'GAMES_DATABASE_PATH', 'SOULSYNC_CONFIG_PATH'):
         _os.environ.pop(_var, None)
 if _XDIST_WORKER and 'soulsync-test-imagecache-' in _os.environ.get('SOULSYNC_IMAGE_CACHE_DIR', ''):
     _os.environ.pop('SOULSYNC_IMAGE_CACHE_DIR', None)
@@ -79,6 +79,9 @@ if not _os.environ.get('SOULSYNC_TEST_DB_READY'):
     _TEST_DB_DIR = _tempfile.mkdtemp(prefix='soulsync-testdb-')
     _os.environ['DATABASE_PATH'] = _os.path.join(_TEST_DB_DIR, 'test_music_library.db')
     _os.environ['VIDEO_DATABASE_PATH'] = _os.path.join(_TEST_DB_DIR, 'test_video_library.db')
+    # the games side's own db (database/games_library.db) the same way: a
+    # route or automation a test reaches would otherwise open the real one
+    _os.environ['GAMES_DATABASE_PATH'] = _os.path.join(_TEST_DB_DIR, 'test_games_library.db')
     # The REAL config/config.json has the same hazard as the real DBs: with the
     # test music DB empty, config_manager "migrates" from config.json — so the
     # developer's live Plex/Jellyfin/slskd credentials leak into the suite and
@@ -1971,3 +1974,12 @@ def _fresh_upgradable_counts():
     forget_upgradable_counts()
     yield
     forget_upgradable_counts()
+
+
+@pytest.fixture(autouse=True)
+def _no_approved_audiobook_search(monkeypatch):
+    """an approved book is searched right away while the audiobook wishlist
+    automation is on (#2641). no test reaches a real indexer through it; the
+    ones about it switch it back on with their own fakes"""
+    from core.requests import book_search
+    monkeypatch.setattr(book_search, "_drain_on", lambda: False)

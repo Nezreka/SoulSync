@@ -170,3 +170,17 @@ describe('the stats sentence', () => {
     expect(text(heroSentence(s))).toContain('every play went out as is');
   });
 });
+
+describe('a SoulSync app names itself like Plex does (it was "player on Google F")', () => {
+  it('reads "SoulSync on <device>"', () => {
+    expect(deviceLabel({ product: 'SoulSync for Android', name: 'Google Pixel 9' })).toBe(
+      'SoulSync on Google Pixel 9',
+    );
+    expect(deviceLabel({ product: 'player', name: 'Google Pixel 9' })).toBe(
+      'SoulSync on Google Pixel 9',
+    );
+    expect(
+      deviceLabel({ product: 'SoulSync for Android TV', name: 'NVIDIA SHIELD Android TV' }),
+    ).toBe('NVIDIA SHIELD Android TV');
+  });
+});

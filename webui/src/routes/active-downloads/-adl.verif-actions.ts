@@ -9,7 +9,7 @@
  * They hit different endpoints and their confirm copy differs accordingly.
  */
 
-import { openWishlistInspector } from '@/features/downloads/inspector-modal';
+import { openWrongSongSearch } from '@/routes/library/-ui/interactive-search-host';
 
 import type { AdlDeletedEntry, AdlDownload, AdlQuarantineEntry } from './-adl.types';
 
@@ -69,12 +69,17 @@ async function playThroughPlayer(
 async function compareThroughPlayer(
   request: () => Promise<{ success?: boolean; error?: string; result?: unknown }>,
   setBusy?: (busy: boolean) => void,
+  playContext?: { type: 'quarantine' | 'review' },
 ): Promise<void> {
   setBusy?.(true);
   try {
     const data = await request();
     if (data.success && data.result && typeof window.startStream === 'function') {
-      await window.startStream(data.result);
+      const payload =
+        playContext && typeof data.result === 'object'
+          ? { ...(data.result as Record<string, unknown>), play_context: playContext }
+          : data.result;
+      await window.startStream(payload);
     } else {
       toast(data.error || 'No stream candidate found for comparison', 'error');
     }
@@ -101,7 +106,12 @@ async function openAudit(
 
 // ── Unverified (imported, needs confirming) ───────────────────────────────
 
-export function unverifiedPlay(dl: AdlDownload | undefined, historyId: string): Promise<void> {
+export function unverifiedPlay(
+  dl: AdlDownload | undefined,
+  historyId: string,
+  options?: { review?: boolean },
+): Promise<void> {
+  const isReview = options?.review !== false;
   return playThroughPlayer(
     {
       title: dl?.title || 'Review track',
@@ -110,6 +120,9 @@ export function unverifiedPlay(dl: AdlDownload | undefined, historyId: string): 
       // Marks it as a local file so the player shows library chrome.
       is_library: true,
       image_url: dl?.artwork || null,
+      // Verification playback checks whether the downloaded file is the right
+      // song and must not be recorded in listening stats or scrobbles.
+      ...(isReview ? { play_context: { type: 'review' } } : {}),
     },
     () => verificationPlay(historyId),
   );
@@ -117,7 +130,9 @@ export function unverifiedPlay(dl: AdlDownload | undefined, historyId: string): 
 
 export function unverifiedCompare(historyId: string, setBusy?: (busy: boolean) => void) {
   toast('Searching stream for comparison…', 'info');
-  return compareThroughPlayer(() => verificationCompareStream(historyId), setBusy);
+  return compareThroughPlayer(() => verificationCompareStream(historyId), setBusy, {
+    type: 'review',
+  });
 }
 
 export function unverifiedAudit(historyId: string) {
@@ -184,7 +199,7 @@ export async function unverifiedWrongSong(
     }
     toast('File deleted. Pick the right one, or close and the wishlist keeps looking.', 'success');
     onDone();
-    openWishlistInspector(data.wishlist_track);
+    openWrongSongSearch(data.wishlist_track);
   } catch (error) {
     toast((error as Error).message || 'Could not reject the file', 'error');
   }
@@ -289,6 +304,8 @@ export function quarantinePlayEntry(entry: AdlQuarantineEntry): Promise<void> {
       artist: entry.expected_artist || '',
       album: '',
       is_library: true,
+      // Quarantine preview checks the file — never record in stats or scrobbles.
+      play_context: { type: 'quarantine' },
     },
     () => quarantinePlay(entry.id),
   );
@@ -296,7 +313,9 @@ export function quarantinePlayEntry(entry: AdlQuarantineEntry): Promise<void> {
 
 export function quarantineCompare(entry: AdlQuarantineEntry, setBusy?: (busy: boolean) => void) {
   toast(`Searching stream for "${entry.expected_track || ''}"…`, 'info');
-  return compareThroughPlayer(() => quarantineCompareStream(entry.id), setBusy);
+  return compareThroughPlayer(() => quarantineCompareStream(entry.id), setBusy, {
+    type: 'quarantine',
+  });
 }
 
 export function quarantineAudit(entry: AdlQuarantineEntry) {

@@ -401,6 +401,15 @@ def client(songs, cache, monkeypatch):
     monkeypatch.setattr(P, "resolve", fake)
     app = Flask(__name__)
     app.secret_key = "test"
+
+    @app.before_request
+    def _admitted_profile():
+        # the admitted caller: the real gates have put its profile on g
+        # before the view runs (cast-token mints for that profile, and
+        # refuses when there is none)
+        from flask import g
+        g.profile_id = 1
+
     app.register_blueprint(S.create_blueprint())
     return app.test_client()
 

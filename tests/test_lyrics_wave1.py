@@ -342,7 +342,9 @@ def test_overall_deadline_caps_slow_provider_chain_and_returns_retryable_unknown
         max_wait_seconds=0.35,
     )
     elapsed = _time.monotonic() - t0
-    assert elapsed < 0.75
+    # two 0.22 s providers fit the 0.35 s deadline; all four would be 0.88+.
+    # 0.75 failed at 0.76 on a busy ci runner (dev 21e0260ab)
+    assert elapsed < 0.85
     assert len(called) <= 2  # stopped once overall deadline was spent
     assert res.status == "unknown"
     assert res.retryable is True

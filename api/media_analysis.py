@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import threading
 from typing import Optional
 
 from flask import Blueprint, jsonify, request, send_file
@@ -86,16 +87,50 @@ def _track_visible(db, track_id: int) -> bool:
 
 # ── music analysis (waveform, transitions, BPM, key) ─────────────────────
 
+# the song a player is showing, analysed now rather than when the background
+# job reaches it (weeks on a big library, and it waits while the server is
+# busy): one at a time server-wide, the same song never twice at once
+_now_lock = threading.Lock()
+_now_running: set = set()
+
+
+def _analyze_played_now(db, track_id: int) -> bool:
+    """start analysing ``track_id`` in the background; False when one is
+    already running (this song or another)"""
+    with _now_lock:
+        if _now_running:
+            return False
+        _now_running.add(track_id)
+
+    def run():
+        try:
+            from core.analysis.worker import analyze_now
+            analyze_now(db, track_id)
+        except Exception:  # noqa: BLE001 - the bars just stay even
+            logger.debug("on-demand analysis of %s failed", track_id, exc_info=True)
+        finally:
+            with _now_lock:
+                _now_running.discard(track_id)
+    threading.Thread(target=run, name="analysis-now", daemon=True).start()
+    return True
+
+
 @bp.route("/api/analysis/track/<int:track_id>", methods=["GET"])
 @device_playback
 @requires_any(*VIEWER_SECTIONS)
 def get_track_analysis(track_id: int):
+    """?now=1: the player is showing it, so a song not analysed yet is
+    analysed now (``pending`` says it started or is running): ask again in a
+    few seconds for its waveform"""
     db = _music_db()
     if not _track_visible(db, track_id):
         return jsonify({"success": False, "error": "restricted", "restricted": True}), 403
     data = music_analysis.get_track_analysis(db, track_id)
     if not data:
-        return jsonify({"success": True, "analyzed": False, "analysis": None})
+        pending = False
+        if request.args.get("now") == "1":
+            pending = track_id in _now_running or _analyze_played_now(db, track_id)
+        return jsonify({"success": True, "analyzed": False, "analysis": None, "pending": pending})
     return jsonify({"success": True, "analyzed": True, "analysis": data})
 
 

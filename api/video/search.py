@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from flask import jsonify, request
 
+from core.connect.device_access import device_playback
+
 from utils.logging_config import get_logger
 
 logger = get_logger("video_api.search")
@@ -31,6 +33,7 @@ def _kids_movies(page_payload):
 
 def register_routes(bp):
     @bp.route("/search", methods=["GET"])
+    @device_playback  # the apps' search: what the library doesn't have (#2596 thread)
     def video_search():
         """Fast multi-search (movies / shows / people). Studios are a SEPARATE call
         (/search/studios) so their slower film-count ranking never blocks this — the UI

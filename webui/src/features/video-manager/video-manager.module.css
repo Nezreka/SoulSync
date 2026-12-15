@@ -1304,6 +1304,26 @@
   left: auto;
 }
 
+/* a phone: the bar wraps, so a menu anchored to its button ran off the
+   screen's edge. it opens across the bar instead, and the bar sits above
+   the floating buttons (#2569) */
+@media (max-width: 700px) {
+  .bar {
+    bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .menuWrap {
+    position: static;
+  }
+
+  .menu,
+  .menu[data-align='right'] {
+    right: 8px;
+    left: 8px;
+    min-width: 0;
+  }
+}
+
 .menuItem {
   padding: 8px 10px;
   border: 0;
@@ -1394,6 +1414,48 @@
 
 .changeTo {
   color: var(--text-1);
+}
+
+/* one library at a time (#2655): its pills and what it holds */
+.libraryRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  margin: 0 0 12px;
+}
+
+.libraryFacts {
+  color: var(--fg-a55);
+  font-size: 13px;
+}
+
+/* the rename preview (#2660): a check to leave a file out, then its paths */
+.changes li.renameRow {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.renamePaths {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.renameWhat {
+  color: var(--fg-a55);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+
+.renameTemplate {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  word-break: break-all;
 }
 
 .options {

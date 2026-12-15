@@ -36,6 +36,8 @@ export const shellPageIds = [
   'news',
   // the player app (/player): its own full-screen shell over the manager
   'player',
+  // the games section (/games): the third side in the shell switcher
+  'games',
 ] as const;
 
 export type ShellPageId = (typeof shellPageIds)[number];
@@ -78,6 +80,7 @@ export const shellRouteManifest: readonly ShellRouteDefinition[] = [
   { pageId: 'shows', path: '/shows', kind: 'react' },
   { pageId: 'news', path: '/news', kind: 'react' },
   { pageId: 'player', path: '/player', kind: 'react' },
+  { pageId: 'games', path: '/games', kind: 'react' },
 ] as const;
 
 const routeByPageId = new Map(shellRouteManifest.map((route) => [route.pageId, route]));

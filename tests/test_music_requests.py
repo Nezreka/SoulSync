@@ -186,6 +186,8 @@ def test_arrival_flips_the_request_to_available_and_says_so(asker, notes, monkey
     album = next(g for g in _pending_for(admin, pid) if g['kind'] == 'album')
     admin.post('/api/requests/music/approve', json={'profile_id': pid, 'key': album['key']})
     # the download lands: the rows leave the wishlist and the library has them
+    # #2593: on the way keeps the nav button for the admin and the asker
+    assert admin.get('/api/requests/music/counts').get_json()['active'] >= 1
     db.remove_from_wishlist(f'{tag}a', profile_id=pid)
     db.remove_from_wishlist(f'{tag}b', profile_id=pid)
     monkeypatch.setattr(type(db), 'check_track_exists', lambda self, *a, **k: (object(), 1.0))

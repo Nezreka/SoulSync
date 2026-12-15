@@ -59,6 +59,50 @@ def _artist_name(artist) -> str:
     return str(artist) if artist is not None else ''
 
 
+def _prefer_better_copies(tracks: list, server_type: str, media_client) -> list:
+    """the same recording on another release in better quality, when it is
+    already on the server, goes on the playlist in its place (#2679). a
+    track with no such copy, or one the server can't hand back, stays"""
+    try:
+        from core.library2.best_copy import enabled, twin_server_id
+        from database.music_database import get_database
+        db = get_database()
+        if not enabled(db):
+            return tracks
+    except Exception:  # noqa: BLE001 - the playlist goes as it was matched
+        return tracks
+    out = []
+    for track in tracks:
+        swap = None
+        try:
+            twin = twin_server_id(db, server_type, getattr(track, 'ratingKey', None))
+            if twin:
+                if _db_backed(server_type):
+                    swap = _ServerTrackRef(twin, track)
+                else:
+                    found = media_client.server.fetchItem(int(twin))
+                    swap = found if (found and hasattr(found, 'ratingKey')) else None
+        except Exception as e:  # noqa: BLE001
+            logger.debug("better copy for %s skipped: %s", getattr(track, 'ratingKey', None), e)
+        if swap is not None:
+            logger.info("Playlist uses a better copy of '%s' (%s instead of %s)",
+                        getattr(track, 'title', ''), getattr(swap, 'ratingKey', ''),
+                        getattr(track, 'ratingKey', ''))
+        out.append(swap if swap is not None else track)
+    return out
+
+
+class _ServerTrackRef:
+    """a db-backed server's playlist entry: its own id, the song's names"""
+
+    def __init__(self, server_id, like):
+        self.ratingKey = server_id
+        self.id = server_id
+        self.title = getattr(like, 'title', '')
+        self.artist = getattr(like, 'artist', '')
+        self.album = getattr(like, 'album', '')
+
+
 def _plex_track_file(plex_track) -> str:
     """Best-effort file path of a live Plex track object (media[0].parts[0].file)."""
     try:
@@ -895,6 +939,7 @@ class PlaylistSyncService:
                 # Deduplicate by ratingKey — media servers silently drop duplicates,
                 # and pushing dupes made every sync re-add the same track (#905). The
                 # dispatch below sends THIS deduped list, never the raw `valid_tracks`.
+                valid_tracks = _prefer_better_copies(valid_tracks, server_type, media_client)
                 plex_tracks = _dedupe_by_rating_key(valid_tracks)
                 _kept, folds = _fold_matches_by_rating_key(
                     [r for r in matched_tracks if r.plex_track is not None and hasattr(r.plex_track, 'ratingKey')])

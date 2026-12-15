@@ -337,6 +337,27 @@ def chapter_title(facts: Dict[str, Any], index: int, total: int) -> str:
     return f"{facts['title']} - Part {index:0{width}d}"
 
 
+# where audiobook tools read an ASIN in an m4b (#2647): the iTunes freeform
+# atom (Audiobookshelf, Mp3tag, beets) and tone's own, which Audiobookshelf
+# also reads
+MP4_ASIN_KEYS = ("----:com.apple.iTunes:ASIN", "----:com.pilabor.tone:AUDIBLE_ASIN")
+
+
+def _mp4_asin(audio: Any, asin: str, name: str) -> None:
+    """the matched edition's ASIN into an m4b. one already there that says
+    another ASIN is left as it is and logged, never silently replaced"""
+    if not asin:
+        return
+    from mutagen.mp4 import MP4FreeForm
+    for key in MP4_ASIN_KEYS:
+        have = [bytes(v).decode("utf-8", "replace").strip() for v in (audio.get(key) or [])]
+        if have and have[0] and have[0] != asin:
+            logger.warning("%s already says ASIN %s, not %s: left as it is", name, have[0], asin)
+            return
+    for key in MP4_ASIN_KEYS:
+        audio[key] = [MP4FreeForm(asin.encode("utf-8"))]
+
+
 def embed_tags(
     path: Path,
     book: Dict[str, Any],
@@ -451,6 +472,7 @@ def embed_tags(
             audio["pgap"] = [True]
             if facts["series"]:
                 audio["\xa9grp"] = [facts["series"]]
+            _mp4_asin(audio, facts["asin"], path.name)
             if embed_artwork and art_bytes:
                 fmt = MP4Cover.FORMAT_PNG if (art_mime and "png" in art_mime) \
                     else MP4Cover.FORMAT_JPEG

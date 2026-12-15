@@ -272,7 +272,7 @@ def _enrich_audio_requests(db, pending, history, pending_videos, video_history,
         ) if mod_at else None
 
         item.setdefault("source", "soulsync")
-        item["source_label"] = "Seerr" if item["source"] == "seerr" else "SoulSync"
+        item["source_label"] = _SOURCE_LABELS.get(str(item["source"]).lower(), "SoulSync")
         item["target_library_name"] = item.get("target_library_name") or default_library
         item["quality_profile_name"] = item.get("quality_profile_name") or quality
 
@@ -385,8 +385,9 @@ def list_music_requests():
     else:
         media_history = [r for r in media_rows if r["status"] == status]
     counts["pending_media"] = sum(1 for r in media_rows if r["status"] == "pending")
-    pub_pending_media = [_media_public(r) for r in pending_media]
-    pub_media_history = [_media_public(r) for r in media_history]
+    rmab = _rmab_asks(db) if any(r.get("kind") == "audiobook" for r in media_rows) else set()
+    pub_pending_media = [_media_public(r, rmab) for r in pending_media]
+    pub_media_history = [_media_public(r, rmab) for r in media_history]
     _enrich_audio_requests(db, pending, history, pending_videos, video_history,
                            pub_pending_media, pub_media_history)
     me = db.get_profile(pid) or {}
@@ -448,7 +449,8 @@ def music_request_counts():
         # approved asks waiting for a release pick (#2199) are the admin's too
         return jsonify({"success": True,
                         "pending": len(_pending_groups(db)) + videos + media + _awaiting_count(db),
-                        "updates": 0})
+                        "updates": 0,
+                        "active": len(db.list_music_requests(status="approved"))})
     if _may_answer(None):
         # a moderator's badge: everyone else's waiting requests, plus news on
         # their own like any member
@@ -463,7 +465,8 @@ def music_request_counts():
                       if r["status"] != "pending" and not r.get("seen_at"))
         unseen += sum(1 for r in db.list_media_requests(profile_id=pid)
                       if r["status"] != "pending" and not r.get("seen_at"))
-        return jsonify({"success": True, "pending": waiting, "updates": unseen, "moderator": True})
+        return jsonify({"success": True, "pending": waiting, "updates": unseen, "moderator": True,
+                        "active": len(db.list_music_requests(status="approved"))})
     try:
         sweep_fulfillment(db, only_pid=pid)
     except Exception:  # noqa: BLE001
@@ -477,7 +480,9 @@ def music_request_counts():
     unseen += sum(1 for r in my_media if r["status"] != "pending" and not r.get("seen_at"))
     return jsonify({"success": True,
                     "pending": len(_pending_groups(db, only_pid=pid)) + pending_videos + pending_media,
-                    "updates": unseen})
+                    "updates": unseen,
+                    # on the way: the button stays while there are any (#2593)
+                    "active": len(db.list_music_requests(profile_id=pid, status="approved"))})
 
 
 @bp.route("/api/requests/music/seen", methods=["POST"])
@@ -847,9 +852,33 @@ def delete_music_video_request_history(request_id):
 # podcast pages (api/audiobooks.py, api/podcasts.py); the asks are answered
 # here, on the same page and by the same people as music.
 
-def _media_public(req):
-    """a request as the page reads it: the payload stays on the server."""
-    return {k: v for k, v in req.items() if k != "payload"}
+_SOURCE_LABELS = {"soulsync": "SoulSync", "seerr": "Seerr", "readmeabook": "ReadMeABook"}
+
+
+def _rmab_asks(db) -> set:
+    """(asin, profile id) of the book asks ReadMeABook filed before a request
+    kept where it came from (#2637). empty when it was never on"""
+    try:
+        conn = db._get_connection()
+        try:
+            return {(str(r[0]), int(r[1] or 0)) for r in conn.execute(
+                "SELECT asin, profile_id FROM readmeabook_requests WHERE outcome = 'requested'").fetchall()}
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001 - no table: nothing came from it
+        return set()
+
+
+def _media_public(req, rmab_asks=None):
+    """a request as the page reads it: the payload stays on the server, where
+    it came from goes along (#2637)."""
+    out = {k: v for k, v in req.items() if k != "payload"}
+    src = str((req.get("payload") or {}).get("source") or "").lower()
+    if not src and rmab_asks and (str(req.get("item_key") or ""), int(req.get("profile_id") or 0)) in rmab_asks:
+        src = "readmeabook"
+    out["source"] = src or "soulsync"
+    out["source_label"] = _SOURCE_LABELS.get(out["source"], "SoulSync")
+    return out
 
 
 def _media_held(req, override=None) -> bool:

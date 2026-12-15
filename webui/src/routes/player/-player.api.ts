@@ -2375,3 +2375,125 @@ export const itemInfoQuery = (type: InfoItemType, id: string) =>
     staleTime: MINUTE,
     retry: false,
   });
+
+// ── games pillar (Desktop /player) ────────────────────────────────────
+
+export interface PlayerGame {
+  id: number;
+  name: string;
+  system: string;
+  system_name: string;
+  region: string | null;
+  revision: string | null;
+  igdb_id: number | null;
+  summary: string | null;
+  genres: string[];
+  release_date: string | null;
+  year: number | null;
+  developer: string | null;
+  publisher: string | null;
+  rating: number | null;
+  age_rating: string | null;
+  max_players_offline: number | null;
+  max_players_online: number | null;
+  coop: boolean;
+  splitscreen: boolean;
+  cover_url: string | null;
+  boxart_url: string | null;
+  backdrop_url: string | null;
+  roms_owned: number;
+  roms_total: number;
+  imported_at: string | null;
+  has_sram: boolean;
+  has_instant_resume: boolean;
+  last_played_at: string | null;
+  /** this profile's time in it, from its play sessions */
+  play_seconds?: number;
+  /** a multi-disc game: how many discs (0 for one disc or a cart) */
+  disc_count?: number;
+  /** this profile's star */
+  favorite?: boolean;
+}
+
+export interface PlayerGameSystem {
+  code: string;
+  name: string;
+  owned_games: number;
+}
+
+export interface PlayerContinueGame {
+  game_id: number;
+  game_name: string;
+  system: string;
+  last_played_at: string | null;
+  has_instant_resume: boolean;
+  has_sram: boolean;
+  boxart_url: string | null;
+}
+
+export interface PlayerLiveGameSession {
+  id: string;
+  game_id: number;
+  game_name: string;
+  system_code: string;
+  system_name?: string;
+  core_id: string;
+  host_profile_id: number;
+  driver_profile_id: number;
+  state: string;
+  hls_url: string | null;
+  viewer_count: number;
+  coop_available: boolean;
+  max_players: number;
+  slots?: Record<string, { profile_id: number; client_kind: string; local: boolean }>;
+  started_at: string;
+  boxart_url: string | null;
+}
+
+export interface PlayerGamesReadiness {
+  ready: boolean;
+  missing: string[];
+  library_folder_set: boolean;
+  bios_folder_set: boolean;
+  owned_games: number;
+  systems_count: number;
+  cores_installed: number;
+  cores_total: number;
+  bios_ready_systems: number;
+  bios_missing_systems: number;
+}
+
+export interface PlayerGamesCatalog {
+  ready: boolean;
+  missing: string[];
+  profile_id: number;
+  games: PlayerGame[];
+  systems: PlayerGameSystem[];
+  /** this profile's favorite games, newest first (owned ones) */
+  favorites?: number[];
+  continue_playing: PlayerContinueGame[];
+  live_sessions: PlayerLiveGameSession[];
+  readiness: PlayerGamesReadiness;
+}
+
+export const playerGamesCatalogQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'games', 'catalog'] as const,
+    queryFn: async () => apiClient.get('games/player/catalog').json<PlayerGamesCatalog>(),
+    staleTime: 30_000,
+    retry: false,
+  });
+
+/** star or unstar a game for this profile */
+export async function setGameFavorite(gameId: number, on: boolean): Promise<void> {
+  await apiClient.post(`games/favorites/${gameId}`, { json: { on } }).json();
+}
+
+/** "23 h 40 m", "45 m", "" when never played */
+export function playTimeText(seconds: number | null | undefined): string {
+  const s = Math.max(0, Math.round(seconds ?? 0));
+  if (s < 60) return '';
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return h ? `${h} h${m ? ` ${m} m` : ''}` : `${m} m`;
+}

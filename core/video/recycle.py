@@ -83,10 +83,25 @@ def _paths_of(d: Dict[str, Any], out: list) -> None:
         out.append(one)
 
 
+# what a media server calls one of those folders when it makes a title of it:
+# plex reads "ss_recycle" as "ss recycle" (#2643)
+_FOLDER_TITLES = frozenset({"ssrecycle", "ssquarantine", "soulsyncatomicstaging"})
+_TITLE_NOISE = re.compile(r"[\s._\-]+")
+
+
+def is_soulsync_folder_title(title: Any) -> bool:
+    """a title that is only the name of one of soulsync's own folders, however
+    the server spelled it. no film or show is called that"""
+    return _TITLE_NOISE.sub("", str(title or "").lower()) in _FOLDER_TITLES
+
+
 def item_in_soulsync_folder(item: Dict[str, Any]) -> bool:
     """A scanned movie, or a show with its episodes, whose every file sits in
     one of soulsync's own folders: a recycled title a media server indexed.
-    An item with no files is judged by its folder, if it has one."""
+    An item with no files is judged by its folder, if it has one, and a title
+    that is the bin's own name is one whatever its files say (#2643)."""
+    if is_soulsync_folder_title(item.get("title")):
+        return True
     paths: list = []
     _paths_of(item, paths)
     for season in item.get("seasons") or []:

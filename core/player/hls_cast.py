@@ -182,7 +182,7 @@ def hls_command(
     ]
     times = window_times(start_seg, end_seg, first, t0, seg_sec)
     if plan.copy_video:
-        cmd += ["-c:v", "copy", "-bsf:v", "h264_mp4toannexb"]
+        cmd += ["-c:v", "copy", "-bsf:v", _ANNEXB.get(_codec(plan), "h264_mp4toannexb")]
     else:
         cmd += T._video_args(enc or ("libx264", "CPU", [], ""), plan, tonemap, on_gpu,
                              keyframes=["-force_key_frames", times, "-g", "48", "-sc_threshold", "0"])
@@ -367,6 +367,16 @@ def close_all() -> None:
             _sessions.pop(k).close()
 
 
+def close_others(prefix: str, keep: str) -> None:
+    """stop every session under ``prefix`` but ``keep``: a screen that
+    switched its audio track or subtitle is converting the item again
+    under a new key, and the old conversion would otherwise run on until
+    it idles out"""
+    with _lock:
+        for k in [k for k in _sessions if k.startswith(prefix) and k != keep]:
+            _sessions.pop(k).close()
+
+
 # the server stopping: no ffmpeg left transcoding into a temp folder
 atexit.register(close_all)
 
@@ -411,6 +421,18 @@ def copy_ok(ffprobe: str, source: str, start_seg: int, t0: float = 0.0,
     return seek
 
 
+# a copied picture in a .ts segment: h264 and hevc only. av1 and vp9 have no
+# place in mpeg-ts a player reads (a roku that decodes av1 got a segment
+# ffmpeg couldn't write), so they're converted. each keeps its own annex b
+# filter: the h264 one fails on hevc
+_ANNEXB = {"h264": "h264_mp4toannexb", "hevc": "hevc_mp4toannexb"}
+
+
+def _codec(plan) -> str:
+    from core.video.direct_play import _norm
+    return _norm(getattr(plan, "src_codec", None) or "")
+
+
 def _start(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
            can_tonemap: bool, t0: float) -> _HlsSession:
     """a new ffmpeg from ``seg_idx`` (keyframes probed outside the main lock)"""
@@ -420,6 +442,9 @@ def _start(session_key: str, seg_idx: int, ffmpeg: str, source: str, plan, enc,
     from core.player import transcode as T
     p = plan
     seek = None
+    if p.copy_video and _codec(p) not in _ANNEXB:
+        p = replace(p, copy_video=False,
+                    reasons=list(p.reasons) + [f"{(_codec(p) or 'this').upper()} video can't go in HLS segments"])
     if p.copy_video:
         if session_key not in _no_copy:
             seek = copy_ok(T.ffprobe_for(ffmpeg), source, seg_idx, t0)
@@ -497,6 +522,20 @@ def _remember(bucket: set, key: str) -> None:
     bucket.add(key)
 
 
+def _gpu_decode_stuck(sess: "_HlsSession", began: float) -> bool:
+    """a session decoding on the GPU that has written nothing and either
+    said the GPU can't decode the stream or has been at it too long"""
+    if sess.hw_decode is None or sess.proc.poll() is not None:
+        return False
+    now = time.monotonic()
+    if any(Path(sess.out_dir).glob("seg_*.ts")):
+        return False
+    from core.player import hwaccel
+    if now - began >= hwaccel.DECODE_STALL_SECONDS:
+        return True
+    return hwaccel.decode_refused(sess.read_stderr_tail(4000))
+
+
 def get_segment_bytes(
     session_key: str,
     seg_idx: int,
@@ -519,8 +558,10 @@ def get_segment_bytes(
     for _attempt in range(3):
         sess = _session_for(session_key, seg_idx, ffmpeg, source_origin, plan, enc, can_tonemap, t0)
         target = sess.seg_path(seg_idx)
-        deadline = time.monotonic() + WAIT_SEGMENT_TIMEOUT_SEC
+        began = time.monotonic()
+        deadline = began + WAIT_SEGMENT_TIMEOUT_SEC
         outcome = "timeout"
+        checked_at = 0.0
         while time.monotonic() < deadline:
             if sess.ready(seg_idx):
                 if not sess.in_step(seg_idx):
@@ -538,6 +579,13 @@ def get_segment_bytes(
                     if pending_mark is not None:
                         hwaccel.mark_failed(ffmpeg, *pending_mark)
                     return data
+            if time.monotonic() - checked_at >= 1.0:
+                # the GPU can't decode this stream and ffmpeg keeps saying
+                # so instead of stopping: off to the CPU now, not a 504
+                checked_at = time.monotonic()
+                if _gpu_decode_stuck(sess, began):
+                    outcome = "gpu_failed"
+                    break
             if sess.proc.poll() is not None and not target.exists():
                 gpu = sess.enc is not None and getattr(sess.enc, "key", "cpu") != "cpu"
                 outcome = "gpu_failed" if gpu and not any(Path(sess.out_dir).glob("seg_*.ts")) \

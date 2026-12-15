@@ -313,10 +313,45 @@ export const CamcorderIcon = () => (
   </Icon>
 );
 
+export const GamepadIcon = () => (
+  <Icon>
+    <path d="M6 11h4M8 9v4" />
+    <circle cx="15.5" cy="10.5" r="0.8" fill="currentColor" stroke="none" />
+    <circle cx="17.8" cy="12.5" r="0.8" fill="currentColor" stroke="none" />
+    <path d="M7.5 6.5h9a4.5 4.5 0 0 1 4.4 5.4l-.8 3.8a2.6 2.6 0 0 1-4.5 1.2l-1.4-1.5a2 2 0 0 0-1.4-.6h-1.6a2 2 0 0 0-1.4.6l-1.4 1.5a2.6 2.6 0 0 1-4.5-1.2l-.8-3.8A4.5 4.5 0 0 1 7.5 6.5Z" />
+  </Icon>
+);
+
 export const BellIcon = () => (
   <Icon>
     <path d="M6 9a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4S6 14 6 9" />
     <path d="M10 19a2 2 0 0 0 4 0" />
+  </Icon>
+);
+
+/** the screensaver: a crescent moon with a star */
+export const MoonIcon = () => (
+  <Icon>
+    <path d="M20 13.5A8 8 0 1 1 10.5 4a6.5 6.5 0 0 0 9.5 9.5Z" />
+    <path d="M18.5 3.5 19 5l1.5.5L19 6l-.5 1.5L18 6l-1.5-.5L18 5Z" />
+  </Icon>
+);
+
+/** sound on: a speaker with waves */
+export const SoundIcon = () => (
+  <Icon>
+    <path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z" />
+    <path d="M15.5 9.5a4 4 0 0 1 0 5" />
+    <path d="M18 7a7.5 7.5 0 0 1 0 10" />
+  </Icon>
+);
+
+/** sound off: a speaker with a cross */
+export const SoundOffIcon = () => (
+  <Icon>
+    <path d="M4 9.5v5h3.5L12 19V5L7.5 9.5H4Z" />
+    <path d="m16 9.5 5 5" />
+    <path d="m21 9.5-5 5" />
   </Icon>
 );
 

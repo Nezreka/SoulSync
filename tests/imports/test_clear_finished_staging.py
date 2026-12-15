@@ -82,3 +82,21 @@ def test_a_configured_root_nested_in_staging_survives(staging, monkeypatch):
     monkeypatch.setattr(file_ops, "protected_root_dirs", lambda: {str(nested)})
     clear_finished_staging(str(staging), [str(album / "01.flac")])
     assert nested.is_dir() and not (nested / "Artist").exists()
+
+
+def test_a_nas_index_folder_never_keeps_a_finished_folder(staging):
+    """#2687: a synology writes @eaDir into every folder it indexes, full of
+    files with no extension; they kept finished folders around forever"""
+    album = _album(staging, extras=("Cover.jpg", "DR8.txt", "PlayMe.m3u8.txt", ".DS_Store", "Thumbs.db"))
+    index = album / "@eaDir" / "01.flac"
+    index.mkdir(parents=True)
+    (index / "SYNOINDEX_MEDIA_INFO").write_bytes(b"x")
+    clear_finished_staging(str(staging), [str(album / "01.flac")])
+    assert not (staging / "Artist").exists()
+
+
+def test_a_file_of_the_users_still_keeps_it(staging):
+    album = _album(staging, extras=("cover.jpg", "notes.docx"))
+    clear_finished_staging(str(staging), [str(album / "01.flac")])
+    assert (album / "notes.docx").exists()
+

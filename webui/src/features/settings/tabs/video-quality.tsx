@@ -265,19 +265,31 @@ export function VideoQualitySections() {
   const shown = useVideoShown();
   const [profiles, setProfiles] = useState<Named[]>([]);
   const [selectedId, setSelectedId] = useState(0);
-  const [profile, setProfile] = useState<VideoProfile | null>(null);
   const [formats, setFormats] = useState<Format[]>([]);
   const [defaults, setDefaults] = useState<Record<string, number> | null>(null);
   const [defaultsBusy, setDefaultsBusy] = useState<string | null>(null);
   // each re-render of the rows the page did put the saved values back in its
   // uncontrolled fields: the key goes up with it
   const [rows, setRows] = useState(0);
-  const latest = useRef({ selectedId, profile, profiles });
-  latest.current = { selectedId, profile, profiles };
+  const latest = useRef({ selectedId, profiles });
+  const pendingSaves = useRef(new Map<number, symbol>());
   const nameField = useRef<HTMLInputElement>(null);
 
   const named = selectedId > 0;
-  const selected = profiles.find((p) => p.id === selectedId) || profiles[0];
+  const selected = profiles.find((p) => p.id === selectedId);
+  const profile = selected?.profile ?? null;
+
+  function updateProfiles(update: (list: Named[]) => Named[]) {
+    const next = update(latest.current.profiles);
+    latest.current.profiles = next;
+    setProfiles(next);
+  }
+
+  function updateProfile(id: number, profile: VideoProfile, name?: string) {
+    updateProfiles((list) =>
+      list.map((p) => (p.id === id ? { ...p, name: name ?? p.name, profile } : p)),
+    );
+  }
 
   async function loadFormats() {
     try {
@@ -305,10 +317,9 @@ export function VideoQualitySections() {
       if (!d || !Array.isArray(d.profiles) || !d.profiles.length) return;
       const want = pick ?? latest.current.selectedId;
       const cur = d.profiles.find((p) => p.id === want) || d.profiles[0];
-      setProfiles(d.profiles);
-      setSelectedId(cur.id);
-      setProfile(cur.profile);
-      setRows((n) => n + 1);
+      const loaded = d.profiles;
+      updateProfiles(() => loaded);
+      pickProfile(cur.id);
       // a deleted profile may have been a default
       setDefaults(null);
       void loadKindDefaults();
@@ -323,36 +334,30 @@ export function VideoQualitySections() {
   }, [shown]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** settings.js saveQuality: the selected profile, named or the Default */
-  async function save(next: VideoProfile | null = latest.current.profile, silent = true) {
-    if (!next) return;
+  async function save() {
     const { selectedId: id, profiles: all } = latest.current;
+    const cur = all.find((p) => p.id === id);
+    if (!cur) return;
+    const token = Symbol();
+    pendingSaves.current.set(id, token);
     try {
-      if (id > 0) {
-        const cur = all.find((p) => p.id === id);
-        const name = nameField.current?.value.trim() || cur?.name || 'Unnamed profile';
-        const d = await postJson<{ profile?: VideoProfile; name?: string }>(
-          `${QUALITY_URL}/profiles`,
-          {
-            id,
-            name,
-            profile: next,
-          },
-        );
-        if (d?.profile) {
-          const saved = d.profile;
-          setProfile(saved);
-          setProfiles((list) =>
-            list.map((p) => (p.id === id ? { ...p, name: d.name ?? p.name, profile: saved } : p)),
-          );
-        }
-        if (!silent) toast('Quality profile saved', 'success');
-        return;
+      const name = nameField.current?.value.trim() || cur.name || 'Unnamed profile';
+      const result =
+        id > 0
+          ? await postJson<{ profile?: VideoProfile; name?: string }>(`${QUALITY_URL}/profiles`, {
+              id,
+              name,
+              profile: cur.profile,
+            })
+          : { profile: await postJson<VideoProfile>(QUALITY_URL, cur.profile), name: undefined };
+      // The editor may now show another profile, or have a newer edit to this one.
+      if (result?.profile && pendingSaves.current.get(id) === token) {
+        updateProfile(id, result.profile, result.name);
       }
-      const d = await postJson<VideoProfile>(QUALITY_URL, next);
-      if (d) setProfile(d);
-      if (!silent) toast('Quality profile saved', 'success');
     } catch {
       // ignore
+    } finally {
+      if (pendingSaves.current.get(id) === token) pendingSaves.current.delete(id);
     }
   }
 
@@ -361,22 +366,17 @@ export function VideoQualitySections() {
 
   /** a change to the profile on screen, saved at once */
   function change(update: (p: VideoProfile) => VideoProfile) {
-    const cur = latest.current.profile;
+    const { selectedId: id, profiles: all } = latest.current;
+    const cur = all.find((p) => p.id === id);
     if (!cur) return;
-    const next = update(cur);
-    setProfile(next);
-    latest.current.profile = next;
-    void save(next);
+    updateProfile(id, update(cur.profile));
+    void save();
   }
 
   function pickProfile(id: number) {
-    const cur = profiles.find((p) => p.id === id);
-    setSelectedId(id);
     latest.current.selectedId = id;
-    if (cur) {
-      setProfile(cur.profile);
-      setRows((n) => n + 1);
-    }
+    setSelectedId(id);
+    setRows((n) => n + 1);
   }
 
   async function newProfile() {
@@ -440,7 +440,7 @@ export function VideoQualitySections() {
         toast(d?.error || 'Couldn’t save what it’s for', 'error');
         return;
       }
-      setProfiles((all) =>
+      updateProfiles((all) =>
         all.map((p) =>
           p.id === id ? { ...p, media_type: (d.media_type as Named['media_type']) ?? null } : p,
         ),

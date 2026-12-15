@@ -249,6 +249,7 @@ The API pill has three more cards, each a switch that is off by default:
 - **MCP for AI clients** answers at \`/mcp\`, so Claude and other AI apps can drive SoulSync with one of these keys. See [MCP for AI clients](#api-mcp).
 - **Lidarr compatible API** answers at \`/lidarr\`, so request apps that only speak Lidarr can use SoulSync. Pick which profile's wishlist their requests land on. See [Lidarr compatible API](#api-lidarr).
 - **Seerr compatible API** answers at \`/seerr\`, so Seerr apps like Litefin can browse and request movies and shows. Pick the profile Jellyfin users with no profile of their own request as. With Seerr in front of SoulSync instead of Radarr and Sonarr, add **Your Seerr URL** and its **Seerr API key** (with **Test**) so requests are read in full from Seerr and approvals and availability go back to it. See [Seerr compatible API](#api-seerr).
+- **ReadMeABook** fills audiobook requests made in ReadMeABook. Add its URL and an admin **API token** (Settings, API tokens in ReadMeABook; it starts with \`rmab_\`), pick the profile requests are filed as when ReadMeABook doesn't say who asked (nothing is filed until you pick one), and **Test**. Every minute SoulSync reads the requests still waiting and files each one for the asker's profile, matched by Plex account and then by name: on the audiobook wishlist when the profile gets books right away, as a request for you when it asks first, nothing when it can't get books. Each request is handled once. SoulSync never approves anything in ReadMeABook; its library scan marks the request available once the book lands (its Plex audiobook library needs the Audnexus agent). Remove ReadMeABook's indexers and download client and turn off its auto approve, or both apps download the book.
 
 ## Log level
 
@@ -299,6 +300,8 @@ The guard covers everything SoulSync runs, not a list of places that remember to
 ## Backups
 
 Backups live under **Settings > System > Backups**: every database (music, video, player, audiobooks) with its backups, back up now, download, restore and delete. Each backup is checked, and a restore checks first and keeps what was there. Scheduled backups run through the Backup Database system automation.
+
+**Keeping backups** sets how many backups of each database are kept (five unless changed; manual and scheduled backups keep the same number) and the **Backup folder**: leave it empty to keep backups beside each database, or give a folder on another drive or a NAS (in Docker, mount it into the container first). Backups made before a folder was picked stay listed and can still be restored. A folder SoulSync can't write to is refused, and a backup never falls back to the database's own drive. A backup bound for another drive is made and checked beside the database first, then copied over in one pass and read back before it counts, so a backup on a NAS doesn't wait on the network for its check (this needs room for one more copy of the database beside it; without it, the backup is made straight in the folder). Restoring a backup from a NAS works from a local copy the same way. **Download everything** can be cancelled while it is being prepared: it stops at its next step (a database check that is already running finishes first), removes its own copies and leaves the databases and backups as they were.
 
 ### Everything in one file
 

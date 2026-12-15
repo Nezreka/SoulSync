@@ -267,6 +267,9 @@ export interface LibraryV2ArtistSummary {
   track_count: number;
   tracks_present: number;
   tracks_missing: number;
+  /** songs still wanted (hearted) with no file: what the card shows. a song
+   *  you un-hearted is not a gap */
+  tracks_wanted_missing?: number;
   /** I8: sum of each present track's primary file size, in bytes. */
   total_size_bytes: number;
   /** Media servers that positively mapped this imported catalogue artist. */

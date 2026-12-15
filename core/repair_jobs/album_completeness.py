@@ -94,7 +94,8 @@ class AlbumCompletenessJob(RepairJob):
     def scan(self, context):
         from core.library2.completeness import load_album_catalogue
         from core.library2.editions import default_edition_id
-        from core.library2.maintenance_subjects import active_file_subjects
+        from core.library2.maintenance_subjects import active_file_subject_chunks, active_file_subjects
+        from core.repair_jobs.base import get_scope_file_paths
         from core.library2.monitor_rules import (
             PROVENANCE_USER, explicitly_unmonitored_track_ids, record_rules)
         from core.library2.mirror_outbox import drain, enqueue_projected_tracks
@@ -116,12 +117,22 @@ class AlbumCompletenessJob(RepairJob):
         review = (not target and max_albums is None
                   and str(settings.get('mode') or 'review').strip().lower() != 'automatic')
         keys = hand_tagged_path_keys(context.db)
-        subjects = active_file_subjects(context.db, context.config_manager, include_missing=True)
-        selected = artist_scoped_subjects(context, subjects)
-        albums = sorted({(int(s['album_id']), s.get('owner_profile_id')) for s in selected},
-                        key=lambda item: (item[0], item[1] or 0))
-        protected = {(int(s['album_id']), s.get('owner_profile_id')) for s in subjects
-                     if is_hand_tagged_path(s.get('path'), keys)}
+        # a chunk of whole albums at a time, keeping only the album keys: the
+        # whole-library list of subjects did not fit in memory on a big
+        # library (past 14 GB at 1.2M files), so the run never finished. A
+        # file allowlist reads only the albums holding its files; each album
+        # is whole in its chunk, so its hand-tagged lock is the same
+        allowed = get_scope_file_paths(context)
+        selected_keys, protected = set(), set()
+        for subjects in active_file_subject_chunks(
+                context.db, context.config_manager, include_missing=True,
+                allowed_paths=allowed or None, read=active_file_subjects,
+                changes=getattr(context, 'album_changes', None)):
+            selected_keys.update((int(s['album_id']), s.get('owner_profile_id'))
+                                 for s in artist_scoped_subjects(context, subjects))
+            protected.update((int(s['album_id']), s.get('owner_profile_id')) for s in subjects
+                             if is_hand_tagged_path(s.get('path'), keys))
+        albums = sorted(selected_keys, key=lambda item: (item[0], item[1] or 0))
         loaded = set()
         completed = 0
         for album_id, owner in albums:
