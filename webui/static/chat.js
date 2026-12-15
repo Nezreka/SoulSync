@@ -13216,6 +13216,9 @@
                         // (a wanted card's "offered by" / "fulfilled by" badge)
                         // and rings the same ping for a share offered to us
                         setProtocolLog: function (log) { state.protocolLog = Array.isArray(log) ? log : []; },
+                        // "add to my overlays" on a shared template card: the
+                        // card builder registered the template, so it's one POST
+                        adoptOverlay: _adoptSharedOverlay,
                         ping: function () { _chatPing(); },
                         extractFileFromText: _extractFileFromText,
                         emoji: {

@@ -165,3 +165,32 @@ describe('music cards in the room', () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 });
+
+describe('a shared overlay template', () => {
+  it("adds through chat.js's own adopt", async () => {
+    const page = {
+      ...fakePage(),
+      adoptOverlay: vi.fn(),
+      overlayCardHtml: () =>
+        '<div class="chat-overlay-card"><button data-chat-overlay-add="k1">add to my overlays</button></div>',
+    };
+    (globalThis as { ChatPage?: unknown }).ChatPage = page;
+    render(
+      <ChatView
+        options={{
+          api: api([
+            {
+              username: 'bob',
+              timestamp: '2026-12-08T10:02:00',
+              message: 'my overlay',
+              rich: true,
+            },
+          ]) as unknown as ChatApi,
+          pollMs: 0,
+        }}
+      />,
+    );
+    fireEvent.click(await screen.findByText('add to my overlays'));
+    expect(page.adoptOverlay).toHaveBeenCalledTimes(1);
+  });
+});

@@ -16,6 +16,8 @@ interface CardPage {
   overlayCardHtml?: CardBuilder;
   fileCardHtml?: CardBuilder;
   musicCardAction?: (target: Element) => boolean;
+  /** adopt a shared overlay template (chat.js _adoptSharedOverlay) */
+  adoptOverlay?: (button: Element) => void;
 }
 
 function page(): CardPage | null {
@@ -177,8 +179,12 @@ export function handleCardClick(
     }
     return !!page()?.musicCardAction?.(el);
   }
-  if (el.closest('[data-chat-overlay-add]')) {
-    toast('Adding a shared template is still on the classic chat page for now', 'info');
+  const adopt = el.closest('[data-chat-overlay-add]');
+  if (adopt) {
+    // chat.js's own adopt (its card builder registered the template)
+    const fn = page()?.adoptOverlay;
+    if (typeof fn === 'function') fn(adopt);
+    else toast('That template is no longer on screen', 'error');
     return true;
   }
   if (!el.closest('.chat-file-card')) return false;
