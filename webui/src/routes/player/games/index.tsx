@@ -275,6 +275,17 @@ function PlayerGamesPage() {
 
   const recentCards = useMemo(() => games.slice(0, 24).map(gameRailCard), [games]);
 
+  // Surprise me: a game from the library, picked once a visit, leaning to
+  // ones not played yet (then the least played)
+  const surprise = useMemo(() => {
+    if (!games.length) return null;
+    const unplayed = games.filter((gm) => !gm.play_seconds);
+    const pool = unplayed.length
+      ? unplayed
+      : [...games].sort((a, b) => (a.play_seconds ?? 0) - (b.play_seconds ?? 0)).slice(0, 12);
+    return pool[Math.floor(Math.random() * pool.length)] ?? null;
+  }, [games]);
+
   // this profile's starred games, newest first
   const favoriteCards = useMemo(() => {
     const byId = new Map(games.map((gm) => [gm.id, gm]));
@@ -315,6 +326,16 @@ function PlayerGamesPage() {
     <>
       <div className={g.headRow}>
         <h1>Games</h1>
+        {surprise ? (
+          <PlayerLink
+            href={`/player/games/${encodeURIComponent(surprise.system)}/${surprise.id}`}
+            className={k.btn}
+            title={`Surprise me: ${surprise.name}`}
+            data-nav
+          >
+            Surprise me
+          </PlayerLink>
+        ) : null}
         <button
           type="button"
           className={g.controllerPill}
