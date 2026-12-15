@@ -35,6 +35,7 @@ import type {
   AudiobookNarratorMode,
   AudiobookHome,
   AudiobookItem,
+  AudiobookLanguageFacet,
   AudiobookLibraryEntry,
   AudiobookLibrary,
   AudiobookLibraryScan,
@@ -66,6 +67,13 @@ interface ListResponse {
   error?: string;
 }
 
+interface SearchResponse extends ListResponse {
+  languages?: AudiobookLanguageFacet[];
+  language_applies?: boolean;
+  storefront?: string;
+  language_storefronts?: string[];
+}
+
 interface DetailResponse {
   success?: boolean;
   book?: AudiobookItem;
@@ -93,20 +101,39 @@ export async function searchAudiobooks(
   query: string,
   searchType: AudiobookSearchType = 'keywords',
   limit = 24,
+  language = '',
 ): Promise<AudiobookSearchResult> {
   const trimmed = query.trim();
-  if (!trimmed) return { results: [], source: 'audible' };
+  const empty: AudiobookSearchResult = {
+    results: [],
+    source: 'audible',
+    languages: [],
+    languageApplies: true,
+    storefront: '',
+    languageStorefronts: [],
+  };
+  if (!trimmed) return empty;
 
+  const searchParams: Record<string, string | number> = { q: trimmed, type: searchType, limit };
+  // only sent when chosen: a language search reads deeper into the catalogue
+  if (language) searchParams.language = language;
   try {
-    const data = await readJson<ListResponse>(
-      audiobookClient.get('audiobooks/search', {
-        searchParams: { q: trimmed, type: searchType, limit },
-      }),
+    const data = await readJson<SearchResponse>(
+      audiobookClient.get('audiobooks/search', { searchParams }),
     );
-    return { results: listOf(data), source: data?.source || 'audible' };
+    return {
+      results: listOf(data),
+      source: data?.source || 'audible',
+      languages: Array.isArray(data?.languages) ? data.languages : [],
+      languageApplies: data?.language_applies !== false,
+      storefront: data?.storefront || '',
+      languageStorefronts: Array.isArray(data?.language_storefronts)
+        ? data.language_storefronts
+        : [],
+    };
   } catch (err) {
     console.error('Failed to search audiobooks:', err);
-    return { results: [], source: 'audible' };
+    return empty;
   }
 }
 

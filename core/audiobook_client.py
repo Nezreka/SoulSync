@@ -400,6 +400,23 @@ def marketplace_language(marketplace: Optional[str]) -> str:
     return _MARKETPLACE_LANGUAGES.get((marketplace or "").strip().lower(), "")
 
 
+def marketplaces_for_language(key: str) -> List[str]:
+    """The storefronts that sell in a language key ("de" -> ["de"]).
+
+    Audible's catalogue api has no language parameter on product search (none
+    is documented, and the storefront's own language decides what comes back),
+    so the honest answer to "search in German" from the US store is "the German
+    store sells it". The search page reads this to say so.
+    """
+    from core.audiobook_language import language_key, language_matches
+
+    wanted = language_key(key)
+    if not wanted:
+        return []
+    return [code for code, name in _MARKETPLACE_LANGUAGES.items()
+            if language_matches(name, wanted)]
+
+
 def marketplace_host(marketplace: Optional[str]) -> str:
     """Audible catalog host for a marketplace code, defaulting to the US store.
 
@@ -762,7 +779,10 @@ def apple_result_to_item(result: Any) -> Optional[AudiobookItem]:
         sample_url=str(result.get("previewUrl") or "").strip() or None,
         rating=None,
         genres=[genre] if genre else [],
-        language=str(result.get("country") or "").strip(),
+        # iTunes reports the storefront country ("USA") and no language at
+        # all. A country is not a language: it showed as "Language: Usa" on
+        # the detail page and would have become its own language filter entry.
+        language="",
         format_type="",
         is_adult=str(result.get("collectionExplicitness") or "") == "explicit",
         source="apple",

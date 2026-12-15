@@ -768,6 +768,22 @@ All under `/seerr/api/v1`: `status`, `auth/me`, `user`, `discover/trending`, `di
 
 ---
 
+## Audiobook search language
+
+`GET /api/audiobooks/search?q=&type=&language=` searches the Audible catalogue (Apple when Audible has nothing). `language` is optional and takes any spelling of a language: an iso code (`de`, `deu`, `ger`, `pt-BR`), an english name (`german`, `brazilian_portuguese`, Audible's own values) or a native one (`Deutsch`, `Español`). It keeps only books whose own catalogue language matches; a regional edition counts as its language (`pt` takes Brazilian Portuguese, `pt-br` does not take European Portuguese). With a language, each `page` reads up to three catalogue pages of 50 (page 2 reads catalogue pages 4 to 6) and returns every match found in them, so `limit` does not apply.
+
+Every answer carries:
+
+- `language`: the key the filter used (`de`, `pt-br`, or a slug for an unmapped language), `""` for none.
+- `languages`: `[{key, label, count}]`, the languages in everything read, most common first. A chosen language the results lack is listed at `count: 0`. Books with no language are left out.
+- `language_applies`: `false` when Apple answered. Apple reports no language, so its results come back unfiltered.
+- `storefront`, `storefront_language`: the store searched and its language key.
+- `language_storefronts`: the stores that sell the chosen language (`["de"]` for German). Audible's catalogue API has no language parameter, so a language another store sells is found by switching `audiobooks.marketplace`.
+
+Each result has `language_key` beside `language`. Apple results have `language: ""` (it was the store's country before).
+
+---
+
 ## ReadMeABook
 
 SoulSync can fill audiobook requests made in [ReadMeABook](https://github.com/kikootwo/ReadMeABook) (#2592). It only reads ReadMeABook, through ReadMeABook's own API: `GET /api/requests?type=audiobook` with `Authorization: Bearer rmab_...` (an admin's API token). Approving a request there would start ReadMeABook's own download, so SoulSync never calls it.

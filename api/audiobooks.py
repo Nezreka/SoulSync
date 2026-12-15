@@ -68,7 +68,10 @@ from core.audiobook_client import (
     AudiobookItem,
     dedupe_across_shelves,
     get_audiobook_client,
+    marketplace_language,
+    marketplaces_for_language,
 )
+from core.audiobook_language import language_facets, language_key, language_matches
 from core.audiobook_database import get_audiobook_db
 from utils.logging_config import get_logger
 from core.permissions import requires
@@ -398,6 +401,45 @@ _HOME_WORKERS = 4
 _HOME_OVERFETCH = 3
 
 
+# A language-filtered search reads this many full catalogue pages per page of
+# results. A storefront returns its own language first and translations after,
+# so the books in another language sit deep in the list: one page of 50 can
+# hold none of them while the next three hold a dozen. Three is 150 results,
+# cached like every catalogue call, and no deeper than a person page reads.
+_LANGUAGE_SCAN_PAGES = 3
+
+
+def _search_language_window(client, query, search_type, marketplace, page, sort):
+    """Every result in this page's window of catalogue pages, de-duplicated.
+
+    Page N of a filtered search is catalogue pages (N-1)*3+1 .. N*3 at the
+    largest size Audible serves. Stops at the first short page: the catalogue
+    has run out. Apple only answers on the first page, exactly as unfiltered.
+    """
+    first = (page - 1) * _LANGUAGE_SCAN_PAGES + 1
+    pool: List[AudiobookItem] = []
+    seen: set = set()
+    source = "audible"
+    for number in range(first, first + _LANGUAGE_SCAN_PAGES):
+        if number == first:
+            batch, source = client.search_with_fallback(
+                query, search_type=search_type, limit=_MAX_LIMIT,
+                marketplace=marketplace, page=number, sort=sort,
+            )
+        else:
+            batch = client.search(
+                query, search_type=search_type, limit=_MAX_LIMIT,
+                marketplace=marketplace, page=number, sort=sort,
+            )
+        for item in batch:
+            if item.asin not in seen:
+                seen.add(item.asin)
+                pool.append(item)
+        if source != "audible" or len(batch) < _MAX_LIMIT:
+            break
+    return pool, source
+
+
 def create_audiobooks_blueprint() -> Blueprint:
     bp = Blueprint("audiobooks_api", __name__, url_prefix="/api/audiobooks")
 
@@ -413,31 +455,64 @@ def create_audiobooks_blueprint() -> Blueprint:
         ``type`` picks the field: keywords, title, author or narrator. The
         response reports which source answered so the UI can avoid promising
         narrator data that an Apple-sourced result does not carry.
+
+        ``language`` (optional) keeps only books in that language, by each
+        book's own catalogue language. Any spelling works: "de", "deu",
+        "german", "Deutsch". A storefront mixes translations into its results,
+        so a filtered search reads deeper than one page to find enough of them.
+        Every response carries ``languages``, the languages present with counts,
+        which is what the page's Language control lists.
         """
         query = (request.args.get("q") or "").strip()
+        language = language_key(request.args.get("language"))
         if not query:
-            return jsonify({"success": True, "query": "", "results": [], "source": "audible"})
+            return jsonify({"success": True, "query": "", "results": [], "source": "audible",
+                            "language": language, "languages": []})
 
         search_type = (request.args.get("type") or "keywords").strip().lower()
         if search_type not in SEARCH_TYPES:
             search_type = "keywords"
 
         client = get_audiobook_client()
-        items, source = client.search_with_fallback(
-            query,
-            search_type=search_type,
-            limit=_limit(20),
-            marketplace=_marketplace(),
-            page=_page(),
-            sort=_sort(),
-        )
+        marketplace = _marketplace()
+        if language:
+            pool, source = _search_language_window(
+                client, query, search_type, marketplace, _page(), _sort(),
+            )
+        else:
+            pool, source = client.search_with_fallback(
+                query,
+                search_type=search_type,
+                limit=_limit(20),
+                marketplace=marketplace,
+                page=_page(),
+                sort=_sort(),
+            )
+        # Apple reports no language, so a filter there could only empty the
+        # page. Its results come back whole and the response says the filter
+        # did not apply.
+        applies = source == "audible"
+        items = pool
+        if language and applies:
+            items = [item for item in pool if language_matches(item.language, language)]
+        results = _items(items)
+        for payload in results:
+            payload["language_key"] = language_key(payload.get("language"))
         return jsonify({
             "success": True,
             "query": query,
             "type": search_type,
             "page": _page(),
             "source": source,
-            "results": _items(items),
+            "results": results,
+            "language": language,
+            "language_applies": applies,
+            "languages": language_facets(
+                (item.language for item in pool) if applies else (), selected=language or None,
+            ),
+            "storefront": marketplace,
+            "storefront_language": language_key(marketplace_language(marketplace)),
+            "language_storefronts": marketplaces_for_language(language) if language else [],
         })
 
     # ------------------------------------------------------------------
