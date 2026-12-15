@@ -99,6 +99,11 @@ _FEEDS = re.compile(r"^/api/(discover|personalized|stats)/")
 _SAMPLE = "/api/sample/"
 
 
+def hide_explicit_profile() -> bool:
+    """this request's profile hides explicit music (a clean, kids profile)"""
+    return _hide_explicit()
+
+
 def _hide_explicit() -> bool:
     try:
         from flask import g
@@ -204,7 +209,9 @@ def _stream_is_vouched() -> bool:
         return False
     sess = _get_stream_state()
     with sess.lock:
-        if sess.get("status") != "ready" or not sess.get("is_library"):
+        # a library file /api/library/play checked, or a deezer clip
+        # /api/stream/start checked deezer doesn't mark explicit (#2752)
+        if sess.get("status") != "ready" or not (sess.get("is_library") or sess.get("clean_preview")):
             return False
         vouched = sess.get(VOUCHED_KEY)
         return bool(vouched) and vouched == session_source(sess)
@@ -228,7 +235,15 @@ def _guard_play():
         return _restricted() if _hide_explicit() else None
     if (path, request.method) in _UNVOUCHED_STREAMS or (
             request.method == "POST" and _REVIEW_PLAY.match(path)):
-        return _restricted() if _hide_explicit() else None
+        if not _hide_explicit():
+            return None
+        if path == "/api/stream/start":
+            # a deezer clip goes on: the route asks deezer whether the song
+            # is explicit and only plays a clean one (#2752)
+            from core.streaming.deezer_preview import is_preview_request
+            if is_preview_request(request.get_json(silent=True)):
+                return None
+        return _restricted()
     if path == "/stream/audio" and request.method == "GET":
         if not _hide_explicit():
             return None

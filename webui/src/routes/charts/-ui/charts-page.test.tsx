@@ -433,7 +433,7 @@ describe('charts', () => {
     expect(within(cards).getByRole('button', { name: 'Add Song 2 to a playlist' })).toBeTruthy();
   });
 
-  it('#2545: a clean profile never streams a song it does not own', async () => {
+  it('#2752: a clean profile gets what the server allows, and its reason when nothing', async () => {
     stubPerms({ ...ADULT, 'music.hide_explicit': true });
     const bridge = createShellBridge();
     window.SoulSyncWebShellBridge = bridge;
@@ -442,7 +442,14 @@ describe('charts', () => {
       http.post('/api/stats/resolve-track', () => HttpResponse.json({ success: false })),
       http.post('/api/enhanced-search/stream-track', async ({ request }) => {
         streamAsks.push(await request.json());
-        return HttpResponse.json({ success: true, result: { filename: 'x.mp3' } });
+        return HttpResponse.json(
+          {
+            success: false,
+            restricted: true,
+            error: 'Only songs in your library and clean clips play on this profile',
+          },
+          { status: 404 },
+        );
       }),
     );
     wrap(<ChartsPage />);
@@ -452,11 +459,11 @@ describe('charts', () => {
     });
     await waitFor(() =>
       expect(window.showToast).toHaveBeenCalledWith(
-        'Only songs in your library play on this profile',
+        'Only songs in your library and clean clips play on this profile',
         'info',
       ),
     );
-    expect(streamAsks).toEqual([]);
+    expect(streamAsks.length).toBe(1);
     expect(bridge.startStream).not.toHaveBeenCalled();
   });
 

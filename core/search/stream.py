@@ -109,6 +109,7 @@ def stream_search_track(
     run_async: Callable,
     deezer_client=None,
     preview_only: bool = False,
+    clean_clip_only: bool = False,
 ) -> Optional[dict]:
     """Find the best Soulseek/stream-source result for a single track.
 
@@ -120,6 +121,16 @@ def stream_search_track(
     as a deezer clip instead of being skipped". it never starts a real
     search: no clip, or a stream source other than deezer_preview, is None.
     """
+    if clean_clip_only:
+        # a clean (kids) profile (#2752): a peer's file can't be vouched for,
+        # so it never gets one; a deezer clip says whether the song is
+        # explicit, so a clean one plays, whatever the stream source is
+        from core.streaming.deezer_preview import find_preview
+        preview = find_preview(deezer_client, artist_name, track_name)
+        if preview and not preview.get("explicit"):
+            return preview
+        return None
+
     preview_source = is_deezer_preview_source(config_manager)
     if preview_source:
         from core.streaming.deezer_preview import find_preview

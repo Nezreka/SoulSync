@@ -7747,6 +7747,11 @@ def stream_enhanced_search_track():
 
     logger.info(f"Enhanced search stream request: '{track_name}' by '{artist_name}'")
 
+    # #2752: a clean (kids) profile hears a song's 30s clip when deezer
+    # doesn't mark it explicit, never a peer's or youtube's whole song
+    from api.content_guard import hide_explicit_profile
+    clean_clip_only = hide_explicit_profile()
+
     try:
         result = _search_stream.stream_search_track(
             track_name=track_name,
@@ -7758,10 +7763,15 @@ def stream_enhanced_search_track():
             matching_engine=matching_engine,
             run_async=run_async,
             deezer_client=(_get_deezer_client()
-                           if _search_stream.is_deezer_preview_source(config_manager) else None),
+                           if clean_clip_only or _search_stream.is_deezer_preview_source(config_manager)
+                           else None),
             preview_only=preview_only,
+            clean_clip_only=clean_clip_only,
         )
         if result is None:
+            if clean_clip_only:
+                return jsonify({"success": False, "restricted": True,
+                                "error": "Only songs in your library and clean clips play on this profile"}), 404
             if preview_only:
                 return jsonify({"success": False, "error": "No preview available"}), 404
             return jsonify({
@@ -13363,7 +13373,9 @@ def stream_start():
                 # stream_url first, so the new track would play the old one
                 "stream_url": None,
                 "error_message": None,
-                "is_library": False
+                "is_library": False,
+                # a clean profile's checked clip (#2752) is vouched per track
+                "clean_preview": False,
             })
 
         # deezer preview (#1312): nothing to download, the clip is ready now.
@@ -13371,11 +13383,21 @@ def stream_start():
         if _deezer_preview.is_preview_request(data):
             track_id = _deezer_preview.preview_track_id(data)
             client = _get_deezer_client() if track_id else None
-            preview_url = client.get_track_preview_url(track_id) if client else None
-            if not preview_url:
+            info = client.get_track_preview(track_id) if client else None
+            if not info:
                 return jsonify({"success": False, "error": "Deezer preview unavailable"}), 404
+            from api.content_guard import VOUCHED_KEY, hide_explicit_profile
+            clean = hide_explicit_profile()
+            if clean and info.get("explicit"):
+                # #2752: a clean profile's clip is checked here, not trusted
+                # from the search answer the browser sent back
+                return jsonify({"success": False, "restricted": True,
+                                "error": "Only songs in your library and clean clips play on this profile"}), 403
             with sess.lock:
-                sess.update(_deezer_preview.session_state_for(data, preview_url))
+                sess.update(_deezer_preview.session_state_for(data, info["url"]))
+                if clean:
+                    sess["clean_preview"] = True
+                    sess[VOUCHED_KEY] = info["url"]
             return jsonify({"success": True, "message": "Preview ready", "preview": True})
 
         # Start new background streaming task for this session.

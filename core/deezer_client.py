@@ -1944,6 +1944,13 @@ class DeezerClient:
 
         never from the metadata cache: preview urls are signed and expire,
         so a cached one plays nothing. None when deezer has no preview."""
+        info = self.get_track_preview(track_id)
+        return info['url'] if info else None
+
+    def get_track_preview(self, track_id) -> Optional[Dict[str, Any]]:
+        """the track's fresh preview url and whether deezer marks the song
+        explicit ({'url', 'explicit'}), from one /track/{id}; None when deezer
+        has no preview"""
         if not _deezer_id_is_usable(f'track/{track_id}'):   # #2066: only Deezer's own ids
             return None
         try:
@@ -1953,7 +1960,10 @@ class DeezerClient:
             if 'error' in data:
                 logger.warning(f"Deezer API error getting preview for track {track_id}: {data['error']}")
                 return None
-            return data.get('preview') or None
+            if not data.get('preview'):
+                return None
+            from core.streaming.deezer_preview import deezer_says_explicit
+            return {'url': data['preview'], 'explicit': deezer_says_explicit(data)}
         except Exception as e:
             logger.error(f"Error getting preview for track {track_id}: {e}")
             return None
