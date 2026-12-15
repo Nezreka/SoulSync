@@ -8,7 +8,8 @@ import type { HolidayId } from './holidays';
  */
 import type { SaverWeather, LocalWeather } from './weather';
 
-import { closePasses, trenchShadow } from './expeditions';
+import { cockpit } from './cockpit';
+import { trenchShadow } from './expeditions';
 import { Journey, solarHour, type Banner } from './journey';
 import {
   MAX_SCENE_DIM,
@@ -3580,6 +3581,11 @@ export class SceneRenderer {
     ctx.globalAlpha = 1;
     ctx.fillStyle = scene.background;
     ctx.fillRect(0, 0, sceneW, SCENE_HEIGHT);
+    if (scene.id === 'voyage' && this.journey) {
+      cockpit(this.journey, sceneW, this.time, !!scene.clock);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      return;
+    }
     const now = new Date();
     const hour = solarHour(now, scene.id === 'city' ? this.localWeather : null);
     let sky = skyAt(scene, hour);
@@ -3678,7 +3684,6 @@ export class SceneRenderer {
         this.drawSprite(ctx, sp);
       }
     }
-    if (scene.id === 'voyage' && this.journey) closePasses(this.journey, sceneW, this.time);
     // the near particulate drifts in front of the cast, out of focus
     if (this.motesNear.length) this.drawMotes(ctx, this.motesNear, true);
     // precipitation falls in front of everything but the clock
