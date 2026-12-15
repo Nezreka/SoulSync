@@ -658,15 +658,16 @@ def body_show_kind(db_provider, path: str, body) -> str:
     return place_show(db_provider(), tid) if tid else "show"
 
 
-def member_quality(db, kind):
+def member_quality(db, kind, tmdb_id=None):
     """(quality id or None, refusal response or None) for an add with no
-    pick of its own by this profile: its default for the kind. a quality
-    that needs an OK refuses (a bulk add can't be one request). admins:
-    (None, None), the normal default chain."""
+    pick of its own by this profile: its default for the kind ('anime' for
+    an anime show, whose household default is the one of the library
+    ``tmdb_id`` files into). a quality that needs an OK refuses (a bulk add
+    can't be one request). admins: (None, None), the normal default chain."""
     from flask import jsonify
     if is_admin():
         return None, None
-    d = resolve(db, kind, None)
+    d = resolve(db, kind, None, tmdb_id=tmdb_id)
     if d.refused:
         return None, quality_refusal(d)
     if d.needs_approval:

@@ -4,9 +4,12 @@
 and both (QP-D3). it adds, it takes nothing away: an anime ask is offered the
 anime profiles, the tv ones and the ones for both; a tv ask the tv ones and
 both, never an anime-only one; movies as before. so a household whose anime
-rows name tv profiles keeps working the day this lands. checked on both
-servers the video side runs on (plex and jellyfin); with no anime folder
-nothing can be set to anime and nothing changes.
+rows name tv profiles keeps working the day this lands. a member's get
+window (get / manual search, its grabs) and the follow-style adds (movie
+night's grab, the calendar's get missing) hold an anime show to the anime
+rows too, as an anime ask is held (QP4, QP5). checked on both servers the
+video side runs on (plex and jellyfin); with no anime folder nothing can be
+set to anime and nothing changes.
 """
 
 from __future__ import annotations
@@ -18,7 +21,7 @@ import core.permission_store as store
 from core import permissions as P
 from core.video import quality_profile as qp
 from tests.video.test_anime_requests import (  # noqa: F401 - fixtures
-    ANIME_NEW, FRIEREN, TV_NEW, _ask, _filed, _sonarr, no_anime, seerr, world)
+    ANIME_NEW, FRIEREN, SEVERANCE, TV_NEW, _ask, _filed, _sonarr, no_anime, seerr, world)
 
 
 def _anime_only(db, ids):
@@ -223,3 +226,165 @@ def test_with_no_anime_rows_seerr_lists_no_anime_profile(seerr, monkeypatch):
     assert one["server"]["activeAnimeProfileId"] is None
     listed = [p["id"] for p in one["profiles"]]
     assert ids["anime"] not in listed and ids["tv"] in listed
+
+
+# ---- QP4: a member's get window holds an anime show to the anime rows ----------
+
+def _for(client, tmdb):
+    return client.get("/api/video/downloads/quality/for?kind=show&media_source=tmdb&media_id=%d" % tmdb).get_json()
+
+
+def test_the_get_window_lists_animes_qualities_for_an_anime_show(world):
+    client, db, as_member, ids = world
+    as_member(**{"tv.quality": [ids["tv"]], "anime.quality": [ids["anime"], ids["spare"]]})
+    for tmdb in (ANIME_NEW, FRIEREN):
+        got = _for(client, tmdb)
+        assert [p["id"] for p in got["profiles"]] == [ids["anime"], ids["spare"]], tmdb
+        # nothing of its own: the anime library's default, as an anime ask gets
+        assert got["profile_id"] == ids["anime"]
+    tv = _for(client, SEVERANCE)
+    assert [p["id"] for p in tv["profiles"]] == [ids["tv"]] and tv["profile_id"] == ids["tv"]
+
+
+def test_the_get_window_starts_on_the_members_own_anime_default(world):
+    client, _db, as_member, ids = world
+    as_member(**{"anime.quality": [ids["anime"], ids["spare"]], "anime.quality_default": ids["spare"]})
+    assert _for(client, ANIME_NEW)["profile_id"] == ids["spare"]
+
+
+def test_a_title_s_own_pick_outside_the_anime_rows_is_held_to_them(world):
+    client, db, as_member, ids = world
+    db.set_title_profile_choice("show", ANIME_NEW, ids["tv"])
+    as_member(**{"anime.quality": [ids["anime"]]})
+    assert _for(client, ANIME_NEW)["profile_id"] == ids["anime"]
+    # inside the rows it stays the household's pick
+    as_member(**{"anime.quality": [ids["anime"], ids["tv"]]})
+    assert _for(client, ANIME_NEW)["profile_id"] == ids["tv"]
+
+
+def test_an_anime_only_member_gets_a_list_for_anime_and_none_for_tv(world):
+    client, _db, as_member, ids = world
+    as_member(**{"tv.access": False})
+    assert _for(client, ANIME_NEW)["profiles"]
+    assert _for(client, SEVERANCE)["profiles"] == []
+
+
+def test_admins_get_window_is_as_before(world):
+    client, _db, _as_member, ids = world
+    got = _for(client, ANIME_NEW)
+    assert {ids["tv"], ids["anime"], ids["spare"]} <= {p["id"] for p in got["profiles"]}
+    assert got["member"] is False
+
+
+def _search(client, tmdb, quality):
+    return client.post("/api/video/downloads/search", json={
+        "scope": "episode", "kind": "show", "media_source": "tmdb", "media_id": tmdb,
+        "title": "Show %d" % tmdb, "season": 1, "episode": 1, "quality_profile_id": quality})
+
+
+def test_a_member_searches_an_anime_show_on_an_anime_profile(world):
+    client, db, as_member, ids = world
+    _anime_only(db, ids)
+    as_member(**{"tv.quality": [ids["tv"]], "anime.quality": [ids["anime"]]})
+    assert _search(client, ANIME_NEW, ids["anime"]).status_code == 200
+    refused = _search(client, TV_NEW, ids["anime"])
+    assert refused.status_code == 403 and refused.get_json()["error"] == P.QUALITY_NOT_ALLOWED
+    # tv's profile is not in this member's anime rows
+    assert _search(client, ANIME_NEW, ids["tv"]).status_code == 403
+
+
+def test_with_no_anime_folder_the_get_window_is_tvs(no_anime):
+    client, _db, as_member, ids = no_anime
+    as_member(**{"tv.quality": [ids["tv"]], "anime.quality": [ids["anime"]]})
+    got = _for(client, FRIEREN)
+    assert [p["id"] for p in got["profiles"]] == [ids["tv"]] and got["profile_id"] == ids["tv"]
+
+
+# ---- QP5: movie night's grab and the calendar's get missing --------------------
+
+def _wished(db, tmdb):
+    conn = db._get_connection()
+    try:
+        return {r[0] for r in conn.execute(
+            "SELECT quality_profile_id FROM video_wishlist WHERE tmdb_id=? AND kind='episode'", (tmdb,))}
+    finally:
+        conn.close()
+
+
+@pytest.fixture
+def quiet(monkeypatch):
+    """no tmdb and no search kicked off by a grab"""
+    import api.video.watch as watch
+    import core.video.enrichment.engine as engine
+    monkeypatch.setattr(watch, "_search_now", lambda *a, **k: None)
+    monkeypatch.setattr(engine, "get_video_enrichment_engine", lambda: None)
+
+
+def test_movie_nights_grab_of_an_anime_episode_takes_animes_quality(world, quiet):
+    client, db, as_member, ids = world
+    as_member(**{"tv.quality_default": ids["tv"], "anime.quality_default": ids["spare"],
+                 "anime.quality": [ids["anime"], ids["spare"]]})
+    for tmdb in (ANIME_NEW, TV_NEW):
+        r = client.post("/api/video/watch/grab", json={"kd": "t", "id": tmdb, "s": 1, "e": 1, "ti": "x"})
+        assert r.get_json()["success"] is True, r.get_json()
+    assert _wished(db, ANIME_NEW) == {ids["spare"]}
+    assert _wished(db, TV_NEW) == {ids["tv"]}
+
+
+def test_movie_nights_grab_with_no_anime_folder_is_tvs(no_anime, quiet):
+    client, db, as_member, ids = no_anime
+    as_member(**{"tv.quality_default": ids["tv"], "anime.quality_default": ids["spare"]})
+    assert client.post("/api/video/watch/grab", json={"kd": "t", "id": FRIEREN, "s": 1, "e": 2,
+                                                      "ti": "x"}).get_json()["success"] is True
+    assert _wished(db, FRIEREN) == {ids["tv"]}
+
+
+def _missing(monkeypatch, db, shows):
+    """the calendar's window: one aired, missing episode of each show"""
+    import api.video.calendar as cal
+    from core.video import calendar_state as cs
+    conn = db._get_connection()
+    try:
+        lib = dict(conn.execute("SELECT tmdb_id, id FROM shows").fetchall())
+    finally:
+        conn.close()
+    rows = [{"show_tmdb_id": t, "show_id": lib.get(t), "not_in_library": t not in lib,
+             "show_title": "Show %d" % t, "season_number": 1, "episode_number": 9,
+             "title": "E9", "air_date": "2026-12-01", "acq": cs.MISSING} for t in shows]
+    monkeypatch.setattr(cal, "_episodes", lambda *a, **k: list(rows))
+    monkeypatch.setattr(cal, "_annotate", lambda *a, **k: None)
+    monkeypatch.setattr(cal, "_followed_rows", lambda *a, **k: [])
+
+
+def _get_missing(client):
+    return client.post("/api/video/calendar/wishlist-missing",
+                       json={"start": "2026-12-01", "end": "2026-12-01", "followed": False})
+
+
+def test_get_missing_gives_each_show_its_own_rows_quality(world, monkeypatch):
+    client, db, as_member, ids = world
+    _missing(monkeypatch, db, (FRIEREN, ANIME_NEW, SEVERANCE))
+    as_member(**{"tv.quality_default": ids["tv"], "anime.quality": [ids["anime"], ids["spare"]]})
+    out = _get_missing(client).get_json()
+    assert out["success"] and out["anime"] == 2 and out["shows"] == 1
+    # no anime default of their own: the anime library's
+    assert _wished(db, FRIEREN) == {ids["anime"]} and _wished(db, ANIME_NEW) == {ids["anime"]}
+    assert _wished(db, SEVERANCE) == {ids["tv"]}
+
+
+def test_get_missing_refuses_before_adding_anything(world, monkeypatch):
+    client, db, as_member, ids = world
+    _missing(monkeypatch, db, (SEVERANCE, ANIME_NEW))
+    # anime's usual quality needs an OK: nothing is added, tv's show included
+    as_member(**{"anime.quality": [ids["anime"]], "anime.quality_ask": [ids["anime"]]})
+    r = _get_missing(client)
+    assert r.status_code == 403 and r.get_json()["error"] == "needs_approval"
+    assert _wished(db, SEVERANCE) == set() and _wished(db, ANIME_NEW) == set()
+
+
+def test_get_missing_with_no_anime_folder_is_tvs(no_anime, monkeypatch):
+    client, db, as_member, ids = no_anime
+    _missing(monkeypatch, db, (FRIEREN, SEVERANCE))
+    as_member(**{"tv.quality_default": ids["tv"], "anime.quality_default": ids["spare"]})
+    assert _get_missing(client).get_json()["added"] == 2
+    assert _wished(db, FRIEREN) == {ids["tv"]} and _wished(db, SEVERANCE) == {ids["tv"]}
