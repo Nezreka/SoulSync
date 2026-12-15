@@ -1418,7 +1418,14 @@ export function GamesLibraryArtwork({ open = false }: { open?: boolean }) {
 
 export function GamesLibraryImport({ open = false }: { open?: boolean }) {
   const snap = useGamesSettings(open);
+  const savedSkip = snap.setup?.acquisition?.scan_exclusions ?? '';
+  const [skip, setSkip] = useState(savedSkip);
+  useEffect(() => setSkip(savedSkip), [savedSkip]);
   if (!open) return null;
+  const commitSkip = () => {
+    if (skip.trim() !== savedSkip.trim())
+      void gamesSettingsStore.save({ scan_exclusions: skip.trim() });
+  };
   const datSystems = snap.setup?.dat?.systems ?? [];
   return (
     <div className={s.cards} data-games-settings="library-import">
@@ -1439,6 +1446,22 @@ export function GamesLibraryImport({ open = false }: { open?: boolean }) {
           help="Bad dumps, hacks, trained ROMs and fan translations are classified separately and never filed as verified retail dumps."
         >
           <Tag accent>Enforced</Tag>
+        </Row>
+        <Row
+          stack
+          label="Skip during scans"
+          htmlFor="games-scan-exclusions"
+          help="Artwork, video, manual and NAS folders (images, videos, manuals, @eaDir, #recycle) and picture, video and document files are always skipped. Add your own here, separated by commas."
+          more="A folder name (extras), a path pattern from the scanned folder (snes/media/*), or an extension (.lnk). Skipped files are never opened, moved or counted."
+        >
+          <TextField
+            id="games-scan-exclusions"
+            full
+            value={skip}
+            onChange={(e) => setSkip(e.target.value)}
+            onBlur={commitSkip}
+            placeholder="extras, snes/beta, .lnk"
+          />
         </Row>
         <Row
           label="Emulator cores & BIOS files"
@@ -1642,9 +1665,11 @@ export function GamesEmulationAndBios({ open = false }: { open?: boolean }) {
             <Tag accent={biosReachable}>
               {biosReachable
                 ? `${readyCount} / ${biosSystems.length} ready`
-                : biosConfigured
-                  ? 'Folder unreachable'
-                  : 'Folder not set'}
+                : biosConfigured && !checklist
+                  ? 'Checking BIOS…'
+                  : biosConfigured
+                    ? 'Folder unreachable'
+                    : 'Folder not set'}
             </Tag>
             {checklist?.needs_organize ? (
               <Btn

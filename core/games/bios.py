@@ -36,6 +36,7 @@ from typing import Any
 
 from core.games.settings import GamesSettings
 from core.games.systems import SYSTEM_SPECS, get_system_spec
+from core.games.scan_filter import _is_excluded_name
 from utils.logging_config import get_logger
 
 logger = get_logger("games_bios")
@@ -397,6 +398,14 @@ def _is_ds_firmware_file(path: Path, size: int) -> bool:
         return False
 
 
+# folders a NAS keeps for itself, never BIOS (#2744)
+_NAS_DIRS = frozenset({"@eadir", "#recycle", "#snapshot", "$recycle.bin", "system volume information"})
+
+# each file's scan result while it's unchanged: (root, path, size, mtime_ns)
+# -> its entries. a slow NFS tree is read once, then only what changed (#2745)
+_ENTRY_CACHE: dict[tuple[str, str, int, int], list] = {}
+
+
 def _scan_bios_root(bios_root: Path) -> list[_ScannedEntry]:
     """Recursively scan ``bios_root`` (up to depth 4) including ``.zip`` files."""
     entries: list[_ScannedEntry] = []
@@ -411,63 +420,80 @@ def _scan_bios_root(bios_root: Path) -> list[_ScannedEntry]:
         except OSError:
             return
         for child in children:
-            if child.name.startswith("."):
+            if child.name.startswith(".") or _is_excluded_name(child.name):
+                # Synology @SynoEAStream, macOS ._ files (#2744)
                 continue
             if child.is_dir():
+                if child.name.lower() in _NAS_DIRS:
+                    continue
                 _walk(child, depth + 1)
                 continue
             if not child.is_file():
                 continue
             try:
-                size = child.stat().st_size
+                st = child.stat()
             except OSError:
                 continue
+            size = st.st_size
             if size <= 0 or size > _MAX_BIOS_FILE_BYTES:
                 continue
-            rel = child.relative_to(bios_root).as_posix()
-            if child.suffix.lower() == ".zip":
-                try:
-                    with zipfile.ZipFile(child, "r") as zf:
-                        for info in zf.infolist():
-                            if info.is_dir() or info.file_size <= 0 or info.file_size > _MAX_BIOS_FILE_BYTES:
-                                continue
-                            data = zf.read(info.filename)
-                            entries.append(
-                                _ScannedEntry(
-                                    rel_path=f"{rel}::{info.filename}",
-                                    filename=Path(info.filename).name,
-                                    size=len(data),
-                                    md5=_md5_bytes(data),
-                                    path=None,
-                                    zip_path=child,
-                                    zip_member=info.filename,
-                                    sony_match=_detect_authentic_sony_bios_bytes(data),
-                                    ds_firmware=_is_ds_firmware_bytes(data[:16], len(data)),
-                                )
-                            )
-                except (zipfile.BadZipFile, OSError):
-                    entries.append(
-                        _ScannedEntry(
-                            rel_path=rel,
-                            filename=child.name,
-                            size=size,
-                            md5=_file_md5(child),
-                            path=child,
-                        )
-                    )
+            # an unchanged file isn't read again (#2745)
+            key = (str(bios_root), str(child), size, st.st_mtime_ns)
+            hit = _ENTRY_CACHE.get(key)
+            if hit is not None:
+                entries.extend(hit)
                 continue
+            start = len(entries)
+            _read_entry(child, size)
+            if len(_ENTRY_CACHE) > 20000:
+                _ENTRY_CACHE.clear()
+            _ENTRY_CACHE[key] = entries[start:]
 
-            entries.append(
-                _ScannedEntry(
-                    rel_path=rel,
-                    filename=child.name,
-                    size=size,
-                    md5=_file_md5(child),
-                    path=child,
-                    sony_match=_detect_authentic_sony_bios_file(child),
-                    ds_firmware=_is_ds_firmware_file(child, size),
+    def _read_entry(child: Path, size: int) -> None:
+        rel = child.relative_to(bios_root).as_posix()
+        if child.suffix.lower() == ".zip":
+            try:
+                with zipfile.ZipFile(child, "r") as zf:
+                    for info in zf.infolist():
+                        if info.is_dir() or info.file_size <= 0 or info.file_size > _MAX_BIOS_FILE_BYTES:
+                            return
+                        data = zf.read(info.filename)
+                        entries.append(
+                            _ScannedEntry(
+                                rel_path=f"{rel}::{info.filename}",
+                                filename=Path(info.filename).name,
+                                size=len(data),
+                                md5=_md5_bytes(data),
+                                path=None,
+                                zip_path=child,
+                                zip_member=info.filename,
+                                sony_match=_detect_authentic_sony_bios_bytes(data),
+                                ds_firmware=_is_ds_firmware_bytes(data[:16], len(data)),
+                            )
+                        )
+            except (zipfile.BadZipFile, OSError):
+                entries.append(
+                    _ScannedEntry(
+                        rel_path=rel,
+                        filename=child.name,
+                        size=size,
+                        md5=_file_md5(child),
+                        path=child,
+                    )
                 )
+            return
+
+        entries.append(
+            _ScannedEntry(
+                rel_path=rel,
+                filename=child.name,
+                size=size,
+                md5=_file_md5(child),
+                path=child,
+                sony_match=_detect_authentic_sony_bios_file(child),
+                ds_firmware=_is_ds_firmware_file(child, size),
             )
+        )
 
     _walk(bios_root, 0)
     return entries
