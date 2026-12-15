@@ -50,6 +50,12 @@ export function viewerIsAdmin(): boolean {
   return !!ctx && (ctx.isAdmin === true || ctx.profileId === 1);
 }
 
+/** the side the sidebar shows: the games section is its own (data-side="games") */
+export function appSide(): 'music' | 'video' | 'games' {
+  const side = typeof document !== 'undefined' ? document.body?.getAttribute('data-side') : null;
+  return side === 'video' || side === 'games' ? side : 'music';
+}
+
 export function isVideoSide(): boolean {
   return typeof document !== 'undefined' && document.body?.getAttribute('data-side') === 'video';
 }

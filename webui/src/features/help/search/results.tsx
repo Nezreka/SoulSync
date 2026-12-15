@@ -17,7 +17,7 @@ import type { SearchIconName } from './actions';
 
 import sheet from '../help.module.css';
 import { Icon, type IconName } from '../icons';
-import { isVideoSide } from '../page';
+import { appSide } from '../page';
 import { Kbd, Label } from '../ui';
 import { loadDocs, loadedDocs } from './docs';
 import {
@@ -91,7 +91,7 @@ export function hitSub(hit: Hit): string {
 }
 
 export function useViewer(isAdmin: boolean, page: string): Viewer {
-  const side = isVideoSide() ? 'video' : 'music';
+  const side = appSide();
   return useMemo(() => ({ isAdmin, page, side }), [isAdmin, page, side]);
 }
 
