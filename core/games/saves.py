@@ -186,6 +186,8 @@ class GamesSaveManager:
         *,
         current_core_id: str,
         current_core_version_hash: str,
+        profile_id: int | None = None,
+        game_id: int | None = None,
     ) -> dict[str, Any]:
         """Load one save state ONLY if ``{core_id, core_version_hash}`` matches exactly.
 
@@ -199,6 +201,12 @@ class GamesSaveManager:
         if row is None:
             return {"loaded": False, "error": "save state not found", "payload": None}
         rec = dict(row)
+        # only this session's own player and game: another profile's state, or
+        # another game's on the same core, never goes into the running emulator
+        if (profile_id is not None and int(rec.get("profile_id") or 0) != int(profile_id)) or (
+            game_id is not None and int(rec.get("game_id") or 0) != int(game_id)
+        ):
+            return {"loaded": False, "error": "save state not found", "payload": None}
         if (rec["core_id"], rec["core_version_hash"]) != (current_core_id, current_core_version_hash):
             logger.info(
                 "Skipping state %s: core version mismatch (%s@%s != %s@%s)",
@@ -281,12 +289,15 @@ class GamesSaveManager:
             out.append(d)
         return out
 
-    def delete_state(self, state_id: int) -> bool:
+    def delete_state(self, state_id: int, profile_id: int | None = None) -> bool:
+        """delete a save state; with profile_id, only that profile's own"""
         with self.db.connect() as conn:
             row = conn.execute(
-                "SELECT state_path FROM game_save_states WHERE id = ?", (int(state_id),)
+                "SELECT state_path, profile_id FROM game_save_states WHERE id = ?", (int(state_id),)
             ).fetchone()
             if row is None:
+                return False
+            if profile_id is not None and int(row["profile_id"] or 0) != int(profile_id):
                 return False
             Path(row["state_path"]).unlink(missing_ok=True)
             conn.execute("DELETE FROM game_save_states WHERE id = ?", (int(state_id),))
@@ -438,12 +449,13 @@ class GamesSaveManager:
             ).fetchall()
         return [dict(r) for r in rows]
 
-    def restore_backup(self, backup_id: int) -> dict[str, Any]:
+    def restore_backup(self, backup_id: int, profile_id: int | None = None) -> dict[str, Any]:
+        """restore a battery-save backup; with profile_id, only that profile's own"""
         with self.db.connect() as conn:
             row = conn.execute(
                 "SELECT * FROM game_save_backups WHERE id = ?", (int(backup_id),)
             ).fetchone()
-        if row is None:
+        if row is None or (profile_id is not None and int(row["profile_id"] or 0) != int(profile_id)):
             raise ValueError(f"backup {backup_id} not found")
         path = Path(row["backup_path"])
         if not path.is_file():

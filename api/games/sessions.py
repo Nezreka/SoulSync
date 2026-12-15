@@ -61,6 +61,51 @@ def _control_denied(lib, session_id: str, *, allow_driver: bool = False):
     }), 403
 
 
+def _plays_in(sess: dict, pid: int) -> bool:
+    """the host, whoever is driving after a handoff, or a co-op player"""
+    if int(sess.get("host_profile_id") or 0) == pid:
+        return True
+    if int(sess.get("driver_profile_id") or 0) == pid:
+        return True
+    return any(
+        int((slot or {}).get("profile_id") or 0) == pid
+        for slot in (sess.get("slots") or {}).values()
+    )
+
+
+def _stream_denied(lib, session_id: str):
+    """the play stream carries the input channel as well as the picture, so
+    it is the players' (and an admin's) alone: a session id is listed to
+    every watcher, and a watcher who negotiated it could drive the game"""
+    sess = lib.sessions.get_session(session_id)
+    if sess is None:
+        return jsonify({"error": "session not found"}), 404
+    if _central_admin() is not False or _plays_in(sess, _profile_id()):
+        return None
+    return jsonify({
+        "error": "This is someone else's game session.",
+        "code": "not_your_session",
+    }), 403
+
+
+def _watch_stream_denied(lib, session_id: str):
+    """the watch stream (HLS) holds to what watch/join holds to: games.watch
+    and the profile's age rating. a player may always see their own game"""
+    sess = lib.sessions.get_session(session_id)
+    if sess is None:
+        return jsonify({"error": "no live stream for this session"}), 404
+    pid = _profile_id()
+    if _central_admin() is not False or _plays_in(sess, pid):
+        return None
+    if not lib.sessions.get_permissions(pid).get("can_watch"):
+        return jsonify({"error": "Watching games is turned off for this profile.",
+                        "code": "watch_denied"}), 403
+    if not _watch_rating_ok(lib, sess):
+        return jsonify({"error": "This game exceeds this profile's maximum age rating.",
+                        "code": "rating_restricted"}), 403
+    return None
+
+
 def public_session(sess: dict | None) -> dict | None:
     from . import art_url
 
@@ -207,6 +252,10 @@ def register_routes(bp):
         gate = setup_gate(lib)
         if gate is not None:
             return gate
+        # the list leaves out what a profile may not watch; so does one session
+        denied = _watch_stream_denied(lib, session_id)
+        if denied is not None:
+            return denied
         sess = lib.sessions.get_session(session_id)
         if sess is None:
             return jsonify({"error": "session not found"}), 404
@@ -334,6 +383,10 @@ def register_routes(bp):
         sess = lib.sessions.get_session(session_id)
         if sess is None:
             return jsonify({"error": "session not found"}), 404
+        # saving writes into the host's saves: the host, whoever drives, an admin
+        denied = _control_denied(lib, session_id, allow_driver=True)
+        if denied is not None:
+            return denied
         host = lib.sessions.get_host(session_id)
         payload = host.capture_state_bytes() if host else b"state"
         saved = lib.saves.save_state(
@@ -386,6 +439,8 @@ def register_routes(bp):
             state_id,
             current_core_id=sess["core_id"],
             current_core_version_hash=sess["core_version_hash"],
+            profile_id=int(sess["host_profile_id"]),
+            game_id=int(sess["game_id"]),
         )
         if res.get("loaded") and res.get("payload"):
             host = lib.sessions.get_host(session_id)
@@ -629,6 +684,9 @@ def register_routes(bp):
     def games_session_webrtc_config(session_id: str):
         from . import get_games_library
 
+        denied = _stream_denied(get_games_library(), session_id)
+        if denied is not None:
+            return denied
         try:
             cfg = get_games_library().sessions.webrtc_config(session_id)
         except ValueError as exc:
@@ -641,6 +699,9 @@ def register_routes(bp):
     def games_session_webrtc_offer(session_id: str):
         from . import get_games_library, json_object_body
 
+        denied = _stream_denied(get_games_library(), session_id)
+        if denied is not None:
+            return denied
         body, err = json_object_body()
         if err is not None:
             return err
@@ -663,6 +724,9 @@ def register_routes(bp):
     def games_session_webrtc_ice(session_id: str):
         from . import get_games_library, json_object_body
 
+        denied = _stream_denied(get_games_library(), session_id)
+        if denied is not None:
+            return denied
         body, err = json_object_body()
         if err is not None:
             return err
@@ -682,6 +746,9 @@ def register_routes(bp):
     def games_session_hls_manifest(session_id: str):
         from . import get_games_library
 
+        denied = _watch_stream_denied(get_games_library(), session_id)
+        if denied is not None:
+            return denied
         host = get_games_library().sessions.get_host(session_id)
         if host is None:
             return jsonify({"error": "no live stream for this session"}), 404
@@ -695,6 +762,9 @@ def register_routes(bp):
     def games_session_hls_segment(session_id: str, filename: str):
         from . import get_games_library
 
+        denied = _watch_stream_denied(get_games_library(), session_id)
+        if denied is not None:
+            return denied
         host = get_games_library().sessions.get_host(session_id)
         if host is None:
             return jsonify({"error": "no live stream for this session"}), 404
@@ -711,6 +781,10 @@ def register_routes(bp):
     def games_session_chat_list(session_id: str):
         from . import get_games_library
 
+        # a session's chat is for those who may be in it: players and watchers
+        denied = _watch_stream_denied(get_games_library(), session_id)
+        if denied is not None:
+            return denied
         return jsonify({
             "messages": get_games_library().sessions.list_chat(session_id),
             "quick_actions": list(QUICK_ACTIONS),
@@ -721,6 +795,9 @@ def register_routes(bp):
     def games_session_chat_post(session_id: str):
         from . import get_games_library, json_object_body
 
+        denied = _watch_stream_denied(get_games_library(), session_id)
+        if denied is not None:
+            return denied
         body, err = json_object_body()
         if err is not None:
             return err
