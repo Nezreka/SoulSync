@@ -193,7 +193,10 @@ function GameDownloadHero({ row }: { row: GamesDownloadItem }) {
         />
       ) : null}
       <div className="dlc-hero-body">
-        <div className="dlc-hero-title">{row.game_name}</div>
+        <div className="dlc-hero-title">
+          {row.game_name}
+          {row.disc_label ? ` · ${row.disc_label}` : ''}
+        </div>
         {bits.length ? <div className="dlc-hero-line">{bits.join(' · ')}</div> : null}
         {genres ? <div className="dlc-hero-line">{genres}</div> : null}
         {row.summary ? <p className="dlc-hero-text">{row.summary}</p> : null}
@@ -527,6 +530,11 @@ function DownloadRow({
             >
               {row.game_name}
             </Link>
+            {row.disc_label ? (
+              <span className="dlc-tag" title="Which disc of the game">
+                {row.disc_label}
+              </span>
+            ) : null}
             {row.release_year && !titleShowsYear ? (
               <span className="dlc-tag" title="Release year">
                 {row.release_year}

@@ -1438,7 +1438,8 @@ _WISHLIST_SELECT_SQL = (
 )
 
 _DOWNLOAD_SELECT_SQL = (
-    "SELECT d.*, g.name AS game_name, g.region AS region, g.revision AS revision, "
+    "SELECT d.*, COALESCE(g.disc_set, g.name) AS game_name, g.disc_number AS disc_number, "
+    f"{_DISCS_TOTAL_SQL} AS disc_count, g.region AS region, g.revision AS revision, "
     "s.name AS system_name, "
     "m.igdb_id AS igdb_id, m.cover_url AS cover_url, m.summary AS summary, "
     "m.release_date AS release_date, m.developer AS developer, m.publisher AS publisher, "

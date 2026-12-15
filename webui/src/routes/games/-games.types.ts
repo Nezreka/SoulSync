@@ -289,6 +289,8 @@ export interface GamesDownloadItem {
   game_id: number;
   igdb_id?: number | null;
   game_name: string;
+  /** a disc of a multi-disc game: "Disc 2 of 4" */
+  disc_label?: string | null;
   region?: string | null;
   revision?: string | null;
   system: string;

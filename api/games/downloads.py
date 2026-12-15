@@ -64,6 +64,9 @@ def public_download(dl: dict) -> dict:
         "game_id": dl.get("game_id"),
         "igdb_id": dl.get("igdb_id"),
         "game_name": dl.get("game_name"),
+        # a disc of a multi-disc game: "Disc 2 of 4" (None for one disc or a cart)
+        "disc_label": (f"Disc {int(dl.get('disc_number') or 0)} of {int(dl.get('disc_count') or 0)}"
+                       if int(dl.get("disc_count") or 0) > 1 and int(dl.get("disc_number") or 0) > 0 else None),
         "region": dl.get("region"),
         "revision": dl.get("revision"),
         "system": dl.get("system_code"),
