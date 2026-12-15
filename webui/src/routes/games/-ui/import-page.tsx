@@ -428,7 +428,9 @@ export function GamesImportPage() {
           </span>
           <span className={styles.stripPath}>
             <FolderIcon />
-            {libraryReady ? (
+            {libraryReady && setup.data?.folders.library_writable === false ? (
+              <span>Library folder is read-only: SoulSync can preview, not file</span>
+            ) : libraryReady ? (
               <span>Library ready</span>
             ) : (
               <span>

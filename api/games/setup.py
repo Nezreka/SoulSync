@@ -38,7 +38,7 @@ def _setup_payload(library) -> dict:
     return {
         **library.setup_state(),
         "credentials": settings.credential_flags(),
-        "folders": settings.folders(),
+        "folders": {**settings.folders(), "library_writable": _library_writable(settings.library_folder)},
         "acquisition": settings.acquisition_settings(),
         "play": settings.play_settings(),
         # DATs ship and update with SoulSync — no user setup — so the
@@ -46,6 +46,18 @@ def _setup_payload(library) -> dict:
         # catalogs it has already brought in.
         "dat": {"available": True, "systems": systems},
     }
+
+
+def _library_writable(folder):
+    """can soulsync file into the library folder: a read-only mount can't (#2743)"""
+    import os
+
+    if not folder or not os.path.isdir(folder):
+        return False
+    from core.onboarding.paths import _is_read_only_mount
+
+    # cheap: this runs on most games page loads, so no test file is written
+    return not _is_read_only_mount(folder) and os.access(folder, os.W_OK)
 
 
 def register_routes(bp):

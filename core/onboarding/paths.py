@@ -47,6 +47,23 @@ def _probe_writable(folder: str) -> bool:
         return False
 
 
+def _is_read_only_mount(folder: str) -> bool:
+    """is the filesystem itself mounted read-only (docker :ro, an ro nfs
+    export): no owner or PUID change can make that writable (#2743)"""
+    try:
+        return bool(os.statvfs(folder).f_flag & getattr(os, "ST_RDONLY", 1))
+    except (OSError, AttributeError):
+        return False
+
+
+READ_ONLY_MESSAGE = (
+    "This folder is on a read-only mount. SoulSync can read from it (scans, "
+    "import previews, playing), but filing, renaming and downloads need a "
+    "folder it can write to. Changing the owner or PUID/PGID won't help: "
+    "mount it read-write if SoulSync should write here"
+)
+
+
 def _runs_as() -> Optional[tuple]:
     """(uid, gid) soulsync runs as, None where there's no such thing (windows)"""
     try:
@@ -149,6 +166,7 @@ def check_path(path: str, *, docker: bool,
                disk_usage: Callable[[str], object] = shutil.disk_usage,
                runs_as: Callable[[], Optional[tuple]] = _runs_as,
                owner_of: Callable[[str], Optional[tuple]] = _owner,
+               read_only: Callable[[str], bool] = _is_read_only_mount,
                scan_stuck: Optional[Callable[[str, tuple], Optional[dict]]] = cached_stuck_files) -> dict:
     """{state, message, free_bytes, resolved}. state is ok, create (missing but
     its parent is writable, soulsync makes it on first use) or problem"""
@@ -182,6 +200,10 @@ def check_path(path: str, *, docker: bool,
         out["free_bytes"] = free(resolved)
         who = runs_as()
         if not writable(resolved):
+            if read_only(resolved):
+                out["read_only"] = True
+                out["message"] = READ_ONLY_MESSAGE
+                return out
             out["message"] = _cant_write(who, owner_of(resolved), docker)
             return out
         out["state"] = "ok"

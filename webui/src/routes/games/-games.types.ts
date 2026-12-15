@@ -52,6 +52,8 @@ export interface GamesSetup {
     import_folder?: string | null;
     bios_folder: string | null;
     dat_folder: string | null;
+    /** false when the library folder can't be written (a read-only mount, #2743) */
+    library_writable?: boolean;
   };
   acquisition?: GamesAcquisitionSettings;
   play?: GamesPlaySettings;
