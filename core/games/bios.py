@@ -243,11 +243,14 @@ SYSTEM_BIOS_SPECS: dict[str, SystemBiosSpec] = {
                 md5="a392174eb3e572fed6447e956bde4b25",
                 required=True,
             ),
+            # optional: melonDS boots games without it. a firmware dump is
+            # different on every console (it holds the owner's name, settings
+            # and wi-fi), so it's checked by its header, not a hash list (#2731)
             BiosFileSpec(
                 filename="firmware.bin",
-                description="Nintendo DS Firmware",
+                description="Nintendo DS Firmware (optional)",
                 md5="145eaef5bd3037cbc247c213bb3da1b3",
-                required=True,
+                required=False,
                 alternate_md5s=("a04a3d2b95a468b4349746f0e39e904d",),
             ),
         ),
@@ -349,6 +352,15 @@ def classify_bios_bytes(filename: str, data: bytes) -> dict[str, Any] | None:
             "matched_by": "rom_signature",
             "note": note,
         }
+    if _is_ds_firmware_bytes(data[:16], len(data)):
+        return {
+            "system": "nds",
+            "canonical_filename": "firmware.bin",
+            "subfolder": SYSTEM_BIOS_SPECS["nds"].subfolder,
+            "md5": md5,
+            "matched_by": "firmware_header",
+            "note": "A Nintendo DS firmware dump (each console has its own)",
+        }
     return None
 
 
@@ -362,6 +374,27 @@ class _ScannedEntry:
     zip_path: Path | None = None
     zip_member: str | None = None
     sony_match: tuple[str, str, str] | None = None
+    ds_firmware: bool = False
+
+
+# a DS firmware dump: 256 KB (DS, DS Lite), 128 KB (DSi in DS mode) or 512 KB
+# (iQue), with its identifier at 0x08: Nintendo's "MAC" + a model byte, or
+# a nocash "XBOO" replacement
+_DS_FIRMWARE_SIZES = (131072, 262144, 524288)
+
+
+def _is_ds_firmware_bytes(head: bytes, size: int) -> bool:
+    return size in _DS_FIRMWARE_SIZES and (head[8:11] == b"MAC" or head[8:12] == b"XBOO")
+
+
+def _is_ds_firmware_file(path: Path, size: int) -> bool:
+    if size not in _DS_FIRMWARE_SIZES:
+        return False
+    try:
+        with path.open("rb") as fh:
+            return _is_ds_firmware_bytes(fh.read(16), size)
+    except OSError:
+        return False
 
 
 def _scan_bios_root(bios_root: Path) -> list[_ScannedEntry]:
@@ -409,6 +442,7 @@ def _scan_bios_root(bios_root: Path) -> list[_ScannedEntry]:
                                     zip_path=child,
                                     zip_member=info.filename,
                                     sony_match=_detect_authentic_sony_bios_bytes(data),
+                                    ds_firmware=_is_ds_firmware_bytes(data[:16], len(data)),
                                 )
                             )
                 except (zipfile.BadZipFile, OSError):
@@ -431,6 +465,7 @@ def _scan_bios_root(bios_root: Path) -> list[_ScannedEntry]:
                     md5=_file_md5(child),
                     path=child,
                     sony_match=_detect_authentic_sony_bios_file(child),
+                    ds_firmware=_is_ds_firmware_file(child, size),
                 )
             )
 
@@ -489,6 +524,14 @@ def _evaluate_system_from_entries(
             if sony_hits:
                 chosen = sony_hits[0]
                 matched_by = "rom_signature"
+
+        # 2b) a DS firmware dump: unique per console, so its header vouches for it
+        if chosen is None and code == "nds" and f.filename == "firmware.bin":
+            fw_hits = [e for e in entries if e.ds_firmware and e.filename.lower() in known_names]
+            fw_hits.sort(key=lambda e: (e.path is None, not e.rel_path.lower().startswith(f"{spec.subfolder.lower()}/"), e.rel_path))
+            if fw_hits:
+                chosen = fw_hits[0]
+                matched_by = "firmware_header"
 
         if chosen is not None:
             matched_rels.add(chosen.rel_path)

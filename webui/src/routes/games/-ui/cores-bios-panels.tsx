@@ -396,7 +396,9 @@ export function GamesCoresAndBiosPanels() {
                               Matched <code>{f.matched_location}</code>
                               {f.matched_by === 'rom_signature'
                                 ? ' (authentic retail ROM verified)'
-                                : ' (MD5 verified)'}
+                                : f.matched_by === 'firmware_header'
+                                  ? ' (a real DS firmware dump: each console has its own)'
+                                  : ' (MD5 verified)'}
                             </span>
                           ) : f.status === 'present_but_wrong' && f.actual_md5 ? (
                             <span className={styles.biosFileMatch}>
