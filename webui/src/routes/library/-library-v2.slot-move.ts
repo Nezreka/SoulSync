@@ -106,7 +106,9 @@ export async function searchSlotMoveCandidates(
   missingTrackId: number,
 ): Promise<LibrarySong[]> {
   const payload = await readJson<{ success?: boolean; error?: string; songs?: LibrarySong[] }>(
-    apiClient.get('library/v2/songs', { searchParams: { search: query, page: 1, limit: 25 } }),
+    apiClient.get('library/v2/songs', {
+      searchParams: { search: query, page: 1, limit: 25, owned_only: '1' },
+    }),
   );
   if (payload.success === false) throw new Error(payload.error || 'Search failed');
   return (payload.songs ?? []).filter(

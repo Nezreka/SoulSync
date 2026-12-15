@@ -61,6 +61,8 @@ export interface LibrarySong {
   copies: number;
   /** in this profile's Liked Songs */
   liked?: boolean;
+  /** unowned track currently wanted / on the wishlist */
+  wishlisted?: boolean;
 }
 
 interface SongsPagination {
@@ -149,7 +151,9 @@ export function librarySongsListQueryOptions(profileId: number, search: LibraryS
 /** The first PLAY_ALL_LIMIT songs of what the view shows, in its order. */
 export async function fetchSongsToPlay(search: LibrarySearch): Promise<LibrarySong[]> {
   const payload = await readJson<LibrarySongsResponse>(
-    apiClient.get('library/v2/songs', { searchParams: songsParams(search, PLAY_ALL_LIMIT, 1) }),
+    apiClient.get('library/v2/songs', {
+      searchParams: { ...songsParams(search, PLAY_ALL_LIMIT, 1), owned_only: '1' },
+    }),
   );
   if (payload.success === false) throw new Error(payload.error || 'Failed to load songs');
   return payload.songs ?? [];
