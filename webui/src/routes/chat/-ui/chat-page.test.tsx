@@ -59,13 +59,17 @@ function fakeApi(over: Partial<Record<keyof ChatApi, FakeFn>> = {}) {
     })),
     sendPm: vi.fn(async () => ({ ok: true })),
     user: vi.fn(async () => ({})),
-    saveNote: vi.fn(async () => ({ ok: true })),
+    saveNote: vi.fn(async () => ({ ok: true })),
+
     resolveShare: vi.fn(async () => ({ found: false })),
     downloadFrom: vi.fn(async () => ({ queued: 0 })),
     shareFolder: vi.fn(async () => ({ files: [] })),
     shares: vi.fn(async () => ({ directories: [] })),
     settings: vi.fn(async () => ({})),
     saveSettings: vi.fn(async () => ({ ok: true })),
+    roomsAvailable: vi.fn(async () => ({ rooms: [], joined: [] })),
+    joinRoom: vi.fn(async () => ({ ok: true })),
+    leaveRoom: vi.fn(async () => ({ ok: true })),
     metaSearch: vi.fn(async () => ({})),
     ...over,
   };
@@ -106,12 +110,12 @@ describe('ChatView', () => {
   it('shows an unread count on the channel with news, and clears it on opening', async () => {
     renderChat();
     await screen.findByText('hello');
-    const help = screen.getByRole('button', { name: /help/ });
+    const help = screen.getByRole('button', { name: /^#\s*help/ });
     expect(within(help).getByLabelText('1 unread')).toBeTruthy();
     fireEvent.click(help);
     expect(await screen.findByText('in help')).toBeTruthy();
     expect(
-      screen.getByRole('button', { name: /general/ }).querySelector('.chat-chan-unread'),
+      screen.getByRole('button', { name: /^#\s*general/ }).querySelector('.chat-chan-unread'),
     ).toBeNull();
   });
 
@@ -158,7 +162,7 @@ describe('ChatView', () => {
   it('in a channel the envelope carries the channel tag, and replies carry the quote', async () => {
     const f = renderChat();
     await screen.findByText('hello');
-    fireEvent.click(screen.getByRole('button', { name: /help/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^#\s*help/ }));
     await screen.findByText('in help');
     fireEvent.click(screen.getAllByRole('button', { name: 'Reply' })[0]!);
     expect(screen.getByText(/Replying to/)).toBeTruthy();
@@ -368,11 +372,103 @@ describe('ChatView', () => {
     });
     // archive replays in the first moment after opening don't count as typing
     expect(screen.queryByText(/is typing/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /help/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^#\s*help/ }));
     const box = screen.getByRole('textbox', { name: /Message #help/ });
     fireEvent.change(box, { target: { value: 'a' } });
     fireEvent.change(box, { target: { value: 'ab' } });
     await waitFor(() => expect(f.raw.protocol).toHaveBeenCalledTimes(1));
     expect(f.raw.protocol).toHaveBeenCalledWith('SoulSync', { k: 'typ' });
+  });
+});
+
+describe('the sidebar: mute, close a DM, rooms', () => {
+  it('muting a channel takes its badge away, keeps it readable, and is remembered', async () => {
+    renderChat();
+    await screen.findByText('hello');
+    const help = screen.getByRole('button', { name: /^#\s*help/ });
+    expect(within(help).getByLabelText('1 unread')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Mute #help' }));
+    expect(within(help).queryByLabelText('1 unread')).toBeNull();
+    expect(help.className).toMatch(/chat-chan--muted/);
+    expect(JSON.parse(localStorage.getItem('chat_chan_muted') ?? '[]')).toEqual(['help']);
+    fireEvent.click(help);
+    expect(await screen.findByText('in help')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Unmute #help' }));
+    expect(localStorage.getItem('chat_chan_muted')).toBe('[]');
+  });
+
+  it('closing a DM hides it here; something new brings it back', async () => {
+    const f = fakeApi({
+      conversations: vi.fn(async () => ({ conversations: [{ username: 'amy' }] })),
+    });
+    renderChat(f);
+    await screen.findByText('hello');
+    fireEvent.click(await screen.findByRole('button', { name: 'Close conversation with amy' }));
+    expect(screen.queryByRole('button', { name: 'Close conversation with amy' })).toBeNull();
+    expect(JSON.parse(localStorage.getItem('chat_hidden_dms') ?? '[]')).toEqual(['amy']);
+  });
+
+  it('a closed DM with an unread message is listed again, for good', async () => {
+    localStorage.setItem('chat_hidden_dms', JSON.stringify(['amy']));
+    renderChat();
+    await screen.findByText('hello');
+    expect(await screen.findByRole('button', { name: 'Close conversation with amy' })).toBeTruthy();
+    await waitFor(() => expect(localStorage.getItem('chat_hidden_dms')).toBe('[]'));
+  });
+
+  it('the PM head closes the conversation and goes back to the room', async () => {
+    renderChat(
+      fakeApi({ conversations: vi.fn(async () => ({ conversations: [{ username: 'amy' }] })) }),
+    );
+    await screen.findByText('hello');
+    fireEvent.click(
+      within(document.querySelector('.chat-side') as HTMLElement).getByRole('button', {
+        name: /^amy/,
+      }),
+    );
+    expect(await screen.findByText('psst')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '✕ Close Chat' }));
+    expect(await screen.findByText('hello')).toBeTruthy();
+    expect(JSON.parse(localStorage.getItem('chat_hidden_dms') ?? '[]')).toEqual(['amy']);
+  });
+
+  it('an admin browses rooms, joins one and lands in it; leaving asks first', async () => {
+    const f = fakeApi({
+      rooms: vi.fn(async () => ({
+        home: 'SoulSync',
+        rooms: [
+          { name: 'SoulSync', home: true },
+          { name: 'Indie', home: false },
+        ],
+        can_manage: true,
+      })),
+      roomsAvailable: vi.fn(async () => ({
+        rooms: [
+          { name: 'Indie', users: 40 },
+          { name: 'Jazz', users: 12 },
+          { name: 'hush', users: 2, private: true },
+        ],
+        joined: ['SoulSync', 'Indie'],
+      })),
+    });
+    const confirm = vi.fn(async () => true);
+    (window as { showConfirmDialog?: unknown }).showConfirmDialog = confirm;
+    renderChat(f);
+    await screen.findByText('hello');
+    fireEvent.click(await screen.findByRole('button', { name: 'Browse Soulseek rooms' }));
+    const modal = screen.getByRole('dialog', { name: 'Browse Soulseek rooms' });
+    expect(await within(modal).findByText('# Jazz')).toBeTruthy();
+    expect(within(modal).getByText('joined')).toBeTruthy();
+    expect(within(modal).queryByText('# hush')).toBeNull();
+    fireEvent.click(within(modal).getByRole('button', { name: 'Join Jazz' }));
+    await waitFor(() => expect(f.raw.joinRoom).toHaveBeenCalledWith('Jazz'));
+    await waitFor(() => expect(f.raw.room).toHaveBeenCalledWith('Jazz'));
+    expect(screen.queryByRole('dialog', { name: 'Browse Soulseek rooms' })).toBeNull();
+    // the home room has no leave button; an extra room does, behind a confirm
+    expect(screen.queryByRole('button', { name: 'Leave SoulSync' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Leave Indie' }));
+    await waitFor(() => expect(f.raw.leaveRoom).toHaveBeenCalledWith('Indie'));
+    expect(confirm).toHaveBeenCalled();
+    delete (window as { showConfirmDialog?: unknown }).showConfirmDialog;
   });
 });

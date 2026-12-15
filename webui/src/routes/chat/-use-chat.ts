@@ -644,25 +644,54 @@ export function useChat(opts: UseChatOptions = {}) {
    * after a settings save (chat.js saveSettings): reload the rooms, and
    * when the home room was renamed while it was the open room, follow it
    */
-  const afterSettings = useCallback(
-    async (newHome: string | undefined) => {
-      const s = stateRef.current;
-      const wasHome = s.view?.kind === 'room' && s.view.room === s.home;
+  /** the rail again (after a join, a leave, a rename); it keeps what it had on a miss */
+  const reloadRooms = useCallback(
+    async (home?: string) => {
       try {
         const rooms = await api.rooms();
         dispatch({
           type: 'rooms',
-          home: rooms.home ?? newHome ?? s.home,
+          home: rooms.home ?? home ?? stateRef.current.home,
           rooms: rooms.rooms ?? [],
           canManage: !!rooms.can_manage,
         });
       } catch {
         /* the rail keeps what it had */
       }
+    },
+    [api],
+  );
+
+  const afterSettings = useCallback(
+    async (newHome: string | undefined) => {
+      const s = stateRef.current;
+      const wasHome = s.view?.kind === 'room' && s.view.room === s.home;
+      await reloadRooms(newHome);
       if (wasHome && newHome && newHome !== s.home) openRoom(newHome);
       else void refresh();
     },
-    [api, openRoom, refresh],
+    [openRoom, refresh, reloadRooms],
+  );
+
+  /** join a public room (admin) and open it */
+  const joinRoom = useCallback(
+    async (name: string) => {
+      await api.joinRoom(name);
+      await reloadRooms();
+      openRoom(name);
+    },
+    [api, openRoom, reloadRooms],
+  );
+
+  /** leave an extra room (admin); if it was open, go home */
+  const leaveRoom = useCallback(
+    async (name: string) => {
+      await api.leaveRoom(name);
+      await reloadRooms();
+      const s = stateRef.current;
+      if (s.view?.kind === 'room' && s.view.room === name) openRoom(s.home);
+    },
+    [api, openRoom, reloadRooms],
   );
 
   const [ssOnly, setSsOnlyState] = useReducer((_: boolean, v: boolean) => v, ssOnlyRef.current);
@@ -690,6 +719,8 @@ export function useChat(opts: UseChatOptions = {}) {
       setAtBottom,
       setSsOnly,
       afterSettings,
+      joinRoom,
+      leaveRoom,
       setChannel: (slug: string) => dispatch({ type: 'channel', slug }),
       openThread: (t: { id: string; name: string } | null) =>
         dispatch({ type: 'thread', thread: t }),
@@ -713,6 +744,8 @@ export function useChat(opts: UseChatOptions = {}) {
       setAtBottom,
       setSsOnly,
       afterSettings,
+      joinRoom,
+      leaveRoom,
     ],
   );
 

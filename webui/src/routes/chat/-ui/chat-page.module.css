@@ -138,3 +138,38 @@
   color: var(--warning);
   background: rgba(var(--warning-rgb), 0.12);
 }
+
+/* a channel row: the channel, and its bell beside it (chat.js put the bell
+   inside the button; two buttons can't nest). the bell shows on hover or
+   focus, and always when the channel is muted */
+.chanRow {
+  position: relative;
+}
+
+.chanRow > :global(.chat-chan) {
+  padding-right: 30px;
+}
+
+.chanMute {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+
+.chanRow:hover .chanMute,
+.chanRow .chanMute:focus-visible,
+.chanRow .chanMuteOn {
+  display: inline-block;
+}
+
+/* the PM head's Browse / Close buttons sit at its right */
+.headActions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}

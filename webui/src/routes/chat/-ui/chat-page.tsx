@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useReactPageShell } from '@/platform/shell/route-controllers';
 
@@ -19,6 +19,7 @@ import {
   plainMode,
   shortKey,
   threadsFor,
+  toggleInList,
   typingLine,
 } from '../-chat.logic';
 import {
@@ -32,6 +33,7 @@ import {
 } from '../-chat.music';
 import { chatProtocol } from '../-chat.protocol';
 import { offerFiles, offerFrom, offerPayload, type ShareOffer } from '../-chat.share';
+import { CHAN_MUTED_KEY, HIDDEN_DMS_KEY, quietUnread, visibleConvos, withDm } from '../-chat.side';
 import { availableCommands, SHRUG } from '../-chat.slash';
 import { problemShown, reconnecting } from '../-chat.store';
 import { store, useChat, type UseChatOptions } from '../-use-chat';
@@ -40,6 +42,7 @@ import { ChatComposer, setDraft, type ChatComposerHandle } from './chat-composer
 import { ChatMessages, type LineHandlers } from './chat-messages';
 import styles from './chat-page.module.css';
 import { PollCard } from './chat-poll';
+import { ChatRoomBrowser } from './chat-rooms';
 import { ChatSettings } from './chat-settings';
 import { ChatShareSheet } from './chat-share';
 import { uploadedMeta } from './chat-tools';
@@ -136,6 +139,14 @@ export function ChatView(props: {
   const [closedCats, setClosedCats] = useState<Record<string, boolean>>({});
   const [cardUser, setCardUser] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [roomsOpen, setRoomsOpen] = useState(false);
+  // this browser's quiet channels and closed DMs (chat.js keeps the same keys)
+  const [mutedChans, setMutedChans] = useState(() => store.list(CHAN_MUTED_KEY));
+  const [hiddenDms, setHiddenDms] = useState(() => store.list(HIDDEN_DMS_KEY));
+  const saveHidden = useCallback((next: string[]) => {
+    store.set(HIDDEN_DMS_KEY, JSON.stringify(next));
+    setHiddenDms(next);
+  }, []);
   // the Wanted drawer, with what /want already asked for
   const [wanted, setWanted] = useState<{ q: string } | null>(null);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
@@ -174,8 +185,14 @@ export function ChatView(props: {
     [shownSource, isRoom, selfName, state.newMarker, state.search],
   );
   const unread = useMemo(
-    () => (channelled ? channelUnread(state.msgs, state.chanSeen, state.channel, selfName) : {}),
-    [channelled, state.msgs, state.chanSeen, state.channel, selfName],
+    () =>
+      channelled
+        ? quietUnread(
+            channelUnread(state.msgs, state.chanSeen, state.channel, selfName),
+            mutedChans,
+          )
+        : {},
+    [channelled, state.msgs, state.chanSeen, state.channel, selfName, mutedChans],
   );
   const threads = useMemo(
     () => (channelled ? threadsFor(state.msgs, state.channel) : []),
@@ -491,7 +508,10 @@ export function ChatView(props: {
           toast('Nothing to pin yet', 'info');
           return true;
         }
-        handlers.onPin?.(last, fold.edits.get(shortKey(last))?.at(-1) ?? String(last.message ?? ''));
+        handlers.onPin?.(
+          last,
+          fold.edits.get(shortKey(last))?.at(-1) ?? String(last.message ?? ''),
+        );
         return true;
       }
       default:
@@ -514,6 +534,41 @@ export function ChatView(props: {
     ? state.rooms
     : [{ name: state.home || state.status?.room || 'SoulSync', home: true }];
   const pmCount = unreadPms(state.convos);
+  const pmUser = state.view?.kind === 'pm' ? state.view.user : null;
+  const convos = useMemo(
+    () => visibleConvos(state.convos, hiddenDms, pmUser),
+    [state.convos, hiddenDms, pmUser],
+  );
+  // something new in a closed DM, or opening one, brings it back for good
+  useEffect(() => {
+    let next = hiddenDms;
+    for (const u of convos.reopen) next = withDm(next, u, false);
+    if (pmUser) next = withDm(next, pmUser, false);
+    if (next.length !== hiddenDms.length) saveHidden(next);
+  }, [convos.reopen, pmUser, hiddenDms, saveHidden]);
+
+  /** close a DM in this browser; if it's the open one, back to the room */
+  const closeDm = (user: string) => {
+    saveHidden(withDm(hiddenDms, user, true));
+    if (pmUser === user) actions.openRoom(room || state.home);
+    toast('Conversation closed', 'info');
+  };
+
+  const leave = async (name: string) => {
+    const yes = await (window.showConfirmDialog?.({
+      title: 'Leave Room',
+      message: `Leave # ${name}? You can rejoin any time from Browse rooms.`,
+      confirmText: 'Leave',
+      destructive: false,
+    }) ?? Promise.resolve(window.confirm(`Leave # ${name}?`)));
+    if (!yes) return;
+    try {
+      await actions.leaveRoom(name);
+      toast(`Left # ${name}`, 'success');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Could not leave', 'error');
+    }
+  };
   const usersShown = useMemo(() => {
     const f = userFilter.toLowerCase();
     const names = [...state.users]
@@ -641,6 +696,14 @@ export function ChatView(props: {
           }}
         />
       ) : null}
+      {roomsOpen ? (
+        <ChatRoomBrowser
+          api={props.options?.api}
+          canManage={state.canManage}
+          onJoin={actions.joinRoom}
+          onClose={() => setRoomsOpen(false)}
+        />
+      ) : null}
       {wanted ? (
         <ChatWanted
           initial={wanted.q}
@@ -696,6 +759,17 @@ export function ChatView(props: {
                     initials(r.name)
                   )}
                 </button>
+                {!r.home && state.canManage ? (
+                  <button
+                    type="button"
+                    className="chat-guild-leave"
+                    title={`Leave ${r.name}`}
+                    aria-label={`Leave ${r.name}`}
+                    onClick={() => void leave(r.name)}
+                  >
+                    ×
+                  </button>
+                ) : null}
               </span>
             );
           })}
@@ -706,8 +780,9 @@ export function ChatView(props: {
             title="Direct messages"
             aria-label={pmCount ? `Direct messages, ${pmCount} unread` : 'Direct messages'}
             onClick={() => {
-              const first = state.convos.find((c) => c.username);
+              const first = convos.list[0];
               if (first) actions.openPm(first.username);
+              else toast('No conversations yet. Message someone from their card.', 'info');
             }}
           >
             ✉
@@ -715,6 +790,17 @@ export function ChatView(props: {
               <span className="chat-guild-badge">{pmCount > 99 ? '99+' : pmCount}</span>
             ) : null}
           </button>
+          {state.canManage ? (
+            <button
+              type="button"
+              className="chat-guild chat-guild--add"
+              title="Browse Soulseek rooms"
+              aria-label="Browse Soulseek rooms"
+              onClick={() => setRoomsOpen(true)}
+            >
+              +
+            </button>
+          ) : null}
         </nav>
 
         <aside className="chat-side">
@@ -755,11 +841,12 @@ export function ChatView(props: {
                         : group.items.map((ch) => {
                             const on = state.channel === ch.slug;
                             const n = unread[ch.slug] ?? 0;
+                            const quiet = mutedChans.includes(ch.slug);
                             return (
-                              <div key={ch.slug}>
+                              <div key={ch.slug} className={styles.chanRow}>
                                 <button
                                   type="button"
-                                  className={`chat-chan${on ? ' chat-chan--on' : ''}${n ? ' chat-chan--unread' : ''}`}
+                                  className={`chat-chan${on ? ' chat-chan--on' : ''}${n ? ' chat-chan--unread' : ''}${quiet ? ' chat-chan--muted' : ''}`}
                                   aria-current={on && !state.thread ? 'page' : undefined}
                                   onClick={() => actions.setChannel(ch.slug)}
                                 >
@@ -770,6 +857,24 @@ export function ChatView(props: {
                                       {n > 99 ? '99+' : n}
                                     </span>
                                   ) : null}
+                                </button>
+                                <button
+                                  type="button"
+                                  className={`chat-chan-mute ${styles.chanMute}${quiet ? ` ${styles.chanMuteOn}` : ''}`}
+                                  aria-pressed={quiet}
+                                  aria-label={quiet ? `Unmute #${ch.slug}` : `Mute #${ch.slug}`}
+                                  title={
+                                    quiet
+                                      ? `Unmute #${ch.slug}`
+                                      : `Mute #${ch.slug}: no unread badge, mentions still ping`
+                                  }
+                                  onClick={() => {
+                                    const next = toggleInList(mutedChans, ch.slug, false).list;
+                                    store.set(CHAN_MUTED_KEY, JSON.stringify(next));
+                                    setMutedChans(next);
+                                  }}
+                                >
+                                  {quiet ? '🔕' : '🔔'}
                                 </button>
                                 {on
                                   ? threads.map((t) => {
@@ -802,29 +907,36 @@ export function ChatView(props: {
               <div className="chat-side-label">Direct Messages</div>
             </div>
             <div className="chat-side-list">
-              {state.convos.filter((c) => c.username).length ? (
-                state.convos
-                  .filter((c) => c.username)
-                  .map((c) => {
-                    const on = state.view?.kind === 'pm' && state.view.user === c.username;
-                    const dot =
-                      c.hasUnAcknowledgedMessages || (c.unAcknowledgedMessageCount ?? 0) > 0;
-                    return (
-                      <div
-                        key={c.username}
-                        className={`chat-side-convo${on ? ' chat-side-item--on' : ''}`}
+              {convos.list.length ? (
+                convos.list.map((c) => {
+                  const on = state.view?.kind === 'pm' && state.view.user === c.username;
+                  const dot =
+                    c.hasUnAcknowledgedMessages || (c.unAcknowledgedMessageCount ?? 0) > 0;
+                  return (
+                    <div
+                      key={c.username}
+                      className={`chat-side-convo${on ? ' chat-side-item--on' : ''}`}
+                    >
+                      <button
+                        type="button"
+                        className={`chat-side-item${on ? ' chat-side-item--on' : ''}`}
+                        onClick={() => actions.openPm(c.username)}
                       >
-                        <button
-                          type="button"
-                          className={`chat-side-item${on ? ' chat-side-item--on' : ''}`}
-                          onClick={() => actions.openPm(c.username)}
-                        >
-                          {c.username}
-                          {dot ? <span className="chat-side-dot" aria-label="unread" /> : null}
-                        </button>
-                      </div>
-                    );
-                  })
+                        {c.username}
+                        {dot ? <span className="chat-side-dot" aria-label="unread" /> : null}
+                      </button>
+                      <button
+                        type="button"
+                        className="chat-side-convo-close"
+                        title="Close conversation"
+                        aria-label={`Close conversation with ${c.username}`}
+                        onClick={() => closeDm(c.username)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  );
+                })
               ) : (
                 <div className="chat-side-none">No conversations</div>
               )}
@@ -838,6 +950,24 @@ export function ChatView(props: {
               <>
                 <span className="chat-head-title">{state.view.user}</span>
                 <span className="chat-head-sub">private message</span>
+                <div className={`chat-head-actions ${styles.headActions}`}>
+                  <button
+                    type="button"
+                    className="chat-filter-btn"
+                    title="Browse their files"
+                    onClick={() => state.view?.kind === 'pm' && setBrowseUser(state.view.user)}
+                  >
+                    📁 Browse Files
+                  </button>
+                  <button
+                    type="button"
+                    className="chat-head-close-pm"
+                    title="Close this conversation"
+                    onClick={() => state.view?.kind === 'pm' && closeDm(state.view.user)}
+                  >
+                    ✕ Close Chat
+                  </button>
+                </div>
               </>
             ) : state.thread && channelled ? (
               <>

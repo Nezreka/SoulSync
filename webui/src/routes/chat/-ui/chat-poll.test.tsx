@@ -60,6 +60,9 @@ function renderAs(self: string, protocol: ChatProtocolEvent[]) {
     shares: vi.fn(async () => ({ directories: [] })),
     settings: vi.fn(async () => ({})),
     saveSettings: vi.fn(async () => ({ ok: true })),
+    roomsAvailable: vi.fn(async () => ({ rooms: [], joined: [] })),
+    joinRoom: vi.fn(async () => ({ ok: true })),
+    leaveRoom: vi.fn(async () => ({ ok: true })),
     metaSearch: vi.fn(async () => ({})),
   };
   render(<ChatView options={{ api: api as unknown as ChatApi, pollMs: 0 }} />);

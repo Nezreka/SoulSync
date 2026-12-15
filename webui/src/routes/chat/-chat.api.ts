@@ -139,6 +139,23 @@ export const chatApi = {
       apiClient.post(`chat/user/${encodeURIComponent(user)}/download`, { json: { files } }),
       'Could not queue shared download',
     ),
+  /** every public Soulseek room, with what we've joined (the room browser) */
+  roomsAvailable: () =>
+    call<{
+      rooms?: import('./-chat.side').AvailableRoom[];
+      joined?: string[];
+      can_manage?: boolean;
+    }>(apiClient.get('chat/rooms/available', { timeout: 60_000 }), 'Room list unavailable'),
+  joinRoom: (room: string) =>
+    call<{ ok?: boolean; room?: string }>(
+      apiClient.post('chat/rooms/join', { json: { room } }),
+      'Could not join',
+    ),
+  leaveRoom: (room: string) =>
+    call<{ ok?: boolean }>(
+      apiClient.post('chat/rooms/leave', { json: { room } }),
+      'Could not leave',
+    ),
   /** metadata search for a Wanted card (the app's enhanced search; one source, or all) */
   metaSearch: (query: string, source: string) =>
     call<Record<string, unknown>>(
