@@ -815,7 +815,7 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
     covers and how much of it you have (``cover``)."""
     from core.video.custom_formats import load_formats
     from core.video.release_parse import parse_release, search_title
-    from core.video.release_rank import apply_formats, rank_values, sort_ranked
+    from core.video.release_rank import apply_formats, rank_values, scope_fit, sort_by_scope
     from core.video.quality_eval import evaluate_release
     # Custom formats (P3): loaded once per evaluation batch; scored per hit
     # under THIS profile's overrides. Failure = no formats, never a 500.
@@ -835,6 +835,12 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
         except Exception:   # noqa: BLE001 - filtering is an assist, never a 500
             blocked = blocked or frozenset()
             blocked_users = blocked_users or frozenset()
+    # a show with one season: a series search takes that season's pack as
+    # the whole show (Chernobyl.S01.COMPLETE)
+    only_season = None
+    if scope == "series" and isinstance(census, dict):
+        seasons = {k[0] for k in census if isinstance(k, tuple) and k and k[0] >= 1}
+        only_season = next(iter(seasons)) if len(seasons) == 1 else None
     results = []
     for hit in raw:
         parsed = parse_release(_parse_text(hit))
@@ -854,7 +860,8 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
                                    want_episode=hit_episode, size_gb=size_gb, want_year=want_year,
                                    want_title=want_title, want_date=want_date,
                                    want_absolute=want_absolute, seeders=seeders,
-                                   want_alt=want_alt, pack_episode_count=pack_episode_count)
+                                   want_alt=want_alt, pack_episode_count=pack_episode_count,
+                                   only_season=only_season)
         # Custom formats: matched formats ADD their (per-profile) score, ranked
         # right after quality; a summed score under the profile's floor
         # hard-rejects (Radarr's min custom format score). release_rank is the
@@ -886,6 +893,11 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
         if avail is None:
             avail = hit.get("seeders") if hit.get("seeders") is not None else (hit.get("peers") or 0)
         rank = rank_values(verdict, avail, hit.get("size_bytes") or 0)
+        # a pack search ranks the pack you asked for over single episodes (#2748)
+        fit = scope_fit(parsed, scope, want_season)
+        breakdown = list(verdict.get("breakdown") or [])
+        if fit is not None:
+            breakdown.insert(0, {"group": "scope", "points": 0, "label": _fit_label(parsed, scope, fit)})
         results.append({
             "title": hit.get("title"), "size_gb": size_gb, "size_bytes": hit.get("size_bytes") or 0,
             "seeders": hit.get("seeders"), "peers": hit.get("peers"),
@@ -901,7 +913,7 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
             "format_score": fscore, "formats": fnames,
             # why it ranks where it does: every factor and its points, and the
             # compared values in order (release_rank.rank_values)
-            "breakdown": verdict.get("breakdown") or [], "rank": rank,
+            "breakdown": breakdown, "rank": rank, "scope_fit": fit,
             "resolution": parsed.get("resolution"), "source": parsed.get("source"),
             "codec": parsed.get("codec"), "hdr": parsed.get("hdr"),
             "audio": parsed.get("audio"), "group": parsed.get("group"),
@@ -939,9 +951,10 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
             "is_season_pack": bool(parsed.get("is_season_pack")),
             "is_series_pack": bool(parsed.get("is_series_pack")),
         })
-    # accepted first, then quality, custom formats, tie-breaks, availability,
-    # bigger file (core/video/release_rank).
-    results = sort_ranked(results)
+    # accepted first, then (in a pack search) the pack over single episodes,
+    # then quality, custom formats, tie-breaks, availability, bigger file
+    # (core/video/release_rank).
+    results = sort_by_scope(results)
     for r in results:
         r.pop("_avail", None)
     # Keep every accepted release, but cap the greyed-out rejects — the structured
@@ -955,6 +968,18 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
         for r in out:
             r["cover"] = _coverage(r, census)
     return out
+
+
+def _fit_label(parsed, scope, fit) -> str:
+    """the "why this rank" line for a pack search's shape (#2748)"""
+    if scope == "series":
+        return ("Complete series: what you searched for" if fit == 2 else
+                "A season pack: below complete-series packs" if fit == 1 else
+                "A single episode: below every pack")
+    return ("Season pack: what you searched for" if fit == 2 else
+            "Holds this season among others: below season packs" if fit == 1 else
+            "A single episode: below season packs" if parsed.get("episode") is not None else
+            "Not this season's pack")
 
 
 def _manual_results(raw, profile, scope, want_season, want_episode, body) -> dict:
@@ -2258,7 +2283,9 @@ def register_routes(bp):
 
         Body: {source: torrent|usenet, client_ref, kind: movie|show, title, year,
         media_id, media_source, poster_url, release_title, size_bytes,
-        search_ctx: {scope: movie|episode|season, title, year, season, episode}}.
+        search_ctx: {scope: movie|episode|season|series, title, year, season, episode}}.
+        a series (the whole show) is a pack with no season: the import maps
+        every file to its episode by its name (#2755).
         Writes the same row a grab writes, so the monitor imports it when the
         client says it is done, and a failure is handled like any grab's.
         """
@@ -2328,12 +2355,16 @@ def register_routes(bp):
 
         ctx = body.get("search_ctx") if isinstance(body.get("search_ctx"), dict) else {}
         picks = []
-        if kind == "show" and ctx.get("scope") == "season":
+        if kind == "show" and ctx.get("scope") in ("season", "series"):
             # one row per episode, like a pack grab; files that aren't an
-            # episode (samples, extras) are left alone
+            # episode (samples, extras) are left alone. a season keeps to its
+            # season, a whole show takes every episode its names carry (#2755)
+            want = ctx.get("season") if ctx.get("scope") == "season" else None
             for f in files:
                 parsed = parse_release(_os.path.basename(str(f["filename"]).replace("\\", "/")))
                 if parsed.get("season") is None or parsed.get("episode") is None:
+                    continue
+                if want not in (None, "") and str(parsed["season"]) != str(want):
                     continue
                 picks.append((f, {**ctx, "scope": "episode", "season": parsed["season"],
                                   "episode": parsed["episode"]}))

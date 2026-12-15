@@ -278,6 +278,34 @@ describe('season groups', () => {
     expect(rows[0].querySelector('.dlc-live-pill')?.textContent).toBe('Downloading · 15%');
   });
 
+  it('a pack grabbed after cancelling its episodes shows downloading (#2749)', () => {
+    // Thibs: eight episodes cancelled to take the season pack instead. the
+    // header read "0 of 8 imported, 8 failed" and the pack had no row
+    const eps = [1, 2, 3, 4, 5, 6, 7, 8].map((n) =>
+      ep(n, n, { status: 'cancelled', error: 'Cancelled' }),
+    );
+    const pack = dl({
+      id: 50,
+      kind: 'show',
+      title: 'The Bear',
+      media_id: 456,
+      is_pack: true,
+      status: 'downloading',
+      progress: 40,
+      search_ctx: JSON.stringify({ season: 3, scope: 'season' }),
+    });
+    const { container } = list([...eps, pack]);
+    const sub = container.querySelector('.dlc-gsub')?.textContent || '';
+    expect(sub).toContain('Season pack downloading');
+    expect(sub).not.toContain('of 8 imported');
+    expect(container.querySelector('.dlc-gbad')).toBeNull();
+    const rows = [...container.querySelectorAll('.dlc-group-rows .dlc-row')];
+    expect(rows[0].getAttribute('data-dl-id')).toBe('50');
+    expect(rows[0].querySelector('.dlc-live-pill')?.textContent).toBe('Downloading · 40%');
+    // the cancelled attempts are still listed, to retry or remove
+    expect(rows).toHaveLength(9);
+  });
+
   it('an episode cancelled and grabbed again counts once (#2397)', () => {
     const { container } = list([
       ep(5, 2, { status: 'downloading' }),

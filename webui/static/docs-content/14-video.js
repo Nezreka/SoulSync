@@ -1744,7 +1744,10 @@ Imports go through the same importer a finished download uses: your naming templ
 When a completed download (or an import folder file) can't be placed into the library automatically (a sample, a wrong episode, not an upgrade), it lands under **Needs a hand** on the Import page. From there you can:
 
 - **Place** it manually into the correct title, or
+- **Place a whole pack**: a season or complete-series pack opens on **Whole pack**. Pick the show (and a season, or leave it blank for every season) and every file is matched to its episode by its file name, or
 - **Dismiss** it if it doesn't belong in your library.
+
+A download you added to the client yourself can be matched from **Downloads → Clients → Match & import**. Pick **Whole show** for a complete-series pack (INTEGRALE, COMPLETE, S01-S05): no season or episode to choose, each file is matched by its name.
 
 > [!NOTE]
 > Placing files changes the library on disk, so the Import page is **admin-only**.

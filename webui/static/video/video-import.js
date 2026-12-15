@@ -329,11 +329,15 @@
 
     // ── resolve modal ─────────────────────────────────────────────────────────
     function openResolve(item) {
+        // a pack is placed whole by default: every file matched to its
+        // episode by its name, under the show you pick (#2755)
         state.resolve = {
             item: item,
-            kind: (item.scope === 'episode' || item.kind === 'show') ? 'episode' : 'movie',
+            kind: item.is_pack ? 'pack' : (item.scope === 'episode' || item.kind === 'show') ? 'episode' : 'movie',
             query: item.title || basename(item.file) || '',
-            results: [], picked: null, season: item.season || '', episode: item.episode || '',
+            results: [], picked: null,
+            season: item.season != null ? String(item.season) : '',
+            episode: item.episode != null ? String(item.episode) : '',
             searching: false,
         };
         ensureModal();
@@ -388,6 +392,7 @@
                 '<div class="vimp-kindtabs" data-vimp-kindtabs>' +
                     '<button class="vimp-kindtab" type="button" data-vimp-kind="movie">Movie</button>' +
                     '<button class="vimp-kindtab" type="button" data-vimp-kind="episode">Episode</button>' +
+                    '<button class="vimp-kindtab" type="button" data-vimp-kind="pack" style="display:none">Whole pack</button>' +
                 '</div>' +
                 '<div class="vimp-hero" data-vimp-hero hidden>' +
                     '<div class="vimp-hero-bg" data-vimp-hero-bg></div>' +
@@ -405,8 +410,8 @@
                 '<div class="vimp-results" data-vimp-results></div>' +
                 '<div class="vimp-ep" data-vimp-ep hidden>' +
                     '<label class="vimp-ep-field">Season <input type="number" min="0" data-vimp-season></label>' +
-                    '<label class="vimp-ep-field">Episode <input type="number" min="0" data-vimp-episode></label>' +
-                    '<label class="vimp-ep-field vimp-ep-field--wide">Title <input type="text" data-vimp-eptitle placeholder="optional"></label>' +
+                    '<label class="vimp-ep-field" data-vimp-epf>Episode <input type="number" min="0" data-vimp-episode></label>' +
+                    '<label class="vimp-ep-field vimp-ep-field--wide" data-vimp-epf>Title <input type="text" data-vimp-eptitle placeholder="optional"></label>' +
                 '</div>' +
                 '<div class="vimp-modal-foot">' +
                     '<button class="vimp-btn vimp-btn--ghost" type="button" data-vimp-close>Cancel</button>' +
@@ -425,14 +430,24 @@
         if (head) head.textContent = r.folderKey ? 'What is this?' : 'Place this file';
         var epTab = $('[data-vimp-kind="episode"]');
         if (epTab) epTab.textContent = r.series ? 'Show' : 'Episode';
+        var packTab = $('[data-vimp-kind="pack"]');
+        if (packTab) packTab.style.display = r.item.is_pack ? '' : 'none';
+        var pack = r.kind === 'pack';
         var tabs = document.querySelectorAll('[data-vimp-kind]');
         for (var i = 0; i < tabs.length; i++)
             tabs[i].classList.toggle('vimp-kindtab--on', tabs[i].getAttribute('data-vimp-kind') === r.kind);
         var ep = $('[data-vimp-ep]');
-        if (ep) ep.hidden = !(r.kind === 'episode' && r.picked && !r.series);
+        if (ep) ep.hidden = !((r.kind === 'episode' && !r.series) || pack) || !r.picked;
+        // a pack needs no episode: its files say which they are
+        var epf = document.querySelectorAll('[data-vimp-epf]');
+        for (var j = 0; j < epf.length; j++) epf[j].style.display = pack ? 'none' : '';
         var go = $('[data-vimp-confirm]');
-        if (go && !r.placing) go.textContent = r.folderKey ? 'Import' : 'Place file';
-        var sEl = $('[data-vimp-season]'); if (sEl && r.season !== '') sEl.value = r.season;
+        if (go && !r.placing) go.textContent = r.folderKey ? 'Import' : pack ? 'Place pack' : 'Place file';
+        var sEl = $('[data-vimp-season]');
+        if (sEl) {
+            sEl.placeholder = pack ? 'every season' : '';
+            if (r.season !== '' || pack) sEl.value = r.season;
+        }
         var eEl = $('[data-vimp-episode]'); if (eEl && r.episode !== '') eEl.value = r.episode;
         renderHero();
         renderResults();
@@ -454,7 +469,8 @@
             else { bg.style.backgroundImage = 'none'; bg.classList.add('vimp-hero-bg--none'); }
         }
         var eb = hero.querySelector('[data-vimp-hero-eyebrow]');
-        if (eb) eb.textContent = r.kind === 'episode' ? 'Placing as episode' : 'Placing as movie';
+        if (eb) eb.textContent = r.kind === 'pack' ? 'Placing the whole pack'
+            : r.kind === 'episode' ? 'Placing as episode' : 'Placing as movie';
         var t = hero.querySelector('[data-vimp-hero-title]');
         if (t) t.textContent = pk.title || 'Unknown';
         var pills = hero.querySelector('[data-vimp-hero-pills]');
@@ -462,7 +478,10 @@
             var html = '';
             if (pk.year) html += '<span class="vimp-hero-pill">' + esc(pk.year) + '</span>';
             if (pk.owned) html += '<span class="vimp-hero-pill vimp-hero-pill--owned">In library</span>';
-            if (r.kind === 'episode' && (r.season !== '' || r.episode !== ''))
+            if (r.kind === 'pack')
+                html += '<span class="vimp-hero-pill">' + (r.season !== '' ? 'Season ' + esc(String(r.season))
+                    : 'Every season') + '</span>';
+            else if (r.kind === 'episode' && (r.season !== '' || r.episode !== ''))
                 html += '<span class="vimp-hero-pill">S' + esc(String(r.season || '?')) +
                     ' · E' + esc(String(r.episode || '?')) + '</span>';
             pills.innerHTML = html;
@@ -480,7 +499,7 @@
             var meta = [it.year, it.owned ? 'In library' : null].filter(Boolean).join(' · ');
             var art = it.poster
                 ? '<img class="vimp-res-img" src="' + esc(it.poster) + '" alt="" loading="lazy" onerror="this.style.visibility=\'hidden\'">'
-                : '<div class="vimp-res-ph">' + (r.kind === 'episode' ? '📺' : '🎬') + '</div>';
+                : '<div class="vimp-res-ph">' + (r.kind === 'movie' ? '🎬' : '📺') + '</div>';
             return '<button class="vimp-res' + (on ? ' vimp-res--on' : '') + (it.owned ? ' vimp-res--owned' : '') +
                 '" type="button" data-vimp-pick="' + idx + '">' + art +
                 '<span class="vimp-res-info"><span class="vimp-res-title">' + esc(it.title) + '</span>' +
@@ -493,7 +512,7 @@
         var btn = $('[data-vimp-confirm]');
         var r = state.resolve;
         if (!btn || !r) return;
-        var ok = !!r.picked && (r.kind === 'movie' || r.series ||
+        var ok = !!r.picked && (r.kind === 'movie' || r.kind === 'pack' || r.series ||
             (r.kind === 'episode' && r.season !== '' && r.episode !== ''));
         btn.disabled = !ok;
     }
@@ -504,7 +523,7 @@
     // first; the media_type fallbacks are for raw TMDB payloads that never arrive
     // here. Owned titles (library_id present) are flagged so they can float to the top.
     function normResults(raw, kind) {
-        var want = kind === 'episode' ? ['tv', 'show'] : ['movie'];
+        var want = kind === 'movie' ? ['movie'] : ['tv', 'show'];
         var out = [];
         (raw || []).forEach(function (it) {
             var mt = String(it.kind || it.media_type || it.type || (it.first_air_date ? 'tv' : 'movie')).toLowerCase();
@@ -543,6 +562,7 @@
         var r = state.resolve;
         if (!r || !r.picked) return;
         if (r.folderKey) { importPicked(r); return; }
+        if (r.kind === 'pack') { placePack(r); return; }
         var body = {
             scope: r.kind, media_id: r.picked.media_id,
             title: r.picked.title, year: r.picked.year ? parseInt(r.picked.year, 10) : null,
@@ -564,6 +584,58 @@
             })
             .catch(function () { toast('Couldn’t place the file', 'error');
                 if (btn) { btn.disabled = false; btn.textContent = 'Place file'; } });
+    }
+
+    // the whole pack as the picked show: the server matches every file in the
+    // pack's folder to its episode by its name (#2755). a season keeps it to
+    // that season, none takes every season the names carry
+    function placePack(r) {
+        var season = String(r.season || '').trim();
+        var body = {
+            scope: 'pack', media_id: r.picked.media_id, title: r.picked.title,
+            year: r.picked.year ? parseInt(r.picked.year, 10) : null,
+            season: season !== '' ? parseInt(season, 10) : null,
+        };
+        var btn = $('[data-vimp-confirm]'); if (btn) { btn.disabled = true; btn.textContent = 'Placing…'; }
+        r.placing = true;
+        function fail(msg) {
+            r.placing = false;
+            toast(msg || 'Couldn’t place the pack', 'error');
+            if (state.resolve === r && btn) { btn.disabled = false; btn.textContent = 'Place pack'; }
+            load();
+        }
+        fetch('/api/video/import/' + r.item.id + '/place', {
+            method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify(body),
+        }).then(function (res) { return res.json().catch(function () { return null; }); })
+            .then(function (d) {
+                if (!(d && d.success)) { fail(d && d.error); return; }
+                // it runs on the server: say so and follow it to the end
+                if (btn) btn.textContent = 'Placing the pack…';
+                watchPack(r, fail);
+            })
+            .catch(function () { fail(); });
+    }
+
+    // poll a whole-pack placement until it is done (#2755)
+    function watchPack(r, fail) {
+        var id = r.item.id;
+        function tick() {
+            fetch('/api/video/import/' + id + '/place-pack', { headers: { Accept: 'application/json' } })
+                .then(function (res) { return res.json().catch(function () { return null; }); })
+                .then(function (d) {
+                    if (d && d.state === 'running') { setTimeout(tick, 1500); return; }
+                    if (!(d && d.success)) { fail(d && d.error); return; }
+                    r.placing = false;
+                    toast('Placed ' + d.imported + ' episode' + (d.imported === 1 ? '' : 's') + ' of “' +
+                        r.picked.title + '”' + (d.failed ? ', ' + d.failed + ' couldn’t be placed' : ''), 'success');
+                    delete state.expanded[id];
+                    if (state.resolve === r) closeResolve();
+                    load();
+                })
+                .catch(function () { setTimeout(tick, 3000); });
+        }
+        tick();
     }
 
     function importPicked(r) {

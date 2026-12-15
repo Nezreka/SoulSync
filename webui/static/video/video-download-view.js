@@ -1205,17 +1205,24 @@
     // compared in order (accepted, quality, custom formats, tie-breaks, size
     // fit, availability, size), the same order every automatic pick uses.
     // > 0 means a ranks higher. A row without rank falls back to the score.
+    // In a pack search the pack's shape comes right after accepted (#2748):
+    // the season pack you searched for over a single episode of it.
     function rankCompare(a, b) {
         var ra = (a && a.rank) || [a && a.accepted ? 1 : 0, (a && a.score) || 0];
         var rb = (b && b.rank) || [b && b.accepted ? 1 : 0, (b && b.score) || 0];
-        for (var k = 0; k < Math.max(ra.length, rb.length); k++) {
+        var acc = (Number(ra[0]) || 0) - (Number(rb[0]) || 0);
+        if (acc) return acc;
+        var fit = (Number(a && a.scope_fit) || 0) - (Number(b && b.scope_fit) || 0);
+        if (fit) return fit;
+        for (var k = 1; k < Math.max(ra.length, rb.length); k++) {
             var d = (Number(ra[k]) || 0) - (Number(rb[k]) || 0);
             if (d) return d;
         }
         return 0;
     }
 
-    var WHY_GROUPS = [['quality', 'Quality'], ['formats', 'Custom formats'], ['tiebreak', 'Tie-breaks']];
+    var WHY_GROUPS = [['scope', 'What it covers'], ['quality', 'Quality'], ['formats', 'Custom formats'],
+        ['tiebreak', 'Tie-breaks']];
 
     // "Why this rank": every factor and its points, grouped in the order they
     // are compared. A group only counts when everything above it ties.
@@ -1228,16 +1235,19 @@
             if (!rows.length) return '';
             var total = rows.reduce(function (t, b) { return t + (Number(b.points) || 0); }, 0);
             return '<div class="vdl-why-group"><div class="vdl-why-head"><span>' + esc(g[1]) + '</span>' +
-                '<b>' + esc(pts(total)) + '</b></div>' +
+                (g[0] === 'scope' ? '' : '<b>' + esc(pts(total)) + '</b>') + '</div>' +
                 rows.map(function (b) {
                     return '<div class="vdl-why-row"><span>' + esc(b.label) + '</span>' +
-                        '<em>' + (Number(b.points) ? esc(pts(Number(b.points))) : 'closer wins') + '</em></div>';
+                        '<em>' + (g[0] === 'scope' ? 'first' : Number(b.points) ? esc(pts(Number(b.points)))
+                            : 'closer wins') + '</em></div>';
                 }).join('') + '</div>';
         }).join('');
         var avail = r.username ? 'free slots and queue' : 'seeders';
         return '<details class="vdl-why">' +
             '<summary>Why this rank</summary>' + groups +
-            '<div class="vdl-why-foot">Compared in this order: quality, then custom formats, then tie-breaks, ' +
+            '<div class="vdl-why-foot">Compared in this order: ' +
+                (lines.some(function (b) { return b && b.group === 'scope'; }) ? 'what it covers, then ' : '') +
+                'quality, then custom formats, then tie-breaks, ' +
                 'then ' + esc(avail) + ', then the bigger file.</div>' +
             '</details>';
     }
