@@ -5038,6 +5038,21 @@ class VideoDatabase:
         finally:
             conn.close()
 
+    def claim_import_failed_for_placing(self, dl_id: int) -> bool:
+        """Take an unplaced download for a hand placement that runs in the
+        background (#2755): import_failed -> importing / 'placing', in one
+        statement, so a second request for the same row gets False and never
+        imports the same files twice."""
+        conn = self._get_connection()
+        try:
+            cur = conn.execute(
+                "UPDATE video_downloads SET status='importing', import_phase='placing', "
+                "updated_at=datetime('now') WHERE id=? AND status='import_failed'", (int(dl_id),))
+            conn.commit()
+            return bool(cur.rowcount)
+        finally:
+            conn.close()
+
     def update_video_download(self, dl_id: int, **fields) -> None:
         """Patch a download row; ``updated_at`` is always bumped. Underscore-
         prefixed keys are transient patch metadata (e.g. ``_upgraded`` for the

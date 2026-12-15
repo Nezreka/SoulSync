@@ -192,7 +192,15 @@ def current_job_dir(dl: dict, *, get_status: Optional[Callable[[str, str], Any]]
     if status is None or getattr(status, "moving", False) is True:
         return None
     save, name = _job_content(dl, status, resolve_path or row_resolve)
-    return find_content_dir(save, name) if save else None
+    if not save:
+        return None
+    if (name is None and not getattr(status, "content_path", None)
+            and str(dl.get("source") or "").lower() != "usenet"):
+        # a torrent with no content path and no job name: ``save`` is the
+        # shared download folder, every job's files. never a pack's own. (a
+        # usenet client reports the job's own folder, see _job_content)
+        return None
+    return find_content_dir(save, name)
 
 
 def _job_content(dl: dict, status: Any, resolve_path: Callable[[Any], Any]):

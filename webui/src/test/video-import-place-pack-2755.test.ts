@@ -36,13 +36,33 @@ function page(item: object) {
           ],
         }),
       );
-    return Promise.resolve(Response.json({ success: true, imported: 12, failed: 0 }));
+    if (url.endsWith('/place-pack')) {
+      polls += 1;
+      return Promise.resolve(
+        Response.json(
+          polls === 1
+            ? { success: true, state: 'running' }
+            : { success: true, state: 'done', imported: 12, failed: 0 },
+        ),
+      );
+    }
+    return Promise.resolve(Response.json({ success: true, started: true }, { status: 202 }));
   });
+  let polls = 0;
+  const toasts: string[] = [];
   const noop = () => 0;
+  const fast = (fn: () => void) => setTimeout(fn, 0);
+  const toast = (m: string) => toasts.push(m);
   // eslint-disable-next-line @typescript-eslint/no-implied-eval
-  new Function('document', 'fetch', 'setInterval', 'showToast', script)(doc, fetch, noop, noop);
+  new Function('document', 'fetch', 'setInterval', 'showToast', 'setTimeout', script)(
+    doc,
+    fetch,
+    noop,
+    toast,
+    fast,
+  );
   if (doc.readyState === 'loading') doc.dispatchEvent(new Event('DOMContentLoaded'));
-  return { doc, fetch };
+  return { doc, fetch, toasts };
 }
 
 async function openPlace(doc: Document) {
@@ -62,7 +82,7 @@ async function openPlace(doc: Document) {
 
 describe('Needs a hand: place a whole pack (#2755)', () => {
   it('opens a pack on Whole pack and sends every file to its episode', async () => {
-    const { doc, fetch } = page(PACK);
+    const { doc, fetch, toasts } = page(PACK);
     await openPlace(doc);
     const tab = doc.querySelector<HTMLElement>('[data-vimp-kind="pack"]')!;
     expect(tab.style.display).toBe('');
@@ -86,6 +106,14 @@ describe('Needs a hand: place a whole pack (#2755)', () => {
       year: 2022,
       season: 1,
     });
+    // it runs on the server: the modal follows it to the outcome
+    await vi.waitFor(() =>
+      expect(toasts).toContain('Placed 12 episodes of “The Legend of Vox Machina”'),
+    );
+    expect(fetch.mock.calls.filter((c) => c[0] === '/api/video/import/31/place-pack').length).toBe(
+      2,
+    );
+    expect(doc.querySelector('[data-vimp-modal]')).toBeNull();
   });
 
   it('a single file is never offered as a pack', async () => {

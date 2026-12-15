@@ -598,25 +598,44 @@
         };
         var btn = $('[data-vimp-confirm]'); if (btn) { btn.disabled = true; btn.textContent = 'Placing…'; }
         r.placing = true;
+        function fail(msg) {
+            r.placing = false;
+            toast(msg || 'Couldn’t place the pack', 'error');
+            if (state.resolve === r && btn) { btn.disabled = false; btn.textContent = 'Place pack'; }
+            load();
+        }
         fetch('/api/video/import/' + r.item.id + '/place', {
             method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
             body: JSON.stringify(body),
         }).then(function (res) { return res.json().catch(function () { return null; }); })
             .then(function (d) {
-                r.placing = false;
-                if (d && d.success) {
+                if (!(d && d.success)) { fail(d && d.error); return; }
+                // it runs on the server: say so and follow it to the end
+                if (btn) btn.textContent = 'Placing the pack…';
+                watchPack(r, fail);
+            })
+            .catch(function () { fail(); });
+    }
+
+    // poll a whole-pack placement until it is done (#2755)
+    function watchPack(r, fail) {
+        var id = r.item.id;
+        function tick() {
+            fetch('/api/video/import/' + id + '/place-pack', { headers: { Accept: 'application/json' } })
+                .then(function (res) { return res.json().catch(function () { return null; }); })
+                .then(function (d) {
+                    if (d && d.state === 'running') { setTimeout(tick, 1500); return; }
+                    if (!(d && d.success)) { fail(d && d.error); return; }
+                    r.placing = false;
                     toast('Placed ' + d.imported + ' episode' + (d.imported === 1 ? '' : 's') + ' of “' +
                         r.picked.title + '”' + (d.failed ? ', ' + d.failed + ' couldn’t be placed' : ''), 'success');
-                    delete state.expanded[r.item.id]; closeResolve(); load();
-                } else {
-                    toast((d && d.error) || 'Couldn’t place the pack', 'error');
-                    if (btn) { btn.disabled = false; btn.textContent = 'Place pack'; }
-                }
-            })
-            .catch(function () {
-                r.placing = false; toast('Couldn’t place the pack', 'error');
-                if (btn) { btn.disabled = false; btn.textContent = 'Place pack'; }
-            });
+                    delete state.expanded[id];
+                    if (state.resolve === r) closeResolve();
+                    load();
+                })
+                .catch(function () { setTimeout(tick, 3000); });
+        }
+        tick();
     }
 
     function importPicked(r) {
