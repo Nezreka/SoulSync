@@ -270,6 +270,7 @@ This gives you an \`https://your-device.tailnet.ts.net\` address that satisfies 
 - Open the artist in the [Enhanced Library Manager](#lib-enhanced) and check the service match chips — a wrong Spotify or MusicBrainz link poisons everything downstream.
 - Manually search and link the correct ID, then run enrichment again.
 - A compilation track filed and tagged under an artist who isn't on it: an older build could store a compilation's "Various Artists" id on one real artist, and later compilations were found by it. The update takes that id off, gives those tracks back to their own artist, and runs Library Re-tag and Library Reorganize on just those files. The wrong tags and file names show up as findings on the Tools page; nothing is renamed until you apply them.
+- Downloads from a soundtrack renamed to one singer, or two artists with the same name that won't merge: an older build could store a cast's provider id (for example Deezer's "Mulan - Cast") on one of its singers, and every later download credited to the cast was renamed after them. A group credit (a cast, chorus or ensemble) is now never stored on or renamed to a person, and an id the same download gives another name is not kept. The update takes such an id off when the library can prove it: the provider's own name for it, from what it stored or, for two same-named artists the merge refused, by asking Deezer. The next duplicate merge then folds them. Files already tagged with the wrong name keep it until you fix the album artist and run Write Tags.
 
 ## Automation didn't fire
 

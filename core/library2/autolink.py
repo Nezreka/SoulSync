@@ -55,6 +55,69 @@ def _clean_provider_id(value: Any) -> Optional[str]:
     return text
 
 
+# where a track-like dict keeps its artist's provider id, beside its "artist"
+_ARTIST_ID_KEYS = ("artist_id", "source_artist_id", "spotify_artist_id", "deezer_artist_id",
+                   "itunes_artist_id", "tidal_artist_id")
+
+
+def _download_id_names(context: Any, provider_id: Optional[str], *,
+                       source: Optional[str] = None, limit: int = 4000) -> list:
+    """Every name a download context pairs ``provider_id`` with: artist dicts
+    (``{"name", "id"}`` and their provider_ids/external_ids), a track's own
+    ``artist`` with its ``artist_id``, and a download source's
+    ``_source_metadata`` artist id with the result's ``artist``. The Mulan
+    soundtrack's download carries the cast's Deezer id with "Mulan - Cast"
+    (the album credit and the Deezer result), so the same id on "Lea Salonga"
+    is the wrong pairing (#2762). Bounded walk, never raises."""
+    pid = _clean_provider_id(provider_id)
+    if not pid or not isinstance(context, dict):
+        return []
+    want_source = str(source or "").strip().lower()
+    names: list = []
+    seen = set()
+    stack: list = [(context, 0)]
+    visited = 0
+
+    def _held(value: Any) -> bool:
+        return value not in (None, "") and str(value).strip() == pid
+
+    while stack and visited < limit:
+        node, depth = stack.pop()
+        visited += 1
+        if isinstance(node, list):
+            if depth < 6:
+                stack.extend((item, depth + 1) for item in node[:200])
+            continue
+        if not isinstance(node, dict) or id(node) in seen:
+            continue
+        seen.add(id(node))
+        name = node.get("name")
+        if isinstance(name, str) and name.strip():
+            ids = [node.get("id")]
+            for bucket in ("provider_ids", "external_ids"):
+                held = node.get(bucket)
+                if isinstance(held, dict):
+                    ids += list(held.values())
+            if any(_held(v) for v in ids):
+                names.append(name.strip())
+        artist = next((node.get(k) for k in ("artist", "artist_name")
+                       if isinstance(node.get(k), str) and node.get(k).strip()), None)
+        if artist:
+            ids = [node.get(k) for k in _ARTIST_ID_KEYS]
+            meta = node.get("_source_metadata")
+            if isinstance(meta, dict):
+                meta_source = str(meta.get("source") or "").strip().lower()
+                if not want_source or not meta_source or meta_source == want_source:
+                    ids.append(meta.get("artist_id"))
+            if any(_held(v) for v in ids):
+                names.append(artist.strip())
+        if depth < 6:
+            for value in node.values():
+                if isinstance(value, (dict, list)):
+                    stack.append((value, depth + 1))
+    return list(dict.fromkeys(names))
+
+
 def _metadata_source(*values: Any) -> Optional[str]:
     for value in values:
         source = str(value or "").strip().lower()
@@ -261,13 +324,27 @@ def _conflicting_provider_id(row, namespace: Optional[str],
     return bool(held) and held != provider_id
 
 
+def _id_holder_fits(conn, name: str, artist_id: int) -> bool:
+    """a group credit ("Mulan - Cast") found by its id is only ever the artist
+    that is that credit: a person holding the id holds it by mistake (#2762)"""
+    from core.library2.artist_id_names import holder_fits_credit, is_ensemble_credit
+    if not is_ensemble_credit(name):
+        return True
+    row = conn.execute("SELECT name FROM lib2_artists WHERE id=?", (int(artist_id),)).fetchone()
+    return row is None or holder_fits_credit(conn, name, row[0])
+
+
 def _find_or_create_artist(conn, name: str, *, spotify_id: Optional[str] = None,
                            source: Optional[str] = None,
-                           create: bool = True) -> Optional[int]:
+                           create: bool = True,
+                           id_names: Any = ()) -> Optional[int]:
     """``create=False`` makes this a pure lookup: no id backfill, no INSERT,
     ``None`` when the artist has no catalogue row yet. ldp-02's discovery mode
     needs to ask "do we already have this artist?" on a plain GET without
-    turning a read into a write."""
+    turning a read into a write.
+
+    ``id_names``: every name the caller's download pairs ``spotify_id`` with.
+    the id is used (to find, to store) only when it is ``name``'s (#2762)."""
     # ID match first: cheap (indexed) and — unlike name matching — survives
     # name-spelling variants of the same provider identity (e.g. a kanji vs.
     # romaji release credit), the case G8's alias-awareness gap calls out.
@@ -278,11 +355,17 @@ def _find_or_create_artist(conn, name: str, *, spotify_id: Optional[str] = None,
         # "Various Artists" is a credit, never this artist's id (#2229)
         provider_id = namespace = None
     if provider_id:
+        # an id goes with its own name: one the download also pairs with
+        # another credit, or a cast's id on a person, is nobody's here (#2762)
+        from core.library2.artist_id_names import id_fits_name
+        if not id_fits_name(conn, name, namespace or source, provider_id, id_names):
+            provider_id = namespace = None
+    if provider_id:
         if namespace == "spotify":
             row = conn.execute(
                 "SELECT id FROM lib2_artists WHERE spotify_id = ? LIMIT 1",
                 (provider_id,)).fetchone()
-            if row:
+            if row and _id_holder_fits(conn, name, row["id"]):
                 return row["id"]
         elif namespace is not None:
             # A real qualified id wins over the old poisoned-column fallback.
@@ -305,13 +388,14 @@ def _find_or_create_artist(conn, name: str, *, spotify_id: Optional[str] = None,
                 )
             for candidate in conn.execute(*lookup):
                 ids = _row_external_ids(candidate["external_ids"])
-                if ids.get(namespace) == provider_id:
+                if ids.get(namespace) == provider_id and \
+                        _id_holder_fits(conn, name, candidate["id"]):
                     return candidate["id"]
             row = conn.execute(
                 "SELECT id FROM lib2_artists WHERE spotify_id = ? LIMIT 1",
                 (provider_id,),
             ).fetchone()
-            if row:
+            if row and _id_holder_fits(conn, name, row["id"]):
                 return row["id"]
         else:
             # Unknown namespaces may only hit the legacy poisoned column;
@@ -321,7 +405,7 @@ def _find_or_create_artist(conn, name: str, *, spotify_id: Optional[str] = None,
                 "SELECT id FROM lib2_artists WHERE spotify_id = ? LIMIT 1",
                 (provider_id,),
             ).fetchone()
-            if row:
+            if row and _id_holder_fits(conn, name, row["id"]):
                 return row["id"]
 
     key = normalize_name(name)
@@ -1164,16 +1248,21 @@ def link_download_into_library_v2(context: Dict[str, Any], *,
                 )
                 context_artist_id = (_clean_provider_id(source_ids.get("artist_id"))
                                      if same_artist else None)
+                chosen_artist_id = (
+                    qualified_artist_id
+                    or context_artist_id
+                    or _primary_artist_provider_id(ti)
+                    or None
+                ) if use_provider_ids else None
                 artist_id = _find_or_create_artist(
                     conn,
                     artist_name,
-                    spotify_id=(
-                        qualified_artist_id
-                        or context_artist_id
-                        or _primary_artist_provider_id(ti)
-                        or None
-                    ) if use_provider_ids else None,
+                    spotify_id=chosen_artist_id,
                     source=identity_source,
+                    # every name this download gives that id: the id is the
+                    # artist's only when they all are this artist (#2762)
+                    id_names=_download_id_names(context, chosen_artist_id,
+                                                source=identity_source),
                 )
                 if artist_id is None:
                     return None
