@@ -718,6 +718,11 @@ ACTIONS: list[dict] = [
      ]},
     {"type": "games_seeding_sweep", "label": "Games Seeding Sweep", "icon": "download", "scope": "games",
      "description": "Release completed game torrents (including extracted cartridge set packs) once they meet your seed ratio or seed time goals.", "available": True},
+    {"type": "games_clean_downloads", "label": "Clean Up Game Downloads", "icon": "check-square", "scope": "games",
+     "description": "Take finished game downloads off the Downloads list once they're older than a few days. A release that failed the check is kept hidden, so it's never grabbed again; a torrent still seeding stays.", "available": True,
+     "config_fields": [
+         {"key": "older_than_days", "type": "number", "label": "Older than (days)", "default": 7, "min": 0}
+     ]},
     {"type": "games_backup_saves", "label": "Backup Game Saves", "icon": "save", "scope": "games",
      "description": "Create timestamped server-side SRAM save backups for all games with save files.", "available": True},
     {"type": "games_audit_health", "label": "Games Library Health Audit", "icon": "tool", "scope": "games",

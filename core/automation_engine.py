@@ -634,6 +634,14 @@ SYSTEM_AUTOMATIONS = [
         'owned_by': 'games',
     },
     {
+        'name': 'Clean Up Game Downloads',
+        'trigger_type': 'schedule',
+        'trigger_config': {'interval': 6, 'unit': 'hours'},
+        'action_type': 'games_clean_downloads',
+        'initial_delay': 1500,
+        'owned_by': 'games',
+    },
+    {
         'name': 'Backup Game Saves',
         'trigger_type': 'daily_time',
         'trigger_config': {'time': '03:30'},

@@ -25,6 +25,7 @@ _locks: dict[str, threading.Lock] = {
     "wishlist": threading.Lock(),
     "wishlist_cleanup": threading.Lock(),
     "seeding": threading.Lock(),
+    "downloads_cleanup": threading.Lock(),
     "watchlist": threading.Lock(),
     "saves": threading.Lock(),
     "health": threading.Lock(),
@@ -137,6 +138,34 @@ def auto_games_seeding_sweep(config: Dict[str, Any], deps: AutomationDeps) -> Di
     finally:
         with _locks["seeding"]:
             _running["seeding"] = False
+
+
+def auto_games_clean_downloads(config: Dict[str, Any], deps: AutomationDeps) -> Dict[str, Any]:
+    """finished game downloads older than N days leave the Downloads list"""
+    automation_id = config.get("_automation_id")
+    with _locks["downloads_cleanup"]:
+        if _running["downloads_cleanup"]:
+            return {"status": "completed", "skipped": "already_running", "_manages_own_progress": True}
+        _running["downloads_cleanup"] = True
+    try:
+        try:
+            days = max(0, int(config.get("older_than_days", 7)))
+        except (TypeError, ValueError):
+            days = 7
+        res = _get_library().db.clean_finished_downloads(days)
+        n = res["removed"] + res["hidden"]
+        deps.update_progress(
+            automation_id, status="finished", progress=100, phase="Complete",
+            log_line=(
+                f"cleared {n} finished download(s) older than {days} day(s)"
+                if n else f"nothing finished more than {days} day(s) ago"
+            ),
+            log_type="success" if n else "info",
+        )
+        return {"status": "completed", **res, "_manages_own_progress": True}
+    finally:
+        with _locks["downloads_cleanup"]:
+            _running["downloads_cleanup"] = False
 
 
 def auto_games_scan_watchlist(config: Dict[str, Any], deps: AutomationDeps) -> Dict[str, Any]:

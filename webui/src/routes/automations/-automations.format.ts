@@ -366,6 +366,10 @@ const ACTION_SENTENCES: Record<string, Sentence> = {
       : `Checked ${plural(watches, 'watch')}, nothing new`;
   },
   // released
+  games_clean_downloads: (r) => {
+    const n = num(r.removed) + num(r.hidden);
+    return n ? `Cleared ${plural(n, 'finished download')}` : 'Nothing old enough to clear';
+  },
   games_seeding_sweep: (r) =>
     num(r.released)
       ? `Released ${plural(num(r.released), 'finished torrent')}`

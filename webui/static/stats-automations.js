@@ -2148,6 +2148,7 @@ const GAMES_HUB_REFERENCE = {
                 { type: 'games_clean_wishlist', label: 'Clean Up Games Wishlist', desc: 'Remove owned/fulfilled games (and optionally stale not-found rows) from wishlist.' },
                 { type: 'games_scan_watchlist', label: 'Scan Games Watchlist', desc: 'Match watched developers, publishers, series, scene & DAT rules and wishlist missing games.' },
                 { type: 'games_seeding_sweep', label: 'Games Seeding Sweep', desc: 'Release completed game torrents once seed ratio/time goals are reached.' },
+                { type: 'games_clean_downloads', label: 'Clean Up Game Downloads', desc: 'Take finished game downloads off the list after a few days (failed checks stay hidden so they are never grabbed again).' },
             ]
         },
         {
@@ -2216,7 +2217,7 @@ const _autoIcons = {
     sync_downloaded_playlists: '\uD83D\uDD04', run_duplicate_cleaner: '\uD83D\uDDC2\uFE0F',
     clear_quarantine: '\uD83D\uDDD1\uFE0F', library_cleanup: '\uD83D\uDDD1\uFE0F', cleanup_wishlist: '\uD83E\uDDF9',
     games_process_wishlist: '\uD83C\uDFAE', games_clean_wishlist: '\uD83E\uDDF9',
-    games_scan_watchlist: '\uD83D\uDC41\uFE0F', games_seeding_sweep: '\uD83C\uDF31',
+    games_scan_watchlist: '\uD83D\uDC41\uFE0F', games_seeding_sweep: '\uD83C\uDF31', games_clean_downloads: '\u2705',
     games_backup_saves: '\uD83D\uDCBE', games_audit_health: '\uD83D\uDEE1\uFE0F',
     games_download_verified: '\u2705', games_download_failed: '\u274C',
     games_rom_imported: '\uD83D\uDCE5', games_wishlist_processed: '\u2705',

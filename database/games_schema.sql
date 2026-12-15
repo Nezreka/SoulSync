@@ -198,7 +198,10 @@ CREATE TABLE IF NOT EXISTS game_downloads (
     adopted             INTEGER NOT NULL DEFAULT 0,
     created_at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     completed_at        TEXT,
-    updated_at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    updated_at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    -- 1: cleared from the Downloads list. a release that failed the check
+    -- stays as a cleared row, so it's never grabbed again
+    cleared             INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_game_downloads_status ON game_downloads (status);

@@ -53,7 +53,10 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 #      save wrote one; it was the newest, so the game started fresh) go
 # v11: game_owned_files.unchecked (an .rvz kept without a checksum check:
 #      DolphinTool isn't installed to read it).
-SCHEMA_VERSION = 11
+# v12: game_downloads.cleared (a finished download cleared from the list; a
+#      failed check is kept cleared, not deleted: it's what stops that release
+#      being grabbed again).
+SCHEMA_VERSION = 12
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
@@ -191,6 +194,10 @@ class GamesDatabase:
         }
         if "ref_key" not in dl_cols:
             conn.execute("ALTER TABLE game_downloads ADD COLUMN ref_key TEXT")
+        if "cleared" not in dl_cols:
+            conn.execute(
+                "ALTER TABLE game_downloads ADD COLUMN cleared INTEGER NOT NULL DEFAULT 0"
+            )
         game_cols = {
             row["name"]
             for row in conn.execute("PRAGMA table_info(games)").fetchall()
@@ -1123,7 +1130,7 @@ class GamesDatabase:
         system_code: str | None = None,
         limit: int = 200,
     ) -> list[dict]:
-        sql = f"{_DOWNLOAD_SELECT_SQL} WHERE 1=1"
+        sql = f"{_DOWNLOAD_SELECT_SQL} WHERE d.cleared = 0"
         params: list = []
         if status:
             sql += " AND d.status = ?"
@@ -1168,18 +1175,60 @@ class GamesDatabase:
         return row is not None
 
     def delete_download(self, download_id: int) -> bool:
+        """take a download off the list. one that failed the check is only
+        cleared (kept hidden): it's what stops that release being grabbed again"""
         with self.connect() as conn:
-            cur = conn.execute("DELETE FROM game_downloads WHERE id = ?", (int(download_id),))
+            cur = conn.execute(
+                "UPDATE game_downloads SET cleared = 1 WHERE id = ? AND status = 'hash_failed' "
+                "AND cleared = 0",
+                (int(download_id),),
+            )
+            if not cur.rowcount:
+                cur = conn.execute(
+                    "DELETE FROM game_downloads WHERE id = ? AND status != 'hash_failed'",
+                    (int(download_id),),
+                )
             conn.commit()
             return cur.rowcount > 0
 
     def clear_failed_downloads(self) -> int:
+        """Clear failed downloads from the list (a failed check is kept, hidden)."""
         with self.connect() as conn:
-            cur = conn.execute(
-                "DELETE FROM game_downloads WHERE status IN ('failed', 'hash_failed', 'cancelled')"
-            )
+            kept = conn.execute(
+                "UPDATE game_downloads SET cleared = 1 WHERE status = 'hash_failed' AND cleared = 0"
+            ).rowcount
+            gone = conn.execute(
+                "DELETE FROM game_downloads WHERE status IN ('failed', 'cancelled')"
+            ).rowcount
             conn.commit()
-            return int(cur.rowcount)
+            return int(kept) + int(gone)
+
+    def clean_finished_downloads(self, older_than_days: int = 7) -> dict:
+        """The cleanup automation: finished downloads older than N days leave
+        the list. done and failed ones are deleted; a failed check is kept,
+        hidden (so that release isn't grabbed again); a torrent still seeding
+        stays until the seeding sweep releases it. their old job rows go too."""
+        cutoff = f"-{max(0, int(older_than_days))} days"
+        with self.connect() as conn:
+            kept = conn.execute(
+                "UPDATE game_downloads SET cleared = 1 WHERE status = 'hash_failed' "
+                "AND cleared = 0 AND COALESCE(completed_at, updated_at) <= datetime('now', ?)",
+                (cutoff,),
+            ).rowcount
+            gone = conn.execute(
+                "DELETE FROM game_downloads WHERE status IN ('completed', 'failed', 'cancelled') "
+                "AND seeding_status != 'seeding' "
+                "AND COALESCE(completed_at, updated_at) <= datetime('now', ?)",
+                (cutoff,),
+            ).rowcount
+            jobs = conn.execute(
+                "DELETE FROM game_download_jobs WHERE created_at <= datetime('now', ?) "
+                "AND (download_id IS NULL OR download_id IN "
+                "(SELECT id FROM game_downloads WHERE cleared = 1))",
+                (cutoff,),
+            ).rowcount
+            conn.commit()
+        return {"removed": int(gone), "hidden": int(kept), "jobs_removed": int(jobs)}
 
     def record_download_job(
         self,
@@ -1264,7 +1313,7 @@ class GamesDatabase:
     def download_counts(self) -> dict:
         with self.connect() as conn:
             dl_rows = conn.execute(
-                "SELECT status, COUNT(*) AS n FROM game_downloads GROUP BY status"
+                "SELECT status, COUNT(*) AS n FROM game_downloads WHERE cleared = 0 GROUP BY status"
             ).fetchall()
             job_rows = conn.execute(
                 "SELECT job_type, status, COUNT(*) AS n FROM game_download_jobs GROUP BY job_type, status"

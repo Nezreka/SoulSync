@@ -76,6 +76,7 @@ from core.automation.handlers.video_run_repair import auto_video_run_repair_job
 from core.automation.handlers.games_automation import (
     auto_games_audit_health,
     auto_games_backup_saves,
+    auto_games_clean_downloads,
     auto_games_clean_wishlist,
     auto_games_process_wishlist,
     auto_games_scan_watchlist,
@@ -523,6 +524,11 @@ def register_all(deps: AutomationDeps) -> None:
         'games_seeding_sweep',
         lambda config: auto_games_seeding_sweep(config, deps),
         lambda: is_games_automation_running('seeding'),
+    )
+    engine.register_action_handler(
+        'games_clean_downloads',
+        lambda config: auto_games_clean_downloads(config, deps),
+        lambda: is_games_automation_running('downloads_cleanup'),
     )
     engine.register_action_handler(
         'games_scan_watchlist',

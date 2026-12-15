@@ -94,6 +94,7 @@ export const MAINTENANCE_ACTIONS = new Set([
   'video_reenrich_stale',
   'games_clean_wishlist',
   'games_seeding_sweep',
+  'games_clean_downloads',
   'games_backup_saves',
   'games_audit_health',
 ]);

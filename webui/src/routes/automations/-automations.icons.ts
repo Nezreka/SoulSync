@@ -77,6 +77,7 @@ export const AUTOMATION_ICONS: Record<string, string> = {
   games_clean_wishlist: '\uD83E\uDDF9',
   games_scan_watchlist: '\uD83D\uDC41\uFE0F',
   games_seeding_sweep: '\uD83C\uDF31',
+  games_clean_downloads: '\u2705',
   games_backup_saves: '\uD83D\uDCBE',
   games_audit_health: '\uD83D\uDEE1\uFE0F',
   games_download_verified: '\u2705',
