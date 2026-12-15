@@ -413,7 +413,7 @@ function GamesLibraryStrip({
   const subtitle = !hasFolder
     ? 'Set a Games library folder in Settings to file verified ROMs'
     : total > 0
-      ? `${owned.toLocaleString()} owned across ${sysCount} ${sysCount === 1 ? 'system' : 'systems'} · ${completenessPct(data?.totals.completeness ?? 0)} complete`
+      ? `${owned.toLocaleString()} owned across ${sysCount} ${sysCount === 1 ? 'system' : 'systems'}${(data?.totals.completeness ?? 0) >= 0.01 ? ` · ${completenessPct(data?.totals.completeness ?? 0)} complete` : ''}`
       : 'DAT catalogs ready — open Import to verify and file ROMs';
 
   return (
@@ -588,7 +588,13 @@ export function GamesDashboardPage() {
               {profileName ? (
                 <>
                   <span className="hello-greet-lead">{lead}, </span>
-                  <span className="hello-greet-name">
+                  {/* --name-len shrinks a long name to fit, never splitting it */}
+                  <span
+                    className="hello-greet-name"
+                    style={
+                      { '--name-len': profileName.length + (question ? 1 : 0) } as CSSProperties
+                    }
+                  >
                     {profileName}
                     {question ? '?' : null}
                   </span>

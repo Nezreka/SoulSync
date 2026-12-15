@@ -2848,6 +2848,13 @@ body.max-performance #dashboard-page.dash-room .dash-tile-sub::before {
     }
 }
 
+/* a long name shrinks to fit the hero's column instead of breaking mid-word */
+#dashboard-page.dash-room .hello-greet-name {
+    font-size: min(clamp(38px, 4.6vw, 56px), calc(30vw / (var(--name-len, 12) * 0.6)));
+    overflow-wrap: normal;
+    word-break: keep-all;
+}
+
 /* ── a phone: the name on one line, whatever its length ── */
 @media (max-width: 768px) {
     #dashboard-page.dash-room .hello-greet-name {
