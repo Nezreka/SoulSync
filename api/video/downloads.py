@@ -835,6 +835,12 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
         except Exception:   # noqa: BLE001 - filtering is an assist, never a 500
             blocked = blocked or frozenset()
             blocked_users = blocked_users or frozenset()
+    # a show with one season: a series search takes that season's pack as
+    # the whole show (Chernobyl.S01.COMPLETE)
+    only_season = None
+    if scope == "series" and isinstance(census, dict):
+        seasons = {k[0] for k in census if isinstance(k, tuple) and k and k[0] >= 1}
+        only_season = next(iter(seasons)) if len(seasons) == 1 else None
     results = []
     for hit in raw:
         parsed = parse_release(_parse_text(hit))
@@ -854,7 +860,8 @@ def _evaluate_hits(raw, profile, scope, want_season, want_episode, blocked=None,
                                    want_episode=hit_episode, size_gb=size_gb, want_year=want_year,
                                    want_title=want_title, want_date=want_date,
                                    want_absolute=want_absolute, seeders=seeders,
-                                   want_alt=want_alt, pack_episode_count=pack_episode_count)
+                                   want_alt=want_alt, pack_episode_count=pack_episode_count,
+                                   only_season=only_season)
         # Custom formats: matched formats ADD their (per-profile) score, ranked
         # right after quality; a summed score under the profile's floor
         # hard-rejects (Radarr's min custom format score). release_rank is the
