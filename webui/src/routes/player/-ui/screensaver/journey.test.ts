@@ -5,6 +5,8 @@ import { expect, it } from 'vitest';
 import plan from '../../../../../static/screensaver/journey.json';
 import {
   beaconSweep,
+  expressAt,
+  skyPass,
   streetFind,
   district,
   Journey,
@@ -16,6 +18,28 @@ import {
   solarHour,
 } from './journey';
 import { BUILTIN_SCENES, playbackImages, playbackScene } from './scenes';
+
+it('spaces four sky visitors across the lap and reserves the dragon for the railway', () => {
+  const seen = new Set<number>();
+  for (let t = 0; t < (plan.block * plan.route.length) / plan.speed; t++) {
+    const pass = skyPass(t);
+    if (!pass.visible) continue;
+    seen.add(pass.id);
+    if (pass.id === 3) expect(district(Math.floor((t * plan.speed) / plan.block))).toBe('highway');
+  }
+  expect(seen.size).toBe(plan.skyTraffic.length);
+});
+
+it('clears the viaduct before dispatching the next express', () => {
+  const { interval, speed } = plan.railway;
+  expect(expressAt(0).nose - expressAt(1).nose).toBe(speed);
+  expect(expressAt(interval).coaches).not.toBe(expressAt(0).coaches);
+  for (const next of [interval - 1, 2 * interval - 1]) {
+    const last = expressAt(next - 0.01);
+    expect(last.nose + 380 + 384 * last.coaches).toBeLessThan(0);
+    expect(expressAt(next).nose).toBe(plan.block);
+  }
+});
 
 it('leaves rooms steady between switches and limits dips to isolated lamps', () => {
   for (let key = 0; key < 30; key++) {

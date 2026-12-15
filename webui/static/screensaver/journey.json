@@ -48,8 +48,22 @@
     "curios.png",
     "mast.png",
     "cove.png",
-    "pasture.png"
+    "pasture.png",
+    "railway.png",
+    "tunnel.png",
+    "parks.png"
   ],
+  "parks": [[0,0,1774,350],[12,364,1750,281]],
+  "skyTraffic": [[14,683,509,165],[540,675,303,197],[850,689,385,177],[1244,656,518,206]],
+  "railway": {
+    "castle": [15, 0, 1738, 341],
+    "engine": [411, 346, 931, 201],
+    "coach": [383, 554, 1006, 190],
+    "arches": [56, 750, 1650, 136],
+    "track": 736,
+    "speed": 97,
+    "interval": 71
+  },
   "lanes": [
     {
       "width": 142,

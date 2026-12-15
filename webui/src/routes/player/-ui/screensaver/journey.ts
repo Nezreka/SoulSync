@@ -12,6 +12,22 @@ const mod = (x: number, n: number) => ((x % n) + n) % n;
 const wave = (x: number) => 0.5 + 0.5 * Math.sin(x);
 const hash = (i: number) => mod(Math.sin(i * 73.41 + 97) * 19373, 1);
 export const { route, block } = plan;
+export function skyPass(t: number) {
+  const turn = Math.floor(t / 60);
+  const id = [0, 2, 1, 0, 2, 1, 0, 2, 3, 1, 0, 2][mod(turn, 12)];
+  const duration = [29, 24, 51, 45][id];
+  const progress = (mod(t, 60) - 5) / duration;
+  return { id, progress, visible: progress >= 0 && progress <= 1 };
+}
+// Use district-local time so the timetable survives looping and seeking.
+export function expressAt(seconds: number) {
+  const { speed, interval } = plan.railway;
+  const phase = mod(seconds + 1, interval);
+  return {
+    nose: block - phase * speed,
+    coaches: mod(Math.floor((seconds + 1) / interval), 2) ? 3 : 5,
+  };
+}
 // Map the location's daylight to the renderer's 06–18 sky palette.
 export function solarHour(now: Date, report: LocalWeather | null) {
   if (report?.offset === undefined)
@@ -193,12 +209,14 @@ export class Journey {
     this.oval(x, y, 2.4, 2.4, hue);
   }
   person(x: number, y: number, i: number) {
-    const step = 3 + hash(i) * 6;
+    const walk = this.time * (3.1 + hash(i) * 0.4) + i;
+    const step = 8 * Math.sin(walk);
+    y -= 1.4 * Math.abs(Math.cos(walk));
     this.oval(x, y - 39, 5, 6, ink);
     this.path(ink, 10, x, y - 33, x + 1, y - 17);
     for (const d of [-1, 1]) {
       this.path(ink, 4, x, y - 17, x + d * step, y);
-      this.path(ink, 3, x, y - 31, x + d * 8, y - 19);
+      this.path(ink, 3, x, y - 31, x - d * step * 0.76, y - 19);
     }
   }
   city(
@@ -317,6 +335,7 @@ export class Journey {
     }
     c.globalAlpha = 1;
     this.migration(w, t);
+    this.skyTraffic(w, t);
     this.strips(scroll, w, true);
     for (let i = first - 1; i <= last + 1; i++) {
       const x = i * block - scroll,
@@ -334,12 +353,11 @@ export class Journey {
       if (
         report?.temperature &&
         report.condition &&
-        (zone === 'neighborhood' || zone === 'highway' || zone === 'downtown')
+        (zone === 'neighborhood' || zone === 'downtown')
       ) {
-        const bx =
-          i * block - scroll + (zone === 'neighborhood' ? 1390 : zone === 'highway' ? 2010 : 3225);
+        const bx = i * block - scroll + (zone === 'neighborhood' ? 1390 : 3225);
         if (bx > -160 && bx < w + 160)
-          this.weatherSign(bx, zone === 'highway' ? 440 : zone === 'downtown' ? 229 : 491, report);
+          this.weatherSign(bx, zone === 'downtown' ? 229 : 491, report);
       }
       if (district(i) === 'downtown')
         this.billboard(i * block - scroll + 1250, 365, Math.floor(i / route.length) * 3, 650);
@@ -350,7 +368,8 @@ export class Journey {
         d = district(i);
 
       if (d === 'highway') {
-        this.freeway(x, w);
+        this.railway(x, w);
+        if (report?.temperature && report.condition) this.weatherSign(x + 1180, 455, report);
         this.billboard(x + 570, 524, lap * 3 + 1, 947);
         this.billboard(x + 2890, 530, lap * 3 + 2, 947);
       }
@@ -375,6 +394,14 @@ export class Journey {
         }
       }
       if (d === 'beacon' || d === 'cruise') this.bridge(x, w);
+    }
+    // Adjacent parks remain visible after the district boundary scrolls out.
+    for (let i = first - 1; i <= last + 1; i++) {
+      const zone = district(i);
+      if (zone !== 'beacon' && zone !== 'cruise') continue;
+      const origin = i * block - scroll;
+      this.approach(origin, w, 1, zone === 'beacon' ? 0 : 1);
+      this.approach(origin + block, w, -1, zone === 'beacon' ? 1 : 0);
     }
     this.road(w, scroll);
     const target = streetFind(w, t, this.seed);
@@ -531,6 +558,68 @@ export class Journey {
   }
 
   // Each event gets an uninterrupted pass and then a quiet interval.
+  private skyTraffic(w: number, t: number) {
+    const { id, progress: p, visible } = skyPass(t);
+    if (!visible || !this.art.has('parks.png')) return;
+    const c = this.c;
+    const x = w + 310 - p * (w + 620);
+    const y =
+      [191, 114, 228, 246][id] +
+      [62, -108, 26, 88][id] * (p - 0.5) +
+      (id === 3 ? 33 * Math.sin(t * 0.48) : id === 2 ? 7 * Math.sin(t * 0.32) : 0);
+    c.save();
+    c.translate(x, y);
+    c.globalAlpha = this.weather === 'rain' ? 0.4 : 0.74;
+    const width = [118, 49, 184, 132][id];
+    if (id === 0) {
+      c.rotate(-0.035);
+      const trail = c.createLinearGradient(26, 0, 288, 0);
+      trail.addColorStop(0, '#fff4df61');
+      trail.addColorStop(1, '#ffffff00');
+      for (const dy of [2, 7]) this.path(trail, 0, 24, dy, 288, dy - 7, 288, dy + 3);
+    } else if (id === 1) c.rotate(t * 0.08);
+    else if (id === 2) c.rotate(Math.sin(t * 0.4) * 0.035);
+    else c.rotate(-0.22 * Math.cos(t * 0.48));
+    const rect = plan.skyTraffic[id];
+    if (id === 3) {
+      // Sweep jointed wings through a short beat, then hold a long glide.
+      const phase = mod(t, 6);
+      const beat =
+        phase < 3 ? Math.sin((phase * Math.PI * 4) / 3) * Math.sin((phase * Math.PI) / 3) : 0;
+      const wing = (far: boolean) => {
+        c.save();
+        c.translate(-13, 9);
+        const wrist = -23 + beat * 17;
+        const tip = -30 + beat * 29;
+        const reach = far ? 12 : 51;
+        c.beginPath();
+        c.moveTo(0, 0);
+        c.quadraticCurveTo(-2, wrist, reach, tip);
+        c.quadraticCurveTo(reach * 0.54, tip + 6, reach * 0.74, wrist + 8);
+        c.quadraticCurveTo(reach * 0.44, wrist + 3, reach * 0.51, wrist + 15);
+        c.quadraticCurveTo(12, wrist + 14, 8, 1);
+        c.closePath();
+        c.fillStyle = far ? '#211c39' : '#362751';
+        c.fill();
+        this.path('#594573', 0.85, 0, 0, 10, wrist + 6, reach, tip);
+        c.restore();
+      };
+      wing(true);
+      this.cutout('parks', [1244, 752, 518, 110], 0, 26, width);
+      wing(false);
+    } else this.cutout('parks', rect, 0, (width * rect[3]) / rect[2] / 2, width);
+    if (id === 0) {
+      this.glow(-47, 6, 13, '#fff9ccca');
+      if (mod(t, 2.3) < 0.16) this.glow(38, -12, 10, '#ff493fee');
+    } else if (id === 1) {
+      c.globalAlpha *= Math.pow(wave(t * 0.95), 12);
+      this.glow(11, -4, 29, '#efffffed');
+      this.path('#ffffff', 1, -4, -4, 26, -4);
+      this.path('#ffffff', 1, 11, -13, 11, 5);
+    } else if (id === 2) this.glow(-8, 33, 31, '#ffc28093');
+    c.restore();
+  }
+
   migration(w: number, t: number) {
     const period = 73,
       turn = Math.floor(t / period),
@@ -584,8 +673,14 @@ export class Journey {
       const shine = wave(a * 3 + t * 2);
       c.globalAlpha = 0.25 + shine * 0.6;
       const color = i % 4 ? '#71dce0' : '#ffd492';
-      this.oval(u, y, 8, 2.4, color);
-      this.path(color, 0, u - 6, y, u - 13, y - 3 * shine, u - 13, y + 3 * shine);
+      c.save();
+      c.translate(u, y);
+      c.rotate(0.45 * Math.cos(u * 0.004 + t * 0.45));
+      const tail = Math.sin(8 * t + i) * 2.1;
+      this.oval(0, 0, 8, 2.4, color);
+      this.path(color, 0, -6, 0, -13, tail - 3, -13, tail + 3);
+      this.oval(4, -0.4, 0.85, 0.85, ink);
+      c.restore();
       if (shine > 0.94) this.glow(u, y, 15, '#85faff91');
     }
     c.restore();
@@ -646,18 +741,34 @@ export class Journey {
       this.stamp('saturn', planet, 770, 1090);
       // Garden station and its tiny orbital service lights.
       const y = 545 + 62 * Math.sin(t / 41);
+      const satellites = (near: boolean) => {
+        for (let k = 0; k < 3; k++) {
+          const a = (k * tau) / 3 + t / 11;
+          if (Math.sin(a) >= 0 !== near) continue;
+          const b = x + 370 + 420 * Math.cos(a),
+            v = y + 117 * Math.sin(a);
+          c.globalAlpha = near ? 0.96 : 0.55;
+          for (let n = 1; n <= 7; n++) {
+            const past = a - n * 0.009;
+            this.oval(
+              x + 370 + 420 * Math.cos(past),
+              y + 117 * Math.sin(past),
+              2 - n * 0.18,
+              1.1,
+              '#94ebff66',
+            );
+          }
+          this.glow(b, v, near ? 27 : 17, '#85e7ffbc');
+          this.oval(b, v, near ? 4 : 2.8, 2.5, ice);
+        }
+      };
+      if (this.art.has('orbit.png')) satellites(false);
       c.globalAlpha = 0.86;
       if (!this.facade('orbit', x, y + 245, 740, 851, t)) {
         c.restore();
         return;
       }
-      for (let k = 0; k < 3; k++) {
-        const a = (k * tau) / 3 + t / 11,
-          b = x + 370 + 441 * Math.cos(a),
-          v = y + 179 * Math.sin(a);
-        this.glow(b, v, 23, '#85e7ffbc');
-        this.oval(b, v, 4, 3, ice);
-      }
+      satellites(true);
     }
     c.restore();
   }
@@ -894,12 +1005,44 @@ export class Journey {
         );
     }
   }
+  private approach(edge: number, w: number, side: number, id: number) {
+    const c = this.c;
+    if (edge < -1200 || edge > w + 1200 || !this.art.has('parks.png')) return;
+    c.save();
+    c.translate(edge, 0);
+    c.scale(side, 1);
+    this.cutout('parks', plan.parks[id], 325, 950, 1260);
+    const lamps =
+      id === 0
+        ? [
+            [-126, 837],
+            [355, 831],
+            [520, 829],
+            [858, 827],
+          ]
+        : [
+            [260, 847],
+            [378, 868],
+          ];
+    for (const [x, y] of lamps) {
+      this.glow(x, y, 36, '#ffbc6570');
+      this.glow(x, 936, 54, '#ffc07032');
+    }
+    if (this.weather !== 'rain' && this.weather !== 'snow') {
+      for (let k = 0; k < 22; k++) {
+        const a = this.time * 0.72 + k * 9;
+        c.globalAlpha = wave(a * 1.6) ** 3;
+        this.glow(k * 45 - 150 + 19 * Math.sin(a), 903 + 29 * Math.cos(a * 0.64), 6, '#f4ff98ed');
+      }
+    }
+    c.restore();
+  }
   bridge(x: number, w: number) {
-    this.box(x, 912, block, 7, ink);
-    for (let i = 0; i < block; i += 30) this.box(x + i, 918, 4, 33, ink);
-    for (const start of [x + 70, x + 2770]) {
-      const arch = (i: number) => 898 - 456 * Math.sin((Math.PI * i) / 48);
-      for (let i = 0; i < 48; i++) {
+    this.box(x + 580, 912, block - 1160, 7, ink);
+    for (let i = 600; i < block - 580; i += 30) this.box(x + i, 918, 4, 33, ink);
+    for (const start of [x + 780, x + 2460]) {
+      const arch = (i: number) => 898 - 392 * Math.sin((Math.PI * i) / 36);
+      for (let i = 0; i < 36; i++) {
         const u = start + i * 30,
           y = arch(i),
           end = arch(i + 1);
@@ -1038,26 +1181,125 @@ export class Journey {
     }
     for (const y of [903, 929]) this.box(x, y, block, 6, ink);
   }
-  freeway(x: number, w: number) {
-    for (let j = 0; j < 2; j++) {
-      const y = (i: number) => 692 + j * 54 + 100 * Math.cos(i / 470 + j * 3);
-      for (let i = 0; i < block; i += 45) {
-        const u = x + i;
-        if (u < -70 || u > w) continue;
-        if (i % 270 === 0) this.box(u, y(i), 28, 968 - y(i), ink);
-        this.path(ink, 33, u, y(i), u + 46, y(i + 45));
-        this.path('#807291', 6, u, y(i) - 14, u + 46, y(i + 45) - 14);
+  private railway(x: number, w: number) {
+    const sheet = this.art.get('railway.png');
+    if (!sheet) return;
+    const c = this.c,
+      rail = plan.railway;
+    const { track } = rail;
+    const seconds = -x / plan.speed;
+    const { nose, coaches } = expressAt(seconds);
+    c.save();
+    c.beginPath();
+    c.rect(x, 0, block, 949);
+    c.clip();
+    const hill = x + 2460 + Math.max(-620, Math.min(620, (seconds - 42) * 14));
+    c.globalAlpha = this.weather === 'rain' ? 0.56 : 0.8;
+    this.cutout('railway', rail.castle, hill, track - 90, 1370);
+    // Separate the distant ridge from the line with two wooded foothills.
+    c.globalAlpha = 0.91;
+    this.cutout('parks', plan.parks[1], hill, track + 15, 1780);
+    const cabin = x + 1640 + Math.max(-200, Math.min(200, (seconds - 42) * 6));
+    this.stamp('cove', cabin - 192, track + 6, 1030);
+    this.glow(cabin, track - 194, 31, '#ffb66155');
+    for (let j = 0; j < 10; j++) {
+      const age = mod(this.time + j * 0.8, 8);
+      c.globalAlpha = 0.35 * (1 - age / 8);
+      this.glow(
+        cabin + 19 + this.windSign * age * 7,
+        track - 221 - age * 12,
+        8 + age * 2,
+        '#ebd8eda0',
+      );
+    }
+    c.globalAlpha = 1;
+    for (let i = 0; i < 2; i++) {
+      const start = x + (i * block) / 2;
+      if (start > w || start + block / 2 < 0) continue;
+      const [sx, sy, sw, sh] = rail.arches;
+      c.drawImage(sheet, sx, sy, sw, sh, start, track, block / 2 + 0.5, 220);
+    }
+    this.box(x, track - 2, block, 3, '#272033');
+    this.box(x, track - 3, block, 1, '#e2b893');
+    const head = x + nose;
+    if (head < w && head + 380 + coaches * 384 > 0) {
+      const stack = head + 55;
+      // Each puff remains tied to its emission point as the engine rolls on.
+      const drift = (this.weather === 'wind' ? 43 : 12) * this.windSign;
+      for (let k = 22; k >= 0; k--) {
+        const birth = Math.floor(this.time * 4) - k;
+        const age = this.time - birth / 4;
+        const emitted = stack + rail.speed * age - x;
+        if (emitted > block - 445 || emitted < 445) continue;
+        const u = stack + (rail.speed + drift) * age;
+        if (u < -120 || u > w + 120) continue;
+        const v = track - 73 - 68 * Math.log1p(age * 1.55) - age * 6;
+        const r = 13 + age * (12 + hash(birth) * 7);
+        c.globalAlpha = 0.76 * (1 - ease(age / 5.5));
+        this.glow(u, v, r * 1.3, '#998da9ed');
+        for (let j = 0; j < 3; j++) {
+          const a = hash(birth * 5 + j) * tau + age * 0.4;
+          this.glow(
+            u + r * 0.42 * Math.cos(a),
+            v - r * 0.28 + r * 0.32 * Math.sin(a),
+            r * 0.8,
+            '#fff2e6ce',
+          );
+        }
       }
-      for (let k = 0; k < 92; k++) {
-        const d = k % 2 ? 1 : -1,
-          i = mod(k * 47 + this.time * 73 * d, block),
-          u = x + i,
-          v = y(i) - 23 + d * 5;
-        if (u < -30 || u > w + 30) continue;
-        this.box(u - 10, v - 7, 21, 10, '#251f37');
-        this.glow(u + d * 10, v, 13, d > 0 ? '#ff573eee' : '#fff3b9ee');
-        this.oval(u + d * 10, v, 3, 2, d > 0 ? pink : gold);
+      c.globalAlpha = 1;
+      this.box(head + 320, track - 14, coaches * 384, 5, ink);
+      this.cutout('railway', rail.engine, head + 178, track, 356);
+      const angle = (-this.time * rail.speed) / 15;
+      const pinX = head + 104 + 6 * Math.cos(angle),
+        pinY = track - 17 + 6 * Math.sin(angle);
+      this.path('#352337', 3.2, pinX, pinY, pinX + 77, pinY);
+      this.path('#cfad86', 1.4, pinX, pinY, pinX + 77, pinY);
+      for (const axle of [0, 38, 77]) this.oval(pinX + axle, pinY, 2, 2, '#deb977');
+      this.glow(head + 34, track - 59, 44, '#ffce7099');
+      this.oval(head + 34, track - 59, 3, 4, '#fff4c9');
+      for (let i = 0; i < coaches; i++) {
+        const center = head + 551 + i * 384;
+        if (center < -195 || center > w + 195) continue;
+        this.cutout('railway', rail.coach, center, track, 380);
+        this.glow(center + Math.sin(i * 41) * 103, track - 40, 51, '#ffb75145');
       }
+    }
+    c.restore();
+    // Keep the arch, lamps and far jamb in front. Cut away the near jamb
+    // at rail height and shade the rolling stock as it enters the bore.
+    const tunnel = this.art.get('tunnel.png');
+    if (!tunnel) return;
+    for (const side of [-1, 1]) {
+      const portal = side === 1 ? x + block - 494 : x + 494;
+      if (portal + Math.max(0, side * 680) < 0 || portal + Math.min(0, side * 680) > w) continue;
+      c.save();
+      c.translate(portal, track);
+      c.scale(side, 1);
+      c.drawImage(tunnel, 245, 610, 1290, 360, 30, -2, 650, 218);
+      c.save();
+      c.beginPath();
+      c.rect(0, -344, 680, 420);
+      c.moveTo(0, 1);
+      c.lineTo(0, -86);
+      c.lineTo(40, -86);
+      c.quadraticCurveTo(64, -106, 65, -67);
+      c.lineTo(65, 1);
+      c.closePath();
+      c.clip('evenodd');
+      c.drawImage(tunnel, 0, -344, 680, 420);
+      c.restore();
+      const shade = c.createLinearGradient(-18, 0, 65, 0);
+      shade.addColorStop(0, '#100d2900');
+      shade.addColorStop(0.68, '#100d2966');
+      shade.addColorStop(1, '#090819fd');
+      this.box(-18, -86, 83, 87, shade);
+      const proximity = ease(1 - Math.abs(head + 34 - portal) / 168);
+      c.globalAlpha = 0.45 + proximity * 0.55;
+      this.glow(21, -89, 32 + proximity * 38, '#ffc36d96');
+      c.globalAlpha = 1;
+      this.stamp('cove', -18, 225, 704);
+      c.restore();
     }
   }
   stamp(name: string, x: number, bottom: number, width: number) {
@@ -1084,9 +1326,15 @@ export class Journey {
       this.box(dx, -3, 10, base - y + 3, ink);
       this.box(dx + 2, 0, 2, base - y, '#634568');
     }
-    this.box(-170, -194, 340, 196, ink);
-    this.box(-165, -189, 330, 186, '#90687d');
-    this.box(-163, -187, 326, 182, '#20223f');
+    this.box(-179, -201, 358, 211, ink);
+    this.box(-176, -198, 352, 204, this.wash(-198, 6, '#e1b786', '#735166', '#b48a73'));
+    this.box(-173, -195, 346, 198, '#33273e');
+    this.box(-165, -189, 330, 186, '#dba86c');
+    this.box(-163, -187, 326, 182, this.wash(-187, -5, '#343658', '#16152e'));
+    for (const d of [-1, 1]) {
+      this.path('#201a30', 6, d * 103, 62, d * 166, 7);
+      for (let k = 0; k < 9; k++) this.oval(d * 170, -183 + k * 22, 1.7, 1.7, '#ffe2ac');
+    }
     if (banner) {
       const { image, title } = banner;
       const scale = Math.min(326 / image.width, 182 / image.height);
@@ -1098,16 +1346,22 @@ export class Journey {
         this.label(title, width / 2, -81, 23, 300 - width, '#ffe8da');
       } else {
         c.drawImage(image, -width / 2, -96 - height / 2, width, height);
-        this.box(-163, -87, 326, 82, this.wash(-87, -5, '#100d2900', '#100d29ec'));
+        this.box(-163, -110, 326, 105, this.wash(-110, -5, '#100d2900', '#100d29fd'));
+        this.label('CONTINUE WATCHING', 0, -51, 13, 258, gold);
         this.label(title, 0, -22, 23, 298, '#fff6df');
       }
     } else {
-      this.label('✦  SOUL CITY  ✦', 0, -103, 34, 290, gold);
-      this.label('NEXT EXIT', 0, -57, 21, 260, ice);
+      const rail = mod(slot, 3) === 1;
+      this.glow(0, -99, 130, rail ? '#df82743d' : '#4abcbf3b');
+      this.label(rail ? '✦   NIGHT LINE   ✦' : '✦   SOUL CITY   ✦', 0, -145, 16, 252, gold);
+      this.label(rail ? 'Starlight Express' : 'Moonlight Bay', 0, -88, 35, 297, '#fff1ce');
+      this.label(rail ? 'LAST TRAIN  •  MIDNIGHT' : 'SCENIC ROUTE   ↗', 0, -43, 17, 268, ice);
     }
     for (const dx of [-120, 0, 120]) {
-      this.box(dx - 17, -197, 34, 7, ink);
-      this.glow(dx, -186, 41, '#ffe0a143');
+      this.box(dx - 3, -216, 6, 18, ink);
+      this.path(ink, 0, dx - 13, -218, dx + 13, -218, dx + 20, -205, dx - 20, -205);
+      this.box(dx - 15, -205, 30, 3, '#ffe2af');
+      this.glow(dx, -201, 36, '#ffd5868b');
     }
     c.restore();
   }
@@ -1176,8 +1430,10 @@ export class Journey {
         d = district(Math.floor(k / 12)),
         fast = d === 'highway';
       if (d === 'downtown') {
-        this.person(x + 63, 962, k);
-        if (k % 2) this.person(x + 87, 964, k + 4);
+        const walk = mod(this.time * 22 + k * 75, 420);
+        const offset = walk < 210 ? walk : 420 - walk;
+        this.person(x + 39 + offset, 962, k);
+        if (k % 2) this.person(x + 63 + offset, 964, k + 4);
         const prop = ['sp-hotdog', 'sp-hydrant', 'sp-mailbox', 'sp-newsstand'][mod(k, 4)];
         if (k % 3 === 0) this.stamp(prop, x + 148, 965, [74, 21, 28, 68][mod(k, 4)]);
         for (let i = 0; i < 8; i++) this.box(x + 243 + 4 * i, 961, 2, 8, ink);
