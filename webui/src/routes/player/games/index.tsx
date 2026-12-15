@@ -19,6 +19,7 @@ import { CONSOLE_BRAND_RGB, ConsoleLogo, ConsoleWordmark } from '@/routes/games/
 
 import type { PlayerGame } from '../-player.api';
 
+import { ago } from '../-lib/format';
 import { remoteImage } from '../-lib/images';
 import { type RailCard } from '../-lib/rails';
 import { playerGamesCatalogQuery } from '../-player.api';
@@ -274,19 +275,30 @@ function PlayerGamesPage() {
 
   const recentCards = useMemo(() => games.slice(0, 24).map(gameRailCard), [games]);
 
-  const continueCards = useMemo<RailCard[]>(
-    () =>
-      continuePlaying.map((item) => ({
+  // wide cards, the game's own scene where it has one: where you were,
+  // when, and whether it picks up exactly there (Instant Resume)
+  const continueCards = useMemo<RailCard[]>(() => {
+    const byId = new Map(games.map((gm) => [gm.id, gm]));
+    return continuePlaying.map((item) => {
+      const game = byId.get(item.game_id);
+      const when = ago(item.last_played_at);
+      return {
         key: `gcont:${item.game_id}`,
         title: item.game_name,
-        subtitle: `${item.system.toUpperCase()}${item.has_instant_resume ? ' · Instant Resume' : ' · Battery Save'}`,
-        art: remoteImage(item.boxart_url),
+        subtitle: [
+          game?.system_name ?? item.system.toUpperCase(),
+          item.has_instant_resume ? 'Instant Resume' : 'In-game save',
+          when,
+        ]
+          .filter(Boolean)
+          .join(' · '),
+        art: remoteImage(game?.backdrop_url ?? item.boxart_url),
         href: `/player/games/play/${item.game_id}`,
-        shape: 'poster',
+        shape: 'wide',
         badge: item.has_instant_resume ? 'RESUME' : 'SAVED',
-      })),
-    [continuePlaying],
-  );
+      };
+    });
+  }, [continuePlaying, games]);
 
   if (!sections.games) return <NotPartOfProfile what="Games" />;
 
