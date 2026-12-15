@@ -194,7 +194,10 @@ export const chatApi = {
     ),
   /** the arcade's play-money bank on this machine */
   arcadeBank: () =>
-    call<{ balance: number }>(apiClient.get('chat/arcade/bank'), 'The bank did not answer'),
+    call<{ balance: number; allowance?: number }>(
+      apiClient.get('chat/arcade/bank'),
+      'The bank did not answer',
+    ),
   arcadeBankDelta: (delta: number) =>
     call<{ balance: number }>(
       apiClient.post('chat/arcade/bank', { json: { delta } }),

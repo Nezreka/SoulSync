@@ -59,6 +59,7 @@ import {
 } from './chat-arcade';
 import { BattleshipBoard } from './chat-arcade-battleship';
 import { Connect4Board, GomokuBoard, OthelloBoard } from './chat-arcade-grids';
+import { SlotMachine } from './chat-arcade-slots';
 import { ChatShareBrowser } from './chat-browse';
 import { ChatComposer, setDraft, type ChatComposerHandle } from './chat-composer';
 import { JukeboxBar, JukeboxPanel, JukeboxSearch } from './chat-jukebox';
@@ -1354,7 +1355,11 @@ export function ChatView(props: {
             )}
           </div>
           {arcOn ? (
-            <ArcadeView c={arcCtx} boards={ARC_BOARDS} />
+            <ArcadeView
+              c={arcCtx}
+              boards={ARC_BOARDS}
+              slots={<SlotMachine c={arcCtx} api={shareApi} />}
+            />
           ) : (
             <>
               {poll && isRoom && !state.search ? (

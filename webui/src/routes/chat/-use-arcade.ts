@@ -103,7 +103,7 @@ export function useArcade(o: {
   const [view, setView] = useState<ArcView | null>(null);
   const [stake, setStake] = useState(0);
   const [showCold, setShowCold] = useState(false);
-  const [bank, setBank] = useState<{ balance: number } | null>(null);
+  const [bank, setBank] = useState<{ balance: number; allowance?: number } | null>(null);
 
   const st: ArcState = useMemo(() => {
     if (!cg) return EMPTY_ARC;

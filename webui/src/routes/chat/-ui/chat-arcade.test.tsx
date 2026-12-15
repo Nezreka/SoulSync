@@ -340,3 +340,34 @@ describe('battleship', () => {
     );
   });
 });
+
+describe('slots', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('debits the stake, tumbles, then credits a win to the bank', async () => {
+    const api = renderAs('zed', []);
+    await openArcade();
+    fireEvent.click(screen.getByRole('button', { name: /Slots/ }));
+    expect(await screen.findByText('pull to play')).toBeTruthy();
+    // the reels land on three diamonds
+    const rand = vi.spyOn(Math, 'random').mockReturnValue(0.9999);
+    fireEvent.click(screen.getByRole('button', { name: 'Pull' }));
+    await waitFor(() => expect(api.arcadeBankDelta).toHaveBeenCalledWith(-25));
+    expect(await screen.findByText('+5,000', undefined, { timeout: 3000 })).toBeTruthy();
+    await waitFor(() => expect(api.arcadeBankDelta).toHaveBeenCalledWith(5000));
+    rand.mockRestore();
+    // back to the lobby from the head
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the Arcade' }));
+    expect(await screen.findByText('The Arcade')).toBeTruthy();
+  });
+
+  it("won't pull past what's in the bank", async () => {
+    const api = renderAs('zed', []);
+    api.arcadeBank.mockResolvedValue({ balance: 10 });
+    await openArcade();
+    fireEvent.click(screen.getByRole('button', { name: /Slots/ }));
+    await screen.findByText('10');
+    fireEvent.click(screen.getByRole('button', { name: 'Pull' }));
+    expect(api.arcadeBankDelta).not.toHaveBeenCalled();
+  });
+});
