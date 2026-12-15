@@ -12,7 +12,8 @@ from __future__ import annotations
 
 from flask import abort, send_file
 
-from core.permissions import signed_in
+from core.permissions import signed_in
+from core.connect.device_access import device_playback
 from utils.logging_config import get_logger
 
 logger = get_logger("games_api.art")
@@ -20,6 +21,7 @@ logger = get_logger("games_api.art")
 
 def register_routes(bp):
     @bp.route("/art/<key>", methods=["GET"])
+    @device_playback
     @signed_in
     def games_art(key: str):
         from . import _ART_KEY_RE, get_games_library

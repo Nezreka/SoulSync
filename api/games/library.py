@@ -23,7 +23,8 @@ from pathlib import Path
 
 from flask import jsonify, request
 
-from core.permissions import signed_in
+from core.permissions import signed_in
+from core.connect.device_access import device_playback
 from core.profile_context import admin_only
 from utils.logging_config import get_logger
 
@@ -458,6 +459,7 @@ def register_routes(bp):
         return jsonify(res)
 
     @bp.route("/favorites/<int:game_id>", methods=["POST"])
+    @device_playback
     @signed_in
     def games_favorite(game_id: int):
         """this profile's star on a game: {on}"""
@@ -618,6 +620,7 @@ def register_routes(bp):
         return jsonify(payload)
 
     @bp.route("/player/catalog", methods=["GET"])
+    @device_playback
     @signed_in
     def games_player_catalog():
         from core.profile_context import get_current_profile_id

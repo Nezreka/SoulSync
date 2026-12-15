@@ -8,7 +8,8 @@ from core.games.bios import BiosNotReadyError
 from core.games.clients import ClientCapabilityError
 from core.games.cores import CoreNotInstalledError
 from core.games.sessions import QUICK_ACTIONS, ConcurrencyLimitError, SessionPermissionError
-from core.permissions import signed_in
+from core.permissions import signed_in
+from core.connect.device_access import device_playback
 from core.profile_context import get_current_profile_id
 from utils.logging_config import get_logger
 
@@ -84,6 +85,7 @@ def _watch_rating_ok(lib, sess: dict) -> bool:
 
 def register_routes(bp):
     @bp.route("/sessions", methods=["GET"])
+    @device_playback
     @signed_in
     def games_sessions_list():
         from . import get_games_library, setup_gate
@@ -104,6 +106,7 @@ def register_routes(bp):
         })
 
     @bp.route("/sessions/start", methods=["POST"])
+    @device_playback
     @signed_in
     def games_session_start():
         from . import (
@@ -195,6 +198,7 @@ def register_routes(bp):
         }), 201
 
     @bp.route("/sessions/<session_id>", methods=["GET"])
+    @device_playback
     @signed_in
     def games_session_get(session_id: str):
         from . import get_games_library, setup_gate
@@ -212,6 +216,7 @@ def register_routes(bp):
         })
 
     @bp.route("/sessions/<session_id>/pause", methods=["POST"])
+    @device_playback
     @signed_in
     def games_session_pause(session_id: str):
         from . import get_games_library, setup_gate
@@ -229,6 +234,7 @@ def register_routes(bp):
             return jsonify({"error": str(exc)}), 404
 
     @bp.route("/sessions/<session_id>/park", methods=["POST"])
+    @device_playback
     @signed_in
     def games_session_park(session_id: str):
         from . import get_games_library, setup_gate
@@ -246,6 +252,7 @@ def register_routes(bp):
             return jsonify({"error": str(exc)}), 404
 
     @bp.route("/sessions/<session_id>/end", methods=["POST"])
+    @device_playback
     @signed_in
     def games_session_end(session_id: str):
         from . import get_games_library, setup_gate
@@ -263,6 +270,7 @@ def register_routes(bp):
             return jsonify({"error": str(exc)}), 404
 
     @bp.route("/sessions/<session_id>/disc", methods=["POST"])
+    @device_playback
     @signed_in
     def games_session_swap_disc(session_id: str):
         from . import get_games_library, json_object_body, setup_gate
@@ -311,6 +319,7 @@ def register_routes(bp):
         return jsonify(res)
 
     @bp.route("/sessions/<session_id>/save-state", methods=["POST"])
+    @device_playback
     @signed_in
     def games_session_save_state(session_id: str):
         from . import get_games_library, json_object_body, setup_gate
@@ -351,6 +360,7 @@ def register_routes(bp):
         }), 201
 
     @bp.route("/sessions/<session_id>/load-state", methods=["POST"])
+    @device_playback
     @signed_in
     def games_session_load_state(session_id: str):
         from . import get_games_library, json_object_body, setup_gate
@@ -384,6 +394,7 @@ def register_routes(bp):
         return jsonify({k: v for k, v in res.items() if k not in ("payload", "state")})
 
     @bp.route("/sessions/<session_id>/telemetry", methods=["POST"])
+    @device_playback
     @signed_in
     def games_session_telemetry(session_id: str):
         from . import get_games_library, json_object_body
@@ -419,6 +430,7 @@ def register_routes(bp):
         return jsonify({"session": public_session(sess)})
 
     @bp.route("/sessions/<session_id>/preflight/start", methods=["POST"])
+    @device_playback
     @signed_in
     def games_session_preflight_start(session_id: str):
         from . import get_games_library, json_object_body, setup_gate
@@ -512,6 +524,7 @@ def register_routes(bp):
 
     # ── Co-op & Spectating routes (§8, §10) ─────────────────────────────
     @bp.route("/sessions/<session_id>/coop/join", methods=["POST"])
+    @device_playback
     @signed_in
     def games_session_coop_join(session_id: str):
         from . import get_games_library, json_object_body, setup_gate
@@ -538,6 +551,7 @@ def register_routes(bp):
         return jsonify({"slot": res["slot"], "session": public_session(res["session"])})
 
     @bp.route("/sessions/<session_id>/coop/leave", methods=["POST"])
+    @device_playback
     @signed_in
     def games_session_coop_leave(session_id: str):
         from . import get_games_library, json_object_body, setup_gate
@@ -562,6 +576,7 @@ def register_routes(bp):
         return jsonify({"session": public_session(sess)})
 
     @bp.route("/sessions/<session_id>/watch/join", methods=["POST"])
+    @device_playback
     @signed_in
     def games_session_watch_join(session_id: str):
         from . import get_games_library, json_object_body, setup_gate
@@ -592,6 +607,7 @@ def register_routes(bp):
         return jsonify({**res, "session": public_session(res["session"])})
 
     @bp.route("/sessions/<session_id>/watch/leave", methods=["POST"])
+    @device_playback
     @signed_in
     def games_session_watch_leave(session_id: str):
         from . import get_games_library, json_object_body
@@ -608,6 +624,7 @@ def register_routes(bp):
         return jsonify({"session": public_session(sess)})
 
     @bp.route("/sessions/<session_id>/webrtc/ice-config", methods=["GET"])
+    @device_playback
     @signed_in
     def games_session_webrtc_config(session_id: str):
         from . import get_games_library
@@ -619,6 +636,7 @@ def register_routes(bp):
         return jsonify(cfg)
 
     @bp.route("/sessions/<session_id>/webrtc/offer", methods=["POST"])
+    @device_playback
     @signed_in
     def games_session_webrtc_offer(session_id: str):
         from . import get_games_library, json_object_body
@@ -640,6 +658,7 @@ def register_routes(bp):
         return jsonify(res), status_code
 
     @bp.route("/sessions/<session_id>/webrtc/ice", methods=["POST"])
+    @device_playback
     @signed_in
     def games_session_webrtc_ice(session_id: str):
         from . import get_games_library, json_object_body
@@ -658,6 +677,7 @@ def register_routes(bp):
         return jsonify(res)
 
     @bp.route("/sessions/<session_id>/hls/index.m3u8", methods=["GET"])
+    @device_playback
     @signed_in
     def games_session_hls_manifest(session_id: str):
         from . import get_games_library
@@ -670,6 +690,7 @@ def register_routes(bp):
         return resp
 
     @bp.route("/sessions/<session_id>/hls/<filename>", methods=["GET"])
+    @device_playback
     @signed_in
     def games_session_hls_segment(session_id: str, filename: str):
         from . import get_games_library
