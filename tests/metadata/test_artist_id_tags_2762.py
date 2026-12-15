@@ -199,3 +199,29 @@ def test_auto_import_keeps_a_search_results_id_only_for_its_own_artist():
     assert _same_artist("Machine Gun Kelly", "Machine Gun Kelly")
     assert not _same_artist("Mulan - Cast", "Lea Salonga")
     assert not _same_artist("", "Lea Salonga")
+
+
+def test_a_spelling_difference_keeps_the_id():
+    # spotify says "P!nk", the tag deezer's "Pink": no proof it is anyone else
+    pp = _pp({"SPOTIFY_ARTIST_ID": "sp-pink"}, names={"SPOTIFY_ARTIST_ID": "P!nk"})
+    assert S.drop_misfit_artist_id_tags(pp, _metadata("Pink"), {}) == []
+    pp = _pp({"DEEZER_ARTIST_ID": "dz-x"}, names={"DEEZER_ARTIST_ID": "Some Old Name"})
+    assert S.drop_misfit_artist_id_tags(pp, _metadata("Their New Name"), {}) == []
+
+
+def test_another_credited_artists_id_is_left_out():
+    # the album artist's id beside a guest's song on their album
+    pp = _pp({"DEEZER_ARTIST_ID": "dz-taylor"}, names={"DEEZER_ARTIST_ID": "Taylor Swift"})
+    meta = _metadata("Ed Sheeran", album_artist="Taylor Swift")
+    assert S.drop_misfit_artist_id_tags(pp, meta, {}) == ["DEEZER_ARTIST_ID"]
+
+
+def test_mgk_holding_machine_gun_kellys_id_fills_from_a_file():
+    from core.library.embedded_id_reconcile import reconcile_library
+    conn = _library()
+    conn.execute("UPDATE lib2_artists SET name='mgk', name_key='mgk' WHERE id=1")
+    conn.execute("INSERT INTO lib2_provider_credits(entity_type, entity_id, source, position, name, "
+                 "source_artist_id) VALUES ('track', 8, 'deezer', 0, 'Machine Gun Kelly', ?)", (MGK,))
+    conn.commit()
+    reconcile_library(conn, {"/m/honor.mp3": {"artist": "mgk", "deezer_artist_id": MGK}}.get)
+    assert _deezer_id(conn) == MGK

@@ -877,33 +877,47 @@ def _artist_id_tag_provider(tag: str) -> str:
 
 
 def drop_misfit_artist_id_tags(pp: dict, metadata: dict, context: Optional[dict]) -> list:
-    """A provider artist-id tag only when it is the id of an artist the file
-    names beside it: ARTIST for a track artist id, ALBUMARTIST for an album
-    artist id (#2762).
+    """A provider artist-id tag is left out (or swapped for the right id)
+    when it is provably someone else's than the artist the file names beside
+    it: ARTIST for a track artist id, ALBUMARTIST for an album artist id
+    (#2762).
 
     The Mulan soundtrack's songs were tagged ARTIST "Lea Salonga, ..." with
     DEEZER_ARTIST_ID 159582732, the track's main artist "Mulan - Cast": a file
     that told anything reading it the cast's id was hers. The names an id goes
     by are what the source said for it (``pp["id_tag_names"]``) and every name
-    the download pairs it with. When one isn't a credit of the tag beside it,
-    the id of the credited artist the source listed takes its place
-    (``pp["id_tag_choices"]``), else the tag is left out. A list-valued id
-    (musicbrainz' per-credit ids) was matched to the credits by name already.
-    Returns the tags changed."""
-    from core.library2.artist_id_names import download_id_names, id_names_fit_credits, names_agree
+    the download pairs it with. Proof that it's someone else's: one of them is
+    a production's group credit, or another artist this file or download
+    credits apart from the tag's. Then the credited artist's own id from the
+    source's credit list takes its place (``pp["id_tag_choices"]``), else the
+    tag is left out. A spelling difference ("P!nk" / "Pink") is no proof and
+    the id stays. A list-valued id (musicbrainz' per-credit ids) was matched
+    to the credits by name already. Returns the tags changed."""
+    from core.library2.artist_id_names import (
+        could_be,
+        download_id_names,
+        id_names_fit_credits,
+        is_ensemble_credit,
+        names_agree,
+    )
     tags = pp.get("id_tags") or {}
     known = pp.get("id_tag_names") or {}
     choices = pp.get("id_tag_choices") or {}
     swap = metadata.get("_library_names") if isinstance(metadata.get("_library_names"), dict) else {}
     track_credits = [metadata.get("artist")] + list(metadata.get("_artists_list") or [])
     album_credits = [metadata.get("album_artist")] + list(metadata.get("_album_artists_list") or [])
+    ctx_credits = []
+    _credit_list = (context or {}).get("_source_track_credits") if isinstance(context, dict) else None
+    if isinstance(_credit_list, dict):
+        ctx_credits = [a.get("name") for a in _credit_list.get("artists") or [] if isinstance(a, dict)]
     changed = []
     for tag in list(tags):
         provider = _artist_id_tag_provider(tag)
         value = tags.get(tag)
         if not provider or not isinstance(value, str) or not value.strip():
             continue
-        credits = [c for c in (album_credits if tag in _ALBUM_ARTIST_ID_TAGS else track_credits)
+        album_tag = tag in _ALBUM_ARTIST_ID_TAGS
+        credits = [c for c in (album_credits if album_tag else track_credits)
                    if isinstance(c, str) and c.strip()]
         if not credits:
             continue
@@ -911,16 +925,24 @@ def drop_misfit_artist_id_tags(pp: dict, metadata: dict, context: Optional[dict]
         names += download_id_names(context or {}, value.strip(), source=provider)
         if id_names_fit_credits(names, credits, library_names=swap):
             continue
+        others = [c for c in (track_credits if album_tag else album_credits) + ctx_credits
+                  + [n for _pid, n in choices.get(tag, ())]
+                  if isinstance(c, str) and c.strip()
+                  and not any(could_be(c, mine) for mine in credits)]
+        proof = next((n for n in names if is_ensemble_credit(n)
+                      or any(names_agree(n, other) for other in others)), None)
+        if not proof:
+            continue            # spelled another way: not proof, the id stays
         own = next((pid for pid, name in choices.get(tag, ())
                     if pid != value and any(names_agree(name, c) for c in credits)), None)
         if own:
             tags[tag] = own
-            logger.info("Metadata: %s %s is %s, not the file's %r: the credited artist's %s instead (#2762)",
-                        tag, value, names, credits[0], own)
+            logger.info("Metadata: %s %s is %r, not the file's %r: the credited artist's %s instead (#2762)",
+                        tag, value, proof, credits[0], own)
         else:
             tags.pop(tag, None)
-            logger.info("Metadata: %s %s is %s, not the file's %r: left out (#2762)",
-                        tag, value, names, credits[0])
+            logger.info("Metadata: %s %s is %r, not the file's %r: left out (#2762)",
+                        tag, value, proof, credits[0])
         changed.append(tag)
     return changed
 

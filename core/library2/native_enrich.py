@@ -2206,8 +2206,9 @@ def reconcile_unmapped_native_artists(
         # a provider id the provider names as someone else (#2762): off the
         # artist, so this run resolves them by name and the merge folds twins
         try:
-            from core.library2.artist_id_names import deezer_artist_name, heal_misnamed_artist_ids
-            misnamed = heal_misnamed_artist_ids(conn, fetch_name=deezer_artist_name)
+            from core.library2.artist_id_names import deezer_artist_name, sweep_heal
+            # the twin check each sweep, the full pass once a day
+            misnamed = sweep_heal(conn, fetch_name=deezer_artist_name)
             conn.commit()
             released["artist_ids"] = list(dict.fromkeys(
                 list(released.get("artist_ids") or []) + misnamed["artist_ids"]))

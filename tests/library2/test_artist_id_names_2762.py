@@ -35,8 +35,10 @@ ALBUM = "Mulan (Original Soundtrack)"
 @pytest.mark.parametrize("name", [
     "Mulan - Cast", "Mulan – Cast", "Hamilton - Original Broadway Cast",
     "Original Broadway Cast", "Original London Cast of Les Misérables",
-    "Cast of Glee", "The Cast of Rent", "Glee Cast", "Chorus - Mulan",
-    "Mulan - Chorus", "Hamilton Ensemble",
+    "Cast of Glee", "The Cast of Rent", "Chorus - Mulan", "Mulan - Chorus",
+    "Cast - Mulan", "Mulan Choir", "Coro - Mulan", "Les Misérables Original London Cast",
+    "Mamma Mia! The Movie Cast", "Hamilton Cast Recording", "Chorus - Beauty And the Beast",
+    'Original Broadway Cast of "Hamilton"', "The Chorus of Beauty and the Beast",
 ])
 def test_a_productions_group_credit_is_an_ensemble(name):
     assert is_ensemble_credit(name)
@@ -44,7 +46,11 @@ def test_a_productions_group_credit_is_an_ensemble(name):
 
 @pytest.mark.parametrize("name", [
     "Lea Salonga", "Donny Osmond", "Cast", "Outcast", "Broadcast", "The Chorus",
-    "Ensemble Modern", "Machine Gun Kelly", "",
+    "Ensemble Modern", "Machine Gun Kelly", "", "Hypnotic Brass Ensemble",
+    "Philip Glass Ensemble", "The Hilliard Ensemble", "Motor City Drum Ensemble",
+    "Beautiful Chorus", "Dawn Chorus", "The Frog Chorus", "Jav Cast", "Idina Menzel & Cast",
+    "Ray Conniff & His Orchestra & Chorus", "Zubin Mehta, Israel Philharmonic, Opera Chorus",
+    "Paul McCartney & The Frog Chorus", "Big Mouth Cast", "Podcast Ensemble", "The Outcast",
 ])
 def test_a_person_or_a_band_is_not(name):
     assert not is_ensemble_credit(name)
@@ -300,15 +306,20 @@ def test_the_heal_never_touches_an_unproven_id(db):
     conn.close()
 
 
-def test_the_heal_takes_it_off_a_person_sharing_it_with_the_cast_row(db):
+def test_the_heal_takes_it_off_a_person_sharing_it_with_its_named_artist(db):
     conn = _conn(db)
-    conn.execute("INSERT INTO lib2_artists (id, name, name_key, external_ids) "
-                 "VALUES (6, 'Mulan - Cast', 'mulan - cast', ?)", (json.dumps({"deezer": CAST}),))
-    conn.execute("DELETE FROM lib2_artists WHERE id=3")
+    conn.execute("DELETE FROM lib2_artists WHERE id IN (2, 3)")
+    conn.execute("INSERT INTO lib2_artists (id, name, name_key, external_ids) VALUES "
+                 "(6, 'Taylor Swift', 'taylor swift', ?), (7, 'Ed Sheeran', 'ed sheeran', ?)",
+                 (json.dumps({"deezer": "dz-taylor"}), json.dumps({"deezer": "dz-taylor"})))
+    conn.commit()
+    # nothing names the id: nothing proven, nothing touched
+    assert heal_misnamed_artist_ids(conn)["stripped"] == 0
+    _cached_artist(conn, "Taylor Swift", "dz-taylor")
     conn.commit()
     heal_misnamed_artist_ids(conn)
-    assert _ids(conn, 2) == {}
-    assert _ids(conn, 6) == {"deezer": CAST}
+    assert _ids(conn, 7) == {}
+    assert _ids(conn, 6) == {"deezer": "dz-taylor"}
     conn.close()
 
 
@@ -344,6 +355,12 @@ def test_a_soundtrack_retag_keeps_the_casts_id_off_the_singers_song(lib2):
     track = _seed_soundtrack(lib2, "Mulan - Cast", {"deezer": CAST}, "Donny Osmond", track_artist_column=True)
     data = retag.track_contexts(lib2, [track])[0]["db_data"]
     assert (data["known_source_ids"].get("deezer") or {}).get("artist") is None
+    # kept as the album artist's, for the album-artist refresh, never as a tag
+    assert data["known_source_ids"]["deezer"]["album_artist"] == CAST
+    from core.metadata.source import known_source_id_tags
+    from types import SimpleNamespace
+    cfg = SimpleNamespace(get=lambda key, default=None: default)
+    assert "DEEZER_ARTIST_ID" not in known_source_id_tags(data, cfg)
 
 
 def test_an_artists_own_album_retag_keeps_their_id(lib2):
@@ -351,3 +368,212 @@ def test_an_artists_own_album_retag_keeps_their_id(lib2):
     track = _seed_soundtrack(lib2, "Lea Salonga", {"deezer": LEA}, "Lea Salonga", track_artist_column=False)
     data = retag.track_contexts(lib2, [track])[0]["db_data"]
     assert data["known_source_ids"]["deezer"]["artist"] == LEA
+
+
+# --- review: a spelling is never proof ------------------------------------------------
+
+@pytest.mark.parametrize("held, cached", [
+    ("Adam Klein", "Adam Klein (3)"),              # discogs numbers its namesakes
+    ("Simon and Garfunkel", "Simon & Garfunkel"),
+    ("坂本龍一", "Ryuichi Sakamoto"),                 # no romanizer for japanese: unknown
+    ("Pink", "P!nk"),
+    ("JAY Z", "Jay-Z"),
+    ("Earth Wind & Fire", "Earth, Wind & Fire"),
+    ("Diddy", "Puff Daddy"),                         # a provider rename
+    ("Kesha", "Ke$ha"),
+])
+def test_twins_keep_an_id_spelled_another_way(db, held, cached):
+    conn = _conn(db)
+    conn.execute("DELETE FROM lib2_artists")
+    provider = "discogs" if "(3)" in cached else "deezer"
+    for artist_id, pid in ((11, "100"), (12, "200")):
+        conn.execute("INSERT INTO lib2_artists (id, name, name_key, external_ids) VALUES (?, ?, ?, ?)",
+                     (artist_id, held, held.casefold(), json.dumps({provider: pid})))
+    conn.execute("INSERT INTO metadata_cache_entities(source, entity_type, entity_id, name, raw_json) "
+                 "VALUES(?, 'artist', '100', ?, '{}')", (provider, cached))
+    conn.execute("INSERT INTO metadata_cache_entities(source, entity_type, entity_id, name, raw_json) "
+                 "VALUES(?, 'artist', '200', ?, '{}')", (provider, held))
+    conn.commit()
+    assert heal_misnamed_artist_ids(conn)["stripped"] == 0
+    assert _ids(conn, 11) == {provider: "100"}
+    conn.close()
+
+
+def test_a_cast_row_holding_the_singers_id_never_costs_her_it(db):
+    conn = _conn(db)
+    conn.execute("DELETE FROM lib2_artists WHERE id=2")
+    conn.execute("INSERT INTO lib2_artists (id, name, name_key, external_ids) "
+                 "VALUES (6, 'Mulan - Cast', 'mulan - cast', ?)", (json.dumps({"deezer": LEA}),))
+    _cached_artist(conn, "Lea Salonga", LEA)
+    conn.commit()
+    heal_misnamed_artist_ids(conn)
+    assert _ids(conn, 3) == {"deezer": LEA}
+    conn.close()
+
+
+def test_any_stored_name_that_is_theirs_settles_it(db):
+    conn = _conn(db)
+    conn.execute("INSERT INTO lib2_artists (id, name, name_key, external_ids) "
+                 "VALUES (7, 'Idina Menzel', 'idina menzel', ?)", (json.dumps({"deezer": "dz-idina"}),))
+    _cached_artist(conn, "Idina Menzel", "dz-idina")
+    _credit(conn, "Frozen - Cast", "dz-idina", entity_id=5)    # an old snapshot's billing
+    conn.commit()
+    heal_misnamed_artist_ids(conn)
+    assert _ids(conn, 7) == {"deezer": "dz-idina"}
+    conn.close()
+
+
+def test_a_longer_billing_of_the_same_act_is_theirs(db):
+    conn = _conn(db)
+    conn.execute("INSERT INTO lib2_artists (id, name, name_key, external_ids) VALUES "
+                 "(8, 'Percy Faith & His Orchestra', 'percy faith & his orchestra', ?)",
+                 (json.dumps({"deezer": "5766868"}),))
+    conn.execute("INSERT INTO lib2_artists (id, name, name_key, external_ids) VALUES "
+                 "(9, 'Percy Faith & His Orchestra', 'percy faith & his orchestra', ?)",
+                 (json.dumps({"deezer": "5766869"}),))
+    _cached_artist(conn, "Percy Faith & His Orchestra and Chorus", "5766868")
+    _cached_artist(conn, "Percy Faith & His Orchestra", "5766869")
+    conn.commit()
+    assert heal_misnamed_artist_ids(conn)["stripped"] == 0
+    conn.close()
+
+
+def test_a_cast_row_spelled_its_own_way_is_found_not_duplicated(lib2):
+    lib2.execute("INSERT INTO lib2_artists(name, name_key, sort_name, external_ids) VALUES("
+                 "'The Chorus of Beauty and the Beast', 'the chorus of beauty and the beast', "
+                 "'The Chorus of Beauty and the Beast', ?)", (json.dumps({"deezer": "dz-bab"}),))
+    holder = lib2.execute("SELECT id FROM lib2_artists WHERE external_ids LIKE '%dz-bab%'").fetchone()[0]
+    found = A._find_or_create_artist(lib2, "Chorus - Beauty And the Beast",
+                                     spotify_id="dz-bab", source="deezer")
+    assert found == holder
+    assert lib2.execute("SELECT COUNT(*) FROM lib2_artists WHERE external_ids LIKE '%dz-bab%'"
+                        ).fetchone()[0] == 1
+
+
+def test_a_collab_billing_is_the_artists_own_id(lib2):
+    assert id_fits_name(lib2, "Drake", "spotify", "sp-drake", ["Drake feat. Rihanna"])
+    assert id_fits_name(lib2, "Simon & Garfunkel", "deezer", "dz-sg", ["Simon and Garfunkel"])
+
+
+def test_only_deezer_ids_are_asked_and_an_answer_is_remembered(db, monkeypatch):
+    import core.library2.artist_id_names as M
+    monkeypatch.setattr(M, "_asked", {})
+    conn = _conn(db)
+    for artist_id, pid in ((21, "t-1"), (22, "t-2")):
+        conn.execute("INSERT INTO lib2_artists (id, name, name_key, external_ids) VALUES (?, 'Twin', 'twin', ?)",
+                     (artist_id, json.dumps({"tidal": pid})))
+    conn.commit()
+    asked = []
+
+    def fetch(provider, provider_id):
+        asked.append((provider, provider_id))
+        return None
+
+    heal_misnamed_artist_ids(conn, fetch_name=fetch)
+    assert [p for p, _ in asked] == ["deezer", "deezer"]       # Lea's pair, never tidal
+    heal_misnamed_artist_ids(conn, fetch_name=fetch)
+    assert len(asked) == 2                                     # remembered
+    conn.close()
+
+
+def test_a_stopped_run_writes_nothing(db):
+    conn = _conn(db)
+    _credit(conn, "Mulan - Cast", CAST)
+    conn.commit()
+    stats = heal_misnamed_artist_ids(conn, should_stop=lambda: True)
+    assert stats["stopped"] and stats["stripped"] == 0
+    assert _ids(conn, 2) == {"deezer": CAST}
+    conn.close()
+
+
+def test_the_sweep_runs_the_full_pass_once_a_day(db, monkeypatch):
+    import core.library2.artist_id_names as M
+    monkeypatch.setattr(M, "_last_full", {})
+    conn = _conn(db)
+    conn.execute("DELETE FROM lib2_artists WHERE id=3")        # no twin: only the full pass sees it
+    conn.commit()
+    M.sweep_heal(conn)
+    _cached_artist(conn, "Mulan - Cast", CAST)
+    conn.commit()
+    M.sweep_heal(conn)
+    assert _ids(conn, 2) == {"deezer": CAST}                   # not again today
+    monkeypatch.setattr(M, "_last_full", {})
+    M.sweep_heal(conn)
+    assert _ids(conn, 2) == {}
+    conn.close()
+
+
+def test_the_heal_gives_the_casts_tracks_back(db):
+    conn = _conn(db)
+    _credit(conn, "Mulan - Cast", CAST, entity_id=999)
+    conn.execute("INSERT INTO lib2_albums(id, primary_artist_id, title) VALUES (1, 2, 'Mulan (Original Soundtrack)')")
+    for track_id, title in ((1, "I'll Make a Man Out of You"), (2, "Reflection")):
+        conn.execute("INSERT INTO lib2_tracks(id, album_id, title) VALUES (?, 1, ?)", (track_id, title))
+        conn.execute("INSERT INTO lib2_track_artists(track_id, artist_id, role, position) "
+                     "VALUES (?, 2, 'primary', 0)", (track_id,))
+        conn.execute("INSERT INTO lib2_track_files(track_id, path) VALUES (?, ?)", (track_id, f"/m/{track_id}.mp3"))
+    # the cast's song: deezer credits the cast only. her song: deezer credits her
+    conn.execute("INSERT INTO lib2_provider_credits(entity_type, entity_id, source, position, name, "
+                 "source_artist_id) VALUES ('track', 1, 'deezer', 0, 'Mulan - Cast', ?)", (CAST,))
+    conn.execute("INSERT INTO lib2_provider_credits(entity_type, entity_id, source, position, name, "
+                 "source_artist_id) VALUES ('track', 2, 'deezer', 0, 'Mulan - Cast', ?)", (CAST,))
+    conn.execute("INSERT INTO lib2_provider_credits(entity_type, entity_id, source, position, name, "
+                 "source_artist_id) VALUES ('track', 2, 'deezer', 1, 'Lea Salonga', ?)", (LEA,))
+    conn.commit()
+    stats = heal_misnamed_artist_ids(conn)
+    conn.commit()
+    primary = dict(conn.execute(
+        "SELECT ta.track_id, a.name FROM lib2_track_artists ta JOIN lib2_artists a ON a.id=ta.artist_id "
+        "WHERE ta.role='primary'").fetchall())
+    assert primary == {1: "Mulan - Cast", 2: "Lea Salonga"}
+    assert (stats["tracks"], stats["tracks_left"], stats["files"]) == (1, 1, 1)
+    conn.close()
+
+
+def test_the_same_act_joined_another_way_shares_its_id(db):
+    # the live library: "Kick Bong, Squazoid" and "Kick Bong & Squazoid" both
+    # hold itunes 913136810, which itunes calls "Kick Bong & Squazoid"
+    conn = _conn(db)
+    conn.execute("INSERT INTO lib2_artists (id, name, name_key, external_ids) VALUES "
+                 "(31, 'Kick Bong, Squazoid', 'kick bong, squazoid', ?), "
+                 "(32, 'Kick Bong & Squazoid', 'kick bong & squazoid', ?)",
+                 (json.dumps({"itunes": "913136810"}), json.dumps({"itunes": "913136810"})))
+    _credit(conn, "Kick Bong & Squazoid", "913136810")
+    conn.execute("UPDATE lib2_provider_credits SET source='itunes' WHERE source_artist_id='913136810'")
+    conn.commit()
+    assert heal_misnamed_artist_ids(conn)["stripped"] == 0
+    assert _ids(conn, 31) == {"itunes": "913136810"}
+    conn.close()
+
+
+@pytest.mark.parametrize("a, b", [
+    ("Adam Klein (3)", "Adam Klein"),
+    ("Simon & Garfunkel", "Simon and Garfunkel"),
+    ("Florence + The Machine", "Florence and the Machine"),
+    ("P!nk", "Pink"),
+    ("Ke$ha", "Kesha"),
+    ("Jay-Z", "JAY Z"),
+    ("Earth, Wind & Fire", "Earth Wind & Fire"),
+    ('Original Broadway Cast of "Hamilton"', "Original Broadway Cast of Hamilton"),
+    ("Guns N\u2019 Roses", "Guns N' Roses"),
+])
+def test_spellings_of_one_name_agree(a, b):
+    from core.library2.artist_id_names import names_agree
+    assert names_agree(a, b) and names_agree(b, a)
+
+
+@pytest.mark.parametrize("a, b", [
+    ("Drake feat. Rihanna", "Drake"),                                       # a collab billing
+    ("Percy Faith & His Orchestra and Chorus", "Percy Faith & His Orchestra"),  # a longer billing
+    ("Kick Bong & Squazoid", "Kick Bong, Squazoid"),                        # joined another way
+])
+def test_a_billing_of_the_artist_could_be_them(a, b):
+    from core.library2.artist_id_names import could_be, names_agree
+    assert could_be(a, b) and not names_agree(a, b)
+
+
+def test_different_artists_dont_agree():
+    from core.library2.artist_id_names import could_be
+    assert not could_be("Mulan - Cast", "Lea Salonga")
+    assert not could_be("Taylor Swift", "Ed Sheeran")
+    assert not could_be("Adam Klein (3)", "Adam Kleinberg")

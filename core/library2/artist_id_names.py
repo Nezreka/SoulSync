@@ -9,69 +9,96 @@ second "Lea Salonga" row the merge refused, "deezer differs".
 
 #2229 kept a fixed list of "Various Artists" ids off artist rows. That can't
 cover this: every film and musical has its own cast entity and id. So the
-rule is about names:
+rule is about names, and about proof:
 
-  * an id goes with its own name. When the download itself pairs the id with
-    another name too (the album credit "Mulan - Cast"), it is not this
-    artist's id to keep (``id_fits_name``).
-  * a group credit (``is_ensemble_credit``: "<film> - Cast", "Original
-    Broadway Cast", "Cast of <X>", "Chorus - <film>", "<X> Ensemble") never
-    goes on, or renames to, an artist that isn't that credit.
-  * the heal (``heal_misnamed_artist_ids``) takes such an id back off a
-    library artist, only on proof: the provider's own name for the id, read
-    from what the library stored alongside it (the provider credit snapshots
-    and the metadata cache), or asked of the provider for a same-named pair
-    the merge refused. An id nothing names is never touched: "mgk" holding
-    Machine Gun Kelly's id is a library spelling (#2165), not a wrong id.
+  * a spelling difference is never proof. Providers rename artists, discogs
+    numbers its namesakes ("Adam Klein (3)"), one source writes "P!nk" and
+    another "Pink", a library keeps "mgk" or a kanji name. Those are
+    "unknown", and unknown leaves an id where it is.
+  * proof that an id is someone else's (``belongs_elsewhere``): the
+    provider's name for it is a production's group credit ("Mulan - Cast",
+    ``is_ensemble_credit``) and the artist isn't one; another library artist
+    called what the provider calls the id holds the same id; or one of the
+    provider's own credit lists names the id and this artist apart, each
+    with their own id.
+  * writers keep an id off an artist on that proof (``id_fits_name``), the
+    library-name step never renames a group credit to a person, and the heal
+    (``heal_misnamed_artist_ids``) takes such an id back off.
 """
 
 from __future__ import annotations
 
 import json
 import re
+import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Set
 
 from utils.logging_config import get_logger
 
 logger = get_logger("library2.artist_id_names")
 
-# a whole credit that names a production's cast, chorus or ensemble rather
-# than a person or a band. anchored on the separators and words sources use;
-# "Cast" alone (the britpop band) and "Outcast" are not one
+_DASH = r"[-\u2010-\u2015:]"
+_GROUP = r"(?:chorus|choir|coro|ensemble)"
+# a whole credit naming a production's cast, chorus or ensemble, never a
+# person or a band of its own: "<X> - Cast", "Cast - <X>", "Chorus - <X>",
+# "Original ... Cast", "Cast of <X>", "<X> Broadway Cast". a bare "<X>
+# Ensemble" or "<X> Chorus" is usually a band ("Philip Glass Ensemble",
+# "Dawn Chorus"), so the separator or a production word has to say it
 _ENSEMBLE_PATTERNS = tuple(re.compile(p, re.IGNORECASE) for p in (
-    # "Mulan - Cast", "Hamilton - Original Broadway Cast", "Frozen: Cast"
-    r"^.+?\s*[-‐-―:]\s*(?:the\s+)?(?:[\w'’.&]+\s+){0,4}cast(?:\s+recording)?$",
-    # "Original Broadway Cast", "Original London Cast of Les Mis"
-    r"^(?:the\s+)?original\b.*\bcast\b",
-    # "Cast of Glee", "The Cast of Rent"
+    rf"^.+?\s*{_DASH}\s*(?:the\s+)?(?:original\s+)?(?:[\w'\u2019.]+\s+){{0,3}}cast(?:\s+recording)?$",
+    rf"^cast\s*{_DASH}\s*.+",
+    rf"^(?:the\s+)?{_GROUP}\s*{_DASH}\s*.+",
+    r"^(?:the\s+)?(?:chorus|choir|coro)\s+(?:of|de|del|di)\b",
+    rf"^.+?\s*{_DASH}\s*(?:the\s+)?{_GROUP}$",
+    r"\boriginal\s+(?:[\w'\u2019.]+\s+){0,3}cast\b",
     r"^(?:the\s+)?cast\s+of\b",
-    # "Glee Cast", "Mamma Mia! The Movie Cast", "Hamilton Cast Recording"
-    r"^.+\s(?:the\s+)?(?:[\w'’.&]+\s+){0,3}cast(?:\s+recording)?$",
-    # "Chorus - Mulan", "Chorus of the Royal Opera"
-    r"^(?:the\s+)?chorus\s*(?:[-‐-―:]|\bof\b)",
-    # "Mulan - Chorus", "Mulan Chorus"
-    r"^.+?(?:\s*[-‐-―:]\s*|\s)(?:the\s+)?chorus$",
-    # "Mulan - Ensemble", "Hamilton Ensemble"
-    r"^.+?(?:\s*[-‐-―:]\s*|\s)(?:the\s+)?ensemble$",
+    r"\b(?:broadway|west\s+end|london|movie|film|motion\s+picture|musical|television|tv|"
+    r"series|stage|studio|touring|revival|ensemble)\s+cast\b",
+    r"\bcast\s+recording$",
+    r"^.+\s(?:children'?s\s+)?choir$",
 ))
 
 
 def is_ensemble_credit(name: Any) -> bool:
-    """True for a group credit of a production: "Mulan - Cast", "Original
-    Broadway Cast", "Cast of Glee", "Chorus - Mulan", "Hamilton Ensemble".
-    Never a single person, so never stored on, or renamed to, one."""
+    """True for a production's group credit: "Mulan - Cast", "Cast - Mulan",
+    "Original Broadway Cast", "Cast of Glee", "Chorus - Mulan", "Coro - X",
+    "Mulan Choir". Never a single person."""
     text = " ".join(str(name or "").split())
     if not text or len(text) > 200:
         return False
-    # one word ("Cast", "The Chorus") is a band's name, not a group credit
     if re.fullmatch(r"(?:the\s+)?\S+", text, re.IGNORECASE):
-        return False
+        return False            # one word ("Cast", "The Chorus") is a band
     return any(p.search(text) for p in _ENSEMBLE_PATTERNS)
 
 
 def _fold(name: Any) -> str:
     from core.text.normalize import artist_name_key
     return artist_name_key(str(name or ""))
+
+
+_DISCOGS_NUMBER = re.compile(r"\s\(\d+\)$")
+_AND = re.compile(r"\s*(?:&|\+|\band\b|\bet\b|\bund\b)\s*")
+
+
+def _keys(name: Any) -> Set[str]:
+    """every comparison spelling of a name: folded, accents and a leading
+    "The" off, discogs' namesake number off, quotes and punctuation out,
+    "&"/"and" one, spacing aside, "!" and "$" as themselves and as "i"/"s"
+    (P!nk, Ke$ha)"""
+    from core.text.normalize import credit_name_key
+    text = _DISCOGS_NUMBER.sub("", str(name or "").strip())
+    base = credit_name_key(text)
+    out: Set[str] = set()
+    for variant in (base, base.replace("!", "i").replace("$", "s")):
+        v = _AND.sub(" and ", variant)
+        v = re.sub(r"[^\w\s]", " ", v)
+        v = " ".join(v.split())
+        if v.startswith("the "):
+            v = v[4:]
+        if v:
+            out.add(v)
+            out.add(v.replace(" ", ""))
+    return out
 
 
 def _aliases_named(conn, name: Any) -> Set[str]:
@@ -97,21 +124,18 @@ def _aliases_named(conn, name: Any) -> Set[str]:
 
 
 def names_agree(provider_name: Any, artist_name: Any, conn=None) -> bool:
-    """Do the two names stand for one artist: the same folded name, the same
-    credit spelling aside ("The X" / accents), a latin spelling of a greek or
-    cyrillic name, or a musicbrainz alias the library stored for either."""
+    """Do the two names stand for one artist, spelling aside (``_keys``), in
+    latin and greek/cyrillic, or by a musicbrainz alias the library stored.
+    False is "not shown to agree", never "different"."""
     a, b = _fold(provider_name), _fold(artist_name)
     if not a or not b:
         return False
-    if a == b:
-        return True
-    from core.text.normalize import credit_name_key
-    if credit_name_key(str(provider_name)) == credit_name_key(str(artist_name)):
+    if a == b or _keys(provider_name) & _keys(artist_name):
         return True
     try:
         from core.text.cross_script import romanized_forms
-        if any(_fold(f) == b for f in romanized_forms(str(provider_name))) or \
-                any(_fold(f) == a for f in romanized_forms(str(artist_name))):
+        if any(_keys(f) & _keys(artist_name) for f in romanized_forms(str(provider_name))) or \
+                any(_keys(f) & _keys(provider_name) for f in romanized_forms(str(artist_name))):
             return True
     except Exception:  # noqa: BLE001,S110 - no romanizer, no cross-script match
         pass
@@ -119,6 +143,45 @@ def names_agree(provider_name: Any, artist_name: Any, conn=None) -> bool:
         if a in _aliases_named(conn, artist_name) or b in _aliases_named(conn, provider_name):
             return True
     return False
+
+
+def _leading_part(a: Any, b: Any) -> bool:
+    """one name is the other's start: "Percy Faith & His Orchestra" and
+    "Percy Faith & His Orchestra and Chorus". the same act, billed longer"""
+    for short in _keys(a):
+        for long_ in _keys(b):
+            if " " in short and long_.startswith(short + " "):
+                return True
+    for short in _keys(b):
+        for long_ in _keys(a):
+            if " " in short and long_.startswith(short + " "):
+                return True
+    return False
+
+
+def _segments(name: Any) -> List[str]:
+    from core.imports.collab_artist import credit_segments
+    text = str(name or "")
+    return [seg for seg in credit_segments(text) if seg and seg != text]
+
+
+def could_be(provider_name: Any, artist_name: Any, conn=None) -> bool:
+    """``names_agree``, or one billed inside the other: a collab string
+    ("Drake feat. Rihanna" for Drake), or a longer billing of the same act"""
+    if names_agree(provider_name, artist_name, conn):
+        return True
+    if any(names_agree(seg, artist_name, conn) for seg in _segments(provider_name)):
+        return True
+    if any(names_agree(provider_name, seg, conn) for seg in _segments(artist_name)):
+        return True
+    # the same artists joined another way: "Kick Bong, Squazoid" and
+    # "Kick Bong & Squazoid"
+    a_parts, b_parts = _segments(provider_name), _segments(artist_name)
+    if len(a_parts) > 1 and len(b_parts) > 1 and \
+            all(any(names_agree(x, y, conn) for y in b_parts) for x in a_parts) and \
+            all(any(names_agree(y, x, conn) for x in a_parts) for y in b_parts):
+        return True
+    return _leading_part(provider_name, artist_name)
 
 
 def stored_id_names(conn, provider: Any, provider_id: Any, *, limit: int = 20) -> List[str]:
@@ -151,37 +214,108 @@ def stored_id_names(conn, provider: Any, provider_id: Any, *, limit: int = 20) -
     return [n for n in dict.fromkeys(n.strip() for n in names) if n]
 
 
+# providers whose artist id has its own column; every other one lives in
+# external_ids under its name
+_COLUMN_IDS = {"spotify": "spotify_id", "musicbrainz": "musicbrainz_id"}
+# the providers this heal checks: the ones whose credit snapshots and cache
+# records name an artist id (each has an index on its id)
+_PROVIDERS = ("deezer", "spotify", "tidal", "discogs", "jiosaavn", "itunes", "qobuz", "amazon")
+
+
+def _holders_sql(provider: str) -> str:
+    if provider in _COLUMN_IDS:
+        return f"{_COLUMN_IDS[provider]} = ?"
+    from core.library2.provider_ids import external_id_sql
+    return f"{external_id_sql('external_ids', provider)} = ?"
+
+
+def _holders(conn, provider: str, provider_id: str) -> List[tuple]:
+    try:
+        return [(int(r[0]), str(r[1] or "")) for r in conn.execute(
+            f"SELECT id, name FROM lib2_artists WHERE {_holders_sql(provider)}",  # noqa: S608 - fixed map
+            (str(provider_id),))]
+    except Exception as exc:  # noqa: BLE001 - a provider without an index expression
+        logger.debug("holders of %s:%s not read: %s", provider, provider_id, exc)
+        return []
+
+
+def _credited_apart(conn, provider: str, provider_id: str, holder_name: str) -> Optional[str]:
+    """a provider credit list that names ``provider_id`` and, as another
+    entry with its own id, the holder: the provider says they are two"""
+    try:
+        rows = conn.execute(
+            "SELECT entity_type, entity_id, name FROM lib2_provider_credits "
+            "WHERE source = ? AND source_artist_id = ? LIMIT 20",
+            (provider, str(provider_id))).fetchall()
+        for entity_type, entity_id, id_name in rows:
+            for name, other_id in conn.execute(
+                    "SELECT name, source_artist_id FROM lib2_provider_credits "
+                    "WHERE entity_type = ? AND entity_id = ? AND source = ?",
+                    (entity_type, entity_id, provider)):
+                if other_id and str(other_id) != str(provider_id) and \
+                        names_agree(name, holder_name) and not could_be(id_name, holder_name):
+                    return str(id_name)
+    except Exception as exc:  # noqa: BLE001 - no snapshot table, no proof
+        logger.debug("credit lists for %s:%s not read: %s", provider, provider_id, exc)
+    return None
+
+
+def belongs_elsewhere(conn, holder_name: Any, provider: Any, provider_id: Any,
+                      names: Iterable[Any] = (), *, holder_id: Optional[int] = None,
+                      download_names: Iterable[Any] = ()) -> Optional[str]:
+    """The name of whoever ``provider_id`` is, when there is proof it isn't
+    the artist called ``holder_name``; None when it is theirs or unknown.
+
+    ``names``: what the provider calls the id (the names the library stored
+    or was told). Any of them the holder could be (spelling aside, billed
+    inside a collab, a longer billing) settles it as theirs. ``download_names``:
+    the names one download pairs the id with, where the wrong pairing is the
+    one that agrees; each is only weighed as possible proof.
+
+    Proof is a name that is a production's group credit while the holder
+    isn't one, another library artist so called holding the same id, or one
+    of the provider's credit lists naming the two apart."""
+    provider = str(provider or "").strip().lower()
+    names = [str(n).strip() for n in names or () if str(n or "").strip()]
+    download = [str(n).strip() for n in download_names or () if str(n or "").strip()]
+    holder_name = str(holder_name or "")
+    if not provider_id or not _fold(holder_name) or not (names or download):
+        return None
+    if any(could_be(n, holder_name, conn) for n in names):
+        return None
+    if is_ensemble_credit(holder_name):
+        return None             # a cast row holding a cast id, spelled its own way
+    candidates = names + [n for n in download if not could_be(n, holder_name, conn)]
+    for n in candidates:
+        if is_ensemble_credit(n):
+            return n
+    if conn is not None and provider and candidates:
+        for other_id, other_name in _holders(conn, provider, str(provider_id)):
+            if other_id != holder_id and any(names_agree(n, other_name, conn) for n in candidates) \
+                    and not names_agree(other_name, holder_name, conn):
+                return other_name
+        apart = _credited_apart(conn, provider, str(provider_id), holder_name)
+        if apart:
+            return apart
+    return None
+
+
 def id_fits_name(conn, name: Any, provider: Any, provider_id: Any,
-                 id_names: Iterable[Any] = (), *, strict_stored: bool = False) -> bool:
+                 id_names: Iterable[Any] = ()) -> bool:
     """May ``provider_id`` be stored on (or find) the artist called ``name``?
 
-    ``id_names`` are the names the same download pairs that id with: one of
-    them that is someone else means the download paired the id with the
-    wrong credit, and none of its pairings is trusted. The names the library
-    stored for the id count only for a group credit: a provider renames
-    artists, so an old spelling alone proves nothing, but a cast is never a
-    person. ``strict_stored``: for a gap-fill from a file's tags, where
-    leaving an id out only means a worker matches the artist by name later,
-    a stored name that is someone else's is enough."""
+    ``id_names`` are the names the same download pairs the id with, plus
+    the library's stored names for it. Only proof keeps it off
+    (``belongs_elsewhere``): a different spelling is no reason."""
     if not provider_id or not _fold(name):
         return True
-    for other in id_names or ():
-        if _fold(other) and not names_agree(other, name, conn):
-            logger.info("[Artist Id] %s id %s is %r in this download, not %r: not kept",
-                        provider or "provider", provider_id, str(other), str(name))
-            return False
-    if strict_stored:
-        stored = stored_id_names(conn, provider, provider_id)
-        if stored and not any(names_agree(other, name, conn) for other in stored):
-            logger.info("[Artist Id] %s id %s is %r to the provider, not %r: not kept",
-                        provider or "provider", provider_id, stored[0], str(name))
-            return False
-    if not is_ensemble_credit(name):
-        for other in stored_id_names(conn, provider, provider_id):
-            if is_ensemble_credit(other) and not names_agree(other, name, conn):
-                logger.info("[Artist Id] %s id %s is the group credit %r, not %r: not kept",
-                            provider or "provider", provider_id, other, str(name))
-                return False
+    whose = belongs_elsewhere(conn, name, provider, provider_id,
+                              stored_id_names(conn, provider, provider_id),
+                              download_names=id_names)
+    if whose:
+        logger.info("[Artist Id] %s id %s is %r, not %r: not kept",
+                    provider or "provider", provider_id, whose, str(name))
+        return False
     return True
 
 
@@ -250,31 +384,31 @@ def download_id_names(context: Any, provider_id: Optional[str], *,
 
 def id_names_fit_credits(id_names: Iterable[Any], credits: Iterable[Any], *,
                          library_names: Optional[Dict[str, str]] = None) -> bool:
-    """Is every name an artist id goes by one of ``credits`` (the names in
-    the tag it sits beside)? ``library_names`` ({folded source name: library
-    name}) counts the library's spelling of a credit as that credit: a tag
-    that says "mgk" keeps Machine Gun Kelly's id (#2165). No names: True,
-    nothing says otherwise."""
-    from core.imports.collab_artist import credit_segments
+    """Could every name an artist id goes by be one of ``credits`` (the names
+    in the tag it sits beside)? ``library_names`` ({folded source name:
+    library name}) counts the library's spelling of a credit as that credit:
+    a tag that says "mgk" keeps Machine Gun Kelly's id (#2165). No names:
+    True, nothing says otherwise."""
     pool: List[str] = []
     for credit in credits or ():
         if isinstance(credit, str) and credit.strip():
             pool.append(credit)
-            pool += [seg for seg in credit_segments(credit) if seg and seg != credit]
+            pool += _segments(credit)
     names = [str(n) for n in id_names or () if str(n or "").strip()]
     if not names:
         return True
     swap = library_names or {}
+
     def fits(name: str) -> bool:
         spellings = [name] + ([swap[_fold(name)]] if swap.get(_fold(name)) else [])
-        return any(names_agree(s, c) for s in spellings for c in pool)
+        return any(could_be(s, c) for s in spellings for c in pool)
 
     for name in names:
         if fits(name):
             continue
         # a duo the provider lists as one artist ("A & B") beside a tag
         # that credits each of them
-        parts = [seg for seg in credit_segments(name) if seg]
+        parts = _segments(name)
         if len(parts) > 1 and all(fits(part) for part in parts):
             continue
         return False
@@ -283,24 +417,27 @@ def id_names_fit_credits(id_names: Iterable[Any], credits: Iterable[Any], *,
 
 def holder_fits_credit(conn, credit: Any, holder_name: Any) -> bool:
     """May a group credit be found as (or renamed to) this library artist? A
-    cast or chorus credit only ever is the artist that is that credit."""
-    if not is_ensemble_credit(credit):
+    cast or chorus credit is only ever a group credit, however each source
+    spells it ("Chorus - Beauty And the Beast" / "The Chorus of Beauty and
+    the Beast"); never a person."""
+    if not is_ensemble_credit(credit) or is_ensemble_credit(holder_name):
         return True
-    return names_agree(credit, holder_name, conn)
+    return could_be(credit, holder_name, conn)
 
 
 # ---------------------------------------------------------------------------
 # the heal
 # ---------------------------------------------------------------------------
 
-# providers whose artist id has its own column; every other one lives in
-# external_ids under its name
-_COLUMN_IDS = {"spotify": "spotify_id", "musicbrainz": "musicbrainz_id"}
-# the providers this heal checks: the ones whose credit snapshots and cache
-# records name an artist id
-_PROVIDERS = ("deezer", "spotify", "tidal", "discogs", "jiosaavn", "itunes", "qobuz", "amazon")
-# how many provider lookups one run of the sweep may make
+# how many provider lookups one run of the sweep may make, and how long an
+# answer (or no answer) is remembered in this process
 FETCH_LIMIT = 25
+_ASKED_TTL = 24 * 3600.0
+_asked: Dict[tuple, float] = {}
+# the full pass (group credit ids, shared ids) runs at most this often from
+# the sweep; the twin check every time
+FULL_INTERVAL = 24 * 3600.0
+_last_full: Dict[str, float] = {}
 
 
 def _row_ids(spotify_id: Any, musicbrainz_id: Any, external_ids: Any) -> Dict[str, str]:
@@ -319,13 +456,6 @@ def _row_ids(spotify_id: Any, musicbrainz_id: Any, external_ids: Any) -> Dict[st
         if text:
             ids[provider] = text
     return {p: v for p, v in ids.items() if p in _PROVIDERS}
-
-
-def _holders_sql(provider: str) -> str:
-    if provider in _COLUMN_IDS:
-        return f"{_COLUMN_IDS[provider]} = ?"
-    from core.library2.provider_ids import external_id_sql
-    return f"{external_id_sql('external_ids', provider)} = ?"
 
 
 def _strip_id(conn, artist_id: int, provider: str) -> None:
@@ -347,13 +477,13 @@ def _locked(conn, artist_id: int) -> bool:
         return False
 
 
-def _ensemble_ids(conn) -> Dict[tuple, str]:
-    """``{(provider, id): group credit name}`` the library stored: credit
-    snapshots and cached provider artist records named like a cast or chorus.
-    One pass over each, filtered on the words in SQL first."""
-    words = ("%cast%", "%chorus%", "%ensemble%")
+def _ensemble_ids(conn) -> Set[tuple]:
+    """``{(provider, id)}`` the library stored a production group credit's
+    name for: credit snapshots and cached provider artist records. One pass
+    over each, filtered on the words in SQL first."""
+    words = ("%cast%", "%chorus%", "%choir%", "%coro%", "%ensemble%")
     like = " OR ".join("name LIKE ?" for _ in words)
-    out: Dict[tuple, str] = {}
+    out: Set[tuple] = set()
     queries = (
         f"SELECT DISTINCT source, source_artist_id, name FROM lib2_provider_credits "  # noqa: S608 - fixed text
         f"WHERE source_artist_id IS NOT NULL AND ({like})",
@@ -366,7 +496,7 @@ def _ensemble_ids(conn) -> Dict[tuple, str]:
                 provider = str(provider or "").strip().lower()
                 provider_id = str(provider_id or "").strip()
                 if provider in _PROVIDERS and provider_id and is_ensemble_credit(name):
-                    out.setdefault((provider, provider_id), str(name))
+                    out.add((provider, provider_id))
         except Exception as exc:  # noqa: BLE001 - a table this install lacks
             logger.debug("group credit ids not read: %s", exc)
     return out
@@ -388,136 +518,197 @@ def _twin_groups(conn) -> List[List[Any]]:
     return groups
 
 
+def _db_key(conn) -> str:
+    try:
+        return str(conn.execute("PRAGMA database_list").fetchone()[2] or "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def heal_misnamed_artist_ids(conn, *, fetch_name: Optional[Callable[[str, str], Optional[str]]] = None,
-                             fetch_limit: int = FETCH_LIMIT) -> Dict[str, Any]:
-    """Take a provider id back off a library artist the provider names as
-    someone else, on proof only.
+                             fetch_limit: int = FETCH_LIMIT, full: bool = True,
+                             should_stop: Optional[Callable[[], bool]] = None) -> Dict[str, Any]:
+    """Take a provider id back off a library artist on proof that it is
+    someone else's (``belongs_elsewhere``), never on a spelling difference.
 
-      * a group credit's id ("Mulan - Cast") on an artist that isn't that
-        credit: the name comes from the library's own credit snapshots or the
-        provider's cached record, or another library artist that is that
-        credit holds the same id.
-      * of two same-named artists the merge refuses ("deezer differs"), the
-        one whose id the provider calls something else, when the other's id
-        is the provider's name for them. ``fetch_name(provider, id)`` asks the
-        provider for an id the library stored no name for (at most
-        ``fetch_limit`` asks); without it only stored names count.
+      1. same-named twins the merge refuses over one provider's ids: each id
+         checked against what the provider calls it. ``fetch_name(provider,
+         id)`` asks Deezer about a deezer id the library stored no name for
+         (at most ``fetch_limit`` asks a run, each remembered for a day).
+      2. ``full`` only: every id the library knows as a production's group
+         credit, on whichever artist holds it.
+      3. ``full`` only: ids two library artists share.
 
-    An id nothing names, or one a lock holds, is left alone. Returns
-    ``{"stripped", "artist_ids"}``. The caller commits; the next duplicate
-    merge folds the twins."""
-    stats: Dict[str, Any] = {"stripped": 0, "artist_ids": []}
+    Everything is read first; the strips are written at the end in one go,
+    so the write lock is never held through the reads. A track the stripped
+    id had filed under the artist, whose own provider credits name the id's
+    artist and not them, goes back to that artist and its file is queued for
+    a findings-only Re-tag and Reorganize. ``should_stop`` is polled between
+    steps; a stopped run writes nothing. Returns ``{"stripped",
+    "artist_ids", "tracks", "files", "tracks_left", "stopped"}``; the caller
+    commits, and the next duplicate merge folds the twins."""
+    stats: Dict[str, Any] = {"stripped": 0, "artist_ids": [], "tracks": 0, "files": 0,
+                             "tracks_left": 0, "stopped": False}
     fetched = {"n": 0}
-    cache: Dict[tuple, List[str]] = {}
+    memo: Dict[tuple, List[str]] = {}
+    pending: Dict[tuple, tuple] = {}
+
+    def stop() -> bool:
+        if should_stop is not None and should_stop():
+            stats["stopped"] = True
+            return True
+        return False
 
     def names_for(provider: str, provider_id: str, *, ask: bool) -> List[str]:
         key = (provider, provider_id)
-        if key not in cache:
-            cache[key] = stored_id_names(conn, provider, provider_id)
-        if not cache[key] and ask and fetch_name is not None and fetched["n"] < fetch_limit:
+        if key not in memo:
+            memo[key] = stored_id_names(conn, provider, provider_id)
+        if (not memo[key] and ask and fetch_name is not None and provider == "deezer"
+                and fetched["n"] < fetch_limit
+                and time.monotonic() - _asked.get(key, -_ASKED_TTL) >= _ASKED_TTL):
             fetched["n"] += 1
+            _asked[key] = time.monotonic()
             try:
                 got = fetch_name(provider, provider_id)
             except Exception as exc:  # noqa: BLE001 - an unanswered ask proves nothing
                 logger.debug("provider name for %s:%s not fetched: %s", provider, provider_id, exc)
                 got = None
-            cache[key] = [str(got).strip()] if got and str(got).strip() else []
-        return cache[key]
+            memo[key] = [str(got).strip()] if got and str(got).strip() else []
+        return memo[key]
 
-    done: Set[tuple] = set()
-
-    def strip(artist_id: int, name: str, provider: str, provider_id: str, why: str) -> None:
-        if (artist_id, provider) in done or _locked(conn, artist_id):
+    def judge(holder_id: int, holder_name: str, provider: str, provider_id: str, *, ask: bool) -> None:
+        if (holder_id, provider) in pending:
             return
-        done.add((artist_id, provider))
-        _strip_id(conn, artist_id, provider)
-        stats["stripped"] += 1
-        if artist_id not in stats["artist_ids"]:
-            stats["artist_ids"].append(artist_id)
-        logger.info("[Artist Id] took %s id %s off %r (#%s): %s", provider, provider_id,
-                    name, artist_id, why)
+        whose = belongs_elsewhere(conn, holder_name, provider, provider_id,
+                                  names_for(provider, provider_id, ask=ask), holder_id=holder_id)
+        if whose:
+            pending[(holder_id, provider)] = (holder_name, provider_id, whose)
 
     # 1. same-named twins the merge refuses over one provider's ids
-    pending: List[tuple] = []
     for rows in _twin_groups(conn):
         held = {int(r[0]): (str(r[1] or ""), _row_ids(r[2], r[3], r[4])) for r in rows}
         for provider in _PROVIDERS:
             values = {aid: ids[provider] for aid, (_n, ids) in held.items() if ids.get(provider)}
             if len(set(values.values())) < 2:
                 continue
-            verdict: Dict[int, Optional[bool]] = {}
             for aid, provider_id in values.items():
-                name = held[aid][0]
-                found = names_for(provider, provider_id, ask=True)
-                if not found:
-                    verdict[aid] = None          # nothing names it: unknown
-                elif any(names_agree(n, name, conn) for n in found):
-                    verdict[aid] = True
-                else:
-                    verdict[aid] = False
-            if not any(v is True for v in verdict.values()):
-                continue                         # no id is proven theirs
-            for aid, ok in verdict.items():
-                if ok is False:
-                    names = names_for(provider, values[aid], ask=False)
-                    pending.append((aid, held[aid][0], provider, values[aid],
-                                    f"the provider calls it {names[0]!r}; a same-named "
-                                    f"artist holds their own {provider} id"))
+                judge(aid, held[aid][0], provider, provider_id, ask=True)
+    if stop():
+        return stats
 
-    # 2. a group credit's id on an artist that isn't that credit
-    for (provider, provider_id), credit in _ensemble_ids(conn).items():
-        try:
-            holders = conn.execute(
-                f"SELECT id, name FROM lib2_artists WHERE {_holders_sql(provider)}",  # noqa: S608 - fixed map
-                (provider_id,)).fetchall()
-        except Exception as exc:  # noqa: BLE001 - a provider without an index expression
-            logger.debug("holders of %s:%s not read: %s", provider, provider_id, exc)
-            continue
-        for holder_id, holder_name in holders:
-            name = str(holder_name or "")
-            if is_ensemble_credit(name) or names_agree(credit, name, conn):
+    if full:
+        # 2. a group credit's id, wherever it is held
+        for provider, provider_id in _ensemble_ids(conn):
+            for holder_id, holder_name in _holders(conn, provider, provider_id):
+                judge(holder_id, holder_name, provider, provider_id, ask=False)
+        if stop():
+            return stats
+        # 3. ids two library artists share
+        for provider in _PROVIDERS:
+            if stop():
+                return stats
+            try:
+                expr = _holders_sql(provider).replace(" = ?", "")
+                shared = conn.execute(
+                    f"SELECT {expr} FROM lib2_artists WHERE {expr} IS NOT NULL AND {expr} <> '' "  # noqa: S608 - fixed map
+                    f"GROUP BY {expr} HAVING COUNT(*) > 1").fetchall()
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("shared %s ids not read: %s", provider, exc)
                 continue
-            strip(int(holder_id), name, provider, provider_id,
-                  f"the provider calls it {credit!r}")
+            for (provider_id,) in shared:
+                for holder_id, holder_name in _holders(conn, provider, str(provider_id)):
+                    judge(holder_id, holder_name, provider, str(provider_id), ask=False)
 
-    # 3. a group credit row in the library sharing its id with a person
-    for provider in _PROVIDERS:
-        try:
-            sql = _holders_sql(provider).replace(" = ?", "")
-            shared = conn.execute(
-                f"SELECT {sql} AS pid FROM lib2_artists WHERE {sql} IS NOT NULL AND {sql} <> '' "  # noqa: S608 - fixed map
-                f"GROUP BY {sql} HAVING COUNT(*) > 1").fetchall()
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("shared %s ids not read: %s", provider, exc)
+    # every read done: the writes, together
+    relinks: List[tuple] = []
+    for (holder_id, provider), (holder_name, provider_id, whose) in pending.items():
+        if _locked(conn, holder_id):
             continue
-        for (provider_id,) in shared:
-            rows = conn.execute(
-                f"SELECT id, name FROM lib2_artists WHERE {_holders_sql(provider)}",  # noqa: S608 - fixed map
-                (provider_id,)).fetchall()
-            credits = [str(r[1]) for r in rows if is_ensemble_credit(r[1])]
-            if not credits:
-                continue
-            for holder_id, holder_name in rows:
-                name = str(holder_name or "")
-                if is_ensemble_credit(name) or any(names_agree(c, name, conn) for c in credits):
-                    continue
-                strip(int(holder_id), name, provider, str(provider_id),
-                      f"the library's {credits[0]!r} holds it")
-
-    # the twins' verdicts first, applied at the end: the provider asks
-    # happen before this pass writes anything, so no write waits on them
-    for aid, name, provider, provider_id, why in pending:
-        strip(aid, name, provider, provider_id, why)
+        _strip_id(conn, holder_id, provider)
+        stats["stripped"] += 1
+        if holder_id not in stats["artist_ids"]:
+            stats["artist_ids"].append(holder_id)
+        logger.info("[Artist Id] took %s id %s off %r (#%s): it is %r", provider, provider_id,
+                    holder_name, holder_id, whose)
+        relinks.append((holder_id, holder_name, provider, provider_id, whose))
+    moved: List[int] = []
+    for holder_id, holder_name, provider, provider_id, whose in relinks:
+        got, left = _relink_tracks(conn, holder_id, holder_name, provider, provider_id, whose)
+        moved += got
+        stats["tracks_left"] += left
+    stats["tracks"] = len(moved)
+    if moved:
+        from core.library2.various_artists_guard import queue_findings_followup
+        stats["files"] = queue_findings_followup(conn, moved, reason="misnamed_artist_id")
     if stats["stripped"]:
-        logger.info("[Artist Id] took %d provider ids off artists the provider names "
-                    "as someone else", stats["stripped"])
+        logger.info("[Artist Id] took %d provider ids off artists they aren't; %d tracks back "
+                    "to their own artist, %d left as they are", stats["stripped"],
+                    stats["tracks"], stats["tracks_left"])
+    return stats
+
+
+def _relink_tracks(conn, holder_id: int, holder_name: str, provider: str, provider_id: str,
+                   whose: str) -> tuple:
+    """the tracks filed under ``holder_id`` whose own provider credit list
+    names the stripped id's artist and not the holder: back to that artist.
+    ``(moved track ids, tracks of the holder left as they are)``"""
+    from core.library2 import locks
+    from core.library2.various_artists_guard import _artist_for
+    moved: List[int] = []
+    try:
+        tracks = [int(r[0]) for r in conn.execute(
+            "SELECT track_id FROM lib2_track_artists WHERE artist_id = ? AND role = 'primary'",
+            (int(holder_id),))]
+    except Exception:  # noqa: BLE001
+        return [], 0
+    left = 0
+    for track_id in tracks:
+        try:
+            credits = conn.execute(
+                "SELECT name, source_artist_id FROM lib2_provider_credits "
+                "WHERE entity_type = 'track' AND entity_id = ? AND source = ?",
+                (track_id, provider)).fetchall()
+        except Exception:  # noqa: BLE001
+            credits = []
+        names_id = any(str(pid or "") == str(provider_id) for _n, pid in credits)
+        names_holder = any(could_be(n, holder_name, conn) for n, _pid in credits)
+        if not names_id or names_holder or \
+                locks.blocks_track(track_id, "metadata", "Artist id name check", conn=conn):
+            left += 1
+            continue
+        target = _artist_for(conn, whose, {int(holder_id)})
+        if conn.execute("SELECT 1 FROM lib2_track_artists WHERE track_id=? AND artist_id=?",
+                        (track_id, target)).fetchone():
+            conn.execute("DELETE FROM lib2_track_artists WHERE track_id=? AND artist_id=?",
+                         (track_id, holder_id))
+            conn.execute("UPDATE lib2_track_artists SET role='primary' WHERE track_id=? AND artist_id=?",
+                         (track_id, target))
+        else:
+            conn.execute("UPDATE lib2_track_artists SET artist_id=? WHERE track_id=? AND artist_id=?",
+                         (target, track_id, holder_id))
+        moved.append(track_id)
+        logger.info("[Artist Id] track %s was filed under %r by %r's id; back to %r",
+                    track_id, holder_name, whose, whose)
+    return moved, left
+
+
+def sweep_heal(conn, *, fetch_name=None) -> Dict[str, Any]:
+    """the library sweep's run: the twin check every time, the full pass at
+    most once a day per database"""
+    key = _db_key(conn)
+    now = time.monotonic()
+    full = now - _last_full.get(key, -FULL_INTERVAL) >= FULL_INTERVAL
+    stats = heal_misnamed_artist_ids(conn, fetch_name=fetch_name, full=full)
+    if full and not stats.get("stopped"):
+        _last_full[key] = now
     return stats
 
 
 def deezer_artist_name(provider: str, provider_id: str) -> Optional[str]:
     """The provider's name for an artist id, for the sweep's lazy check.
-    Deezer only: its public api needs no account, and its client caches the
-    answer. None for every other provider, or when it can't be read."""
+    Deezer only: its public api needs no account, and its client keeps the
+    answer in the metadata cache, where the next sweep reads it without
+    asking. None for every other provider, or when it can't be read."""
     if provider != "deezer" or not str(provider_id or "").isdigit():
         return None
     from core.metadata import get_deezer_client
@@ -530,5 +721,6 @@ def deezer_artist_name(provider: str, provider_id: str) -> Optional[str]:
     return str(info.get("name") or "").strip() or None
 
 
-__all__ = ["FETCH_LIMIT", "deezer_artist_name", "download_id_names", "heal_misnamed_artist_ids", "holder_fits_credit",
-           "id_fits_name", "id_names_fit_credits", "is_ensemble_credit", "names_agree", "stored_id_names"]
+__all__ = ["FETCH_LIMIT", "belongs_elsewhere", "could_be", "deezer_artist_name", "download_id_names",
+           "heal_misnamed_artist_ids", "holder_fits_credit", "id_fits_name", "id_names_fit_credits",
+           "is_ensemble_credit", "names_agree", "stored_id_names", "sweep_heal"]

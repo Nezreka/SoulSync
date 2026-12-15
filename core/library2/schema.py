@@ -1944,9 +1944,11 @@ def run_library_v2_backfills(connection: Any, *, commit: bool = False,
         try:
             if not _done_once(cursor, "misnamed_artist_ids_v1"):
                 from core.library2.artist_id_names import heal_misnamed_artist_ids
-                stats["misnamed_artist_ids"] = heal_misnamed_artist_ids(connection)
-                _mark_done(cursor, "misnamed_artist_ids_v1")
-                _commit()
+                healed = heal_misnamed_artist_ids(connection, should_stop=_stopped)
+                stats["misnamed_artist_ids"] = healed
+                if not healed.get("stopped"):
+                    _mark_done(cursor, "misnamed_artist_ids_v1")
+                    _commit()
         except Exception as e:  # noqa: BLE001
             logger.error("Artist id name check failed (will retry next start): %s", e)
 

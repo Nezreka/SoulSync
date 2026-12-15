@@ -99,16 +99,17 @@ def _single_value(value: Any) -> Optional[str]:
 
 
 def _artist_id_fits(conn, artist_id: Any, service: str, value: str) -> bool:
-    """A file's artist-id tag fills a library artist only when the provider
-    calls that id by the artist's name, as far as the library knows (the
-    names it stored with the id). A file tagged before #2762 carries the
-    Mulan cast's Deezer id beside "Lea Salonga": read back, it put the cast's
-    id on her again. Leaving it out only means a worker matches her by name."""
+    """A file's artist-id tag fills a library artist unless the library can
+    prove the id is someone else's (``belongs_elsewhere``: the names it
+    stored with the id say a cast, or another artist holding it). A file
+    tagged before #2762 carries the Mulan cast's Deezer id beside "Lea
+    Salonga": read back, it put the cast's id on her again. A spelling
+    difference ("mgk" / "Machine Gun Kelly") is no reason to leave it out."""
     from core.library2.artist_id_names import id_fits_name
     row = conn.execute("SELECT name FROM lib2_artists WHERE id=?", (int(artist_id),)).fetchone()
     if row is None or not row[0]:
         return True
-    return id_fits_name(conn, row[0], service, value, strict_stored=True)
+    return id_fits_name(conn, row[0], service, value)
 
 
 @dataclass
