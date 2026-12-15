@@ -327,3 +327,23 @@
   text-align: left;
   cursor: pointer;
 }
+
+/* a phone (measured at 390px): the bar stays one line with auto-dj, and
+   with "♪ 2 listening" beside it the song box was 26px wide. the count
+   goes there; the box gets the room. the arcade's hero stacks its purse
+   under the words, which were squeezed to a word per line */
+@media (max-width: 640px) {
+  .jbxBar .jbxListeners {
+    display: none;
+  }
+
+  .arcHeroTop {
+    flex-direction: column;
+  }
+
+  /* the channel strip runs sideways on a phone: a game per row ran off
+     its edge. the arcade row stays; the games are in the lobby */
+  .arcSide .arcSideGame {
+    display: none;
+  }
+}

@@ -62,7 +62,7 @@ export function JukeboxBar({
   return (
     <div className={`chat-jbx-headbar ${styles.jbxBar}`}>
       <span className="chat-jbx-brand">♫ Jukebox</span>
-      <span className="chat-jbx-listeners">
+      <span className={`chat-jbx-listeners ${styles.jbxListeners}`}>
         {jb.view.tuned ? `♪ ${jb.view.tuned} listening` : ''}
       </span>
       {canSend ? (

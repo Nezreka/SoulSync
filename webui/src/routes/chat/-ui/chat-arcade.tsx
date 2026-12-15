@@ -80,7 +80,7 @@ export function ArcadeSidebar({
   const on = !!c.arc.view;
   const turns = myTurnCount(cg, c.arc.st, c.self);
   return (
-    <div>
+    <div className={styles.arcSide}>
       <button
         type="button"
         className={`chat-cat${closed ? ' chat-cat--closed' : ''}`}
@@ -113,7 +113,7 @@ export function ArcadeSidebar({
                   <button
                     key={g.id}
                     type="button"
-                    className={`chat-thread${c.arc.view?.game === g.id ? ' chat-thread--on' : ''}${mine ? ' chat-thread--turn' : ''}`}
+                    className={`chat-thread ${styles.arcSideGame}${c.arc.view?.game === g.id ? ' chat-thread--on' : ''}${mine ? ' chat-thread--turn' : ''}`}
                     title={label}
                     onClick={() => c.arc.open(g.id)}
                   >
@@ -490,7 +490,7 @@ export function ArcadeLobby({ c }: { c: ArcCtx }) {
   return (
     <div className="chat-arc-lobby">
       <div className="chat-arc-hero">
-        <div className="chat-arc-hero-top">
+        <div className={`chat-arc-hero-top ${styles.arcHeroTop}`}>
           <div>
             <div className="chat-arc-hero-title">The Arcade</div>
             <div className="chat-arc-hero-sub">
