@@ -1431,6 +1431,47 @@ class PlaylistSyncService:
             return []  # Clear so the wishlist loop below doesn't run
         return unmatched_tracks
 
+    def _big_wishlist_add_held(self, playlist, unmatched_tracks, db) -> bool:
+        """an automatic sync that would put more than wishlist.auto_sync_add_limit
+        (200) NEW songs on the wishlist stops and asks: a Favorite Tracks of
+        5000 went to someone's wishlist overnight. songs already on it don't
+        count, so a big playlist that's been wishlisted before keeps syncing.
+        a sync you start yourself is never held. 0 turns it off"""
+        from core.settings import config_manager
+        try:
+            limit = int(config_manager.get('wishlist.auto_sync_add_limit', 200) or 0)
+        except (TypeError, ValueError):
+            limit = 200
+        if limit <= 0 or len(unmatched_tracks) <= limit or db is None:
+            return False
+        ids = [str(m.spotify_track.id) for m in unmatched_tracks if getattr(m.spotify_track, 'id', None)]
+        known = 0
+        try:
+            with db._get_connection() as conn:
+                for i in range(0, len(ids), 500):
+                    chunk = ids[i:i + 500]
+                    known += conn.execute(
+                        f"SELECT COUNT(*) FROM wishlist_tracks WHERE spotify_track_id IN ({','.join('?' * len(chunk))})",
+                        chunk).fetchone()[0]
+        except Exception as exc:  # noqa: BLE001 - can't tell: don't hold it
+            logger.debug("wishlist add limit: couldn't count what's on it: %s", exc)
+            return False
+        new = len(unmatched_tracks) - known
+        if new <= limit:
+            return False
+        logger.warning(
+            "Sync of '%s' would add %d songs to the wishlist (limit %d): held. "
+            "sync it yourself to add them", playlist.name, new, limit)
+        try:
+            from core.runtime_state import add_activity_item
+            add_activity_item(
+                "", "Big wishlist add held",
+                f"Syncing '{playlist.name}' would add up to {new} songs to your wishlist. "
+                "Sync it yourself from Playlists to add them.", "Now")
+        except Exception:  # noqa: BLE001 - the log line above already says it
+            logger.debug("wishlist add limit: bell not rung", exc_info=True)
+        return True
+
     def _wishlist_unmatched(self, playlist, unmatched_tracks, *, add_to_wishlist=True) -> int:
         """put the tracks the library doesn't have on the wishlist, returns
         how many went on. a db write per track, so the sync runs this off the
@@ -1443,6 +1484,12 @@ class PlaylistSyncService:
             wishlist_service = get_wishlist_service()
 
             logger.info(f"Auto-adding {len(unmatched_tracks)} unmatched tracks to wishlist")
+
+            if add_to_wishlist and not _sync_user_initiated.get():
+                held = self._big_wishlist_add_held(
+                    playlist, unmatched_tracks, getattr(wishlist_service, 'database', None))
+                if held:
+                    return 0
 
             for match_result in unmatched_tracks:
                 spotify_track = match_result.spotify_track

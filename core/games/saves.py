@@ -30,6 +30,10 @@ from utils.logging_config import get_logger
 
 logger = get_logger("games_saves")
 
+#: where saves go when the games settings name no folder. a module value so
+#: the tests point it at a temp folder (they wrote into the repo's config/)
+DEFAULT_SAVES_DIR = "config/games_saves"
+
 INSURANCE_RING_SIZE = 3
 CORE_MISMATCH_TOAST = "Core updated — resumed from last in-game save"
 
@@ -75,7 +79,7 @@ class GamesSaveManager:
         if self._saves_dir is not None:
             return self._saves_dir
         configured = self.settings.saves_folder
-        return Path(configured) if configured else Path("config/games_saves")
+        return Path(configured) if configured else Path(DEFAULT_SAVES_DIR)
 
     # ── Durable SRAM ────────────────────────────────────────────────────
     def write_sram(self, profile_id: int, game_id: int, data: bytes) -> dict[str, Any]:

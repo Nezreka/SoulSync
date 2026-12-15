@@ -181,28 +181,45 @@ export function vdlSplitGroup(members: VdlDownload[]): {
  * one, else the newest. A cancelled episode grabbed again is one episode, not
  * one failed and one downloading (#2397). Every row still lists.
  */
-export function vdlTallyEpisodes(episodes: VdlDownload[]): VdlDownload[] {
+export function vdlTallyEpisodes(
+  episodes: VdlDownload[],
+  pack: VdlDownload | null = null,
+): VdlDownload[] {
   const rank = (d: VdlDownload) => (vdlIsActive(d.status) ? 2 : d.status === 'completed' ? 1 : 0);
+  // a live pack replaces the episodes that were cancelled or failed before it:
+  // they are not this season's failures any more (#2749)
+  const packLive = Boolean(pack && vdlIsActive(pack.status));
+  // import_failed is a file waiting for a hand, never replaced by the pack
+  const replaced = (d: VdlDownload) =>
+    packLive && (d.status === 'failed' || d.status === 'cancelled');
   const best = new Map<number, VdlDownload>();
   for (const d of episodes) {
+    if (replaced(d)) continue;
     const n = vdlParseCtx(d).episode;
     if (n == null) continue;
     const had = best.get(n);
     if (!had || rank(d) > rank(had)) best.set(n, d);
   }
   return episodes.filter((d) => {
+    if (replaced(d)) return false;
     const n = vdlParseCtx(d).episode;
     return n == null || best.get(n) === d;
   });
 }
 
 /**
- * The rows a group's body lists: its episodes, or the pack itself while it has
- * none, then any other packs of the season.
+ * The rows a group's body lists: the pack while it has no episodes or isn't
+ * done, then its episodes, then any other packs of the season.
+ *
+ * A finished pack's episodes are its own rows, so it steps back. One still
+ * downloading next to episodes grabbed before it (cancelled to take the pack
+ * instead) was listed nowhere: the season read as its cancelled episodes
+ * while the pack downloaded unseen (#2749).
  */
 export function vdlGroupRows(members: VdlDownload[]): VdlDownload[] {
   const { pack, episodes, otherPacks } = vdlSplitGroup(members);
-  return [...(episodes.length ? episodes : pack ? [pack] : []), ...otherPacks];
+  const head = pack && (!episodes.length || pack.status !== 'completed') ? [pack] : [];
+  return [...head, ...episodes, ...otherPacks];
 }
 
 /**

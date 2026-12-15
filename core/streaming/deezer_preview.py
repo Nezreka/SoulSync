@@ -36,6 +36,20 @@ def preview_track_id(track_data: dict) -> Optional[str]:
     return raw if raw.isdigit() else None
 
 
+def deezer_says_explicit(track: Optional[dict]) -> bool:
+    """deezer marks a song explicit (explicit_lyrics) or explicit / partly
+    explicit (explicit_content_lyrics 1 / 4). no flag is not explicit, the
+    way the library's own unknowns are allowed (api/content_guard.py)"""
+    if not isinstance(track, dict):
+        return False
+    if track.get("explicit_lyrics") is True:
+        return True
+    try:
+        return int(track.get("explicit_content_lyrics")) in (1, 4)
+    except (TypeError, ValueError):
+        return False
+
+
 def find_preview(deezer_client, artist_name: str, track_title: str) -> Optional[dict]:
     """a stream-search result for the song's deezer preview, or None.
 
@@ -70,6 +84,8 @@ def find_preview(deezer_client, artist_name: str, track_title: str) -> Optional[
         "queue_length": 0,
         "result_type": "track",
         "preview": True,
+        # a clean profile only hears a clip deezer doesn't mark explicit (#2752)
+        "explicit": deezer_says_explicit(hit),
     }
 
 

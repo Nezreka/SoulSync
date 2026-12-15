@@ -22,6 +22,9 @@ from core.connect import device_tokens as T  # noqa: E402
 
 # endpoint -> mark. the whole allow-list: add here only with the route
 OPTED_IN = {
+    # the apps' screensaver web view (its static files: /static/dist and
+    # /static/screensaver only, see test_the_screensaver_page_loads_whole)
+    "screensaver_embed": A.PLAYBACK,
     "devices.device_me": A.PICK,
     "devices.device_pick_list": A.PICK,
     "devices.device_pick_profile": A.PICK,

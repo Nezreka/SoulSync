@@ -1012,9 +1012,7 @@ class GamesAcquisition:
         self.db.update_download(download_id, {"status": "verifying", "progress": 100.0})
         system_id = self.db.system_id_for_code(system_code)
         if system_id is None:
-            return self._fail_and_retry(
-                download_id, f"No DAT catalog ingested for {system_code}", hash_failed=True
-            )
+            return self._no_catalog(download_id, system_code)
 
         from core.games.scan_filter import iter_rom_files
 
@@ -1326,6 +1324,42 @@ class GamesAcquisition:
             return f"Stuck in the peer's queue for {int(waited)} minutes"
         return f"No progress for {int(waited)} minutes"
 
+    def _drop_failed_torrent(self, download_id: int) -> None:
+        """a failed copy is never filed, so no seeding goal would ever release
+        it: it seeded in the client for good. it leaves the client with its
+        data (a torrent someone added by hand, adopted, keeps its files)"""
+        dl = self.db.get_download(download_id) or {}
+        ref = str(dl.get("client_ref") or "")
+        if dl.get("source") != "torrent" or not ref:
+            return
+        try:
+            removed = self._torrent_remover(ref, delete_files=not dl.get("adopted"), client_id=dl.get("client_id"))
+        except Exception as exc:  # noqa: BLE001 - cleanup never stops the retry
+            logger.warning("failed game torrent %s not removed from the client: %s", ref, exc)
+            return
+        if removed:
+            self.db.update_download(download_id, {"seeding_status": "released"})
+            logger.info("removed failed game torrent %s (%s) from the client", ref, dl.get("release_title"))
+
+    def _no_catalog(self, download_id: int, system_code: str) -> dict[str, Any]:
+        """no DAT catalog for the console, and it couldn't be fetched: the
+        file can't be checked, which says nothing about the file. it isn't a
+        failed copy, so no other source is tried (every good copy failed the
+        same way and the retries walked down to a PC remake). the download
+        waits with the reason; Retry checks it again once the catalog is in"""
+        reason = (f"No catalog for {system_code.upper()} yet, so this copy can't be checked. "
+                  "Sync the catalog (Games > Tools), then Retry.")
+        self.db.update_download(download_id, {
+            "status": "failed",
+            "error": reason,
+            "verification_status": "pending",
+            "verification_detail": reason,
+        })
+        dl = self.db.get_download(download_id) or {}
+        if dl.get("wishlist_id") is not None:
+            self.db.update_wishlist_item(dl["wishlist_id"], {"status": "wanted", "last_result": reason})
+        return {"outcome": "failed", "reason": reason, "download": self.db.get_download(download_id)}
+
     def _fail_and_retry(
         self, download_id: int, reason: str, *, hash_failed: bool
     ) -> dict[str, Any]:
@@ -1338,6 +1372,7 @@ class GamesAcquisition:
             patch["verification_status"] = "failed"
             patch["verification_detail"] = reason
         self.db.update_download(download_id, patch)
+        self._drop_failed_torrent(download_id)
         retry = self.retry_from_next_source(download_id)
         if retry.get("outcome") != "grabbed":
             # every source tried: that's the failure the trigger is for

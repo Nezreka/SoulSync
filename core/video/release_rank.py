@@ -78,6 +78,45 @@ def sort_ranked(rows: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return sorted(rows or [], key=rank_key, reverse=True)
 
 
+def scope_fit(parsed: Dict[str, Any], scope: Any, want_season: Any = None) -> Optional[int]:
+    """How well a release's shape answers a pack search, higher first (#2748).
+
+    a season search lists the season's packs and its single episodes
+    together, and a series search its complete packs. ranked by quality
+    alone, a REPACK or a language tag lifted one episode over the whole
+    season you asked for. so in a pack search the shape comes first, right
+    after meeting the profile: the pack you searched for, then a bigger pack
+    that holds it, then single episodes. None for a movie or episode search,
+    where every hit has the same shape."""
+    scope = str(scope or "").lower()
+    if scope not in ("season", "series"):
+        return None
+    parsed = parsed if isinstance(parsed, dict) else {}
+    series, season_pack = bool(parsed.get("is_series_pack")), bool(parsed.get("is_season_pack"))
+    if scope == "series":
+        return 2 if series else (1 if season_pack else 0)
+    try:
+        want = int(want_season) if want_season is not None else None
+    except (TypeError, ValueError):
+        want = None
+    if season_pack and (want is None or parsed.get("season") == want):
+        return 2
+    if series:
+        first, last = parsed.get("season"), parsed.get("season_end")
+        if want is None or first is None or (last is not None and first <= want <= last):
+            return 1
+    return 0
+
+
+def sort_by_scope(rows: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """sort_ranked, then the pack-search shape right after accepted: rows
+    carrying ``scope_fit`` (scope_fit above). Stable, so the ranking holds
+    within each shape."""
+    ranked = sort_ranked(rows)
+    return sorted(ranked, key=lambda r: (1 if r.get("accepted") else 0, int(r.get("scope_fit") or 0)),
+                  reverse=True)
+
+
 def judge(parsed: Dict[str, Any], name: Any, profile: Dict[str, Any],
           formats: Optional[List[Dict[str, Any]]], *, avail: Any = 0, size_bytes: Any = 0,
           **evaluate_kwargs: Any) -> Dict[str, Any]:
@@ -89,4 +128,5 @@ def judge(parsed: Dict[str, Any], name: Any, profile: Dict[str, Any],
     return verdict
 
 
-__all__ = ["GROUPS", "apply_formats", "rank_values", "rank_key", "sort_ranked", "judge"]
+__all__ = ["GROUPS", "apply_formats", "rank_values", "rank_key", "sort_ranked", "scope_fit",
+           "sort_by_scope", "judge"]

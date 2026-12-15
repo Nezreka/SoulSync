@@ -15,8 +15,12 @@ def automatic_search_queries(matching_engine: Any, track: Any) -> List[str]:
     """The matching engine's smart queries, then the legacy fallbacks: the
     title with the artist's first word, the bare title and the title without
     brackets, the last two only when distinctive enough to broadcast."""
+    from core.matching_engine import _collapse_spaced_characters
+
     artist_name = track.artists[0] if track.artists else None
-    track_name = track.name
+    # the fallbacks take a spaced title collapsed too, like the engine's own
+    # queries: spaced, slskd refuses it (#2352, #2758)
+    track_name = _collapse_spaced_characters(track.name) or track.name
 
     queries = list(matching_engine.generate_download_queries(track))
     if artist_name:

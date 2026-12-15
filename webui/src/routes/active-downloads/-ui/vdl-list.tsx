@@ -703,7 +703,7 @@ function VdlGroup({
   const rows = vdlGroupRows(members);
   const first = pack || members[0];
   const c0 = vdlParseCtx(first);
-  const counted = vdlTallyEpisodes(episodes);
+  const counted = vdlTallyEpisodes(episodes, pack);
   const total = counted.length;
   let done = 0;
   let act = 0;

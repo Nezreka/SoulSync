@@ -269,7 +269,7 @@ def names_other_title(parsed, want_title, want_year=None) -> bool:
 
 
 def _scope_ok(parsed, scope, want_season, want_episode, want_year=None, want_title=None,
-              want_date=None, want_absolute=None, want_alt=None):
+              want_date=None, want_absolute=None, want_alt=None, only_season=None):
     from core.video.release_parse import title_region_year
     """Validate a hit actually matches what was searched (Sonarr/Radarr-style): the
     TITLE must match the wanted film/show (not just be a substring — 'The Cloverfield
@@ -360,7 +360,11 @@ def _scope_ok(parsed, scope, want_season, want_episode, want_year=None, want_tit
             return None, "Wrong year (%s — wanted %s)" % (show_year, _as_year(want_year))
         return None, None
     if scope == "series":
-        if not parsed.get("is_series_pack"):
+        # a show with one season: its whole season IS the whole show
+        # ('Chernobyl.S01.COMPLETE' for Chernobyl)
+        whole_one = (only_season is not None and parsed.get("is_season_pack")
+                     and parsed.get("season") == only_season)
+        if not parsed.get("is_series_pack") and not whole_one:
             return None, "Not a complete-series pack"
         # Same show-identity gate: a year-tagged complete pack for the wrong show.
         show_year = title_region_year(parsed.get("title"))
@@ -373,14 +377,17 @@ def _scope_ok(parsed, scope, want_season, want_episode, want_year=None, want_tit
 def evaluate_release(parsed, profile, *, scope="movie", want_season=None,
                      want_episode=None, size_gb=None, want_year=None, want_title=None,
                      want_date=None, want_absolute=None, seeders=None, want_alt=None,
-                     pack_episode_count=None) -> dict:
+                     pack_episode_count=None, only_season=None) -> dict:
     """Judge a parsed search hit against the quality profile + the search scope.
 
     Returns ``{accepted, score, rejected, tier, quality_label}`` — ``accepted`` False
     means it's filtered out (``rejected`` says why); ``score`` ranks the keepers.
 
     ``seeders`` is the swarm health for TORRENT hits, and ``None`` for anything
-    without the concept (usenet, Soulseek) — those are never gated on it."""
+    without the concept (usenet, Soulseek) — those are never gated on it.
+
+    ``only_season`` is the show's one season when it has just one: a series
+    search then takes that season's pack as the whole show."""
     parsed = parsed if isinstance(parsed, dict) else {}
     profile = profile if isinstance(profile, dict) else {}
     res, source = parsed.get("resolution"), parsed.get("source")
@@ -441,7 +448,7 @@ def evaluate_release(parsed, profile, *, scope="movie", want_season=None,
     # 4) scope validation (episode vs season pack vs series pack; movie year match)
     if not rejected:
         _, scope_reason = _scope_ok(parsed, scope, want_season, want_episode, want_year, want_title,
-                                    want_date, want_absolute, want_alt)
+                                    want_date, want_absolute, want_alt, only_season)
         if scope_reason:
             rejected = scope_reason
 

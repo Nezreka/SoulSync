@@ -2029,7 +2029,7 @@ class MusicBrainzService:
             return None
         try:
             data = self.mb_client.get_artist(
-                mbid, includes=['aliases'], raise_on_error=True)
+                mbid, includes=['aliases', 'artist-rels'], raise_on_error=True)
         except Exception as e:
             logger.debug("resolve_artist_aliases: get_artist(%s) raised: %s", mbid, e)
             return None
@@ -2067,6 +2067,18 @@ class MusicBrainzService:
                 continue
             _add(entry.get('name'))
             _add(entry.get('sort-name'))
+
+        # the same person under another artist entry (#2757): musicbrainz
+        # links a person's performance names with "is person" ("performs
+        # as" / "performance name of"), not as aliases, so Lena Chappelle is
+        # a linked artist of Lena Raine. either direction is the same person;
+        # other relations (member of band) stay out
+        for rel in data.get('relations') or []:
+            if not isinstance(rel, dict) or rel.get('type') != 'is person':
+                continue
+            other = rel.get('artist')
+            if isinstance(other, dict):
+                _add(other.get('name'))
         return cleaned
 
     def resolve_artist_aliases_detailed(self, mbid: str) -> Optional[list]:

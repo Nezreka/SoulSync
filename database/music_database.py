@@ -3602,7 +3602,11 @@ class MusicDatabase:
                 for name, decl in (("curated", "INTEGER NOT NULL DEFAULT 0"),
                                    ("keep_removed", "INTEGER NOT NULL DEFAULT 0"),
                                    ("curated_hidden", "TEXT DEFAULT NULL"),
-                                   ("keep_server_edits", "INTEGER NOT NULL DEFAULT 0")):
+                                   ("keep_server_edits", "INTEGER NOT NULL DEFAULT 0"),
+                                   # in "sync all playlists": a mirror made on the
+                                   # way to something else (tidal's identify) is
+                                   # left out until its owner turns it on
+                                   ("auto_sync", "INTEGER NOT NULL DEFAULT 1")):
                     if name not in cols:
                         cursor.execute(f"ALTER TABLE mirrored_playlists ADD COLUMN {name} {decl}")
             cursor.execute("PRAGMA table_info(mirrored_playlist_tracks)")
@@ -18127,6 +18131,20 @@ class MusicDatabase:
             logger.error(f"Error adding track to wishlist: {e}")
             return self._wishlist_outcome("error", reason=str(e))
     
+    def wishlist_ids_from_mirror(self, mirror_id: int, profile_id: int = 1) -> List[str]:
+        """the wishlist songs a mirror's sync put there (its source_info says
+        auto_mirror_<id>, older rows the bare id), for "remove what this
+        playlist added"."""
+        keys = [f"auto_mirror_{int(mirror_id)}", str(int(mirror_id)), int(mirror_id)]
+        with self._get_connection() as conn:
+            rows = conn.execute(
+                "SELECT spotify_track_id FROM wishlist_tracks "
+                "WHERE profile_id = ? AND source_type = 'playlist' "
+                "AND json_valid(source_info) AND json_extract(source_info, '$.playlist_id') IN (?, ?, ?)",
+                (int(profile_id), *keys),
+            ).fetchall()
+        return [r[0] for r in rows]
+
     def remove_from_wishlist(self, spotify_track_id: str, profile_id: int = 1,
                              raise_on_error: bool = False) -> bool:
         """Remove a track from the wishlist (typically after successful download).
@@ -27946,8 +27964,8 @@ class MusicDatabase:
                         (source, source_playlist_id, name, description, owner,
                          image_url, track_count, profile_id, quality_profile_id,
                          source_skipped, is_request_list, auto_remove_fulfilled, upstream_playlist_id,
-                         source_image_url, custom_cover, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+                         source_image_url, custom_cover, auto_sync, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
                     ON CONFLICT(source, source_playlist_id, profile_id) DO UPDATE SET
                         name = excluded.name,
                         description = COALESCE(NULLIF(excluded.description, ''), mirrored_playlists.description),
@@ -28002,6 +28020,8 @@ class MusicDatabase:
                     kwargs.get('upstream_playlist_id'),
                     self._source_poster_url(kwargs.get('source_image_url') or kwargs.get('image_url')),
                     1 if kwargs.get('custom_cover') else 0,
+                    # a new mirror's; an existing one keeps its own choice
+                    0 if kwargs.get('auto_sync') is False else 1,
                     1 if quality_profile_id is not None else 0,
                     1 if 'source_skipped' in kwargs else 0,
                     1 if 'is_request_list' in kwargs else 0,
@@ -28805,6 +28825,7 @@ class MusicDatabase:
         curated: Optional[bool] = None,
         keep_removed: Optional[bool] = None,
         keep_server_edits: Optional[bool] = None,
+        auto_sync: Optional[bool] = None,
     ) -> str:
         """Atomically update the per-playlist download preferences.
 
@@ -28871,6 +28892,9 @@ class MusicDatabase:
                 if keep_server_edits is not None:
                     assignments.append("keep_server_edits=?")
                     params.append(1 if keep_server_edits else 0)
+                if auto_sync is not None:
+                    assignments.append("auto_sync=?")
+                    params.append(1 if auto_sync else 0)
 
                 if not assignments:
                     return 'ok'

@@ -110,6 +110,7 @@ import {
   removeFromUserPlaylist,
   removePlaylistMember,
   reorderUserPlaylist,
+  setAutoSync,
   setKeepServerEdits,
   setPrivatePlays,
   uploadPlaylistCover,
@@ -763,6 +764,25 @@ export function MirroredTab({
    * rules get said out loud. The server turns the cleaner on with it.
    */
   /** "don't count plays from this playlist" (core/playback/record_play) */
+  const setInSyncAll = useCallback(
+    async (row: MirroredPlaylistRow, enabled: boolean) => {
+      const name = row.display_name || row.name || 'Playlist';
+      try {
+        await setAutoSync(row.id, enabled);
+        window.showToast?.(
+          enabled
+            ? `"${name}" syncs with your other playlists`
+            : `"${name}" is left out of Sync all`,
+          'success',
+        );
+        await load();
+      } catch (err) {
+        window.showToast?.(`Error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      }
+    },
+    [load],
+  );
+
   const setPlaysPrivate = useCallback(
     async (row: MirroredPlaylistRow, enabled: boolean) => {
       const name = row.display_name || row.name || 'Playlist';
@@ -1919,6 +1939,7 @@ export function MirroredTab({
               : undefined
           }
           onToggleUncatalogued={(enabled) => void setUncatalogued(settingsRow, enabled)}
+          onToggleAutoSync={(enabled) => void setInSyncAll(settingsRow, enabled)}
           onSetSyncMode={(mode) => void setSyncMode(settingsRow, mode)}
           onToggleAutoRemove={() => void toggleAutoRemove(settingsRow)}
           onEditSource={() => {

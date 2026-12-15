@@ -1019,7 +1019,11 @@ def _device_token_gate():
             return _ss.error_response(GENERIC, "Couldn't check this app. Try again in a moment.")
         return _device_refusal(503, "device_check_failed", "Couldn't check this device. Try again in a moment.")
     view = app.view_functions.get(request.endpoint) if request.endpoint else None
-    status, code, words = decide(row, device_access(view) if view else None, time.time())
+    access = device_access(view) if view else None
+    if access is None and request.endpoint == 'static' and request.path.startswith(_DEVICE_STATIC_PREFIXES):
+        from core.connect.device_access import PLAYBACK as _PLAYBACK
+        access = _PLAYBACK
+    status, code, words = decide(row, access, time.time())
     if status != OK:
         return refuse(status, code, words)
     g.device_auth = True
@@ -1121,6 +1125,16 @@ def _profile_key_gate():
     g.request_limit_days = int(profile.get('request_limit_days') or 7)
     PK.touch(database, row['id'])
     return None
+
+
+from core.connect.device_access import device_playback
+
+# the apps' screensaver web view sends every request with its device token
+# (so it works away from home too), and a token request is refused on any
+# view not marked for devices. the page is marked; of the static files only
+# the ones it loads are open to a device: the built web bundle and the
+# scenes with their art. without them the screensaver never showed
+_DEVICE_STATIC_PREFIXES = ("/static/dist/", "/static/screensaver/")
 
 
 # --- Remote access port (before_request hook) ---
@@ -2516,8 +2530,8 @@ def _register_automation_handlers():
         duplicate_cleaner_executor=duplicate_cleaner_executor,
         run_duplicate_cleaner=_run_duplicate_cleaner,
         run_repair_job_now=(
-            lambda job_id, scope=None, respect_enabled=False: repair_worker.run_job_now(
-                job_id, scope=scope, respect_enabled=respect_enabled)
+            lambda job_id, scope=None, respect_enabled=False, then_fix_safe=False: repair_worker.run_job_now(
+                job_id, scope=scope, respect_enabled=respect_enabled, then_fix_safe=then_fix_safe)
             if repair_worker else None
         ),
         bulk_fix_repair_findings=(
@@ -4165,18 +4179,29 @@ def index():
 
 @app.route('/player/screensaver-embed')
 @public
+@device_playback
 def screensaver_embed():
     """the screensaver alone, full screen, for the apps' web view: the
     scenes and their art are public static files, so the page needs no
     sign-in (webui/src/screensaver-embed/main.tsx)"""
     entry = 'src/screensaver-embed/main.tsx'
+    # the built bundle when there is one, even on a server running the web ui
+    # from the vite dev server: an app's web view loads every file through
+    # the app's own connection, and a script from the dev server's address
+    # (another origin, plain http) never ran there, so the saver was black
+    from core.webui.assets import load_webui_vite_manifest
+    try:
+        built = bool((load_webui_vite_manifest() or {}).get(entry))
+    except Exception:  # noqa: BLE001 - no manifest: whatever mode the server runs in
+        built = False
+    dev = False if built else None
     html = (
         '<!doctype html><html><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         '<title>SoulSync screensaver</title>'
-        + build_webui_vite_assets('head', entry=entry, import_css=True)
+        + build_webui_vite_assets('head', dev=dev, entry=entry, import_css=True)
         + '</head><body><div id="screensaver-root"></div>'
-        + build_webui_vite_assets('body', entry=entry, import_css=True)
+        + build_webui_vite_assets('body', dev=dev, entry=entry, import_css=True)
         + '</body></html>'
     )
     response = make_response(html)
@@ -7747,6 +7772,11 @@ def stream_enhanced_search_track():
 
     logger.info(f"Enhanced search stream request: '{track_name}' by '{artist_name}'")
 
+    # #2752: a clean (kids) profile hears a song's 30s clip when deezer
+    # doesn't mark it explicit, never a peer's or youtube's whole song
+    from api.content_guard import hide_explicit_profile
+    clean_clip_only = hide_explicit_profile()
+
     try:
         result = _search_stream.stream_search_track(
             track_name=track_name,
@@ -7758,10 +7788,15 @@ def stream_enhanced_search_track():
             matching_engine=matching_engine,
             run_async=run_async,
             deezer_client=(_get_deezer_client()
-                           if _search_stream.is_deezer_preview_source(config_manager) else None),
+                           if clean_clip_only or _search_stream.is_deezer_preview_source(config_manager)
+                           else None),
             preview_only=preview_only,
+            clean_clip_only=clean_clip_only,
         )
         if result is None:
+            if clean_clip_only:
+                return jsonify({"success": False, "restricted": True,
+                                "error": "Only songs in your library and clean clips play on this profile"}), 404
             if preview_only:
                 return jsonify({"success": False, "error": "No preview available"}), 404
             return jsonify({
@@ -13363,7 +13398,9 @@ def stream_start():
                 # stream_url first, so the new track would play the old one
                 "stream_url": None,
                 "error_message": None,
-                "is_library": False
+                "is_library": False,
+                # a clean profile's checked clip (#2752) is vouched per track
+                "clean_preview": False,
             })
 
         # deezer preview (#1312): nothing to download, the clip is ready now.
@@ -13371,11 +13408,21 @@ def stream_start():
         if _deezer_preview.is_preview_request(data):
             track_id = _deezer_preview.preview_track_id(data)
             client = _get_deezer_client() if track_id else None
-            preview_url = client.get_track_preview_url(track_id) if client else None
-            if not preview_url:
+            info = client.get_track_preview(track_id) if client else None
+            if not info:
                 return jsonify({"success": False, "error": "Deezer preview unavailable"}), 404
+            from api.content_guard import VOUCHED_KEY, hide_explicit_profile
+            clean = hide_explicit_profile()
+            if clean and info.get("explicit"):
+                # #2752: a clean profile's clip is checked here, not trusted
+                # from the search answer the browser sent back
+                return jsonify({"success": False, "restricted": True,
+                                "error": "Only songs in your library and clean clips play on this profile"}), 403
             with sess.lock:
-                sess.update(_deezer_preview.session_state_for(data, preview_url))
+                sess.update(_deezer_preview.session_state_for(data, info["url"]))
+                if clean:
+                    sess["clean_preview"] = True
+                    sess[VOUCHED_KEY] = info["url"]
             return jsonify({"success": True, "message": "Preview ready", "preview": True})
 
         # Start new background streaming task for this session.
