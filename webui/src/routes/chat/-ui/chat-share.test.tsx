@@ -32,7 +32,13 @@ function renderAs(self: string, protocol: ChatProtocolEvent[] = []) {
     ping: vi.fn(),
   };
   const api: Record<keyof ChatApi, FakeFn> = {
-    status: vi.fn(async () => ({ configured: true, room: 'SoulSync', can_send: true, is_admin: false, username: self })),
+    status: vi.fn(async () => ({
+      configured: true,
+      room: 'SoulSync',
+      can_send: true,
+      is_admin: false,
+      username: self,
+    })),
     rooms: vi.fn(async () => ({ home: 'SoulSync', rooms: [] })),
     room: vi.fn(async () => ({
       room: 'SoulSync',
@@ -83,7 +89,14 @@ function renderAs(self: string, protocol: ChatProtocolEvent[] = []) {
 const offer = (from: string, to: string, ts: string): ChatProtocolEvent => ({
   username: from,
   timestamp: ts,
-  p: { k: 'want.share', to, t: 'Takk', a: 'Sigur Rós', cnt: 1, tr: ['Takk/01 Takk.flac|3000000|900|Takk'] },
+  p: {
+    k: 'want.share',
+    to,
+    t: 'Takk',
+    a: 'Sigur Rós',
+    cnt: 1,
+    tr: ['Takk/01 Takk.flac|3000000|900|Takk'],
+  },
 });
 
 beforeEach(() => {
@@ -96,14 +109,24 @@ describe('offering a wanted release from our library', () => {
     const api = renderAs('boulder');
     fireEvent.click(await screen.findByText('⚡ Share'));
     await waitFor(() =>
-      expect(api.resolveShare).toHaveBeenCalledWith({ title: 'Takk', artist: 'Sigur Rós', album: '', type: 'album' }),
+      expect(api.resolveShare).toHaveBeenCalledWith({
+        title: 'Takk',
+        artist: 'Sigur Rós',
+        album: '',
+        type: 'album',
+      }),
     );
     expect(await screen.findByText('01 Takk.flac')).toBeTruthy();
     fireEvent.click(screen.getByText('🚀 Send Share Offer'));
     await waitFor(() => expect(api.protocol).toHaveBeenCalled());
     const [room, p] = api.protocol.mock.calls[0]!;
     expect(room).toBe('SoulSync');
-    expect(p).toMatchObject({ k: 'want.share', to: 'amy', t: 'Takk...', tr: ['Takk/01 Takk.flac|3000000|900|Takk'] });
+    expect(p).toMatchObject({
+      k: 'want.share',
+      to: 'amy',
+      t: 'Takk...',
+      tr: ['Takk/01 Takk.flac|3000000|900|Takk'],
+    });
     await waitFor(() => expect(screen.queryByText('🚀 Send Share Offer')).toBeNull());
   });
 
@@ -127,10 +150,17 @@ describe('an offer made to us', () => {
     });
     fireEvent.click(await screen.findByText('📥 Accept & Start Download'));
     await waitFor(() =>
-      expect(api.downloadFrom).toHaveBeenCalledWith('zed', [{ filename: 'Takk/01 Takk.flac', size: 3000000 }]),
+      expect(api.downloadFrom).toHaveBeenCalledWith('zed', [
+        { filename: 'Takk/01 Takk.flac', size: 3000000 },
+      ]),
     );
     await waitFor(() =>
-      expect(api.protocol).toHaveBeenCalledWith('SoulSync', { k: 'want.accept', to: 'zed', t: 'Takk', a: 'Sigur Rós' }),
+      expect(api.protocol).toHaveBeenCalledWith('SoulSync', {
+        k: 'want.accept',
+        to: 'zed',
+        t: 'Takk',
+        a: 'Sigur Rós',
+      }),
     );
   });
 

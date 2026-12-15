@@ -202,3 +202,70 @@ describe('the Arcade', () => {
     expect(screen.queryByRole('button', { name: 'End this game for everyone' })).toBeNull();
   });
 });
+
+describe('the grid games', () => {
+  beforeEach(() => localStorage.clear());
+  const seated = (v: string, gid: string) => [
+    ev('zed', { k: 'gm.new', g: gid, v, c: 'w' }),
+    ev('amy', { k: 'gm.join', g: gid }),
+  ];
+
+  it('Connect 4: a column is the target, and the drop goes out with its position', async () => {
+    const api = renderAs('zed', seated('connect4', 'c4game01'));
+    await openArcade();
+    fireEvent.click(screen.getByRole('button', { name: /Open Connect 4: zed vs amy/ }));
+    expect(await screen.findByText('Your move: pick a column.')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Drop in column 4' })[0]!);
+    await waitFor(() =>
+      expect(api.protocol).toHaveBeenCalledWith(
+        'SoulSync',
+        expect.objectContaining({ k: 'gm.move', g: 'c4game01', v: 'connect4', n: 0, m: '3' }),
+      ),
+    );
+  });
+
+  it('Othello: only the legal squares glow and play', async () => {
+    const api = renderAs('zed', seated('othello', 'othgame1'));
+    await openArcade();
+    fireEvent.click(screen.getByRole('button', { name: /Open Othello: zed vs amy/ }));
+    expect(await screen.findByText('Your move: pick a glowing square.')).toBeTruthy();
+    const live = screen.getAllByRole('button', { name: /^Play square/ });
+    // the opening position has exactly four legal moves
+    expect(live).toHaveLength(4);
+    fireEvent.click(live[0]!);
+    await waitFor(() =>
+      expect(api.protocol).toHaveBeenCalledWith(
+        'SoulSync',
+        expect.objectContaining({ k: 'gm.move', v: 'othello', n: 0 }),
+      ),
+    );
+    expect(screen.getByText(/⚫ 2 · 2 ⚪/)).toBeTruthy();
+  });
+
+  it('Gomoku: any empty point takes a stone; a keyboard press does too', async () => {
+    const api = renderAs('zed', seated('gomoku', 'gmkgame1'));
+    await openArcade();
+    fireEvent.click(screen.getByRole('button', { name: /Open Gomoku: zed vs amy/ }));
+    await screen.findByText('Your move: place a stone.');
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Place a stone, row 8 column 8' }), {
+      key: 'Enter',
+    });
+    await waitFor(() =>
+      expect(api.protocol).toHaveBeenCalledWith(
+        'SoulSync',
+        expect.objectContaining({ k: 'gm.move', v: 'gomoku', m: '112' }),
+      ),
+    );
+  });
+
+  it("a watcher's grid has nothing to play", async () => {
+    renderAs('zed', [
+      ev('amy', { k: 'gm.new', g: 'c4game02', v: 'connect4', c: 'w' }),
+      ev('bob', { k: 'gm.join', g: 'c4game02' }),
+    ]);
+    await openArcade();
+    fireEvent.click(screen.getByRole('button', { name: /Open Connect 4: amy vs bob/ }));
+    await screen.findByText('Waiting on amy.');
+    expect(screen.queryByRole('button', { name: /Drop in column/ })).toBeNull();
+  });
+});

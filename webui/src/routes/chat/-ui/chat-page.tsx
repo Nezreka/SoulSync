@@ -57,6 +57,7 @@ import {
   type ArcCtx,
   type BoardFor,
 } from './chat-arcade';
+import { Connect4Board, GomokuBoard, OthelloBoard } from './chat-arcade-grids';
 import { ChatShareBrowser } from './chat-browse';
 import { ChatComposer, setDraft, type ChatComposerHandle } from './chat-composer';
 import { JukeboxBar, JukeboxPanel, JukeboxSearch } from './chat-jukebox';
@@ -130,7 +131,12 @@ async function probeArt(np: NowPlayingMeta, api: Pick<typeof chatApi, 'metaSearc
 }
 
 /** the boards the arcade can draw, by variant */
-const ARC_BOARDS: Record<string, BoardFor> = { chess: ChessBoard };
+const ARC_BOARDS: Record<string, BoardFor> = {
+  chess: ChessBoard,
+  connect4: Connect4Board,
+  othello: OthelloBoard,
+  gomoku: GomokuBoard,
+};
 
 const SOCIAL_NAV: readonly [SocialTab, string, string][] = [
   ['friends', '⭐', 'Friends'],

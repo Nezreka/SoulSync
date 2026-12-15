@@ -19,7 +19,12 @@ describe('a direct share offer', () => {
       found: true,
       title: 'Takk...',
       tracks: [
-        { filename: 'Music\\Sigur Ros\\Takk\\01 Takk.flac', size: 1000, bitrate: 900, title: 'Takk' },
+        {
+          filename: 'Music\\Sigur Ros\\Takk\\01 Takk.flac',
+          size: 1000,
+          bitrate: 900,
+          title: 'Takk',
+        },
         { filename: 'x/02 Glósóli.flac', size: 2000 },
       ],
       total_size: 3000,
@@ -41,7 +46,12 @@ describe('a direct share offer', () => {
     const o = offerFrom(card, {
       found: true,
       title: 'T'.repeat(300),
-      tracks: Array.from({ length: 40 }, (_, i) => ({ filename: `${i}.flac`, size: i, bitrate: 1, title: 'x'.repeat(200) })),
+      tracks: Array.from({ length: 40 }, (_, i) => ({
+        filename: `${i}.flac`,
+        size: i,
+        bitrate: 1,
+        title: 'x'.repeat(200),
+      })),
     })!;
     const p = offerPayload(o);
     expect(p.t).toHaveLength(120);
