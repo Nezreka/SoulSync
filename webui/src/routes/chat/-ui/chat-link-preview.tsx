@@ -1,4 +1,5 @@
 import { memo, useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import { fetchLinkPreview, type ChatLinkPreview } from '../-chat.api';
 
@@ -47,9 +48,192 @@ function safeHttps(v: string | undefined): string | undefined {
   return v && /^https:\/\//i.test(v) ? v : undefined;
 }
 
+/** how long a frame gets to load before we offer the new tab instead */
+export const FRAME_PATIENCE_MS = 4500;
+
+// the page in a box: sandboxed, no referrer, and cross-origin to us, so it
+// can't reach this page. a site that refuses framing still "loads" (blank),
+// so after a pause we say so and offer the tab.
+const SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-popups';
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
+  }
+}
+
+function InlineFrame({ url, onClose }: { url: string; onClose: () => void }) {
+  const [loaded, setLoaded] = useState(false);
+  const [stuck, setStuck] = useState(false);
+  const [round, setRound] = useState(0);
+  const [big, setBig] = useState(false);
+  useEffect(() => {
+    setLoaded(false);
+    setStuck(false);
+    const t = setTimeout(() => setStuck(true), FRAME_PATIENCE_MS);
+    return () => clearTimeout(t);
+  }, [round]);
+  return (
+    <div className="chat-inline-web-frame">
+      <div className="chat-inline-web-toolbar">
+        <div className="chat-inline-web-ssl" title="Secure web preview">
+          <span className="chat-inline-ssl-lock">🔒</span> {hostOf(url)}
+        </div>
+        <div className="chat-inline-web-actions">
+          <button
+            type="button"
+            className="chat-inline-web-btn"
+            title="Reload frame"
+            aria-label="Reload frame"
+            onClick={() => setRound((n) => n + 1)}
+          >
+            ⟳
+          </button>
+          <button
+            type="button"
+            className="chat-inline-web-btn"
+            title="Expand"
+            aria-label="Expand preview"
+            onClick={() => setBig(true)}
+          >
+            ⛶
+          </button>
+          <a
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="chat-inline-web-btn"
+            title="Open in browser tab"
+            aria-label="Open in browser tab"
+          >
+            ↗
+          </a>
+          <button
+            type="button"
+            className="chat-inline-web-btn chat-inline-web-btn--close"
+            title="Close inline preview"
+            aria-label="Close inline preview"
+            onClick={onClose}
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+      <div className="chat-inline-web-body">
+        {!loaded && !stuck ? <div className="chat-inline-web-loader">Loading preview…</div> : null}
+        <iframe
+          key={round}
+          src={url}
+          title={`Preview of ${hostOf(url)}`}
+          sandbox={SANDBOX}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onLoad={() => setLoaded(true)}
+        />
+        {stuck && !loaded ? (
+          <div className="chat-inline-web-fallback">
+            <span>If this site won't show inside another page, </span>
+            <a
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="chat-inline-fallback-btn"
+            >
+              Open in New Tab ↗
+            </a>
+          </div>
+        ) : null}
+      </div>
+      {big ? <WebModal url={url} onClose={() => setBig(false)} /> : null}
+    </div>
+  );
+}
+
+/** the bigger view (chat.js openWebPreviewModal), on the body: a message group can't hold a fixed box */
+function WebModal({ url, onClose }: { url: string; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  return createPortal(
+    <div
+      className="chat-web-modal-overlay chat-web-modal-overlay--open"
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div
+        className="chat-web-modal-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Web preview"
+      >
+        <div className="chat-web-modal-header">
+          <div className="chat-web-modal-title">
+            <span className="chat-web-modal-lock">🔒</span>
+            <span className="chat-web-modal-url">
+              {hostOf(url)} ({url.slice(0, 50)}
+              {url.length > 50 ? '…' : ''})
+            </span>
+          </div>
+          <div className="chat-web-modal-actions">
+            <button
+              type="button"
+              className="chat-web-modal-btn"
+              title="Copy link"
+              onClick={() => {
+                void navigator.clipboard
+                  ?.writeText(url)
+                  .then(() =>
+                    (globalThis as { showToast?: (m: string, t?: string) => void }).showToast?.(
+                      'Copied link to clipboard!',
+                      'success',
+                    ),
+                  );
+              }}
+            >
+              📋 Copy
+            </button>
+            <a
+              href={url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="chat-web-modal-btn chat-web-modal-ext"
+              title="Open in a new tab"
+            >
+              ↗ External
+            </a>
+            <button
+              type="button"
+              className="chat-web-modal-btn chat-web-modal-close"
+              title="Close preview"
+              aria-label="Close preview"
+              onClick={onClose}
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+        <div className="chat-web-modal-body">
+          <iframe
+            className="chat-web-modal-iframe"
+            src={url}
+            title={`Preview of ${hostOf(url)}`}
+            sandbox={SANDBOX}
+            referrerPolicy="no-referrer"
+          />
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 function Card({ p, onClose }: { p: ChatLinkPreview; onClose: () => void }) {
   const url = safeHttps(p.url);
   const [thumbOk, setThumbOk] = useState(true);
+  const [framed, setFramed] = useState(false);
   if (!url) return null;
   // it lands in a style: a plain hex colour or the default
   const theme = /^#[0-9a-f]{3,8}$/i.test(String(p.theme_color ?? ''))
@@ -66,6 +250,18 @@ function Card({ p, onClose }: { p: ChatLinkPreview; onClose: () => void }) {
             <span>{site}</span>
           </span>
           <div className="chat-unfurl-actions">
+            {/* most big sites refuse to be framed: the server says so, and then there's no button */}
+            {p.frameable === false ? null : (
+              <button
+                type="button"
+                className={`chat-unfurl-btn chat-unfurl-btn--preview${framed ? ' chat-unfurl-btn--active' : ''}`}
+                title="Open an inline preview"
+                aria-expanded={framed}
+                onClick={() => setFramed((f) => !f)}
+              >
+                {framed ? '✕ Close' : '👁 Preview'}
+              </button>
+            )}
             <a
               href={url}
               target="_blank"
@@ -104,6 +300,8 @@ function Card({ p, onClose }: { p: ChatLinkPreview; onClose: () => void }) {
             />
           </div>
         ) : null}
+        {/* in the text column: chat.js hung it on the card, a flex row, where it squeezed in beside */}
+        {framed ? <InlineFrame url={url} onClose={() => setFramed(false)} /> : null}
       </div>
     </div>
   );

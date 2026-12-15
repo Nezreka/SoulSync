@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ChatApi, ChatLinkPreview } from '../-chat.api';
@@ -6,6 +6,7 @@ import type { ChatMessage } from '../-chat.types';
 
 import {
   clearPreviewCache,
+  FRAME_PATIENCE_MS,
   LinkPreviews,
   MAX_PREVIEWS,
   previewFor,
@@ -112,7 +113,8 @@ describe('in the room', () => {
       conversation: vi.fn(async () => ({ username: 'x', messages: [], can_send: true })),
       sendPm: vi.fn(async () => ({ ok: true })),
       user: vi.fn(async () => ({})),
-      saveNote: vi.fn(async () => ({ ok: true })),
+      saveNote: vi.fn(async () => ({ ok: true })),
+
       resolveShare: vi.fn(async () => ({ found: false })),
       downloadFrom: vi.fn(async () => ({ queued: 0 })),
       shareFolder: vi.fn(async () => ({ files: [] })),
@@ -160,5 +162,60 @@ describe('in the room', () => {
     fireEvent.keyDown(box, { key: 'Enter' });
     await screen.findByText('sending…');
     expect(fetcher).not.toHaveBeenCalledWith('https://c.org/3');
+  });
+});
+
+describe('the inline preview', () => {
+  const page = { ...preview, theme_color: undefined };
+  const show = async (p: ChatLinkPreview = page) => {
+    render(<LinkPreviews text={`look ${p.url}`} fetcher={async () => p} />);
+    await screen.findByText('Example');
+  };
+
+  it('opens the page in a sandboxed frame that sends no referrer', async () => {
+    await show();
+    fireEvent.click(screen.getByRole('button', { name: '👁 Preview' }));
+    const frame = screen.getByTitle('Preview of example.org') as HTMLIFrameElement;
+    expect(frame.getAttribute('src')).toBe('https://example.org/post');
+    expect(frame.getAttribute('sandbox')).toBe(
+      'allow-scripts allow-same-origin allow-forms allow-popups',
+    );
+    expect(frame.getAttribute('referrerpolicy')).toBe('no-referrer');
+    expect(screen.getByText('Loading preview…')).toBeTruthy();
+    fireEvent.load(frame);
+    expect(screen.queryByText('Loading preview…')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '✕ Close' }));
+    expect(screen.queryByTitle('Preview of example.org')).toBeNull();
+  });
+
+  it('a page that never loads gets the new-tab offer', async () => {
+    await show();
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(screen.getByRole('button', { name: '👁 Preview' }));
+      act(() => {
+        vi.advanceTimersByTime(FRAME_PATIENCE_MS + 10);
+      });
+      expect(screen.getByRole('link', { name: 'Open in New Tab ↗' }).getAttribute('href')).toBe(
+        'https://example.org/post',
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a site the server says refuses framing gets no Preview button', async () => {
+    await show({ ...page, frameable: false });
+    expect(screen.queryByRole('button', { name: '👁 Preview' })).toBeNull();
+  });
+
+  it('expands onto the page body, and Escape closes it', async () => {
+    await show();
+    fireEvent.click(screen.getByRole('button', { name: '👁 Preview' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Expand preview' }));
+    const modal = screen.getByRole('dialog', { name: 'Web preview' });
+    expect(modal.closest('.chat-web-modal-overlay')?.parentElement).toBe(document.body);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Web preview' })).toBeNull();
   });
 });
