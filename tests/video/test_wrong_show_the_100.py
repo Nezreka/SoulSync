@@ -110,6 +110,21 @@ def test_importer_refuses_a_file_whose_title_tag_is_another_show():
     assert plan["action"] == "reject" and plan["bad_release"] is True
 
 
+def test_a_localised_title_tag_never_overrules_a_file_named_for_the_show():
+    # #2755: a french pack's files are 'The.Legend.of.Vox.Machina.S01E02...'
+    # and tagged 'La Legende de Vox Machina'. every episode was refused
+    vox = "The.Legend.of.Vox.Machina.S01E02.MULTi.VF2.1080p.WEB.H265-FW"
+    probe = parse_ffprobe({"format": {"duration": "1500",
+                                      "tags": {"title": "La Légende de Vox Machina S01E02"}},
+                           "streams": [{"codec_type": "video", "width": 1920, "height": 1080}]})
+    dl = _dl(vox, titles=["The Legend of Vox Machina"], title="The Legend of Vox Machina",
+             search_ctx=json.dumps({"scope": "episode", "title": "The Legend of Vox Machina",
+                                    "season": 1, "episode": 2,
+                                    "titles": ["The Legend of Vox Machina"]}))
+    plan = _plan(dl, "/dl/pack/" + vox + ".mkv", probe=probe)
+    assert plan["action"] == "import", plan.get("reason")
+
+
 def test_importer_takes_the_right_show():
     plan = _plan(_dl(DECEPTION_EP), "/dl/" + DECEPTION_EP + ".mkv")
     assert plan["action"] == "import"

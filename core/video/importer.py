@@ -264,13 +264,25 @@ def _names_other_title(dl: dict, name: str, probe: dict | None, want_titles: Any
     from core.video.release_parse import extract_title, title_region_year, titles_match
     year = _ctx(dl).get("year")
     names = [dl.get("release_title")]
-    for extra in (name, (probe or {}).get("container_title")):
-        p = parse_release(extra) if extra else {}
-        if p.get("season") is not None or title_region_year(extra):
-            names.append(extra)
+    p = parse_release(name) if name else {}
+    file_names_it = bool(name) and (p.get("season") is not None or bool(title_region_year(name)))
+    if file_names_it:
+        names.append(name)
     for n in names:
         if n and not titles_match(n, titles, year):
             return extract_title(n) or str(n)
+    # the title tag inside the file is the weakest word: a french release
+    # tags it with the french name ('La Legende de Vox Machina') while its
+    # release and its file are 'The.Legend.of.Vox.Machina.S01E02', and every
+    # episode of the pack was refused (#2755). when the file's own name
+    # already named this title the tag doesn't overrule it; a plain file name
+    # ('episode01.mkv') still leaves the tag to decide
+    if file_names_it and extract_title(name):
+        return None
+    tag = (probe or {}).get("container_title")
+    if tag and (parse_release(tag).get("season") is not None or title_region_year(tag)):
+        if not titles_match(tag, titles, year):
+            return extract_title(tag) or str(tag)
     return None
 
 
