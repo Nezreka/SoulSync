@@ -390,3 +390,38 @@ class TestMultiValueCreditMatching:
         )
         assert matched is False
         assert score < 0.5
+
+    def test_known_band_with_ampersand_stays_whole_inside_collab(self):
+        # Direct sim is ~0.40 (< 0.60); keeping 'Above & Beyond' intact inside
+        # the larger credit lets the credit split match it at 1.0.
+        matched, score = artist_names_match(
+            'Above & Beyond',
+            'Above & Beyond, Mat Zo, Richard Bedford & Justine Suissa',
+        )
+        assert matched is True
+        assert score == 1.0
+
+    def test_multi_artist_expected_matches_single_or_overlapping_actual(self):
+        matched, score = artist_names_match(
+            'Cartoon, Jéja & Daniel Levi',
+            'Jéja, Cartoon, Daniel Levi & Coleman Trapp',
+            threshold=0.95,
+        )
+        assert matched is True
+        assert score == 1.0
+
+        matched_single, score_single = artist_names_match(
+            'Calvin Harris, Frank Ocean & Migos',
+            'Calvin Harris',
+        )
+        assert matched_single is True
+        assert score_single == 1.0
+
+    def test_best_alias_match_finds_alias_inside_collab(self):
+        winner, score = best_alias_match(
+            'Hiroyuki Sawano',
+            '澤野弘之, Aimer',
+            aliases=['澤野弘之'],
+        )
+        assert winner == '澤野弘之'
+        assert score == 1.0

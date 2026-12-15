@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import re
 from difflib import SequenceMatcher
-from typing import Callable, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Iterable, List, Optional, Tuple
 
 
 # Default threshold matches the existing ARTIST_MATCH_THRESHOLD in
@@ -87,7 +87,11 @@ def _default_similarity(a: str, b: str) -> float:
     return SequenceMatcher(None, na, nb).ratio()
 
 
-def split_artist_credit(credit: str) -> List[str]:
+def split_artist_credit(
+    credit: str,
+    *,
+    known: Optional[Callable[[str], Any]] = None,
+) -> List[str]:
     """Split a multi-value artist credit string into individual names.
 
     Examples:
@@ -98,10 +102,12 @@ def split_artist_credit(credit: str) -> List[str]:
 
     The one credit tokenizer (``core.matching.artist_credit.split_names``),
     keeping a spelled-out " and " inside a name. For comparing only.
+    ``known`` keeps a known multi-token act (e.g. ``"Above & Beyond"``) intact
+    inside a larger credit list.
     """
     from core.matching.artist_credit import split_names
 
-    return split_names(credit, conjunctions=False)
+    return split_names(credit, conjunctions=False, known=known)
 
 
 def _coerce_aliases(aliases: Optional[Iterable[str]]) -> Tuple[str, ...]:
@@ -169,21 +175,43 @@ def artist_names_match(
     if direct_score >= threshold:
         return True, direct_score
 
-    # Multi-value credit compare: AcoustID + media-server clients
-    # often surface the FULL credit ("Artist1, Artist2 & Artist3")
-    # while the library DB carries only the primary artist. Split
-    # `actual` into its constituent contributors and check each against
-    # `expected`. Skipped when actual is single-token (no separators
-    # present) — _split_credit returns [actual] in that case which
-    # equals the direct compare we already did, so don't recompute.
-    actual_credits = split_artist_credit(actual)
+    # Multi-value credit compare: AcoustID + media-server clients often surface
+    # the FULL credit ("Jéja, Cartoon & Daniel Levi") while the catalogue/source
+    # carries one artist ("Cartoon"), or vice versa. Split each side via the
+    # shared credit tokenizer while keeping the other side's whole name intact
+    # so bands containing '&' or ',' ("Above & Beyond" inside "Above & Beyond,
+    # Mat Zo") are not torn apart before comparing.
+    #
+    # Only promote a split-credit comparison when a constituent credit actually
+    # clears `threshold`: raising `best_score` on a non-match would let an
+    # unrelated artist (e.g. "Foreigner" vs "Friends" inside "Khalil Turk &
+    # Friends" = 0.50) drift out of the clear-mismatch band into ambiguous SKIP.
+    from core.matching.artist_credit import name_key
+
+    expected_key = name_key(expected)
+    actual_key = name_key(actual)
+    actual_credits = split_artist_credit(
+        actual,
+        known=(lambda n: name_key(n) == expected_key) if expected_key else None,
+    )
     if len(actual_credits) > 1:
         for credit in actual_credits:
             score = sim(expected, credit)
-            if score > best_score:
-                best_score = score
             if score >= threshold:
                 return True, score
+
+    actual_keys = {k for k in (actual_key, *(name_key(c) for c in actual_credits)) if k}
+    expected_credits = split_artist_credit(
+        expected,
+        known=(lambda n: name_key(n) in actual_keys) if actual_keys else None,
+    )
+    if len(expected_credits) > 1:
+        targets = actual_credits if len(actual_credits) > 1 else [actual]
+        for exp_credit in expected_credits:
+            for target in targets:
+                score = sim(exp_credit, target)
+                if score >= threshold:
+                    return True, score
 
     # Alias compare: each alias is a known alternate spelling of the
     # EXPECTED artist; match it against the ACTUAL name we observed.
@@ -197,11 +225,14 @@ def artist_names_match(
             best_score = score
         if score >= threshold:
             return True, score
-        if len(actual_credits) > 1:
-            for credit in actual_credits:
+        alias_key = name_key(alias)
+        alias_targets = (
+            split_artist_credit(actual, known=lambda n, ak=alias_key: name_key(n) == ak)
+            if alias_key else actual_credits
+        )
+        if len(alias_targets) > 1:
+            for credit in alias_targets:
                 token_score = sim(alias, credit)
-                if token_score > best_score:
-                    best_score = token_score
                 if token_score >= threshold:
                     return True, token_score
 
@@ -227,6 +258,8 @@ def best_alias_match(
         an alias outscored the direct comparison, ``None`` when the
         direct comparison won (or both tied at zero).
     """
+    from core.matching.artist_credit import name_key
+
     sim = similarity or _default_similarity
     direct_score = sim(expected, actual)
     winner: Optional[str] = None
@@ -237,5 +270,16 @@ def best_alias_match(
         if score > best:
             best = score
             winner = alias
+        alias_key = name_key(alias)
+        credits = split_artist_credit(
+            actual,
+            known=(lambda n, ak=alias_key: name_key(n) == ak) if alias_key else None,
+        )
+        if len(credits) > 1:
+            for credit in credits:
+                token_score = sim(alias, credit)
+                if token_score > best:
+                    best = token_score
+                    winner = alias
 
     return winner, best

@@ -219,19 +219,23 @@ _SAME_RECORDING_AS_ORIGINAL = frozenset({'explicit'})
 
 def _alias_aware_artist_sim(expected_artist: str, actual_artist: str,
                             aliases: Optional[Any] = None) -> float:
-    """Best artist similarity across (expected, *aliases) vs actual.
+    """Best artist similarity across direct, multi-artist credit, and alias
+    comparisons.
 
-    Bridges cross-script artist comparisons (kanji↔romaji etc) when MusicBrainz
-    aliases are available. ``aliases`` is an iterable of alias strings, or a
-    callable resolving them lazily (only invoked when direct similarity falls
-    below threshold — keeps the happy path lookup-free).
+    Multi-artist credits (e.g. ``Cartoon`` vs ``Jéja, Cartoon & Daniel Levi``)
+    are always evaluated through :func:`artist_names_match` even when no
+    aliases are supplied or MusicBrainz has none for the artist — keeping the
+    happy path lookup-free while never bypassing credit splitting.
+    ``aliases`` is an iterable of alias strings, or a callable resolving them
+    lazily (only invoked when the non-alias comparison falls below threshold).
     """
     from core.matching.artist_aliases import artist_names_match
 
-    direct = similarity(expected_artist, actual_artist)
-    if aliases is None:
-        return direct
-    if direct >= ARTIST_MATCH_THRESHOLD:
+    matched, direct = artist_names_match(
+        expected_artist, actual_artist, aliases=None,
+        threshold=ARTIST_MATCH_THRESHOLD, similarity=similarity,
+    )
+    if matched or aliases is None:
         return direct
     resolved = aliases() if callable(aliases) else aliases
     if not resolved:
