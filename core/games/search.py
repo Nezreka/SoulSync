@@ -79,12 +79,15 @@ _NON_GAME_MEDIA_RE = re.compile(
 # Platform fingerprints used to reject releases explicitly tagged for a DIFFERENT
 # platform (e.g. PS2/PS3/PSP/PC repacks when searching for a PS1 game).
 _PLATFORM_MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("psx", re.compile(r"(?i)(?<![a-z0-9])(?:ps1|psx|psone|playstation\s*1|sony\s*-\s*playstation(?![\s0-9]*[2345p])|slus[-_]\d|scus[-_]\d|sles[-_]\d|slps[-_]\d)(?![a-z0-9])")),
-    ("ps2", re.compile(r"(?i)(?<![a-z0-9])(?:ps2|playstation\s*2|pcsx2)(?![a-z0-9])")),
-    ("ps3", re.compile(r"(?i)(?<![a-z0-9])(?:ps3|playstation\s*3|rpcs3|blus\d|bles\d|bcus\d)(?![a-z0-9])")),
-    ("ps4", re.compile(r"(?i)(?<![a-z0-9])(?:ps4|playstation\s*4|cusa\d)(?![a-z0-9])")),
-    ("ps5", re.compile(r"(?i)(?<![a-z0-9])(?:ps5|playstation\s*5)(?![a-z0-9])")),
-    ("psp", re.compile(r"(?i)(?<![a-z0-9])(?:psp|playstation\s*portable|ppsspp|ulus\d|ucus\d)(?![a-z0-9])")),
+    # a disc's product code says its console: PS1's run 0xxxx/1xxxx (and
+    # SCUS-94xxx), PS2's 2xxxx/5xxxx (and SCUS-97xxx). "Playstation One" is
+    # how a share's folder says it
+    ("psx", re.compile(r"(?i)(?<![a-z0-9])(?:ps1|psx|psone|playstation[\s_-]*(?:1|one)|sony\s*-\s*playstation(?![\s0-9]*[2345p])|s[lc](?:us|es|ps|pm)[-_ .]?(?:[01]\d|94)\d\.?\d\d)(?![a-z0-9])")),
+    ("ps2", re.compile(r"(?i)(?<![a-z0-9])(?:ps2|playstation[\s_-]*(?:2|two)|pcsx2|s[lc](?:us|es|ps|pm)[-_ .]?(?:[25]\d|97)\d\.?\d\d)(?![a-z0-9])")),
+    ("ps3", re.compile(r"(?i)(?<![a-z0-9])(?:ps3|playstation\s*3|rpcs3|b[lc](?:us|es|js|as)[-_ ]?\d{5})(?![a-z0-9])")),
+    ("ps4", re.compile(r"(?i)(?<![a-z0-9])(?:ps4|playstation\s*4|cusa[-_ ]?\d{5})(?![a-z0-9])")),
+    ("ps5", re.compile(r"(?i)(?<![a-z0-9])(?:ps5|playstation\s*5|ppsa[-_ ]?\d{5})(?![a-z0-9])")),
+    ("psp", re.compile(r"(?i)(?<![a-z0-9])(?:psp|playstation\s*portable|ppsspp|u[lc](?:us|es|js)[-_ ]?\d{5})(?![a-z0-9])")),
     ("vita", re.compile(r"(?i)(?<![a-z0-9])(?:ps\s*vita|psvita|vita)(?![a-z0-9])")),
     ("xbox", re.compile(r"(?i)(?<![a-z0-9])(?:xbox|x360|xbox\s*360|xbox\s*one|xsx)(?![a-z0-9])")),
     ("switch", re.compile(r"(?i)(?<![a-z0-9])(?:nintendo\s*switch|nsw|nsp|xci|ryujinx|yuzu)(?![a-z0-9])")),
@@ -393,7 +396,10 @@ _NOT_THE_GAME_RE = re.compile(
 # 3 HD [Ru, En] RePack By R.G. Mechanics" were grabbed for GameCube wishes
 _PC_RELEASE_RE = re.compile(
     r"[\(\[]\s*(?:pc|win(?:dows)?|win32|win64)\s*[\)\]]|\brepack\b|\br\.\s?g\.|\bfitgirl\b|"
-    r"\bdodi\b|\bgog\b|\bsteam(?:rip)?\b|\belamigos\b|[-.](?:codex|skidrow|plaza|cpy|empress)\b|\.exe\b",
+    r"\bdodi\b|\bgog\b|\bsteam(?:rip)?\b|\belamigos\b|[-.](?:codex|skidrow|plaza|cpy|empress)\b|\.exe\b|"
+    # a store build's tells: a dated version, its DLCs, a build number
+    # ("Resident Evil 4 (v2026.02.03 & All DLCs)" is the PC remake)
+    r"\bv\d{4}[.-]\d{1,2}[.-]\d{1,2}\b|\ball\s+dlcs?\b|\+\s*\d*\s*dlcs?\b|\bbuild\s*\d{5,}\b",
     re.IGNORECASE,
 )
 
@@ -473,6 +479,13 @@ _DISC_MIN_BYTES = {
     "psp": 5_000_000, "gc": 5_000_000, "dc": 10_000_000,
 }
 _DISC_MIN_DEFAULT = 20_000_000
+# the most a whole release of a disc console can be (every disc, uncompressed,
+# with room to spare): a 70 GB "Resident Evil 4" is never the GameCube game
+_DISC_MAX_BYTES = {
+    "psx": 4_500_000_000, "saturn": 4_500_000_000, "segacd": 2_500_000_000,
+    "dc": 5_500_000_000, "gc": 6_000_000_000, "psp": 3_000_000_000,
+    "ps2": 20_000_000_000, "wii": 20_000_000_000,
+}
 
 
 def _is_canonical_name(cand: GameSearchCandidate, game_name: str) -> bool:
@@ -502,6 +515,9 @@ def _not_a_disc_image(cand: GameSearchCandidate, system_code: str) -> str | None
     floor = _DISC_MIN_BYTES.get(_canonical_sys(system_code), _DISC_MIN_DEFAULT)
     if cand.size_bytes and 0 < int(cand.size_bytes) < floor:
         return f"too small for a {system_code.upper()} disc image ({int(cand.size_bytes) / 1_000_000:.1f} MB)"
+    ceiling = _DISC_MAX_BYTES.get(_canonical_sys(system_code))
+    if ceiling and cand.size_bytes and int(cand.size_bytes) > ceiling:
+        return f"too big for a {system_code.upper()} game ({int(cand.size_bytes) / 1_000_000_000:.1f} GB)"
     return None
 
 
