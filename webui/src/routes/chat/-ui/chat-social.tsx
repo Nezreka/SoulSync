@@ -233,8 +233,9 @@ export function ChatSocial({
                 <div className="chat-social-row" key={u}>
                   <div className="chat-social-row-av">
                     <span className={`chat-user-av ${styles.socialAv}`}>
-                      <Avatar user={u} av={avatars[u]} />
-                      <span className={`chat-user-dot${on ? ' chat-user-dot--tuned' : ''}`} />
+                      <Avatar user={u} av={avatars[u]} className={styles.socialFace} />
+                      {/* only someone in the room gets the dot: green on every face read as everyone online */}
+                      {on ? <span className="chat-user-dot" aria-label="in the room" /> : null}
                     </span>
                   </div>
                   <div className="chat-social-row-info">

@@ -10,6 +10,7 @@ import type { JbxResult } from '../-chat.jukebox';
 
 import { fmtSecs, fmtViews, idleMessage, jbxThumb } from '../-chat.jukebox';
 import { useJukebox } from '../-use-jukebox';
+import styles from './chat-page.module.css';
 
 type Jukebox = ReturnType<typeof useJukebox>;
 
@@ -59,7 +60,7 @@ export function JukeboxBar({
     }
   };
   return (
-    <div className="chat-jbx-headbar">
+    <div className={`chat-jbx-headbar ${styles.jbxBar}`}>
       <span className="chat-jbx-brand">♫ Jukebox</span>
       <span className="chat-jbx-listeners">
         {jb.view.tuned ? `♪ ${jb.view.tuned} listening` : ''}
@@ -128,9 +129,9 @@ export function JukeboxPanel({
       <div className="chat-jbx-now">
         {now ? (
           <>
-            <div className="chat-jbx-nowcard">
-              <img className="chat-jbx-art" src={jbxThumb(now.id)} alt="" />
-              <div className="chat-jbx-nowmain">
+            <div className={`chat-jbx-nowcard ${styles.jbxNow}`}>
+              <img className={`chat-jbx-art ${styles.jbxArt}`} src={jbxThumb(now.id)} alt="" />
+              <div className={`chat-jbx-nowmain ${styles.jbxNowMain}`}>
                 <div className="chat-jbx-titlerow">
                   <span className="chat-jbx-eq" aria-hidden="true">
                     <i />
@@ -225,13 +226,16 @@ export function JukeboxPanel({
         {st.queue.map((e) => {
           const next = e.id === view.nextId;
           return (
-            <div key={e.id} className={`chat-jbx-row${next ? ' chat-jbx-row--next' : ''}`}>
+            <div
+              key={e.id}
+              className={`chat-jbx-row ${styles.jbxRow}${next ? ' chat-jbx-row--next' : ''}`}
+            >
               <img className="chat-jbx-qthumb" src={jbxThumb(e.id)} alt="" loading="lazy" />
-              <div className="chat-jbx-qmain">
+              <div className={`chat-jbx-qmain ${styles.jbxQMain}`}>
                 <span className="chat-jbx-title" title={e.ti || e.id}>
                   {e.ti || e.id}
                 </span>
-                <span className="chat-jbx-meta">
+                <span className={`chat-jbx-meta ${styles.jbxMeta}`}>
                   {next ? (
                     <>
                       <b className="chat-jbx-next">up next</b>
@@ -245,7 +249,7 @@ export function JukeboxPanel({
               </div>
               <button
                 type="button"
-                className="chat-jbx-vote"
+                className={`chat-jbx-vote ${styles.jbxVote}`}
                 disabled={!canSend}
                 title="Vote to play this next"
                 aria-label={`Vote for ${e.ti || e.id}, ${e.votes ?? 0} votes`}
@@ -279,18 +283,21 @@ export function JukeboxPanel({
             </button>
             {jb.histOpen
               ? st.history.map((h, i) => (
-                  <div key={`${h.id}:${i}`} className="chat-jbx-row chat-jbx-row--hist">
+                  <div
+                    key={`${h.id}:${i}`}
+                    className={`chat-jbx-row chat-jbx-row--hist ${styles.jbxRow}`}
+                  >
                     <img className="chat-jbx-qthumb" src={jbxThumb(h.id)} alt="" loading="lazy" />
-                    <div className="chat-jbx-qmain">
+                    <div className={`chat-jbx-qmain ${styles.jbxQMain}`}>
                       <span className="chat-jbx-title" title={h.ti || h.id}>
                         {h.ti || h.id}
                       </span>
-                      <span className="chat-jbx-meta">{h.by || ''}</span>
+                      <span className={`chat-jbx-meta ${styles.jbxMeta}`}>{h.by || ''}</span>
                     </div>
                     {canSend ? (
                       <button
                         type="button"
-                        className="chat-jbx-vote"
+                        className={`chat-jbx-vote ${styles.jbxVote}`}
                         title="Queue it again"
                         aria-label={`Queue ${h.ti || h.id} again`}
                         onClick={() =>

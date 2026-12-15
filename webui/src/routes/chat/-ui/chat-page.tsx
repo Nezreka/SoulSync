@@ -997,7 +997,7 @@ export function ChatView(props: {
                               <div key={ch.slug} className={styles.chanRow}>
                                 <button
                                   type="button"
-                                  className={`chat-chan${on ? ' chat-chan--on' : ''}${n ? ' chat-chan--unread' : ''}${quiet ? ' chat-chan--muted' : ''}`}
+                                  className={`chat-chan ${styles.chanBtn}${on ? ' chat-chan--on' : ''}${n ? ' chat-chan--unread' : ''}${quiet ? ' chat-chan--muted' : ''}`}
                                   aria-current={on && !state.thread ? 'page' : undefined}
                                   onClick={() => actions.setChannel(ch.slug)}
                                 >
@@ -1054,14 +1054,14 @@ export function ChatView(props: {
                 })}
               </div>
             ) : null}
-            <div className="chat-social-nav-group">
+            <div className={`chat-social-nav-group ${styles.socialNav}`}>
               {SOCIAL_NAV.map(([tab, icon, label]) => {
                 const n = socialCounts[tab];
                 return (
                   <button
                     key={tab}
                     type="button"
-                    className="chat-social-nav-btn"
+                    className={`chat-social-nav-btn ${styles.socialNavBtn}`}
                     title={`Open ${label}`}
                     onClick={() => setSocial(tab)}
                   >

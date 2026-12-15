@@ -86,17 +86,25 @@ export interface LineHandlers {
   onShareWanted?: (card: import('../-chat.share').WantedCardInfo) => void;
 }
 
-export function Avatar({ user, av }: { user: string; av?: number }) {
+export function Avatar({
+  user,
+  av,
+  className = '',
+}: {
+  user: string;
+  av?: number;
+  className?: string;
+}) {
   if (av && av > 0) {
     return (
-      <span className="chat-avatar chat-avatar--img" aria-hidden="true">
+      <span className={`chat-avatar chat-avatar--img ${className}`.trim()} aria-hidden="true">
         <img src={`/static/avatar/${av}.png`} alt="" loading="lazy" />
       </span>
     );
   }
   return (
     <span
-      className="chat-avatar"
+      className={`chat-avatar ${className}`.trim()}
       style={{ background: `hsl(${nameHue(user)},52%,40%)` }}
       aria-hidden="true"
     >

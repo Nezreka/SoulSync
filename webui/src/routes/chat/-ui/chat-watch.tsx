@@ -182,7 +182,7 @@ export function WatchCard({
   return (
     <>
       <div className="chat-watch" aria-label="Watch Together">
-        <div className="chat-watch-headrow">
+        <div className={`chat-watch-headrow ${styles.watchHead}`}>
           🎬 <b>Watch Together</b>
           <span className="chat-jbx-meta">{watchHeadline(st)}</span>
           {canSend ? (

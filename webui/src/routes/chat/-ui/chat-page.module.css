@@ -146,7 +146,8 @@
   position: relative;
 }
 
-.chanRow > :global(.chat-chan) {
+/* room for the bell beside the name and count */
+.chanRow .chanBtn {
   padding-right: 30px;
 }
 
@@ -181,7 +182,7 @@
   font-size: 13px;
 }
 
-.socialAv > :global(.chat-avatar) {
+.socialAv .socialFace {
   width: 100%;
   height: 100%;
   margin-top: 0;
@@ -219,6 +220,13 @@
   margin-bottom: 10px;
 }
 
+/* on its own row the bar takes the width its controls need (chat.js's
+   460px basis fit its header slot, and here pushed Add past the frame) */
+.jbxTop .jbxBar {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
 /* the Watch Together picker: chat.js made each result a div role=button
    with buttons nested inside. here the card holds a real pick button (the
    poster, title and meta, in the card's own row) and Start now beside it;
@@ -248,4 +256,57 @@
 
 .watchSe {
   flex-basis: 100%;
+  /* on a phone the two buttons drop under the numbers */
+  flex-wrap: wrap;
+}
+
+/* the jukebox in the rail (200-240px wide): chat.js's row squeezed the
+   title to a couple of letters and stacked the meta a word per line. the
+   artwork goes full width over the title, and a queue row's vote and x
+   drop under its title instead of beside it */
+.jbxNow {
+  flex-direction: column;
+}
+
+/* stacked, the words take the card's width (as content they ran past it) */
+.jbxNow .jbxNowMain {
+  width: 100%;
+}
+
+.jbxNow .jbxArt {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+}
+
+.jbxRow {
+  flex-wrap: wrap;
+}
+
+.jbxRow .jbxQMain {
+  flex: 1 1 calc(100% - 52px);
+}
+
+.jbxRow .jbxVote {
+  margin-left: auto;
+}
+
+.jbxMeta {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* Watch Together's head: + Nominate wraps under the title instead of
+   being clipped by the rail */
+.watchHead {
+  flex-wrap: wrap;
+}
+
+/* Friends / Blocklist / Bookmarks in a 200px sidebar: "Blocklist" was
+   cut to "Blockl…" by 8px */
+.socialNav .socialNavBtn {
+  gap: 8px;
+  padding-right: 8px;
+  padding-left: 8px;
 }

@@ -6,7 +6,7 @@
  * filepost). server settings are the admin's; a key field is only sent
  * when one is typed. the avatar saves the moment it's picked.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import { chatApi, type ChatApi } from '../-chat.api';
 import {
@@ -22,6 +22,29 @@ import {
 import { store } from '../-use-chat';
 
 type Tab = 'profile' | 'alerts' | 'room' | 'integrations';
+
+/** chat.js's tab icons */
+const TAB_ICON: Record<Tab, ReactNode> = {
+  profile: (
+    <>
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 21c0-4 3.6-7 8-7s8 3 8 7" />
+    </>
+  ),
+  alerts: (
+    <>
+      <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
+      <path d="M13.7 21a2 2 0 0 1-3.4 0" />
+    </>
+  ),
+  room: <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />,
+  integrations: (
+    <>
+      <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7" />
+      <path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7" />
+    </>
+  ),
+};
 
 function toast(message: string, type: 'success' | 'error' = 'success') {
   (globalThis as { showToast?: (m: string, t?: string) => void }).showToast?.(message, type);
@@ -147,6 +170,17 @@ export function ChatSettings({
                 className={`chat-set-tab${tab === k ? ' chat-set-tab--on' : ''}`}
                 onClick={() => setTab(k)}
               >
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  {TAB_ICON[k]}
+                </svg>
                 {label}
               </button>
             ))}
