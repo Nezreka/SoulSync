@@ -538,18 +538,16 @@ export function herd(j: Journey, x: number, w: number, i: number, t: number) {
         j.cutout('county', plan.county[4], b, v + 8, 191);
         j.glow(b, v, 45, '#77fff0a5');
       }
-      j.oval(u, y - 2, size * 0.46, 5, '#16162b68');
+      j.oval(u, y - 2, size * (0.46 - lift * 0.16), 5 - lift * 2, '#16162b68');
       c.save();
-      c.translate(u, y - lift * 184);
+      // Keep this cow's markings and proportions. Tilt about its body in flight
+      // and ease the pivot back to its hooves as it touches down.
+      const rect = id < 3 ? plan.herd[id] : plan.county[id - 3];
+      const pivot = ((lift * size * rect[3]) / rect[2]) * 0.52;
+      c.translate(u, y - lift * 184 - pivot);
       if (key % 2) c.scale(-1, 1);
       c.rotate(lift * 0.14 * Math.sin(t * 2) + 0.014 * Math.sin(t + key));
-      c.globalAlpha = 1 - ramp(lift * 7);
-      if (id < 3) j.cutout('herd', plan.herd[id], 0, 0, size);
-      else j.cutout('county', plan.county[id - 3], 0, 0, size);
-      if (lift > 0) {
-        c.globalAlpha = ramp(lift * 7);
-        j.cutout('county', plan.county[3], 0, 0, 63);
-      }
+      j.cutout(id < 3 ? 'herd' : 'county', rect, 0, pivot, size);
       c.restore();
     }
   }

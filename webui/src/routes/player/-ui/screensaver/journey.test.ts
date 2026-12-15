@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 
 import plan from '../../../../../static/screensaver/journey.json';
-import { festivalTime, greenway, streetCast } from './city-life';
+import { encounter, festivalTime, greenway, herd, streetCast } from './city-life';
 import { expeditionAt } from './expeditions';
 import {
   beaconSweep,
@@ -153,6 +153,47 @@ it('places all twelve street encounters inside their own section and clear of la
           expect(Math.abs(offset - pole * 360 - 22)).toBeGreaterThan(width / 2 + 10);
       }
   expect(seen.size).toBe(plan.neighbors.length);
+});
+it('keeps every cow variant through pickup, hover and landing', () => {
+  const variants = new Set<number[]>();
+  for (let seed = 0; seed < 100 && variants.size < 6; seed++) {
+    if (encounter(3, seed) >= 0.68) continue;
+    const frame = (age: number) => {
+      const x = 960 - (70 + age) * plan.speed;
+      let selected = false;
+      let baseline = 0;
+      const cows: { sheet: string; rect: number[]; width: number; feet: number }[] = [];
+      const c = new Proxy(
+        {
+          translate: (u: number, v: number) => {
+            selected = Math.abs(u - x - 2470) < 0.01;
+            baseline = v;
+          },
+          createLinearGradient: () => ({ addColorStop() {} }),
+          createRadialGradient: () => ({ addColorStop() {} }),
+        },
+        { get: (o, k) => Reflect.get(o, k) ?? (() => undefined) },
+      );
+      const world = new Journey(c as unknown as CanvasRenderingContext2D, new Map(), seed);
+      world.cutout = (sheet, rect, _u, v, width) => {
+        if (selected) cows.push({ sheet, rect, width, feet: baseline + v });
+      };
+      herd(world, x, 1920, 3, age + 583);
+      expect(cows).toHaveLength(1);
+      return cows[0];
+    };
+    const ground = frame(-7);
+    variants.add(ground.rect);
+    for (const age of [-5.8, -3, 0, 3, 5.8, 6, 7]) {
+      const cow = frame(age);
+      expect(cow.rect).toBe(ground.rect);
+      expect(cow.sheet).toBe(ground.sheet);
+      expect(cow.width).toBe(ground.width);
+      if (age === 0) expect(cow.feet).toBeCloseTo(ground.feet - 184);
+      if (age >= 6) expect(cow.feet).toBeCloseTo(ground.feet);
+    }
+  }
+  expect(variants.size).toBe(6);
 });
 it('keeps the city sprite rectangles inside the shipped sheets and every clue drawable', () => {
   for (const name of [
