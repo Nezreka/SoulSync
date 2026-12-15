@@ -65,7 +65,12 @@ def art_key_for_path(local_path) -> str | None:
 
 
 def art_url(local_path) -> str | None:
-    """The /api/games/art URL for a recorded art file, or None."""
+    """The /api/games/art URL for a recorded art file, or None. Art used in
+    place on a collection's own mount (#2779) is 'ref:<key>' and served by
+    /api/games/media/<key>."""
+    if isinstance(local_path, str) and local_path.startswith("ref:"):
+        ref = local_path[4:]
+        return f"/api/games/media/{ref}" if _ART_KEY_RE.match(ref) else None
     key = art_key_for_path(local_path)
     return f"/api/games/art/{key}" if key else None
 
@@ -165,7 +170,7 @@ def game_rating_allowed(age_rating: str | None, cap: int | None) -> bool:
 
 
 _WATCH_PATHS = re.compile(
-    r"^/(?:sessions/?|sessions/[^/]+/?|sessions/[^/]+/(?:watch/(?:join|leave)|hls/[^/]+|chat)|art/.+)$"
+    r"^/(?:sessions/?|sessions/[^/]+/?|sessions/[^/]+/(?:watch/(?:join|leave)|hls/[^/]+|chat)|art/.+|media/[0-9a-f]{64})$"
 )
 
 
@@ -200,6 +205,7 @@ def create_games_blueprint() -> Blueprint:
     from .downloads import register_routes as reg_downloads
     from .issues import register_routes as reg_issues
     from .library import register_routes as reg_library
+    from .metadata import register_routes as reg_metadata
     from .saves import register_routes as reg_saves
     from .sessions import register_routes as reg_sessions
     from .setup import register_routes as reg_setup
@@ -221,6 +227,7 @@ def create_games_blueprint() -> Blueprint:
     reg_saves(bp)
     reg_sessions(bp)
     reg_issues(bp)
+    reg_metadata(bp)
 
     @bp.errorhandler(sqlite3.OperationalError)
     def _games_db_unavailable(err):

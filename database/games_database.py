@@ -59,7 +59,10 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 # v13: game_scan_cache (a scanned file's hashes while it's unchanged, #2735).
 # v14: game_owned_files.external + archive_member (a collection indexed in
 #      place, read-only, a rom inside a zip played from it, #2738 #2739).
-SCHEMA_VERSION = 14
+# v15: game_field_state + its lock triggers, game_media_refs, game_import_links
+#      (metadata migration, source priority, field locks, media in place,
+#      #2776-#2781).
+SCHEMA_VERSION = 15
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
@@ -243,6 +246,10 @@ class GamesDatabase:
             conn.execute(
                 "UPDATE game_downloads SET system_code = ? WHERE system_code = ?", (code, alias)
             )
+        # field locks hold on every write path, old ones too (#2780)
+        from core.games.field_state import install_lock_triggers
+
+        install_lock_triggers(conn)
         if "catalog_source" not in game_cols:
             conn.execute(
                 "ALTER TABLE games ADD COLUMN catalog_source TEXT NOT NULL DEFAULT 'dat'"
@@ -818,7 +825,9 @@ class GamesDatabase:
         return bool(row["owned"]) if row else False
 
     # ── layer-2 metadata + art ──────────────────────────────────────────
-    def upsert_metadata(self, game_id: int, fields: dict) -> None:
+    def upsert_metadata(
+        self, game_id: int, fields: dict, *, source: str = "igdb", replace: bool = True
+    ) -> None:
         """Insert or update a game's metadata row from a field subset.
 
         Only whitelisted columns are written; ``enrichment_state`` and
@@ -833,9 +842,18 @@ class GamesDatabase:
         (enrichment_state / enrichment_error / enriched_at) describe
         the latest attempt and always take the new value — including
         None, which is how a success clears a previous error.
+
+        ``source`` names who wrote the values (#2778 #2780): a locked
+        field is never changed, a field a better source holds (a hand
+        edit, then the saved gamelist / romm / online order) is only
+        filled when empty, and the written fields remember their source.
+        ``replace=False`` only fills empty fields.
         """
+        from core.games.field_state import filter_writable, record_sources
+
         writable = {k: v for k, v in fields.items() if k in _METADATA_COLUMNS}
         with self.connect() as conn:
+            writable = filter_writable(conn, game_id, writable, source, replace=replace)
             if not writable:
                 conn.execute(
                     "INSERT OR IGNORE INTO game_metadata (game_id) VALUES (?)",
@@ -857,6 +875,7 @@ class GamesDatabase:
                 "updated_at = CURRENT_TIMESTAMP",
                 (game_id, *writable.values()),
             )
+            record_sources(conn, game_id, writable, source)
             conn.commit()
 
     def get_metadata(self, game_id: int) -> dict | None:
