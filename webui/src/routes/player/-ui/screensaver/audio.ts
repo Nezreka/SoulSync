@@ -13,6 +13,8 @@
 
 import type { SceneAudio } from './scenes';
 
+import { playMotif, type Arrangement } from './scores';
+
 const CHORD_MS = 9_000;
 const FADE_S = 2.5;
 /** how long stop() takes to go quiet before the context closes */
@@ -62,7 +64,7 @@ export class AmbientAudio {
 
   private onWake = () => this.tryResume();
 
-  start(audio: SceneAudio) {
+  start(audio: SceneAudio, playlist: Arrangement[] = []) {
     this.stop();
     const clean = cleanAudioInput(audio);
     if (!clean) return;
@@ -73,6 +75,9 @@ export class AmbientAudio {
     const ctx = new AC();
     this.ctx = ctx;
     this.audio = clean;
+    this.playlist = playlist;
+    this.track = 0;
+    this.bars = 0;
     const master = ctx.createGain();
     master.gain.value = 0;
     const filter = ctx.createBiquadFilter();
@@ -103,6 +108,10 @@ export class AmbientAudio {
       .catch(() => {});
   }
 
+  private playlist: Arrangement[] = [];
+  private track = 0;
+  private bars = 0;
+
   /** fade the master up and start the chord cycle, once the clock runs */
   private begin() {
     const ctx = this.ctx;
@@ -114,7 +123,20 @@ export class AmbientAudio {
     this.master.gain.linearRampToValueAtTime(CEILING * audio.volume, ctx.currentTime + FADE_S);
     this.playChord(0);
     this.timer = window.setInterval(() => {
-      this.chordAt = (this.chordAt + 1) % audio.chords.length;
+      if (!this.audio || !this.master || ctx.state !== 'running') return;
+      this.bars++;
+      if (this.playlist.length > 1 && this.bars % 16 === 0) {
+        this.track = (this.track + 1) % this.playlist.length;
+        const next = cleanAudioInput(this.playlist[this.track].audio);
+        if (!next) return;
+        this.audio = next;
+        this.chordAt = 0;
+        this.master.gain.setValueAtTime(this.master.gain.value, ctx.currentTime);
+        this.master.gain.linearRampToValueAtTime(
+          CEILING * this.audio.volume,
+          ctx.currentTime + FADE_S,
+        );
+      } else this.chordAt = (this.chordAt + 1) % this.audio.chords.length;
       this.playChord(this.chordAt);
     }, CHORD_MS);
   }
@@ -165,6 +187,8 @@ export class AmbientAudio {
       });
     });
     this.voice = { oscs, gain };
+    const arrangement = this.playlist[this.track];
+    if (arrangement) playMotif(ctx, gain, arrangement, at, now);
   }
 
   stop() {

@@ -2,6 +2,7 @@ import type { HolidayId } from './holidays';
 import type { SaverWeather, LocalWeather } from './weather';
 
 import plan from '../../../../../static/screensaver/journey.json';
+import { expedition } from './expeditions';
 type Paint = string | CanvasGradient;
 const ink = '#100d29',
   gold = '#ffd58e',
@@ -721,73 +722,48 @@ export class Journey {
     c.restore();
   }
   landmark(id: 'sea' | 'voyage', w: number, t: number) {
+    expedition(this, id, w, t);
+  }
+  garden(center: number, y: number, t: number) {
     const c = this.c;
+    const x = center - 370;
     c.save();
-    if (id === 'sea') {
-      this.shoal(w, t);
-      const offset = t * 9 - w * 0.27;
-      for (let k = Math.floor(offset / 2400); k * 2400 - offset < w; k++) {
-        const x = k * 2400 - offset;
-        if (x < -1100) continue;
-        c.globalAlpha = 0.8;
-        this.stamp(k % 2 ? 'reef-ruins' : 'reef-wreck', x, 1038, 1040);
-        c.globalAlpha = 0.25 + 0.15 * wave(t * 0.5);
-        this.glow(x + 470, 786, 360, '#43ffee75');
-        // A trapped pocket of air escapes in small bursts, then goes quiet.
-        for (let j = 0; j < 15; j++) {
-          const age = mod(t - j * 0.26 + k * 7, 21);
-          if (age > 11) continue;
-          const y = age * (29 + hash(j) * 10);
-          const r = 1 + hash(j + 12) * 2 + age * 0.13;
-          const b = x + 690 + 17 * Math.sin(j + age) + age * 3;
-          c.globalAlpha = 0.56 * ease(age * 3) * ease(11 - age);
-          this.oval(b, 870 - y, r, r, '#adfff665');
-          this.oval(b - r * 0.32, 870 - y - r * 0.38, r * 0.29, r * 0.22, '#ebffff');
+    this.stamp('saturn', center - 925, 789, 960);
+    const satellites = (near: boolean) => {
+      for (let k = 0; k < 3; k++) {
+        const a = (k * tau) / 3 + t / 11;
+        if (Math.sin(a) >= 0 !== near) continue;
+        const b = x + 370 + 420 * Math.cos(a),
+          v = y + 117 * Math.sin(a);
+        c.globalAlpha = near ? 0.96 : 0.55;
+        for (let n = 1; n <= 7; n++) {
+          const past = a - n * 0.009;
+          this.oval(
+            x + 370 + 420 * Math.cos(past),
+            y + 117 * Math.sin(past),
+            2 - n * 0.18,
+            1.1,
+            '#94ebff66',
+          );
         }
+        this.glow(b, v, near ? 27 : 17, '#85e7ffbc');
+        this.oval(b, v, near ? 4 : 2.8, 2.5, ice);
       }
-    } else {
-      this.constellation(w, t);
-      const orbitLength = w + 3450;
-      const x = w + 900 - mod(t * 13 + w * 0.45 + 900, orbitLength);
-      const planet = w + 500 - mod(t * 13 + w * 0.45 + 900 + orbitLength / 2, orbitLength);
-      this.stamp('saturn', planet, 770, 1090);
-      // Garden station and its tiny orbital service lights.
-      const y = 545 + 62 * Math.sin(t / 41);
-      const satellites = (near: boolean) => {
-        for (let k = 0; k < 3; k++) {
-          const a = (k * tau) / 3 + t / 11;
-          if (Math.sin(a) >= 0 !== near) continue;
-          const b = x + 370 + 420 * Math.cos(a),
-            v = y + 117 * Math.sin(a);
-          c.globalAlpha = near ? 0.96 : 0.55;
-          for (let n = 1; n <= 7; n++) {
-            const past = a - n * 0.009;
-            this.oval(
-              x + 370 + 420 * Math.cos(past),
-              y + 117 * Math.sin(past),
-              2 - n * 0.18,
-              1.1,
-              '#94ebff66',
-            );
-          }
-          this.glow(b, v, near ? 27 : 17, '#85e7ffbc');
-          this.oval(b, v, near ? 4 : 2.8, 2.5, ice);
-        }
-      };
-      if (this.art.has('orbit.png')) satellites(false);
-      c.globalAlpha = 0.86;
-      if (!this.facade('orbit', x, y + 245, 740, 851, t)) {
-        c.restore();
-        return;
-      }
-      satellites(true);
+    };
+    if (this.art.has('orbit.png')) satellites(false);
+    c.globalAlpha = 0.86;
+    if (!this.facade('orbit', x, y + 245, 740, 851, t)) {
+      c.restore();
+      return;
     }
+    satellites(true);
     c.restore();
   }
   find(id: string, w: number, t: number) {
     if (id !== 'sea' && id !== 'city' && id !== 'voyage') return;
     const target = streetFind(w, t, this.seed);
     if (id === 'city' && (!target.visible || !this.art.has('curios.png'))) return;
+    if (id !== 'city' && !this.art.has('relics.png')) return;
     const phase = mod(t, plan.findPeriod) - plan.findStart;
     if (phase < 0 || phase >= plan.findDuration) return;
     const turn = Math.floor(t / plan.findPeriod) + this.seed,
@@ -806,58 +782,25 @@ export class Journey {
       c.restore();
       return;
     }
-    const x = w * (0.24 + hash(turn) * 0.52) + Math.min(9, w / 150) * (12 - phase);
-    const y = id === 'sea' ? 747 + hash(turn + 7) * 157 : 208 + hash(turn + 4) * 610;
-    c.translate(x, y + 6 * Math.sin(t));
-    c.rotate(Math.sin(t * 0.7) * 0.16);
-    c.globalAlpha *= 0.78;
-    const hue = id === 'sea' ? '#72c8be' : '#a6adcf';
-    if (id === 'sea') {
-      if (k === 0) {
-        this.oval(0, 5, 21, 9, '#735080');
-        this.oval(0, -3, 10, 10, '#d6d5dd');
-      }
-      if (k === 1) {
-        for (let i = 0; i < 5; i++) {
-          c.rotate(tau / 5);
-          this.path('#cb8464', 0, 0, -24, 9, 5, -8, 5);
-        }
-      }
-      if (k === 2) {
-        this.path(hue, 5, 0, -17, 0, 17);
-        this.path(hue, 4, -17, 4, -12, 14, 0, 18, 12, 14, 17, 4);
-        this.oval(0, -18, 6, 6, hue);
-        this.oval(0, -18, 3, 3, ink);
-      }
-      if (k === 3) {
-        c.rotate(0.6);
-        this.box(-9, -12, 18, 32, hue);
-        this.box(-4, -23, 8, 12, hue);
-        this.box(-5, -8, 10, 20, gold);
-      }
-      if (k === 4) for (let i = -3; i <= 3; i++) this.path('#c2af82', 5, 0, 15, 6 * i, -14 + i * i);
-    } else {
-      if (k === 0 || k === 3) {
-        this.oval(0, 0, 19, 19, '#caac6c');
-        const radius = k === 0 ? 15 : 6;
-        this.oval(0, 0, radius, radius, ink);
-        this.oval(0, 0, 2, 2, ice);
-      }
-      if (k === 1) {
-        this.path(hue, 0, 0, -25, 13, 0, 0, 22, -13, 0);
-        this.path('#646290', 0, 0, -25, 13, 0, 0, 22);
-      }
-      if (k === 2) {
-        this.box(-12, -12, 24, 23, hue);
-        this.box(-7, -9, 13, 8, ink);
-        this.path(hue, 3, -19, 21, -9, 10, 9, 10, 19, 21);
-      }
-      if (k === 4) {
-        this.box(-10, -8, 20, 19, hue);
-        this.path(hue, 2, 0, -24, 0, 21);
-        this.oval(0, -24, 3, 3, pink);
-      }
-    }
+    const sea = id === 'sea';
+    const slot = k + (sea ? 0 : 6);
+    const width = [65, 59, 54, 75, 62, 74, 59, 54, 66, 57, 53, 76][slot];
+    const travel = Math.min(w * 0.53, plan.findDuration * (sea ? 11 : 14));
+    const x =
+      width +
+      hash(turn + 3) * Math.max(0, w - 2 * width - travel) +
+      travel * (1 - phase / plan.findDuration);
+    const y = sea ? 908 + hash(turn + 7) * 104 : 185 + hash(turn + 4) * 720;
+    c.translate(x, y);
+    if (!sea) {
+      c.translate(0, 17 * Math.sin(t * 0.4));
+      c.rotate(k === 2 || k === 5 ? 0.12 * Math.sin(t * 0.5) : t * 0.24);
+    } else if (k === 4) {
+      c.translate(0, -320 + 16 * Math.sin(t * 0.53));
+      c.rotate(Math.sin(t * 0.37) * 0.23);
+    } else this.oval(0, -2, width * 0.49, 5, '#00182784');
+    c.globalAlpha *= 0.84;
+    this.cutout('relics', plan.relics[slot], 0, sea ? 0 : width / 2, width);
     c.restore();
   }
   cutout(name: string, rect: number[], x: number, y: number, width: number) {
@@ -1534,6 +1477,19 @@ export class Journey {
       this.oval(b, top, 11, 6, gold);
       this.glow(b, top, 58, '#ffd98aab');
       this.glow(b, 968, 98, '#ffae583c');
+      for (let i = 0; i < 12; i++) {
+        const phase = hash(k * 17 + i) * 6.28;
+        const age = mod(this.time * (0.08 + 0.04 * hash(i)) + phase, 1);
+        const drop = 20 + hash(k * 13 + i) * 117 + 12 * Math.sin(phase + this.time);
+        const u = b + (age - 0.5) * drop * 0.62;
+        this.oval(
+          u,
+          top + drop,
+          1.3,
+          1.1,
+          'rgba(255,225,151,' + 0.75 * Math.sin(Math.PI * age) ** 2 + ')',
+        );
+      }
       this.c.restore();
     }
   }

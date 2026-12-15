@@ -8,6 +8,7 @@ import type { HolidayId } from './holidays';
  */
 import type { SaverWeather, LocalWeather } from './weather';
 
+import { closePasses, trenchShadow } from './expeditions';
 import { Journey, solarHour, type Banner } from './journey';
 import {
   MAX_SCENE_DIM,
@@ -3613,6 +3614,8 @@ export class SceneRenderer {
     // layer come its fog bands and the sprites that live at its depth
     this.heroRects = [];
     for (let i = 0; i < this.layers.length; i++) {
+      if (i === 2 && scene.id === 'sea' && this.journey)
+        trenchShadow(this.journey, sceneW, this.time);
       this.drawLayer(ctx, this.layers[i], sceneW);
       if ((scene.id === 'sea' && i === 2) || (scene.id === 'voyage' && i === 1))
         this.journey?.landmark(scene.id, sceneW, this.time);
@@ -3675,6 +3678,7 @@ export class SceneRenderer {
         this.drawSprite(ctx, sp);
       }
     }
+    if (scene.id === 'voyage' && this.journey) closePasses(this.journey, sceneW, this.time);
     // the near particulate drifts in front of the cast, out of focus
     if (this.motesNear.length) this.drawMotes(ctx, this.motesNear, true);
     // precipitation falls in front of everything but the clock
