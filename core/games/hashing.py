@@ -39,6 +39,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
+from core.games.scan_filter import is_rom_candidate_name
 from utils.logging_config import get_logger
 
 logger = get_logger("games_hashing")
@@ -681,6 +682,8 @@ def hash_7z_candidate(
             return [], [(path.name, str(exc))]
 
         for item in sorted(p for p in root.rglob("*") if p.is_file()):
+            if not is_rom_candidate_name(item.name):
+                continue
             try:
                 rel = item.resolve().relative_to(root).as_posix()
             except ValueError:
@@ -728,7 +731,8 @@ def hash_candidate(
         if zipfile.is_zipfile(path):
             with zipfile.ZipFile(path) as archive:
                 for index, info in enumerate(archive.infolist()):
-                    if info.is_dir():
+                    if info.is_dir() or not is_rom_candidate_name(Path(info.filename).name):
+                        # a box scan or manual zipped with the ROM isn't one
                         continue
                     try:
                         candidate = _candidate(

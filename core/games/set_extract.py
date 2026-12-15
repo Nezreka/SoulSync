@@ -82,11 +82,9 @@ def _iter_set_entries(
     wanted verified ROM immediately and discard unwanted entries with zero
     extra disk space.
     """
-    files = (
-        sorted(p for p in source_path.rglob("*") if p.is_file())
-        if source_path.is_dir()
-        else [source_path]
-    )
+    from core.games.scan_filter import iter_rom_files
+
+    files = list(iter_rom_files(source_path))
     for path in files:
         if zipfile.is_zipfile(path):
             with zipfile.ZipFile(path) as outer:

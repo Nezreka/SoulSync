@@ -992,7 +992,9 @@ class GamesAcquisition:
                 download_id, f"No DAT catalog ingested for {system_code}", hash_failed=True
             )
 
-        files = sorted(p for p in src.rglob("*") if p.is_file()) if src.is_dir() else [src]
+        from core.games.scan_filter import iter_rom_files
+
+        files = list(iter_rom_files(src, self.settings.scan_exclusions))
         scan_results: list[ScanResult] = []
         for path in files:
             candidates, failures = hash_candidate(path, system_code)

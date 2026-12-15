@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core.games.hashing import HashedCandidate, RomHashes, hash_candidate
+from core.games.scan_filter import iter_rom_files
 from database.games_database import GamesDatabase
 from utils.logging_config import get_logger
 
@@ -174,7 +175,13 @@ def _identify_candidate(
     )
 
 
-def scan_folder(db: GamesDatabase, folder: str | Path, system: str = "snes") -> list[ScanResult]:
+def scan_folder(
+    db: GamesDatabase,
+    folder: str | Path,
+    system: str = "snes",
+    *,
+    exclusions=None,
+) -> list[ScanResult]:
     """Walk a folder and identify/classify every ROM file in it.
 
     Results come back in walk order, one per hashable content (a zip
@@ -188,7 +195,8 @@ def scan_folder(db: GamesDatabase, folder: str | Path, system: str = "snes") -> 
     if system_id is None:
         raise ValueError(f"no catalog ingested for system {system!r} — ingest its DAT first")
     results: list[ScanResult] = []
-    for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+    # media, manuals, NAS metadata and other non-ROM files are never opened
+    for path in iter_rom_files(folder, exclusions):
         candidates, failures = hash_candidate(path, system)
         if not candidates and not failures:
             results.append(ScanResult(

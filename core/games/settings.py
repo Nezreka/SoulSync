@@ -40,6 +40,8 @@ KEY_DAT_FOLDER = "dat_folder"
 # P2 acquisition & organization settings (non-secrets, all have defaults).
 KEY_REGION_PREFERENCE = "region_preference_order"
 KEY_ORGANIZATION_TEMPLATE = "organization_template"
+# extra folders / globs / extensions a ROM scan skips (#2741)
+KEY_SCAN_EXCLUSIONS = "scan_exclusions"
 KEY_COLON_REPLACEMENT = "colon_replacement"
 KEY_DISC_FORMAT_PREFERENCE = "disc_format_preference"
 KEY_ACQUISITION_SOURCES = "acquisition_sources"
@@ -108,6 +110,7 @@ _API_FIELDS = {
     "dat_folder": KEY_DAT_FOLDER,
     "region_preference_order": KEY_REGION_PREFERENCE,
     "organization_template": KEY_ORGANIZATION_TEMPLATE,
+    "scan_exclusions": KEY_SCAN_EXCLUSIONS,
     "colon_replacement": KEY_COLON_REPLACEMENT,
     "disc_format_preference": KEY_DISC_FORMAT_PREFERENCE,
     "acquisition_sources": KEY_ACQUISITION_SOURCES,
@@ -348,6 +351,12 @@ class GamesSettings:
         return self._get(KEY_ORGANIZATION_TEMPLATE) or DEFAULT_ORGANIZATION_TEMPLATE
 
     @property
+    def scan_exclusions(self) -> str:
+        """the user's own scan exclusions, comma or line separated: folder
+        names (images), relative globs (snes/media/*) and extensions (.lnk)"""
+        return str(self._get(KEY_SCAN_EXCLUSIONS) or "")
+
+    @property
     def colon_replacement(self) -> str:
         from core.text.colons import COLON_MODES
 
@@ -428,6 +437,7 @@ class GamesSettings:
         return {
             "region_preference_order": self.region_preference_order,
             "organization_template": self.organization_template,
+            "scan_exclusions": self.scan_exclusions,
             "colon_replacement": self.colon_replacement,
             "disc_format_preference": self.disc_format_preference,
             "acquisition_sources": self.acquisition_sources,

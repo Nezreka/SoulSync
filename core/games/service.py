@@ -2327,7 +2327,7 @@ class GamesLibrary:
         spec = get_system_spec(system)
         canonical_system = spec.code if spec is not None else system
         self.ensure_system_dat(canonical_system)
-        report = import_folder(self.db, source, library_root, canonical_system)
+        report = import_folder(self.db, source, library_root, canonical_system, exclusions=self.settings.scan_exclusions)
 
         def skipped_entry(result: ScanResult) -> dict:
             return {
@@ -2370,7 +2370,7 @@ class GamesLibrary:
         spec = get_system_spec(system)
         canonical_system = spec.code if spec is not None else system
         self.ensure_system_dat(canonical_system)
-        results = scan_folder(self.db, source, canonical_system)
+        results = scan_folder(self.db, source, canonical_system, exclusions=self.settings.scan_exclusions)
         items: list[dict] = []
         counts = {
             "total": len(results),
@@ -2621,13 +2621,13 @@ class GamesLibrary:
 
     def scan(self, folder: str | Path, system: str = "snes") -> list[ScanResult]:
         """Identify/classify every ROM file under a folder."""
-        return scan_folder(self.db, folder, system)
+        return scan_folder(self.db, folder, system, exclusions=self.settings.scan_exclusions)
 
     def import_folder(
         self, source_folder: str | Path, library_root: str | Path, system: str = "snes"
     ) -> ImportReport:
         """File every verified dump from a folder into the library."""
-        report = import_folder(self.db, source_folder, library_root, system)
+        report = import_folder(self.db, source_folder, library_root, system, exclusions=self.settings.scan_exclusions)
         from core.games import events as game_events
 
         game_events.publish("games_rom_imported", {

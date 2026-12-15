@@ -7,6 +7,8 @@
 export interface GamesAcquisitionSettings {
   region_preference_order: string;
   organization_template: string;
+  /** extra folders / globs / extensions ROM scans skip (#2741) */
+  scan_exclusions?: string;
   colon_replacement: string;
   disc_format_preference: string;
   acquisition_sources: string[];
@@ -72,6 +74,7 @@ export interface GamesSettingsBody {
   dat_folder?: string;
   region_preference_order?: string;
   organization_template?: string;
+  scan_exclusions?: string;
   colon_replacement?: string;
   disc_format_preference?: string;
   acquisition_sources?: string[];

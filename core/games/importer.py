@@ -192,6 +192,8 @@ def import_folder(
     source_folder: str | Path,
     library_root: str | Path,
     system: str = "snes",
+    *,
+    exclusions=None,
 ) -> ImportReport:
     """Scan a source folder and file every verified dump into the library.
 
@@ -205,7 +207,7 @@ def import_folder(
     library_root.mkdir(parents=True, exist_ok=True)
     report = ImportReport()
     seen_chds: set[tuple[int | None, Path]] = set()
-    for result in scan_folder(db, source_folder, system):
+    for result in scan_folder(db, source_folder, system, exclusions=exclusions):
         if result.status != STATUS_VERIFIED:
             report.skipped.append(result)
             continue
