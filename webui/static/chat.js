@@ -13212,6 +13212,11 @@
                             return m.overlay && m.overlay.n ? _overlayCardHtml(m) : null;
                         },
                         musicCardAction: _musicCardAction,
+                        // the React page hands its bus log to the card builders
+                        // (a wanted card's "offered by" / "fulfilled by" badge)
+                        // and rings the same ping for a share offered to us
+                        setProtocolLog: function (log) { state.protocolLog = Array.isArray(log) ? log : []; },
+                        ping: function () { _chatPing(); },
                         extractFileFromText: _extractFileFromText,
                         emoji: {
                             map: EMOJI, cats: EMOJI_CATS, animated: ANIMATED_EMOJI,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 
 import type { ChatMessage, ChatProtocolEvent } from './-chat.types';
 
@@ -12,6 +12,7 @@ import {
   type ChatFileMeta,
 } from './-chat.logic';
 import { mergeProtocol } from './-chat.protocol';
+import { addressedTo, offerFiles, type ShareOfferPayload } from './-chat.share';
 import { chatReducer, initialChatState, reactionKey } from './-chat.store';
 
 /** the vanilla page's cadence: 4s, and only while the page is on screen */
@@ -21,6 +22,15 @@ export const TYPING_SEND_GAP_MS = 20_000;
 
 // the same browser storage chat.js reads, so a reader moving between the two
 // pages keeps their read markers, filter and blocks
+function toast(message: string, type = 'info') {
+  (globalThis as { showToast?: (m: string, t?: string) => void }).showToast?.(message, type);
+}
+
+/** chat.js's ping (the mention sound, off unless the user turned it on) */
+function playPing() {
+  (globalThis as { ChatPage?: { ping?: () => void } }).ChatPage?.ping?.();
+}
+
 export const store = {
   get(key: string): string | null {
     try {
@@ -92,6 +102,17 @@ export function useChat(opts: UseChatOptions = {}) {
   const lastTypingSent = useRef(0);
   // the open room's bus log, kept here so two quick arrivals can't race
   const protoRef = useRef<{ room: string; log: ChatProtocolEvent[] }>({ room: '', log: [] });
+  // a room's first protocol load is history: offers in it were made before
+  // we looked, so only events after it open the incoming-share sheet
+  const shareArmed = useRef(false);
+  /** a direct share offered to us, waiting for accept or decline */
+  const [incomingShare, setIncomingShare] = useState<{
+    from: string;
+    p: Partial<ShareOfferPayload>;
+  } | null>(null);
+  const acceptShareRef = useRef<
+    ((from: string, p: Partial<ShareOfferPayload>) => Promise<boolean>) | null
+  >(null);
   const typingArmedAt = useRef(0);
   const ssOnlyRef = useRef(store.get('chat_ss_only') === '1');
 
@@ -106,6 +127,7 @@ export function useChat(opts: UseChatOptions = {}) {
     if (!name) return;
     typingArmedAt.current = Date.now() + 1500; // archive replays aren't live typing
     protoRef.current = { room: name, log: [] };
+    shareArmed.current = false;
     dispatch({
       type: 'openRoom',
       room: name,
@@ -164,9 +186,30 @@ export function useChat(opts: UseChatOptions = {}) {
       if (!fresh.length) return;
       protoRef.current = { room: roomName, log };
       dispatch({ type: 'protocol', room: roomName, log });
+      // chat.js's card builders read the log (a wanted card's "offered by" badge)
+      (
+        globalThis as { ChatPage?: { setProtocolLog?: (l: unknown[]) => void } }
+      ).ChatPage?.setProtocolLog?.(log);
+      // armed once the room's first load is in (refresh), so its history never pops up
+      const live = shareArmed.current;
+      const self = stateRef.current.status?.username ?? '';
       for (const ev of fresh) {
         if (ev.p.k === 'typ' && Date.now() > typingArmedAt.current) {
           dispatch({ type: 'typing', user: String(ev.username ?? ''), at: Date.now() });
+        }
+        const from = String(ev.username ?? '');
+        if (!live || !from || from === self) continue;
+        const p = ev.p as Partial<ShareOfferPayload> & { k: string };
+        if (p.k === 'want.share' && addressedTo(p, self)) {
+          playPing();
+          if (store.get('chat_autoshare') === '1') {
+            toast(`⚡ Auto-accepting share for "${p.t || 'release'}" from @${from}…`, 'info');
+            void acceptShareRef.current?.(from, p);
+          } else {
+            setIncomingShare({ from, p });
+          }
+        } else if (p.k === 'want.accept' && addressedTo(p, self)) {
+          toast(`🎉 @${from} accepted your share of "${p.t || 'wanted release'}"!`, 'success');
         }
       }
     },
@@ -192,6 +235,8 @@ export function useChat(opts: UseChatOptions = {}) {
           atBottom: atBottomRef.current,
         });
         ingestProtocol(v.room, body.protocol);
+        // anything after the room's first load is live (an offer made now)
+        shareArmed.current = true;
       } else {
         const body = await api.conversation(v.user);
         dispatch({
@@ -495,6 +540,53 @@ export function useChat(opts: UseChatOptions = {}) {
     [api, refresh],
   );
 
+  /**
+   * accept a direct share (chat.js _acceptIncomingShare): download the files
+   * the offer names from the sharer's shares, or, when it names only part
+   * of them, the whole folder it points at; then tell the sharer
+   */
+  const acceptShare = useCallback(
+    async (from: string, p: Partial<ShareOfferPayload>): Promise<boolean> => {
+      let { files, complete } = offerFiles(p);
+      if (!complete && p.dir) {
+        try {
+          const folder = await api.shareFolder(from, p.dir);
+          const all = (folder.files ?? []).map((f) => ({
+            filename: f.filename,
+            size: Number(f.size) || 0,
+          }));
+          if (all.length) files = all;
+        } catch {
+          /* the offer's own list is still worth downloading */
+        }
+      }
+      if (!files.length) {
+        toast('That share offer named no files', 'error');
+        return false;
+      }
+      try {
+        const res = await api.downloadFrom(from, files);
+        const n = res.queued || files.length;
+        toast(
+          `📥 Queued ${n} track${n === 1 ? '' : 's'} from @${from}, check Downloads!`,
+          'success',
+        );
+        void sendProtocol({
+          k: 'want.accept',
+          to: from,
+          t: (p.t || '').slice(0, 120),
+          a: (p.a || '').slice(0, 120),
+        });
+        return true;
+      } catch (e) {
+        toast(e instanceof Error ? e.message : 'Could not queue shared download', 'error');
+        return false;
+      }
+    },
+    [api, sendProtocol],
+  );
+  acceptShareRef.current = acceptShare;
+
   const runSearch = useCallback(
     async (text: string) => {
       const s = stateRef.current;
@@ -567,7 +659,18 @@ export function useChat(opts: UseChatOptions = {}) {
     ],
   );
 
-  return { state, actions, selfName, isRoom, room, channelled, ssOnly };
+  return {
+    state,
+    actions,
+    selfName,
+    isRoom,
+    room,
+    channelled,
+    ssOnly,
+    incomingShare,
+    acceptShare,
+    dismissShare: () => setIncomingShare(null),
+  };
 }
 
 export { msgKey };

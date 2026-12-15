@@ -3,6 +3,7 @@
 // data attributes, and this file answers them for the React page, the way
 // chat.js's page-wide click handler does for its own.
 
+import type { WantedCardInfo } from '../-chat.share';
 import type { ChatMessage } from '../-chat.types';
 
 import { chatMediaApi, type ChatMediaApi } from '../-chat.api';
@@ -141,6 +142,7 @@ export function handleCardClick(
   openImage: (url: string, title: string) => void,
   api: ChatMediaApi = chatMediaApi,
   onHaveWanted?: (user: string, title: string, artist: string) => void,
+  onShareWanted?: (card: WantedCardInfo) => void,
 ): boolean {
   const el = target instanceof Element ? target : null;
   if (!el) return false;
@@ -156,8 +158,21 @@ export function handleCardClick(
       );
       return true;
     }
-    if (el.closest('[data-chat-wanted-share]')) {
-      toast('Direct sharing is still on the classic chat page for now', 'info');
+    const share = el.closest('[data-chat-wanted-share]');
+    if (share) {
+      // the card carries what the offer needs (chat.js _onShareWanted's reads)
+      const card = share.closest('.chat-wanted-card');
+      const at = (n: string) => card?.getAttribute(n) ?? '';
+      onShareWanted?.({
+        requester: share.getAttribute('data-wanted-user') ?? '',
+        title: share.getAttribute('data-wanted-title') ?? '',
+        artist: share.getAttribute('data-wanted-artist') ?? '',
+        album: at('data-wanted-album'),
+        type: at('data-wanted-type') || 'album',
+        image: at('data-wanted-img'),
+        artistImage: at('data-wanted-artist-img'),
+        year: at('data-wanted-year'),
+      });
       return true;
     }
     return !!page()?.musicCardAction?.(el);

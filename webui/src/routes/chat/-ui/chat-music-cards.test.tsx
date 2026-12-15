@@ -70,6 +70,10 @@ function api(messages: ChatMessage[]) {
     sendPm: vi.fn(async () => ({ ok: true })),
     user: vi.fn(async () => ({})),
     saveNote: vi.fn(async () => ({ ok: true })),
+
+    resolveShare: vi.fn(async () => ({ found: false })),
+    downloadFrom: vi.fn(async () => ({ queued: 0 })),
+    shareFolder: vi.fn(async () => ({ files: [] })),
   };
   return a;
 }
@@ -132,12 +136,13 @@ describe('music cards in the room', () => {
     expect(box.value).toMatch(/^Hey @bob! I saw your request for "Ágætis byrjun" by Sigur Rós/);
   });
 
-  it('direct share says it is still on the classic page, never fails silently', async () => {
+  it("direct share is the page's own (it looks the release up), never chat.js's card action", async () => {
     const page = fakePage();
     (globalThis as { ChatPage?: unknown }).ChatPage = page;
-    render(<ChatView options={{ api: api([want]) as unknown as ChatApi, pollMs: 0 }} />);
+    const fake = api([want]);
+    render(<ChatView options={{ api: fake as unknown as ChatApi, pollMs: 0 }} />);
     fireEvent.click(await screen.findByText('Share'));
-    expect(toast).toHaveBeenCalledWith(expect.stringMatching(/classic chat page/), 'info');
+    await waitFor(() => expect(fake.resolveShare).toHaveBeenCalled());
     expect(page.musicCardAction).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText('Wishlist'));
     expect(page.musicCardAction).toHaveBeenCalledTimes(1);

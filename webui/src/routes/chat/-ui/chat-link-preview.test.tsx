@@ -112,7 +112,10 @@ describe('in the room', () => {
       conversation: vi.fn(async () => ({ username: 'x', messages: [], can_send: true })),
       sendPm: vi.fn(async () => ({ ok: true })),
       user: vi.fn(async () => ({})),
-      saveNote: vi.fn(async () => ({ ok: true })),
+      saveNote: vi.fn(async () => ({ ok: true })),
+      resolveShare: vi.fn(async () => ({ found: false })),
+      downloadFrom: vi.fn(async () => ({ queued: 0 })),
+      shareFolder: vi.fn(async () => ({ files: [] })),
     };
     return a as unknown as ChatApi;
   }

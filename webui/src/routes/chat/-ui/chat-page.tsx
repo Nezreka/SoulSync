@@ -5,6 +5,7 @@ import { useReactPageShell } from '@/platform/shell/route-controllers';
 import type { ChatLinkPreview, ChatMediaApi } from '../-chat.api';
 import type { ChatMessage } from '../-chat.types';
 
+import { chatApi } from '../-chat.api';
 import {
   applyEdits,
   CHAT_CHANNELS,
@@ -21,16 +22,18 @@ import {
   typingLine,
 } from '../-chat.logic';
 import { chatProtocol } from '../-chat.protocol';
+import { offerFiles, offerFrom, offerPayload, type ShareOffer } from '../-chat.share';
 import { problemShown, reconnecting } from '../-chat.store';
 import { store, useChat, type UseChatOptions } from '../-use-chat';
 import { ChatComposer, setDraft, type ChatComposerHandle } from './chat-composer';
 import { ChatMessages, type LineHandlers } from './chat-messages';
 import styles from './chat-page.module.css';
 import { PollCard } from './chat-poll';
+import { ChatShareSheet } from './chat-share';
 import { uploadedMeta } from './chat-tools';
 import { ChatUserCard } from './chat-user-card';
 
-function toast(message: string, type: 'success' | 'error' = 'success') {
+function toast(message: string, type: 'success' | 'error' | 'warning' | 'info' = 'success') {
   (globalThis as { showToast?: (m: string, t?: string) => void }).showToast?.(message, type);
 }
 
@@ -62,7 +65,22 @@ export function ChatView(props: {
   mediaApi?: ChatMediaApi;
   previewFetcher?: (url: string) => Promise<ChatLinkPreview | null>;
 }) {
-  const { state, actions, selfName, isRoom, room, channelled, ssOnly } = useChat(props.options);
+  const {
+    state,
+    actions,
+    selfName,
+    isRoom,
+    room,
+    channelled,
+    ssOnly,
+    incomingShare,
+    acceptShare,
+    dismissShare,
+  } = useChat(props.options);
+  // a direct share we're about to offer (from someone's wanted card)
+  const [offer, setOffer] = useState<ShareOffer | null>(null);
+  const [shareBusy, setShareBusy] = useState(false);
+  const shareApi = props.options?.api ?? chatApi;
   const composer = useRef<ChatComposerHandle>(null);
   const [userFilter, setUserFilter] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
@@ -204,6 +222,41 @@ export function ChatView(props: {
         actions.openPm(user);
         toast(`Switched to a DM with @${user}, message ready to send`);
       },
+      onShareWanted: (card) => {
+        // chat.js _onShareWanted's checks, in its order
+        if (!card.requester || card.requester === 'you' || card.requester === selfName) {
+          toast('This is your own wanted card!');
+          return;
+        }
+        if (!isRoom) {
+          toast('⚡ Direct sharing is only available in SoulSync rooms.', 'warning');
+          return;
+        }
+        if (!state.canSend) {
+          toast('Sending is disabled for this profile', 'warning');
+          return;
+        }
+        toast('Looking up matching files in your library…');
+        shareApi
+          .resolveShare({
+            title: card.title,
+            artist: card.artist,
+            album: card.album,
+            type: card.type,
+          })
+          .then((d) => {
+            const o = offerFrom(card, d);
+            if (!o)
+              toast(
+                `No matching files found in your library for "${card.title || 'release'}"`,
+                'warning',
+              );
+            else setOffer(o);
+          })
+          .catch((e: unknown) =>
+            toast(e instanceof Error ? e.message : 'Could not resolve library files', 'error'),
+          );
+      },
       onJumpReply: (u, x) => {
         const el = [...document.querySelectorAll<HTMLElement>('.chat-scroll .chat-line')].find(
           (n) => {
@@ -219,7 +272,7 @@ export function ChatView(props: {
         setTimeout(() => el.classList.remove('chat-line--highlighted'), 1800);
       },
     }),
-    [actions, selfName],
+    [actions, selfName, isRoom, state.canSend, shareApi],
   );
 
   // the bus folds, with chat-protocol.js's own reducers (moderator events only)
@@ -341,6 +394,67 @@ export function ChatView(props: {
 
   return (
     <div className={`page-shell chat-page-container ${styles.page}`}>
+      {offer ? (
+        <ChatShareSheet
+          data={{
+            side: 'offer',
+            who: offer.to,
+            title: offer.title,
+            artist: offer.artist,
+            year: offer.year,
+            type: offer.type,
+            image: offer.image,
+            artistImage: offer.artistImage,
+            trackCount: offer.trackCount,
+            totalSize: offer.totalSize,
+            format: offer.format,
+            tracks: offer.tracks,
+          }}
+          busy={shareBusy}
+          onClose={() => setOffer(null)}
+          onConfirm={() => {
+            setShareBusy(true);
+            void actions
+              .sendProtocol({ k: 'want.share', ...offerPayload(offer) })
+              .then((ok) => {
+                toast(
+                  ok
+                    ? `⚡ Sent share offer for "${offer.title}" to @${offer.to}!`
+                    : 'Could not send share offer',
+                  ok ? 'success' : 'error',
+                );
+                if (ok) setOffer(null);
+              })
+              .finally(() => setShareBusy(false));
+          }}
+        />
+      ) : null}
+      {incomingShare ? (
+        <ChatShareSheet
+          data={{
+            side: 'incoming',
+            who: incomingShare.from,
+            title: String(incomingShare.p.t || 'release'),
+            artist: String(incomingShare.p.a || ''),
+            year: String(incomingShare.p.y || ''),
+            type: String(incomingShare.p.ty || 'album'),
+            image: String(incomingShare.p.img || ''),
+            artistImage: String(incomingShare.p.ar_img || ''),
+            trackCount: Number(incomingShare.p.cnt) || offerFiles(incomingShare.p).files.length,
+            totalSize: Number(incomingShare.p.sz) || 0,
+            format: String(incomingShare.p.fmt || 'AUDIO'),
+            tracks: offerFiles(incomingShare.p).files,
+          }}
+          busy={shareBusy}
+          onClose={dismissShare}
+          onConfirm={() => {
+            setShareBusy(true);
+            void acceptShare(incomingShare.from, incomingShare.p)
+              .then((ok) => ok && dismissShare())
+              .finally(() => setShareBusy(false));
+          }}
+        />
+      ) : null}
       {cardUser ? (
         <ChatUserCard
           name={cardUser}

@@ -82,6 +82,8 @@ export interface LineHandlers {
   onReveal?: (key: string) => void;
   /** "I have it" on someone's wanted card */
   onHaveWanted?: (user: string, title: string, artist: string) => void;
+  /** the share button on someone's wanted card: offer it from our library */
+  onShareWanted?: (card: import('../-chat.share').WantedCardInfo) => void;
 }
 
 function Avatar({ user, av }: { user: string; av?: number }) {
@@ -519,6 +521,7 @@ export function ChatMessages(p: ChatMessagesProps) {
               (url, title) => setLightbox({ url, title }),
               undefined,
               p.handlers.onHaveWanted,
+              p.handlers.onShareWanted,
             )
           ) {
             return;

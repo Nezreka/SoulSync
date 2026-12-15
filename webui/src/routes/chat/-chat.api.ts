@@ -127,7 +127,42 @@ export const chatApi = {
       apiClient.post(`chat/conversations/${encodeURIComponent(user)}`, { json: { message } }),
       'Message not sent',
     ),
+  /** the files in our library that answer a wanted card (a direct share offer) */
+  resolveShare: (body: { title: string; artist: string; album: string; type: string }) =>
+    call<ResolvedShare>(
+      apiClient.post('chat/wanted/resolve-share', { json: body, timeout: 30_000 }),
+      'Could not resolve library files',
+    ),
+  /** queue a download of files from someone's shares (an accepted offer) */
+  downloadFrom: (user: string, files: { filename: string; size: number }[]) =>
+    call<{ queued?: number }>(
+      apiClient.post(`chat/user/${encodeURIComponent(user)}/download`, { json: { files } }),
+      'Could not queue shared download',
+    ),
+  /** the files in one of someone's shared folders */
+  shareFolder: (user: string, dir: string) =>
+    call<{ files?: { filename: string; size?: number }[] }>(
+      apiClient.get(`chat/user/${encodeURIComponent(user)}/shares/files`, {
+        searchParams: q({ dir }),
+        timeout: 30_000,
+      }),
+      'Could not list that folder',
+    ),
 };
+
+export interface ResolvedShare {
+  found?: boolean;
+  title?: string;
+  artist?: string;
+  type?: string;
+  year?: string;
+  image_url?: string;
+  artist_image_url?: string;
+  track_count?: number;
+  total_size?: number;
+  directory?: string;
+  tracks?: { filename?: string; size?: number; bitrate?: number; title?: string }[];
+}
 
 export interface ChatUploaded {
   ok: true;
