@@ -139,6 +139,17 @@ export const chatApi = {
       apiClient.post(`chat/user/${encodeURIComponent(user)}/download`, { json: { files } }),
       'Could not queue shared download',
     ),
+  /** the cog's settings (server-wide; saving is admin only) */
+  settings: () =>
+    call<import('./-chat.settings').ChatSettingsBody>(
+      apiClient.get('chat/settings'),
+      'Could not load chat settings',
+    ),
+  saveSettings: (body: Record<string, unknown>) =>
+    call<{ ok?: boolean; room?: string; badge?: string }>(
+      apiClient.post('chat/settings', { json: body }),
+      'Settings not saved',
+    ),
   /** someone's shared folders (the browse drawer) */
   shares: (user: string) =>
     call<{ directories?: { name: string; file_count: number }[] }>(

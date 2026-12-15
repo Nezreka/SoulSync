@@ -612,6 +612,31 @@ export function useChat(opts: UseChatOptions = {}) {
     [api],
   );
 
+  /**
+   * after a settings save (chat.js saveSettings): reload the rooms, and
+   * when the home room was renamed while it was the open room, follow it
+   */
+  const afterSettings = useCallback(
+    async (newHome: string | undefined) => {
+      const s = stateRef.current;
+      const wasHome = s.view?.kind === 'room' && s.view.room === s.home;
+      try {
+        const rooms = await api.rooms();
+        dispatch({
+          type: 'rooms',
+          home: rooms.home ?? newHome ?? s.home,
+          rooms: rooms.rooms ?? [],
+          canManage: !!rooms.can_manage,
+        });
+      } catch {
+        /* the rail keeps what it had */
+      }
+      if (wasHome && newHome && newHome !== s.home) openRoom(newHome);
+      else void refresh();
+    },
+    [api, openRoom, refresh],
+  );
+
   const [ssOnly, setSsOnlyState] = useReducer((_: boolean, v: boolean) => v, ssOnlyRef.current);
   const setSsOnly = useCallback((v: boolean) => {
     ssOnlyRef.current = v;
@@ -635,6 +660,7 @@ export function useChat(opts: UseChatOptions = {}) {
       runSearch,
       setAtBottom,
       setSsOnly,
+      afterSettings,
       setChannel: (slug: string) => dispatch({ type: 'channel', slug }),
       openThread: (t: { id: string; name: string } | null) =>
         dispatch({ type: 'thread', thread: t }),
@@ -656,6 +682,7 @@ export function useChat(opts: UseChatOptions = {}) {
       runSearch,
       setAtBottom,
       setSsOnly,
+      afterSettings,
     ],
   );
 

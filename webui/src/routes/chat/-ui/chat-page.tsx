@@ -30,6 +30,7 @@ import { ChatComposer, setDraft, type ChatComposerHandle } from './chat-composer
 import { ChatMessages, type LineHandlers } from './chat-messages';
 import styles from './chat-page.module.css';
 import { PollCard } from './chat-poll';
+import { ChatSettings } from './chat-settings';
 import { ChatShareSheet } from './chat-share';
 import { uploadedMeta } from './chat-tools';
 import { ChatUserCard } from './chat-user-card';
@@ -88,6 +89,8 @@ export function ChatView(props: {
   const [searchText, setSearchText] = useState('');
   const [closedCats, setClosedCats] = useState<Record<string, boolean>>({});
   const [cardUser, setCardUser] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
   // whose shares are open in the browse drawer
   const [browseUser, setBrowseUser] = useState<string | null>(null);
   // friends, blocks and mutes live in this browser; a change re-reads them
@@ -475,6 +478,16 @@ export function ChatView(props: {
           }}
         />
       ) : null}
+      {settingsOpen ? (
+        <ChatSettings
+          selfName={selfName}
+          api={props.options?.api}
+          onClose={closeSettings}
+          onSaved={(home) => void actions.afterSettings(home)}
+          onAvatar={(id) => void actions.sendProtocol(id ? { k: 'hello', av: id } : { k: 'hello' })}
+          onNowPlayingOff={() => void actions.sendProtocol({ k: 'np.set' })}
+        />
+      ) : null}
       {browseUser ? (
         <ChatShareBrowser
           user={browseUser}
@@ -538,6 +551,17 @@ export function ChatView(props: {
             <span className="chat-side-head-name">
               {state.view?.kind === 'pm' ? 'Direct Messages' : room || state.home || 'SoulSync'}
             </span>
+            {state.status?.is_admin ? (
+              <button
+                type="button"
+                className="chat-cog-btn"
+                title="Chat settings"
+                aria-label="Chat settings"
+                onClick={() => setSettingsOpen(true)}
+              >
+                ⚙
+              </button>
+            ) : null}
           </div>
           <div className="chat-side-scroll">
             {channelled ? (
