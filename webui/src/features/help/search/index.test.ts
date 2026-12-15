@@ -18,6 +18,7 @@ import {
   settingItems,
   suggestions,
   type Viewer,
+  viewerFromStore,
 } from './index';
 import { RECENT_KEY, noteRecent } from './rank';
 
@@ -86,6 +87,45 @@ afterEach(() => {
   delete window.navigateToPage;
   delete window.SoulSyncWebRouter;
   vi.restoreAllMocks();
+});
+
+describe('the games side', () => {
+  function gamesSidebar() {
+    const nav = document.createElement('nav');
+    nav.className = 'sidebar-nav';
+    nav.innerHTML = [
+      '<a class="nav-button" data-page="library"><span class="nav-text">Library</span></a>',
+      '<a class="nav-button" data-games-page="games-library"><span class="nav-text">Library</span></a>',
+      '<a class="nav-button" data-games-page="games-wishlist"><span class="nav-text">Wishlist</span></a>',
+      '<a class="nav-button" data-games-page="games-tools" style="display: none;"><span class="nav-text">Tools</span></a>',
+    ].join('');
+    document.body.appendChild(nav);
+  }
+
+  it("lists the games sidebar's pages, never music's, and opens them by their button", () => {
+    // it said Music and listed music's pages on every games page
+    gamesSidebar();
+    document.body.setAttribute('data-side', 'games');
+    const viewer = viewerFromStore();
+    expect(viewer.side).toBe('games');
+    const items = pageItems({ ...viewer, isAdmin: true });
+    expect(items.map((i) => i.id)).toEqual(['page:games-library', 'page:games-wishlist']);
+    const click = vi.fn();
+    document.querySelector('[data-games-page="games-wishlist"]')!.addEventListener('click', click);
+    window.navigateToPage = vi.fn();
+    items[1]!.run();
+    expect(click).toHaveBeenCalledOnce();
+    expect(window.navigateToPage).not.toHaveBeenCalled();
+  });
+
+  it('no switch-sides row and no music search row there', () => {
+    gamesSidebar();
+    document.body.setAttribute('data-side', 'games');
+    const viewer = { ...viewerFromStore(), isAdmin: true };
+    const ids = buildItems(viewer).map((i) => i.id);
+    expect(ids).not.toContain('action:switch-side');
+    expect(handoffFor('zelda', viewer)).toBeNull();
+  });
 });
 
 describe('what a member can find', () => {

@@ -81,6 +81,7 @@ SENTENCE_SOURCES = {
     'games_clean_downloads': ('games_automation.py', ('removed', 'hidden')),
     'games_backup_saves': ('games_automation.py', ('backed_up',)),
     'games_audit_health': ('games_automation.py', ('hash_drift', 'missing_bios_systems')),
+    'games_sync_dats': ('games_automation.py', ('synced', 'failed')),
 }
 
 

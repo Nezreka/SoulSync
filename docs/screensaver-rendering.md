@@ -20,6 +20,10 @@ The additional vehicle sheets are `commuters.png`, `workday.png` and `visitors.p
 
 Continue Watching artwork is profile-specific. The player reads up to six distinct backdrops or posters from its existing Continue Watching query when City starts. Keep those images in the active renderer only. Never write them to the shared manifest. The rooftop sign disappears and highway signs show directions if artwork is unavailable.
 
+## The apps
+
+The Android app and its TV mode show this same screensaver rather than drawing their own: `/player/screensaver-embed` is a page of just the screensaver, served to anyone (it shows nothing personal) and loaded in a web view through the paired connection. `?scene=<id>` picks the scene and `audio=1` turns its sound on. The page asks the app for its preferences and closes itself through `window.SoulSyncHost` (`prefs()`, `close()`) when the app provides it. An older server without the page answers 404, and the app then keeps the screensaver off.
+
 ## Roku
 
 Use a standalone SceneGraph screensaver and native image layers. Follow [Roku's screensaver requirements](https://developer.roku.com/dev/docs/screensavers) for publishing and playback restrictions. The web canvas and Web Audio code run in the browser. The JSON and art alone do not constitute an installable Roku channel.

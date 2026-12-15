@@ -30,6 +30,8 @@ import {
   postGameChat,
   restoreGameInsurance,
   saveGameSessionState,
+  loadGameSessionState,
+  fetchGameSaves,
   startGameSession,
   swapGameDisc,
 } from '@/routes/games/-games.api';
@@ -48,6 +50,7 @@ import { Badge, Empty, PlayerLink, styles as k } from '../-ui/kit';
 import { NotPartOfProfile } from '../-ui/not-part';
 import { useSections } from '../-ui/sections';
 import { useGameControllers } from '../-ui/use-game-controllers';
+import { newestSlotState, slotLoadReason } from './-games-slots';
 
 interface PlaySearch {
   session?: string;
@@ -213,9 +216,31 @@ function PlayerGamePlayPage() {
     },
   });
 
+  // the states this profile saved for this game: a slot's newest is what Load loads
+  const savesQ = useQuery({
+    queryKey: ['games', 'saves', gameId],
+    queryFn: () => fetchGameSaves(gameId),
+    enabled: !!sessionId && Number.isFinite(gameId),
+  });
+  const slotState = (slot: number) => newestSlotState(savesQ.data?.states ?? [], slot);
+
   const saveSlotMut = useMutation({
     mutationFn: (slot: number) => saveGameSessionState(sessionId!, slot),
-    onSuccess: (_res, slot) => flash(`Saved state to Slot ${slot + 1}.`),
+    onSuccess: (_res, slot) => {
+      flash(`Saved state to Slot ${slot + 1}.`);
+      void qc.invalidateQueries({ queryKey: ['games', 'saves', gameId] });
+    },
+    onError: (e) => flash(e instanceof Error ? e.message : 'That state could not be saved.'),
+  });
+
+  // saving worked and loading had no way in: a state saved could never be played from
+  const loadSlotMut = useMutation({
+    mutationFn: (stateId: number) => loadGameSessionState(sessionId!, stateId),
+    onSuccess: (res) =>
+      flash(
+        res.loaded ? 'State loaded.' : res.toast || res.error || 'That state could not be loaded.',
+      ),
+    onError: (e) => flash(e instanceof Error ? e.message : 'That state could not be loaded.'),
   });
 
   const helpMut = useMutation({
@@ -555,6 +580,23 @@ function PlayerGamePlayPage() {
                     Save #{slot + 1}
                   </button>
                 ))}
+                {[0, 1, 2, 3].map((slot) => {
+                  const state = slotState(slot);
+                  const why = slotLoadReason(state);
+                  return (
+                    <button
+                      key={`load-${slot}`}
+                      type="button"
+                      className={st.slotBtn}
+                      title={why}
+                      aria-label={`Load slot ${slot + 1}: ${why}`}
+                      disabled={!state || !state.compatible || loadSlotMut.isPending}
+                      onClick={() => state && loadSlotMut.mutate(state.id)}
+                    >
+                      Load #{slot + 1}
+                    </button>
+                  );
+                })}
               </div>
               {sess && sess.disc_count > 1 ? (
                 <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>

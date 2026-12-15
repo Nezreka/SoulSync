@@ -60,6 +60,14 @@ def _public_backup(rec: dict) -> dict:
     }
 
 
+def _owner_scope() -> int | None:
+    """whose saves this request may touch: the signed-in profile's, or (for
+    an admin) anyone's"""
+    from core.profile_context import is_admin_request
+
+    return None if is_admin_request() else _profile_id()
+
+
 def register_routes(bp):
     @bp.route("/saves/<int:game_id>", methods=["GET"])
     @signed_in
@@ -117,7 +125,8 @@ def register_routes(bp):
         if gate is not None:
             return gate
         try:
-            sram = lib.saves.restore_backup(backup_id)
+            # your own backups only (an admin may restore anyone's)
+            sram = lib.saves.restore_backup(backup_id, profile_id=_owner_scope())
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404
         return jsonify({"sram": _public_sram(sram)})
@@ -131,7 +140,7 @@ def register_routes(bp):
         gate = setup_gate(lib)
         if gate is not None:
             return gate
-        if not lib.saves.delete_state(state_id):
+        if not lib.saves.delete_state(state_id, profile_id=_owner_scope()):
             return jsonify({"error": "save state not found"}), 404
         return jsonify({"removed": True, "id": state_id})
 

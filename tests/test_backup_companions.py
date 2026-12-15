@@ -132,3 +132,76 @@ def test_a_companion_restore_that_should_not_happen_changes_nothing(tmp_path, mo
         assert err.value.status == status, (name, filename)
     assert _get(player) == "live"
     assert not [p for p in tmp_path.iterdir() if ".pre-restore_" in p.name], "nothing was set aside for a restore that never ran"
+
+
+def test_the_games_database_rides_along(tmp_path, monkeypatch):
+    """the games library (what's owned and verified, wishlist, play time,
+    save state records) had no backup at all"""
+    from core.backup_companions import backup_companions, companion_databases
+
+    games = tmp_path / "games_library.db"
+    _db(games)
+    monkeypatch.setenv("GAMES_DATABASE_PATH", str(games))
+    monkeypatch.setenv("PLAYER_DATABASE_PATH", str(tmp_path / "none" / "player.db"))
+    monkeypatch.delenv("AUDIOBOOK_DATABASE_PATH", raising=False)
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "music_library.db"))
+    assert ("games", str(games)) in companion_databases()
+    res = {r["name"]: r for r in backup_companions("20261215_070000", 5)}
+    assert res["games"]["ok"] is True
+    assert (tmp_path / res["games"]["file"]).exists()
+
+
+def test_the_default_games_database_only_counts_beside_the_music_one(tmp_path, monkeypatch):
+    from core.backup_companions import companion_databases
+
+    monkeypatch.delenv("GAMES_DATABASE_PATH", raising=False)
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "elsewhere" / "music_library.db"))
+    assert "games" not in dict(companion_databases())
+
+
+def _games_with_saves(tmp_path, monkeypatch):
+    games = tmp_path / "games_library.db"
+    saves = tmp_path / "my saves"
+    with sqlite3.connect(str(games)) as c:
+        c.execute("CREATE TABLE game_settings (key TEXT PRIMARY KEY, value TEXT)")
+        c.execute("INSERT INTO game_settings VALUES ('saves_folder', ?)", (str(saves),))
+    (saves / "sram" / "profile_1").mkdir(parents=True)
+    (saves / "sram" / "profile_1" / "game_7.srm").write_bytes(b"\x01" * 8192)
+    (saves / "states").mkdir()
+    (saves / "states" / "big.state").write_bytes(b"\x02" * 100)
+    monkeypatch.setenv("GAMES_DATABASE_PATH", str(games))
+    monkeypatch.setenv("PLAYER_DATABASE_PATH", str(tmp_path / "none" / "player.db"))
+    monkeypatch.delenv("AUDIOBOOK_DATABASE_PATH", raising=False)
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "music_library.db"))
+    return games, saves
+
+
+def test_game_saves_ride_along_zipped_and_rotated(tmp_path, monkeypatch):
+    """in-game saves were only copied inside their own folder: a lost drive
+    took them and their backups both"""
+    import zipfile
+
+    _games_with_saves(tmp_path, monkeypatch)
+    res = {}
+    for n in range(1, 4):
+        res = {r["name"]: r for r in bc.backup_companions(f"202612{n:02d}_010203", 2)}
+    assert res["game_saves"]["ok"] is True
+    kept = sorted(p.name for p in tmp_path.iterdir() if p.name.startswith("games_saves.zip.backup_"))
+    assert kept == ["games_saves.zip.backup_20261202_010203", "games_saves.zip.backup_20261203_010203"]
+    with zipfile.ZipFile(tmp_path / kept[-1]) as z:
+        assert z.namelist() == ["sram/profile_1/game_7.srm"]  # states left out
+        assert z.read("sram/profile_1/game_7.srm") == b"\x01" * 8192
+    assert not [p for p in tmp_path.iterdir() if p.name.endswith(".part")]
+
+
+def test_no_saves_says_nothing_and_a_failure_is_said_not_raised(tmp_path, monkeypatch):
+    _games_with_saves(tmp_path, monkeypatch)
+    import shutil
+
+    shutil.rmtree(tmp_path / "my saves" / "sram")
+    assert bc.backup_game_saves("20261215_010203", 5) is None
+    (tmp_path / "my saves" / "sram").mkdir()
+    (tmp_path / "my saves" / "sram" / "a.srm").write_bytes(b"x")
+    monkeypatch.setattr(dbi, "room_for", lambda *a, **k: "Not enough free space")
+    out = bc.backup_game_saves("20261215_010203", 5)
+    assert out == {"name": "game_saves", "ok": False, "error": "Not enough free space"}

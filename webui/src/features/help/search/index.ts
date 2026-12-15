@@ -26,7 +26,7 @@ import type { DocsArticle } from './docs';
 
 import '../pages/register';
 import { goToPage, openArticleInSheet } from '../links';
-import { isVideoSide } from '../page';
+import { appSide } from '../page';
 import { pageHelpFor } from '../pages';
 import { useHelpStore } from '../store';
 import { actionsFor, type ActionContext, type SearchIconName, type Side } from './actions';
@@ -100,7 +100,7 @@ type Globals = {
 function navButton(pageId: string): HTMLElement | null {
   const safe = pageId.replace(/[^\w-]/g, '');
   return document.querySelector<HTMLElement>(
-    `.sidebar-nav .nav-button[data-page="${safe}"], .sidebar-nav .nav-button[data-video-page="${safe}"]`,
+    `.sidebar-nav .nav-button[data-page="${safe}"], .sidebar-nav .nav-button[data-video-page="${safe}"], .sidebar-nav .nav-button[data-games-page="${safe}"]`,
   );
 }
 
@@ -116,6 +116,11 @@ export function sidesAllowed(): 'music' | 'video' | 'both' {
  * gates the music pages, and the side has to be one this profile has.
  */
 export function canOpenPage(pageId: string, isAdmin: boolean): boolean {
+  if (pageId.startsWith('games-')) {
+    // the server's games permissions hide the button (profile-nav.js)
+    const btn = navButton(pageId);
+    return !!btn && btn.style.display !== 'none' && !btn.classList.contains('nav-feature-hidden');
+  }
   const video = pageId.startsWith('video-');
   const sides = sidesAllowed();
   if (video && sides === 'music') return false;
@@ -152,7 +157,8 @@ function settingItem(entry: SettingsEntry, side: Side): SearchItem {
     sub: entry.hint ? `${where} · ${entry.hint}` : where,
     keywords: `${entry.keywords ?? ''} ${tabTitle(entry.tab)} settings`,
     icon: 'gear',
-    run: () => landSetting(entry, side),
+    // the games side's settings are its own tab: a shared entry lands on music's
+    run: () => landSetting(entry, side === 'video' ? 'video' : 'music'),
   };
 }
 
@@ -199,14 +205,19 @@ const PAGE_ICONS: Record<string, SearchIconName> = {
 };
 
 function pageIcon(pageId: string): SearchIconName {
-  const base = pageId.replace(/^video-/, '');
+  const base = pageId.replace(/^(video|games)-/, '');
   if (pageId === 'video-library') return 'film';
   return PAGE_ICONS[base] ?? 'doc';
 }
 
 /** this side's sidebar pages the profile may open, by the sidebar's own labels */
 export function pageItems(viewer: Viewer): SearchItem[] {
-  const attr = viewer.side === 'video' ? 'data-video-page' : 'data-page';
+  const attr =
+    viewer.side === 'video'
+      ? 'data-video-page'
+      : viewer.side === 'games'
+        ? 'data-games-page'
+        : 'data-page';
   const buttons = Array.from(
     document.querySelectorAll<HTMLElement>(`.sidebar-nav .nav-button[${attr}]`),
   );
@@ -264,7 +275,7 @@ export { openArticleInSheet };
 
 export function viewerFromStore(): Viewer {
   const st = useHelpStore.getState();
-  return { isAdmin: st.isAdmin, page: st.page, side: isVideoSide() ? 'video' : 'music' };
+  return { isAdmin: st.isAdmin, page: st.page, side: appSide() };
 }
 
 /** everything this viewer may find right now; the docs once they are loaded */
@@ -425,6 +436,7 @@ export interface Handoff {
 export function handoffFor(query: string, viewer: Viewer): Handoff | null {
   const text = query.trim();
   if (text.length < 2) return null;
+  if (viewer.side === 'games') return null; // games search takes no query in its address yet
   if (viewer.side === 'video') {
     if (!canOpenPage('video-search', viewer.isAdmin)) return null;
     return {

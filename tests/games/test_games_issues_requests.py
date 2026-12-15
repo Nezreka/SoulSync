@@ -149,3 +149,27 @@ def test_a_game_request_key_and_words():
     assert game_key("N64", "  GoldenEye  007 ") == "n64:goldeneye 007"
     assert describe({"kind": "game", "title": "GoldenEye 007", "subtitle": "Nintendo 64"}) == \
         "GoldenEye 007 on Nintendo 64"
+
+
+def test_the_games_sidebar_counts_requests_and_issues(lib, as_, monkeypatch):
+    """the games side's Requests and Issues had no badge: music's rule now,
+    an admin sees what's waiting, anyone else the news on their own"""
+    import database.music_database as mdb_mod
+
+    class _Requests:
+        def list_media_requests(self, profile_id=None, status=None, kind=None, limit=200):
+            rows = [
+                {"profile_id": 2, "status": "pending", "kind": "game"},
+                {"profile_id": 3, "status": "pending", "kind": "game"},
+                {"profile_id": 2, "status": "approved", "kind": "game", "seen_at": None},
+                {"profile_id": 2, "status": "declined", "kind": "game", "seen_at": "2026-12-14"},
+            ]
+            return [r for r in rows if (status is None or r["status"] == status)
+                    and (profile_id is None or r["profile_id"] == profile_id) and r["kind"] == kind]
+
+    monkeypatch.setattr(mdb_mod, "get_database", lambda: _Requests())
+    admin = as_(1, admin=True).get("/api/games/nav-counts").get_json()
+    assert admin["requests"] == 2
+    assert "issues" in admin
+    member = as_(2).get("/api/games/nav-counts").get_json()
+    assert member["requests"] == 1  # the approved one they haven't looked at

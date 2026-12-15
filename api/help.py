@@ -132,6 +132,18 @@ def _video_settings():
     return organization.load(_video_db())
 
 
+def _games_library():
+    """the live games library, or None while the games side was never opened
+    (its database doesn't exist yet: opening it here would make one)"""
+    import os
+
+    from database.games_database import default_path
+    if not os.path.exists(default_path()):
+        return None
+    from api.games import get_games_library
+    return get_games_library()
+
+
 def configure(*, config_manager_=None, get_database_=None,
               media_server_engine_getter: Optional[Callable[[], Any]] = None,
               download_orchestrator_getter: Optional[Callable[[], Any]] = None,
@@ -160,6 +172,7 @@ def configure(*, config_manager_=None, get_database_=None,
         providers["download_sources"] = _download_sources(download_orchestrator_getter)
         providers["download_failures"] = _download_failures(download_orchestrator_getter)
     providers["library_coverage"] = _library_coverage
+    providers["games_library"] = _games_library
     help_health.configure(**providers)
     if version:
         help_bundle.configure(version=lambda: version)

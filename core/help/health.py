@@ -653,6 +653,48 @@ def check_video() -> List[dict]:
     return out
 
 
+# ---------------------------------------------------------------- games
+def _games_library():
+    """the live games library (api/help.py wires it), None when not wired or
+    never opened: never reaches for a database on its own"""
+    get = _p("games_library")
+    return get() if get is not None else None
+
+
+def check_games() -> List[dict]:
+    """the games side: setup finished, and a game host to stream with that
+    matches this server (one built from other source may not agree with it)"""
+    lib = _games_library()
+    if lib is None:
+        return []
+    out = []
+    state = lib.setup_state()
+    if not state.get("ready"):
+        missing = ", ".join(state.get("missing") or []) or "a few settings"
+        out.append(finding("games.setup", "warning", "games", "Games setup isn't finished",
+                           f"Still missing: {missing}. Finish it on the Games page.", None, "games-overview"))
+        return out
+    host_status = _p("games_host_status")
+    if host_status is None:
+        from core.games.host_install import status as host_status
+    host = host_status() or {}
+    install = ([fix_post("Install the game host", "/api/games/host/install")]
+               if host.get("can_install") else None)
+    if not host.get("installed"):
+        out.append(finding("games.host", "warning", "games", "No game host is installed",
+                           "Games can be browsed and downloaded, but nothing can be played or watched "
+                           "until the game host is in place.", install, "games-troubleshooting"))
+    elif host.get("outdated"):
+        out.append(finding("games.host", "warning", "games", "The game host is out of date",
+                           "It was built from other source than this server, so the two may not agree. "
+                           "Update it while no game is running.",
+                           [fix_post("Update the game host", "/api/games/host/install")] if host.get("can_install") else None,
+                           "games-troubleshooting"))
+    else:
+        out.append(finding("games.host", "ok", "games", "The game host is installed and current"))
+    return out
+
+
 # ---------------------------------------------------------------- workers
 def check_workers() -> List[dict]:
     services_fn = _p("enrichment_services")
@@ -787,6 +829,7 @@ def _plan() -> List[tuple]:
         ("disk", "free disk space", check_disk, 4.0),
         ("storage", "storage checks", check_storage, 8.0),
         ("video", "the video side", check_video, 5.0),
+        ("games", "the games side", check_games, 5.0),
         ("workers", "enrichment workers", check_workers, 2.0),
         ("review", "the review queue", check_review_queue, 4.0),
         ("automations", "automations", check_automations, 3.0),

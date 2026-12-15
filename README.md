@@ -379,7 +379,7 @@ The web player and the manager are ordinary web pages, so outside your home they
 
 ## What a paired device can do
 
-- It acts as the profile it picked, **only to play**: browse, stream, lyrics, artwork, plays, favorites, playlists and the queue. Never settings, downloads admin, people or API keys, even on an admin's profile.
+- It acts as the profile it picked, **only to play**: browse, stream, lyrics, artwork, plays, favorites, playlists, the queue, and games (play, watch, save states, co-op). Never settings, downloads admin, people or API keys, even on an admin's profile.
 - **Use music apps** is a permission, off on the Kids template, and turning it off stops a device that already picked that profile.
 - **Unpair** any device at once. Signing out everywhere, a new password or turning a profile off unpairs its devices too.
 - Codes and device tokens are never stored as themselves, only their hashes.
@@ -851,6 +851,17 @@ A visual **WHEN → DO → THEN** builder shared by music and video.
 - Each template's **Sidebar & look** is what its followers see. Admins can set it for one person in their editor. With **Let them change it** off, they see exactly what you set and Customize goes away for them.
 
 </details>
+
+## Games
+
+Retro games, played in the browser and the apps from your own server.
+
+- **A verified library**: every dump is checked against No-Intro and Redump DATs before it's filed, so a game is the real thing and lands under its own region and revision. Import a folder, or index a Batocera, RomM or EmulationStation collection **where it sits**, read only (zips and 7z too).
+- **Get what you're missing**: search Prowlarr and Soulseek from any game's page, ranked by your region order and disc format, with a wishlist that keeps looking and a watchlist for a series, a developer or a publisher. A download that verifies as another game is refused.
+- **Play from the server**: the game runs on SoulSync and streams to the browser, the app and the TV app over WebRTC, with your controller, keyboard or, on a phone, on-screen controls laid out like that console's pad. Save states, Instant Resume where you left off, multi-disc games with a Next disc button, and a friend can join for co-op.
+- **Watch live games**: anyone on the server can watch a game someone's playing from **Watching now**, on the web, the app, the TV app and Roku, unless their age rating rules the game out. Playing needs Games access; watching doesn't.
+- **Requests and issues** work the way they do for music and video, and the admin decides who may play, request and download, per profile.
+- **Cores, BIOS and the game host** are managed from the games settings: install a core, upload or organise BIOS files, update the host built for your server.
 
 ## Chat & arcade
 

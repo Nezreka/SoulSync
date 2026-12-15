@@ -75,6 +75,11 @@ function validateGamesSearch(raw: Record<string, unknown>): GamesSearch {
   };
 }
 
+/** the HTTP status a refused catalog load came back with (ky's HTTPError carries it) */
+function catalogErrorStatus(err: unknown): number | undefined {
+  return (err as { response?: { status?: number } } | null)?.response?.status;
+}
+
 export const Route = createFileRoute('/player/games/')({
   validateSearch: validateGamesSearch,
   component: PlayerGamesPage,
@@ -374,7 +379,19 @@ function PlayerGamesPage() {
 
       {catalogQ.isError ? (
         <div style={{ padding: '0 var(--pl-gutter)' }}>
-          <Empty title="Could not load your games library">Try refreshing in a moment.</Empty>
+          {/* the server says why: games off for this profile (403), not set up (409) */}
+          {catalogErrorStatus(catalogQ.error) === 403 ? (
+            <Empty title="Games are off for this profile">
+              Whoever runs this server can turn them on for you. You can still watch live games from
+              Watching now.
+            </Empty>
+          ) : catalogErrorStatus(catalogQ.error) === 409 ? (
+            <Empty title="Games aren't set up on this server yet">
+              An admin finishes setting them up on the Games page of the manager.
+            </Empty>
+          ) : (
+            <Empty title="Could not load your games library">Try refreshing in a moment.</Empty>
+          )}
         </div>
       ) : null}
 

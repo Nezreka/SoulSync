@@ -19,7 +19,7 @@ import type { ViewId } from '../views';
 import { goToPage, openDocsHome } from '../links';
 import { useHelpStore } from '../store';
 
-export type Side = 'music' | 'video';
+export type Side = 'music' | 'video' | 'games';
 
 /** a few icons the sheet's set has no word for */
 export type SearchIconName = IconName | 'scan' | 'swap';
@@ -81,7 +81,7 @@ function canDownload(): boolean {
   return typeof fn === 'function' ? fn() !== false : true;
 }
 
-function otherSide(side: Side): Side {
+function otherSide(side: Side): 'music' | 'video' {
   return side === 'video' ? 'music' : 'video';
 }
 
@@ -235,7 +235,10 @@ export const ACTIONS: HelpAction[] = [
     keywords: 'report issue wrong song bad file problem admin',
     icon: 'flag',
     when: (ctx) => !ctx.isAdmin,
-    run: (ctx) => goToPage(ctx.side === 'video' ? 'video-issues' : 'issues'),
+    run: (ctx) =>
+      goToPage(
+        ctx.side === 'video' ? 'video-issues' : ctx.side === 'games' ? 'games-issues' : 'issues',
+      ),
   },
   {
     id: 'action:whats-new',
@@ -271,7 +274,9 @@ export const ACTIONS: HelpAction[] = [
     hint: 'the other side of SoulSync',
     keywords: 'switch side video music movies tv toggle',
     icon: 'swap',
-    when: () => {
+    // music <-> movies and TV; the games section is left by its own sidebar
+    when: (ctx) => {
+      if (ctx.side === 'games') return false;
       const sides = g().profileAllowedSides;
       const both = typeof sides !== 'function' || sides() === 'both';
       const toggle = document.querySelector<HTMLElement>('.side-toggle');
