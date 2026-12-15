@@ -383,6 +383,7 @@ def test_collections_keep_their_own_choices_and_flag_changes(tmp_path: Path, lib
     assert first["available"] and all(f["change"] is None for f in first["folders"])
     state = {f["folder"]: f for f in with_state(lib, lib.db.jobs.get_collection(a["id"]))["folders"]}
     assert state["snes"]["state"] == "skipped" and state["mystuff"]["state"] == "unknown"
+    assert state["snes"]["options"] == ["snes"]  # a skipped folder still knows what it could be
     (a_root / "roms" / "gba").mkdir()
     (a_root / "roms" / "gba" / "x.gba").write_bytes(b"1")
     (a_root / "roms" / "xbox").rmdir()
@@ -399,8 +400,9 @@ def test_collections_keep_their_own_choices_and_flag_changes(tmp_path: Path, lib
 
 # ── catalogs (#2767 #2772) ──────────────────────────────────────────────
 def test_catalog_readiness_is_per_console_once_and_flags_old_ones(lib) -> None:
-    rows = {r["system"]: r for r in catalog_readiness(lib, ["snes", "snes", "megadrive", "genesis", "xbox"])}
-    assert list(rows) == ["snes", "genesis", "xbox"]  # megadrive is genesis: once
+    listed = catalog_readiness(lib, ["snes", "snes", "megadrive", "genesis", "xbox"])
+    assert [r["system"] for r in listed] == ["snes", "genesis", "xbox"]  # megadrive is genesis: once
+    rows = {r["system"]: r for r in listed}
     assert rows["snes"]["state"] == "ready" and rows["snes"]["titles"] == 3
     assert rows["genesis"]["state"] == "missing" and rows["xbox"]["state"] == "unsupported"
     sid = lib.db.system_id_for_code("snes")
@@ -409,7 +411,15 @@ def test_catalog_readiness_is_per_console_once_and_flags_old_ones(lib) -> None:
     assert catalog_readiness(lib, ["snes"])[0]["state"] == "outdated"
 
 
-def test_a_catalog_sync_job_is_durable_and_counts_titles_like_the_header(lib) -> None:
+def test_a_catalog_sync_job_is_durable_and_counts_titles_like_the_header(lib, monkeypatch) -> None:
+    stub = lib.ensure_system_dat
+
+    def ensure(code, force=False):
+        if code == "snes":  # a DAT counts every disc; the header counts a game once
+            return {**stub(code, force=force), "games": 5}
+        return stub(code, force=force)
+
+    monkeypatch.setattr(lib, "ensure_system_dat", ensure)
     job = jobs.start_dat_sync(lib, ["snes", "psx", "snes", "gba"])
     assert [s["system"] for s in job["systems"]] == ["snes", "psx", "gba"]
     end = time.time() + 10
@@ -420,7 +430,7 @@ def test_a_catalog_sync_job_is_durable_and_counts_titles_like_the_header(lib) ->
     assert states == {"snes": "done", "psx": "failed", "gba": "failed"}
     snes = next(r for r in out["systems"] if r["system"] == "snes")
     header = next(s for s in lib.dashboard()["systems"] if s["code"] == "snes")
-    assert snes["titles"] == header["games"]
+    assert snes["titles"] == header["games"] == 3 and snes["games"] == 5
     assert out["summary"] == {"systems": 3, "done": 1, "failed": 2}
     assert jobs.list_jobs(lib, kind="dat_sync")[0]["job_id"] == job["job_id"]
 
@@ -475,3 +485,18 @@ def test_index_route_refuses_an_unreachable_collection(tmp_path: Path, client) -
     root.rename(tmp_path / "gone")
     res = client.post(f"/api/games/collections/{col['id']}/index", json={})
     assert res.status_code == 400 and "mounted" in res.get_json()["error"]
+
+
+def test_the_database_holds_one_active_job_per_collection(lib) -> None:
+    """the reservation is atomic in sqlite itself, so two requests (or two
+    processes) racing past the first check still can't both start one"""
+    from database.games_jobs import ActiveJobExists
+
+    store = lib.db.jobs
+    store.create_job("a1", kind="index", scope="collection:1", collection_id=1, title="", params={}, progress={})
+    with pytest.raises(ActiveJobExists) as clash:
+        store.create_job("a2", kind="index", scope="collection:1", collection_id=1, title="", params={}, progress={})
+    assert clash.value.job_id == "a1"
+    store.create_job("b1", kind="index", scope="collection:2", collection_id=2, title="", params={}, progress={})
+    store.save_job("a1", state="done")
+    store.create_job("a3", kind="index", scope="collection:1", collection_id=1, title="", params={}, progress={})

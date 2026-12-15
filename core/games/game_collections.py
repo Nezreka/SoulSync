@@ -135,7 +135,10 @@ def with_state(library, collection: dict) -> dict:
     overrides = collection.get("folder_map") or {}
     folders = []
     for f in collection.get("folders") or []:
-        code, options = guess_system(f["folder"], overrides)
+        code, _ = guess_system(f["folder"], overrides)
+        # the consoles the name could mean, whatever the user chose: a skipped
+        # folder can be selected again without picking from the whole list
+        _, options = guess_system(f["folder"])
         chosen = f["folder"].lower() in {k.lower() for k in overrides}
         state = f.get("state")
         if chosen and not code:
