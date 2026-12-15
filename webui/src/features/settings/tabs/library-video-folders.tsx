@@ -1024,6 +1024,17 @@ function VideoLibraries({ loads }: { loads: number }) {
     if (loads) void load();
   }, [loads]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // a library saved from another page (Quality's New anime use): only its
+  // card is drawn again, so what is typed into another card stays
+  useEffect(() => {
+    const saved = (e: Event) => {
+      const id = (e as CustomEvent<{ id?: number }>).detail?.id;
+      if (id) void load(str(id));
+    };
+    document.addEventListener('soulsync:video-library-saved', saved);
+    return () => document.removeEventListener('soulsync:video-library-saved', saved);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     if (!adding) return;
     listRef.current

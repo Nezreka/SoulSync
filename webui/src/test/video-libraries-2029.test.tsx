@@ -281,6 +281,35 @@ describe('settings: the anime libraries', () => {
       torrent_category: 'anime',
     });
   });
+
+  it('a default saved on the Quality page draws the Anime card again, and only that card', async () => {
+    const libs = ANIME.map((l) => ({ ...l, quality_profile_id: 0 }));
+    const { doc, fetcher } = setup(libs);
+    await waitFor(() => expect(doc.querySelectorAll('.video-library-row').length).toBe(3));
+    const card = (i: number) => doc.querySelectorAll('.video-library-row')[i] as HTMLElement;
+    const profileOf = (i: number) =>
+      (card(i).querySelector('.video-library-profile') as HTMLSelectElement).value;
+    expect(profileOf(1)).toBe('0');
+    // typed into the TV card, not saved
+    (card(0).querySelector('.video-library-keywords') as HTMLInputElement).value = 'drama';
+    const tv = card(0);
+    const reads = () =>
+      calls(fetcher).filter((c) => c[0] === '/api/video/libraries/folders' && !c[1]?.method).length;
+    const before = reads();
+    // Quality > New anime use saved UHD on the Anime card
+    libs[1].quality_profile_id = 7;
+    act(() => {
+      document.dispatchEvent(
+        new CustomEvent('soulsync:video-library-saved', { detail: { id: 6 } }),
+      );
+    });
+    await waitFor(() => expect(reads()).toBe(before + 1));
+    await waitFor(() => expect(profileOf(1)).toBe('7'));
+    expect(card(0)).toBe(tv);
+    expect((card(0).querySelector('.video-library-keywords') as HTMLInputElement).value).toBe(
+      'drama',
+    );
+  });
 });
 
 describe('settings: saving one library keeps what is typed in another (settings-bic AUDIT 32)', () => {

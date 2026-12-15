@@ -1,7 +1,8 @@
 /**
  * Quality > Movies and TV and Quality > YouTube (SETTINGS_PORT.md, video pass
  * V1; on the settings parts in settings-bic phase 3): the named profiles and
- * each kind's default, the ladder on the shared order list (a switch per
+ * each kind's default (anime's is the Anime library card's own, written
+ * through the library route, while there is an anime library), the ladder on the shared order list (a switch per
  * quality), the cutoff, the rejects, the tie-breakers, the audio language,
  * the library, the size guards, the seeders floor, custom formats; and the
  * YouTube profile. They still save through /api/video/downloads/quality*,
@@ -36,6 +37,7 @@ import { onVideoSave, useVideoShown } from './video-shown';
 
 const QUALITY_URL = '/api/video/downloads/quality';
 const YT_QUALITY_URL = '/api/video/downloads/youtube-quality';
+const LIBS_URL = '/api/video/libraries/folders';
 
 type Shell = Window & {
   showToast?: (message: string, type?: string) => void;
@@ -129,17 +131,29 @@ interface Named {
   id: number;
   name: string;
   profile: VideoProfile;
-  /** what it's for (#2168): movie, tv, or null for both */
-  media_type?: 'movie' | 'tv' | null;
+  /** what it's for (#2168): movie, tv, anime, or null for both */
+  media_type?: 'movie' | 'tv' | 'anime' | null;
   tags?: string[];
 }
 
-/** "Used for" choices: the request dialog only offers a profile for its kind */
+/** "Used for" choices: the request dialog only offers a profile for its kind.
+ * Anime only while there is an anime library: anime asks take Anime, TV and
+ * Both profiles, TV asks never an Anime one */
 const USED_FOR: Array<[string, string]> = [
   ['movie', 'Movies'],
   ['tv', 'TV'],
+  ['anime', 'Anime'],
   ['both', 'Both'],
 ];
+const USED_FOR_WORDS: Record<string, string> = { movie: 'movies', tv: 'TV', anime: 'anime' };
+
+/** a builtin anime library card, as the library route lists it */
+interface AnimeLibrary {
+  id: number;
+  builtin: string;
+  usable?: boolean;
+  quality_profile_id?: number;
+}
 interface Format {
   id: number;
   name: string;
@@ -267,6 +281,8 @@ export function VideoQualitySections() {
   const [formats, setFormats] = useState<Format[]>([]);
   const [defaults, setDefaults] = useState<Record<string, number> | null>(null);
   const [defaultsBusy, setDefaultsBusy] = useState<string | null>(null);
+  // the Anime and Anime 4K library cards: anime's default is theirs
+  const [animeLibs, setAnimeLibs] = useState<AnimeLibrary[]>([]);
   // each re-render of the rows the page did put the saved values back in its
   // uncontrolled fields: the key goes up with it
   const [rows, setRows] = useState(0);
@@ -310,6 +326,17 @@ export function VideoQualitySections() {
     }
   }
 
+  async function loadAnimeLibraries() {
+    try {
+      const d = await getJson<{ libraries?: AnimeLibrary[] }>(LIBS_URL);
+      setAnimeLibs(
+        (d?.libraries || []).filter((l) => l.builtin === 'anime' || l.builtin === 'anime4k'),
+      );
+    } catch {
+      // no library list: no anime rows
+    }
+  }
+
   async function load(pick?: number) {
     try {
       const d = await getJson<{ profiles?: Named[] }>(`${QUALITY_URL}/profiles`);
@@ -322,6 +349,7 @@ export function VideoQualitySections() {
       // a deleted profile may have been a default
       setDefaults(null);
       void loadKindDefaults();
+      void loadAnimeLibraries();
       void loadFormats();
     } catch {
       // ignore
@@ -444,10 +472,16 @@ export function VideoQualitySections() {
           p.id === id ? { ...p, media_type: (d.media_type as Named['media_type']) ?? null } : p,
         ),
       );
+      // anime asks take TV and Both profiles too, so say so while there is anime
+      const animeOn = animeLibs.some((l) => l.builtin === 'anime' && l.usable);
       toast(
         mediaType === null
-          ? 'Offered for movies and TV'
-          : `Offered only for ${mediaType === 'movie' ? 'movies' : 'TV'}`,
+          ? animeOn
+            ? 'Offered for movies, TV and anime'
+            : 'Offered for movies and TV'
+          : animeOn && mediaType === 'tv'
+            ? 'Offered for TV and anime'
+            : `Offered only for ${USED_FOR_WORDS[mediaType] || mediaType}`,
         'success',
       );
     } catch {
@@ -479,12 +513,57 @@ export function VideoQualitySections() {
     }
   }
 
+  /** anime's default (and anime in 4K's): the library card's own setting */
+  async function setAnimeDefault(lib: AnimeLibrary, raw: string, label: string) {
+    setDefaultsBusy(lib.builtin);
+    try {
+      const r = await fetch(`${LIBS_URL}/${lib.id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ quality_profile_id: parseInt(raw, 10) || 0 }),
+      });
+      const d = (await r.json()) as { success?: boolean; library?: AnimeLibrary; error?: string };
+      if (!r.ok || !d.success || !d.library) {
+        toast(d?.error || 'Could not save the default', 'error');
+        void loadAnimeLibraries();
+        return;
+      }
+      const saved = d.library;
+      setAnimeLibs((all) => all.map((l) => (l.id === saved.id ? { ...l, ...saved } : l)));
+      // the Library tab's card holds this setting too: it draws that card again
+      document.dispatchEvent(
+        new CustomEvent('soulsync:video-library-saved', { detail: { id: saved.id } }),
+      );
+      toast(`New ${lib.builtin === 'anime4k' ? '4K anime' : 'anime'} use ${label}`, 'success');
+    } catch {
+      toast('Could not save the default', 'error');
+    } finally {
+      setDefaultsBusy(null);
+    }
+  }
+
   const nameRef = useCommit<HTMLInputElement>(() => void save());
   const p = profile;
   const tiers = p?.tiers || [];
   const langMode = p?.audio_language_mode || 'off';
   const langs = p?.audio_languages || [];
-  const profileOptions = profiles.length ? profiles : [{ id: 0, name: 'Default', profile: {} }];
+  const profileOptions: Named[] = profiles.length
+    ? profiles
+    : [{ id: 0, name: 'Default', profile: {} }];
+  const animeLib = animeLibs.find((l) => l.builtin === 'anime' && l.usable);
+  const anime4kLib = animeLibs.find((l) => l.builtin === 'anime4k' && l.usable);
+  const showDefault = (defaults && defaults.show) || 0;
+  // a show never gets an anime-only profile (one already set stays listed)
+  const showOptions = profileOptions.filter(
+    (o) => o.media_type !== 'anime' || o.id === showDefault,
+  );
+  // anime's rows: the card's own pick, 0 = the show default; anime, tv or both
+  const animeOptions = [
+    { id: 0, name: 'Default for new shows' },
+    ...profileOptions.filter((o) => o.id > 0 && o.media_type !== 'movie'),
+  ];
+  const usedFor = selected?.media_type || 'both';
+  const usedForChoices = USED_FOR.filter(([v]) => v !== 'anime' || animeLib || usedFor === 'anime');
   const tierName = (key: string) => TIER_LABEL[key] || key;
 
   return (
@@ -551,15 +630,19 @@ export function VideoQualitySections() {
             sub
             label="Used for"
             htmlFor="vq-used-for"
-            help="Members asking for a movie only see Movies and Both profiles; for a show, TV and Both."
+            help={
+              animeLib
+                ? 'Members asking for a movie only see Movies and Both profiles; for a show, TV and Both; for anime, Anime, TV and Both.'
+                : 'Members asking for a movie only see Movies and Both profiles; for a show, TV and Both.'
+            }
           >
             <span data-vq-used-for="">
               <Segmented
                 id="vq-used-for"
                 label="Used for"
                 itemAttr="data-vq-used-for-pick"
-                value={selected?.media_type || 'both'}
-                options={USED_FOR.map(([value, label]) => ({ value, label }))}
+                value={usedFor}
+                options={usedForChoices.map(([value, label]) => ({ value, label }))}
                 onChange={(v) => void setUsedFor(v)}
               />
             </span>
@@ -596,11 +679,38 @@ export function VideoQualitySections() {
               words={words}
               title={title}
               value={String((defaults && defaults[kind]) || 0)}
-              options={profileOptions}
+              options={kind === 'show' ? showOptions : profileOptions}
               busy={defaultsBusy === kind}
               pick={(raw, label) => void setKindDefault(kind, raw, label)}
             />
           ))}
+          {(
+            [
+              [
+                animeLib,
+                'New anime use',
+                "The profile an anime show gets when you haven't picked one for it. It is the Anime library's own, on its card in Folders too.",
+              ],
+              [
+                anime4kLib,
+                'New 4K anime use',
+                "The profile an anime show filed in Anime 4K gets when you haven't picked one for it. It is the Anime 4K library's own.",
+              ],
+            ] as const
+          ).map(([lib, words, title]) =>
+            lib ? (
+              <KindDefault
+                key={lib.builtin}
+                kind={lib.builtin}
+                words={words}
+                title={title}
+                value={String(lib.quality_profile_id || 0)}
+                options={animeOptions}
+                busy={defaultsBusy === lib.builtin}
+                pick={(raw, label) => void setAnimeDefault(lib, raw, label)}
+              />
+            ) : null,
+          )}
         </div>
       </Card>
 
