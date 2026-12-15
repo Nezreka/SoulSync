@@ -143,7 +143,7 @@ export function festival(j: Journey, i: number, t: number, w: number, day: boole
 // Draw a complete street between districts. All coordinates are relative to
 // the start of its 60 seconds, including the overlap behind adjoining scenery.
 export function greenway(j: Journey, x: number, w: number, i: number, t: number) {
-  if (x > w + 190 || x + plan.buffer < -190) return;
+  if (x > w + 400 || x + plan.buffer < -400) return;
   const c = j.c;
   const id = mod(i, plan.route.length);
   c.save();
@@ -196,12 +196,15 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       for (const u of [363, 854, 1105, 1612, 2026]) light(u, 850);
       smoke(622, 604);
       j.cutout('greenways', plan.greenways[0], 1210, 950, 1050);
+      j.cutout('promenade', plan.promenade[0], 746, 951, 127);
+      light(731, 887, 22);
       walkers(117, i);
       break;
     case 1: // Playground, dunes, then the lighthouse approach.
       j.cutout('greenways', plan.greenways[1], 758, 944, 1740);
       j.cutout('waysides', plan.waysides[0], 503, 949, 1090);
       j.cutout('landings', plan.landings[0], 1515, 948, 1190);
+      j.cutout('promenade', plan.promenade[1], 949, 949, 159);
       light(1505, 693);
       light(1277, 847);
       ripple(1914, 922, 214);
@@ -215,6 +218,16 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       j.cutout('greenways', plan.greenways[1], 650, 950, 1550);
       ripple(825, 925, 95);
       j.cutout('waysides', plan.waysides[1], 1548, 948, 1030);
+      j.cutout('promenade', plan.promenade[2], 2120, 952, 335);
+      for (let n = 0; n < 7; n++) {
+        const p = mod(t * 0.13 + noise(n), 1);
+        c.save();
+        c.globalAlpha = Math.sin(p * Math.PI);
+        c.translate(2030 + noise(n + 5) * 184 + 32 * Math.sin(p * 7 + n), 731 + p * 214);
+        c.rotate(p * 9 + n);
+        j.oval(0, 0, 5, 2, n % 2 ? '#bb7539' : '#c59c42');
+        c.restore();
+      }
       for (const side of [-1, 1])
         for (let n = 0; n < 5; n++)
           light(1548 + side * (212 + n * 35), 798 + 12 * Math.sin(0.8 * n), 16);
@@ -224,6 +237,8 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       j.cutout('greenways', plan.greenways[1], 1060, 940, 2460);
       j.cutout('landings', plan.landings[2], 1620, 949, 1240);
       j.cutout('waysides', plan.waysides[2], 569, 950, 1180);
+      j.cutout('promenade', plan.promenade[3], -30, 951, 376);
+      light(31, 802, 34);
       walkers(228, i);
       const signal = mod(t, 32) < 21 ? '#f44734' : '#76ffa8';
       j.glow(1772, 649, 18, signal + 'ac');
@@ -234,6 +249,21 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       j.cutout('greenways', plan.greenways[1], 562, 938, 1450);
       j.cutout('waysides', plan.waysides[3], 442, 948, 936);
       j.cutout('landings', plan.landings[3], 1500, 947, 1280);
+      j.cutout('promenade', plan.promenade[4], 921, 950, 177);
+      // A trio of gulls circles above the trawlers.
+      for (let n = 0; n < 3; n++) {
+        const a = t * 0.14 + n * 0.43;
+        const u = 1190 + 490 * Math.sin(a),
+          v = 482 + 48 * Math.cos(a * 2) + n * 24;
+        const tip = -6 + 5 * Math.sin(t * 4 + n * 1.8);
+        c.beginPath();
+        c.moveTo(u - 15, v + tip);
+        c.quadraticCurveTo(u - 5, v - 6, u, v);
+        c.quadraticCurveTo(u + 5, v - 6, u + 15, v + tip);
+        c.strokeStyle = '#333149';
+        c.lineWidth = 2.4;
+        c.stroke();
+      }
       ripple(472, 923, 663);
       ripple(1540, 925, 862);
       smoke(294, 646);
@@ -252,6 +282,9 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       break;
     case 5: // Marina to clocktower and restaurants on the city shore.
       j.cutout('terraces', plan.terraces[1], 1080, 972, 2230);
+      j.cutout('promenade', plan.promenade[5], 1936, 952, 208);
+      light(1898, 898, 19);
+      light(1986, 898, 19);
       // The quay clock keeps local time.
       const now = new Date();
       const minute = now.getMinutes() + now.getSeconds() / 60;
@@ -279,13 +312,14 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
     if ((id === 0) === phase < 0.75) {
       const center = x + plan.buffer * 0.55;
       for (let k = 0; k < 3; k++) {
-        const beat = t * 3.7 + k * 0.85;
-        const u = center + (k - 1) * 62 + 5 * Math.sin(beat);
-        const height = Math.max(0, Math.sin(beat)) ** 2 * 12;
+        // Shift weight around the supporting paw, with a rest between phrases.
+        const beat = t * 1.85 - k * 0.55;
+        const u = center + (k - 1) * 62;
+        const sway = Math.sin(beat) * ramp(0.4 + Math.cos(t * 0.53 - k * 0.26));
         j.oval(u, 956, 20, 3, '#130f2680');
         c.save();
-        c.translate(u, 956 - height);
-        c.rotate(0.115 * Math.cos(beat));
+        c.translate(u, 956);
+        c.transform(1, 0, sway * (k === 1 ? 0.028 : 0.046), 1 - 0.009 * sway * sway, 0, 0);
         j.cutout('keepsakes', plan.keepsakes[[1, 0, 2][k]], 0, 0, k === 1 ? 66 : 43);
         c.restore();
       }

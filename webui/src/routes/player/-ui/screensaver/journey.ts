@@ -923,6 +923,46 @@ export class Journey {
     }
     c.restore();
   }
+  // Only the projecting tips face open water. The roots tuck behind the
+  // cabin slope, which shares their world anchor on both sides of the bay.
+  private inlet(origin: number, side: number, beacon: boolean) {
+    const img = this.art.get('inlet.png');
+    if (!img) return;
+    const c = this.c;
+    c.save();
+    c.translate(origin, 0);
+    c.scale(side, 1);
+    const long = (side === 1) === beacon;
+    for (const far of [true, false]) {
+      const width = far ? (long ? 1950 : 1620) : long ? 1240 : 1030;
+      const left = far ? -545 : -620;
+      const y = far ? 648 : 706;
+      const height = width * (far ? 0.139 : 0.204);
+      c.globalAlpha = far ? 0.71 : 1;
+      c.drawImage(img, 0, 100, 2172, 438, left, y - height, width, height);
+      // Reflect just the visible part of the bank in broken horizontal strips.
+      for (let n = 0; n < 22; n++) {
+        const phase = this.time * 1.32 + n * 2.4 + side;
+        c.globalAlpha = (far ? 0.32 : 0.55) * (1 - n / 22);
+        const shift = (1 + n * 0.42) * Math.sin(phase);
+        c.drawImage(img, 0, 538 - (n + 1) * 12, 2172, 12, left + shift, y + n * 2.5, width, 2.65);
+      }
+      for (const lamp of [0.26, 0.776]) {
+        for (let n = 0; n < 12; n++) {
+          const phase = this.time * 2 + lamp * 73 + n * 4;
+          c.globalAlpha = (1 - n / 12) * wave(phase) * 0.65;
+          this.oval(
+            left + width * lamp + Math.sin(phase) * 4,
+            y + 3 + n * 3,
+            2 + n * 0.66,
+            0.84,
+            '#ffbd75',
+          );
+        }
+      }
+    }
+    c.restore();
+  }
   bay(x: number, beacon: boolean, w: number, show?: number) {
     const t = this.time,
       c = this.c;
@@ -931,10 +971,11 @@ export class Journey {
     const edge = plan.coastOverlap;
     c.save();
     c.beginPath();
-    c.moveTo(x - 365, 640);
-    c.lineTo(x + block + 365, 640);
-    c.lineTo(x + block + 55, 952);
+    c.moveTo(x - 435, 640);
+    c.lineTo(x + block + 435, 640);
+    c.bezierCurveTo(x + block + 360, 773, x + block - 320, 704, x + block + 55, 952);
     c.lineTo(x - 55, 952);
+    c.bezierCurveTo(x + 320, 704, x - 360, 773, x - 435, 640);
     c.closePath();
     c.clip();
     this.box(
@@ -942,7 +983,7 @@ export class Journey {
       640,
       block + edge * 2,
       312,
-      this.wash(640, 952, '#9c8099', '#53547f', '#303d67', '#172544'),
+      this.wash(640, 952, '#655e81', '#464f79', '#293d60', '#172544'),
     );
     // Ripples get broader and faster toward the deck. Their motion is
     // independent of the foreground scroll, so the waves travel past the shore.
@@ -973,6 +1014,8 @@ export class Journey {
     if (!beacon && show !== undefined) festival(this, show, t, w, false, true);
     c.restore();
     if (!beacon) this.waterfront(x + block, w);
+    if (x < w + edge && x > -1420) this.inlet(x, 1, beacon);
+    if (x + block > -edge && x + block < w + 1420) this.inlet(x + block, -1, beacon);
     for (const side of [1, -1]) {
       const u = side === 1 ? x : x + block;
       if (u < -edge || u > w + edge) continue;

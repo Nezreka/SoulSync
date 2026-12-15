@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 
 import plan from '../../../../../static/screensaver/journey.json';
-import { festivalTime } from './city-life';
+import { festivalTime, greenway } from './city-life';
 import { expeditionAt } from './expeditions';
 import {
   beaconSweep,
@@ -24,6 +24,7 @@ import { BUILTIN_SCENES, playbackImages, playbackScene } from './scenes';
 
 it('keeps the wooded slope grounded on both sides of both crossings', () => {
   expect(plan.art).toContain('headland.png');
+  expect(plan.art).toContain('inlet.png');
   const context = new Proxy(
     { createLinearGradient: () => ({ addColorStop() {} }) },
     { get: (o, k) => Reflect.get(o, k) ?? (() => undefined) },
@@ -44,6 +45,28 @@ it('keeps the wooded slope grounded on both sides of both crossings', () => {
     expect(left + width).toBeGreaterThan(365);
     // The opaque bank ends 13 source pixels above the PNG bottom.
     expect(bottom - (13 * width) / 2172).toBeGreaterThanOrEqual(947);
+  }
+});
+it('keeps the dance grounded during the whole musical phrase', () => {
+  const poses: number[][] = [];
+  const c = new Proxy(
+    {
+      createLinearGradient: () => ({ addColorStop() {} }),
+      createRadialGradient: () => ({ addColorStop() {} }),
+      translate: (x: number, y: number) => poses.push([x, y]),
+    },
+    { get: (o, k) => Reflect.get(o, k) ?? (() => undefined) },
+  );
+  const world = new Journey(c as unknown as CanvasRenderingContext2D, new Map(), 0);
+  for (let frame = 0; frame < 96; frame++) {
+    poses.length = 0;
+    for (const id of [0, 5]) greenway(world, 0, 1920, id, frame / 8);
+    expect(
+      poses
+        .slice(1)
+        .filter(([x]) => x > 1100 && x < 1270)
+        .map(([, y]) => y),
+    ).toEqual([956, 956, 956]);
   }
 });
 it('shares a festival palette across districts and varies the next lap', () => {
@@ -120,6 +143,7 @@ it('keeps the city sprite rectangles inside the shipped sheets and every clue dr
     'county',
     'keepsakes',
     'waysides',
+    'promenade',
     'lamps',
     'greenways',
     'cameos',
