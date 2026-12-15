@@ -1057,6 +1057,9 @@ class RepairWorker:
         # Optional per-run scope for user-triggered runs (job_id -> scope dict,
         # e.g. {'artist_name': ...}); consumed by _run_job, never persisted.
         self._force_run_scopes: Dict[str, dict] = {}
+        # queued runs whose safe fixes are applied once the scan ends (#2761:
+        # an automation's "apply safe fixes after the scan")
+        self._fix_safe_after: set = set()
         # queued runs another job asked for (request_projection /
         # request_split): they wait out the maintenance pause and are no
         # manual runs. A Run Now click on the same job makes it one again.
@@ -1867,6 +1870,11 @@ class RepairWorker:
                 if forced_job:
                     self._run_job(forced_job, forced=True, background=background,
                                   run_scope=run_scope)
+                    with self._force_run_lock:
+                        fix_safe = forced_job in self._fix_safe_after
+                        self._fix_safe_after.discard(forced_job)
+                    if fix_safe:
+                        self._apply_safe_after_scan(forced_job)
                     if self._sleep_or_stop(2):
                         break
                     continue
@@ -2293,7 +2301,8 @@ class RepairWorker:
             return False
 
     def run_job_now(self, job_id: str, scope: Optional[dict] = None,
-                    respect_enabled: bool = False, background: bool = False) -> bool:
+                    respect_enabled: bool = False, background: bool = False,
+                    then_fix_safe: bool = False) -> bool:
         """Queue a job for immediate execution by the main worker loop.
 
         Uses a thread-safe queue instead of spawning a separate thread
@@ -2365,11 +2374,35 @@ class RepairWorker:
                 self._background_runs.discard(job_id)
             elif not queued:
                 self._background_runs.add(job_id)
+            if then_fix_safe:
+                self._fix_safe_after.add(job_id)
             if job_id not in self._force_run_queue:
                 self._force_run_queue.append(job_id)
                 logger.info("Job %s queued for immediate run%s", job_id,
                             f" (scope: {scope})" if scope else "")
         return True
+
+    def _apply_safe_after_scan(self, job_id: str, *, wait_seconds: float = 20.0,
+                               attempts: int = 30) -> None:
+        """#2761: the job's safe fixes, the same rule Fix all safe uses (never
+        a destructive type), once its scan is done. one bulk fix runs at a
+        time: a run already going is waited for (up to ten minutes), never
+        a failure"""
+        def run():
+            for _ in range(max(1, attempts)):
+                res = self.start_bulk_fix(job_id=job_id, safe_only=True)
+                if res.get('started'):
+                    logger.info("Applying %s safe fix(es) for %s after its scan", res.get('total'), job_id)
+                    return
+                if not res.get('already_running'):
+                    logger.info("No safe fixes to apply for %s after its scan (%s)",
+                                job_id, res.get('error') or 'nothing pending')
+                    return
+                if self._sleep_or_stop(wait_seconds):
+                    return
+            logger.info("Safe fixes for %s skipped: another bulk fix kept running", job_id)
+
+        threading.Thread(target=run, name=f"repair-fix-safe-{job_id}", daemon=True).start()
 
     def request_projection(self, track_ids, *, retag: bool = True, reorganize: bool = True,
                            reason: str = "") -> Dict[str, Any]:
