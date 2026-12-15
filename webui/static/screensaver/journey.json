@@ -49,6 +49,7 @@
     "visitors.png",
     "workday.png",
     "commuters.png",
+    "headland.png",
     "shore.png",
     "porches.png",
     "corner.png",
@@ -246,7 +247,7 @@
   "findPeriod": 53,
   "findStart": 13,
   "findDuration": 25,
-  "coastOverlap": 620,
+  "coastOverlap": 940,
   "beaconPeriod": 12,
   "commuters": [
     [23, 138, 504, 175],

@@ -2,7 +2,16 @@ import type { HolidayId } from './holidays';
 import type { SaverWeather, LocalWeather } from './weather';
 
 import plan from '../../../../../static/screensaver/journey.json';
-import { banner, encounter, greenway, herd, lookout, streak, watermill } from './city-life';
+import {
+  banner,
+  encounter,
+  festival,
+  greenway,
+  herd,
+  lookout,
+  streak,
+  watermill,
+} from './city-life';
 import { expedition } from './expeditions';
 type Paint = string | CanvasGradient;
 const ink = '#100d29',
@@ -247,10 +256,35 @@ export class Journey {
     const step = 8 * Math.sin(walk);
     y -= 1.4 * Math.abs(Math.cos(walk));
     this.oval(x, y - 39, 5, 6, ink);
-    this.path(ink, 10, x, y - 33, x + 1, y - 17);
+    const coat = ['#63354b', '#29304b', '#364857', '#7f513f'][mod(i, 4)];
+    this.oval(x, y + 1, 12, 2, '#17133059');
     for (const d of [-1, 1]) {
-      this.path(ink, 4, x, y - 17, x + d * step, y);
-      this.path(ink, 3, x, y - 31, x - d * step * 0.76, y - 19);
+      const lift = Math.max(0, d * Math.cos(walk));
+      this.path(
+        ink,
+        4,
+        x,
+        y - 17,
+        x + d * step * 0.54 + 3 * lift,
+        y - 9,
+        x + d * step,
+        y - 3 * lift,
+      );
+    }
+    this.path(coat, 11, x, y - 33, x + 1, y - 16);
+    this.path(ink, 3, x, y - 31, x - step * 0.45, y - 24, x - step * 0.82 + 3, y - 19);
+    this.path('#ffca906e', 1.4, x - 4, y - 34, x + 4, y - 34);
+    if (this.weather === 'rain') {
+      this.path(ink, 1.6, x + 4, y - 21, x + 2, y - 59);
+      const c = this.c;
+      c.beginPath();
+      c.ellipse(x + 2, y - 48, 22, 10, 0, Math.PI, 2 * Math.PI);
+      c.fillStyle = i % 2 ? '#98415a' : '#283756';
+      c.fill();
+      c.strokeStyle = ink;
+      c.lineWidth = 1.5;
+      c.stroke();
+      this.path('#ffd4af99', 1, x - 13, y - 54, x - 5, y - 57, x + 2, y - 58);
     }
   }
   city(
@@ -371,6 +405,8 @@ export class Journey {
     this.migration(w, t);
     this.skyTraffic(w, t);
     banner(this, w, t);
+    const calm = weather !== 'rain' && weather !== 'snow' && weather !== 'wind';
+    if (calm) for (let i = first - 1; i <= last + 1; i++) festival(this, i, t, w, day);
     this.strips(scroll, w, true);
     for (let i = first - 1; i <= last + 1; i++) {
       const x = i * spacing - scroll,
@@ -380,7 +416,7 @@ export class Journey {
         x < w + plan.coastOverlap &&
         x + block > -plan.coastOverlap
       )
-        this.bay(x, d === 'beacon', w);
+        this.bay(x, d === 'beacon', w, calm && !day ? i : undefined);
     }
     const lap = Math.floor(scroll / (spacing * route.length));
     for (let i = first; i <= last; i++) {
@@ -854,7 +890,7 @@ export class Journey {
     const left = edge - 3550;
     if (left > w || edge < -170) return;
     const c = this.c;
-    const span = 740;
+    const span = (3550 + 160) / 6;
     c.save();
     c.beginPath();
     c.rect(left, 460, edge + 160 - left, 275);
@@ -887,7 +923,7 @@ export class Journey {
     }
     c.restore();
   }
-  bay(x: number, beacon: boolean, w: number) {
+  bay(x: number, beacon: boolean, w: number, show?: number) {
     const t = this.time,
       c = this.c;
     // Extend the water behind wooded banks on both sides. The near
@@ -934,11 +970,12 @@ export class Journey {
         u = w * 0.76 + (hash(i) * 2 - 1) * (24 + i * 1.32) + 7 * Math.sin(t + i);
       this.oval(u, v, 3 + wave(t * 1.4 + i) * 27, 1.2, '#ffe5ad73');
     }
+    if (!beacon && show !== undefined) festival(this, show, t, w, false, true);
     c.restore();
     if (!beacon) this.waterfront(x + block, w);
     for (const side of [1, -1]) {
       const u = side === 1 ? x : x + block;
-      if (u < -750 || u > w + 750) continue;
+      if (u < -edge || u > w + edge) continue;
       c.save();
       c.translate(u, 0);
       c.scale(side, 1);
@@ -946,7 +983,7 @@ export class Journey {
         const v = 790 + j * 8;
         this.oval(106 + Math.sin(j + t) * 38, v, 25 + 30 * wave(j + t), 1.7, '#fff1dd66');
       }
-      this.stamp('cove', -540, 808, 884);
+      this.stamp('headland', -900, 962, 1410);
       this.stamp('shore', -293, 986, 719);
       c.restore();
     }
@@ -1451,7 +1488,12 @@ export class Journey {
           c.translate(x, y);
           c.scale(-dir, 1);
           this.oval(0, -2, width * 0.5, 6, '#09061699');
-          this.oval(-width * 0.72, 0, width * 0.45, 6, '#ffdc9626');
+          c.save();
+          const wet = this.weather === 'rain';
+          c.scale(1, wet ? 0.15 : 0.075);
+          this.glow(-width * 0.68, 0, width * 0.61, wet ? '#ffdf9899' : '#ffdc9649');
+          if (wet) this.glow(width * 0.51, 0, width * 0.38, '#ff436599');
+          c.restore();
           if (sheet === 'visitors' && index === 6) {
             c.translate(0, -10 - 4 * Math.sin(t * 2));
             this.glow(0, 4, 48, '#49d8ff88');
@@ -1476,6 +1518,18 @@ export class Journey {
       }
     }
   }
+  private wetReflection(x: number, color: string) {
+    const c = this.c;
+    c.save();
+    c.translate(x, 1029);
+    c.scale(0.48, 1);
+    this.glow(0, 0, 92, color + '50');
+    c.restore();
+    for (let n = 0; n < 30; n++) {
+      const offset = hash(n + 7) * 36 - 18 + 4 * Math.sin(n + this.time * 2);
+      this.oval(x + offset, 982 + n * 3.3, 3 + hash(n) * 18, 0.9, color + '44');
+    }
+  }
   road(w: number, s: number) {
     this.box(
       0,
@@ -1493,6 +1547,8 @@ export class Journey {
       const x = k * 360 - s + 22,
         d = district(Math.floor((k * 360) / spacing));
       if (d === 'downtown' && mod(k * 360, spacing) < block) {
+        if (this.weather === 'rain')
+          this.wetReflection(x + 175, ['#ff639c', '#74ccff', '#ffb451'][mod(k, 3)]);
         const walk = mod(this.time * 22 + k * 75, 420);
         const offset = walk < 210 ? walk : 420 - walk;
         this.person(x + 39 + offset, 962, k);
@@ -1509,6 +1565,7 @@ export class Journey {
       this.cutout('lamps', rect, x + [0, 100, 128][kind] * scale, 957, rect[2] * scale);
       this.c.save();
       this.c.globalAlpha *= lampPower(this.time, k, this.seed);
+      if (this.weather === 'rain') this.wetReflection(b, '#ffcb78');
       this.c.save();
       this.c.translate(b, top);
       this.c.scale(1, (992 - top) / 130);

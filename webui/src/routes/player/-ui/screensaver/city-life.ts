@@ -14,6 +14,132 @@ export function encounter(index: number, seed: number) {
   return noise(index * 43 + seed + 7);
 }
 
+// Anchor each release to a world position. The same clock drives the sky and
+// the water pass so skipped frames never separate a shell from its reflection.
+export function festivalTime(i: number, t: number, width: number, seed: number) {
+  const lap = Math.floor(i / plan.route.length);
+  const district = mod(i, plan.route.length);
+  const anchor = district === 0 ? plan.block - plan.buffer + 1100 : 2160;
+  const center = Math.min(width / 2, 1100);
+  return {
+    age: t - (i * plan.block + anchor - center) / plan.speed,
+    center,
+    key: seed + lap * 71 + district * 113,
+    palette: mod(seed + lap, 3),
+  };
+}
+
+export function festival(j: Journey, i: number, t: number, w: number, day: boolean, water = false) {
+  const district = mod(i, plan.route.length);
+  if (district !== 0 && district !== 3 && district !== 5) return;
+  const { age, center, key, palette } = festivalTime(i, t, w, j.seed);
+  if (
+    day
+      ? age < -(w - center + 550) / plan.speed || age > (center + 550) / plan.speed
+      : age < -25 || age > 38
+  )
+    return;
+  const colors = [
+    ['#ff9855', '#ffda78', '#ff7260'],
+    ['#6cebea', '#ffac70', '#ffdf87'],
+    ['#ff91bd', '#ffca72', '#c79cff'],
+  ][palette];
+  const c = j.c;
+  c.save();
+  if (day) {
+    // A string of kites above the fields, each with its own slack and tail.
+    if (!water && district === 3)
+      for (let n = 0; n < 3; n++) {
+        const base = center - age * plan.speed + n * 115;
+        const u = base + 165 + 42 * Math.sin(t * 0.32 + n),
+          v = 208 + 72 * n + 24 * Math.sin(t * 0.54 + n);
+        c.beginPath();
+        c.moveTo(base, 830);
+        c.quadraticCurveTo(base + 54, v + 185, u, v);
+        c.lineWidth = 1;
+        c.strokeStyle = '#40345788';
+        c.stroke();
+        c.save();
+        c.translate(u, v);
+        c.rotate(0.23 + 0.23 * Math.sin(t * 0.72 + n));
+        j.path(colors[n], 0, 0, -28, 23, -6, 0, 35, -23, -6);
+        j.path('#703d5a70', 0, 0, -28, 23, -6, 0, 35);
+        for (let k = 0; k < 8; k++) {
+          const y = 35 + k * 13,
+            x = k * 3 * Math.sin(k * 0.68 - t * 3);
+          j.path(colors[n], 1.6, x, y, (k + 1) * 3 * Math.sin((k + 1) * 0.68 - t * 3), y + 13);
+          if (k % 2) j.path(colors[n], 0, x - 6, y - 4, x + 6, y + 4, x + 6, y - 4, x - 6, y + 4);
+        }
+        c.restore();
+      }
+  } else if (district !== 5) {
+    const count = district === 0 ? 10 : 19;
+    for (let n = 0; n < count; n++) {
+      const a = age + 23 - noise(key + n) * 31;
+      if (a < 0 || a > 28) continue;
+      const x =
+        center -
+        age * 18 +
+        (noise(n + key + 55) - 0.5) * Math.min(w, 1180) +
+        a * 8 +
+        11 * Math.sin(a * 0.6 + n);
+      const y = 774 - 31 * a + 7 * Math.sin(n + a);
+      const scale = 0.45 + noise(key + n * 9) * 0.65;
+      const color = colors[n % 3];
+      c.save();
+      c.translate(x, y);
+      c.scale(scale, scale);
+      c.rotate(0.1 * Math.sin(a + n));
+      j.glow(0, 0, 39, color + '63');
+      j.path(color, 0, -10, -10, -6, -14, 6, -14, 10, -10, 7, 10, -7, 10);
+      j.path('#70283877', 0, -10, -10, -6, -14, -4, 9, -7, 10);
+      j.glow(0, 6, 13, '#fff897ff');
+      j.oval(0, 9, 5, 1.6, '#fffcd5');
+      c.restore();
+    }
+  } else {
+    for (let n = 0; n < 9; n++) {
+      const a = age + 14 - n * 3.3 - noise(key + n) * 1.9;
+      if (a < -1.5 || a > 3.5) continue;
+      const color = colors[n % 3];
+      const x = center - age * 7 + (noise(key + n * 7) - 0.5) * Math.min(w * 0.72, 1190);
+      const y = 150 + noise(n + key) * 150;
+      if (a < 0) {
+        if (!water) {
+          const h = y + 220 * a * a;
+          j.path('#ffc78892', 2, x, h, x, h - 65 * a);
+          j.glow(x, h, 12, '#ffe5a8ff');
+        }
+        continue;
+      }
+      c.globalAlpha = 1 - ramp((a - 0.42) / 3.08);
+      if (water) {
+        for (let k = 0; k < 47; k++)
+          j.oval(
+            x + (noise(k) - 0.5) * (56 + k * 3) + 8 * Math.sin(t * 2 + k),
+            660 + k * 5,
+            6 + noise(k + 5) * 36,
+            1.6,
+            color + 'be',
+          );
+      } else {
+        j.glow(x, y, 145, color + '69');
+        const radius = (1 - Math.exp(-a * 1.85)) * 154;
+        for (let k = 0; k < 68; k++) {
+          const angle = k * 2.4,
+            r = radius * (0.47 + 0.53 * noise(k + n));
+          const dx = r * Math.cos(angle),
+            dy = r * Math.sin(angle);
+          const v = y + dy + 18 * a * a;
+          j.path(color, 2.4, x + dx * 0.83, v - dy * 0.17 - 5 * a, x + dx, v);
+          j.oval(x + dx, v, 2, 2, '#fff9dc');
+        }
+      }
+    }
+  }
+  c.restore();
+}
+
 // Draw a complete street between districts. All coordinates are relative to
 // the start of its 60 seconds, including the overlap behind adjoining scenery.
 export function greenway(j: Journey, x: number, w: number, i: number, t: number) {
@@ -51,6 +177,19 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
     j.person(pos, 958, seed);
     j.person(pos + 23, 957, seed + 4);
   };
+  // The artwork has transparent margins. Run the bank under every cutout.
+  j.path(
+    j.wash(912, 949, '#34334600', '#302839', '#201c2d'),
+    0,
+    -95,
+    949,
+    50,
+    912,
+    plan.buffer - 50,
+    912,
+    plan.buffer + 95,
+    949,
+  );
   switch (id) {
     case 0: // Brownstones give way to porches around the village bandstand.
       j.cutout('terraces', plan.terraces[0], 1080, 946, 2250);
@@ -72,7 +211,7 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       }
       break;
     case 2: // Creek and fruit stand below the first orchard.
-      j.cutout('landings', plan.landings[1], 1414, 923, 1680);
+      j.cutout('landings', plan.landings[1], 1414, 960, 1680);
       j.cutout('greenways', plan.greenways[1], 650, 950, 1550);
       ripple(825, 925, 95);
       j.cutout('waysides', plan.waysides[1], 1548, 948, 1030);
@@ -280,7 +419,7 @@ export function herd(j: Journey, x: number, w: number, i: number, t: number) {
     for (let n = 0; n < 3 - k; n++) {
       const u = base + 1030 + n * 126;
       if (u < -210 || u > w + 210) continue;
-      const key = lap * 6 + k * 3 + n + j.seed;
+      const key = lap * 5 + [0, 3, 5][k] + n + j.seed;
       const id = mod(key, 6);
       const y = 851 + noise(key + 32) * 39;
       const size = [87, 81, 59, 89, 63, 84][id];

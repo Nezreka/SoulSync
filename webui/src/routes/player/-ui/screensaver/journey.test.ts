@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 
 import plan from '../../../../../static/screensaver/journey.json';
+import { festivalTime } from './city-life';
 import { expeditionAt } from './expeditions';
 import {
   beaconSweep,
@@ -21,6 +22,39 @@ import {
 } from './journey';
 import { BUILTIN_SCENES, playbackImages, playbackScene } from './scenes';
 
+it('keeps the wooded slope grounded on both sides of both crossings', () => {
+  expect(plan.art).toContain('headland.png');
+  const context = new Proxy(
+    { createLinearGradient: () => ({ addColorStop() {} }) },
+    { get: (o, k) => Reflect.get(o, k) ?? (() => undefined) },
+  );
+  const world = new Journey(context as unknown as CanvasRenderingContext2D, new Map(), 1);
+  const banks: number[][] = [];
+  world.stamp = (name, left, bottom, width) => {
+    if (name === 'headland') banks.push([left, bottom, width]);
+    return true;
+  };
+  for (const beacon of [true, false]) {
+    world.bay(1920 + 899, beacon, 1920);
+    world.bay(-(plan.block - plan.buffer) - 899, beacon, 1920);
+  }
+  expect(banks).toHaveLength(4);
+  for (const [left, bottom, width] of banks) {
+    expect(plan.coastOverlap).toBeGreaterThanOrEqual(-left);
+    expect(left + width).toBeGreaterThan(365);
+    // The opaque bank ends 13 source pixels above the PNG bottom.
+    expect(bottom - (13 * width) / 2172).toBeGreaterThanOrEqual(947);
+  }
+});
+it('shares a festival palette across districts and varies the next lap', () => {
+  const start = festivalTime(0, 124, 1920, 5);
+  const finish = festivalTime(5, 934, 1920, 5);
+  const next = festivalTime(6, 1204, 1920, 5);
+  expect(start.palette).toBe(finish.palette);
+  expect(next.palette).not.toBe(start.palette);
+  expect(next.age).toBeCloseTo(start.age);
+  expect(finish.age).toBeCloseTo(2 / 3);
+});
 it('spaces four sky visitors across the lap and reserves the dragon for the railway', () => {
   const seen = new Set<number>();
   for (let t = 0; t < (plan.block * plan.route.length) / plan.speed; t++) {
