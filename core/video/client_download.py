@@ -179,6 +179,22 @@ def current_job_file(dl: dict, *, get_status: Optional[Callable[[str, str], Any]
     return str(src) if src and os.path.exists(str(src)) else None
 
 
+def current_job_dir(dl: dict, *, get_status: Optional[Callable[[str, str], Any]] = None,
+                    resolve_path: Optional[Callable[[Any], Any]] = None) -> Optional[str]:
+    """The FOLDER a torrent/usenet job's content is in now, asked fresh from
+    the client, or None (no client job, the client forgot it, or the job is a
+    single file). Never the shared download folder: a pack placed by hand
+    (#2755) imports everything in what this returns."""
+    if str(dl.get("source") or "").lower() not in ("torrent", "usenet") or not dl.get("client_ref"):
+        return None
+    row_status, row_resolve = row_seams(dl)
+    status = (get_status or row_status)(str(dl.get("source") or ""), str(dl.get("client_ref")))
+    if status is None or getattr(status, "moving", False) is True:
+        return None
+    save, name = _job_content(dl, status, resolve_path or row_resolve)
+    return find_content_dir(save, name) if save else None
+
+
 def _job_content(dl: dict, status: Any, resolve_path: Callable[[Any], Any]):
     """(root, name) of THIS job's finished content, as the client reports it
     right now: ``name`` is None when ``root`` is already the job's own file or

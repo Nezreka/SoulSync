@@ -570,7 +570,7 @@ export function slskdClientCancel(
 // A download in the client that SoulSync didn't send, matched by hand and then
 // handed to the same tracking the matching grab would have written.
 
-export type MatchKind = 'album' | 'track' | 'movie' | 'episode' | 'season' | 'audiobook';
+export type MatchKind = 'album' | 'track' | 'movie' | 'episode' | 'season' | 'series' | 'audiobook';
 
 export interface MatchSuggestion {
   kind: MatchKind | null;
@@ -696,7 +696,7 @@ export function adoptVideo(body: {
   release_title: string;
   size_bytes: number;
   search_ctx: {
-    scope: 'movie' | 'episode' | 'season';
+    scope: 'movie' | 'episode' | 'season' | 'series';
     title: string;
     year?: string | number | null;
     season?: number | null;

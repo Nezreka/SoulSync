@@ -6,6 +6,7 @@ lets the user place them by hand:
 
   GET  /api/video/import/failed          → the queue of unplaced downloads
   POST /api/video/import/<id>/place      → force-import to the user's chosen identity
+                                           (scope "pack": the whole pack, #2755)
   POST /api/video/import/<id>/dismiss    → drop the row (optionally delete the file)
 
 The identity picker on the page reuses the existing /api/video/search (TMDB, with a
@@ -69,7 +70,76 @@ def _failed_view(row):
         "scope": c.get("scope"),
         "season": c.get("season"),
         "episode": c.get("episode"),
+        # a season or whole-show pack: it can be placed whole, every file
+        # matched to its episode by its name (#2755)
+        "is_pack": _is_pack(row),
     }
+
+
+def _is_pack(row) -> bool:
+    from core.video.season_pack import is_pack_download
+    try:
+        return bool(is_pack_download(row))
+    except Exception:   # noqa: BLE001 - a flag on a list, never a 500
+        return False
+
+
+def _pack_folder(row):
+    """the pack's own folder, asked of its download client, or None"""
+    try:
+        from core.video.client_download import current_job_dir
+        return current_job_dir(row)
+    except Exception:   # noqa: BLE001 - a client hiccup is "can't find it"
+        logger.debug("finding the pack folder of %s failed", row.get("id"), exc_info=True)
+        return None
+
+
+def _place_pack(db, dl_id, row, body):
+    """Place a whole pack as the picked show (#2755): every file in the
+    pack's folder is matched to its episode by its name and imported the way
+    a pack grab imports, under the identity you picked. ``season`` keeps it
+    to one season; none takes every season the names carry. The title check
+    is off: you said whose it is."""
+    from core.video import download_monitor as mon
+    from .downloads import _target_for
+    if not _is_pack(row):
+        return jsonify({"success": False, "error": "This download isn't a pack."}), 400
+    if body.get("media_id") in (None, "") or not body.get("title"):
+        return jsonify({"success": False, "error": "Pick the show first."}), 400
+    folder = _pack_folder(row)
+    if not folder:
+        return jsonify({"success": False,
+                        "error": "Couldn't find the pack's folder in the download client."}), 410
+    season = body.get("season")
+    try:
+        season = int(season) if season not in (None, "") else None
+    except (TypeError, ValueError):
+        return jsonify({"success": False, "error": "The season isn't a number."}), 400
+    title, year = body.get("title"), body.get("year")
+    ctx = {"scope": "season" if season is not None else "series", "season": season,
+           "title": title, "year": year, "picked_by_user": True,
+           "user_initiated": True, "import_policy": "user_replace"}
+    target = _target_for(db, "show", {"media_id": body.get("media_id"), "media_source": "tmdb",
+                                      "video_library_id": body.get("video_library_id"),
+                                      "title": title})
+    db.update_video_download(dl_id, title=title, year=year, media_id=str(body.get("media_id")),
+                             media_source="tmdb", search_ctx=json.dumps(ctx), target_dir=target)
+    dl = db.get_video_download(dl_id)
+    organize = mon._make_organizer(db)
+    patch = mon._make_pack_importer(db, organize)(dl, folder, None) or {
+        "status": "import_failed", "error": "Couldn't read the pack's folder"}
+    patch.setdefault("progress", 100.0)
+    imported, failed = patch.pop("_pack_imported", 0), patch.pop("_pack_failed", 0)
+    mon.settle_outcome(db, dl, patch)
+    ok = patch.get("status") == "completed"
+    if ok:
+        try:
+            from core.video.download_events import notify_batch_complete
+            notify_batch_complete({"completed": imported, "manual": True})
+        except Exception:   # noqa: BLE001 - the refresh is best-effort
+            logger.exception("manual pack place: batch-complete notify failed for %s", dl_id)
+    return jsonify({"success": ok, "status": patch.get("status"), "imported": imported,
+                    "failed": failed, "error": patch.get("error")})
 
 
 def _current_file(db, row):
@@ -118,12 +188,14 @@ def register_routes(bp):
         row = db.get_video_download(dl_id)
         if not row or row.get("status") != "import_failed":
             return jsonify({"success": False, "error": "Not an unplaced import."}), 404
+        body = request.get_json(silent=True) or {}
+        scope = str(body.get("scope") or "").lower()
+        if scope == "pack":
+            return _place_pack(db, dl_id, row, body)
         src = _current_file(db, row)
         if not src:
             return jsonify({"success": False, "error": "The file is no longer on disk."}), 410
 
-        body = request.get_json(silent=True) or {}
-        scope = str(body.get("scope") or "").lower()
         if scope not in ("movie", "episode"):
             return jsonify({"success": False, "error": "Choose a movie or an episode."}), 400
 

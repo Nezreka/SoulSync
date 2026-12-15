@@ -2276,7 +2276,9 @@ def register_routes(bp):
 
         Body: {source: torrent|usenet, client_ref, kind: movie|show, title, year,
         media_id, media_source, poster_url, release_title, size_bytes,
-        search_ctx: {scope: movie|episode|season, title, year, season, episode}}.
+        search_ctx: {scope: movie|episode|season|series, title, year, season, episode}}.
+        a series (the whole show) is a pack with no season: the import maps
+        every file to its episode by its name (#2755).
         Writes the same row a grab writes, so the monitor imports it when the
         client says it is done, and a failure is handled like any grab's.
         """
@@ -2346,12 +2348,16 @@ def register_routes(bp):
 
         ctx = body.get("search_ctx") if isinstance(body.get("search_ctx"), dict) else {}
         picks = []
-        if kind == "show" and ctx.get("scope") == "season":
+        if kind == "show" and ctx.get("scope") in ("season", "series"):
             # one row per episode, like a pack grab; files that aren't an
-            # episode (samples, extras) are left alone
+            # episode (samples, extras) are left alone. a season keeps to its
+            # season, a whole show takes every episode its names carry (#2755)
+            want = ctx.get("season") if ctx.get("scope") == "season" else None
             for f in files:
                 parsed = parse_release(_os.path.basename(str(f["filename"]).replace("\\", "/")))
                 if parsed.get("season") is None or parsed.get("episode") is None:
+                    continue
+                if want not in (None, "") and str(parsed["season"]) != str(want):
                     continue
                 picks.append((f, {**ctx, "scope": "episode", "season": parsed["season"],
                                   "episode": parsed["episode"]}))

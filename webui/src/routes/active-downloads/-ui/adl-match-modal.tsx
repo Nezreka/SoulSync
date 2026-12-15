@@ -49,6 +49,8 @@ const KINDS: { kind: MatchKind; label: string }[] = [
   { kind: 'movie', label: 'Movie' },
   { kind: 'episode', label: 'Episode' },
   { kind: 'season', label: 'Season' },
+  // a whole-show pack: every file is matched to its episode by its name (#2755)
+  { kind: 'series', label: 'Whole show' },
   { kind: 'audiobook', label: 'Audiobook' },
 ];
 
@@ -58,6 +60,7 @@ const SEARCHES: Record<MatchKind, string> = {
   movie: 'Search TMDB',
   episode: 'Search TMDB for the show',
   season: 'Search TMDB for the show',
+  series: 'Search TMDB for the show',
   audiobook: 'Search Audible',
 };
 
@@ -184,10 +187,17 @@ export async function runSearch(kind: MatchKind, query: string): Promise<Hit[]> 
         release_title: t.name,
         size_bytes: t.size,
         search_ctx: {
-          scope: kind === 'movie' ? 'movie' : kind === 'season' ? 'season' : 'episode',
+          scope:
+            kind === 'movie'
+              ? 'movie'
+              : kind === 'season'
+                ? 'season'
+                : kind === 'series'
+                  ? 'series'
+                  : 'episode',
           title: h.title,
           year: h.year,
-          season: kind === 'movie' ? null : n.season,
+          season: kind === 'movie' || kind === 'series' ? null : n.season,
           episode: kind === 'episode' ? n.episode : null,
         },
       }),

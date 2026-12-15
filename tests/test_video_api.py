@@ -2110,6 +2110,28 @@ def test_adopting_a_soulseek_season_makes_one_row_per_episode(tmp_path, monkeypa
         videoapi._video_db = None
 
 
+def test_adopting_a_soulseek_whole_show_takes_every_episode(tmp_path, monkeypatch):
+    # #2755: a whole-show pack matched by hand imports every episode its
+    # file names carry, from every season
+    import json as _json
+    import api.video as videoapi
+    client = _adopt_client(tmp_path, monkeypatch)
+    try:
+        files = [{"filename": f"TV\\Hilda\\Hilda.S0{s}E0{n}.1080p.mkv", "size": 100}
+                 for s in (1, 2) for n in (1, 2)] + [{"filename": "TV\\Hilda\\sample.mkv", "size": 5}]
+        r = client.post("/api/video/downloads/adopt", json={
+            "source": "soulseek", "username": "peer", "files": files, "kind": "show",
+            "title": "Hilda", "media_id": 74081, "media_source": "tmdb",
+            "search_ctx": {"scope": "series", "title": "Hilda", "season": None}})
+        assert len(r.get_json()["ids"]) == 4
+        rows = client.get("/api/video/downloads/active").get_json()["downloads"]
+        keys = sorted((_json.loads(d["search_ctx"])["season"], _json.loads(d["search_ctx"])["episode"])
+                      for d in rows)
+        assert keys == [(1, 1), (1, 2), (2, 1), (2, 2)]
+    finally:
+        videoapi._video_db = None
+
+
 def test_acquisition_state_does_not_count_specials_or_unaired_as_missing(tmp_path):
     """Breaking Bad read '22 missing' with every aired episode on disk: the 22
     were specials. Unowned specials and episodes that haven't aired are not

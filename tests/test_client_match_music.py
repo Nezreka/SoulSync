@@ -256,6 +256,9 @@ def test_a_followed_match_labels_its_client_row(store):
 @pytest.mark.parametrize("name, kind, query", [
     ("Halloween.Baking.Championship.S12E04.1080p.WEB.h264-EDITH", "episode", "Halloween Baking Championship"),
     ("Ted Lasso S04 1080p WEB H264-CAKES", "season", "Ted Lasso"),
+    # a whole-show pack is the show, not a movie (#2755)
+    ("Hilda.2018.iNTEGRALE.MULTi.1080p.WEB.EAC3.5.1.x264-FW", "series", "Hilda"),
+    ("The Wire S01-S05 1080p BluRay x265-GRP", "series", "The Wire"),
     ("Dune.Part.Two.2024.2160p.WEB-DL.DDP5.1-FLUX", "movie", "Dune Part Two"),
     ("Radiohead - In Rainbows (2007) [FLAC 24-96]", "album", "Radiohead In Rainbows"),
     ("Andy.Weir.-.Project.Hail.Mary.2021.M4B-GRP", "audiobook", "Andy Weir Project Hail Mary"),

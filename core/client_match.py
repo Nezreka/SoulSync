@@ -710,7 +710,8 @@ _MUSIC_WORDS = ("flac", "mp3", "320kbps", "320", "v0", "24bit", "16bit", "24-96"
 
 def suggest_from_name(name: str) -> Dict[str, Any]:
     """{kind, query, year, season, episode}: a guess the user corrects. kind is
-    None when nothing in the name says what it is."""
+    None when nothing in the name says what it is; 'series' is a whole-show
+    pack."""
     import re
     from core.video.release_parse import parse_release, search_title
 
@@ -721,7 +722,11 @@ def suggest_from_name(name: str) -> Dict[str, Any]:
     query = search_title(raw) or raw
     season, episode, year = parsed.get("season"), parsed.get("episode"), parsed.get("year")
 
-    if season is not None and episode is not None:
+    if parsed.get("is_series_pack"):
+        # the whole show (INTEGRALE, COMPLETE, S01-S05): every episode in it
+        # is matched from its file name. read as a movie before (#2755)
+        kind, season, episode = "series", None, None
+    elif season is not None and episode is not None:
         kind = "episode"
     elif season is not None:
         kind = "season"
