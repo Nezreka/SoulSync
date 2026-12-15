@@ -79,6 +79,14 @@ Play needs the **game host**, the program that runs a game on your server and st
 
 A game waits at its first frame until you're watching, so nothing (the intro included) plays before your screen is ready.
 
+## Requests, issues and managing a game
+
+**Game requests** follow each profile's **Game requests** permission: Auto-approve adds a game straight to the wishlist, Require approval sends it to **Games → Requests** for an admin or moderator (approving it wishlists the game and searches for it right away), and Requests off has no Get. Admins always get games straight away.
+
+**Report a problem** on a game's page (in the Games pages and in the player) files it under **Games → Issues**: won't start, controls, slow or out of sync, graphics, saves, wrong game or version, discs, wrong details, or something else. The game's state when you reported it is kept with the report. Admins and moderators see everyone's, reply and resolve them; everyone else sees their own.
+
+On an owned game's page an admin can **Redownload** it (its files are deleted and a fresh verified copy is fetched) or **Delete** it (every disc and a disc set's playlist). Saves and Instant Resume are always kept.
+
 ## Multi-disc games
 
 A game on several discs (Final Fantasy IX, Resident Evil) is one game. The library lists it once with its disc count, the Wishlist gets every disc (each verified on its own) and shows how many are filed, and it counts as owned when all of them are. Play starts with every disc loaded: when the game asks for the next one, switch discs from the play screen and carry on with the same save.

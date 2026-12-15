@@ -140,13 +140,67 @@ export function wishlistGameTitle(body: {
   search_now?: boolean;
   region_preference?: string;
   upgrade_policy?: string;
+  system_name?: string | null;
+  year?: number | null;
 }): Promise<{
-  mode: 'wishlist' | 'watchlist';
+  mode?: 'wishlist' | 'watchlist';
   item?: GamesWishlistItem;
   watch?: GamesWatchItem;
   search?: { outcome: string; reason?: string } | null;
+  /** games.get on Require approval: it went to an admin as a request */
+  requested?: boolean;
+  already?: boolean;
 }> {
   return readJson(apiClient.post('games/title/wishlist', { json: body }));
+}
+
+/** what a Get did, in words: wishlisted (and grabbed), watched, or asked
+ *  for (games.get on Require approval) */
+export function gameGetMessage(
+  res: {
+    mode?: 'wishlist' | 'watchlist';
+    search?: { outcome: string } | null;
+    requested?: boolean;
+    already?: boolean;
+  },
+  name: string,
+): { text: string; tone: 'success' | 'info' } {
+  if (res.requested) {
+    return res.already
+      ? { text: `You've already asked for ${name}.`, tone: 'info' }
+      : { text: `Asked for ${name}. You'll hear when it's approved.`, tone: 'success' };
+  }
+  if (res.mode === 'watchlist') {
+    return {
+      text: 'Added to Games Watchlist (will auto-wishlist once this system DAT matches).',
+      tone: 'success',
+    };
+  }
+  return {
+    text:
+      res.search?.outcome === 'grabbed'
+        ? 'Added to Games Wishlist & started download.'
+        : 'Added to Games Wishlist.',
+    tone: 'success',
+  };
+}
+
+/** admin: take an owned game out of the library; with deleteFiles its files
+ *  (every disc, and a set's .m3u) are deleted too. saves are kept */
+export function removeGameFromLibrary(
+  gameId: number,
+  deleteFiles: boolean,
+): Promise<{ forgotten: number; deleted: number; failed: string[] }> {
+  return readJson(
+    apiClient.post(`games/library/${gameId}/remove`, { json: { delete_files: deleteFiles } }),
+  );
+}
+
+/** admin: delete the game's files and get a fresh verified copy */
+export function redownloadGame(
+  gameId: number,
+): Promise<{ deleted: number; search?: string; download?: unknown }> {
+  return readJson(apiClient.post(`games/library/${gameId}/redownload`, { timeout: 60_000 }));
 }
 
 export function fetchGameDetail(gameId: number): Promise<GamesDetail> {

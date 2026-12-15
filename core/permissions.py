@@ -590,6 +590,12 @@ CATALOGUE_ROWS: Tuple[Perm, ...] = (
        "Bind a P2–P4 controller slot in multiplayer games.",
        default=True, needs=("games.access",),
        enforced_at=("core/games/sessions.py get_permissions",)),
+    # ask first files a game request (core/requests/media.py): the game
+    # reaches the games wishlist when an admin or moderator approves it
+    _p("games.get", MODE, "games", "Game requests",
+       "Auto-approve, Require approval or Requests off.",
+       default="download", values=MODES, needs=("games.access",), legacy="can_download",
+       enforced_at=("api/games/library.py title wishlist (asks file a request)",)),
     _p("games.max_rating", RATING, "games", "Maximum game rating",
        "Game ratings follow movies unless you set their own: PG allows up to E10+, PG-13 allows up to T.",
        default=FOLLOW, needs=("games.access",), legacy="max_rating",
@@ -1087,7 +1093,7 @@ _PRESET_FIELDS = ("allowed_sides", "can_download", "hide_explicit", "max_rating"
 LEGACY_GROUPS: Dict[str, Tuple[str, ...]] = {
     "allowed_sides": ("music.access", "movies.access", "tv.access"),
     "allowed_pages": tuple(r.id for r in PAGE_ROWS),
-    "can_download": ("music.get", "movies.get", "tv.get", "books.get", "podcasts.get"),
+    "can_download": ("music.get", "movies.get", "tv.get", "books.get", "podcasts.get", "games.get"),
     "hide_explicit": ("music.hide_explicit",),
     "max_rating": ("movies.max_rating", "tv.max_rating", "games.max_rating"),
     "request_limit": tuple(LIMIT_ROWS.values()),
@@ -1133,7 +1139,7 @@ def perms_from_legacy(profile: Mapping[str, Any]) -> Tuple[Dict[str, Any], List[
     perms["music.access"] = sides in ("music", "both")
     perms["movies.access"] = perms["tv.access"] = sides in ("video", "both")
     dl = bool(profile.get("can_download", True))
-    for pid in ("music.get", "movies.get", "tv.get"):
+    for pid in ("music.get", "movies.get", "tv.get", "games.get"):
         perms[pid] = "download" if dl else "ask"
     perms["books.get"] = perms["podcasts.get"] = "download" if dl else "none"
     perms["music.hide_explicit"] = bool(profile.get("hide_explicit"))
@@ -1253,7 +1259,7 @@ def cache_matches(profile: Mapping[str, Any], eff: Mapping[str, Any], *, strict:
     if not strict:
         return out
     dl = old["can_download"]
-    for pid in ("music.get", "movies.get", "tv.get"):
+    for pid in ("music.get", "movies.get", "tv.get", "games.get"):
         if (eff.get(pid) == "download") != dl:
             out.append(pid)
     for pid in ("books.get", "podcasts.get"):
@@ -1488,7 +1494,7 @@ NOT_ALLOWED = "not_allowed"
 # a get row's label names the setting ("Movie requests"); a refusal says
 # what the member can't do (#2192)
 REFUSAL_LABELS = {"music.get": "Getting music", "movies.get": "Getting movies", "tv.get": "Getting shows",
-                  "books.get": "Getting books", "podcasts.get": "Getting episodes"}
+                  "books.get": "Getting books", "podcasts.get": "Getting episodes", "games.get": "Getting games"}
 
 
 def refusal_body(permission: str) -> Dict[str, Any]:
@@ -1941,6 +1947,8 @@ def summarize(eff: Mapping[str, Any], *, is_admin: bool = False, name: str = "Th
         lines.append({"category": "music", "text": ", ".join(bits) + "."})
     if eff.get("books.access"):
         lines.append({"category": "books", "text": "Audiobooks: %s." % mode_words(eff["books.get"])})
+    if eff.get("games.access") and "games.get" in eff:
+        lines.append({"category": "games", "text": "Games: %s." % mode_words(eff["games.get"])})
     if eff.get("podcasts.access"):
         pod = eff.get("podcasts.get")
         lines.append({"category": "books", "text": "Podcasts: %s." % (

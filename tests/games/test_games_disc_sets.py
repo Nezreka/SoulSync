@@ -10,6 +10,7 @@ showed under Owned. Schema v9 groups both (games.disc_set, game_roms.alt_group).
 from __future__ import annotations
 
 import hashlib
+from pathlib import Path
 
 
 import pytest
@@ -158,3 +159,45 @@ def test_the_detail_page_agrees_with_the_library(lib, tmp_path):
     _own(lib, d1, tmp_path)
     ff9 = lib.game_detail(d1)
     assert (ff9["owned"], ff9["disc_count"], ff9["discs_owned"]) == (False, 4, 1)
+
+
+def test_removing_a_game_forgets_or_deletes_every_disc(lib, tmp_path):
+    for n in (1, 2, 3, 4):
+        _own(lib, _gid(lib, f"Final Fantasy IX (USA, Canada) (Disc {n})"), tmp_path)
+    d2 = _gid(lib, "Final Fantasy IX (USA, Canada) (Disc 2)")
+    maybe_write_multidisc_m3u(lib.db, d2)
+    files = [Path(f["path"]) for f in lib.db.owned_files_for_set(d2)]
+    m3us = list(files[0].parent.glob("*.m3u"))
+    assert files and m3us
+    # records only: the files stay
+    res = lib.remove_from_library(d2)
+    assert res["forgotten"] == 8 and res["deleted"] == 0
+    assert all(f.exists() for f in files) and not lib.db.game_is_owned(d2)
+    # deleted: every disc's files and the set's playlist go
+    for n in (1, 2, 3, 4):
+        _own(lib, _gid(lib, f"Final Fantasy IX (USA, Canada) (Disc {n})"), tmp_path)
+    res = lib.remove_from_library(d2, delete_files=True)
+    assert res["deleted"] == 8 and not res["failed"]
+    assert not any(f.exists() for f in files) and not any(m.exists() for m in m3us)
+
+
+def test_a_game_being_played_is_not_removed(lib, tmp_path, monkeypatch):
+    ge = _gid(lib, "GoldenEye 007 (USA)")
+    _own(lib, ge, tmp_path, only=".z64")
+    monkeypatch.setattr(lib.sessions, "list_sessions", lambda active_only=True: [{"game_id": ge}])
+    with pytest.raises(RuntimeError):
+        lib.remove_from_library(ge, delete_files=True)
+    assert lib.db.game_is_owned(ge)
+
+
+def test_redownload_deletes_and_searches_for_a_fresh_copy(lib, tmp_path, monkeypatch):
+    ge = _gid(lib, "GoldenEye 007 (USA)")
+    _own(lib, ge, tmp_path, only=".z64")
+    searched = []
+    monkeypatch.setattr(lib, "search_wishlist_item",
+                        lambda wid, force=True: searched.append(wid) or {"outcome": "grabbed", "download": None})
+    res = lib.redownload(ge)
+    assert res["deleted"] == 1 and res["search"] == "grabbed"
+    assert searched == [res["wishlist_id"]]
+    assert lib.db.get_wishlist_for_game(ge)["status"] in ("wanted", "searching")
+    assert not lib.db.game_is_owned(ge)

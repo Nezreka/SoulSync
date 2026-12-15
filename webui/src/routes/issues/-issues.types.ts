@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const ISSUE_ENTITY_TYPE_VALUES = ['track', 'album', 'artist'] as const;
+export const ISSUE_ENTITY_TYPE_VALUES = ['track', 'album', 'artist', 'game'] as const;
 export type IssueEntityType = (typeof ISSUE_ENTITY_TYPE_VALUES)[number];
 
 export const ISSUE_CATEGORY_VALUES = [
@@ -13,6 +13,14 @@ export const ISSUE_CATEGORY_VALUES = [
   'audio_quality',
   'wrong_album',
   'incomplete_album',
+  // the games side's own (api/games/issues.py)
+  'wont_start',
+  'controls',
+  'performance',
+  'graphics',
+  'saves',
+  'wrong_game',
+  'discs',
   'other',
 ] as const;
 

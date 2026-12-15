@@ -630,6 +630,10 @@
             matched = '/games/watchlist';
         } else if (curPath.indexOf('/games/tools') === 0) {
             matched = '/games/tools';
+        } else if (curPath.indexOf('/games/requests') === 0) {
+            matched = '/games/requests';
+        } else if (curPath.indexOf('/games/issues') === 0) {
+            matched = '/games/issues';
         }
         for (var i = 0; i < buttons.length; i++) {
             buttons[i].classList.toggle('active', buttons[i].getAttribute('data-games-path') === matched);

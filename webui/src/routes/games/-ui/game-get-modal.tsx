@@ -23,6 +23,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { DialogFrame } from '@/components/dialog';
 import { Button } from '@/components/form/form';
 import { Badge } from '@/components/primitives';
+import { useMyPermissions } from '@/platform/shell/my-permissions';
 import { appURL } from '@/platform/url-base';
 
 import type { GamesFileSearchCandidate } from '../-games.types';
@@ -31,6 +32,7 @@ import {
   addGameToWishlist,
   fetchGamesDownloads,
   fetchGamesSetup,
+  gameGetMessage,
   grabGameFile,
   removeGamesWishlistItem,
   searchGamesFiles,
@@ -193,6 +195,7 @@ export function GameGetModal({
     void queryClient.invalidateQueries({ queryKey: ['games'] });
   }, [queryClient]);
 
+  const { isAdmin } = useMyPermissions();
   const wishlistMut = useMutation({
     mutationFn: async () => {
       if (!target) throw new Error('No game selected');
@@ -200,7 +203,8 @@ export function GameGetModal({
         await removeGamesWishlistItem(target.wishlistId);
         return { removed: true };
       }
-      if (target.catalogGameId != null) {
+      // a member's Get goes by title: games.get decides (add, or a request)
+      if (target.catalogGameId != null && isAdmin) {
         const res = await addGameToWishlist({
           game_id: target.catalogGameId,
           region_preference: regionPref || undefined,
@@ -217,11 +221,14 @@ export function GameGetModal({
         region_preference: regionPref || undefined,
         upgrade_policy: upgradePolicy,
       });
-      return { removed: false, item: res.item };
+      return { removed: false, item: res.item, requested: res.requested, already: res.already };
     },
     onSuccess: (res) => {
       invalidateGames();
-      if (res.removed) {
+      if ('requested' in res && res.requested) {
+        const msg = gameGetMessage(res, target?.title ?? 'this game');
+        window.showToast?.(msg.text, msg.tone);
+      } else if (res.removed) {
         window.showToast?.(`Removed ${target?.title ?? 'game'} from Games Wishlist`, 'info');
       } else {
         window.showToast?.(

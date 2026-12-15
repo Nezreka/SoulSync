@@ -1322,6 +1322,69 @@ class GamesLibrary:
     ) -> list[dict]:
         return self.acquisition.list_wishlist(system=system, status=status, monitored=monitored)
 
+    # ── managing an owned game (remove, delete, redownload) ─────────────
+    def remove_from_library(self, game_id: int, *, delete_files: bool = False) -> dict:
+        """take an owned game out of the library: the whole game (every disc of
+        a set). its file records go; with ``delete_files`` the files and the
+        set's .m3u are deleted from disk too. saves and Instant Resume states
+        are kept: they're the player's, not the game's. refused while anyone
+        is playing it."""
+        discs = self.db.disc_set_games(game_id)
+        if not discs:
+            raise ValueError("no such game")
+        ids = {int(d["id"]) for d in discs}
+        live = [s for s in self.sessions.list_sessions(active_only=True) if int(s["game_id"]) in ids]
+        if live:
+            raise RuntimeError("Someone is playing this game. End the session first.")
+        files = self.db.owned_files_for_set(game_id)
+        deleted, failed = 0, []
+        folders: set[Path] = set()
+        if delete_files:
+            for f in files:
+                path = Path(str(f.get("path") or ""))
+                if not str(path):
+                    continue
+                try:
+                    if path.is_file():
+                        path.unlink()
+                        deleted += 1
+                    folders.add(path.parent)
+                except OSError as exc:
+                    failed.append(f"{path.name}: {exc}")
+            # the set's playlist goes with its discs
+            name = (self.db.get_game(game_id) or {}).get("name") or ""
+            for folder in folders:
+                for m3u in folder.glob("*.m3u"):
+                    try:
+                        listed = m3u.read_text(encoding="utf-8", errors="replace").splitlines()
+                        if any(Path(f.get("path") or "").name in listed for f in files):
+                            m3u.unlink()
+                    except OSError:
+                        continue
+            logger.info("deleted %s file(s) of %r from disk (%s failed)", deleted, name, len(failed))
+        with self.db.connect() as conn:
+            ph = ",".join("?" * len(ids))
+            cur = conn.execute(
+                f"DELETE FROM game_owned_files WHERE rom_id IN (SELECT id FROM game_roms WHERE game_id IN ({ph}))",
+                tuple(ids))
+            forgotten = cur.rowcount
+            conn.commit()
+        return {"forgotten": int(forgotten or 0), "deleted": deleted, "failed": failed}
+
+    def redownload(self, game_id: int) -> dict:
+        """delete the game's files, put it on the wishlist and search for it
+        now: a fresh verified copy replaces the old one"""
+        removed = self.remove_from_library(game_id, delete_files=True)
+        wish = self.db.get_wishlist_for_game(int(game_id))
+        if wish is None:
+            wish = self.add_wishlist_item(int(game_id))
+        else:
+            self.db.update_wishlist_item(wish["id"], {"status": "wanted", "monitored": 1,
+                                                      "last_result": "Redownloading"})
+        res = self.search_wishlist_item(int(wish["id"]), force=True)
+        return {**removed, "wishlist_id": int(wish["id"]), "search": res.get("outcome"),
+                "download": res.get("download")}
+
     def add_wishlist_item(
         self,
         game_id: int,

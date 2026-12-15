@@ -72,6 +72,8 @@
         if (!p) return !canDownload(profile);
         if (p.on('requests.moderate') || p.on('requests.see_all')) return true;
         if (side === 'video') return p.mode('movies') === 'ask' || p.mode('tv') === 'ask';
+        // a profile whose game Gets need approval asks on the games side's page
+        if (side === 'games') return p.mode('games') === 'ask';
         // audiobook and episode asks land on the music side's page too (#2188)
         return p.mode('music') === 'ask' || p.mode('books') === 'ask' || p.mode('podcasts') === 'ask';
     }
@@ -98,6 +100,9 @@
             if (GAMES_ADMIN_ONLY.indexOf(pageId) > -1) return !!profile.is_admin;
             if (isRoot(profile) || profile.is_admin) return true;
             if (!gamesAllowed(profile)) return false;
+            // reporting a problem is always there; requests for whoever asks
+            if (pageId === 'games-issues') return true;
+            if (pageId === 'games-requests') return requestsVisible(profile, 'games');
             var gp = livePerms(profile);
             var permId = GAMES_PAGE_PERMS[pageId];
             if (gp && permId) return gp.on(permId);

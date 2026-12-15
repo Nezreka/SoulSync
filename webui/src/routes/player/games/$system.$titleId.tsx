@@ -17,8 +17,10 @@ import {
   deleteGameSaveState,
   fetchGameSaves,
   fetchGameTitleDetail,
+  gameGetMessage,
   installGamesCore,
   restoreGameBackup,
+  wishlistGameTitle,
 } from '@/routes/games/-games.api';
 import { ConsoleLogo } from '@/routes/games/-ui/console-logos';
 
@@ -81,6 +83,23 @@ function PlayerGameDetailPage() {
     queryFn: () => fetchGameSaves(gameId!),
     enabled: sections.games && gameId !== null,
     retry: false,
+  });
+
+  // a game not in the library: Get it (games.get decides: it's added, or
+  // it goes to an admin as a request)
+  const getMut = useMutation({
+    mutationFn: () =>
+      wishlistGameTitle({
+        name: detailQ.data?.name ?? '',
+        system: detailQ.data?.system ?? system,
+        igdb_id: detailQ.data?.igdb_id ?? null,
+        search_now: true,
+      }),
+    onSuccess: (res) => {
+      setNotice(gameGetMessage(res, detailQ.data?.name ?? 'this game').text);
+      void qc.invalidateQueries({ queryKey: ['games'] });
+    },
+    onError: (err) => setNotice(err instanceof Error ? err.message : 'That didn’t work.'),
   });
 
   const installCoreMut = useMutation({
@@ -204,6 +223,33 @@ function PlayerGameDetailPage() {
                 <PlayIcon />
                 {hasResume ? 'Continue playing' : 'Play'}
               </PlayerLink>
+            ) : null}
+            {!d.owned ? (
+              <button
+                type="button"
+                className={k.btnPrimary}
+                disabled={getMut.isPending}
+                onClick={() => getMut.mutate()}
+                data-nav
+              >
+                {getMut.isPending ? 'Getting…' : 'Get'}
+              </button>
+            ) : null}
+            {d.owned && gameId !== null ? (
+              <button
+                type="button"
+                className={k.btn}
+                onClick={() =>
+                  window.SoulSyncIssueDomain?.openReportIssue({
+                    entityType: 'game',
+                    entityId: gameId,
+                    entityName: d.name,
+                  })
+                }
+                data-nav
+              >
+                Report a problem
+              </button>
             ) : null}
             {liveSession ? (
               <PlayerLink

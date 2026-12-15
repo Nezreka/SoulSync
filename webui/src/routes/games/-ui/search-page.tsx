@@ -22,6 +22,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/form/form';
 import { PageFrame } from '@/components/page-header';
 import { Badge, Notice, Skeleton } from '@/components/primitives';
+import { useMyPermissions } from '@/platform/shell/my-permissions';
 import { appURL } from '@/platform/url-base';
 
 import type {
@@ -33,6 +34,7 @@ import type {
 import {
   addGameToWishlist,
   fetchGamesDashboard,
+  gameGetMessage,
   grabGameFile,
   searchGamesCatalog,
   searchGamesFiles,
@@ -573,9 +575,11 @@ export function GamesSearchPage() {
     },
   });
 
+  const { isAdmin } = useMyPermissions();
   const wishlistMut = useMutation({
     mutationFn: (item: UnifiedCardItem) => {
-      if (item.catalogGameId != null) {
+      // a member's Get goes by title: games.get decides (add, or a request)
+      if (item.catalogGameId != null && isAdmin) {
         return addGameToWishlist({ game_id: item.catalogGameId, search_now: true }).then((r) => ({
           mode: 'wishlist' as const,
           search: r.search,
@@ -588,21 +592,10 @@ export function GamesSearchPage() {
         search_now: true,
       });
     },
-    onSuccess: (res) => {
+    onSuccess: (res, item) => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
-      if (res.mode === 'watchlist') {
-        window.showToast?.(
-          'Added to Games Watchlist (will auto-wishlist once this system DAT matches).',
-          'success',
-        );
-      } else {
-        window.showToast?.(
-          res.search?.outcome === 'grabbed'
-            ? 'Added to wishlist & started download.'
-            : 'Added to Games Wishlist.',
-          'success',
-        );
-      }
+      const msg = gameGetMessage(res, item.name);
+      window.showToast?.(msg.text, msg.tone);
     },
     onError: (err) => {
       window.showToast?.(

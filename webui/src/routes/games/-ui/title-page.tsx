@@ -30,6 +30,7 @@ import { DialogFrame, DialogHeader } from '@/components/dialog';
 import { Button } from '@/components/form/form';
 import { PageFrame } from '@/components/page-header';
 import { Badge, Notice, Skeleton } from '@/components/primitives';
+import { useMyPermissions } from '@/platform/shell/my-permissions';
 import { appURL } from '@/platform/url-base';
 
 import type { GamesFileSearchCandidate } from '../-games.types';
@@ -41,8 +42,11 @@ import {
   enrichGame,
   fetchGameSaves,
   fetchGameTitleDetail,
+  gameGetMessage,
   grabGameFile,
   installGamesCore,
+  redownloadGame,
+  removeGameFromLibrary,
   removeGamesWishlistItem,
   restoreGameBackup,
   saveGameOverride,
@@ -199,6 +203,44 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
     },
   });
 
+  const { isAdmin } = useMyPermissions();
+  // an owned game: delete it (files and all) or get a fresh copy. saves stay
+  const manageMut = useMutation({
+    mutationFn: ({ action, gameId }: { action: 'delete' | 'redownload'; gameId: number }) =>
+      (action === 'delete'
+        ? removeGameFromLibrary(gameId, true)
+        : redownloadGame(gameId)) as Promise<unknown>,
+    onSuccess: (_res, { action }) => {
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      window.showToast?.(
+        action === 'delete'
+          ? 'Deleted from the library. Saves are kept.'
+          : 'Deleted, and searching for a fresh copy.',
+        'success',
+      );
+    },
+    onError: (err) => {
+      window.showToast?.(err instanceof Error ? err.message : 'That didn’t work.', 'error');
+    },
+  });
+  const manage = async (action: 'delete' | 'redownload', gameId: number, name: string) => {
+    const ok = await window.showConfirmDialog?.(
+      action === 'delete'
+        ? {
+            title: 'Delete game',
+            message: `Delete ${name} from the library and its files from disk? Every disc goes. Your saves and Instant Resume are kept.`,
+            confirmText: 'Delete',
+            destructive: true,
+          }
+        : {
+            title: 'Redownload game',
+            message: `Delete the files of ${name} and download a fresh verified copy? Your saves and Instant Resume are kept.`,
+            confirmText: 'Redownload',
+          },
+    );
+    if (ok) manageMut.mutate({ action, gameId });
+  };
+
   const wishlistIgdbMut = useMutation({
     mutationFn: (searchNow: boolean) =>
       wishlistGameTitle({
@@ -209,12 +251,8 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
       }),
     onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
-      window.showToast?.(
-        res.search?.outcome === 'grabbed'
-          ? 'Added to Games Wishlist & queued download.'
-          : 'Added to Games Wishlist.',
-        'success',
-      );
+      const msg = gameGetMessage(res, data?.name || 'this game');
+      window.showToast?.(msg.text, msg.tone);
     },
     onError: () => window.showToast?.('Could not add game to wishlist.', 'error'),
   });
@@ -835,6 +873,40 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                   >
                     {enrichMut.isPending ? 'Enriching…' : 'Re-enrich'}
                   </Button>
+                ) : null}
+
+                {catalogId != null && (state === 'owned' || state === 'partial') ? (
+                  <Button
+                    variant="ghost"
+                    onClick={() =>
+                      window.SoulSyncIssueDomain?.openReportIssue({
+                        entityType: 'game',
+                        entityId: catalogId,
+                        entityName: data.name,
+                      })
+                    }
+                  >
+                    Report a problem
+                  </Button>
+                ) : null}
+
+                {isAdmin && catalogId != null && (state === 'owned' || state === 'partial') ? (
+                  <>
+                    <Button
+                      variant="ghost"
+                      disabled={manageMut.isPending}
+                      onClick={() => void manage('redownload', catalogId, data.name)}
+                    >
+                      Redownload
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      disabled={manageMut.isPending}
+                      onClick={() => void manage('delete', catalogId, data.name)}
+                    >
+                      Delete
+                    </Button>
+                  </>
                 ) : null}
               </div>
 

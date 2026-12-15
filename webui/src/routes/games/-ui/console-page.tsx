@@ -23,6 +23,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/form/form';
 import { PageFrame } from '@/components/page-header';
 import { Badge, Notice, Skeleton } from '@/components/primitives';
+import { useMyPermissions } from '@/platform/shell/my-permissions';
 import { appURL } from '@/platform/url-base';
 
 import type { GamesIgdbSearchHit, GamesLibraryItem } from '../-games.types';
@@ -31,6 +32,7 @@ import {
   addGamesWatch,
   addGameToWishlist,
   fetchGameConsoleHub,
+  gameGetMessage,
   installGamesCore,
   searchGamesCatalog,
   startGameSession,
@@ -359,9 +361,11 @@ export function GameConsolePage({ system }: { system: string }) {
     enabled: debouncedQuery.length > 0,
   });
 
+  const { isAdmin } = useMyPermissions();
   const wishlistMut = useMutation({
     mutationFn: (card: ConsoleGameCard) => {
-      if (card.catalogGameId != null) {
+      // a member's Get goes by title: games.get decides (add, or a request)
+      if (card.catalogGameId != null && isAdmin) {
         return addGameToWishlist({ game_id: card.catalogGameId, search_now: true }).then((r) => ({
           mode: 'wishlist' as const,
           search: r.search,
@@ -374,21 +378,10 @@ export function GameConsolePage({ system }: { system: string }) {
         search_now: true,
       });
     },
-    onSuccess: (res) => {
+    onSuccess: (res, card) => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
-      if (res.mode === 'watchlist') {
-        window.showToast?.(
-          'Added to Games Watchlist (will auto-wishlist when this system DAT matches).',
-          'success',
-        );
-      } else {
-        window.showToast?.(
-          res.search?.outcome === 'grabbed'
-            ? 'Added to wishlist & started download.'
-            : 'Added to Games Wishlist.',
-          'success',
-        );
-      }
+      const msg = gameGetMessage(res, card.name);
+      window.showToast?.(msg.text, msg.tone);
     },
     onError: (err) => {
       window.showToast?.(err instanceof Error ? err.message : 'Wishlist request failed.', 'error');

@@ -174,6 +174,7 @@ def create_games_blueprint() -> Blueprint:
     from .cores import register_routes as reg_cores
     from .dashboard import register_routes as reg_dashboard
     from .downloads import register_routes as reg_downloads
+    from .issues import register_routes as reg_issues
     from .library import register_routes as reg_library
     from .saves import register_routes as reg_saves
     from .sessions import register_routes as reg_sessions
@@ -195,6 +196,7 @@ def create_games_blueprint() -> Blueprint:
     reg_cores(bp)
     reg_saves(bp)
     reg_sessions(bp)
+    reg_issues(bp)
 
     @bp.errorhandler(sqlite3.OperationalError)
     def _games_db_unavailable(err):

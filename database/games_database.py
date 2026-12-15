@@ -642,6 +642,16 @@ class GamesDatabase:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    @property
+    def issues(self):
+        """problems reported with games (database/games_issues.py)"""
+        store = getattr(self, "_issues", None)
+        if store is None:
+            from database.games_issues import GameIssues
+            store = GameIssues(self.connect)
+            self._issues = store
+        return store
+
     def disc_set_games(self, game_id: int) -> list[dict]:
         """the discs of the multi-disc game ``game_id`` is part of, in order
         ({id, name, disc_number}); just the game itself when it isn't one"""

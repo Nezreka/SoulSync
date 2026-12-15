@@ -8,7 +8,12 @@ import {
 
 export const ISSUE_CATEGORY_META: Record<
   IssueCategory,
-  { label: string; icon: string; description: string; applies: Array<'track' | 'album' | 'artist'> }
+  {
+    label: string;
+    icon: string;
+    description: string;
+    applies: Array<'track' | 'album' | 'artist' | 'game'>;
+  }
 > = {
   wrong_track: {
     label: 'Wrong Track',
@@ -20,7 +25,7 @@ export const ISSUE_CATEGORY_META: Record<
     label: 'Wrong Metadata',
     icon: '✎',
     description: 'Title, artist, year, or other tags are incorrect',
-    applies: ['track', 'album', 'artist'],
+    applies: ['track', 'album', 'artist', 'game'],
   },
   wrong_cover: {
     label: 'Wrong Cover Art',
@@ -64,11 +69,53 @@ export const ISSUE_CATEGORY_META: Record<
     description: 'Album is partially downloaded',
     applies: ['album'],
   },
+  wont_start: {
+    label: "Won't Start",
+    icon: '⏻',
+    description: "The game won't start, or shows a black screen",
+    applies: ['game'],
+  },
+  controls: {
+    label: 'Controls',
+    icon: '🎮',
+    description: "The controller or buttons don't work",
+    applies: ['game'],
+  },
+  performance: {
+    label: 'Slow or Out of Sync',
+    icon: '⏱',
+    description: 'It runs slow, stutters, or the sound lags the picture',
+    applies: ['game'],
+  },
+  graphics: {
+    label: 'Graphics',
+    icon: '▦',
+    description: 'Glitches, missing or broken graphics',
+    applies: ['game'],
+  },
+  saves: {
+    label: 'Saves',
+    icon: '💾',
+    description: "Saves or Instant Resume don't work",
+    applies: ['game'],
+  },
+  wrong_game: {
+    label: 'Wrong Game or Version',
+    icon: '❌',
+    description: 'A different game, region or version than expected',
+    applies: ['game'],
+  },
+  discs: {
+    label: 'Discs',
+    icon: '💿',
+    description: 'A disc is missing or the wrong one loads',
+    applies: ['game'],
+  },
   other: {
     label: 'Other',
     icon: '💬',
     description: 'Any other issue not listed above',
-    applies: ['track', 'album', 'artist'],
+    applies: ['track', 'album', 'artist', 'game'],
   },
 };
 
@@ -113,6 +160,7 @@ export function parseSnapshot(snapshot: IssueRecord['snapshot_data']): IssueSnap
 }
 
 export function getEntityLabel(entityType: IssueRecord['entity_type']): string {
+  if (entityType === 'game') return 'Game';
   return entityType === 'track' ? 'Track' : entityType === 'album' ? 'Album' : 'Artist';
 }
 
@@ -130,12 +178,19 @@ export function getEntityDetails(issue: IssueRecord, snapshot: IssueSnapshot): s
     if (snapshot.artist_name) details.push(String(snapshot.artist_name));
   } else if (issue.entity_type === 'artist' && snapshot.name) {
     details.push(String(snapshot.name));
+  } else if (issue.entity_type === 'game') {
+    if (snapshot.system_name || snapshot.system) {
+      details.push(String(snapshot.system_name || String(snapshot.system).toUpperCase()));
+    }
+    if (snapshot.region) details.push(String(snapshot.region));
   }
   return details;
 }
 
 export function getIssueArtwork(snapshot: IssueSnapshot): string {
-  return String(snapshot.thumb_url || snapshot.album_thumb || snapshot.artist_thumb || '');
+  return String(
+    snapshot.thumb_url || snapshot.album_thumb || snapshot.artist_thumb || snapshot.cover_url || '',
+  );
 }
 
 /**
@@ -192,6 +247,7 @@ export function getIssueArtistLink(
   issue: IssueRecord,
   snapshot: IssueSnapshot,
 ): { artistId: string; artistName: string } | null {
+  if (issue.entity_type === 'game') return null;
   const artistId = issue.entity_type === 'artist' ? issue.entity_id : snapshot.artist_id;
   if (artistId == null || artistId === '') return null;
   const artistName = String(

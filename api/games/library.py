@@ -24,6 +24,7 @@ from pathlib import Path
 from flask import jsonify, request
 
 from core.permissions import signed_in
+from core.profile_context import admin_only
 from utils.logging_config import get_logger
 
 logger = get_logger("games_api.library")
@@ -456,6 +457,48 @@ def register_routes(bp):
             res["download"] = public_download(res["download"])
         return jsonify(res)
 
+    @bp.route("/library/<int:game_id>/remove", methods=["POST"])
+    @admin_only
+    def games_library_remove(game_id: int):
+        """admin: take an owned game out of the library. {delete_files}: also
+        delete its files (and a disc set's .m3u). saves are kept"""
+        from . import get_games_library, json_object_body
+
+        body, error = json_object_body()
+        if error is not None:
+            body = {}
+        try:
+            res = get_games_library().remove_from_library(game_id, delete_files=bool(body.get("delete_files")))
+        except ValueError:
+            return jsonify({"error": "no such game"}), 404
+        except RuntimeError as err:
+            return jsonify({"error": str(err)}), 409
+        return jsonify({"success": True, **res})
+
+    @bp.route("/library/<int:game_id>/redownload", methods=["POST"])
+    @admin_only
+    def games_library_redownload(game_id: int):
+        """admin: delete the game's files and get a fresh verified copy"""
+        from . import get_games_library, setup_gate
+        from .downloads import public_download
+
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        try:
+            res = library.redownload(game_id)
+        except ValueError:
+            return jsonify({"error": "no such game"}), 404
+        except RuntimeError as err:
+            return jsonify({"error": str(err)}), 409
+        if res.get("download"):
+            from core.games.download_monitor import ensure_started
+
+            ensure_started(wake=True)
+            res["download"] = public_download(res["download"])
+        return jsonify({"success": True, **res})
+
     @bp.route("/title/wishlist", methods=["POST"])
     @signed_in
     def games_title_wishlist():
@@ -482,6 +525,25 @@ def register_routes(bp):
         system = (body.get("system") or "retro").strip().lower()
         raw_iid = body.get("igdb_id")
         igdb_id = int(raw_iid) if isinstance(raw_iid, int) or (isinstance(raw_iid, str) and raw_iid.isdigit()) else None
+        # games.get: Auto-approve wishlists it, Require approval files a
+        # request for an admin or moderator, Requests off refuses
+        from api.helpers import media_asks_first, media_download_error
+
+        if media_asks_first("games.get"):
+            from core.requests.media import file_game_request
+            from core.profile_context import get_current_profile_id
+
+            rid, why = file_game_request(get_current_profile_id(), {
+                "name": name, "system": system, "system_name": body.get("system_name"),
+                "igdb_id": igdb_id, "cover_url": body.get("cover_url"),
+                "region_preference": body.get("region_preference"), "year": body.get("year")})
+            if not rid and why != "already":
+                return jsonify({"error": "Couldn't save the request"}), 500
+            return jsonify({"requested": True, "already": why == "already", "request_id": rid,
+                            "wishlisted": False})
+        refused = media_download_error("games.get")
+        if refused is not None:
+            return refused
         try:
             res = library.wishlist_title(
                 name=name,

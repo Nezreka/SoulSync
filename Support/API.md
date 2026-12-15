@@ -447,6 +447,13 @@ How much of the media server's music SoulSync can read directly, folder by folde
 - `POST /api/library/coverage/folder` `{server_folder, local_folder?, library?}`: one folder, checked now. With `local_folder` it is checked as if SoulSync saw it there; nothing is saved.
 - `POST /api/library/coverage/check-path` `{path}`: `{exists, is_dir, readable, entries, sample, library_folder}` for a typed folder.
 
+### Games: requests, issues and managing a game
+
+- `POST /api/games/title/wishlist` follows `games.get`: on Require approval it answers `{requested: true, already, request_id}` and files a `game` request (approve/decline through `/api/requests/media/<id>/...`; approving wishlists the game and searches now); on Requests off it's 403.
+- `GET|POST /api/games/issues`, `GET|PUT|DELETE /api/games/issues/<id>`, `POST /api/games/issues/<id>/comments`, `POST /api/games/issues/bulk`, `GET /api/games/issues/counts`, `GET /api/games/issues/categories`: the music `/api/issues` contract for games. `entity_type` is `game`, `entity_id` the catalog game id; categories `wont_start`, `controls`, `performance`, `graphics`, `saves`, `wrong_game`, `discs`, `wrong_metadata`, `other`.
+- `POST /api/games/library/<game_id>/remove` `{delete_files}` (admin): takes an owned game (every disc of a set) out of the library; with `delete_files` its files and a set's `.m3u` are deleted. Saves are kept. 409 while it's being played.
+- `POST /api/games/library/<game_id>/redownload` (admin): deletes its files, wishlists it and searches now.
+
 ### Server comparison (web UI routes, admins only)
 
 SoulSync next to the active media server (Tools → Server Comparison). Counts a server can't give are listed in `unavailable`, never sent as 0. Every comparison is kept (30), and a deep scan or full refresh keeps SoulSync's side before and after (`kind`: `manual`, `deep_before`, `deep_after`, `full_before`, `full_after`).
