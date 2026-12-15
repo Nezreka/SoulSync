@@ -1712,6 +1712,20 @@ describe('library v2 interactive grab', () => {
               quality: 'flac',
               source: 'soulseek',
             },
+            {
+              username: 'badpeer',
+              filename: 'Mazzy/Blacklisted.flac',
+              size: 1,
+              quality: 'flac',
+              source: 'soulseek',
+              decision: {
+                accepted: false,
+                code: 'blacklisted',
+                stage: 'policy',
+                detail: 'you blacklisted this file',
+                score: null,
+              },
+            },
           ],
         }),
       ),
@@ -1726,10 +1740,13 @@ describe('library v2 interactive grab', () => {
       </QueryClientProvider>,
     );
     expect(
-      await screen.findByText('Found by the automatic search that failed · 1'),
+      await screen.findByText('Found by the automatic search that failed · 2'),
     ).toBeInTheDocument();
     expect(screen.getByText('From the failed run.flac')).toBeInTheDocument();
     expect(screen.queryByText('Mazzy/Fresh.flac')).toBeNull();
+    // a blacklisted find is refused like any hit, not a quiet failed pick
+    const blockedRow = screen.getByText('Blacklisted.flac').closest('tr')!;
+    expect(within(blockedRow).getByRole('button', { name: "Can't use" })).toBeDisabled();
     release();
     expect(await screen.findByText('Mazzy/Fresh.flac')).toBeInTheDocument();
     expect(screen.getByText('From the failed run.flac')).toBeInTheDocument();

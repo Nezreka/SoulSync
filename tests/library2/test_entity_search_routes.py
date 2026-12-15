@@ -417,3 +417,17 @@ def test_a_blacklisted_or_failed_file_is_refused_in_the_verdict(env, monkeypatch
     assert verdicts['alice']['accepted'] is True
     assert verdicts['bob'] == {**verdicts['bob'], 'accepted': False, 'code': 'blacklisted'}
     assert verdicts['carol'] == {**verdicts['carol'], 'accepted': False, 'code': 'blacklisted'}
+
+
+def test_a_failed_tasks_own_finds_are_marked_when_blacklisted(env):  # noqa: F811
+    """#2751: the window shows /candidates at once; a find you blacklisted is
+    marked like any hit, so it is refused instead of failing quietly."""
+    download_tasks['cached-t'] = {'status': 'failed', 'track_info': {'name': 'Fade Into You'},
+                                  'cached_candidates': [
+                                      _hit(), _hit(username='bob', filename='Mazzy Star/b.flac')]}
+    env['db'].add_to_blacklist('Fade Into You', 'Mazzy Star', 'Mazzy Star/b.flac', 'bob')
+    rows = {r['username']: r for r in
+            env['client'].get('/api/downloads/task/cached-t/candidates').get_json()['candidates']}
+    assert 'decision' not in rows['alice']
+    assert rows['bob']['decision']['accepted'] is False
+    assert rows['bob']['decision']['code'] == 'blacklisted'

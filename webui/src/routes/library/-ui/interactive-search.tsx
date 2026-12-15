@@ -730,10 +730,16 @@ export function InteractiveSearchModal({
   }, [loading, filtered.length, rejectionCounts]);
   const shownRejected = nearMissFirst(rejected.filter((r) => shownCodes.has(rejectedCode(r))));
   // the failed run's own finds that the fresh search didn't turn up again
+  // (marked blacklisted by the server like any hit, so the same refusals
+  // apply; the cutoff filter applies to them too)
   const cachedOnly = useMemo(() => {
     const fresh = new Set(results.map(resultKey));
-    return cachedRows.filter((r) => !fresh.has(resultKey(r)));
-  }, [cachedRows, results]);
+    return cachedRows.filter(
+      (r) =>
+        !fresh.has(resultKey(r)) &&
+        (!cutoffOnly || !effectiveProfile || meetsCutoffOnly(r, effectiveProfile)),
+    );
+  }, [cachedRows, results, cutoffOnly, effectiveProfile]);
   const visible = [...filtered, ...shownRejected, ...cachedOnly];
   // a retype goes with a pick; a searched link doesn't rename the song
   const pickTyped = typed && !linkedQuery ? typed : undefined;

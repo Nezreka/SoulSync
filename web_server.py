@@ -10047,6 +10047,21 @@ def get_task_candidates(task_id):
             serialized = [_serialize_candidate(c) for c in candidates if c is not None]
             serialized = [s for s in serialized if s]
 
+        # #2751: the Interactive Search shows these at once; a file you
+        # blacklisted or one that failed import before is marked the way the
+        # fresh search marks it, so the window refuses it instead of letting
+        # a pick fail quietly
+        from types import SimpleNamespace
+        from core.downloads.decisions import accept
+        from core.library2.entity_search import _refuse_blocked
+        _db = get_database()
+        for row in serialized:
+            verdict = _refuse_blocked(_db, SimpleNamespace(**{
+                k: row.get(k) for k in ('username', 'filename', 'artist', 'title', 'size', 'source')}),
+                accept())
+            if not verdict.accepted:
+                row['decision'] = verdict.to_dict()
+
         download_mode, available_sources = _list_available_download_sources()
 
         return jsonify({

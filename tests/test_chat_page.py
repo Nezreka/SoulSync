@@ -125,10 +125,18 @@ class TestMessageUserHooks:
         """
         dl = (_ROOT / "webui" / "static" / "downloads.js").read_text(
             encoding="utf-8", errors="replace")
-        # Only the download-candidates row remains on the vanilla side.
-        assert dl.count("data-chat-msg-user=") == 1
-        # candidates: only SOULSEEK peers are messageable (torrent rows aren't users)
-        assert "/soulseek/i.test(String(c.source))" in dl
+        # The download-candidates window left the vanilla side too (#2751):
+        # a failed row's search is the one Interactive Search now.
+        assert dl.count("data-chat-msg-user=") == 0
+        search = (_ROOT / "webui" / "src" / "routes" / "library" / "-ui"
+                  / "interactive-search.tsx").read_text(encoding="utf-8", errors="replace")
+        assert "data-chat-msg-user={soulseekPeer(r)}" in search
+        # only SOULSEEK peers are messageable: an indexer (usenet/torrent) row
+        # or another source's "username" isn't a person
+        peer = search[search.index("function soulseekPeer"):]
+        peer = peer[:peer.index("\n}\n")]
+        assert "if (effMeta(r).indexer) return '';" in peer
+        assert "source === 'soulseek'" in peer and ": '';" in peer
 
         # ...and the two that moved. React escapes attribute values itself, so
         # there is no manual quote-stripping to assert here — the thing that
