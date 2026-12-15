@@ -1108,7 +1108,9 @@ class MusicMatchingEngine:
         # and prevents wrong-artist downloads when the artist name appears as an album
         # name in another artist's library. For other sources it narrows text search.
         if album_name and album_name.lower() not in ['single', 'ep', 'greatest hits']:
-             album_clean = self.clean_album_name(album_name)
+             # a spaced album ("モ　ミ　ア　ゲ") is one search word per
+             # character: collapse it like the title (#2352, #2758)
+             album_clean = self.clean_album_name(_collapse_spaced_characters(album_name) or album_name)
              if album_clean:
                  # Standard query: Artist Album Title
                  queries.append(f"{artist} {album_clean} {self.clean_title(original_title)}".strip())
