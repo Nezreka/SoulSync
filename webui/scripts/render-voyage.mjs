@@ -48,12 +48,15 @@ try {
       intro = make(),
       lap = plan.flight.seconds * plan.flight.order.length;
     window.renderFrame = (t) => {
-      // Blend the last four seconds with the opening to hide star and gauge resets.
-      cockpit(view, 1920, t + 4, false);
-      if (t > lap - 4) {
-        cockpit(intro, 1920, t + 4 - lap, false);
+      // Match eight complete clue cycles to the flight. Blend only while the
+      // next ship is above the glass and the planetary positions coincide.
+      const phase = t + 0.5;
+      const finds = (phase * plan.findPeriod) / plan.flight.seconds;
+      cockpit(view, 1920, phase, false, finds);
+      if (phase > lap) {
+        cockpit(intro, 1920, phase - lap, false, finds);
         view.c.save();
-        view.c.globalAlpha = (t + 4 - lap) / 4;
+        view.c.globalAlpha = (phase - lap) * 2;
         view.c.drawImage(intro.c.canvas, 0, 0, 1920, 1080);
         view.c.restore();
       }

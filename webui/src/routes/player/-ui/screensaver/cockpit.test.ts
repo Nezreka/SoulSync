@@ -1,7 +1,22 @@
 import { it, expect } from 'vitest';
 
 import plan from '../../../../../static/screensaver/journey.json';
-import { contactAt } from './cockpit';
+import { contactAt, planetAt } from './cockpit';
+
+it('grows worlds from a point until their trailing edge clears the canopy', () => {
+  for (let turn = 0; turn < plan.flight.worlds.length; turn++) {
+    const start = turn * 100 - 75;
+    let last = planetAt(turn, start);
+    expect(last.width).toBe(0);
+    expect(planetAt(turn, start + 1 / 24).width).toBeLessThan(1);
+    for (let i = 1; i <= 150; i++) {
+      const world = planetAt(turn, start + i);
+      expect(world.width).toBeGreaterThan(last.width);
+      last = world;
+    }
+    expect(Math.abs(last.dx) - last.width / 2).toBeGreaterThan(836 + 43);
+  }
+});
 import { BUILTIN_SCENES, playbackImages, playbackScene } from './scenes';
 
 it('keeps close traffic outside the central flight lane', () => {
@@ -20,6 +35,7 @@ it('keeps close traffic outside the central flight lane', () => {
     }
     for (let dt = 1; dt < plan.flight.seconds; dt++) {
       const current = contactAt(start + dt);
+      if (current.width >= 2) expect(current.opacity).toBe(1);
       expect(current.width > contactAt(start + dt - 1).width).toBe(!first.away);
       if (!current.away) expect(Math.abs(current.x - 836)).toBeGreaterThan(current.width / 2);
     }

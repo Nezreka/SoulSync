@@ -21,10 +21,11 @@ export function contactAt(t: number) {
   const side = (slot % 4 < 2 ? 1 : -1) * (Math.floor(slot / 8) % 2 ? -1 : 1);
   const seconds = away ? age : route.seconds - age;
   const z = 1 + seconds * 0.175 + seconds * seconds * 0.024;
-  const width = (away ? 1730 : 720) / z;
+  const distance = clamp((route.seconds - seconds) / 10);
+  const width = ((away ? 1730 : 720) * distance ** 2 * (3 - 2 * distance)) / z;
   const x = 836 + side * (away ? 130 + width * 0.105 : -60 - width * 2.05);
   const y = 385 + (away ? -width * 0.6 : width * 0.28) + side * 32;
-  const opacity = clamp((route.seconds - seconds) / 6);
+  const opacity = clamp(width / 2);
   return { ship, away, x, y, width, opacity, side, z };
 }
 
@@ -33,7 +34,7 @@ function traffic(j: Journey, t: number, contact: ReturnType<typeof contactAt>) {
     c = j.c;
   const [sx, sy, sw, sh] = ship.rect;
   const h = (width * sh) / sw;
-  if (y + h / 2 < 0 || x + width / 2 < 0 || x - width / 2 > 1672) return;
+  if (width <= 0 || y + h / 2 < 0 || x + width / 2 < 0 || x - width / 2 > 1672) return;
   c.save();
   c.globalAlpha = opacity;
   c.translate(x, y);
@@ -43,12 +44,13 @@ function traffic(j: Journey, t: number, contact: ReturnType<typeof contactAt>) {
   for (const [ex, ey] of ship.engines) {
     const u = ((ex - sx) / sw - 0.5) * width,
       v = ((ey - sy) / sh - 0.5) * h;
-    const radius = Math.max(7, width * (0.125 + 0.009 * Math.sin(t * 4 + ex)));
+    c.globalAlpha = opacity;
+    const radius = width * (0.125 + 0.009 * Math.sin(t * 4 + ex));
     j.glow(u, v, radius, '#238fff92');
     j.glow(u, v, radius * 0.42, '#b2f9ffac');
     for (let k = 0; k < 38; k++) {
       const a = mod(hash(k + ex) + t * 0.69, 1);
-      c.globalAlpha = opacity * (1 - a) ** 2;
+      c.globalAlpha = opacity * clamp(width / 95) * (1 - a) ** 2;
       const spread = (hash(k) - 0.5) * (0.055 + 0.12 * a);
       j.oval(
         u + width * (spread + ((a * u) / width) * 0.21),
@@ -60,7 +62,7 @@ function traffic(j: Journey, t: number, contact: ReturnType<typeof contactAt>) {
     }
   }
   c.globalAlpha = opacity * Math.max(0, Math.sin(t * 3)) ** 12;
-  j.glow(-width * 0.34, 0, Math.max(5, width * 0.034), '#ff452b');
+  j.glow(-width * 0.34, 0, width * 0.034, '#ff452b');
   c.restore();
 }
 
@@ -175,8 +177,22 @@ const stars = Array.from({ length: 1050 }, (_, i) => ({
   radius: 0.55 + hash(i + 1) ** 5 * 0.82,
 }));
 
+// A new world starts approaching every 100 seconds. Keep the preceding
+// world on its own trajectory for another 50 seconds past that boundary.
+export function planetAt(turn: number, t: number) {
+  const progress = clamp((t + 75 - turn * 100) / 150);
+  const scale = (1.2 * progress) / (1.1 - progress);
+  const id = mod(turn, route.worlds.length);
+  return {
+    name: route.worlds[id],
+    width: 360 * scale,
+    dx: (id % 2 ? 1 : -1) * 412 * scale,
+    dy: (id % 3 ? 75 : -84) * scale,
+  };
+}
+
 // Everything is measured in the native canopy's coordinate system.
-export function cockpit(j: Journey, w: number, t: number, clock: boolean) {
+export function cockpit(j: Journey, w: number, t: number, clock: boolean, findTime = t) {
   const c = j.c,
     sky = j.art.get('deepsky.png'),
     frame = j.art.get('cockpit.png');
@@ -187,8 +203,8 @@ export function cockpit(j: Journey, w: number, t: number, clock: boolean) {
   j.box(0, 0, 1672, 941, '#01040c');
   if (sky)
     c.drawImage(sky, -156 + 92 * Math.cos(t * 0.014), -114 + 43 * Math.sin(t * 0.017), 1984, 1117);
-  const fx = 836 + 43 * Math.sin(t * 0.082),
-    fy = 372 + 13 * Math.cos(t * 0.115);
+  const fx = 836 + 43 * Math.sin((t * tau) / 80),
+    fy = 372 + 13 * Math.cos(((t * tau) / 400) * 7);
   c.fillStyle = '#f3faff';
   for (const star of stars) {
     const z = 1 - mod(star.phase + t * star.speed, 1);
@@ -200,33 +216,32 @@ export function cockpit(j: Journey, w: number, t: number, clock: boolean) {
     c.fillRect(x, y, r * 1.4, r * 1.4);
   }
   c.globalAlpha = 1;
-  const turn = Math.floor((t + 25) / 100),
-    p = mod(t + 25, 100) / 100;
-  const planet = j.art.get(route.worlds[turn % route.worlds.length] + '.png');
-  if (planet) {
-    const scale = 1 / (1.25 - p),
-      width = 360 * scale;
-    const x = fx + (turn % 2 ? 1 : -1) * 412 * scale,
-      y = fy + (turn % 3 ? 75 : -84) * scale;
-    c.globalAlpha = clamp(p * 8) * clamp((1 - p) * 8);
+  const turn = Math.floor((t + 75) / 100);
+  for (const index of [turn, turn - 1]) {
+    const { name, width, dx, dy } = planetAt(index, t);
+    const x = fx + dx,
+      y = fy + dy;
+    if (width <= 0 || x + width / 2 < 0 || x - width / 2 > 1672) continue;
+    const planet = j.art.get(name + '.png');
+    if (!planet) continue;
     const h = (width * planet.height) / planet.width;
     c.drawImage(planet, x - width / 2, y - h / 2, width, h);
     c.globalAlpha = 1;
   }
   // Loose groups of rocks pass below the flight lane at different depths.
   for (let i = 0; i < 7; i++) {
-    const age = mod(t + hash(i + 8) * 24, 92);
-    if (age > 37) continue;
+    const age = mod(t + hash(i + 8) * 24, 100);
+    if (age >= 40 || age === 0) continue;
     const rock = j.art.get('vm-rock-' + (1 + (i % 3)) + '.png');
     if (!rock) continue;
-    const depth = 1 - age / 40;
+    const depth = (41 - age) / age;
     const size = (12 + hash(i + 15) * 27) / depth;
     const x = fx + ((i % 2 ? 1 : -1) * (128 + hash(i + 23) * 180)) / depth;
     const y = fy + (42 + hash(i + 90) * 72) / depth;
     c.save();
     c.translate(x, y);
-    c.rotate(t * 0.05 + i);
-    c.globalAlpha = 0.8 * clamp(age / 6);
+    c.rotate(age * 0.05 + i);
+    c.globalAlpha = 0.8;
     c.drawImage(rock, -size * 0.5, -size * 0.5, size, size);
     c.restore();
   }
@@ -235,7 +250,7 @@ export function cockpit(j: Journey, w: number, t: number, clock: boolean) {
   c.save();
   c.scale(1672 / span, 941 / 1080);
   c.translate((span - w) / 2, 0);
-  j.find('voyage', w, t);
+  j.find('voyage', w, findTime);
   c.restore();
   if (frame) c.drawImage(frame, 0, 0, 1672, 941);
   instruments(j, t, track, clock);

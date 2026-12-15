@@ -791,14 +791,19 @@ export class Journey {
       hash(turn + 3) * Math.max(0, w - 2 * width - travel) +
       travel * (1 - phase / plan.findDuration);
     const y = sea ? 908 + hash(turn + 7) * 104 : 185 + hash(turn + 4) * 465;
-    c.translate(x, y);
     if (!sea) {
-      c.translate(0, 17 * Math.sin(t * 0.4));
+      const p = phase / plan.findDuration;
+      const scale = (0.9 * p) / (1.08 - p);
+      const side = hash(turn + 3) > 0.5 ? 1 : -1;
+      c.globalAlpha = 1;
+      c.translate(w / 2 + side * w * 0.24 * scale, 410 + (hash(turn + 4) - 0.5) * 175 * scale);
+      c.scale(scale, scale);
       c.rotate(k === 2 || k === 5 ? 0.12 * Math.sin(t * 0.5) : t * 0.24);
-    } else if (k === 4) {
+    } else c.translate(x, y);
+    if (sea && k === 4) {
       c.translate(0, -320 + 16 * Math.sin(t * 0.53));
       c.rotate(Math.sin(t * 0.37) * 0.23);
-    } else this.oval(0, -2, width * 0.49, 5, '#00182784');
+    } else if (sea) this.oval(0, -2, width * 0.49, 5, '#00182784');
     c.globalAlpha *= 0.84;
     this.cutout('relics', plan.relics[slot], 0, sea ? 0 : width / 2, width);
     c.restore();
