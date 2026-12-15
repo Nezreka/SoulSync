@@ -91,6 +91,8 @@ def test_setup_reports_finish_setup_state(client) -> None:
     }
     assert payload["folders"] == {
         "library_folder": None, "import_folder": None, "bios_folder": None, "dat_folder": None,
+        # no folder set: nothing to file into (#2743)
+        "library_writable": False,
     }
     # DATs need no setup: available, with the ingested catalog counted.
     assert payload["dat"]["available"] is True
