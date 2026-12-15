@@ -54,6 +54,8 @@ class _Live:
         self.active_base = active_s
         self.bytes_at_start = bytes_done
         self.thread: threading.Thread | None = None
+        # a resume that came in while a pause was being written out
+        self.resume_after = False
 
     def active_s(self) -> float:
         return self.active_base + (time.time() - self.run_started)
@@ -247,9 +249,11 @@ def _launch(library, live: _Live, state: dict) -> None:
     def phase(text: str) -> None:
         live.phase = text
 
-    def checkpoint(s: dict) -> None:
-        live.snapshot = copy.deepcopy(s)
-        store.save_job(job_id, progress=live.snapshot, phase=live.phase, active_s=live.active_s())
+    def checkpoint(s: dict, conn=None) -> None:
+        snap = copy.deepcopy(s)
+        # with conn: in the same transaction as the batch's records
+        store.save_job(job_id, conn=conn, progress=snap, phase=live.phase, active_s=live.active_s())
+        live.snapshot = snap
 
     def stop() -> str | None:
         return live.signal
@@ -273,13 +277,17 @@ def _launch(library, live: _Live, state: dict) -> None:
         store.save_job(job_id, **fields)
 
     def run() -> None:
+        final = "failed"
         try:
             run_index(library, state, phase=phase, should_stop=stop, checkpoint=checkpoint)
+            final = "done"
             finish("done", "Done")
             _after_index(library, state)
         except IndexPaused:
+            final = "paused"
             finish("paused", "Paused", report=False)
         except ScanCancelled:
+            final = "cancelled"
             finish("cancelled", "Cancelled")
         except ValueError as err:
             finish("failed", "Failed", error=str(err))
@@ -287,7 +295,17 @@ def _launch(library, live: _Live, state: dict) -> None:
             logger.exception("games index job %s failed", job_id)
             finish("failed", "Failed", error="indexing failed: the server log has the details")
         finally:
-            _release(job_id)
+            # a cancel or resume that came in while the pause was being
+            # written out is carried out now, not lost. read under the lock
+            # the controls take: after the pop they act on the row instead
+            with _lock:
+                _live.pop(job_id, None)
+                signal, again = live.signal, live.resume_after
+            if final == "paused":
+                if signal == "cancel":
+                    cancel(library, job_id)
+                elif again:
+                    resume(library, job_id)
 
     thread = threading.Thread(target=run, name=f"games-index-{job_id}", daemon=True)
     live.thread = thread
@@ -309,63 +327,93 @@ def _after_index(library, state: dict) -> None:
 
 
 def pause(library, job_id: str) -> dict | None:
+    """an index stops at the next file boundary. a cancel already asked for wins"""
     with _lock:
         live = _live.get(job_id)
-    if live is not None:
-        live.signal = "pause"
-        live.phase = "Pausing after this file"
+        if live is not None and live.signal is None:
+            live.signal = "pause"
+            live.resume_after = False
+            live.phase = "Pausing after this file"
     return get_job(library, job_id, with_report=False)
 
 
+def _final_report(row: dict) -> dict | None:
+    if row["kind"] != KIND_INDEX:
+        return None
+    from core.games.index_in_place import summarize
+
+    progress = row.get("progress") or {}
+    return {
+        "root": progress.get("root"),
+        "systems": progress.get("systems") or [],
+        "skipped_folders": progress.get("skipped_folders") or [],
+        "summary": summarize(progress) if progress.get("systems") is not None else {},
+    }
+
+
 def cancel(library, job_id: str) -> dict | None:
+    """stop a job, keeping what was indexed and the report. a running one
+    stops at the next file (or after the catalog download in hand); a
+    paused or interrupted one is closed now, compare-and-set, so a racing
+    resume can't bring it back"""
     reconcile(library)
     store = _store(library)
-    with _lock:
-        live = _live.get(job_id)
-    if live is not None:
-        live.signal = "cancel"
-        live.phase = "Cancelling after this file"
-        return get_job(library, job_id, with_report=False)
-    row = store.get_job(job_id)
-    if row is None:
-        return None
-    if row["state"] in ("paused", "interrupted"):
-        # nothing runs: close it now, keeping what was indexed and the report
-        progress = row.get("progress") or {}
-        report = None
-        if row["kind"] == KIND_INDEX:
-            from core.games.index_in_place import summarize
-
-            report = {
-                "root": progress.get("root"),
-                "systems": progress.get("systems") or [],
-                "skipped_folders": progress.get("skipped_folders") or [],
-                "summary": summarize(progress) if progress.get("systems") is not None else {},
-            }
-        store.save_job(job_id, state="cancelled", phase="Cancelled", finished_at=time.time(), report=report)
+    for _attempt in range(3):
+        with _lock:
+            live = _live.get(job_id)
+            if live is not None:
+                live.signal = "cancel"
+                live.resume_after = False
+                live.phase = (
+                    "Cancelling after the catalog download"
+                    if live.phase.startswith("Preparing")
+                    else "Cancelling after this file"
+                )
+        if live is not None:
+            return get_job(library, job_id, with_report=False)
+        row = store.get_job(job_id)
+        if row is None:
+            return None
+        if row["state"] not in ("paused", "interrupted"):
+            break
+        if store.transition(job_id, ("paused", "interrupted"), state="cancelled", phase="Cancelled",
+                            finished_at=time.time(), report=_final_report(row)):
+            break
+        # it changed under us (a resume started it): signal the new run
     return get_job(library, job_id, with_report=False)
 
 
 def resume(library, job_id: str) -> dict | None:
-    """carry on a paused or interrupted index from its checkpoint"""
+    """carry on a paused or interrupted index from its checkpoint. a resume
+    while a pause is still being written out goes ahead once it's written"""
     reconcile(library)
     store = _store(library)
     row = store.get_job(job_id)
     if row is None:
         return None
+    with _lock:
+        live = _live.get(job_id)
+        if live is not None and live.signal == "pause":
+            live.signal = None  # not acted on yet: it simply carries on
+            live.resume_after = True  # already acted on: resumed once written
+            live.phase = "Resuming"
+    if live is not None:  # (public takes the lock itself)
+        return public(library, row)
     if row["kind"] != KIND_INDEX or row["state"] not in ("paused", "interrupted"):
         return public(library, row)
     root = (row.get("params") or {}).get("root") or (row.get("progress") or {}).get("root")
     if not root or not Path(root).is_dir():
         # the mount is away: stay paused, keep everything, say why
-        store.save_job(job_id, state="paused", phase="Paused",
-                       error="the collection folder isn't reachable: mount it, then resume")
+        store.transition(job_id, ("paused", "interrupted"), state="paused", phase="Paused",
+                         error="the collection folder isn't reachable: mount it, then resume")
         return get_job(library, job_id, with_report=False)
     state = row.get("progress") or {}
     live = _reserve(job_id, float(row.get("active_s") or 0), int(state.get("bytes_done") or 0))
-    if live is None:  # already running here (two resumes at once)
+    if live is None:  # another resume got here first
         return get_job(library, job_id, with_report=False)
-    store.save_job(job_id, state="running", phase="Resuming", error=None)
+    if not store.transition(job_id, ("paused", "interrupted"), state="running", phase="Resuming", error=None):
+        _release(job_id)  # cancelled (or resumed) in the meantime: leave it be
+        return get_job(library, job_id, with_report=False)
     _launch(library, live, state)
     return get_job(library, job_id, with_report=False)
 

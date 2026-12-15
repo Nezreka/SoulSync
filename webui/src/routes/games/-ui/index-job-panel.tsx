@@ -264,7 +264,9 @@ function IndexReport({ job }: { job: GamesJob }) {
   const report = job.report;
   const summary = report?.summary ?? job.summary;
   const rows = report?.systems ?? indexRows(job);
-  const failed = rows.filter((r) => r.state === 'failed' || r.state === 'waiting');
+  const failed = rows.filter(
+    (r) => r.state === 'failed' || r.state === 'waiting' || r.state === 'running' || r.partial,
+  );
   const retry = useMutation({
     mutationFn: () =>
       indexGamesCollection(
@@ -308,6 +310,12 @@ function IndexReport({ job }: { job: GamesJob }) {
         <span className={styles.muted}>
           {n(summary.updated)} game file(s) had moved and now point at their new place.
         </span>
+      ) : null}
+      {summary.missing ? (
+        <Notice tone="warning">
+          {n(summary.missing)} indexed file(s) are missing. Is the drive or share mounted? Nothing
+          was forgotten: index again once it’s back.
+        </Notice>
       ) : null}
       {summary.forgotten ? (
         <span className={styles.muted}>
@@ -385,7 +393,13 @@ function ReportRow({ row }: { row: GamesIndexSystemRow }) {
             <div>
               <Badge tone="warning">Not finished</Badge>
             </div>
+          ) : row.partial ? (
+            <div>
+              <Badge tone="warning">Partly read</Badge>{' '}
+              <span className={styles.muted}>{row.error}</span>
+            </div>
           ) : null}
+          {row.missing_note ? <div className={styles.muted}>{row.missing_note}</div> : null}
         </td>
         <td className={styles.num}>{n(row.files_done)}</td>
         <td className={styles.num}>

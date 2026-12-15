@@ -12,6 +12,8 @@
   PATCH  /api/games/collections/<id>       {name?, root?, folder_map?: {folder: code | "" | null}}
   DELETE /api/games/collections/<id>       forgets the saved choices, never a record or a file
   POST   /api/games/collections/<id>/detect    look at its folders again, flag new / missing
+                                                (202 while looking, 409 if a look is running)
+  GET    /api/games/collections/<id>/detect    the running or last look
   POST   /api/games/collections/<id>/index     {folders?: [...]} start (or resume) indexing
 
   POST /api/games/dats/readiness           {systems: [...]} which catalogs are here, missing, old
@@ -141,6 +143,15 @@ def register_routes(bp):
         if err:
             return err
         fields: dict = {}
+        if "root" in body or "folder_map" in body:
+            from core.games import jobs
+
+            if jobs.list_jobs(library, kind=jobs.KIND_INDEX, collection_id=collection_id, active=True, limit=1):
+                # a paused job resumes with the plan it started with
+                return jsonify({
+                    "error": "this collection has indexing in progress or paused: finish or cancel it "
+                    "before changing its folder or consoles",
+                }), 409
         if isinstance(body.get("name"), str) and body["name"].strip():
             fields["name"] = body["name"].strip()
         if isinstance(body.get("root"), str) and body["root"].strip():
@@ -171,27 +182,39 @@ def register_routes(bp):
         library.db.jobs.delete_collection(collection_id)
         return jsonify({"deleted": True, "id": collection_id})
 
+    def _detect_answer(run: dict):
+        if run["state"] == "running":
+            return jsonify({"looking": True, "started_at": run["started_at"]}), 202
+        if run["state"] == "failed":
+            return jsonify({"error": run["error"]}), 500
+        return jsonify(run["result"])
+
     @bp.route("/collections/<int:collection_id>/detect", methods=["POST"])
     @admin_only
     def games_collection_detect(collection_id: int):
-        from core.games.game_collections import detect, with_state
+        """look at the folders again, in the background: answered when done
+        within a few seconds, else 202 and polled with GET. a look already
+        running for this collection is never started twice (409)"""
+        from core.games.game_collections import _DETECT_WAIT_S, start_detect
 
         library, collection, err = _collection_or_404(collection_id)
         if err:
             return err
-        out = detect(library, collection)
-        state = with_state(library, out["collection"])
-        if out["available"]:
-            # current choices on the fresh look, plus the gone folders
-            by_name = {f["folder"]: f for f in state["folders"]}
-            folders = [
-                {**f, **{k: by_name[f["folder"]][k] for k in ("system", "state", "chosen", "options")}}
-                if f["folder"] in by_name and f.get("change") != "missing" else f
-                for f in out["folders"]
-            ]
-        else:
-            folders = state["folders"]
-        return jsonify({**out, "collection": state, "folders": folders})
+        run, started = start_detect(library, collection)
+        if not started:
+            return jsonify({"error": "already looking at this collection", "looking": True}), 409
+        run["done"].wait(_DETECT_WAIT_S)
+        return _detect_answer(run)
+
+    @bp.route("/collections/<int:collection_id>/detect", methods=["GET"])
+    @admin_only
+    def games_collection_detect_status(collection_id: int):
+        from core.games.game_collections import detect_status
+
+        run = detect_status(collection_id)
+        if run is None:
+            return jsonify({"error": "not looked at since the server started"}), 404
+        return _detect_answer(run)
 
     @bp.route("/collections/<int:collection_id>/index", methods=["POST"])
     @admin_only

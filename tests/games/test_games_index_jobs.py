@@ -500,3 +500,305 @@ def test_the_database_holds_one_active_job_per_collection(lib) -> None:
     store.create_job("b1", kind="index", scope="collection:2", collection_id=2, title="", params={}, progress={})
     store.save_job("a1", state="done")
     store.create_job("a3", kind="index", scope="collection:1", collection_id=1, title="", params={}, progress={})
+
+
+# ── review fixes: forgetting is guarded, controls are compare-and-set ──
+def _indexed(lib, root: Path) -> dict:
+    col = get_or_create(lib, str(root))
+    job = _wait(lib, jobs.start_index(lib, col)["job_id"])
+    assert job["state"] == "done"
+    return col
+
+
+def _report_row(job: dict, folder: str) -> dict:
+    return next(r for r in job["report"]["systems"] if r["folder"] == folder)
+
+
+def test_a_console_folder_listing_nothing_forgets_nothing(tmp_path: Path, lib) -> None:
+    root = _collection(tmp_path / "share")
+    col = _indexed(lib, root)
+    assert _owned_rows(lib) == 2
+    # a per-console mount that's down: the folder is there, empty
+    for f in (root / "roms" / "snes").iterdir():
+        if f.is_file():
+            f.unlink()
+    job = _wait(lib, jobs.start_index(lib, col)["job_id"])
+    row = _report_row(job, "snes")
+    assert row["files_total"] == 0 and row["missing"] == 2 and "mounted" in row["missing_note"]
+    assert job["report"]["summary"]["missing"] == 2 and job["report"]["summary"]["forgotten"] == 0
+    assert _owned_rows(lib) == 2
+
+
+def test_a_missing_console_folder_forgets_nothing(tmp_path: Path, lib) -> None:
+    root = _collection(tmp_path / "share")
+    col = _indexed(lib, root)
+    (root / "roms" / "snes").rename(tmp_path / "elsewhere")
+    job = _wait(lib, jobs.start_index(lib, col)["job_id"])
+    assert all(r["folder"] != "snes" for r in job["report"]["systems"]) or (
+        _report_row(job, "snes")["state"] == "failed"
+    )
+    assert _owned_rows(lib) == 2
+
+
+def test_most_files_gone_at_once_is_a_mount_not_a_cleanup(tmp_path: Path, lib) -> None:
+    root = _collection(tmp_path / "share")
+    snes = root / "roms" / "snes"
+    (snes / "Beta Saga.sfc").write_bytes(rom_bytes_for("Beta Saga (Europe) (Rev 1)"))
+    col = _indexed(lib, root)
+    assert _owned_rows(lib) == 3
+    (snes / "Gamma.zip").unlink()
+    (snes / "Beta Saga.sfc").unlink()  # 2 of 3 gone: held
+    job = _wait(lib, jobs.start_index(lib, col)["job_id"])
+    assert _report_row(job, "snes")["missing"] == 2 and _owned_rows(lib) == 3
+    (snes / "Beta Saga.sfc").write_bytes(rom_bytes_for("Beta Saga (Europe) (Rev 1)"))
+    job = _wait(lib, jobs.start_index(lib, col)["job_id"])  # 1 of 3 gone: a real removal
+    assert job["report"]["summary"]["forgotten"] == 1 and _owned_rows(lib) == 2
+
+
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="needs posix permissions")
+def test_an_unreadable_sub_folder_leaves_the_console_partial_and_forgets_nothing(tmp_path: Path, lib) -> None:
+    root = _collection(tmp_path / "share")
+    snes = root / "roms" / "snes"
+    (snes / "sub").mkdir()
+    (snes / "Gamma.zip").rename(snes / "sub" / "Gamma.zip")
+    col = _indexed(lib, root)
+    assert _owned_rows(lib) == 2
+    (snes / "Alpha Quest (USA).sfc").unlink()  # 1 of 2 gone would be forgotten...
+    os.chmod(snes / "sub", 0)
+    try:
+        job = _wait(lib, jobs.start_index(lib, col)["job_id"])
+    finally:
+        os.chmod(snes / "sub", 0o755)
+    row = _report_row(job, "snes")
+    assert row["partial"] is True and "couldn't be read" in row["error"] and row["walk_errors"]
+    assert job["report"]["summary"]["systems_partial"] == 1
+    assert _owned_rows(lib) == 2  # ...but not from a console only partly read
+
+
+def test_a_file_that_cant_be_checked_is_kept(tmp_path: Path, lib, monkeypatch: pytest.MonkeyPatch) -> None:
+    import errno
+
+    from core.games import index_in_place
+
+    root = _collection(tmp_path / "share")
+    col = _indexed(lib, root)
+    alpha = str(root / "roms" / "snes" / "Alpha Quest (USA).sfc")
+    real = index_in_place.os.stat
+
+    def stat(path, *a, **k):
+        if str(path) == alpha:
+            raise OSError(errno.EIO, "Input/output error")
+        return real(path, *a, **k)
+
+    monkeypatch.setattr(index_in_place.os, "stat", stat)
+    assert index_in_place._gone(alpha) is None
+    assert index_in_place._gone(str(root / "nope.sfc")) is True
+    row = {"files_total": 5}
+    prefix = str(root / "roms" / "snes") + os.sep
+    assert index_in_place._forget_gone(lib.db, row, prefix) == 0
+    assert _owned_rows(lib) == 2 and col
+
+
+def test_a_batch_and_its_checkpoint_are_one_transaction(tmp_path: Path, lib) -> None:
+    from core.games.index_in_place import plan_index, run_index
+
+    root = _collection(tmp_path / "share")
+    state = plan_index(lib, str(root), {})
+
+    def checkpoint(s, conn=None):
+        if conn is not None:
+            raise RuntimeError("the server died mid-checkpoint")
+
+    with pytest.raises(RuntimeError):
+        run_index(lib, state, checkpoint=checkpoint)
+    assert _owned_rows(lib) == 0  # the batch's records went with it
+    with lib.db.connect() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM game_scan_cache").fetchone()[0] == 0
+
+
+def _paused_job(lib, tmp_path: Path, monkeypatch, name: str = "share", extra: int = 3) -> str:
+    gate, reached, _calls = _gate(monkeypatch, after=0)
+    col = get_or_create(lib, str(_collection(tmp_path / name, extra=extra)))
+    job = jobs.start_index(lib, col)
+    assert reached.wait(10)
+    jobs.pause(lib, job["job_id"])
+    gate.set()
+    assert _wait(lib, job["job_id"])["state"] == "paused"
+    return job["job_id"]
+
+
+def test_a_cancel_landing_between_resume_steps_keeps_the_job_cancelled(
+    tmp_path: Path, lib, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job_id = _paused_job(lib, tmp_path, monkeypatch)
+    real = jobs._reserve
+
+    def racing(*args):
+        jobs.cancel(lib, job_id)  # the cancel wins the row first
+        return real(*args)
+
+    monkeypatch.setattr(jobs, "_reserve", racing)
+    out = jobs.resume(lib, job_id)
+    assert out["state"] == "cancelled"
+    time.sleep(0.3)
+    assert jobs.get_job(lib, job_id)["state"] == "cancelled" and job_id not in jobs._live
+
+
+def test_resume_and_cancel_racing_from_threads_end_cancelled(
+    tmp_path: Path, lib, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for i in range(3):
+        job_id = _paused_job(lib, tmp_path, monkeypatch, name=f"share{i}")
+        barrier = threading.Barrier(2)
+
+        def go(fn):
+            barrier.wait()
+            fn(lib, job_id)
+
+        threads = [threading.Thread(target=go, args=(f,)) for f in (jobs.resume, jobs.cancel)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(10)
+        assert _wait(lib, job_id)["state"] == "cancelled"
+
+
+def _on_pause_write(monkeypatch, lib, then):
+    """run ``then`` just as the worker writes its paused state: the window
+    between raising IndexPaused and leaving"""
+    store = lib.db.jobs
+    real = store.save_job
+    fired = []
+
+    def save_job(job_id, **fields):
+        if fields.get("state") == "paused" and not fired:
+            fired.append(job_id)
+            then(job_id)
+        return real(job_id, **fields)
+
+    monkeypatch.setattr(store, "save_job", save_job)
+    return fired
+
+
+def test_a_cancel_while_the_pause_is_written_sticks(tmp_path: Path, lib, monkeypatch: pytest.MonkeyPatch) -> None:
+    fired = _on_pause_write(monkeypatch, lib, lambda jid: jobs.cancel(lib, jid))
+    gate, reached, _calls = _gate(monkeypatch, after=0)
+    col = get_or_create(lib, str(_collection(tmp_path / "share", extra=3)))
+    job = jobs.start_index(lib, col)
+    assert reached.wait(10)
+    jobs.pause(lib, job["job_id"])
+    gate.set()
+    end = time.time() + 15
+    while jobs.get_job(lib, job["job_id"])["state"] != "cancelled" and time.time() < end:
+        time.sleep(0.05)
+    assert fired and jobs.get_job(lib, job["job_id"])["state"] == "cancelled"
+
+
+def test_a_resume_while_the_pause_is_written_resumes(tmp_path: Path, lib, monkeypatch: pytest.MonkeyPatch) -> None:
+    fired = _on_pause_write(monkeypatch, lib, lambda jid: jobs.resume(lib, jid))
+    gate, reached, _calls = _gate(monkeypatch, after=0)
+    col = get_or_create(lib, str(_collection(tmp_path / "share", extra=3)))
+    job = jobs.start_index(lib, col)
+    assert reached.wait(10)
+    jobs.pause(lib, job["job_id"])
+    gate.set()
+    end = time.time() + 15
+    while not fired and time.time() < end:
+        time.sleep(0.02)
+    assert fired
+    end = time.time() + 15  # paused for a moment, then carried on
+    while jobs.get_job(lib, job["job_id"])["state"] != "done" and time.time() < end:
+        time.sleep(0.05)
+    assert jobs.get_job(lib, job["job_id"])["state"] == "done"
+
+
+def test_a_cancel_during_a_catalog_download_says_so(lib) -> None:
+    live = jobs._reserve("dl1", 0.0, 0)
+    live.phase = "Preparing the PSX catalog (2 of 19)"
+    try:
+        lib.db.jobs.create_job("dl1", kind="index", scope="collection:99", collection_id=99,
+                               title="", params={}, progress={})
+        jobs.cancel(lib, "dl1")
+        assert live.signal == "cancel" and live.phase == "Cancelling after the catalog download"
+        jobs.pause(lib, "dl1")
+        assert live.signal == "cancel"  # a pause never undoes a cancel
+    finally:
+        jobs._release("dl1")
+
+
+def test_a_file_new_since_the_pause_is_counted_not_skipped(
+    tmp_path: Path, lib, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _collection(tmp_path / "share", extra=4)
+    gate, reached, _calls = _gate(monkeypatch, after=3)
+    col = get_or_create(lib, str(root))
+    job = jobs.start_index(lib, col)
+    assert reached.wait(10)
+    jobs.pause(lib, job["job_id"])
+    gate.set()
+    assert _wait(lib, job["job_id"])["state"] == "paused"
+    # sorts before the checkpoint, never seen before
+    (root / "roms" / "snes" / "Aaa new.sfc").write_bytes(b"\7" * 700)
+    jobs.resume(lib, job["job_id"])
+    row = _report_row(_wait(lib, job["job_id"]), "snes")
+    assert row["files_done"] == row["files_total"] == 9
+    assert row["unverified"] == 6 and row["rechecked"] == 0  # hack + 4 unknown + the new one
+
+
+def test_a_catalog_sync_cut_off_by_a_restart_is_closed_and_a_new_one_runs(lib) -> None:
+    lib.db.jobs.create_job("sync-dead", kind="dat_sync", scope="catalogs", collection_id=None,
+                           title="Sync 1 catalog", params={"systems": ["snes"]},
+                           progress={"systems": [{"system": "snes", "status": "syncing"}]})
+    assert jobs.get_job(lib, "sync-dead")["state"] == "interrupted"
+    fresh = jobs.start_dat_sync(lib, ["snes"])
+    assert fresh["job_id"] != "sync-dead"
+    old = jobs.get_job(lib, "sync-dead")
+    assert old["state"] == "failed" and "restarted" in old["error"]
+    end = time.time() + 10
+    while jobs.get_job(lib, fresh["job_id"])["state"] == "running" and time.time() < end:
+        time.sleep(0.02)
+    assert jobs.get_job(lib, fresh["job_id"])["state"] == "done"
+
+
+def test_one_look_per_collection_at_a_time(tmp_path: Path, client, lib, monkeypatch) -> None:
+    from core.games import game_collections
+
+    root = _collection(tmp_path / "share")
+    col = client.post("/api/games/collections", json={"root": str(root)}).get_json()
+    release = threading.Event()
+    real = game_collections.detect_view
+    walks = []
+
+    def slow(library, collection):
+        walks.append(1)
+        release.wait(10)
+        return real(library, collection)
+
+    monkeypatch.setattr(game_collections, "detect_view", slow)
+    monkeypatch.setattr(game_collections, "_DETECT_WAIT_S", 0.05)
+    first = client.post(f"/api/games/collections/{col['id']}/detect")
+    assert first.status_code == 202 and first.get_json()["looking"]
+    again = client.post(f"/api/games/collections/{col['id']}/detect")
+    assert again.status_code == 409  # a timed-out page clicking again stacks no second walk
+    assert client.get(f"/api/games/collections/{col['id']}/detect").status_code == 202
+    release.set()
+    end = time.time() + 10
+    while (res := client.get(f"/api/games/collections/{col['id']}/detect")).status_code == 202:
+        assert time.time() < end
+        time.sleep(0.02)
+    assert res.status_code == 200 and res.get_json()["available"] and len(walks) == 1
+
+
+def test_a_paused_collection_keeps_its_plan(tmp_path: Path, client, lib, monkeypatch) -> None:
+    job_id = _paused_job(lib, tmp_path, monkeypatch)
+    cid = jobs.get_job(lib, job_id)["collection_id"]
+    res = client.patch(f"/api/games/collections/{cid}", json={"folder_map": {"snes": ""}})
+    assert res.status_code == 409
+    assert client.patch(f"/api/games/collections/{cid}", json={"root": "/elsewhere"}).status_code == 409
+    assert client.patch(f"/api/games/collections/{cid}", json={"name": "Mine"}).get_json()["name"] == "Mine"
+
+
+def test_windows_paths_are_one_collection_whatever_their_case(lib) -> None:
+    a = get_or_create(lib, "C:\\Roms\\Batocera")
+    assert get_or_create(lib, "c:/roms/batocera/")["id"] == a["id"]
+    assert get_or_create(lib, "\\\\NAS\\Games")["id"] == get_or_create(lib, "\\\\nas\\games")["id"]

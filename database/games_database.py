@@ -1272,18 +1272,22 @@ class GamesDatabase:
                     out[r["path"]] = (int(r["size"]), int(r["mtime_ns"]), r["payload"])
         return out
 
-    def scan_cache_put(self, rows: list[tuple[str, str, int, int, str]]) -> None:
-        """(path, system, size, mtime_ns, payload) rows"""
+    def scan_cache_put(self, rows: list[tuple[str, str, int, int, str]], *, conn=None) -> None:
+        """(path, system, size, mtime_ns, payload) rows. with ``conn`` the
+        caller's transaction is used (and the caller commits)"""
         if not rows:
             return
-        with self.connect() as conn:
-            conn.executemany(
-                "INSERT INTO game_scan_cache (path, system, size, mtime_ns, payload) "
-                "VALUES (?, ?, ?, ?, ?) ON CONFLICT(path, system) DO UPDATE SET "
-                "size = excluded.size, mtime_ns = excluded.mtime_ns, payload = excluded.payload",
-                rows,
-            )
-            conn.commit()
+        sql = (
+            "INSERT INTO game_scan_cache (path, system, size, mtime_ns, payload) "
+            "VALUES (?, ?, ?, ?, ?) ON CONFLICT(path, system) DO UPDATE SET "
+            "size = excluded.size, mtime_ns = excluded.mtime_ns, payload = excluded.payload"
+        )
+        if conn is not None:
+            conn.executemany(sql, rows)
+            return
+        with self.connect() as own:
+            own.executemany(sql, rows)
+            own.commit()
 
     # ── a collection indexed in place (#2738 #2739) ─────────────────────
     def record_external_file(
@@ -1304,7 +1308,7 @@ class GamesDatabase:
             conn.commit()
             return cur.rowcount > 0
 
-    def record_external_files(self, rows: list[dict]) -> list[str]:
+    def record_external_files(self, rows: list[dict], *, conn=None) -> list[str]:
         """many verified roms where they sit, in one transaction (#2773 #2775).
         each row: rom_id, path, archive_member, size, sha1. returns per row
         'new' (now in the library), 'same' (already recorded there),
@@ -1313,31 +1317,34 @@ class GamesDatabase:
         out: list[str] = []
         if not rows:
             return out
-        with self.connect() as conn:
-            for row in rows:
-                rom_id = int(row["rom_id"])
-                have = conn.execute(
-                    "SELECT path, archive_member, external FROM game_owned_files WHERE rom_id = ?",
-                    (rom_id,),
-                ).fetchone()
-                if have is not None and not have["external"]:
-                    out.append("managed")
-                    continue
-                if have is not None and have["path"] == row["path"] and (
-                    (have["archive_member"] or None) == (row.get("archive_member") or None)
-                ):
-                    out.append("same")
-                    continue
-                conn.execute(
-                    "INSERT INTO game_owned_files (rom_id, path, size, sha1, imported_at, external, archive_member) "
-                    "VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, 1, ?) "
-                    "ON CONFLICT(rom_id) DO UPDATE SET path = excluded.path, size = excluded.size, "
-                    "sha1 = excluded.sha1, archive_member = excluded.archive_member "
-                    "WHERE game_owned_files.external = 1",
-                    (rom_id, row["path"], row.get("size"), row.get("sha1"), row.get("archive_member")),
-                )
-                out.append("moved" if have is not None else "new")
-            conn.commit()
+        if conn is None:
+            with self.connect() as own:
+                out = self.record_external_files(rows, conn=own)
+                own.commit()
+            return out
+        for row in rows:
+            rom_id = int(row["rom_id"])
+            have = conn.execute(
+                "SELECT path, archive_member, external FROM game_owned_files WHERE rom_id = ?",
+                (rom_id,),
+            ).fetchone()
+            if have is not None and not have["external"]:
+                out.append("managed")
+                continue
+            if have is not None and have["path"] == row["path"] and (
+                (have["archive_member"] or None) == (row.get("archive_member") or None)
+            ):
+                out.append("same")
+                continue
+            conn.execute(
+                "INSERT INTO game_owned_files (rom_id, path, size, sha1, imported_at, external, archive_member) "
+                "VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, 1, ?) "
+                "ON CONFLICT(rom_id) DO UPDATE SET path = excluded.path, size = excluded.size, "
+                "sha1 = excluded.sha1, archive_member = excluded.archive_member "
+                "WHERE game_owned_files.external = 1",
+                (rom_id, row["path"], row.get("size"), row.get("sha1"), row.get("archive_member")),
+            )
+            out.append("moved" if have is not None else "new")
         return out
 
     def game_disc_sets(self, game_ids: list[int]) -> dict[int, str | None]:

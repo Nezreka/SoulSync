@@ -101,6 +101,13 @@ def _new_row(folder: dict) -> dict:
         "catalog": None,
         "reused": False,
         "finished_at": None,
+        # sub-folders that couldn't be listed: what was read is indexed, but
+        # nothing under this console is forgotten (#2766 review)
+        "partial": False,
+        "walk_errors": [],
+        # records whose file looked gone but were kept: a mount that's down
+        "missing": 0,
+        "missing_note": None,
     }
 
 
@@ -184,7 +191,7 @@ def run_index(
     exclusions = library.settings.scan_exclusions if exclusions is None else exclusions
     say = phase or (lambda _t: None)
     stop = should_stop or (lambda: None)
-    save = checkpoint or (lambda _s: None)
+    save = checkpoint or (lambda _s, conn=None: None)
     rows: list[dict] = state["systems"]
 
     # count first (no hashing): totals for the progress bar, and whether a
@@ -201,8 +208,9 @@ def run_index(
         if not Path(row["path"]).is_dir():
             row.update(state="failed", error="the folder is missing or can't be read")
             continue
+        errs: list[str] = []
         try:
-            paths = list(iter_rom_files(row["path"], exclusions))
+            paths = list(iter_rom_files(row["path"], exclusions, errors=errs))
         except OSError as err:
             row.update(state="failed", error=f"can't read the folder: {err.strerror or err}")
             continue
@@ -210,16 +218,23 @@ def run_index(
         listings[i] = listed
         row["files_total"] = fingerprint["files"]
         row["bytes_total"] = fingerprint["bytes"]
-        if row["state"] == "done":
+        if row["state"] == "done" and not errs:
             sid = db.system_id_for_code(row["system"])
             catalog = db.catalog_fingerprint(sid) if sid is not None else None
             if row.get("listing") == fingerprint and row.get("catalog") == catalog:
                 row["reused"] = True
                 continue
             _reset_counts(row)  # changed since: this console is indexed again
-        elif row["state"] == "failed":
+        elif row["state"] in ("failed", "done"):
             _reset_counts(row)
         row["listing"] = fingerprint
+        row["walk_errors"] = errs[:20]
+        row["partial"] = bool(errs)
+        if errs:
+            row["error"] = (
+                f"{len(errs)} folder(s) couldn't be read, so this console is only partly indexed "
+                f"and nothing under it is forgotten: {errs[0]}"
+            )
     state["counted"] = True
     _totals(state)
     save(state)
@@ -272,27 +287,35 @@ def _index_system(db, state, row, n, of, listed, system_id, stop, save) -> None:
     last_path: list[Path] = []
 
     def flush() -> None:
+        # the batch's records, its hashes and the checkpoint saying how far
+        # it got are one transaction: a crash keeps all or none of them, so
+        # nothing is counted twice on resume
         flat = [rec for recs, _ in pending for rec in recs]
-        statuses = db.record_external_files(flat) if flat else []
-        pos = 0
-        for recs, recheck in pending:
-            mine = statuses[pos:pos + len(recs)]
-            pos += len(recs)
-            if recheck:
-                continue
-            if "new" in mine:
-                row["new"] += 1
-            elif "moved" in mine:
-                row["updated"] += 1
-            else:
-                row["already"] += 1
-        db.scan_cache_put(fresh)
+        conn = db.connect()
+        try:
+            with conn:
+                statuses = db.record_external_files(flat, conn=conn) if flat else []
+                pos = 0
+                for recs, recheck in pending:
+                    mine = statuses[pos:pos + len(recs)]
+                    pos += len(recs)
+                    if recheck:
+                        continue
+                    if "new" in mine:
+                        row["new"] += 1
+                    elif "moved" in mine:
+                        row["updated"] += 1
+                    else:
+                        row["already"] += 1
+                db.scan_cache_put(fresh, conn=conn)
+                if last_path:
+                    row["done_through"] = str(last_path[-1])
+                _totals(state)
+                save(state, conn=conn)
+        finally:
+            conn.close()
         pending.clear()
         fresh.clear()
-        if last_path:
-            row["done_through"] = str(last_path[-1])
-        _totals(state)
-        save(state)
         clock["last"] = time.monotonic()
         clock["files"] = 0
 
@@ -315,10 +338,16 @@ def _index_system(db, state, row, n, of, listed, system_id, stop, save) -> None:
         recheck = False
         if through is not None and path <= through:
             # done before the pause: only a file that changed since is read
-            # again (a playlist is only counted, never read)
+            # again (a playlist is only counted, never read). a file with no
+            # stored hashes at all is new since (or couldn't be read before)
             if path.suffix.lower() in PLAYLIST_EXTS or (hit is not None and hit[0] == size and hit[1] == mtime):
                 continue
-            recheck = True
+            rel = os.path.relpath(path, base).replace(os.sep, "/")
+            seen_unreadable = any(
+                x["status"] == "failed" and x["file"].split(" › ")[0] == rel for x in row["samples"]
+            )
+            if hit is not None or seen_unreadable:
+                recheck = True
         state["current"] = {
             "folder": row["folder"], "system": code,
             "file": os.path.relpath(path, base).replace(os.sep, "/"),
@@ -390,16 +419,54 @@ def _finish(db, state: dict) -> None:
         if row["state"] != "done" or not Path(row["path"]).is_dir():
             continue
         prefix = str(Path(row["path"])).rstrip("/\\") + os.sep
-        for rec in db.external_files_under(prefix):
-            if not Path(rec["path"]).exists():
-                db.forget_owned_file(rec["id"])
-                forgotten += 1
+        if not row.get("partial"):
+            forgotten += _forget_gone(db, row, prefix)
         games = db.external_games_under(prefix)
         row["games"] = games["games"]
         row["disc_sets"] = games["disc_sets"]
     state["forgotten"] = int(state.get("forgotten") or 0) + forgotten
     state["current"] = None
     _totals(state)
+
+
+MASS_MISSING_SHARE = 0.5  # more than this gone at once: a mount, not a cleanup
+
+
+def _gone(path: str) -> bool | None:
+    """True when the file is gone, None when that can't be told (a stale
+    handle, permission or I/O error): such a record is always kept"""
+    try:
+        os.stat(path)
+        return False
+    except (FileNotFoundError, NotADirectoryError):
+        return True
+    except (OSError, ValueError):
+        return None
+
+
+def _forget_gone(db, row: dict, prefix: str) -> int:
+    """forget records under a console folder whose file is gone, unless it
+    looks like the storage, not the games, went away: a folder listing no
+    files while records point into it (a per-console mount that's down, an
+    offline mergerfs branch, an rclone mount listing empty), or more than
+    half of its records gone at once. then nothing is forgotten and the
+    report says so"""
+    records = db.external_files_under(prefix)
+    if not records:
+        return 0
+    gone = [rec for rec in records if _gone(rec["path"]) is True]
+    if not gone:
+        return 0
+    if row.get("files_total", 0) == 0 or len(gone) > len(records) * MASS_MISSING_SHARE:
+        row["missing"] = len(gone)
+        row["missing_note"] = (
+            f"{len(gone)} of {len(records)} indexed files are missing: is it mounted? "
+            "Nothing was forgotten; index again once it's back"
+        )
+        return 0
+    for rec in gone:
+        db.forget_owned_file(rec["id"])
+    return len(gone)
 
 
 def summarize(state: dict) -> dict:
@@ -427,6 +494,8 @@ def summarize(state: dict) -> dict:
         "skipped_folders": sum(1 for f in skipped if f.get("reason") != "console not supported"),
         "unsupported_folders": sum(1 for f in skipped if f.get("reason") == "console not supported"),
         "forgotten": int(state.get("forgotten") or 0),
+        "missing": total("missing"),
+        "systems_partial": sum(1 for r in rows if r.get("partial")),
     }
 
 
@@ -446,7 +515,7 @@ def index_collection(
     def stop() -> str | None:
         return "cancel" if should_stop is not None and should_stop() else None
 
-    def save(s: dict) -> None:
+    def save(s: dict, conn=None) -> None:
         if progress is not None:
             progress(s["files_done"], s["files_total"])
 

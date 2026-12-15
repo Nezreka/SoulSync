@@ -15,13 +15,24 @@ user made before collections existed), copied, so nothing is lost.
 from __future__ import annotations
 
 import os
+import re
+import threading
 import time
 from pathlib import Path
 
 from core.games.platform_folders import detect_platforms
 
 
+_WINDOWS_PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\)")
+
+
 def _resolved(root: str) -> str:
+    """the key a collection is saved under: resolved, and on Windows (or a
+    Windows path) case-folded, so C:\\Roms and c:\\roms are one collection"""
+    if os.name == "nt" or _WINDOWS_PATH.match(root):
+        import ntpath
+
+        return ntpath.normcase(ntpath.normpath(ntpath.abspath(root) if os.name == "nt" else root))
     try:
         return str(Path(root).resolve())
     except OSError:
@@ -198,3 +209,59 @@ def catalog_readiness(library, systems: list[str]) -> list[dict]:
             "synced_at": synced,
         })
     return out
+
+
+# ── looking at a collection in the background (#2770 #2771 review) ──────
+# listing a big share on a slow NAS can outlast a browser request, and a
+# timed-out page clicking again must not stack a second walk of the same
+# folder: one look per collection at a time, answered when done or polled
+_DETECT_WAIT_S = 20.0
+_detect_lock = threading.Lock()
+_detects: dict[int, dict] = {}
+
+
+def detect_view(library, collection: dict) -> dict:
+    """detect, then each folder with its current choice, plus gone folders"""
+    out = detect(library, collection)
+    state = with_state(library, out["collection"])
+    if out["available"]:
+        by_name = {f["folder"]: f for f in state["folders"]}
+        folders = [
+            {**f, **{k: by_name[f["folder"]][k] for k in ("system", "state", "chosen", "options")}}
+            if f["folder"] in by_name and f.get("change") != "missing" else f
+            for f in out["folders"]
+        ]
+    else:
+        folders = state["folders"]
+    return {**out, "collection": state, "folders": folders}
+
+
+def start_detect(library, collection: dict) -> tuple[dict, bool]:
+    """(this collection's look, whether this call started it). a look
+    already running is returned as it is, never started twice"""
+    cid = int(collection["id"])
+    with _detect_lock:
+        run = _detects.get(cid)
+        if run is not None and run["state"] == "running":
+            return run, False
+        run = {"state": "running", "result": None, "error": None, "started_at": time.time(),
+               "done": threading.Event()}
+        _detects[cid] = run
+
+    def work() -> None:
+        try:
+            run["result"] = detect_view(library, collection)
+            run["state"] = "done"
+        except Exception as err:  # noqa: BLE001
+            run["error"] = str(err) or "looking at the folder failed"
+            run["state"] = "failed"
+        finally:
+            run["done"].set()
+
+    threading.Thread(target=work, name=f"games-detect-{cid}", daemon=True).start()
+    return run, True
+
+
+def detect_status(collection_id: int) -> dict | None:
+    with _detect_lock:
+        return _detects.get(int(collection_id))

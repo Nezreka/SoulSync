@@ -284,8 +284,8 @@ class GameJobsStore:
             conn.close()
         return [r["id"] for r in rows]
 
-    def save_job(self, job_id: str, **fields: Any) -> None:
-        """write some of a job's columns (one small transaction: a checkpoint)"""
+    @staticmethod
+    def _sets(fields: dict[str, Any]) -> tuple[list[str], list[Any]]:
         allowed = {"state", "phase", "params", "progress", "report", "error", "finished_at", "active_s", "title"}
         sets, params = [], []
         for key, value in fields.items():
@@ -295,16 +295,46 @@ class GameJobsStore:
                 value = json.dumps(value)
             sets.append(f"{key} = ?")
             params.append(value)
+        if sets:
+            sets.append("updated_at = ?")
+            params.append(time.time())
+        return sets, params
+
+    def save_job(self, job_id: str, *, conn: sqlite3.Connection | None = None, **fields: Any) -> None:
+        """write some of a job's columns (one small transaction: a checkpoint).
+        with ``conn`` it joins the caller's transaction (the caller commits):
+        an index batch's records and its checkpoint land together"""
+        sets, params = self._sets(fields)
         if not sets:
             return
-        sets.append("updated_at = ?")
-        params.append(time.time())
+        if conn is not None:
+            conn.execute(f"UPDATE game_jobs SET {', '.join(sets)} WHERE id = ?", (*params, job_id))
+            return
+        own = self._connect()
+        try:
+            own.execute(f"UPDATE game_jobs SET {', '.join(sets)} WHERE id = ?", (*params, job_id))
+            own.commit()
+            if fields.get("state") in FINISHED_STATES:
+                self._prune(own)
+        finally:
+            own.close()
+
+    def transition(self, job_id: str, from_states: tuple[str, ...], **fields: Any) -> bool:
+        """compare-and-set: write ``fields`` only while the job is in one of
+        ``from_states``. True when it was (a racing resume / cancel / pause
+        can't both win)"""
+        sets, params = self._sets(fields)
+        q = ",".join("?" for _ in from_states)
         conn = self._connect()
         try:
-            conn.execute(f"UPDATE game_jobs SET {', '.join(sets)} WHERE id = ?", (*params, job_id))
+            cur = conn.execute(
+                f"UPDATE game_jobs SET {', '.join(sets)} WHERE id = ? AND state IN ({q})",
+                (*params, job_id, *from_states),
+            )
             conn.commit()
-            if fields.get("state") in FINISHED_STATES:
+            if cur.rowcount and fields.get("state") in FINISHED_STATES:
                 self._prune(conn)
+            return cur.rowcount > 0
         finally:
             conn.close()
 

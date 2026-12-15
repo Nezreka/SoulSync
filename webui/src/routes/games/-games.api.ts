@@ -1090,6 +1090,12 @@ export interface GamesIndexSystemRow {
   reused: boolean;
   reasons?: Record<string, number>;
   samples?: { file: string; status: string; reason: string }[];
+  /** sub-folders that couldn't be listed: partly indexed, nothing forgotten */
+  partial?: boolean;
+  walk_errors?: string[];
+  /** indexed files that looked gone but were kept (a mount that's down?) */
+  missing?: number;
+  missing_note?: string | null;
 }
 
 export interface GamesIndexSummary {
@@ -1109,6 +1115,8 @@ export interface GamesIndexSummary {
   skipped_folders: number;
   unsupported_folders: number;
   forgotten: number;
+  missing?: number;
+  systems_partial?: number;
 }
 
 export interface GamesDatSyncRow {
@@ -1237,9 +1245,30 @@ export function deleteGamesCollection(id: number): Promise<{ deleted: boolean }>
 }
 
 /** look at a collection's folders again: no hashing, but a big share on a
- *  slow NAS still takes a while to list */
-export function detectGamesCollection(id: number): Promise<GamesCollectionDetect> {
-  return readJson(apiClient.post(`games/collections/${id}/detect`, { timeout: 300_000 }));
+ *  slow NAS still takes a while to list. the server looks in the background
+ *  (one look per collection at a time) and this follows it to the end */
+export async function detectGamesCollection(
+  id: number,
+  opts: { pollMs?: number } = {},
+): Promise<GamesCollectionDetect> {
+  type Looking = { looking: true };
+  let res: GamesCollectionDetect | Looking;
+  try {
+    res = await readJson<GamesCollectionDetect | Looking>(
+      apiClient.post(`games/collections/${id}/detect`, { timeout: 60_000 }),
+    );
+  } catch (err) {
+    // a look already running (a reload, a second click): follow that one
+    if (!(err instanceof HTTPError) || err.response.status !== 409) throw err;
+    res = { looking: true };
+  }
+  while ('looking' in res) {
+    await new Promise((r) => setTimeout(r, opts.pollMs ?? 2000));
+    res = await readJson<GamesCollectionDetect | Looking>(
+      apiClient.get(`games/collections/${id}/detect`, { timeout: 30_000 }),
+    );
+  }
+  return res;
 }
 
 export function indexGamesCollection(id: number, folders?: string[]): Promise<GamesJob> {
