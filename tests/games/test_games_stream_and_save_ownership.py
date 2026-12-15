@@ -113,3 +113,34 @@ def test_saving_a_state_is_for_the_host_or_driver(tmp_path, monkeypatch):
     assert res.status_code == 403 and res.get_json()["code"] == "not_your_session"
     who["profile"] = 7
     assert client.post("/api/games/sessions/s4/save-state", json={"slot": 1}).status_code == 201
+
+
+def test_games_off_closes_the_whole_side_but_watching(tmp_path, monkeypatch):
+    """one gate for the blueprint: routes that forgot their own check
+    (downloads, wishlist, watchlist, saves, tools) served a profile with
+    Games off. watching stands on its own"""
+    from flask import g
+
+    from tests.games.test_games_profiles_and_onboarding import _make_games_app
+
+    app, lib, games = _make_games_app(tmp_path, monkeypatch)
+    who = {"admin": False}
+
+    @app.before_request
+    def _games_off():
+        g.profile_id, g.is_admin = 9, who["admin"]
+        g.perms = {"games.access": False, "games.watch": True}
+
+    client = app.test_client()
+    _session(lib, games["Kirby Super Star (USA)"], "s5", host=7)
+    monkeypatch.setattr(sessions_api, "_watch_rating_ok", lambda lib_, sess: True)
+    for path in ("/api/games/downloads", "/api/games/wishlist", "/api/games/watchlist",
+                 "/api/games/continue-playing", "/api/games/tools/audit", "/api/games/controllers"):
+        res = client.get(path)
+        assert res.status_code == 403, path
+        assert res.get_json()["code"] == "games_denied", path
+    for path in ("/api/games/sessions", "/api/games/sessions/s5", "/api/games/sessions/s5/chat"):
+        assert client.get(path).status_code == 200, path
+    assert client.get("/api/games/sessions/s5/hls/index.m3u8").status_code == 404  # no host in a test
+    who["admin"] = True
+    assert client.get("/api/games/downloads").status_code == 200

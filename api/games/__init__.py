@@ -164,9 +164,33 @@ def game_rating_allowed(age_rating: str | None, cap: int | None) -> bool:
     return title_allowed(age_rating, cap)
 
 
+_WATCH_PATHS = re.compile(
+    r"^/(?:sessions/?|sessions/[^/]+/?|sessions/[^/]+/(?:watch/(?:join|leave)|hls/[^/]+|chat)|art/.+)$"
+)
+
+
+def _games_subpath(path: str) -> str:
+    """the part after /api/games (the blueprint mounts there, under any base path)"""
+    i = path.find("/api/games")
+    return path[i + len("/api/games"):] if i >= 0 else path
+
+
 def create_games_blueprint() -> Blueprint:
     """Build the isolated /api/games blueprint with all games sub-routes."""
     bp = Blueprint("games_api", __name__)
+
+    @bp.before_request
+    def _games_access():
+        # one gate for the whole side: a route that forgot its own
+        # games_access_gate() call (downloads, wishlist, watchlist, saves,
+        # tools and more did) no longer serves a profile with Games off.
+        # watching stands on its own (games.watch): the live list, a session,
+        # watch join/leave, its streams and chat, and the art on their cards
+        from flask import request
+
+        if not _WATCH_PATHS.match(_games_subpath(request.path)):
+            return games_access_gate()
+        return None
 
     from .actions import register_routes as reg_actions
     from .art import register_routes as reg_art
