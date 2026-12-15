@@ -328,6 +328,57 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
   }
 }
 
+// One small encounter per district and connecting street. Anchor it in
+// world coordinates so it never respawns while the camera passes a seam.
+export function streetCast(i: number, transition: boolean, seed: number) {
+  const district = mod(i, plan.route.length);
+  const id = district * 2 + Number(transition);
+  const lap = Math.floor(i / plan.route.length);
+  const positions = [1348, 1690, 939, 1160, 2050, 1615, 2680, 505, 1680, 1100, 2380, 936];
+  const variation = encounter(id + lap * 17, seed);
+  const offset = (variation - 0.5) * (transition ? 78 : 102);
+  return {
+    id,
+    offset: positions[id] + offset + (transition ? plan.block - plan.buffer : 0),
+    width: [62, 57, 56, 68, 62, 64, 60, 48, 45, 74, 52, 65][id],
+  };
+}
+
+export function neighbors(j: Journey, w: number, t: number, wet: boolean) {
+  const scroll = t * plan.speed;
+  const c = j.c;
+  for (let i = Math.floor(scroll / plan.block); i * plan.block < scroll + w; i++) {
+    for (const transition of [false, true]) {
+      const { id, offset, width } = streetCast(i, transition, j.seed);
+      if (wet && ![4, 7, 8, 9].includes(id)) continue;
+      const u = i * plan.block + offset - scroll;
+      if (u < -100 || u > w + 100) continue;
+      const y = 958;
+      const beat = t * 1.7 + i;
+      c.save();
+      c.translate(u, y);
+      j.oval(0, -1, width * 0.49, 3, '#170f28a3');
+      c.save();
+      if (id === 0 || id === 8) c.transform(1, 0, 0.025 * Math.sin(beat), 1, 0, 0);
+      j.cutout('neighbors', plan.neighbors[id], 0, 0, width);
+      c.restore();
+      if (id === 8) j.glow(15, -50, 20 + Math.sin(beat) * 2, '#ffaf4fcc');
+      if (id === 10) {
+        const phase = mod(t + i, 17);
+        if (phase < 0.48) {
+          c.globalAlpha = Math.sin((Math.PI * phase) / 0.48) ** 2;
+          j.glow(14, -43, 17, '#d9f7ffff');
+        }
+      }
+      if (id === 0) {
+        const shine = Math.max(0, Math.sin(beat)) ** 8;
+        c.globalAlpha = shine;
+        j.glow(12, -42, 8, '#ffde7899');
+      }
+      c.restore();
+    }
+  }
+}
 export function banner(j: Journey, w: number, t: number) {
   const period = plan.block / plan.speed;
   const n = Math.floor(t / period);

@@ -3,7 +3,7 @@ import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 
 import plan from '../../../../../static/screensaver/journey.json';
-import { festivalTime, greenway } from './city-life';
+import { festivalTime, greenway, streetCast } from './city-life';
 import { expeditionAt } from './expeditions';
 import {
   beaconSweep,
@@ -138,12 +138,29 @@ it('tracks daylight across a UTC date boundary and adjusts leaf motion', () => {
   expect(breeze('wind').drift).toBeGreaterThan(breeze(null).drift);
 });
 
+it('places all twelve street encounters inside their own section and clear of lamps', () => {
+  const seen = new Set<number>();
+  for (let i = 0; i < 18; i++)
+    for (const transition of [false, true])
+      for (let seed = 0; seed < 60; seed++) {
+        const { id, offset, width } = streetCast(i, transition, seed);
+        seen.add(id);
+        const boundary = plan.block - plan.buffer;
+        expect(offset - width / 2).toBeGreaterThan(transition ? boundary : 0);
+        expect(offset + width / 2).toBeLessThan(transition ? plan.block : boundary);
+        const pole = Math.round((offset - 22) / 360);
+        if (streetLamp(i * 18 + pole))
+          expect(Math.abs(offset - pole * 360 - 22)).toBeGreaterThan(width / 2 + 10);
+      }
+  expect(seen.size).toBe(plan.neighbors.length);
+});
 it('keeps the city sprite rectangles inside the shipped sheets and every clue drawable', () => {
   for (const name of [
     'county',
     'keepsakes',
     'waysides',
     'promenade',
+    'neighbors',
     'lamps',
     'greenways',
     'cameos',
