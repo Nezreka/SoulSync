@@ -2356,7 +2356,15 @@ class GamesLibrary:
             },
         }
 
-    def preview_import(self, source_folder: str | Path, system: str = "snes") -> dict:
+    def preview_import(
+        self,
+        source_folder: str | Path,
+        system: str = "snes",
+        *,
+        progress=None,
+        should_stop=None,
+        phase=None,
+    ) -> dict:
         """Read-only dry-run hash scan of a ROM folder before filing anything.
 
         Hashes every ROM/zip entry in ``source_folder`` against ``system``'s
@@ -2369,8 +2377,19 @@ class GamesLibrary:
 
         spec = get_system_spec(system)
         canonical_system = spec.code if spec is not None else system
+        if phase is not None:
+            phase("Preparing the catalog")
         self.ensure_system_dat(canonical_system)
-        results = scan_folder(self.db, source, canonical_system, exclusions=self.settings.scan_exclusions)
+        if phase is not None:
+            phase("Hashing and matching")
+        results = scan_folder(
+            self.db,
+            source,
+            canonical_system,
+            exclusions=self.settings.scan_exclusions,
+            progress=progress,
+            should_stop=should_stop,
+        )
         items: list[dict] = []
         counts = {
             "total": len(results),

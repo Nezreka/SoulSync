@@ -12,12 +12,13 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Button } from '@/components/form/form';
 import { PageFrame, PageHeader } from '@/components/page-header';
 import { Badge, Notice, Skeleton } from '@/components/primitives';
 
+import type { GamesScanJob } from '../-games.api';
 import type {
   GamesImportReport,
   GamesImportScanItem,
@@ -163,9 +164,31 @@ export function GamesImportPage() {
     queryFn: () => fetchGamesUnverifiedFiles(),
   });
 
+  // the scan runs on the server; this follows it (#2736)
+  const [scanJob, setScanJob] = useState<GamesScanJob | null>(null);
+  const scanAbort = useRef<AbortController | null>(null);
+  const scanStop = useRef<AbortController | null>(null);
+  // leaving the page stops following the scan; it keeps running on the server
+  useEffect(() => () => scanStop.current?.abort(), []);
   const scanMut = useMutation({
-    mutationFn: (override?: { folder: string; system: string; silent?: boolean }) =>
-      scanGamesImportFolder(override?.folder ?? activeFolder, override?.system ?? system),
+    mutationFn: (override?: { folder: string; system: string; silent?: boolean }) => {
+      scanStop.current?.abort();
+      const ctl = new AbortController();
+      const stop = new AbortController();
+      scanAbort.current = ctl;
+      scanStop.current = stop;
+      setScanJob(null);
+      return scanGamesImportFolder(override?.folder ?? activeFolder, override?.system ?? system, {
+        // opening the page joins a running scan or shows one that just finished
+        reuse: Boolean(override?.silent),
+        onProgress: (job) => {
+          if (!ctl.signal.aborted && !stop.signal.aborted) setScanJob(job);
+        },
+        signal: ctl.signal,
+        stop: stop.signal,
+      });
+    },
+    onSettled: () => setScanJob(null),
     onSuccess: (preview, vars) => {
       setScanPreview(preview);
       setImportReport(null);
@@ -558,6 +581,23 @@ export function GamesImportPage() {
           ) : null}
         </section>
 
+        {scanMut.isPending ? (
+          <Notice tone="info">
+            <span>
+              {scanJob
+                ? `${scanJob.phase}${
+                    scanJob.total
+                      ? `: ${scanJob.processed.toLocaleString()} of ${scanJob.total.toLocaleString()} files`
+                      : ''
+                  } · ${Math.round(scanJob.elapsed_s)}s`
+                : 'Starting the scan…'}{' '}
+              The scan keeps going if you leave this page; coming back picks it up.
+            </span>{' '}
+            <Button type="button" variant="secondary" onClick={() => scanAbort.current?.abort()}>
+              Cancel scan
+            </Button>
+          </Notice>
+        ) : null}
         {scanMut.isPending || importMut.isPending ? (
           <Skeleton style={{ height: 180, borderRadius: 12 }} />
         ) : null}

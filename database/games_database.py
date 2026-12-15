@@ -56,7 +56,8 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 # v12: game_downloads.cleared (a finished download cleared from the list; a
 #      failed check is kept cleared, not deleted: it's what stops that release
 #      being grabbed again).
-SCHEMA_VERSION = 12
+# v13: game_scan_cache (a scanned file's hashes while it's unchanged, #2735).
+SCHEMA_VERSION = 13
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
@@ -1202,6 +1203,35 @@ class GamesDatabase:
             ).rowcount
             conn.commit()
             return int(kept) + int(gone)
+
+    # ── scan hash cache (#2735) ─────────────────────────────────────────
+    def scan_cache_get(self, paths: list[str], system: str) -> dict[str, tuple[int, int, str]]:
+        """path -> (size, mtime_ns, payload) for the paths that have one"""
+        out: dict[str, tuple[int, int, str]] = {}
+        with self.connect() as conn:
+            for i in range(0, len(paths), 500):
+                chunk = paths[i:i + 500]
+                q = ",".join("?" for _ in chunk)
+                for r in conn.execute(
+                    f"SELECT path, size, mtime_ns, payload FROM game_scan_cache "
+                    f"WHERE system = ? AND path IN ({q})",
+                    (system, *chunk),
+                ):
+                    out[r["path"]] = (int(r["size"]), int(r["mtime_ns"]), r["payload"])
+        return out
+
+    def scan_cache_put(self, rows: list[tuple[str, str, int, int, str]]) -> None:
+        """(path, system, size, mtime_ns, payload) rows"""
+        if not rows:
+            return
+        with self.connect() as conn:
+            conn.executemany(
+                "INSERT INTO game_scan_cache (path, system, size, mtime_ns, payload) "
+                "VALUES (?, ?, ?, ?, ?) ON CONFLICT(path, system) DO UPDATE SET "
+                "size = excluded.size, mtime_ns = excluded.mtime_ns, payload = excluded.payload",
+                rows,
+            )
+            conn.commit()
 
     def close_interrupted_jobs(self, download_id: int | None = None) -> int:
         """'running' job rows nothing is running any more: a restart cut the

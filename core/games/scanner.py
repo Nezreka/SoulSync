@@ -9,7 +9,10 @@ markers and its relationship to the catalog, and reported as such.
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -175,18 +178,44 @@ def _identify_candidate(
     )
 
 
+class ScanCancelled(Exception):
+    """a scan stopped between files because it was cancelled (#2736)"""
+
+
+def _candidates_to_json(cands: list[HashedCandidate]) -> str:
+    return json.dumps([dataclasses.asdict(c) for c in cands])
+
+
+def _candidates_from_json(payload: str) -> list[HashedCandidate]:
+    out: list[HashedCandidate] = []
+    for d in json.loads(payload):
+        for k in ("hashes", "raw_hashes", "container_hashes"):
+            if d.get(k) is not None:
+                d[k] = RomHashes(**d[k])
+        out.append(HashedCandidate(**d))
+    return out
+
+
 def scan_folder(
     db: GamesDatabase,
     folder: str | Path,
     system: str = "snes",
     *,
     exclusions=None,
+    progress: Callable[[int, int], None] | None = None,
+    should_stop: Callable[[], bool] | None = None,
+    use_cache: bool = True,
 ) -> list[ScanResult]:
     """Walk a folder and identify/classify every ROM file in it.
 
     Results come back in walk order, one per hashable content (a zip
     with two roms in it produces two). Files that cannot be hashed at
     all are reported as unknown rather than dropped.
+
+    ``progress(done, total)`` is called after each file; ``should_stop()``
+    is checked between files and raises ``ScanCancelled``. A file whose
+    path, size and modified time are unchanged reuses its stored hashes
+    (#2735); matching against the catalog always runs fresh.
     """
     folder = Path(folder)
     if not folder.is_dir():
@@ -196,23 +225,55 @@ def scan_folder(
         raise ValueError(f"no catalog ingested for system {system!r} — ingest its DAT first")
     results: list[ScanResult] = []
     # media, manuals, NAS metadata and other non-ROM files are never opened
-    for path in iter_rom_files(folder, exclusions):
-        candidates, failures = hash_candidate(path, system)
+    paths = list(iter_rom_files(folder, exclusions))
+    total = len(paths)
+    cached = db.scan_cache_get([str(p) for p in paths], system) if use_cache else {}
+    fresh: list[tuple[str, str, int, int, str]] = []
+    hits = 0
+    for done, path in enumerate(paths, start=1):
+        if should_stop is not None and should_stop():
+            db.scan_cache_put(fresh)
+            raise ScanCancelled(f"cancelled after {done - 1} of {total} files")
+        try:
+            st = path.stat()
+        except OSError:
+            st = None
+        hit = cached.get(str(path))
+        candidates: list[HashedCandidate] | None = None
+        failures: list[tuple[str, str]] = []
+        if st is not None and hit is not None and hit[0] == st.st_size and hit[1] == st.st_mtime_ns:
+            try:
+                candidates = _candidates_from_json(hit[2])
+                hits += 1
+            except (TypeError, ValueError, KeyError):
+                candidates = None
+        if candidates is None:
+            candidates, failures = hash_candidate(path, system)
+            # a failed read or an unchecked disc is tried again next time
+            if st is not None and candidates and not failures and not any(c.unchecked for c in candidates):
+                fresh.append((str(path), system, st.st_size, st.st_mtime_ns, _candidates_to_json(candidates)))
+                if len(fresh) >= 200:
+                    db.scan_cache_put(fresh)
+                    fresh = []
         if not candidates and not failures:
             results.append(ScanResult(
                 path=path, entry_name=path.name, status=STATUS_UNKNOWN,
                 reason="file could not be read or hashed",
             ))
-            continue
-        for candidate in candidates:
-            results.append(_identify_candidate(db, system_id, path, candidate))
-        for entry_name, failure_reason in failures:
-            results.append(ScanResult(
-                path=path, entry_name=entry_name, status=STATUS_UNKNOWN,
-                reason=f"file could not be read or hashed: {failure_reason}",
-            ))
+        else:
+            for candidate in candidates:
+                results.append(_identify_candidate(db, system_id, path, candidate))
+            for entry_name, failure_reason in failures:
+                results.append(ScanResult(
+                    path=path, entry_name=entry_name, status=STATUS_UNKNOWN,
+                    reason=f"file could not be read or hashed: {failure_reason}",
+                ))
+        if progress is not None:
+            progress(done, total)
+    db.scan_cache_put(fresh)
     verified = sum(1 for r in results if r.status == STATUS_VERIFIED)
     logger.info(
-        "Scanned %s (%s): %d files, %d verified", folder, system, len(results), verified,
+        "Scanned %s (%s): %d files, %d verified, %d hashes reused",
+        folder, system, len(results), verified, hits,
     )
     return results

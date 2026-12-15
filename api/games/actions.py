@@ -132,6 +132,13 @@ def register_routes(bp):
             return jsonify({
                 "error": "a system is required — pick the system these roms belong to"
             }), 400
+        if body.get("background"):
+            # the page: a job it follows, so a long scan never times out
+            # (#2736). the same folder + system joins the running scan (#2737)
+            from core.games.scan_jobs import start_preview
+
+            job = start_preview(library, folder, system, reuse_done=bool(body.get("reuse")))
+            return jsonify(job.public(with_result=False)), 202
         try:
             preview = library.preview_import(folder, system)
         except ValueError as err:
@@ -140,6 +147,26 @@ def register_routes(bp):
             logger.exception("games import scan failed for %r", folder)
             return jsonify({"error": "scan failed"}), 500
         return jsonify(preview)
+
+    @bp.route("/import/scan/<job_id>", methods=["GET"])
+    @admin_only
+    def games_import_scan_job(job_id: str):
+        from core.games.scan_jobs import get_job
+
+        job = get_job(job_id)
+        if job is None:
+            return jsonify({"error": "that scan is gone (the server restarted): start it again"}), 404
+        return jsonify(job.public(with_result=job.status == "done"))
+
+    @bp.route("/import/scan/<job_id>/cancel", methods=["POST"])
+    @admin_only
+    def games_import_scan_cancel(job_id: str):
+        from core.games.scan_jobs import cancel_job
+
+        job = cancel_job(job_id)
+        if job is None:
+            return jsonify({"error": "no such scan"}), 404
+        return jsonify(job.public(with_result=False))
 
     @bp.route("/dats/sync", methods=["POST"])
     @admin_only

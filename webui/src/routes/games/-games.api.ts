@@ -242,13 +242,57 @@ export async function importGamesFolder(
   );
 }
 
+/** a preview scan running on the server (#2736) */
+export interface GamesScanJob {
+  job_id: string;
+  status: 'running' | 'done' | 'cancelled' | 'failed';
+  phase: string;
+  processed: number;
+  total: number | null;
+  elapsed_s: number;
+  error?: string | null;
+  preview?: GamesImportScanPreview;
+}
+
+/**
+ * Preview a folder as a background job and follow it to the end. A big
+ * collection can take many minutes; the page shows the job's progress and
+ * can cancel it, and the same folder + system joins a scan already running.
+ * `reuse` shows a scan that just finished again instead of redoing it.
+ */
 export async function scanGamesImportFolder(
   folder: string,
   system: string,
+  opts: {
+    reuse?: boolean;
+    onProgress?: (job: GamesScanJob) => void;
+    /** cancels the scan on the server */
+    signal?: AbortSignal;
+    /** only stops following it (leaving the page): the scan keeps going */
+    stop?: AbortSignal;
+  } = {},
 ): Promise<GamesImportScanPreview> {
-  return readJson<GamesImportScanPreview>(
-    apiClient.post('games/import/scan', { json: { folder, system }, timeout: 120_000 }),
+  let job = await readJson<GamesScanJob>(
+    apiClient.post('games/import/scan', {
+      json: { folder, system, background: true, reuse: Boolean(opts.reuse) },
+      timeout: 30_000,
+    }),
   );
+  for (;;) {
+    opts.onProgress?.(job);
+    if (job.status === 'done' && job.preview) return job.preview;
+    if (job.status === 'cancelled') throw new Error('Scan cancelled.');
+    if (job.status === 'failed') throw new Error(job.error || 'Folder scan failed.');
+    if (opts.signal?.aborted) {
+      await apiClient.post(`games/import/scan/${job.job_id}/cancel`).catch(() => undefined);
+      throw new Error('Scan cancelled.');
+    }
+    if (opts.stop?.aborted) throw new DOMException('stopped following the scan', 'AbortError');
+    await new Promise((r) => setTimeout(r, 1500));
+    job = await readJson<GamesScanJob>(
+      apiClient.get(`games/import/scan/${job.job_id}`, { timeout: 30_000 }),
+    );
+  }
 }
 
 export async function syncGamesDat(

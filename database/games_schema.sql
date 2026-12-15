@@ -376,3 +376,15 @@ CREATE TABLE IF NOT EXISTS game_permissions (
     can_join_coop       INTEGER NOT NULL DEFAULT 1,
     updated_at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+-- a scanned file's hashes while it's unchanged (#2735): a rescan of a big
+-- collection only reads what changed. matching against the catalog still
+-- runs every scan, so a newer DAT is always used
+CREATE TABLE IF NOT EXISTS game_scan_cache (
+    path     TEXT NOT NULL,
+    system   TEXT NOT NULL,
+    size     INTEGER NOT NULL,
+    mtime_ns INTEGER NOT NULL,
+    payload  TEXT NOT NULL,
+    PRIMARY KEY (path, system)
+);
