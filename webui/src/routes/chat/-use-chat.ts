@@ -9,6 +9,7 @@ import {
   msgKey,
   newestIn,
   plainMode,
+  type ChatCardMeta,
   type ChatFileMeta,
 } from './-chat.logic';
 import { mergeProtocol } from './-chat.protocol';
@@ -378,7 +379,10 @@ export function useChat(opts: UseChatOptions = {}) {
    * GIF, or a shared file (which carries its card facts, and never a reply).
    */
   const sendWith = useCallback(
-    (raw: string, opts: { composer: boolean; file?: ChatFileMeta | null }): boolean => {
+    (
+      raw: string,
+      opts: { composer: boolean; file?: ChatFileMeta | null; card?: ChatCardMeta | null },
+    ): boolean => {
       const s0 = stateRef.current;
       const s = opts.composer ? s0 : { ...s0, replyTo: null, editing: null };
       const text = raw.trim();
@@ -429,6 +433,7 @@ export function useChat(opts: UseChatOptions = {}) {
         avatar: avatarId(),
         badge: (store.get('chat_badge') ?? '').trim().slice(0, 24),
         file: opts.file ?? null,
+        card: opts.card ?? null,
       });
       // an edit changes a line already shown (the poll folds it in); anything
       // else shows straight away as ours, pending
@@ -445,6 +450,8 @@ export function useChat(opts: UseChatOptions = {}) {
             th: s.thread?.id,
             reply: plain ? undefined : (s.replyTo ?? undefined),
             file: plain ? undefined : (opts.file ?? undefined),
+            np: plain ? undefined : opts.card?.np,
+            want: plain ? undefined : opts.card?.want,
             _pending: true,
             _cid: cid,
           },
@@ -466,6 +473,27 @@ export function useChat(opts: UseChatOptions = {}) {
   const sendShared = useCallback(
     (text: string, file?: ChatFileMeta | null) => sendWith(text, { composer: false, file }),
     [sendWith],
+  );
+
+  /**
+   * a Now Playing or Wanted card into the open room. a card needs the
+   * SoulSync envelope: false (and nothing sent) in a DM or plain mode
+   */
+  const sendCard = useCallback(
+    (text: string, card: ChatCardMeta): boolean => {
+      const s = stateRef.current;
+      if (s.view?.kind !== 'room' || !s.canSend) return false;
+      const plain = plainMode({
+        isRoom: true,
+        ssOnly: ssOnlyRef.current,
+        channelled,
+        channel: s.channel,
+        thread: s.thread?.id ?? null,
+      });
+      if (plain) return false;
+      return sendWith(text, { composer: false, card });
+    },
+    [channelled, sendWith],
   );
 
   const retry = useCallback(
@@ -652,6 +680,7 @@ export function useChat(opts: UseChatOptions = {}) {
       loadOlder,
       send,
       sendShared,
+      sendCard,
       sendProtocol,
       retry,
       discard,
@@ -674,6 +703,7 @@ export function useChat(opts: UseChatOptions = {}) {
       loadOlder,
       send,
       sendShared,
+      sendCard,
       sendProtocol,
       retry,
       discard,

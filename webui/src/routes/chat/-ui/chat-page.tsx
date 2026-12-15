@@ -21,8 +21,18 @@ import {
   threadsFor,
   typingLine,
 } from '../-chat.logic';
+import {
+  nowPlayingMeta,
+  nowPlayingText,
+  safeArt,
+  wantedCard,
+  wantedItems,
+  type NowPlayingMeta,
+  type WantedItem,
+} from '../-chat.music';
 import { chatProtocol } from '../-chat.protocol';
 import { offerFiles, offerFrom, offerPayload, type ShareOffer } from '../-chat.share';
+import { availableCommands, SHRUG } from '../-chat.slash';
 import { problemShown, reconnecting } from '../-chat.store';
 import { store, useChat, type UseChatOptions } from '../-use-chat';
 import { ChatShareBrowser } from './chat-browse';
@@ -34,6 +44,7 @@ import { ChatSettings } from './chat-settings';
 import { ChatShareSheet } from './chat-share';
 import { uploadedMeta } from './chat-tools';
 import { ChatUserCard } from './chat-user-card';
+import { ChatWanted } from './chat-wanted';
 
 function toast(message: string, type: 'success' | 'error' | 'warning' | 'info' = 'success') {
   (globalThis as { showToast?: (m: string, t?: string) => void }).showToast?.(message, type);
@@ -54,6 +65,41 @@ function unreadPms(
   return convos.filter(
     (c) => c.hasUnAcknowledgedMessages || (c.unAcknowledgedMessageCount ?? 0) > 0,
   ).length;
+}
+
+/** the player's cover in the sidebar, when the track itself had none */
+function sidebarArt(): string {
+  const el = (document.getElementById('sidebar-album-art') ??
+    document.getElementById('np-album-art')) as HTMLImageElement | null;
+  const src = el?.src ?? '';
+  if (!src || src.endsWith('/trans2.png') || src.endsWith('/default-artwork.png')) return '';
+  return safeArt(src);
+}
+
+/** art (and length, album) found by name, once per track per page load */
+const artFound = new Map<string, Partial<NowPlayingMeta>>();
+async function probeArt(np: NowPlayingMeta, api: Pick<typeof chatApi, 'metaSearch'>) {
+  const key = `${np.a.toLowerCase().trim()}|||${np.t.toLowerCase().trim()}`;
+  let found = artFound.get(key);
+  if (!found) {
+    const q =
+      `${np.a !== 'Unknown Artist' ? `${np.a} ` : ''}${np.t !== 'Unknown Track' ? np.t : ''}`.trim();
+    if (!q) return;
+    try {
+      const best = wantedItems(await api.metaSearch(q, 'auto')).sort(
+        (a, b) => Number(b.type === 'track') - Number(a.type === 'track'),
+      )[0];
+      found = best
+        ? { img: safeArt(best.image_url), dur: best.duration_ms || 0, al: best.album }
+        : {};
+    } catch {
+      found = {};
+    }
+    artFound.set(key, found);
+  }
+  if (found.img) np.img = found.img;
+  if (!np.dur && found.dur) np.dur = found.dur;
+  if (!np.al && found.al) np.al = found.al;
 }
 
 export function ChatPage() {
@@ -90,6 +136,8 @@ export function ChatView(props: {
   const [closedCats, setClosedCats] = useState<Record<string, boolean>>({});
   const [cardUser, setCardUser] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // the Wanted drawer, with what /want already asked for
+  const [wanted, setWanted] = useState<{ q: string } | null>(null);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
   // whose shares are open in the browse drawer
   const [browseUser, setBrowseUser] = useState<string | null>(null);
@@ -336,6 +384,121 @@ export function ChatView(props: {
     channel: state.channel,
     thread: state.thread?.id ?? null,
   });
+  // cards ride the envelope: a room, sending allowed, not plain text
+  const cardsOk = isRoom && state.canSend && !plain;
+  const cardsOnly = (what: string) => {
+    toast(`${what} can only be posted in SoulSync rooms.`, 'warning');
+  };
+
+  const shareNowPlaying = async () => {
+    if (!cardsOk) {
+      cardsOnly('🎵 Now Playing cards');
+      return;
+    }
+    const w = window as unknown as {
+      __ssCurrentTrack?: Record<string, unknown>;
+      getCurrentTrack?: () => unknown;
+    };
+    const cur = (w.__ssCurrentTrack ?? w.getCurrentTrack?.() ?? null) as Record<
+      string,
+      unknown
+    > | null;
+    const audio = document.getElementById('audio-player') as HTMLAudioElement | null;
+    const np = nowPlayingMeta(cur, audio?.duration);
+    if (!np) {
+      toast('🎵 Nothing is playing in SoulSync. Start a track first!', 'info');
+      return;
+    }
+    if (!np.img) np.img = sidebarArt();
+    if (!np.img) await probeArt(np, shareApi);
+    if (actions.sendCard(nowPlayingText(np), { np: { ...np } })) {
+      toast('🎵 Shared Now Playing to chat!', 'success');
+    } else {
+      cardsOnly('🎵 Now Playing cards');
+    }
+  };
+
+  const postWanted = (item: WantedItem): boolean => {
+    const card = wantedCard(item);
+    if (!actions.sendCard(card.text, { want: card.want })) {
+      cardsOnly('🔍 Wanted cards');
+      return false;
+    }
+    toast('⭐ Posted Wanted card to chat!', 'success');
+    return true;
+  };
+
+  const openWanted = (query = '') => {
+    if (!cardsOk) {
+      cardsOnly('🔍 Wanted cards');
+      return;
+    }
+    setWanted({ q: query });
+  };
+
+  // the slash commands this view can run right now
+  const slashNames = new Set<string>();
+  if (state.canSend) {
+    if (isRoom) {
+      slashNames.add('browse').add('topic').add('shrug');
+      // the board only folds a moderator's pin: anyone else's would do nothing
+      if (isMod) slashNames.add('pin');
+      if (cardsOk) slashNames.add('np').add('want').add('iso').add('poll').add('gif');
+    }
+    slashNames.add('upload');
+  }
+  const slash = availableCommands(slashNames);
+
+  const runSlash = (cmd: string, arg: string): boolean | string => {
+    if (!slashNames.has(cmd)) return false;
+    switch (cmd) {
+      case 'np':
+        void shareNowPlaying();
+        return true;
+      case 'want':
+      case 'iso':
+        openWanted(arg);
+        return true;
+      case 'browse':
+        if (arg) setBrowseUser(arg.replace(/^@/, ''));
+        else toast('Say whose: /browse <user>', 'info');
+        return true;
+      case 'upload':
+        composer.current?.openPanel('attach');
+        return true;
+      case 'shrug':
+        return `${arg ? `${arg} ` : ''}${SHRUG}`;
+      case 'topic':
+        void actions
+          .sendProtocol({ k: 'topic.set', t: arg })
+          .then((ok) =>
+            toast(
+              !ok ? 'The topic was not set' : arg ? 'Topic set' : 'Topic cleared',
+              ok ? 'success' : 'error',
+            ),
+          );
+        return true;
+      case 'poll':
+        composer.current?.openPanel('poll', arg);
+        return true;
+      case 'gif':
+        composer.current?.openPanel('gif', arg);
+        return true;
+      case 'pin': {
+        // the newest line in what you're looking at (this channel or thread)
+        const last = [...view.shown].reverse().find((m) => m.username && !m._pending && !m._failed);
+        if (!last) {
+          toast('Nothing to pin yet', 'info');
+          return true;
+        }
+        handlers.onPin?.(last, fold.edits.get(shortKey(last))?.at(-1) ?? String(last.message ?? ''));
+        return true;
+      }
+      default:
+        return false;
+    }
+  };
+
   const placeholder = !state.view
     ? 'Message'
     : state.view.kind === 'pm'
@@ -476,6 +639,14 @@ export function ChatView(props: {
             setCardUser(null);
             setBrowseUser(n);
           }}
+        />
+      ) : null}
+      {wanted ? (
+        <ChatWanted
+          initial={wanted.q}
+          api={props.options?.api}
+          onClose={() => setWanted(null)}
+          onPost={postWanted}
         />
       ) : null}
       {settingsOpen ? (
@@ -935,6 +1106,10 @@ export function ChatView(props: {
                   ),
                 );
             }}
+            onNowPlaying={cardsOk ? () => void shareNowPlaying() : undefined}
+            onWanted={cardsOk ? () => openWanted() : undefined}
+            slash={slash}
+            onSlash={runSlash}
             onShareFile={(up, caption) => {
               const text = fileMessageText(up.url, caption);
               // a DM gets the link as plain text (PMs never carry the envelope)

@@ -175,10 +175,13 @@ export function PollCard({
 /** the composer's poll pop: a question, 2 to 8 options, a time limit, show voters */
 export function PollComposer({
   onStart,
+  initial = '',
 }: {
   onStart: (ev: NonNullable<ReturnType<typeof pollStartEvent>>) => void;
+  /** a question already asked (/poll <question>): the options get the focus */
+  initial?: string;
 }) {
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(() => initial.slice(0, 160));
   const [opts, setOpts] = useState<string[]>(['', '', '', '']);
   const [dur, setDur] = useState(0);
   const [sv, setSv] = useState(false);
@@ -192,7 +195,7 @@ export function PollComposer({
         placeholder="Ask the room something…"
         aria-label="Poll question"
         autoComplete="off"
-        autoFocus
+        autoFocus={!initial}
         value={q}
         onChange={(e) => setQ(e.target.value)}
       />
@@ -206,6 +209,7 @@ export function PollComposer({
             placeholder={i < 2 ? `Option ${i + 1}` : `Option ${i + 1} (optional)`}
             aria-label={`Option ${i + 1}`}
             autoComplete="off"
+            autoFocus={!!initial && i === 0}
             value={o}
             onChange={(e) => setOpts((all) => all.map((v, j) => (j === i ? e.target.value : v)))}
           />

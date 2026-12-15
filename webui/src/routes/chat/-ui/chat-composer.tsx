@@ -10,6 +10,7 @@ import {
 import type { ChatMediaApi, ChatUploaded } from '../-chat.api';
 
 import { mentionMatches, mentionQuery, shortcodeQuery } from '../-chat.logic';
+import { parseSlash, slashMatches, type SlashCommand } from '../-chat.slash';
 import styles from './chat-page.module.css';
 import { PollComposer } from './chat-poll';
 import {
@@ -28,6 +29,8 @@ export interface ChatComposerHandle {
   focus: () => void;
   /** put text in the box (edit) and the caret at its end */
   fill: (text: string) => void;
+  /** open one of the tool panels, a GIF search or poll question already typed */
+  openPanel: (panel: 'gif' | 'poll' | 'attach', seed?: string) => void;
 }
 
 export interface ChatComposerProps {
@@ -57,6 +60,14 @@ export interface ChatComposerProps {
   onStartPoll?: (ev: { k: 'poll.start'; [key: string]: unknown }) => void;
   /** a finished upload, to send as a file card with its caption */
   onShareFile?: (up: ChatUploaded, caption: string) => void;
+  /** share what's playing as a card (rooms, SoulSync format) */
+  onNowPlaying?: () => void;
+  /** post a Wanted card (rooms, SoulSync format) */
+  onWanted?: () => void;
+  /** the slash commands the page can run now */
+  slash?: readonly SlashCommand[];
+  /** run one: true when it was handled, a string to send instead, false when it isn't a command */
+  onSlash?: (cmd: string, arg: string) => boolean | string;
   mediaApi?: ChatMediaApi;
 }
 
@@ -82,6 +93,25 @@ function EmojiSuggestion({ name }: { name: string }) {
   );
 }
 
+/** one command in the list: the command, what it takes, what it does */
+function SlashSuggestion({ cmd }: { cmd: SlashCommand | undefined }) {
+  if (!cmd) return null;
+  return (
+    <>
+      <span className="chat-slash-cmd">
+        {cmd.c}
+        {cmd.a ? (
+          <>
+            {' '}
+            <i>{cmd.a}</i>
+          </>
+        ) : null}
+      </span>{' '}
+      <span className="chat-slash-desc">{cmd.d}</span>
+    </>
+  );
+}
+
 /** a draft per view, so switching channels or DMs never loses half a message */
 const drafts = new Map<string, string>();
 /** put words in a view's draft before opening it (a ready-made reply) */
@@ -97,12 +127,20 @@ export const ChatComposer = forwardRef<
   const [value, setValue] = useState(() => drafts.get(p.draftKey) ?? '');
   // one suggestion list: @names, or :shortcode: emoji (same keys, same look)
   const [pop, setPop] = useState<{
-    kind: 'mention' | 'emoji';
+    kind: 'mention' | 'emoji' | 'slash';
     start: number;
     names: string[];
     at: number;
   } | null>(null);
   const [panel, setPanel] = useState<'emoji' | 'gif' | 'attach' | 'poll' | null>(null);
+  // what /gif or /poll already typed, for the panel they open. a panel
+  // reads it once as it opens, so it's spent straight after
+  const [seed, setSeed] = useState('');
+  // a fresh panel each time a command opens one, even if it's already open
+  const [opened, setOpened] = useState(0);
+  useEffect(() => {
+    setSeed('');
+  }, [panel, opened]);
   const [upload, setUpload] = useState<File | null>(null);
 
   /** change the text at the caret and put the caret where it belongs */
@@ -138,6 +176,11 @@ export const ChatComposer = forwardRef<
         el.setSelectionRange(text.length, text.length);
       });
     },
+    openPanel: (name, text = '') => {
+      setSeed(text);
+      setOpened((n) => n + 1);
+      setPanel(name);
+    },
   }));
 
   // each view keeps its own draft
@@ -159,6 +202,11 @@ export const ChatComposer = forwardRef<
   }, [value]);
 
   const updatePop = (v: string, caret: number) => {
+    const sl = p.slash ? slashMatches(v, p.slash) : [];
+    if (sl.length) {
+      setPop({ kind: 'slash', start: 0, names: sl.map((c) => c.c), at: 0 });
+      return;
+    }
     const mq = mentionQuery(v, caret);
     if (mq) {
       const names = mentionMatches(p.users, mq.query, p.selfName);
@@ -175,7 +223,30 @@ export const ChatComposer = forwardRef<
     setPop(null);
   };
 
+  /** a command from the list: one that takes nothing runs, the rest wait for their words */
+  const pickSlash = (cmd: string) => {
+    setPop(null);
+    const meta = p.slash?.find((c) => c.c === cmd);
+    if (meta && !meta.a) {
+      setValue('');
+      p.onSlash?.(cmd.slice(1), '');
+      return;
+    }
+    const text = `${cmd} `;
+    setValue(text);
+    requestAnimationFrame(() => {
+      const el = input.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(text.length, text.length);
+    });
+  };
+
   const pick = (name: string) => {
+    if (pop?.kind === 'slash') {
+      pickSlash(name);
+      return;
+    }
     const el = input.current;
     if (!el || !pop) return;
     const caret = el.selectionStart ?? value.length;
@@ -198,6 +269,22 @@ export const ChatComposer = forwardRef<
 
   const submit = () => {
     if (!p.canSend || !value.trim()) return;
+    const sl = p.onSlash && !p.editing ? parseSlash(value) : null;
+    if (sl) {
+      const r = p.onSlash!(sl.cmd, sl.arg);
+      if (r === true) {
+        setValue('');
+        setPop(null);
+        return;
+      }
+      if (typeof r === 'string') {
+        if (p.onSend(r)) {
+          setValue('');
+          setPop(null);
+        }
+        return;
+      }
+    }
     if (p.onSend(value)) {
       setValue('');
       setPop(null);
@@ -328,7 +415,9 @@ export const ChatComposer = forwardRef<
           <div
             className={styles.mentionPop}
             role="listbox"
-            aria-label={pop.kind === 'emoji' ? 'Emoji' : 'Mention someone'}
+            aria-label={
+              pop.kind === 'emoji' ? 'Emoji' : pop.kind === 'slash' ? 'Commands' : 'Mention someone'
+            }
           >
             {pop.names.map((n, i) => (
               <button
@@ -342,7 +431,13 @@ export const ChatComposer = forwardRef<
                   pick(n);
                 }}
               >
-                {pop.kind === 'emoji' ? <EmojiSuggestion name={n} /> : `@${n}`}
+                {pop.kind === 'emoji' ? (
+                  <EmojiSuggestion name={n} />
+                ) : pop.kind === 'slash' ? (
+                  <SlashSuggestion cmd={p.slash?.find((c) => c.c === n)} />
+                ) : (
+                  `@${n}`
+                )}
               </button>
             ))}
           </div>
@@ -358,7 +453,9 @@ export const ChatComposer = forwardRef<
         ) : null}
         {panel === 'gif' && p.onSendGif ? (
           <GifPicker
+            key={opened}
             api={p.mediaApi}
+            initial={seed}
             onSend={(url) => {
               setPanel(null);
               p.onSendGif!(url);
@@ -367,6 +464,8 @@ export const ChatComposer = forwardRef<
         ) : null}
         {panel === 'poll' && p.onStartPoll ? (
           <PollComposer
+            key={opened}
+            initial={seed}
             onStart={(ev) => {
               setPanel(null);
               p.onStartPoll!(ev);
@@ -403,6 +502,52 @@ export const ChatComposer = forwardRef<
             onKeyDown={onKeyDown}
             onBlur={() => setTimeout(() => setPop(null), 120)}
           />
+          {p.canSend && p.onNowPlaying ? (
+            <button
+              type="button"
+              className="chat-tbtn chat-tbtn--side chat-tbtn--np"
+              title="Share what you're playing (/np)"
+              aria-label="Share what you're playing"
+              onClick={p.onNowPlaying}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M9 18V5l12-2v13" />
+                <circle cx="6" cy="18" r="3" />
+                <circle cx="18" cy="16" r="3" />
+              </svg>
+            </button>
+          ) : null}
+          {p.canSend && p.onWanted ? (
+            <button
+              type="button"
+              className="chat-tbtn chat-tbtn--side chat-tbtn--want"
+              title="In Search Of: post a Wanted card (/want)"
+              aria-label="Post a Wanted card"
+              onClick={p.onWanted}
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="11" cy="11" r="8" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                <path d="M11 8v6M8 11h6" />
+              </svg>
+            </button>
+          ) : null}
           {p.canSend ? (
             <button
               type="button"

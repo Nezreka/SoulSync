@@ -569,6 +569,16 @@ export interface RoomSendPayload {
   badge?: string;
   /** a shared file: the card's facts (the url is the message text) */
   file?: ChatFileMeta;
+  /** a Now Playing card (core/chat_codec.py np_of) */
+  np?: Record<string, unknown>;
+  /** a Wanted card (core/chat_codec.py want_of) */
+  want?: Record<string, unknown>;
+}
+
+/** a music card riding the envelope: one of these, never both */
+export interface ChatCardMeta {
+  np?: Record<string, unknown>;
+  want?: Record<string, unknown>;
 }
 
 /** what a file card carries on the envelope (api/chat.py file_of) */
@@ -597,6 +607,7 @@ export function buildRoomPayload(opts: {
   avatar: number;
   badge: string;
   file?: ChatFileMeta | null;
+  card?: ChatCardMeta | null;
 }): RoomSendPayload {
   const p: RoomSendPayload = { message: opts.text, room: opts.room };
   if (opts.plain) {
@@ -615,6 +626,8 @@ export function buildRoomPayload(opts: {
   if (opts.replyTo) p.reply = opts.replyTo;
   if (opts.editKey) p.edit = opts.editKey;
   if (opts.file) p.file = opts.file;
+  if (opts.card?.np) p.np = opts.card.np;
+  if (opts.card?.want) p.want = opts.card.want;
   return p;
 }
 

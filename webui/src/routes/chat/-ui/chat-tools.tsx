@@ -233,11 +233,14 @@ export function EmojiPicker({
 export function GifPicker({
   api = chatMediaApi,
   onSend,
+  initial = '',
 }: {
   api?: ChatMediaApi;
   onSend: (url: string) => void;
+  /** a search already typed (/gif <search>) */
+  initial?: string;
 }) {
-  const [q, setQ] = useState('');
+  const [q, setQ] = useState(initial);
   const [state, setState] = useState<{
     q: string;
     gifs: { url: string; preview: string }[] | null;

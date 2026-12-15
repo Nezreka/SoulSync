@@ -62,6 +62,7 @@ function fakeApi() {
     shares: vi.fn(async () => ({ directories: [] })),
     settings: vi.fn(async () => ({})),
     saveSettings: vi.fn(async () => ({ ok: true })),
+    metaSearch: vi.fn(async () => ({})),
   };
   return api;
 }

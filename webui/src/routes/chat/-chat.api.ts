@@ -139,6 +139,15 @@ export const chatApi = {
       apiClient.post(`chat/user/${encodeURIComponent(user)}/download`, { json: { files } }),
       'Could not queue shared download',
     ),
+  /** metadata search for a Wanted card (the app's enhanced search; one source, or all) */
+  metaSearch: (query: string, source: string) =>
+    call<Record<string, unknown>>(
+      apiClient.post('enhanced-search', {
+        json: source && source !== 'auto' ? { query, source } : { query },
+        timeout: 30_000,
+      }),
+      'Search failed',
+    ),
   /** the cog's settings (server-wide; saving is admin only) */
   settings: () =>
     call<import('./-chat.settings').ChatSettingsBody>(
