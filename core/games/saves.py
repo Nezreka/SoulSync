@@ -454,7 +454,7 @@ class GamesSaveManager:
         """Games with server-side saves or parked/resume states for Continue Playing shelf."""
         with self.db.connect() as conn:
             rows = conn.execute(
-                "SELECT g.id AS game_id, g.name AS game_name, s.code AS system, "
+                "SELECT g.id AS game_id, COALESCE(g.disc_set, g.name) AS game_name, s.code AS system, "
                 "MAX(COALESCE(st.created_at, sv.updated_at)) AS last_played_at, "
                 "MAX(CASE WHEN st.kind = 'instant_resume' THEN 1 ELSE 0 END) AS has_instant_resume, "
                 "MAX(CASE WHEN sv.id IS NOT NULL THEN 1 ELSE 0 END) AS has_sram "

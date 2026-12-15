@@ -827,3 +827,40 @@
     display: none;
   }
 }
+
+/* a multi-disc game's discs on its page: one card each, in or missing */
+.discRow {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(calc(var(--u) * 9), 1fr));
+  gap: calc(var(--u) * 0.8);
+}
+
+.discCard {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--u) * 0.35);
+  padding: calc(var(--u) * 1);
+  border: 1px solid var(--pl-line);
+  border-radius: var(--radius-card);
+  background: var(--elev-a04);
+  color: var(--pl-text-3);
+}
+
+.discCard b {
+  color: var(--pl-text);
+  font-size: calc(var(--u) * 1);
+}
+
+.discCard span {
+  font-size: calc(var(--u) * 0.78);
+}
+
+.discCard[data-owned='true'] {
+  color: var(--accent-light);
+}
+
+.discHint {
+  margin: calc(var(--u) * 0.7) 0 0;
+  color: var(--pl-text-3);
+  font-size: calc(var(--u) * 0.8);
+}

@@ -208,7 +208,17 @@ function PlayerGameDetailPage() {
           <div className={k.badges}>
             {d.age_rating ? <Badge>{d.age_rating}</Badge> : null}
             {d.coop ? <Badge tone="yes">Co-op</Badge> : null}
-            {d.owned ? <Badge tone="yes">In your library</Badge> : <Badge>Not owned</Badge>}
+            {d.owned ? (
+              <Badge tone="yes">
+                {(d.disc_count ?? 0) > 1
+                  ? `In your library · ${d.disc_count} discs`
+                  : 'In your library'}
+              </Badge>
+            ) : (d.disc_count ?? 0) > 1 && (d.discs_owned ?? 0) > 0 ? (
+              <Badge>{`${d.discs_owned} of ${d.disc_count} discs`}</Badge>
+            ) : (
+              <Badge>Not owned</Badge>
+            )}
             {hasResume ? <Badge tone="yes">Saved on your profile</Badge> : null}
             {(d.genres ?? []).slice(0, 3).map((gn) => (
               <Badge key={gn}>{gn}</Badge>
@@ -331,6 +341,40 @@ function PlayerGameDetailPage() {
                   ) : null}
                 </div>
               </div>
+            ) : null}
+
+            {/* a multi-disc game is one game: its discs, each in or still missing */}
+            {(d.discs?.length ?? 0) > 1 ? (
+              <Section title={`Discs · ${d.discs_owned ?? 0} of ${d.disc_count} in your library`}>
+                <div className={g.discRow}>
+                  {d.discs!.map((disc) => (
+                    <div
+                      key={disc.game_id}
+                      className={g.discCard}
+                      data-owned={disc.owned ? 'true' : undefined}
+                    >
+                      <svg
+                        width="28"
+                        height="28"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.6"
+                        aria-hidden="true"
+                      >
+                        <circle cx="12" cy="12" r="9" />
+                        <circle cx="12" cy="12" r="2.5" />
+                      </svg>
+                      <b>Disc {disc.number}</b>
+                      <span>{disc.owned ? 'In your library' : 'Missing'}</span>
+                    </div>
+                  ))}
+                </div>
+                <p className={g.discHint}>
+                  All discs load together: swap with Next disc on the play screen when the game
+                  asks.
+                </p>
+              </Section>
             ) : null}
 
             {/* Per-profile saves, save states & backups */}
