@@ -545,24 +545,41 @@ def _apply(library, preview: MigrationJob, job: MigrationJob, options: dict, mod
         try:
             priority = field_state.read_priority(conn)
             in_batch, batch_started = 0, time.monotonic()
+            batch: list[tuple[Entry, bool]] = []
             for row in matched:
                 if job.cancel.is_set():
                     break
                 gid = int(row["game_id"])
                 entry: Entry = row["entry"]
+                if _needs_io(row, media_mode) and conn.in_transaction:
+                    # downloads and copies run outside any write transaction
+                    conn.commit()
+                    batch, in_batch, batch_started = [], 0, time.monotonic()
+                prepared = _prepare_media(conn, db, row, gid, source, kinds_wanted, media_mode, root_ids,
+                                          art_cache, priority, out)
                 if not conn.in_transaction:
                     conn.execute("BEGIN")
                 conn.execute("SAVEPOINT row")
                 try:
                     wrote = _apply_row(conn, db, row, entry, gid, source, fields_wanted, kinds_wanted,
-                                       media_mode, replace, overrides, root_ids, art_cache, priority, out)
+                                       replace, overrides, prepared, priority, out)
                     conn.execute("RELEASE SAVEPOINT row")
+                    batch.append((entry, wrote))
                 except Exception as err:  # noqa: BLE001 - one record never stops the rest
-                    conn.execute("ROLLBACK TO SAVEPOINT row")
-                    conn.execute("RELEASE SAVEPOINT row")
                     logger.warning("metadata import of %s failed: %s", entry_key(entry), type(err).__name__)
                     out["errors"].append(f"{entry.rel_path}: {type(err).__name__}")
                     wrote = False
+                    if conn.in_transaction:
+                        conn.execute("ROLLBACK TO SAVEPOINT row")
+                        conn.execute("RELEASE SAVEPOINT row")
+                    else:
+                        # sqlite rolled the whole transaction back itself (a
+                        # full disk, an I/O error): the batch's earlier records
+                        # went with it. say so, and go on with a fresh one
+                        for lost, lost_wrote in batch:
+                            out["errors"].append(f"{lost.rel_path}: rolled back with the batch")
+                            out["games"] -= 1 if lost_wrote else 0
+                        batch, in_batch, batch_started = [], 0, time.monotonic()
                 out["games"] += 1 if wrote else 0
                 job.processed += 1
                 in_batch += 1
@@ -570,7 +587,7 @@ def _apply(library, preview: MigrationJob, job: MigrationJob, options: dict, mod
                 # slow: other writers never wait long on the lock
                 if in_batch >= 500 or time.monotonic() - batch_started > 2.0:
                     conn.commit()
-                    in_batch, batch_started = 0, time.monotonic()
+                    batch, in_batch, batch_started = [], 0, time.monotonic()
             conn.commit()
         finally:
             conn.close()
@@ -597,8 +614,10 @@ def _apply(library, preview: MigrationJob, job: MigrationJob, options: dict, mod
 
 
 def _apply_row(conn, db, row, entry: Entry, gid: int, source: str, fields_wanted, kinds_wanted,
-               media_mode, replace, overrides, root_ids, art_cache, priority, out) -> bool:
-    """one matched record, on the batch's connection (the caller commits)"""
+               replace, overrides, prepared, priority, out) -> bool:
+    """one matched record, on the batch's connection (the caller commits).
+    only database writes happen here: the record's media was fetched or
+    copied before the transaction (``_prepare_media``)"""
     from database.games_database import upsert_metadata_in
 
     fields = {f: v for f, v in entry.fields.items() if f in fields_wanted}
@@ -632,7 +651,7 @@ def _apply_row(conn, db, row, entry: Entry, gid: int, source: str, fields_wanted
         ):
             out["media_skipped"] += 1
             continue
-        local = _store_media(conn, db, kind, check, media_mode, root_ids, art_cache)
+        local = _record_media(conn, prepared.get(kind))
         if local is None:
             out["media_skipped"] += 1
             continue
@@ -675,31 +694,74 @@ def _settle_state(conn, gid: int) -> None:
     )
 
 
-def _store_media(conn, db, kind: str, check: dict, media_mode: str, root_ids: dict, art_cache) -> str | None:
-    """the game_art local_path for one checked media file"""
+def _media_to_write(conn, row, gid: int, source: str, kinds_wanted, priority) -> list[str]:
+    """the kinds this record would write: found, not locked, not held by a
+    better source (reads only)"""
+    locked = {k for k in kinds_wanted if field_state.art_locked(conn, gid, k)}
+    have = {r[0]: r[1] for r in conn.execute("SELECT kind, source FROM game_art WHERE game_id = ?", (gid,))}
+    out = []
+    for kind in kinds_wanted:
+        check = (row.get("media") or {}).get(kind)
+        if not check or check["status"] != media_refs.STATUS_OK or kind in locked:
+            continue
+        held = have.get(kind)
+        if held is not None and held != source and (
+            field_state.art_rank(held, priority) <= field_state.art_rank(source, priority)
+        ):
+            continue
+        out.append(kind)
+    return out
+
+
+def _needs_io(row, media_mode: str) -> bool:
+    media = row.get("media") or {}
+    return media_mode == MEDIA_COPY or any(c.get("url") for c in media.values())
+
+
+def _prepare_media(conn, db, row, gid: int, source: str, kinds_wanted, media_mode: str, root_ids: dict,
+                   art_cache, priority, out) -> dict:
+    """fetch (RomM) or copy (copy mode) this record's media with NO write
+    transaction open: a slow NAS or a 20 s download never holds the
+    database's write lock. returns kind -> what to record"""
     from pathlib import Path
 
-    if check.get("url"):
-        if kind in ("video", "manual"):
-            return None
-        path = art_cache.fetch(check["url"], follow_redirects=False)
-        return str(path) if path else None
-    root_path = check.get("root")
-    rel = check.get("rel")
-    if not root_path or not rel:
+    prepared: dict = {}
+    for kind in _media_to_write(conn, row, gid, source, kinds_wanted, priority):
+        check = row["media"][kind]
+        try:
+            if check.get("url"):
+                if kind in ("video", "manual"):
+                    continue
+                path = art_cache.fetch(check["url"], follow_redirects=False)
+                if path:
+                    prepared[kind] = ("path", str(path))
+                continue
+            root_path, rel = check.get("root"), check.get("rel")
+            if not root_path or not rel:
+                continue
+            target = media_refs.resolve(root_path, rel)
+            if target is None:
+                continue
+            if media_mode == MEDIA_COPY:
+                # every kind into soulsync's own media folder beside the games
+                # db (the data volume in Docker), content addressed
+                prepared[kind] = ("ref", media_refs.MANAGED,
+                                  media_refs.copy_into_managed(Path(target), kind, db), kind)
+            elif root_ids.get(root_path):
+                prepared[kind] = ("ref", root_ids[root_path], rel, kind)
+        except Exception as err:  # noqa: BLE001 - one file never stops the record
+            logger.warning("media %s for game %s couldn't be brought in: %s", kind, gid, type(err).__name__)
+    return prepared
+
+
+def _record_media(conn, prepared) -> str | None:
+    """the game_art local_path for a prepared media file (database only)"""
+    if not prepared:
         return None
-    target = media_refs.resolve(root_path, rel)
-    if target is None:
-        return None
-    if media_mode == MEDIA_COPY:
-        # every kind into soulsync's own media folder beside the games db
-        # (the data volume in Docker), content addressed
-        managed_rel = media_refs.copy_into_managed(Path(target), kind, db)
-        return media_refs.record_ref(conn, media_refs.MANAGED, managed_rel, kind, media_refs.STATUS_OK)
-    rid = root_ids.get(root_path)
-    if rid is None:
-        return None
-    return media_refs.record_ref(conn, rid, rel, kind, media_refs.STATUS_OK)
+    if prepared[0] == "path":
+        return prepared[1]
+    _tag, root, rel, kind = prepared
+    return media_refs.record_ref(conn, root, rel, kind, media_refs.STATUS_OK)
 
 
 # ── the whole library, outside a migration ──────────────────────────────

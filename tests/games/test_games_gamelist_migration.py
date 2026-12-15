@@ -706,3 +706,82 @@ def test_one_bad_record_does_not_undo_the_batch(env, monkeypatch) -> None:
     assert library.db.get_metadata(games["Alpha Quest (USA)"])["summary"] == "The first quest."
     # the failed record left nothing half written
     assert (library.db.get_metadata(games["Gamma Kart (Japan)"]) or {}).get("summary") is None
+
+
+def _write_lock_free(db_path) -> bool:
+    """can another connection take the write lock right now"""
+    import sqlite3
+
+    probe = sqlite3.connect(str(db_path), timeout=0)
+    try:
+        probe.execute("BEGIN IMMEDIATE")
+        probe.rollback()
+        return True
+    except sqlite3.OperationalError:
+        return False
+    finally:
+        probe.close()
+
+
+def test_copies_happen_outside_any_write_transaction(env, monkeypatch) -> None:
+    library, root = env
+    seen = []
+    real = media_refs.copy_into_managed
+
+    def probing(src, kind, db=None):
+        seen.append(_write_lock_free(library.db.database_path))
+        return real(src, kind, db)
+
+    monkeypatch.setattr(media_refs, "copy_into_managed", probing)
+    # Gamma's picture exists too: its copy comes after Alpha's writes
+    (root / "roms" / "snes" / "images" / "Gamma-missing.png").write_bytes(PNG_BYTES)
+    job = _preview(library, root)
+    res = migration.start_apply(library, job.id, {"mode": "import_only", "media_mode": "copy"}, sync=True).result
+    assert res["media_added"] == 6 and len(seen) == 6 and all(seen)
+
+
+def test_a_transaction_sqlite_rolled_back_itself_is_survived(env, monkeypatch) -> None:
+    """a full disk makes sqlite roll the whole transaction back: the record
+    that hit it (and any earlier one in the batch) is reported, the rest go on"""
+    import sqlite3
+
+    library, root = env
+    games = _games(library)
+    job = _preview(library, root)
+    real = migration._settle_state
+
+    def disk_full(conn, gid):
+        if gid == games["Alpha Quest (USA)"]:
+            conn.rollback()  # what sqlite does on SQLITE_FULL
+            raise sqlite3.OperationalError("database or disk is full")
+        return real(conn, gid)
+
+    monkeypatch.setattr(migration, "_settle_state", disk_full)
+    out = migration.start_apply(library, job.id, {"mode": "import_only"}, sync=True)
+    assert out.status == "done"
+    res = out.result
+    assert any("Alpha" in e and "OperationalError" in e for e in res["errors"])
+    assert res["games"] == 1
+    assert library.db.get_metadata(games["Gamma Kart (Japan)"])["summary"] == "Karts."
+    assert (library.db.get_metadata(games["Alpha Quest (USA)"]) or {}).get("summary") is None
+
+
+def test_an_earlier_record_lost_with_the_batch_is_reported(env, monkeypatch) -> None:
+    import sqlite3
+
+    library, root = env
+    games = _games(library)
+    job = _preview(library, root)
+    real = migration._settle_state
+
+    def disk_full(conn, gid):
+        if gid == games["Gamma Kart (Japan)"]:
+            conn.rollback()
+            raise sqlite3.OperationalError("database or disk is full")
+        return real(conn, gid)
+
+    monkeypatch.setattr(migration, "_settle_state", disk_full)
+    res = migration.start_apply(library, job.id, {"mode": "import_only"}, sync=True).result
+    # Alpha was in the same transaction: it's gone too, and says so
+    assert any("rolled back with the batch" in e for e in res["errors"])
+    assert res["games"] == 0

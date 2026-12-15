@@ -300,3 +300,41 @@ def test_a_server_that_repeats_a_page_is_stopped(monkeypatch) -> None:
 def test_any_password_round_trips_exactly(secret) -> None:
     stored = vault.encrypt(secret)
     assert stored != secret and vault.decrypt(stored) == secret
+
+
+def test_romm_artwork_downloads_outside_any_write_transaction(
+    library: GamesLibrary, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+
+    from core.games.artcache import GamesArtCache
+
+    library._art_cache_dir = tmp_path / "art"
+    romm_lib = tmp_path / "romm-library"
+    (romm_lib / "snes" / "roms").mkdir(parents=True)
+    (romm_lib / "snes" / "roms" / "Alpha Quest (USA).sfc").write_bytes(rom_bytes_for("Alpha Quest (USA)"))
+    (romm_lib / "snes" / "roms" / "Gamma Kart (Japan).sfc").write_bytes(rom_bytes_for("Gamma Kart (Japan)"))
+    index_collection(library, romm_lib)
+    http = _http([_rom(1, "Alpha Quest (USA).sfc", name="Alpha Quest", summary="s"),
+                  _rom(2, "Gamma Kart (Japan).sfc", name="Gamma Kart", summary="g")])
+    romm.save_config(library.db, {"url": BASE, "username": "admin", "password": PASSWORD,
+                                  "library_path": str(romm_lib)})
+    free = []
+    real = GamesArtCache.fetch
+
+    def probing(self, url, **kw):
+        probe = sqlite3.connect(str(library.db.database_path), timeout=0)
+        try:
+            probe.execute("BEGIN IMMEDIATE")
+            probe.rollback()
+            free.append(True)
+        except sqlite3.OperationalError:
+            free.append(False)
+        finally:
+            probe.close()
+        return real(self, url, **kw)
+
+    monkeypatch.setattr(GamesArtCache, "fetch", probing)
+    job = migration.start_preview(library, {"source": "romm", "platforms": [{"id": 4}]}, sync=True, http=http)
+    res = migration.start_apply(library, job.id, {"mode": "import_only"}, sync=True, http=http).result
+    assert res["media_added"] == 6 and len(free) == 6 and all(free)
