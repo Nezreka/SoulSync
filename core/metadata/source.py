@@ -2022,6 +2022,16 @@ def _apply_metadata_reference(metadata: dict, reference: dict) -> None:
     hand_set = set(reference.get('_manual_fields') or {}) & {'track_artist', 'artists_list'}
     keep_import_artists = bool(ref_artists) and not hand_set and _names_cover(
         metadata.get('_artists_list') or [], ref_artists)
+    # a row that only knows the album artist (an album download's track list
+    # that named no artist per song) is no word on who sings this one: the
+    # import's own credit for the song stays ("Jodi Benson; Disney" on the
+    # Little Mermaid soundtrack, not "Alan Menken", #2785)
+    if not keep_import_artists and not hand_set and ref_artists and reference.get('artist_name') \
+            and metadata.get('_artists_list'):
+        from core.library2.artist_id_names import names_agree
+        if all(names_agree(a, reference['artist_name']) for a in ref_artists) and not any(
+                names_agree(a, reference['artist_name']) for a in metadata['_artists_list']):
+            keep_import_artists = True
     for key, ref_key in (('title', 'title'), ('artist', 'track_artist'), ('album', 'album_title'),
                          ('album_artist', 'artist_name')):
         if key == 'artist' and keep_import_artists:
