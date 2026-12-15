@@ -440,14 +440,16 @@ function _tdRenderActions(d: TrackDetailPayload, taskId: string, kind: string): 
     }
     window.openDownloadTaskInspector(taskId, { name: d.title, artist: d.artist, album: d.album });
   };
+  // a member can't retry a task (403): no action rather than a refusal
+  const maySearch = window.canSearchDownloadTask?.() ?? true;
   if (kind === 'quarantined') {
     add(
       '✓ Accept & Import',
       'td-action-primary',
       (e) => void _tdAccept(e.currentTarget as HTMLButtonElement, d.quarantine_entry_id, taskId),
     );
-    add('🔍 Interactive Search', 'td-action-secondary', search);
-  } else if (kind === 'failed' || kind === 'not_found') {
+    if (maySearch) add('🔍 Interactive Search', 'td-action-secondary', search);
+  } else if ((kind === 'failed' || kind === 'not_found') && maySearch) {
     add('🔍 Interactive Search', 'td-action-secondary', search);
   }
   // completed / in_progress: no destructive actions - the player + info is it.

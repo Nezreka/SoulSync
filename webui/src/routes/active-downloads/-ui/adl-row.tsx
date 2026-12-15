@@ -1,6 +1,9 @@
 import { useRef, useState } from 'react';
 
-import { openDownloadTaskSearch } from '@/routes/library/-ui/interactive-search-host';
+import {
+  canSearchDownloadTask,
+  openDownloadTaskSearch,
+} from '@/routes/library/-ui/interactive-search-host';
 
 import type { AdlDownload, AdlTaskDetail } from '../-adl.types';
 import type { DlFact } from './dl-parts';
@@ -344,6 +347,7 @@ export function AdlRow({
   // track: it's grabbed again from search, never from the inspector
   const canSearch =
     canInspect &&
+    canSearchDownloadTask() &&
     (dl.status === 'failed' || dl.status === 'not_found') &&
     !dl.is_persistent_history &&
     !dl.release_pick;

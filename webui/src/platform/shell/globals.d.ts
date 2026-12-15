@@ -107,6 +107,8 @@ declare global {
       taskId: string,
       track: { name?: string; artist?: string; album?: string },
     ) => void;
+    /** Whether this profile may search for (and retry) a failed download. */
+    canSearchDownloadTask?: () => boolean;
     /**
      * The wishlist download flow. Cannot move to React: it reads
      * `activeDownloadProcesses` and `WishlistModalState`, both module-scoped in

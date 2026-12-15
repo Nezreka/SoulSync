@@ -92,7 +92,7 @@ export interface RejectedSummary {
  * A manual pick skips AcoustID (and, for quality, the quality guard) but never
  * the integrity check, and the download worker skips blacklisted sources.
  */
-export function overrideBlockedReason(row: InspectorCandidate): string | null {
+export function overrideBlockedReason(row: { decision?: CandidateDecision | null }): string | null {
   switch (row.decision?.code) {
     case 'preview':
       return 'The file check after download rejects preview clips.';

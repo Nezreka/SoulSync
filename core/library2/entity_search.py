@@ -99,6 +99,27 @@ def entity_search_target(lib2_context: Mapping[str, Any]) -> Dict[str, Any]:
     return target
 
 
+def same_artist(typed: Any, artist_name: Any, artists: Iterable[Any] = ()) -> bool:
+    """Is ``typed`` the song's own artist? The window shows every credited
+    artist joined ("Mazzy Star, Hope Sandoval"), so that, the first artist
+    alone, and blank all count as unchanged (#2751)."""
+    typed = str(typed or "").strip()
+    if not typed:
+        return True
+    names = [str(a or "").strip() for a in artists if str(a or "").strip()]
+    return typed in {str(artist_name or "").strip(), ", ".join(names)} or (
+        len(names) == 1 and typed == names[0])
+
+
+def edit_fields(lib2_context: Mapping[str, Any]) -> Dict[str, str]:
+    """The title and artist the window's Edit search starts from: the row's
+    own, every credited artist joined. A retype is only what differs."""
+    names = [str(a or "").strip() for a in (lib2_context.get("track_artists")
+                                             or [lib2_context.get("artist_name")])]
+    return {"name": str(lib2_context.get("track_title") or ""),
+            "artist": ", ".join(n for n in names if n)}
+
+
 def typed_search_context(lib2_context: Mapping[str, Any], name: Any = None,
                          artist: Any = None) -> Mapping[str, Any]:
     """A track search with the title/artist someone typed over the song's own
@@ -108,9 +129,8 @@ def typed_search_context(lib2_context: Mapping[str, Any], name: Any = None,
     name = str(name or "").strip()
     artist = str(artist or "").strip()
     new_name = bool(name) and name != (lib2_context.get("track_title") or "")
-    current_artists = list(lib2_context.get("track_artists") or [lib2_context.get("artist_name")])
-    new_artist = bool(artist) and artist != ", ".join(a for a in current_artists if a) \
-        and artist != (lib2_context.get("artist_name") or "")
+    new_artist = not same_artist(artist, lib2_context.get("artist_name"),
+                                 lib2_context.get("track_artists") or ())
     if not new_name and not new_artist:
         return lib2_context
     out = dict(lib2_context)
@@ -132,6 +152,29 @@ def _album_credits(db, lib2_context: Mapping[str, Any]) -> List[str]:
     return [name for name in dict.fromkeys(names) if name]
 
 
+def _refuse_blocked(db, row, decision):
+    """A file the download worker would skip is a rejection whatever the
+    judge said: one you blacklisted, or one that failed import before (the
+    candidate inspector's rule, core/downloads/candidate_pool.py). The window
+    refuses to override either (#2751)."""
+    if not decision.accepted:
+        return decision
+    from core.downloads.candidate_pool import _safe_blacklisted, _safe_failed_blocked
+    from core.downloads.decisions import reject
+    username = getattr(row, "username", "") or ""
+    filename = getattr(row, "filename", "") or ""
+    if db is not None and _safe_blacklisted(db.is_blacklisted, username, filename):
+        return reject("blacklisted", "you blacklisted this file", decision.score)
+
+    def failed_before(candidate):
+        from core.downloads.failed_blocklist import is_candidate_blocked
+        return is_candidate_blocked(db, candidate, getattr(candidate, "source", "") or "")
+
+    if db is not None and _safe_failed_blocked(failed_before, row):
+        return reject("blacklisted", "this file failed import before", decision.score)
+    return decision
+
+
 def judge_results(db, lib2_context: Mapping[str, Any], tracks: Iterable[Any],
                   albums: Iterable[Any], query: str) -> Dict[int, dict]:
     """``{id(result): decision}`` for one source's hits.
@@ -147,8 +190,9 @@ def judge_results(db, lib2_context: Mapping[str, Any], tracks: Iterable[Any],
     if lib2_context.get("track_id") is not None or lib2_context.get("track_title"):
         if not tracks:
             return {}
-        return {id(row): decision.to_dict() for row, decision in validation.evaluate_candidates(
-            tracks, _target_track(lib2_context), query, lib2_context.get("quality_profile_id"))}
+        return {id(row): _refuse_blocked(db, row, decision).to_dict()
+                for row, decision in validation.evaluate_candidates(
+                    tracks, _target_track(lib2_context), query, lib2_context.get("quality_profile_id"))}
 
     from core.imports.compilation import is_various_artists_name
     if validation.matching_engine is None or is_various_artists_name(lib2_context.get("artist_name")):
@@ -166,6 +210,6 @@ def judge_results(db, lib2_context: Mapping[str, Any], tracks: Iterable[Any],
 
 
 __all__ = [
-    "entity_search_queries", "entity_search_target", "entity_track_hint",
-    "judge_results", "task_search_context",
+    "edit_fields", "entity_search_queries", "entity_search_target", "entity_track_hint",
+    "judge_results", "same_artist", "task_search_context", "typed_search_context",
 ]

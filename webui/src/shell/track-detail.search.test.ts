@@ -39,6 +39,7 @@ async function openFor(statusKind: string) {
 afterEach(() => {
   vi.unstubAllGlobals();
   delete window.openDownloadTaskInspector;
+  delete window.canSearchDownloadTask;
   document.body.innerHTML = '';
 });
 
@@ -57,6 +58,18 @@ describe('track detail Search', () => {
         artist: 'Samuel E. Wright',
         album: 'The Little Mermaid',
       });
+    },
+  );
+});
+
+describe('a member', () => {
+  it.each(['quarantined', 'failed'])(
+    'gets no Interactive Search on a %s track (retrying a task is an admin’s)',
+    async (kind) => {
+      window.openDownloadTaskInspector = vi.fn();
+      window.canSearchDownloadTask = () => false;
+      const buttons = await openFor(kind);
+      expect(buttons.some((b) => /search/i.test(b.textContent ?? ''))).toBe(false);
     },
   );
 });

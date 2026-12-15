@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HttpResponse, http, server } from '@/test/msw';
 
 import {
+  canSearchDownloadTask,
   LibrarySearchHost,
   openDownloadTaskSearch,
   openRequestPickSearch,
@@ -117,5 +118,21 @@ describe('Interactive Search outside the library', () => {
     expect(screen.getByText('library search for request 3/9')).toBeInTheDocument();
     act(() => screen.getByText('picked').click());
     expect(onPicked).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers a failed download's search to admins only", () => {
+    const shell = (profile: { profileId: number; isAdmin: boolean }) => {
+      window.SoulSyncWebShellBridge = {
+        getCurrentProfileContext: () => profile,
+      } as unknown as typeof window.SoulSyncWebShellBridge;
+    };
+    shell({ profileId: 4, isAdmin: false });
+    expect(canSearchDownloadTask()).toBe(false);
+    shell({ profileId: 2, isAdmin: true });
+    expect(canSearchDownloadTask()).toBe(true);
+    shell({ profileId: 1, isAdmin: false });
+    expect(canSearchDownloadTask()).toBe(true);
+    delete window.SoulSyncWebShellBridge;
+    expect(canSearchDownloadTask()).toBe(true);
   });
 });

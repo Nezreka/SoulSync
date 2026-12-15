@@ -331,3 +331,89 @@ def test_a_held_request_is_searched_as_its_requester(env, monkeypatch):  # noqa:
     assert bound == [7]
     assert env['client'].post('/api/requests/music/pick/search', json={
         'profile_id': 7, 'track_id': 'gone'}).status_code == 404
+
+
+# ── review fixes (#2751) ────────────────────────────────────────────────
+
+
+def _two_artist_wish(db):
+    assert db.add_to_wishlist({
+        'id': 'sp-duo', 'name': 'Fade Into You',
+        'artists': [{'name': 'Mazzy Star'}, {'name': 'Hope Sandoval'}],
+        'album': {'name': 'So Tonight That I Might See'}, 'track_number': 4,
+        'duration_ms': 238_000,
+    }, source_type='review', profile_id=1)
+
+
+def test_an_untouched_edit_search_leaves_a_multi_artist_wish_as_it_is(env, monkeypatch):  # noqa: F811
+    """end to end: the window starts Edit search from the row's own names
+    (every artist joined); sending them back is no retype, for the search or
+    for the pick, so the download keeps its album, track number and ids."""
+    _soulseek_only(monkeypatch, _Source(lambda: [_hit()]))
+    _two_artist_wish(env['db'])
+    client = env['client']
+
+    first = client.post('/api/search', json={'source': 'soulseek', 'wishlist_track_id': 'sp-duo'}).get_json()
+    assert first['edit'] == {'name': 'Fade Into You', 'artist': 'Mazzy Star, Hope Sandoval'}
+    assert first['retype'] is True and first['linked_query'] is False
+
+    again = client.post('/api/search', json={
+        'source': 'soulseek', 'wishlist_track_id': 'sp-duo', **first['edit']}).get_json()
+    assert again['target'] == first['target'] and again['queries'] == first['queries']
+
+    pick = client.post('/api/wishlist/inspect/download', json={
+        'track_id': 'sp-duo', **first['edit'],
+        'candidate': {'username': 'alice', 'filename': 'Mazzy Star/x/04 - Fade Into You.flac'},
+    }).get_json()
+    info = download_tasks[pick['task_id']]['track_info']
+    assert info['artist_name'] == 'Mazzy Star'
+    assert [a['name'] for a in info['artists']] == ['Mazzy Star', 'Hope Sandoval']
+    assert info['album_name'] == 'So Tonight That I Might See' and info['track_number'] == 4
+    assert info['id'] == 'sp-duo' and info['duration_ms'] == 238_000
+
+
+def test_a_blank_artist_searches_the_title_alone(env, monkeypatch):  # noqa: F811
+    source = _Source(lambda: [_hit()])
+    _soulseek_only(monkeypatch, source)
+    _two_artist_wish(env['db'])
+    body = env['client'].post('/api/search', json={
+        'source': 'soulseek', 'wishlist_track_id': 'sp-duo',
+        'name': 'Fade Into You', 'artist': ''}).get_json()
+    assert body['queries'] == ['Fade Into You'] and source.queries == ['Fade Into You']
+    # still judged against the song
+    assert body['results'][0]['decision']['accepted'] is True
+
+
+def test_a_library_track_search_takes_no_retype(env, monkeypatch):  # noqa: F811
+    """its grab imports into that library track, so a retyped song would be
+    filed under it: only a pasted link (the same song, on its source) counts."""
+    source = _Source(lambda: [_hit()])
+    _soulseek_only(monkeypatch, source)
+    track_id = _library_track(env['db'])
+    plain = env['client'].post('/api/search', json={
+        'source': 'soulseek', 'lib2_track_id': track_id}).get_json()
+    retyped = env['client'].post('/api/search', json={
+        'source': 'soulseek', 'lib2_track_id': track_id,
+        'name': 'Another Song', 'artist': 'Someone Else'}).get_json()
+    assert retyped['retype'] is False
+    assert retyped['target'] == plain['target'] and retyped['queries'] == plain['queries']
+
+
+def test_a_blacklisted_or_failed_file_is_refused_in_the_verdict(env, monkeypatch):  # noqa: F811
+    _soulseek_only(monkeypatch, _Source(lambda: [
+        _hit(), _hit(username='bob', filename='Mazzy Star/b/04 - Fade Into You.flac'),
+        _hit(username='carol', filename='Mazzy Star/c/04 - Fade Into You.flac', size=12_345),
+    ]))
+    env['db'].add_to_blacklist('Fade Into You', 'Mazzy Star',
+                               'Mazzy Star/b/04 - Fade Into You.flac', 'bob')
+    from core.downloads import failed_blocklist
+    monkeypatch.setattr(failed_blocklist, 'is_blocked',
+                        lambda db, service, artist, title, size: size == 12_345)
+    download_tasks['bl-t'] = {'status': 'failed', 'track_info': {
+        'name': 'Fade Into You', 'artists': [{'name': 'Mazzy Star'}], 'duration_ms': 238_000}}
+    body = env['client'].post('/api/search', json={
+        'source': 'soulseek', 'download_task_id': 'bl-t'}).get_json()
+    verdicts = {row['username']: row['decision'] for row in body['results']}
+    assert verdicts['alice']['accepted'] is True
+    assert verdicts['bob'] == {**verdicts['bob'], 'accepted': False, 'code': 'blacklisted'}
+    assert verdicts['carol'] == {**verdicts['carol'], 'accepted': False, 'code': 'blacklisted'}

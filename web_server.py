@@ -7449,12 +7449,18 @@ def _interactive_source_search(data, held=None):
     _note = ''
     # (exact track fetched by id or None, its source id) for a pasted link (#932)
     _linked = None
+    # the row's own title/artist (Edit search starts from them), and whether
+    # a retype can carry into the grab: a library track's grab imports into
+    # that track, so only a pasted link of the same song makes sense there
+    _edit_ctx = _lib2_ctx
+    _retype_ok = False
     if held:
         _bind_profile, _held_track = held
         _search_ctx = entity_search.task_search_context(_held_track)
         if not _search_ctx:
             return jsonify({"error": "This request has no track name to search for"}), 400
         _bind_lib2 = False
+        _edit_ctx, _retype_ok = _search_ctx, True
     elif download_task_id:
         if not is_admin_request():
             return jsonify({"success": False, "error": "Admin access required"}), 403
@@ -7485,6 +7491,7 @@ def _interactive_source_search(data, held=None):
         _search_ctx = _task_lib2_ctx or entity_search.task_search_context(_task_info)
         if not _search_ctx and not query:
             return jsonify({"error": "This download has no track name to search for"}), 400
+        _edit_ctx, _retype_ok = entity_search.task_search_context(_task_info) or _search_ctx, True
         # A task retry resolves its candidate token under profile binding only
         # (/download-candidate has no lib2_track_id binding), so don't pin
         # tokens to a lib2 entity here.
@@ -7511,11 +7518,19 @@ def _interactive_source_search(data, held=None):
         _search_ctx = _wish_lib2_ctx or entity_search.task_search_context(_wish_track)
         if not _search_ctx and not query:
             return jsonify({"error": "This wishlist item has no track name to search for"}), 400
+        _edit_ctx, _retype_ok = entity_search.task_search_context(_wish_track) or _search_ctx, True
         _bind_lib2 = False
 
     # #2751: a song's search can be retyped (a row with the wrong title or
     # artist) or pointed at a pasted link; the verdicts still judge against
     # what was typed, or against the song for a link.
+    #
+    # A retype counts only where it differs from the row's own title/artist
+    # (every credited artist joined, as the window shows them). An artist
+    # sent blank is a free search: the title as typed, no artist added; the
+    # hits are still judged against the song.
+    _linked_query = False
+    _edit = entity_search.edit_fields(_edit_ctx) if _edit_ctx and _edit_ctx.get('track_title') else None
     if _search_ctx and _search_ctx.get('track_title') and not query:
         _typed_name = str(data.get('name') or '').strip()
         _link = _typed_link_query(_typed_name, _search_ctx.get('track_title') or '')
@@ -7524,11 +7539,20 @@ def _interactive_source_search(data, held=None):
         if _link['query']:
             query = _link['query']
             requested_source = _link['source'] or requested_source
+            _linked_query = True
             if _link['track_id']:
                 _linked = (_link['result'], _link['track_id'])
-        else:
-            _search_ctx = entity_search.typed_search_context(
-                _search_ctx, _typed_name, data.get('artist'))
+        elif _retype_ok and _edit:
+            _typed_artist = data.get('artist')
+            if 'artist' in data and not str(_typed_artist or '').strip() and _typed_name:
+                query = _typed_name
+            else:
+                _same = entity_search.same_artist(
+                    _typed_artist, _edit_ctx.get('artist_name'), _edit_ctx.get('track_artists') or ())
+                _new_name = _typed_name if _typed_name and _typed_name != _edit['name'] else ''
+                if _new_name or not _same:
+                    _search_ctx = entity_search.typed_search_context(
+                        _search_ctx, _new_name or None, None if _same else _typed_artist)
 
     # A Library-v2, download-task, or wishlist Interactive Search sends no text:
     # it asks the sources what an automatic download would ask, and every hit
@@ -7565,6 +7589,9 @@ def _interactive_source_search(data, held=None):
             **({"target": entity_search.entity_search_target(_search_ctx)} if _search_ctx else {}),
             **({"quality_profile_id": _qp_id} if _qp_id is not None else {}),
             **({"note": _note} if _note else {}),
+            **({"edit": _edit} if _edit else {}),
+            "retype": bool(_retype_ok),
+            "linked_query": _linked_query,
         })
     except ValueError as ve:
         # user-facing config problem (e.g. SoundCloud link with the source

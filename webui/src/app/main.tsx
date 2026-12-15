@@ -13,7 +13,10 @@ import { mountVideoLibraryManagerHost } from '@/features/video-manager/host';
 import { installErrorReporting } from '@/platform/error-reporting';
 import { bindWindowWebRouter, SHELL_LIBRARY_SCOPE_CHANGED_EVENT } from '@/platform/shell/bridge';
 import { ROUTER_ROOT_ID } from '@/platform/shell/route-controllers';
-import { openDownloadTaskSearch } from '@/routes/library/-ui/interactive-search-host';
+import {
+  canSearchDownloadTask,
+  openDownloadTaskSearch,
+} from '@/routes/library/-ui/interactive-search-host';
 
 import { createAppQueryClient } from './query-client';
 import { AppRouterProvider, createAppRouter } from './router';
@@ -79,6 +82,8 @@ mountOnboardingHost();
 // #2751: the classic pages' song searches (a failed or quarantined download's
 // Search) open the one Interactive Search, in task mode.
 window.openDownloadTaskInspector = (taskId, track) => void openDownloadTaskSearch(taskId, track);
+// members don't get the action (retrying a task is an admin's)
+window.canSearchDownloadTask = canSearchDownloadTask;
 mountAddToPlaylistHost();
 mountVideoLibraryTabHost();
 mountVideoLibraryManagerHost();

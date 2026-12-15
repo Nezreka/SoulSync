@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
 import { apiClient, readJson } from '@/app/api-client';
+import { getShellProfileContext } from '@/platform/shell/bridge';
 
 import { InteractiveSearchModal } from './interactive-search';
 
@@ -89,6 +90,15 @@ export async function openWishlistSearch(track: {
     trackId: track.lib2TrackId,
     label: `${track.artist} ${track.track}`,
   });
+}
+
+/** May this profile search for a failed download? Retrying a task is an
+ *  admin's (the search and /download-candidate both answer 403 otherwise),
+ *  so a member doesn't get the action at all. No profile yet counts as
+ *  admin, like the rest of the shell; the server is the real gate. */
+export function canSearchDownloadTask(): boolean {
+  const profile = getShellProfileContext();
+  return !profile || profile.isAdmin || profile.profileId === 1;
 }
 
 /** A failed or not-found download: opens the library's Interactive Search in

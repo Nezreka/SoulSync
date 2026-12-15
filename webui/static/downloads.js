@@ -2891,6 +2891,10 @@ function _ensureBundleClickListener(el, playlistId) {
 // interactive-search-host), in task mode: what every source has, the
 // pipeline's verdict on each, a retype or pasted link, and a pick retries
 // this task inside its batch through /download-candidate.
+function _mayRetryDownloadTask() {
+    return typeof window.canSearchDownloadTask !== 'function' || window.canSearchDownloadTask();
+}
+
 async function showCandidatesModal(taskId, track) {
     if (!taskId) return;
     if (typeof window.openDownloadTaskInspector !== 'function') {
@@ -3317,11 +3321,14 @@ function processModalStatusUpdate(playlistId, data) {
                     statusEl.dataset.taskId = task.task_id;
                     statusEl.dataset.detailOpen = '1';
                     _ensureCandidatesClickListener(statusEl);
-                } else if (task.status === 'not_found' || task.status === 'failed' || task.status === 'cancelled') {
+                } else if ((task.status === 'not_found' || task.status === 'failed' || task.status === 'cancelled')
+                    && ((isQuarantinedTask && task.quarantine_entry_id) || _mayRetryDownloadTask())) {
                     // Clickable to recover: quarantined -> track-detail modal
                     // (Listen / Accept / Search); plain failed/not-found ->
                     // straight to the search modal. detailOpen is set/cleared
                     // each render so a row that changes kind stays correct.
+                    // A member can't retry a task, so a plain failed row
+                    // isn't clickable for them (#2751).
                     statusEl.classList.add('has-candidates');
                     statusEl.dataset.taskId = task.task_id;
                     if (isQuarantinedTask && task.quarantine_entry_id) {

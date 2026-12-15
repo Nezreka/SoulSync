@@ -3153,6 +3153,8 @@ export interface SourceSearchResult {
   decision?: CandidateDecision;
   /** The exact track a pasted Tidal/Qobuz/Deezer link names (#932, #2751). */
   linked?: boolean;
+  /** Found by a failed download's own automatic search (its cached candidates). */
+  cached?: boolean;
 }
 
 /** Rank a search result's quality for sorting/picking (lossless hi-res >
@@ -3215,6 +3217,11 @@ export interface SourceSearchResponse {
   quality_profile_id?: number | null;
   /** Why the song needs a hand: a failed download's error (#2751). */
   note?: string;
+  /** The row's own title and artist (every credited artist joined): where
+   *  Edit search starts, so a retype is only what someone changed. */
+  edit?: TypedSearch;
+  /** The server searched a pasted link (its source, its exact track first). */
+  linked_query?: boolean;
 }
 
 /** An approved request held for an approver to pick its file (#2199). */
@@ -3251,6 +3258,8 @@ export async function searchSources(
     target?: SourceSearchTarget;
     quality_profile_id?: number | null;
     note?: string;
+    edit?: TypedSearch;
+    linked_query?: boolean;
     error?: string;
   }>(
     // a held request is searched as its requester, behind its own route
@@ -3278,7 +3287,33 @@ export async function searchSources(
       ? { quality_profile_id: payload.quality_profile_id }
       : {}),
     ...(payload.note ? { note: payload.note } : {}),
+    ...(payload.edit ? { edit: payload.edit } : {}),
+    ...(payload.linked_query ? { linked_query: true } : {}),
   };
+}
+
+/** What a failed download's own automatic search found (#2751: shown at
+ *  once while the fresh search runs, as the old candidates window did). */
+export async function fetchTaskCandidates(taskId: string): Promise<SourceSearchResult[]> {
+  try {
+    const payload = await readJson<{ candidates?: Array<Record<string, unknown>> }>(
+      apiClient.get(`downloads/task/${encodeURIComponent(taskId)}/candidates`, {
+        timeout: 15_000,
+      }),
+    );
+    return (payload.candidates ?? [])
+      .filter((c) => c && c.username && c.filename)
+      .map(
+        (c) =>
+          ({
+            ...(c as object),
+            result_type: 'track',
+            cached: true,
+          }) as SourceSearchResult,
+      );
+  } catch {
+    return [];
+  }
 }
 
 export interface DownloadSearchSource {
@@ -3471,10 +3506,21 @@ export async function grabWishlistCandidate(
   if (payload.success === false) throw new Error(payload.message || 'Download was refused');
 }
 
+const LINK_HOSTS =
+  /(^|\.)(tidal\.com|qobuz\.com|deezer\.com|deezer\.page\.link|soundcloud\.com|snd\.sc)$/i;
+
 /** A Tidal/Qobuz/Deezer/SoundCloud link pasted where the title goes: one
- *  word, with a host and a path (the server reads which service it is). */
+ *  word on one of those hosts, with or without the scheme ("Mr.Blue/Sky" is
+ *  a title). The server says whether it searched it as one (linked_query). */
 export function isPastedLink(text: string): boolean {
-  return /^(\S+:\/\/|[\w-]+(\.[\w-]+)+\/)\S*$/.test(text.trim());
+  const raw = text.trim();
+  if (!raw || /\s/.test(raw)) return false;
+  try {
+    const url = new URL(raw.includes('://') ? raw : `https://${raw}`);
+    return LINK_HOSTS.test(url.hostname) && url.pathname.length > 1;
+  } catch {
+    return false;
+  }
 }
 
 /** A retyped title/artist travels with a pick; a pasted link doesn't (it is

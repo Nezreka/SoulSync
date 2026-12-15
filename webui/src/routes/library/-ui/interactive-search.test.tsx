@@ -7,6 +7,7 @@ import { createTestQueryClient } from '@/test/query-client';
 
 import type { LibraryV2HistoryEntry, SourceSearchResult } from '../-library-v2.api';
 
+import { isPastedLink } from '../-library-v2.api';
 import {
   classifyGrabOutcome,
   InteractiveSearchModal,
@@ -1133,7 +1134,8 @@ describe('library v2 interactive grab', () => {
       username: 'alice',
       filename: 'Travis Scott/Lost Forever.flac',
       quality_check: true,
-      skip_acoustid: false,
+      // a pick skips AcoustID, as the old windows' picks did
+      skip_acoustid: true,
     });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -1207,7 +1209,8 @@ describe('library v2 interactive grab', () => {
         filename: 'Lil Yee/Dead or Alive.flac',
       }),
       quality_check: true,
-      skip_acoustid: false,
+      // a pick skips AcoustID, as the old windows' picks did
+      skip_acoustid: true,
     });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -1548,4 +1551,234 @@ describe('library v2 interactive grab', () => {
       delete window.showConfirmDialog;
     },
   );
+
+  /** review fixes (#2751) */
+  function sources() {
+    return http.get('/api/search/sources', () =>
+      HttpResponse.json({
+        mode: 'soulseek',
+        sources: [{ name: 'soulseek', display_name: 'Soulseek' }],
+      }),
+    );
+  }
+
+  function soulseekRow(filename: string, decision?: Record<string, unknown>) {
+    return {
+      result_type: 'track',
+      source: 'soulseek',
+      username: 'peer',
+      filename,
+      title: filename,
+      artist: 'Mazzy Star',
+      quality: 'flac',
+      size: 20_000_000,
+      ...(decision ? { decision } : {}),
+    };
+  }
+
+  it("starts Edit search from the row's own names, and an untouched one is no retype", async () => {
+    const searches: Record<string, unknown>[] = [];
+    const grabs: Record<string, unknown>[] = [];
+    server.use(
+      sources(),
+      http.post('/api/search', async ({ request }) => {
+        searches.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({
+          // the wishlist mirror's library title differs from the row's own
+          target: { title: 'Fade into You (Remastered)', album: 'X', artists: ['Mazzy Star'] },
+          edit: { name: 'Fade Into You', artist: 'Mazzy Star, Hope Sandoval' },
+          results: [soulseekRow('Mazzy/Fade.flac')],
+        });
+      }),
+      http.post('/api/wishlist/inspect/download', async ({ request }) => {
+        grabs.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({ success: true });
+      }),
+    );
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <InteractiveSearchModal canWrite initialQuery="x" wishlistTrackId="w-2" onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByText('Mazzy/Fade.flac');
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit search' }));
+    expect(screen.getByLabelText('Title, or a pasted link')).toHaveValue('Fade Into You');
+    expect(screen.getByLabelText('Artist to search for')).toHaveValue('Mazzy Star, Hope Sandoval');
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    expect(screen.queryByRole('button', { name: 'Search for the original again' })).toBeNull();
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(grabs).toHaveLength(1));
+    expect(grabs[0]).not.toHaveProperty('name');
+    expect(grabs[0]).not.toHaveProperty('artist');
+    expect(searches.every((s) => !('name' in s) && !('artist' in s))).toBe(true);
+  });
+
+  it.each([
+    ['blacklisted', 'You blacklisted this file'],
+    ['preview', 'rejects preview clips'],
+    ['duration_mismatch', 'this far off the expected length'],
+  ])('refuses to override a %s hit the import would refuse anyway', async (code, why) => {
+    const grabs: unknown[] = [];
+    server.use(
+      sources(),
+      http.post('/api/search', () =>
+        HttpResponse.json({
+          results: [
+            soulseekRow('Mazzy/blocked.flac', {
+              accepted: false,
+              code,
+              stage: 'policy',
+              detail: '',
+              score: 0.9,
+            }),
+          ],
+        }),
+      ),
+      http.post('/api/wishlist/inspect/download', async ({ request }) => {
+        grabs.push(await request.json());
+        return HttpResponse.json({ success: true });
+      }),
+    );
+    window.showConfirmDialog = vi.fn(async () => true);
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <InteractiveSearchModal canWrite initialQuery="x" wishlistTrackId="w-3" onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    const button = await screen.findByRole('button', { name: "Can't use" });
+    expect(button).toBeDisabled();
+    expect(button.getAttribute('title')).toContain(why);
+    fireEvent.click(button);
+    expect(window.showConfirmDialog).not.toHaveBeenCalled();
+    expect(grabs).toHaveLength(0);
+    delete window.showConfirmDialog;
+  });
+
+  it('a library track offers only a pasted link, and keeps AcoustID on', async () => {
+    const searches: Record<string, unknown>[] = [];
+    const grabs: Record<string, unknown>[] = [];
+    server.use(
+      sources(),
+      http.post('/api/search', async ({ request }) => {
+        searches.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({ results: [soulseekRow('Mazzy/Fade.flac')] });
+      }),
+      http.post('/api/download', async ({ request }) => {
+        grabs.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({ success: true });
+      }),
+    );
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <InteractiveSearchModal
+          canWrite
+          initialQuery="x"
+          entity={{ trackId: 7 }}
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Paste a link' }));
+    expect(screen.queryByLabelText('Artist to search for')).toBeNull();
+    const field = screen.getByLabelText('A pasted link');
+    fireEvent.change(field, { target: { value: 'Another Song' } });
+    expect(screen.getByRole('button', { name: 'Search' })).toBeDisabled();
+    fireEvent.change(field, { target: { value: 'https://www.deezer.com/track/3135556' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await waitFor(() =>
+      expect(searches.at(-1)).toEqual({
+        lib2_track_id: 7,
+        name: 'https://www.deezer.com/track/3135556',
+        artist: '',
+      }),
+    );
+    expect(screen.getByRole('checkbox', { name: 'AcoustID check' })).toBeChecked();
+  });
+
+  it("shows a failed task's own finds at once, while the fresh search runs", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      sources(),
+      http.get('/api/downloads/task/t-5/candidates', () =>
+        HttpResponse.json({
+          candidates: [
+            {
+              username: 'oldpeer',
+              filename: 'Mazzy/From the failed run.flac',
+              size: 1,
+              quality: 'flac',
+              source: 'soulseek',
+            },
+          ],
+        }),
+      ),
+      http.post('/api/search', async () => {
+        await gate;
+        return HttpResponse.json({ results: [soulseekRow('Mazzy/Fresh.flac')] });
+      }),
+    );
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <InteractiveSearchModal canWrite initialQuery="x" downloadTaskId="t-5" onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    expect(
+      await screen.findByText('Found by the automatic search that failed · 1'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('From the failed run.flac')).toBeInTheDocument();
+    expect(screen.queryByText('Mazzy/Fresh.flac')).toBeNull();
+    release();
+    expect(await screen.findByText('Mazzy/Fresh.flac')).toBeInTheDocument();
+    expect(screen.getByText('From the failed run.flac')).toBeInTheDocument();
+  });
+
+  it('a blank artist is a free search for the title alone', async () => {
+    const searches: Record<string, unknown>[] = [];
+    server.use(
+      sources(),
+      http.post('/api/search', async ({ request }) => {
+        searches.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({
+          edit: { name: 'Kiss the Girl', artist: 'Samuel E. Wright' },
+          results: [],
+        });
+      }),
+    );
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <InteractiveSearchModal canWrite initialQuery="x" downloadTaskId="t-6" onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByText('No results from the searched sources.');
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit search' }));
+    fireEvent.change(screen.getByLabelText('Artist to search for'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await waitFor(() =>
+      expect(searches.at(-1)).toEqual({
+        source: 'soulseek',
+        download_task_id: 't-6',
+        name: 'Kiss the Girl',
+        artist: '',
+      }),
+    );
+  });
+});
+
+describe('isPastedLink', () => {
+  it.each([
+    ['https://www.deezer.com/en/track/3135556', true],
+    ['deezer.com/track/1', true],
+    ['https://listen.tidal.com/track/42', true],
+    ['open.qobuz.com/track/9', true],
+    ['https://on.soundcloud.com/abc', true],
+    ['Mr.Blue/Sky', false],
+    ['https://example.com/track/1', false],
+    ['Fade Into You', false],
+    ['deezer.com', false],
+  ])('%s -> %s', (text, expected) => {
+    expect(isPastedLink(text)).toBe(expected);
+  });
 });

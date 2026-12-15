@@ -5,7 +5,7 @@ import type { InspectorCandidate } from '@/features/downloads/inspector';
 
 import { DialogFrame, DialogHeader } from '@/components/dialog';
 import { decisionLabel, decisionPill } from '@/features/downloads/decisions';
-import { msClock } from '@/features/downloads/inspector';
+import { msClock, overrideBlockedReason } from '@/features/downloads/inspector';
 import { canListen, listenToCandidate } from '@/features/downloads/inspector-listen';
 
 import type {
@@ -19,6 +19,7 @@ import {
   fetchLibraryV2AlbumHistory,
   fetchLibraryV2QueueStatus,
   fetchLibraryV2TrackHistory,
+  fetchTaskCandidates,
   grabRequestPickCandidate,
   grabWishlistCandidate,
   isPastedLink,
@@ -616,6 +617,26 @@ export function InteractiveSearchModal({
   const [draftArtist, setDraftArtist] = useState('');
   // why this song needs a hand: a failed or quarantined download's error
   const [note, setNote] = useState('');
+  // the row's own title/artist, from the server: Edit search starts there
+  const [editBase, setEditBase] = useState<TypedSearch | null>(null);
+  // the server searched a pasted link: the pick keeps the row's own names
+  const [linkedQuery, setLinkedQuery] = useState(false);
+  // A retype carries into what a wishlist/request/task pick does; a library
+  // track's grab imports into that track, so there only a pasted link (the
+  // same song, found on its source) is offered.
+  const retypeOk = Boolean(downloadTaskId || wishlistTrackId || requestPick);
+  // what the failed download's own automatic search found, shown at once
+  const [cachedRows, setCachedRows] = useState<SourceSearchResult[]>([]);
+  useEffect(() => {
+    if (!downloadTaskId) return;
+    let live = true;
+    void fetchTaskCandidates(downloadTaskId).then((rows) => {
+      if (live) setCachedRows(rows);
+    });
+    return () => {
+      live = false;
+    };
+  }, [downloadTaskId]);
   const [searchedQueries, setSearchedQueries] = useState<string[]>([]);
   const [searchTarget, setSearchTarget] = useState<SourceSearchTarget | null>(null);
   const [serverQualityProfileId, setServerQualityProfileId] = useState<number | null>(null);
@@ -650,7 +671,12 @@ export function InteractiveSearchModal({
   const [grabbed, setGrabbed] = useState<Record<string, GrabLiveStatus>>({});
   const [grabErrors, setGrabErrors] = useState<Record<string, string>>({});
   const [qualityCheck, setQualityCheck] = useState(true);
-  const [acoustidCheck, setAcoustidCheck] = useState(true);
+  // A file someone picks for a wishlist row, a held request or a failed
+  // download skips AcoustID, as those picks always have (the old inspector
+  // and candidates window): it is the file they chose, and a pick failing
+  // AcoustID would only land in quarantine. The switch turns it back on.
+  const pickSkipsAcoustid = Boolean(downloadTaskId || wishlistTrackId || requestPick);
+  const [acoustidCheck, setAcoustidCheck] = useState(!pickSkipsAcoustid);
   const [cutoffOnly, setCutoffOnly] = useState(false);
   const [columns, setColumns] = useState<SearchColumnVisibility>(loadSearchColumns);
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'quality', dir: -1 });
@@ -703,7 +729,14 @@ export function InteractiveSearchModal({
     }
   }, [loading, filtered.length, rejectionCounts]);
   const shownRejected = nearMissFirst(rejected.filter((r) => shownCodes.has(rejectedCode(r))));
-  const visible = [...filtered, ...shownRejected];
+  // the failed run's own finds that the fresh search didn't turn up again
+  const cachedOnly = useMemo(() => {
+    const fresh = new Set(results.map(resultKey));
+    return cachedRows.filter((r) => !fresh.has(resultKey(r)));
+  }, [cachedRows, results]);
+  const visible = [...filtered, ...shownRejected, ...cachedOnly];
+  // a retype goes with a pick; a searched link doesn't rename the song
+  const pickTyped = typed && !linkedQuery ? typed : undefined;
   // A chip appends its hits below every passing result, which with a page of
   // them happened out of sight: a click that showed nothing. Turning one on
   // scrolls to where they start.
@@ -837,6 +870,8 @@ export function InteractiveSearchModal({
             target,
             quality_profile_id: qualityProfileId,
             note: why,
+            edit: rowOwn,
+            linked_query: searchedLink,
           } = await searchSources(
             q,
             source.name === '__current__' ? undefined : source.name,
@@ -854,6 +889,8 @@ export function InteractiveSearchModal({
           if (runSequence !== runSequenceRef.current) return;
           if (queries.length > 0) setSearchedQueries(queries);
           if (why) setNote(why);
+          if (rowOwn) setEditBase(rowOwn);
+          setLinkedQuery(Boolean(searchedLink));
           if (target) setSearchTarget(target);
           if (qualityProfileId != null) setServerQualityProfileId(qualityProfileId);
           if (sourceResults.length > 0) {
@@ -921,6 +958,12 @@ export function InteractiveSearchModal({
       pinnedPick && RELEASE_LEVEL_SOURCES.has((r.source ?? r.username ?? '').toLowerCase()),
     );
     if (!canWrite || (trackScoped && r.result_type === 'album') || releaseLevelBlocked) return;
+    // the import refuses these whatever is picked (the inspector's rule)
+    const blocked = r.decision?.accepted === false ? overrideBlockedReason(r) : null;
+    if (blocked) {
+      window.showToast?.(blocked, 'error');
+      return;
+    }
     if (r.decision?.accepted === false) {
       const why = `${filteredReason(r)}${r.decision.detail ? `: ${r.decision.detail}` : ''}`;
       const checks = acoustidCheck
@@ -979,7 +1022,7 @@ export function InteractiveSearchModal({
           requestPick,
           r,
           { qualityCheck, skipAcoustid: !acoustidCheck },
-          typed ?? undefined,
+          pickTyped,
         );
         onPicked?.();
         window.showToast?.(`Downloading ${resultTitle(r)}`, 'success');
@@ -991,7 +1034,7 @@ export function InteractiveSearchModal({
           wishlistTrackId,
           r,
           { qualityCheck, skipAcoustid: !acoustidCheck },
-          typed ?? undefined,
+          pickTyped,
         );
         window.updateWishlistCount?.();
         window.showToast?.(`Downloading ${resultTitle(r)}`, 'success');
@@ -1114,29 +1157,46 @@ export function InteractiveSearchModal({
               onSubmit={(e) => {
                 e.preventDefault();
                 const name = draftName.trim();
-                if (!name) return;
-                setTyped({ name, artist: draftArtist.trim() });
+                if (!name || (!retypeOk && !isPastedLink(name))) return;
+                const artist = draftArtist.trim();
+                // nothing changed: search for the row as it is, send no retype
+                const unchanged =
+                  !isPastedLink(name) &&
+                  editBase !== null &&
+                  name === editBase.name &&
+                  artist === editBase.artist;
+                setTyped(unchanged ? null : { name, artist: retypeOk ? artist : '' });
                 setEditing(false);
               }}
             >
               <input
                 className={styles.searchInput}
-                aria-label="Title, or a pasted link"
-                placeholder="Title, or paste a Tidal / Qobuz / Deezer / SoundCloud link"
+                aria-label={retypeOk ? 'Title, or a pasted link' : 'A pasted link'}
+                placeholder={
+                  retypeOk
+                    ? 'Title, or paste a Tidal / Qobuz / Deezer / SoundCloud link'
+                    : 'Paste a Tidal / Qobuz / Deezer / SoundCloud link to this song'
+                }
                 value={draftName}
                 maxLength={300}
                 onChange={(e) => setDraftName(e.target.value)}
               />
-              <input
-                className={styles.searchInput}
-                aria-label="Artist to search for"
-                placeholder="Artist"
-                value={draftArtist}
-                maxLength={300}
-                disabled={isPastedLink(draftName)}
-                onChange={(e) => setDraftArtist(e.target.value)}
-              />
-              <button type="submit" className={styles.btnPrimary} disabled={!draftName.trim()}>
+              {retypeOk ? (
+                <input
+                  className={styles.searchInput}
+                  aria-label="Artist to search for"
+                  placeholder="Artist (blank searches the title alone)"
+                  value={draftArtist}
+                  maxLength={300}
+                  disabled={isPastedLink(draftName)}
+                  onChange={(e) => setDraftArtist(e.target.value)}
+                />
+              ) : null}
+              <button
+                type="submit"
+                className={styles.btnPrimary}
+                disabled={!draftName.trim() || (!retypeOk && !isPastedLink(draftName))}
+              >
                 Search
               </button>
               <button type="button" className={styles.btnGhost} onClick={() => setEditing(false)}>
@@ -1148,14 +1208,25 @@ export function InteractiveSearchModal({
               <button
                 type="button"
                 className={styles.toolButton}
-                title="Search under another title or artist, or paste a link to the song"
+                title={
+                  retypeOk
+                    ? 'Search under another title or artist, or paste a link to the song'
+                    : 'Paste a link to this song on Tidal, Qobuz, Deezer or SoundCloud'
+                }
                 onClick={() => {
-                  setDraftName(typed?.name ?? searchTarget?.title ?? '');
-                  setDraftArtist(typed?.artist ?? searchTarget?.artists.join(', ') ?? '');
+                  if (retypeOk) {
+                    setDraftName(typed?.name ?? editBase?.name ?? searchTarget?.title ?? '');
+                    setDraftArtist(
+                      typed?.artist ?? editBase?.artist ?? searchTarget?.artists.join(', ') ?? '',
+                    );
+                  } else {
+                    setDraftName(typed?.name ?? '');
+                    setDraftArtist('');
+                  }
                   setEditing(true);
                 }}
               >
-                Edit search
+                {retypeOk ? 'Edit search' : 'Paste a link'}
               </button>
               {typed ? (
                 <button type="button" className={styles.toolButton} onClick={() => setTyped(null)}>
@@ -1245,7 +1316,11 @@ export function InteractiveSearchModal({
             <span className={styles.toggleSwitch} aria-hidden="true" />
             AcoustID check
           </label>
-          <span className={styles.optionHint}>applied to grabs from this window</span>
+          <span className={styles.optionHint}>
+            {pickSkipsAcoustid
+              ? 'applied to grabs from this window; a file you pick here skips AcoustID unless you turn it on'
+              : 'applied to grabs from this window'}
+          </span>
           {canFilterByCutoff ? (
             <label className={styles.toggleOption}>
               <input
@@ -1366,7 +1441,7 @@ export function InteractiveSearchModal({
         </div>
 
         <div className={styles.resultsWrap}>
-          {loading && results.length === 0 ? (
+          {loading && results.length === 0 && cachedOnly.length === 0 ? (
             <div className={styles.inlineLoading}>
               {activeSources.length === 1
                 ? `Searching ${activeSources[0].display_name}…`
@@ -1374,11 +1449,11 @@ export function InteractiveSearchModal({
                   ? `Searching ${activeSources.map((s) => s.display_name).join(', ')}…`
                   : 'Searching…'}
             </div>
-          ) : results.length === 0 ? (
+          ) : results.length === 0 && cachedOnly.length === 0 ? (
             <div className={styles.inlineLoading}>
               {error ? 'Search failed.' : 'No results from the searched sources.'}
             </div>
-          ) : filtered.length === 0 && rejected.length === 0 ? (
+          ) : filtered.length === 0 && rejected.length === 0 && cachedOnly.length === 0 ? (
             <div className={styles.inlineLoading}>
               No results meet{' '}
               {effectiveProfile?.name ? `"${effectiveProfile.name}"'s` : "the profile's"} cutoff —
@@ -1416,7 +1491,7 @@ export function InteractiveSearchModal({
                 </thead>
                 <tbody>
                   {filtered.map((r, i) => renderRow(r, i))}
-                  {filtered.length === 0 && shownRejected.length === 0 ? (
+                  {filtered.length === 0 && shownRejected.length === 0 && results.length > 0 ? (
                     <tr>
                       <td colSpan={columnCount} className={styles.filteredEmpty}>
                         Nothing here passed the download checks — the filters on the right show why.
@@ -1431,6 +1506,14 @@ export function InteractiveSearchModal({
                     </tr>
                   ) : null}
                   {shownRejected.map((r, i) => renderRow(r, i))}
+                  {cachedOnly.length ? (
+                    <tr>
+                      <td colSpan={columnCount} className={styles.filteredDivider}>
+                        Found by the automatic search that failed · {cachedOnly.length}
+                      </td>
+                    </tr>
+                  ) : null}
+                  {cachedOnly.map((r, i) => renderRow(r, i))}
                 </tbody>
               </table>
             </>
@@ -1458,7 +1541,8 @@ export function InteractiveSearchModal({
     const releaseLevelBlocked = Boolean(
       pinnedPick && RELEASE_LEVEL_SOURCES.has((r.source ?? r.username ?? '').toLowerCase()),
     );
-    const ungrabbable = wrongScope || releaseLevelBlocked;
+    const blockedReason = r.decision?.accepted === false ? overrideBlockedReason(r) : null;
+    const ungrabbable = wrongScope || releaseLevelBlocked || Boolean(blockedReason);
     const passedOver = r.decision?.accepted === false;
     const listen = listenRow(r);
     return (
@@ -1574,7 +1658,7 @@ export function InteractiveSearchModal({
                     : 'An album result cannot be attached to one track'
                   : releaseLevelBlocked
                     ? "A torrent or Usenet hit is a whole release, so it can't be picked for one track"
-                    : undefined
+                    : (blockedReason ?? undefined)
               }
               disabled={!canWrite || ungrabbable || Boolean(live && live.state !== 'error')}
               onClick={() => void grab(r)}
@@ -1583,7 +1667,9 @@ export function InteractiveSearchModal({
                 ? 'Album result'
                 : releaseLevelBlocked
                   ? 'Whole release'
-                  : grabLabel(live)}
+                  : blockedReason
+                    ? "Can't use"
+                    : grabLabel(live)}
             </button>
             {live?.state === 'downloading' ? (
               <span className={styles.grabProgress} aria-hidden="true">
