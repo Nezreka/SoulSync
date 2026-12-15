@@ -68,6 +68,8 @@ function renderAs(self: string, protocol: ChatProtocolEvent[], users = ['amy', '
       results: [{ id: C, title: 'Björk - Jóga', duration: 305 }],
     })),
     jukeboxRadio: vi.fn(async () => ({ query: null })),
+    arcadeBank: vi.fn(async () => ({ balance: 500 })),
+    arcadeBankDelta: vi.fn(async () => ({ balance: 500 })),
     watchLibrary: vi.fn(async () => ({ results: [] })),
     watchOwned: vi.fn(async () => ({ owned: {}, art: {} })),
     watchPlayable: vi.fn(async () => ({ verdict: 'yes' })),

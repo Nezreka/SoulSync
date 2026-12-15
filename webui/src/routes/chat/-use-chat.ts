@@ -180,6 +180,21 @@ export function useChat(opts: UseChatOptions = {}) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api]);
 
+  // pages that act on bus events as they arrive (the arcade answers syncs
+  // and shots), each told once per new batch
+  const freshSubs = useRef(
+    new Set<(room: string, fresh: ChatProtocolEvent[], live: boolean) => void>(),
+  );
+  const onFresh = useCallback(
+    (fn: (room: string, fresh: ChatProtocolEvent[], live: boolean) => void) => {
+      freshSubs.current.add(fn);
+      return () => {
+        freshSubs.current.delete(fn);
+      };
+    },
+    [],
+  );
+
   const ingestProtocol = useCallback(
     (roomName: string, events: ChatProtocolEvent[] | undefined) => {
       if (protoRef.current.room !== roomName) return;
@@ -193,6 +208,13 @@ export function useChat(opts: UseChatOptions = {}) {
       ).ChatPage?.setProtocolLog?.(log);
       // armed once the room's first load is in (refresh), so its history never pops up
       const live = shareArmed.current;
+      for (const fn of freshSubs.current) {
+        try {
+          fn(roomName, fresh, live);
+        } catch {
+          /* one listener's mistake is not the room's */
+        }
+      }
       const self = stateRef.current.status?.username ?? '';
       for (const ev of fresh) {
         if (ev.p.k === 'typ' && Date.now() > typingArmedAt.current) {
@@ -760,6 +782,7 @@ export function useChat(opts: UseChatOptions = {}) {
     incomingShare,
     acceptShare,
     dismissShare: () => setIncomingShare(null),
+    onFresh,
   };
 }
 

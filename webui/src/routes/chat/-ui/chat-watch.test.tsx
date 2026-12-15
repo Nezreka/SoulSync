@@ -69,6 +69,8 @@ function renderAs(self: string, bus: ChatProtocolEvent[], owned: Record<string, 
     leaveRoom: vi.fn(async () => ({ ok: true })),
     jukeboxResolve: vi.fn(async () => ({ results: [] })),
     jukeboxRadio: vi.fn(async () => ({ query: null })),
+    arcadeBank: vi.fn(async () => ({ balance: 500 })),
+    arcadeBankDelta: vi.fn(async () => ({ balance: 500 })),
     watchLibrary: vi.fn(async () => ({
       results: [
         {

@@ -192,6 +192,14 @@ export const chatApi = {
       apiClient.post('video/watch/grab', { json: p }),
       'Grab failed. Is the video side set up?',
     ),
+  /** the arcade's play-money bank on this machine */
+  arcadeBank: () =>
+    call<{ balance: number }>(apiClient.get('chat/arcade/bank'), 'The bank did not answer'),
+  arcadeBankDelta: (delta: number) =>
+    call<{ balance: number }>(
+      apiClient.post('chat/arcade/bank', { json: { delta } }),
+      'The bank said no',
+    ),
   /** metadata search for a Wanted card (the app's enhanced search; one source, or all) */
   metaSearch: (query: string, source: string) =>
     call<Record<string, unknown>>(

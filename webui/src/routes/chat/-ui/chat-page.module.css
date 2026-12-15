@@ -310,3 +310,20 @@
   padding-right: 8px;
   padding-left: 8px;
 }
+
+/* a lobby card: chat.js made the whole card a div role=button with Join and
+   Withdraw nested inside it. the card's top half is the open button here,
+   dressed as the card's own content, with its actions beside it */
+.arcCardOpen {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}

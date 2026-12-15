@@ -45,9 +45,18 @@ import {
 } from '../-chat.side';
 import { availableCommands, SHRUG } from '../-chat.slash';
 import { problemShown, reconnecting } from '../-chat.store';
+import { useArcade } from '../-use-arcade';
 import { store, useChat, type UseChatOptions } from '../-use-chat';
 import { useJukebox } from '../-use-jukebox';
 import { useWatch } from '../-use-watch';
+import {
+  ArcadeHead,
+  ArcadeSidebar,
+  ArcadeView,
+  ChessBoard,
+  type ArcCtx,
+  type BoardFor,
+} from './chat-arcade';
 import { ChatShareBrowser } from './chat-browse';
 import { ChatComposer, setDraft, type ChatComposerHandle } from './chat-composer';
 import { JukeboxBar, JukeboxPanel, JukeboxSearch } from './chat-jukebox';
@@ -120,6 +129,9 @@ async function probeArt(np: NowPlayingMeta, api: Pick<typeof chatApi, 'metaSearc
   if (!np.al && found.al) np.al = found.al;
 }
 
+/** the boards the arcade can draw, by variant */
+const ARC_BOARDS: Record<string, BoardFor> = { chess: ChessBoard };
+
 const SOCIAL_NAV: readonly [SocialTab, string, string][] = [
   ['friends', '⭐', 'Friends'],
   ['blocked', '🚫', 'Blocklist'],
@@ -148,6 +160,7 @@ export function ChatView(props: {
     incomingShare,
     acceptShare,
     dismissShare,
+    onFresh,
   } = useChat(props.options);
   // a direct share we're about to offer (from someone's wanted card)
   const [offer, setOffer] = useState<ShareOffer | null>(null);
@@ -183,6 +196,33 @@ export function ChatView(props: {
   const leaveParty = useRef<() => void>(() => undefined);
   leaveParty.current = watch.leave;
   const [watchPicker, setWatchPicker] = useState(false);
+  const arc = useArcade({
+    room: busRoom.current || null,
+    available: channelled,
+    events: state.protocol,
+    selfName,
+    canSend: state.canSend,
+    isMod: !!chatProtocol()?.isModerator(selfName),
+    api: shareApi,
+    toast,
+    onSent: () => void actions.refresh(),
+    onFresh,
+  });
+  // the arcade is a view of the SoulSync room, never of a DM or another room
+  const arcOn = !!arc.view && channelled && arc.ready;
+  const arcCtx: ArcCtx = {
+    arc,
+    self: selfName,
+    canSend: state.canSend,
+    isMod: !!chatProtocol()?.isModerator(selfName),
+    room: room || state.home,
+    events: state.protocol,
+    toast,
+  };
+  const { close: arcClose } = arc;
+  useEffect(() => {
+    if (!channelled) arcClose();
+  }, [channelled, arcClose]);
   // a 🎵 chip on a YouTube link: its real title (one oEmbed lookup), then the queue
   const { pick: jbPick, resolve: jbResolve } = jb;
   const jukeboxAdd = useCallback(
@@ -990,7 +1030,8 @@ export function ChatView(props: {
                       {closed
                         ? null
                         : group.items.map((ch) => {
-                            const on = state.channel === ch.slug;
+                            // while the arcade is open, it is what's selected
+                            const on = !arcOn && state.channel === ch.slug;
                             const n = unread[ch.slug] ?? 0;
                             const quiet = mutedChans.includes(ch.slug);
                             return (
@@ -999,7 +1040,11 @@ export function ChatView(props: {
                                   type="button"
                                   className={`chat-chan ${styles.chanBtn}${on ? ' chat-chan--on' : ''}${n ? ' chat-chan--unread' : ''}${quiet ? ' chat-chan--muted' : ''}`}
                                   aria-current={on && !state.thread ? 'page' : undefined}
-                                  onClick={() => actions.setChannel(ch.slug)}
+                                  onClick={() => {
+                                    // a channel leaves the arcade
+                                    arc.close();
+                                    actions.setChannel(ch.slug);
+                                  }}
                                 >
                                   <span className="chat-chan-hash">#</span>
                                   <span className="chat-chan-name">{ch.name}</span>
@@ -1036,9 +1081,10 @@ export function ChatView(props: {
                                           type="button"
                                           className={`chat-thread${tOn ? ' chat-thread--on' : ''}`}
                                           title={t.name}
-                                          onClick={() =>
-                                            actions.openThread({ id: t.id, name: t.name })
-                                          }
+                                          onClick={() => {
+                                            arc.close();
+                                            actions.openThread({ id: t.id, name: t.name });
+                                          }}
                                         >
                                           <span className="chat-thread-branch" />
                                           <span className="chat-thread-name">{t.name}</span>
@@ -1052,6 +1098,11 @@ export function ChatView(props: {
                     </div>
                   );
                 })}
+                <ArcadeSidebar
+                  c={arcCtx}
+                  closed={!!closedCats.Games}
+                  onToggle={() => setClosedCats((c) => ({ ...c, Games: !c.Games }))}
+                />
               </div>
             ) : null}
             <div className={`chat-social-nav-group ${styles.socialNav}`}>
@@ -1115,351 +1166,370 @@ export function ChatView(props: {
 
         <main className="chat-main">
           <div className="chat-head">
-            {state.view?.kind === 'pm' ? (
+            {arcOn ? (
+              <ArcadeHead c={arcCtx} />
+            ) : (
               <>
-                <span className="chat-head-title">{state.view.user}</span>
-                <span className="chat-head-sub">private message</span>
-                <div className={`chat-head-actions ${styles.headActions}`}>
+                {state.view?.kind === 'pm' ? (
+                  <>
+                    <span className="chat-head-title">{state.view.user}</span>
+                    <span className="chat-head-sub">private message</span>
+                    <div className={`chat-head-actions ${styles.headActions}`}>
+                      <button
+                        type="button"
+                        className="chat-filter-btn"
+                        title="Browse their files"
+                        onClick={() => state.view?.kind === 'pm' && setBrowseUser(state.view.user)}
+                      >
+                        📁 Browse Files
+                      </button>
+                      <button
+                        type="button"
+                        className="chat-head-close-pm"
+                        title="Close this conversation"
+                        onClick={() => state.view?.kind === 'pm' && closeDm(state.view.user)}
+                      >
+                        ✕ Close Chat
+                      </button>
+                    </div>
+                  </>
+                ) : state.thread && channelled ? (
+                  <>
+                    <button
+                      type="button"
+                      className="chat-thread-back"
+                      title={`Back to #${state.channel}`}
+                      aria-label={`Back to #${state.channel}`}
+                      onClick={() => actions.openThread(null)}
+                    >
+                      ←
+                    </button>
+                    <span className="chat-head-title">🧵 {state.thread.name || 'Thread'}</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="chat-head-title">#{channelled ? state.channel : room}</span>
+                    {topicDraft !== null ? (
+                      <input
+                        className="chat-head-search-in"
+                        aria-label="Room topic"
+                        placeholder="Set the room topic (SoulSync clients see it)"
+                        maxLength={160}
+                        autoFocus
+                        value={topicDraft}
+                        onChange={(e) => setTopicDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            void actions.sendProtocol({ k: 'topic.set', t: topicDraft.trim() });
+                            setTopicDraft(null);
+                          }
+                          if (e.key === 'Escape') setTopicDraft(null);
+                        }}
+                        onBlur={() => setTopicDraft(null)}
+                      />
+                    ) : (
+                      <span
+                        className={`chat-head-sub${topic ? ' chat-head-sub--topic' : ''}`}
+                        title={topic ? `topic set by ${topic.by}` : undefined}
+                      >
+                        {topic
+                          ? topic.t
+                          : !state.home || room === state.home
+                            ? 'the SoulSync community room on Soulseek'
+                            : 'a public Soulseek room'}
+                        {state.canSend ? (
+                          <>
+                            {' '}
+                            <button
+                              type="button"
+                              className="chat-topic-edit"
+                              title="Set the room topic (SoulSync clients only)"
+                              aria-label="Set the room topic"
+                              onClick={() => setTopicDraft(topic?.t ?? '')}
+                            >
+                              ✎
+                            </button>
+                          </>
+                        ) : null}
+                      </span>
+                    )}
+                  </>
+                )}
+                {isRoom ? (
+                  <span className={`chat-head-search${searchOpen ? ' chat-head-search--on' : ''}`}>
+                    <button
+                      type="button"
+                      className="chat-filter-btn"
+                      title="Search this room's history"
+                      aria-label="Search this room's history"
+                      aria-expanded={searchOpen}
+                      onClick={() => {
+                        if (searchOpen) {
+                          setSearchText('');
+                          void actions.runSearch('');
+                        }
+                        setSearchOpen((v) => !v);
+                      }}
+                    >
+                      🔍
+                    </button>
+                    {searchOpen ? (
+                      <input
+                        className="chat-head-search-in"
+                        type="search"
+                        placeholder="Search history…"
+                        aria-label="Search history"
+                        autoFocus
+                        value={searchText}
+                        onChange={(e) => setSearchText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') void actions.runSearch(searchText);
+                          if (e.key === 'Escape') {
+                            setSearchText('');
+                            setSearchOpen(false);
+                            void actions.runSearch('');
+                          }
+                        }}
+                      />
+                    ) : null}
+                  </span>
+                ) : null}
+                {isRoom ? (
+                  <button
+                    type="button"
+                    className={`chat-filter-btn${pinsOpen ? ' chat-filter-btn--on' : ''}`}
+                    title="Pinned messages"
+                    aria-label={pins.length ? `Pinned messages, ${pins.length}` : 'Pinned messages'}
+                    aria-expanded={pinsOpen}
+                    onClick={() => setPinsOpen((v) => !v)}
+                  >
+                    📌{pins.length ? ` ${pins.length}` : ''}
+                  </button>
+                ) : null}
+                {isRoom ? (
+                  <button
+                    type="button"
+                    className={`chat-filter-btn${jb.open ? ' chat-filter-btn--on' : ''}`}
+                    title="Room jukebox: listen together, vote on what plays next"
+                    aria-expanded={jb.open}
+                    onClick={jb.toggle}
+                  >
+                    ♫ Jukebox
+                  </button>
+                ) : null}
+                {isRoom && state.canSend ? (
                   <button
                     type="button"
                     className="chat-filter-btn"
-                    title="Browse their files"
-                    onClick={() => state.view?.kind === 'pm' && setBrowseUser(state.view.user)}
+                    title="Watch Together: nominate something, the room votes, owners watch together"
+                    onClick={() => setWatchPicker(true)}
                   >
-                    📁 Browse Files
+                    🎬 Watch Together
                   </button>
+                ) : null}
+                {isRoom ? (
                   <button
                     type="button"
-                    className="chat-head-close-pm"
-                    title="Close this conversation"
-                    onClick={() => state.view?.kind === 'pm' && closeDm(state.view.user)}
+                    className={`chat-filter-btn${ssOnly ? ' chat-filter-btn--on' : ''}`}
+                    aria-pressed={ssOnly}
+                    title={
+                      ssOnly
+                        ? 'SoulSync only: hiding other Soulseek clients, and sending in SoulSync format'
+                        : 'All messages: showing every Soulseek client, and sending in plain text they can read'
+                    }
+                    onClick={() => actions.setSsOnly(!ssOnly)}
                   >
-                    ✕ Close Chat
+                    {ssOnly ? 'SoulSync only' : 'All messages'}
                   </button>
-                </div>
-              </>
-            ) : state.thread && channelled ? (
-              <>
-                <button
-                  type="button"
-                  className="chat-thread-back"
-                  title={`Back to #${state.channel}`}
-                  aria-label={`Back to #${state.channel}`}
-                  onClick={() => actions.openThread(null)}
-                >
-                  ←
-                </button>
-                <span className="chat-head-title">🧵 {state.thread.name || 'Thread'}</span>
-              </>
-            ) : (
-              <>
-                <span className="chat-head-title">#{channelled ? state.channel : room}</span>
-                {topicDraft !== null ? (
-                  <input
-                    className="chat-head-search-in"
-                    aria-label="Room topic"
-                    placeholder="Set the room topic (SoulSync clients see it)"
-                    maxLength={160}
-                    autoFocus
-                    value={topicDraft}
-                    onChange={(e) => setTopicDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        void actions.sendProtocol({ k: 'topic.set', t: topicDraft.trim() });
-                        setTopicDraft(null);
-                      }
-                      if (e.key === 'Escape') setTopicDraft(null);
-                    }}
-                    onBlur={() => setTopicDraft(null)}
-                  />
-                ) : (
-                  <span
-                    className={`chat-head-sub${topic ? ' chat-head-sub--topic' : ''}`}
-                    title={topic ? `topic set by ${topic.by}` : undefined}
-                  >
-                    {topic
-                      ? topic.t
-                      : !state.home || room === state.home
-                        ? 'the SoulSync community room on Soulseek'
-                        : 'a public Soulseek room'}
-                    {state.canSend ? (
-                      <>
-                        {' '}
-                        <button
-                          type="button"
-                          className="chat-topic-edit"
-                          title="Set the room topic (SoulSync clients only)"
-                          aria-label="Set the room topic"
-                          onClick={() => setTopicDraft(topic?.t ?? '')}
-                        >
-                          ✎
-                        </button>
-                      </>
-                    ) : null}
-                  </span>
-                )}
+                ) : null}
               </>
             )}
-            {isRoom ? (
-              <span className={`chat-head-search${searchOpen ? ' chat-head-search--on' : ''}`}>
-                <button
-                  type="button"
-                  className="chat-filter-btn"
-                  title="Search this room's history"
-                  aria-label="Search this room's history"
-                  aria-expanded={searchOpen}
-                  onClick={() => {
-                    if (searchOpen) {
-                      setSearchText('');
-                      void actions.runSearch('');
-                    }
-                    setSearchOpen((v) => !v);
-                  }}
-                >
-                  🔍
-                </button>
-                {searchOpen ? (
-                  <input
-                    className="chat-head-search-in"
-                    type="search"
-                    placeholder="Search history…"
-                    aria-label="Search history"
-                    autoFocus
-                    value={searchText}
-                    onChange={(e) => setSearchText(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') void actions.runSearch(searchText);
-                      if (e.key === 'Escape') {
-                        setSearchText('');
-                        setSearchOpen(false);
-                        void actions.runSearch('');
-                      }
-                    }}
-                  />
-                ) : null}
-              </span>
-            ) : null}
-            {isRoom ? (
-              <button
-                type="button"
-                className={`chat-filter-btn${pinsOpen ? ' chat-filter-btn--on' : ''}`}
-                title="Pinned messages"
-                aria-label={pins.length ? `Pinned messages, ${pins.length}` : 'Pinned messages'}
-                aria-expanded={pinsOpen}
-                onClick={() => setPinsOpen((v) => !v)}
-              >
-                📌{pins.length ? ` ${pins.length}` : ''}
-              </button>
-            ) : null}
-            {isRoom ? (
-              <button
-                type="button"
-                className={`chat-filter-btn${jb.open ? ' chat-filter-btn--on' : ''}`}
-                title="Room jukebox: listen together, vote on what plays next"
-                aria-expanded={jb.open}
-                onClick={jb.toggle}
-              >
-                ♫ Jukebox
-              </button>
-            ) : null}
-            {isRoom && state.canSend ? (
-              <button
-                type="button"
-                className="chat-filter-btn"
-                title="Watch Together: nominate something, the room votes, owners watch together"
-                onClick={() => setWatchPicker(true)}
-              >
-                🎬 Watch Together
-              </button>
-            ) : null}
-            {isRoom ? (
-              <button
-                type="button"
-                className={`chat-filter-btn${ssOnly ? ' chat-filter-btn--on' : ''}`}
-                aria-pressed={ssOnly}
-                title={
-                  ssOnly
-                    ? 'SoulSync only: hiding other Soulseek clients, and sending in SoulSync format'
-                    : 'All messages: showing every Soulseek client, and sending in plain text they can read'
-                }
-                onClick={() => actions.setSsOnly(!ssOnly)}
-              >
-                {ssOnly ? 'SoulSync only' : 'All messages'}
-              </button>
-            ) : null}
           </div>
-          {poll && isRoom && !state.search ? (
-            <PollCard
-              poll={poll}
-              self={selfName}
-              room={room}
-              canSend={state.canSend}
-              isMod={isMod}
-              onVote={(o) => void actions.sendProtocol({ k: 'poll.vote', o })}
-              onEnd={() => void actions.sendProtocol({ k: 'poll.end' })}
-            />
-          ) : null}
-          {pinsOpen && isRoom ? (
-            <div className="chat-pinbar" role="region" aria-label="Pinned messages">
-              <div className="chat-pins-title">📌 Pinned messages</div>
-              {pins.length ? (
-                pins
-                  .slice()
-                  .reverse()
-                  .map((pin) => (
-                    <div key={pin.key} className="chat-pin-row">
-                      <span className="chat-pin-text">
-                        <b>{pin.u}</b> {pin.x}
-                      </span>
-                      <span className="chat-pin-by">pinned by {pin.by}</span>
-                      {state.canSend && isMod ? (
-                        <button
-                          type="button"
-                          className="chat-pin-del"
-                          title="Unpin"
-                          aria-label={`Unpin ${pin.u}'s message`}
-                          onClick={() =>
-                            void actions.sendProtocol({ k: 'pin.del', u: pin.u, ts: pin.ts })
-                          }
-                        >
-                          ×
-                        </button>
-                      ) : null}
-                    </div>
-                  ))
-              ) : (
-                <div className="chat-side-none">
-                  {isMod ? 'Nothing pinned yet, hover a message and hit 📌' : 'Nothing pinned yet'}
-                </div>
-              )}
-            </div>
-          ) : null}
-          {state.search ? (
-            <div className={styles.searchBar} role="status">
-              {state.search.results === null
-                ? `Searching for “${state.search.q}”…`
-                : state.search.error
-                  ? state.search.error
-                  : `${state.search.results.length} result${state.search.results.length === 1 ? '' : 's'} for “${state.search.q}”`}
-              <button
-                type="button"
-                className="chat-filter-btn"
-                onClick={() => {
-                  setSearchText('');
-                  setSearchOpen(false);
-                  void actions.runSearch('');
-                }}
-              >
-                Back to the room
-              </button>
-            </div>
-          ) : null}
-          {reconnecting(state) ? (
-            <div className={styles.reconnect} role="status">
-              Reconnecting…
-            </div>
-          ) : null}
-          {problemShown(state) ? (
-            <div className={styles.problem} role="alert">
-              <b>Chat is unavailable right now</b>
-              <span>{state.problem}</span>
-              <button
-                type="button"
-                className="chat-filter-btn"
-                onClick={() => void actions.refresh()}
-              >
-                Try again
-              </button>
-            </div>
-          ) : state.joined === false ? (
-            <div className={styles.problem}>
-              <b>You're not in {room}</b>
-              <span>
-                Auto-join is off for this room. Turn it back on in the chat settings to join.
-              </span>
-            </div>
+          {arcOn ? (
+            <ArcadeView c={arcCtx} boards={ARC_BOARDS} />
           ) : (
-            <JukeboxAdd.Provider value={jukeboxAdd}>
-              <ChatMessages
-                items={items}
-                edits={fold.edits}
-                pendingReactions={pendingReactions}
-                caps={caps}
-                handlers={handlers}
-                viewKey={viewKey}
-                loadingOlder={state.loadingOlder}
-                historyDone={state.historyDone || !!state.search || !isRoom}
-                hiddenExt={state.search ? 0 : view.hiddenExt}
-                muted={state.search ? 0 : view.muted}
-                onShowAll={() => actions.setSsOnly(false)}
-                onLoadOlder={() => {
-                  if (!state.search) void actions.loadOlder();
-                }}
-                onAtBottom={actions.setAtBottom}
-                empty={
-                  !state.loaded
-                    ? 'Loading…'
-                    : state.search
-                      ? 'Nothing matches that.'
-                      : 'No messages yet, say hi 👋'
+            <>
+              {poll && isRoom && !state.search ? (
+                <PollCard
+                  poll={poll}
+                  self={selfName}
+                  room={room}
+                  canSend={state.canSend}
+                  isMod={isMod}
+                  onVote={(o) => void actions.sendProtocol({ k: 'poll.vote', o })}
+                  onEnd={() => void actions.sendProtocol({ k: 'poll.end' })}
+                />
+              ) : null}
+              {pinsOpen && isRoom ? (
+                <div className="chat-pinbar" role="region" aria-label="Pinned messages">
+                  <div className="chat-pins-title">📌 Pinned messages</div>
+                  {pins.length ? (
+                    pins
+                      .slice()
+                      .reverse()
+                      .map((pin) => (
+                        <div key={pin.key} className="chat-pin-row">
+                          <span className="chat-pin-text">
+                            <b>{pin.u}</b> {pin.x}
+                          </span>
+                          <span className="chat-pin-by">pinned by {pin.by}</span>
+                          {state.canSend && isMod ? (
+                            <button
+                              type="button"
+                              className="chat-pin-del"
+                              title="Unpin"
+                              aria-label={`Unpin ${pin.u}'s message`}
+                              onClick={() =>
+                                void actions.sendProtocol({ k: 'pin.del', u: pin.u, ts: pin.ts })
+                              }
+                            >
+                              ×
+                            </button>
+                          ) : null}
+                        </div>
+                      ))
+                  ) : (
+                    <div className="chat-side-none">
+                      {isMod
+                        ? 'Nothing pinned yet, hover a message and hit 📌'
+                        : 'Nothing pinned yet'}
+                    </div>
+                  )}
+                </div>
+              ) : null}
+              {state.search ? (
+                <div className={styles.searchBar} role="status">
+                  {state.search.results === null
+                    ? `Searching for “${state.search.q}”…`
+                    : state.search.error
+                      ? state.search.error
+                      : `${state.search.results.length} result${state.search.results.length === 1 ? '' : 's'} for “${state.search.q}”`}
+                  <button
+                    type="button"
+                    className="chat-filter-btn"
+                    onClick={() => {
+                      setSearchText('');
+                      setSearchOpen(false);
+                      void actions.runSearch('');
+                    }}
+                  >
+                    Back to the room
+                  </button>
+                </div>
+              ) : null}
+              {reconnecting(state) ? (
+                <div className={styles.reconnect} role="status">
+                  Reconnecting…
+                </div>
+              ) : null}
+              {problemShown(state) ? (
+                <div className={styles.problem} role="alert">
+                  <b>Chat is unavailable right now</b>
+                  <span>{state.problem}</span>
+                  <button
+                    type="button"
+                    className="chat-filter-btn"
+                    onClick={() => void actions.refresh()}
+                  >
+                    Try again
+                  </button>
+                </div>
+              ) : state.joined === false ? (
+                <div className={styles.problem}>
+                  <b>You're not in {room}</b>
+                  <span>
+                    Auto-join is off for this room. Turn it back on in the chat settings to join.
+                  </span>
+                </div>
+              ) : (
+                <JukeboxAdd.Provider value={jukeboxAdd}>
+                  <ChatMessages
+                    items={items}
+                    edits={fold.edits}
+                    pendingReactions={pendingReactions}
+                    caps={caps}
+                    handlers={handlers}
+                    viewKey={viewKey}
+                    loadingOlder={state.loadingOlder}
+                    historyDone={state.historyDone || !!state.search || !isRoom}
+                    hiddenExt={state.search ? 0 : view.hiddenExt}
+                    muted={state.search ? 0 : view.muted}
+                    onShowAll={() => actions.setSsOnly(false)}
+                    onLoadOlder={() => {
+                      if (!state.search) void actions.loadOlder();
+                    }}
+                    onAtBottom={actions.setAtBottom}
+                    empty={
+                      !state.loaded
+                        ? 'Loading…'
+                        : state.search
+                          ? 'Nothing matches that.'
+                          : 'No messages yet, say hi 👋'
+                    }
+                  />
+                </JukeboxAdd.Provider>
+              )}
+              <ChatComposer
+                ref={composer}
+                draftKey={viewKey.split('?')[0]!}
+                canSend={state.canSend && !state.search && state.joined !== false}
+                disabledReason={disabledReason}
+                placeholder={placeholder}
+                isRoom={isRoom}
+                target={
+                  state.view?.kind === 'pm'
+                    ? state.view.user
+                    : `#${channelled ? state.channel : room}`
                 }
+                mediaApi={props.mediaApi}
+                onSendGif={(url) => void actions.sendShared(url)}
+                onStartPoll={(ev) => {
+                  void actions
+                    .sendProtocol(ev)
+                    .then((ok) =>
+                      toast(
+                        ok ? '📊 Poll started' : 'The poll could not start',
+                        ok ? 'success' : 'error',
+                      ),
+                    );
+                }}
+                onNowPlaying={cardsOk ? () => void shareNowPlaying() : undefined}
+                onWanted={cardsOk ? () => openWanted() : undefined}
+                slash={slash}
+                onSlash={runSlash}
+                onShareFile={(up, caption) => {
+                  const text = fileMessageText(up.url, caption);
+                  // a DM gets the link as plain text (PMs never carry the envelope)
+                  actions.sendShared(text, isRoom ? uploadedMeta(up, caption) : null);
+                }}
+                sendHint={
+                  !isRoom
+                    ? undefined
+                    : plain
+                      ? 'Sends as plain text, so every Soulseek client can read it'
+                      : 'Sends in SoulSync format'
+                }
+                users={state.users}
+                selfName={selfName}
+                replyTo={state.replyTo}
+                editing={state.editing}
+                typing={isRoom ? typingLine(Object.keys(state.typing)) : ''}
+                onSend={actions.send}
+                onTyping={actions.noteTyping}
+                onCancelReply={() => actions.reply(null)}
+                onCancelEdit={() => actions.edit(null)}
+                onEditLast={() => {
+                  const m = lastEditable();
+                  if (!m) return false;
+                  handlers.onEdit(
+                    m,
+                    fold.edits.get(shortKey(m))?.at(-1) ?? String(m.message ?? ''),
+                  );
+                  return true;
+                }}
               />
-            </JukeboxAdd.Provider>
+            </>
           )}
-          <ChatComposer
-            ref={composer}
-            draftKey={viewKey.split('?')[0]!}
-            canSend={state.canSend && !state.search && state.joined !== false}
-            disabledReason={disabledReason}
-            placeholder={placeholder}
-            isRoom={isRoom}
-            target={
-              state.view?.kind === 'pm' ? state.view.user : `#${channelled ? state.channel : room}`
-            }
-            mediaApi={props.mediaApi}
-            onSendGif={(url) => void actions.sendShared(url)}
-            onStartPoll={(ev) => {
-              void actions
-                .sendProtocol(ev)
-                .then((ok) =>
-                  toast(
-                    ok ? '📊 Poll started' : 'The poll could not start',
-                    ok ? 'success' : 'error',
-                  ),
-                );
-            }}
-            onNowPlaying={cardsOk ? () => void shareNowPlaying() : undefined}
-            onWanted={cardsOk ? () => openWanted() : undefined}
-            slash={slash}
-            onSlash={runSlash}
-            onShareFile={(up, caption) => {
-              const text = fileMessageText(up.url, caption);
-              // a DM gets the link as plain text (PMs never carry the envelope)
-              actions.sendShared(text, isRoom ? uploadedMeta(up, caption) : null);
-            }}
-            sendHint={
-              !isRoom
-                ? undefined
-                : plain
-                  ? 'Sends as plain text, so every Soulseek client can read it'
-                  : 'Sends in SoulSync format'
-            }
-            users={state.users}
-            selfName={selfName}
-            replyTo={state.replyTo}
-            editing={state.editing}
-            typing={isRoom ? typingLine(Object.keys(state.typing)) : ''}
-            onSend={actions.send}
-            onTyping={actions.noteTyping}
-            onCancelReply={() => actions.reply(null)}
-            onCancelEdit={() => actions.edit(null)}
-            onEditLast={() => {
-              const m = lastEditable();
-              if (!m) return false;
-              handlers.onEdit(m, fold.edits.get(shortKey(m))?.at(-1) ?? String(m.message ?? ''));
-              return true;
-            }}
-          />
         </main>
 
         {isRoom || jb.tunedIn ? (
