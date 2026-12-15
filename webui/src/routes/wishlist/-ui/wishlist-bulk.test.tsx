@@ -10,16 +10,16 @@ import type {
   WishlistBulkResponse,
 } from '../-wishlist.types';
 
-import { openWishlistInspector } from '../../../features/downloads/inspector-modal';
+import { openWishlistSearch } from '../../library/-ui/interactive-search-host';
 import { WishlistList } from './wishlist-list';
 
-vi.mock('../../../features/downloads/inspector-modal', () => ({
-  openWishlistInspector: vi.fn(),
+vi.mock('../../library/-ui/interactive-search-host', () => ({
+  openWishlistSearch: vi.fn(),
 }));
 
 afterEach(() => {
   cleanup();
-  vi.mocked(openWishlistInspector).mockClear();
+  vi.mocked(openWishlistSearch).mockClear();
 });
 
 function track(over: Partial<ParsedWishlistTrack>): ParsedWishlistTrack {

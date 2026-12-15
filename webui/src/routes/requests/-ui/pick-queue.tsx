@@ -2,8 +2,8 @@ import { Menu } from '@base-ui/react/menu';
 import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/form';
-import { openRequestPickInspector } from '@/features/downloads/inspector-modal';
 import { AudiobookReleasesModal } from '@/routes/audiobooks/-ui/audiobook-releases-modal';
+import { openRequestPickSearch } from '@/routes/library/-ui/interactive-search-host';
 
 import type {
   AwaitingMedia,
@@ -244,12 +244,11 @@ function PickRow({
   const downloading = item.source === 'video' && item.video.downloading;
 
   const pickTrack = (group: AwaitingMusicGroup, track: { id: string; title: string }) =>
-    openRequestPickInspector({
+    openRequestPickSearch({
       profileId: group.profile_id,
       trackId: track.id,
       name: track.title,
       artist: group.artist,
-      album: group.album,
       onPicked,
     });
 

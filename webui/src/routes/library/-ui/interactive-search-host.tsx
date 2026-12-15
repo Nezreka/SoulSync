@@ -1,20 +1,23 @@
 import { useSyncExternalStore } from 'react';
 
 import { apiClient, readJson } from '@/app/api-client';
-import { openWishlistInspector } from '@/features/downloads/inspector-modal';
 
 import { InteractiveSearchModal } from './interactive-search';
 
 /**
- * The library's Interactive Search, opened from outside the library:
- * - A wishlist row linked to a library track opens it when this profile may
- *   grab from the library (everyone else, and rows without a library track,
- *   fall back to the wishlist inspector, which only needs download permission).
- * - A failed or not-found download task opens the same window in task mode,
+ * The one Interactive Search for a song (#2751), opened from outside the
+ * library. Every opener gets the same window; only what a grab does differs:
+ * - A wishlist row linked to a library track opens it for that track when
+ *   this profile may grab from the library; every other wishlist row opens
+ *   it in wishlist mode, whose grab is a pinned one-file download through
+ *   /api/wishlist/inspect/download (download permission is enough).
+ * - A failed, not-found, or quarantined download task opens it in task mode,
  *   whose grab retries that task inside its batch (/download-candidate) so
- *   playlist folders, batch totals, and wishlist cleanup stay intact.
- * - "Wrong song" in Downloads review opens it in wishlist mode, whose grab
- *   picks the replacement through /api/wishlist/inspect/download.
+ *   playlist folders, batch totals, and wishlist cleanup stay intact. The
+ *   classic pages reach it through window.openDownloadTaskInspector.
+ * - "Wrong song" in Downloads review opens it in wishlist mode.
+ * - A request held for a pick (#2199) opens it in request mode: searched as
+ *   the requester, the pick lands in their library.
  */
 
 type LibrarySearchTarget =
@@ -33,6 +36,13 @@ type LibrarySearchTarget =
       kind: 'wishlist';
       wishlistTrackId: string;
       label: string;
+    }
+  | {
+      kind: 'request';
+      profileId: number;
+      trackId: string;
+      label: string;
+      onPicked?: () => void;
     };
 
 let current: (LibrarySearchTarget & { key: number }) | null = null;
@@ -67,11 +77,10 @@ export async function openWishlistSearch(track: {
   lib2TrackId?: number;
 }): Promise<void> {
   if (!track.lib2TrackId || !(await mayGrabFromLibrarySearch())) {
-    openWishlistInspector({
-      id: track.id,
-      name: track.track,
-      artist: track.artist,
-      album: track.album,
+    openLibrarySearch({
+      kind: 'wishlist',
+      wishlistTrackId: track.id,
+      label: [track.artist, track.track].filter(Boolean).join(' ') || 'Unknown track',
     });
     return;
   }
@@ -111,6 +120,23 @@ export function openWrongSongSearch(track: {
   });
 }
 
+/** Requests -> a held ask's track: pick the file for the requester (#2199). */
+export function openRequestPickSearch(track: {
+  profileId: number;
+  trackId: string;
+  name: string;
+  artist?: string;
+  onPicked?: () => void;
+}): void {
+  openLibrarySearch({
+    kind: 'request',
+    profileId: track.profileId,
+    trackId: track.trackId,
+    label: [track.artist, track.name].filter(Boolean).join(' ') || 'Unknown track',
+    onPicked: track.onPicked,
+  });
+}
+
 /** Render once inside the app's providers. */
 export function LibrarySearchHost() {
   const open = useSyncExternalStore(
@@ -130,6 +156,10 @@ export function LibrarySearchHost() {
       entity={open.kind === 'library' ? { trackId: open.trackId } : undefined}
       downloadTaskId={open.kind === 'task' ? open.taskId : undefined}
       wishlistTrackId={open.kind === 'wishlist' ? open.wishlistTrackId : undefined}
+      requestPick={
+        open.kind === 'request' ? { profileId: open.profileId, trackId: open.trackId } : undefined
+      }
+      onPicked={open.kind === 'request' ? open.onPicked : undefined}
       onClose={closeLibrarySearch}
     />
   );

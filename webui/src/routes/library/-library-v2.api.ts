@@ -3199,6 +3199,8 @@ export interface SourceSearchTarget {
   title?: string | null;
   album?: string | null;
   artists: string[];
+  /** The song's length, when known: each hit's Length is read against it. */
+  duration_ms?: number | null;
 }
 
 export interface SourceSearchResponse {
@@ -3209,11 +3211,27 @@ export interface SourceSearchResponse {
   target?: SourceSearchTarget;
   /** Effective quality profile resolved server-side for task/wishlist searches. */
   quality_profile_id?: number | null;
+  /** Why the song needs a hand: a failed download's error (#2751). */
+  note?: string;
+}
+
+/** An approved request held for an approver to pick its file (#2199). */
+export interface RequestPickRef {
+  profileId: number;
+  trackId: string;
+}
+
+/** The title/artist typed over a song's own, or a pasted link in `name`. */
+export interface TypedSearch {
+  name: string;
+  artist: string;
 }
 
 export interface SearchScopeRef {
   downloadTaskId?: string;
   wishlistTrackId?: string;
+  requestPick?: RequestPickRef;
+  typed?: TypedSearch;
 }
 
 /** Search one source. With no query a library entity, failed download task, or
@@ -3230,15 +3248,21 @@ export async function searchSources(
     queries?: string[];
     target?: SourceSearchTarget;
     quality_profile_id?: number | null;
+    note?: string;
     error?: string;
   }>(
-    apiClient.post('search', {
+    // a held request is searched as its requester, behind its own route
+    apiClient.post(scope?.requestPick ? 'requests/music/pick/search' : 'search', {
       json: {
         ...(query ? { query } : {}),
         ...(source ? { source } : {}),
         ...lib2EntityFields(entity),
         ...(scope?.downloadTaskId ? { download_task_id: scope.downloadTaskId } : {}),
         ...(scope?.wishlistTrackId ? { wishlist_track_id: scope.wishlistTrackId } : {}),
+        ...(scope?.requestPick
+          ? { profile_id: scope.requestPick.profileId, track_id: scope.requestPick.trackId }
+          : {}),
+        ...(scope?.typed ? { name: scope.typed.name, artist: scope.typed.artist } : {}),
       },
       timeout: 90_000, // source search (Soulseek etc.) can take up to ~75s
     }),
@@ -3251,6 +3275,7 @@ export async function searchSources(
     ...(payload.quality_profile_id != null
       ? { quality_profile_id: payload.quality_profile_id }
       : {}),
+    ...(payload.note ? { note: payload.note } : {}),
   };
 }
 
@@ -3423,6 +3448,7 @@ export async function grabWishlistCandidate(
   trackId: string,
   result: SourceSearchResult,
   options: DownloadOptions = {},
+  typed?: TypedSearch,
 ): Promise<void> {
   const payload = await readJson<{ success?: boolean; error?: string; message?: string }>(
     apiClient.post('wishlist/inspect/download', {
@@ -3432,6 +3458,48 @@ export async function grabWishlistCandidate(
         quality_check: options.qualityCheck !== false,
         skip_acoustid: options.skipAcoustid === true,
         override: decisionOverride(result),
+        // the pick downloads as what was searched for, not what the row said
+        ...typedFields(typed),
+      },
+      timeout: 30_000,
+      throwHttpErrors: false,
+    }),
+  );
+  if (payload.error) throw new Error(payload.error);
+  if (payload.success === false) throw new Error(payload.message || 'Download was refused');
+}
+
+/** A Tidal/Qobuz/Deezer/SoundCloud link pasted where the title goes: one
+ *  word, with a host and a path (the server reads which service it is). */
+export function isPastedLink(text: string): boolean {
+  return /^(\S+:\/\/|[\w-]+(\.[\w-]+)+\/)\S*$/.test(text.trim());
+}
+
+/** A retyped title/artist travels with a pick; a pasted link doesn't (it is
+ *  where the search looked, not what the song is called). */
+function typedFields(typed?: TypedSearch) {
+  if (!typed || isPastedLink(typed.name)) return {};
+  return { name: typed.name, artist: typed.artist };
+}
+
+/** Pick the file for a held request (#2199): it downloads into the
+ *  requester's library and the request moves on. */
+export async function grabRequestPickCandidate(
+  pick: RequestPickRef,
+  result: SourceSearchResult,
+  options: DownloadOptions = {},
+  typed?: TypedSearch,
+): Promise<void> {
+  const payload = await readJson<{ success?: boolean; error?: string; message?: string }>(
+    apiClient.post('requests/music/pick/download', {
+      json: {
+        profile_id: pick.profileId,
+        track_id: pick.trackId,
+        candidate: taskCandidateFields(result),
+        quality_check: options.qualityCheck !== false,
+        skip_acoustid: options.skipAcoustid === true,
+        override: decisionOverride(result),
+        ...typedFields(typed),
       },
       timeout: 30_000,
       throwHttpErrors: false,

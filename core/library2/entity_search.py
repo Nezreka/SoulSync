@@ -86,9 +86,42 @@ def entity_track_hint(lib2_context: Mapping[str, Any]) -> Optional[Dict[str, Any
 
 
 def entity_search_target(lib2_context: Mapping[str, Any]) -> Dict[str, Any]:
-    """What the window says it is looking for: the song and everyone on it."""
-    return {"title": lib2_context.get("track_title"), "album": lib2_context.get("album_name"),
-            "artists": list(lib2_context.get("track_artists") or [lib2_context.get("artist_name")])}
+    """What the window says it is looking for: the song and everyone on it,
+    and its length when known (the window shows each hit's against it)."""
+    target = {"title": lib2_context.get("track_title"), "album": lib2_context.get("album_name"),
+              "artists": list(lib2_context.get("track_artists") or [lib2_context.get("artist_name")])}
+    try:
+        duration_ms = int(lib2_context.get("duration_ms") or 0)
+    except (TypeError, ValueError):
+        duration_ms = 0
+    if lib2_context.get("track_title") and duration_ms > 0:
+        target["duration_ms"] = duration_ms
+    return target
+
+
+def typed_search_context(lib2_context: Mapping[str, Any], name: Any = None,
+                         artist: Any = None) -> Mapping[str, Any]:
+    """A track search with the title/artist someone typed over the song's own
+    (#2751; the wishlist's ``apply_search_override`` rules): a new title is a
+    different song, so its length goes; a new artist drops the album. Blank or
+    unchanged leaves the context as it is."""
+    name = str(name or "").strip()
+    artist = str(artist or "").strip()
+    new_name = bool(name) and name != (lib2_context.get("track_title") or "")
+    current_artists = list(lib2_context.get("track_artists") or [lib2_context.get("artist_name")])
+    new_artist = bool(artist) and artist != ", ".join(a for a in current_artists if a) \
+        and artist != (lib2_context.get("artist_name") or "")
+    if not new_name and not new_artist:
+        return lib2_context
+    out = dict(lib2_context)
+    if new_name:
+        out["track_title"] = name
+        out["duration_ms"] = 0
+    if new_artist:
+        out["artist_name"] = artist
+        out["track_artists"] = [artist]
+        out["album_name"] = ""
+    return out
 
 
 def _album_credits(db, lib2_context: Mapping[str, Any]) -> List[str]:

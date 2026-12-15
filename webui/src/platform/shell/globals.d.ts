@@ -102,7 +102,7 @@ declare global {
      * being reimplemented in React.
      */
     _navigateToArtistFromWishlist?: (artistName: string) => void;
-    /** The candidate inspector for a download task (features/downloads/inspector-modal). */
+    /** A download task's Interactive Search (routes/library/-ui/interactive-search-host, #2751). */
     openDownloadTaskInspector?: (
       taskId: string,
       track: { name?: string; artist?: string; album?: string },

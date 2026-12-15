@@ -9,9 +9,9 @@ import { createShellBridge } from '@/test/shell-bridge';
 import { videoPickTargets } from './-ui/pick-queue';
 
 const inspector = vi.hoisted(() => ({ open: vi.fn() }));
-vi.mock('@/features/downloads/inspector-modal', async (importOriginal) => ({
+vi.mock('@/routes/library/-ui/interactive-search-host', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  openRequestPickInspector: inspector.open,
+  openRequestPickSearch: inspector.open,
 }));
 
 /**
@@ -253,7 +253,7 @@ describe('requests: picking the release (#2199)', () => {
     );
 
     // oldest approval first: the book, the show, then the track.
-    // a held track opens the candidate inspector for the requester's row
+    // a held track opens the one Interactive Search for the requester's row (#2751)
     const pickButtons = screen.getAllByRole('button', { name: 'Pick release' });
     fireEvent.click(pickButtons[1]!);
     expect(inspector.open).toHaveBeenCalledWith(

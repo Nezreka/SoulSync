@@ -5,6 +5,7 @@ import type { InspectorCandidate } from '@/features/downloads/inspector';
 
 import { DialogFrame, DialogHeader } from '@/components/dialog';
 import { decisionLabel, decisionPill } from '@/features/downloads/decisions';
+import { msClock } from '@/features/downloads/inspector';
 import { canListen, listenToCandidate } from '@/features/downloads/inspector-listen';
 
 import type {
@@ -18,7 +19,9 @@ import {
   fetchLibraryV2AlbumHistory,
   fetchLibraryV2QueueStatus,
   fetchLibraryV2TrackHistory,
+  grabRequestPickCandidate,
   grabWishlistCandidate,
+  isPastedLink,
   LIBRARY_V2_QUERY_KEY,
   libraryScopesQueryOptions,
   libraryV2QualityProfilesQueryOptions,
@@ -29,8 +32,10 @@ import {
   startSourceDownload,
   type Lib2EntityRef,
   type LibraryV2HistoryEntry,
+  type RequestPickRef,
   type SourceSearchResult,
   type SourceSearchTarget,
+  type TypedSearch,
 } from '../-library-v2.api';
 import styles from './library-v2-page.module.css';
 
@@ -115,7 +120,15 @@ function ageDays(publishDate?: string | null): number {
   return (Date.now() - then) / 86_400_000;
 }
 
-type SortKey = 'source' | 'title' | 'quality' | 'size' | 'age' | 'availability' | 'grabs';
+type SortKey =
+  | 'source'
+  | 'title'
+  | 'quality'
+  | 'size'
+  | 'length'
+  | 'age'
+  | 'availability'
+  | 'grabs';
 
 function sortValue(r: SourceSearchResult, key: SortKey): number | string {
   switch (key) {
@@ -127,6 +140,8 @@ function sortValue(r: SourceSearchResult, key: SortKey): number | string {
       return rankSearchResultQuality(r);
     case 'size':
       return resultSize(r) ?? 0;
+    case 'length':
+      return r.result_type === 'album' ? 0 : (r.duration ?? 0);
     case 'age':
       return ageDays(effMeta(r).publish_date);
     case 'availability': {
@@ -297,6 +312,16 @@ function effMeta(r: SourceSearchResult): NonNullable<SourceSearchResult['_source
   return t0?._source_metadata ?? {};
 }
 
+/** A Soulseek peer can be messaged (chat.js opens a message for any
+ *  `data-chat-msg-user`); other sources' "usernames" are not people. */
+function soulseekPeer(r: SourceSearchResult): string {
+  if (effMeta(r).indexer) return '';
+  const source = (r.source ?? '').toLowerCase();
+  return source === 'soulseek' || (!source && !SOURCE_LABELS[(r.username ?? '').toLowerCase()])
+    ? (r.username ?? '')
+    : '';
+}
+
 /** The peer (Soulseek) or indexer (Usenet) detail. */
 function sourceDetail(r: SourceSearchResult): string {
   const meta = effMeta(r);
@@ -347,13 +372,14 @@ interface SourceSearchProgress {
 }
 
 type GrabLiveStatus = { state: GrabState; progress?: number };
-type SearchColumn = 'artist' | 'size' | 'age' | 'peers' | 'grabs';
+type SearchColumn = 'artist' | 'size' | 'length' | 'age' | 'peers' | 'grabs';
 type SearchColumnVisibility = Record<SearchColumn, boolean>;
 
 const SEARCH_COLUMNS_KEY = 'soulsync.libraryV2.interactiveSearch.columns.v1';
 const DEFAULT_SEARCH_COLUMNS: SearchColumnVisibility = {
   artist: true,
   size: true,
+  length: true,
   age: true,
   peers: true,
   grabs: true,
@@ -531,13 +557,19 @@ const RELEASE_LEVEL_SOURCES = new Set(['torrent', 'usenet', 'lidarr']);
 /** Lidarr-style interactive search: search every configured SoulSync source for a
  *  release, pick one, and send it through the download pipeline. When the
  *  target entity's quality profile is provided, each result gets a preview
- *  badge of how it measures against the profile's ranked targets. */
+ *  badge of how it measures against the profile's ranked targets.
+ *
+ *  #2751: the one manual search for a song, wherever it opens (library,
+ *  wishlist, a failed or quarantined download, a held request); each opener
+ *  passes its own context so a grab still does what that page means. */
 export function InteractiveSearchModal({
   initialQuery,
   qualityProfile,
   entity,
   downloadTaskId,
   wishlistTrackId,
+  requestPick,
+  onPicked,
   canWrite,
   onClose,
 }: {
@@ -549,8 +581,12 @@ export function InteractiveSearchModal({
   entity?: Lib2EntityRef;
   /** Failed or not-found download task being retried inside its own batch. */
   downloadTaskId?: string;
-  /** Wishlist row opened from Downloads review ("Wrong song") for a pinned grab. */
+  /** Wishlist row: a grab is a pinned one-file download that clears the row. */
   wishlistTrackId?: string;
+  /** Held request (#2199): searched as the requester, the pick lands in their library. */
+  requestPick?: RequestPickRef;
+  /** After a held request's pick started (the queue refreshes). */
+  onPicked?: () => void;
   canWrite: boolean;
   onClose: () => void;
 }) {
@@ -567,9 +603,19 @@ export function InteractiveSearchModal({
   // A library track/release, download task, or wishlist item is searched for
   // by the server itself; only an artist-wide search still sends text.
   const entityScoped = Boolean(
-    entity?.trackId || entity?.albumId || downloadTaskId || wishlistTrackId,
+    entity?.trackId || entity?.albumId || downloadTaskId || wishlistTrackId || requestPick,
   );
-  const trackScoped = Boolean(entity?.trackId || downloadTaskId || wishlistTrackId);
+  const trackScoped = Boolean(entity?.trackId || downloadTaskId || wishlistTrackId || requestPick);
+  // A wishlist row or held request downloads one pinned file: a whole
+  // torrent/usenet release can't be pinned to one track.
+  const pinnedPick = Boolean(wishlistTrackId || requestPick);
+  // The song's title/artist typed over its own (or a pasted link), #2751.
+  const [typed, setTyped] = useState<TypedSearch | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [draftName, setDraftName] = useState('');
+  const [draftArtist, setDraftArtist] = useState('');
+  // why this song needs a hand: a failed or quarantined download's error
+  const [note, setNote] = useState('');
   const [searchedQueries, setSearchedQueries] = useState<string[]>([]);
   const [searchTarget, setSearchTarget] = useState<SourceSearchTarget | null>(null);
   const [serverQualityProfileId, setServerQualityProfileId] = useState<number | null>(null);
@@ -672,7 +718,10 @@ export function InteractiveSearchModal({
     });
   const showGrabs = columns.grabs && visible.some((r) => effMeta(r).grabs != null);
   const columnCount =
-    4 + [columns.artist, columns.size, columns.age, showPeers, showGrabs].filter(Boolean).length;
+    4 +
+    [columns.artist, columns.size, columns.length, columns.age, showPeers, showGrabs].filter(
+      Boolean,
+    ).length;
 
   useEffect(() => {
     try {
@@ -746,8 +795,13 @@ export function InteractiveSearchModal({
     setShownCodes(new Set());
     chipsTouchedRef.current = false;
     const sources = [...activeSources];
-    const targets =
-      sources.length > 0 ? sources : [{ name: '__current__', display_name: 'Current source' }];
+    // a pasted link is searched once, on the link's own source (the server picks it)
+    const linkSearch = Boolean(typed && isPastedLink(typed.name));
+    const targets = linkSearch
+      ? [{ name: '__current__', display_name: 'Link' }]
+      : sources.length > 0
+        ? sources
+        : [{ name: '__current__', display_name: 'Current source' }];
     setLoading(true);
     setError(null);
     setResults([]);
@@ -776,15 +830,24 @@ export function InteractiveSearchModal({
             queries,
             target,
             quality_profile_id: qualityProfileId,
+            note: why,
           } = await searchSources(
             q,
             source.name === '__current__' ? undefined : source.name,
             entity,
-            downloadTaskId || wishlistTrackId ? { downloadTaskId, wishlistTrackId } : undefined,
+            downloadTaskId || wishlistTrackId || requestPick || typed
+              ? {
+                  downloadTaskId,
+                  wishlistTrackId,
+                  requestPick,
+                  ...(typed ? { typed } : {}),
+                }
+              : undefined,
           );
           merged.push(...sourceResults);
           if (runSequence !== runSequenceRef.current) return;
           if (queries.length > 0) setSearchedQueries(queries);
+          if (why) setNote(why);
           if (target) setSearchTarget(target);
           if (qualityProfileId != null) setServerQualityProfileId(qualityProfileId);
           if (sourceResults.length > 0) {
@@ -836,7 +899,9 @@ export function InteractiveSearchModal({
   // There is nothing to type: the window searches as soon as the source list
   // has settled (so the first run already fans out over every source), and
   // again whenever the source choice changes.
-  const selectionKey = `${[...selectedSources].sort().join(',')}|${includeExtra}`;
+  const selectionKey = `${[...selectedSources].sort().join(',')}|${includeExtra}|${
+    typed ? `${typed.name}\u0000${typed.artist}` : ''
+  }`;
   const lastRunKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (searchSourcesQuery.isLoading || lastRunKeyRef.current === selectionKey) return;
@@ -847,7 +912,7 @@ export function InteractiveSearchModal({
 
   async function grab(r: SourceSearchResult) {
     const releaseLevelBlocked = Boolean(
-      wishlistTrackId && RELEASE_LEVEL_SOURCES.has((r.source ?? r.username ?? '').toLowerCase()),
+      pinnedPick && RELEASE_LEVEL_SOURCES.has((r.source ?? r.username ?? '').toLowerCase()),
     );
     if (!canWrite || (trackScoped && r.result_type === 'album') || releaseLevelBlocked) return;
     if (r.decision?.accepted === false) {
@@ -903,11 +968,25 @@ export function InteractiveSearchModal({
         onClose();
         return;
       }
+      if (requestPick) {
+        await grabRequestPickCandidate(
+          requestPick,
+          r,
+          { qualityCheck, skipAcoustid: !acoustidCheck },
+          typed ?? undefined,
+        );
+        onPicked?.();
+        window.showToast?.(`Downloading ${resultTitle(r)}`, 'success');
+        onClose();
+        return;
+      }
       if (wishlistTrackId) {
-        await grabWishlistCandidate(wishlistTrackId, r, {
-          qualityCheck,
-          skipAcoustid: !acoustidCheck,
-        });
+        await grabWishlistCandidate(
+          wishlistTrackId,
+          r,
+          { qualityCheck, skipAcoustid: !acoustidCheck },
+          typed ?? undefined,
+        );
         window.updateWishlistCount?.();
         window.showToast?.(`Downloading ${resultTitle(r)}`, 'success');
         onClose();
@@ -1008,14 +1087,78 @@ export function InteractiveSearchModal({
         >
           {searchTarget
             ? `Searching for “${searchTarget.title ?? searchTarget.album ?? ''}” by ${searchTarget.artists.join(', ')}${
-                searchedQueries.length > 1 ? ` · ${searchedQueries.length} searches` : ''
-              }`
+                searchTarget.duration_ms ? ` · ${msClock(searchTarget.duration_ms)} long` : ''
+              }${searchedQueries.length > 1 ? ` · ${searchedQueries.length} searches` : ''}`
             : searchedQueries.length > 0
               ? `Searching for ${searchedQueries.map((q) => `“${q}”`).join(' and ')}`
               : 'Search sources and compare results before downloading.'}
         </span>
       </DialogHeader>
       <div className={styles.searchModalBody}>
+        {note ? (
+          <div className={styles.searchNote} role="note">
+            {note}
+          </div>
+        ) : null}
+        {trackScoped ? (
+          editing ? (
+            <form
+              className={styles.searchEdit}
+              aria-label="Edit search"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const name = draftName.trim();
+                if (!name) return;
+                setTyped({ name, artist: draftArtist.trim() });
+                setEditing(false);
+              }}
+            >
+              <input
+                className={styles.searchInput}
+                aria-label="Title, or a pasted link"
+                placeholder="Title, or paste a Tidal / Qobuz / Deezer / SoundCloud link"
+                value={draftName}
+                maxLength={300}
+                onChange={(e) => setDraftName(e.target.value)}
+              />
+              <input
+                className={styles.searchInput}
+                aria-label="Artist to search for"
+                placeholder="Artist"
+                value={draftArtist}
+                maxLength={300}
+                disabled={isPastedLink(draftName)}
+                onChange={(e) => setDraftArtist(e.target.value)}
+              />
+              <button type="submit" className={styles.btnPrimary} disabled={!draftName.trim()}>
+                Search
+              </button>
+              <button type="button" className={styles.btnGhost} onClick={() => setEditing(false)}>
+                Cancel
+              </button>
+            </form>
+          ) : (
+            <div className={styles.searchEdit}>
+              <button
+                type="button"
+                className={styles.toolButton}
+                title="Search under another title or artist, or paste a link to the song"
+                onClick={() => {
+                  setDraftName(typed?.name ?? searchTarget?.title ?? '');
+                  setDraftArtist(typed?.artist ?? searchTarget?.artists.join(', ') ?? '');
+                  setEditing(true);
+                }}
+              >
+                Edit search
+              </button>
+              {typed ? (
+                <button type="button" className={styles.toolButton} onClick={() => setTyped(null)}>
+                  Search for the original again
+                </button>
+              ) : null}
+            </div>
+          )
+        ) : null}
         {allSources.length > 1 || extraSources.length > 0 ? (
           <div className={styles.sourceChips} role="group" aria-label="Download sources">
             <button
@@ -1174,6 +1317,7 @@ export function InteractiveSearchModal({
               <option value="title">Release</option>
               <option value="source">Source</option>
               <option value="size">Size</option>
+              <option value="length">Length</option>
               <option value="age">Age</option>
               <option value="availability">Peers</option>
               <option value="grabs">Grabs</option>
@@ -1194,6 +1338,7 @@ export function InteractiveSearchModal({
                 [
                   ['artist', 'Artist'],
                   ['size', 'Size'],
+                  ['length', 'Length'],
                   ['age', 'Age'],
                   ['peers', 'Peers / seeders'],
                   ['grabs', 'Grabs'],
@@ -1250,6 +1395,9 @@ export function InteractiveSearchModal({
                     {columns.size ? (
                       <SortTh label="Size" k="size" className={styles.colNum} />
                     ) : null}
+                    {columns.length ? (
+                      <SortTh label="Length" k="length" className={styles.colNum} />
+                    ) : null}
                     {columns.age ? <SortTh label="Age" k="age" className={styles.colNum} /> : null}
                     {showPeers ? (
                       <SortTh label="Peers" k="availability" className={styles.isAvail} />
@@ -1302,7 +1450,7 @@ export function InteractiveSearchModal({
     const isAlbum = r.result_type === 'album';
     const wrongScope = Boolean(trackScoped && isAlbum);
     const releaseLevelBlocked = Boolean(
-      wishlistTrackId && RELEASE_LEVEL_SOURCES.has((r.source ?? r.username ?? '').toLowerCase()),
+      pinnedPick && RELEASE_LEVEL_SOURCES.has((r.source ?? r.username ?? '').toLowerCase()),
     );
     const ungrabbable = wrongScope || releaseLevelBlocked;
     const passedOver = r.decision?.accepted === false;
@@ -1313,13 +1461,29 @@ export function InteractiveSearchModal({
           <span className={styles.sourceBadge} data-tone={sourceTone(r)}>
             {sourceLabel(r)}
           </span>
-          {sourceDetail(r) ? <span className={styles.sourceDetail}>{sourceDetail(r)}</span> : null}
+          {soulseekPeer(r) ? (
+            <button
+              type="button"
+              className={`${styles.sourceDetail} ${styles.peerLink} chat-user-link`}
+              data-chat-msg-user={soulseekPeer(r)}
+              title={`Shared by ${soulseekPeer(r)}. Message them on Soulseek`}
+            >
+              {soulseekPeer(r)}
+            </button>
+          ) : sourceDetail(r) ? (
+            <span className={styles.sourceDetail}>{sourceDetail(r)}</span>
+          ) : null}
         </td>
         <td title={resultTitle(r)}>
           <span className={styles.isTitle}>{resultTitle(r)}</span>
           {r.matched_track_title || r.matched_album_title ? (
             <span className={styles.releaseMatch}>
               Matched to {r.matched_track_title ?? r.matched_album_title}
+            </span>
+          ) : null}
+          {r.decision?.score != null ? (
+            <span className={styles.releaseMatch} title="How closely it matches the song">
+              Match {Math.round(r.decision.score * 100)}%
             </span>
           ) : null}
           {isAlbum ? (
@@ -1343,6 +1507,17 @@ export function InteractiveSearchModal({
         {columns.size ? (
           <td data-label="Size" className={styles.colNum}>
             {fmtBytes(resultSize(r))}
+          </td>
+        ) : null}
+        {columns.length ? (
+          <td
+            data-label="Length"
+            className={styles.colNum}
+            title={
+              searchTarget?.duration_ms ? `Wanted ${msClock(searchTarget.duration_ms)}` : undefined
+            }
+          >
+            {(!isAlbum && msClock(r.duration)) || '—'}
           </td>
         ) : null}
         {columns.age ? (

@@ -1,7 +1,6 @@
 import '@vitejs/plugin-react/preamble';
 import { createRoot } from 'react-dom/client';
 
-import { mountCandidateInspectorHost } from '@/features/downloads/inspector-modal';
 import { mountFeaturePickerHost } from '@/features/feature-picker/host';
 import { mountHelpHost } from '@/features/help/host';
 import { mountOnboardingHost } from '@/features/onboarding/host';
@@ -77,8 +76,8 @@ export async function bootstrapApp() {
 installErrorReporting();
 // before init.js's DOMContentLoaded handler, which opens it on first run
 mountOnboardingHost();
-mountCandidateInspectorHost();
-// A failed download's Interactive Search is the library's when it is for a library track.
+// #2751: the classic pages' song searches (a failed or quarantined download's
+// Search) open the one Interactive Search, in task mode.
 window.openDownloadTaskInspector = (taskId, track) => void openDownloadTaskSearch(taskId, track);
 mountAddToPlaylistHost();
 mountVideoLibraryTabHost();

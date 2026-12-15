@@ -7400,7 +7400,31 @@ def search_music():
     in hybrid mode (e.g. ``"soulseek"``, ``"tidal"``). When omitted, uses
     the active source (single-source mode) or the first hybrid source.
     """
-    data = request.get_json()
+    return _interactive_source_search(request.get_json(silent=True) or {})
+
+
+@app.route('/api/requests/music/pick/search', methods=['POST'])
+@signed_in
+def search_request_pick():
+    """the interactive search for one held request track (#2199, #2751): the
+    same window and verdicts as every other song search, run as the requester."""
+    data = request.get_json(silent=True) or {}
+    # the row as it is: a retype (or a pasted link) is applied by the search
+    owner, track, refused = _held_request_pick(
+        {'profile_id': data.get('profile_id'), 'track_id': data.get('track_id')})
+    if refused:
+        return refused
+    return _interactive_source_search(data, held=(owner, track))
+
+
+def _interactive_source_search(data, held=None):
+    """/api/search's body. ``held`` is ``(owner, formatted track)`` for a
+    request pick: the song is searched for and its tokens bound to the owner.
+
+    A track-scoped search (library track, download task, wishlist row, held
+    request) takes ``name``/``artist`` typed over the song's own, or a pasted
+    Tidal/Qobuz/Deezer/SoundCloud link in ``name`` (#2751: the old task
+    search's link paste and the inspector's retype live here now)."""
     query = data.get('query')
     requested_source = (data.get('source') or '').strip().lower() or None
 
@@ -7420,12 +7444,22 @@ def search_music():
         return jsonify({"error": "Unknown Library entity for this search."}), 400
     _search_ctx = _lib2_ctx
     _bind_lib2 = bool(_lib2_ctx)
-    if download_task_id:
+    _bind_profile = get_current_profile_id()
+    # why the song needs a hand, shown above the results (a failed task's error)
+    _note = ''
+    if held:
+        _bind_profile, _held_track = held
+        _search_ctx = entity_search.task_search_context(_held_track)
+        if not _search_ctx:
+            return jsonify({"error": "This request has no track name to search for"}), 400
+        _bind_lib2 = False
+    elif download_task_id:
         if not is_admin_request():
             return jsonify({"success": False, "error": "Admin access required"}), 403
         with tasks_lock:
             _task = download_tasks.get(str(download_task_id))
             _task_info = dict(_task.get('track_info') or {}) if isinstance(_task, dict) else None
+            _note = str(_task.get('error_message') or '') if isinstance(_task, dict) else ''
         if _task_info is None:
             return jsonify({"error": "Task not found"}), 404
         from core.downloads.origin import _parse_source_info
@@ -7470,6 +7504,22 @@ def search_music():
             return jsonify({"error": "This wishlist item has no track name to search for"}), 400
         _bind_lib2 = False
 
+    # #2751: a song's search can be retyped (a row with the wrong title or
+    # artist) or pointed at a pasted link; the verdicts still judge against
+    # what was typed, or against the song for a link.
+    if _search_ctx and _search_ctx.get('track_title') and not query:
+        _typed_name = str(data.get('name') or '').strip()
+        _link_query, _link_source, _link_error = _typed_link_query(
+            _typed_name, _search_ctx.get('track_title') or '')
+        if _link_error:
+            return jsonify({"error": _link_error}), 400
+        if _link_query:
+            query = _link_query
+            requested_source = _link_source or requested_source
+        else:
+            _search_ctx = entity_search.typed_search_context(
+                _search_ctx, _typed_name, data.get('artist'))
+
     # A Library-v2, download-task, or wishlist Interactive Search sends no text:
     # it asks the sources what an automatic download would ask, and every hit
     # carries the verdict.
@@ -7487,7 +7537,7 @@ def search_music():
 
     try:
         warnings = []
-        with candidate_binding(get_current_profile_id(),
+        with candidate_binding(_bind_profile,
                                lib2_track_id=(_lib2_ctx or {}).get('track_id') if _bind_lib2 else None,
                                lib2_album_id=(_lib2_ctx or {}).get('album_id') if _bind_lib2 else None):
             results = _search_basic.run_basic_search(
@@ -7504,6 +7554,7 @@ def search_music():
             "warnings": warnings,
             **({"target": entity_search.entity_search_target(_search_ctx)} if _search_ctx else {}),
             **({"quality_profile_id": _qp_id} if _qp_id is not None else {}),
+            **({"note": _note} if _note else {}),
         })
     except ValueError as ve:
         # user-facing config problem (e.g. SoundCloud link with the source
@@ -7512,6 +7563,35 @@ def search_music():
     except Exception as e:
         logger.error(f"Search error: {e}")
         return jsonify({"error": str(e)}), 500
+
+
+def _typed_link_query(text, prefer_title=''):
+    """``(query, source, error)`` for a pasted download link typed into a
+    song's interactive search, ``(None, None, None)`` when it isn't one.
+
+    A SoundCloud link is its own query (the SoundCloud client resolves it and
+    the basic search forces that source, #865); a Tidal/Qobuz/Deezer link
+    resolves to a clean "artist title" query on its own source (#813), the
+    way the old per-task manual search did."""
+    if not text:
+        return None, None, None
+    from core.downloads.track_link import parse_download_link
+    from core.soundcloud_client import is_soundcloud_url
+    if is_soundcloud_url(text):
+        return text, 'soundcloud', None
+    link = parse_download_link(text)
+    if not link:
+        return None, None, None
+    _mode, available = _list_available_download_sources()
+    if link.source not in {s['id'] for s in available}:
+        name = link.source.title()
+        return None, None, (f"{name} isn't connected, so a {name} link can't be resolved. "
+                            "Connect it in Settings, or search by name.")
+    query, _track_id, error = _resolve_link_track_query(
+        link.source, link.entity_id, kind=link.kind, prefer_title=prefer_title)
+    if not query:
+        return None, None, error or f"Couldn't resolve that {link.source.title()} link."
+    return query, link.source, None
 
 
 @app.route('/api/search/youtube-link', methods=['POST'])

@@ -1211,4 +1211,259 @@ describe('library v2 interactive grab', () => {
     });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  /** #2751: the one song search, opened for a failed or quarantined download:
+   *  why it needs a hand, the wanted length against each hit's, the match,
+   *  a messageable peer, and a retype that still retries the same task. */
+  it('shows a quarantined task its reason, lengths, match and peer, and retypes the search', async () => {
+    const searches: Record<string, unknown>[] = [];
+    const retries: unknown[] = [];
+    server.use(
+      http.get('/api/search/sources', () =>
+        HttpResponse.json({
+          mode: 'soulseek',
+          sources: [{ name: 'soulseek', display_name: 'Soulseek' }],
+        }),
+      ),
+      http.post('/api/search', async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        searches.push(body);
+        return HttpResponse.json({
+          target: {
+            title: body.name ?? 'Kiss the Girl',
+            album: 'The Little Mermaid',
+            artists: [body.artist ?? 'Samuel E. Wright'],
+            duration_ms: 163_000,
+          },
+          note: 'Downloaded, but quarantined (integrity check failed: Duration mismatch)',
+          queries: ['Samuel E. Wright Kiss the Girl'],
+          results: [
+            {
+              result_type: 'track',
+              source: 'soulseek',
+              username: 'mermaidfan',
+              filename: 'Disney/Kiss the Girl.flac',
+              title: 'Kiss the Girl',
+              artist: 'Samuel E. Wright',
+              quality: 'flac',
+              size: 20_000_000,
+              duration: 173_100,
+              free_upload_slots: 1,
+              decision: {
+                accepted: true,
+                code: 'accepted',
+                stage: 'decision',
+                detail: '',
+                score: 0.99,
+              },
+            },
+          ],
+        });
+      }),
+      http.post('/api/downloads/task/q-7/download-candidate', async ({ request }) => {
+        retries.push(await request.json());
+        return HttpResponse.json({ success: true });
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <InteractiveSearchModal
+          canWrite
+          initialQuery="Samuel E. Wright Kiss the Girl"
+          downloadTaskId="q-7"
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByRole('note')).toHaveTextContent(
+      'Downloaded, but quarantined (integrity check failed: Duration mismatch)',
+    );
+    expect(
+      await screen.findByText(/Searching for “Kiss the Girl” by Samuel E\. Wright · 2:43 long/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: /Length/ })).toBeInTheDocument();
+    expect(screen.getByText('2:53')).toHaveAttribute('title', 'Wanted 2:43');
+    expect(screen.getByText('Match 99%')).toBeInTheDocument();
+    const peer = screen.getByRole('button', { name: 'mermaidfan' });
+    expect(peer).toHaveAttribute('data-chat-msg-user', 'mermaidfan');
+    expect(searches).toEqual([{ source: 'soulseek', download_task_id: 'q-7' }]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit search' }));
+    const title = screen.getByLabelText('Title, or a pasted link');
+    expect(title).toHaveValue('Kiss the Girl');
+    expect(screen.getByLabelText('Artist to search for')).toHaveValue('Samuel E. Wright');
+    fireEvent.change(title, { target: { value: 'Kiss the Girl (Film Version)' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await waitFor(() =>
+      expect(searches.at(-1)).toEqual({
+        source: 'soulseek',
+        download_task_id: 'q-7',
+        name: 'Kiss the Girl (Film Version)',
+        artist: 'Samuel E. Wright',
+      }),
+    );
+
+    // a pick still retries this task inside its batch
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(retries).toHaveLength(1));
+    expect(retries[0]).toMatchObject({ username: 'mermaidfan' });
+  });
+
+  it('searches a held request as its requester and picks into their library (#2199)', async () => {
+    const searches: unknown[] = [];
+    const picks: unknown[] = [];
+    const onClose = vi.fn();
+    const onPicked = vi.fn();
+    server.use(
+      http.get('/api/search/sources', () =>
+        HttpResponse.json({
+          mode: 'soulseek',
+          sources: [{ name: 'soulseek', display_name: 'Soulseek' }],
+        }),
+      ),
+      http.post('/api/search', () => HttpResponse.json({ error: 'wrong route' }, { status: 500 })),
+      http.post('/api/requests/music/pick/search', async ({ request }) => {
+        searches.push(await request.json());
+        return HttpResponse.json({
+          target: { title: 'River', album: 'Blue', artists: ['Joni Mitchell'] },
+          results: [
+            {
+              result_type: 'track',
+              source: 'usenet',
+              username: 'usenet',
+              filename: 'nzb-1',
+              title: 'Blue (FLAC)',
+              artist: 'Joni Mitchell',
+              size: 300_000_000,
+            },
+            {
+              result_type: 'track',
+              source: 'soulseek',
+              username: 'carol',
+              filename: 'Joni Mitchell/Blue/River.flac',
+              title: 'River',
+              artist: 'Joni Mitchell',
+              quality: 'flac',
+              size: 30_000_000,
+            },
+          ],
+        });
+      }),
+      http.post('/api/requests/music/pick/download', async ({ request }) => {
+        picks.push(await request.json());
+        return HttpResponse.json({ success: true });
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <InteractiveSearchModal
+          canWrite
+          initialQuery="Joni Mitchell River"
+          requestPick={{ profileId: 3, trackId: '9' }}
+          onPicked={onPicked}
+          onClose={onClose}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(searches).toEqual([{ source: 'soulseek', profile_id: 3, track_id: '9' }]),
+    );
+    expect(await screen.findByRole('button', { name: 'Whole release' })).toBeDisabled();
+    fireEvent.click(await screen.findByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(picks).toHaveLength(1));
+    expect(picks[0]).toMatchObject({
+      profile_id: 3,
+      track_id: '9',
+      candidate: expect.objectContaining({ username: 'carol' }),
+    });
+    expect(onPicked).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('a wish retyped downloads as typed; a pasted link is searched once, on its own source', async () => {
+    const searches: Record<string, unknown>[] = [];
+    const grabs: Record<string, unknown>[] = [];
+    server.use(
+      http.get('/api/search/sources', () =>
+        HttpResponse.json({
+          mode: 'hybrid',
+          sources: [
+            { name: 'soulseek', display_name: 'Soulseek' },
+            { name: 'deezer_dl', display_name: 'Deezer' },
+          ],
+        }),
+      ),
+      http.post('/api/search', async ({ request }) => {
+        searches.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({
+          target: { title: 'Ghost', album: '', artists: ['Various Artists'] },
+          results: [
+            {
+              result_type: 'track',
+              source: 'soulseek',
+              username: `peer${searches.length}`,
+              filename: `x/Ghost ${searches.length}.flac`,
+              title: `Ghost ${searches.length}`,
+              artist: 'Aphex Twin',
+              quality: 'flac',
+              size: 10_000_000,
+            },
+          ],
+        });
+      }),
+      http.post('/api/wishlist/inspect/download', async ({ request }) => {
+        grabs.push((await request.json()) as Record<string, unknown>);
+        return HttpResponse.json({ success: true });
+      }),
+    );
+
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <InteractiveSearchModal
+          canWrite
+          initialQuery="Various Artists Ghost"
+          wishlistTrackId="w-1"
+          onClose={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(searches).toHaveLength(2));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit search' }));
+    fireEvent.change(screen.getByLabelText('Artist to search for'), {
+      target: { value: 'Aphex Twin' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await waitFor(() => expect(searches).toHaveLength(4));
+    expect(searches.slice(2).map((s) => s.artist)).toEqual(['Aphex Twin', 'Aphex Twin']);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Download' }))[0]);
+    await waitFor(() => expect(grabs).toHaveLength(1));
+    // the pick downloads as what was searched for, not what the row said
+    expect(grabs[0]).toMatchObject({ track_id: 'w-1', name: 'Ghost', artist: 'Aphex Twin' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit search' }));
+    fireEvent.change(screen.getByLabelText('Title, or a pasted link'), {
+      target: { value: 'https://www.deezer.com/en/track/3135556' },
+    });
+    expect(screen.getByLabelText('Artist to search for')).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await waitFor(() => expect(searches).toHaveLength(5));
+    // one request, no source: the server searches the link's own
+    expect(searches[4]).toEqual({
+      wishlist_track_id: 'w-1',
+      name: 'https://www.deezer.com/en/track/3135556',
+      artist: 'Aphex Twin',
+    });
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: 'Download' })).toHaveLength(1),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    await waitFor(() => expect(grabs).toHaveLength(2));
+    expect(grabs[1]).not.toHaveProperty('name');
+    expect(grabs[1]).not.toHaveProperty('artist');
+  });
 });
