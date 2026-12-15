@@ -5448,6 +5448,12 @@
             cells[idx + (draft.horiz ? j : j * BS_W)] = ship.id;
         }
         draft.board = cells.join('');
+        // the prompt moves on to the next ship still to place (it kept
+        // naming the one just placed until the next click)
+        draft.next = BS_FLEET.length;
+        for (var k = 0; k < BS_FLEET.length; k++) {
+            if (draft.board.indexOf(BS_FLEET[k].id) < 0) { draft.next = k; break; }
+        }
         renderArcade();
     }
 
