@@ -78,3 +78,15 @@ def test_a_download_the_client_lost_closes_when_owned_or_fails_after_the_wait(li
     acq._progress_marks[b["id"]] = (-1.0, "gone", -1e9)
     acq.poll_active_downloads()
     assert db.get_download(b["id"])["status"] != "downloading"
+
+
+def test_a_download_saved_under_a_console_alias_uses_the_catalogs_code(library: GamesLibrary) -> None:
+    """IGDB's "gamecube" is the catalog's "gc": a download saved under the
+    alias failed every verify with "No DAT catalog ingested for gamecube"."""
+    from core.games.systems import canonical_system_code
+
+    assert canonical_system_code("gamecube") == "gc" and canonical_system_code("GC") == "gc"
+    gid = library.db.list_games()[0]["id"]
+    row = library.db.create_download({"game_id": gid, "system_code": "gamecube", "source": "soulseek",
+                                      "release_title": "x", "status": "downloading"})
+    assert library.db.get_download(row["id"])["system_code"] == "gc"

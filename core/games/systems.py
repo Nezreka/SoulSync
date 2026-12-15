@@ -278,6 +278,14 @@ def get_system_spec(code: str | None) -> GameSystemSpec | None:
     return _BY_CODE.get(norm)
 
 
+def canonical_system_code(code: str | None) -> str:
+    """the catalog's own code for a console: IGDB's "gamecube" is "gc". a
+    download filed under the alias looked for a "gamecube" catalog and
+    failed with "No DAT catalog ingested" (Super Mario Sunshine)"""
+    spec = get_system_spec(code)
+    return spec.code if spec is not None else str(code or "").strip().lower()
+
+
 def is_system_excluded(code: str | None) -> bool:
     if not code:
         return False

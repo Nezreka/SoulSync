@@ -42,6 +42,7 @@ from core.games.settings import GamesSettings, parse_region_list
 from core.games.systems import (
     UPGRADEABLE_DISC_EXTS,
     allows_set_extraction,
+    canonical_system_code,
     is_disc_system,
     is_system_excluded,
 )
@@ -900,7 +901,7 @@ class GamesAcquisition:
             })
             return self._fail_and_retry(download_id, f"Downloaded content missing: {src.name}", hash_failed=False)
 
-        system_code = str(dl["system_code"])
+        system_code = canonical_system_code(dl["system_code"])
         game_id = int(dl["game_id"])
 
         # Auto-sync the system's DAT catalog if it has not been ingested yet.
@@ -1366,7 +1367,7 @@ class GamesAcquisition:
 
         wishlist_id = dl.get("wishlist_id")
         game_id = int(dl["game_id"])
-        system_code = str(dl["system_code"])
+        system_code = canonical_system_code(dl["system_code"])
 
         for idx, cand in enumerate(pool):
             if cand.ref_key in tried:

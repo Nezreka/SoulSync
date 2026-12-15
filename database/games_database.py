@@ -234,6 +234,15 @@ class GamesDatabase:
             refresh_catalog_groups(conn)
         if prev_version < 10:
             _drop_placeholder_states(conn)
+        # downloads saved under a console alias ("gamecube" for "gc") looked
+        # for a catalog that doesn't exist and failed every verify. cheap and
+        # idempotent, so it runs every start
+        from core.games.systems import _CODE_ALIASES
+
+        for alias, code in _CODE_ALIASES.items():
+            conn.execute(
+                "UPDATE game_downloads SET system_code = ? WHERE system_code = ?", (code, alias)
+            )
         if "catalog_source" not in game_cols:
             conn.execute(
                 "ALTER TABLE games ADD COLUMN catalog_source TEXT NOT NULL DEFAULT 'dat'"
@@ -1082,6 +1091,11 @@ class GamesDatabase:
     # ── P2: downloads + set extraction / hash verification jobs ─────────
     def create_download(self, fields: dict) -> dict:
         writable = {k: v for k, v in fields.items() if k in _DOWNLOAD_COLUMNS}
+        if writable.get("system_code"):
+            # the catalog's code, never an alias (IGDB's "gamecube" is "gc")
+            from core.games.systems import canonical_system_code
+
+            writable["system_code"] = canonical_system_code(writable["system_code"])
         if not writable:
             raise ValueError("download fields required")
         cols = list(writable.keys())
