@@ -51,7 +51,9 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 #     .z64 / .v64 / .n64 are one rom: GoldenEye with its .z64 read "partial").
 # v10: Instant Resume rows that hold a placeholder, not a state (a failed
 #      save wrote one; it was the newest, so the game started fresh) go
-SCHEMA_VERSION = 10
+# v11: game_owned_files.unchecked (an .rvz kept without a checksum check:
+#      DolphinTool isn't installed to read it).
+SCHEMA_VERSION = 11
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
@@ -203,6 +205,14 @@ class GamesDatabase:
         }
         if "alt_group" not in rom_cols:
             conn.execute("ALTER TABLE game_roms ADD COLUMN alt_group TEXT")
+        owned_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(game_owned_files)").fetchall()
+        }
+        if "unchecked" not in owned_cols:
+            conn.execute(
+                "ALTER TABLE game_owned_files ADD COLUMN unchecked INTEGER NOT NULL DEFAULT 0"
+            )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_games_disc_set ON games(system_id, disc_set)")
         if prev_version < 9:
             refresh_catalog_groups(conn)
@@ -607,17 +617,25 @@ class GamesDatabase:
 
     # ── owned files ─────────────────────────────────────────────────────
     def record_owned_file(
-        self, rom_id: int, path: str, size: int | None = None, sha1: str | None = None
+        self,
+        rom_id: int,
+        path: str,
+        size: int | None = None,
+        sha1: str | None = None,
+        *,
+        unchecked: bool = False,
     ) -> None:
-        """Record (or refresh) the filed, verified copy of one catalog rom."""
+        """Record (or refresh) the filed copy of one catalog rom: verified, or
+        ``unchecked`` (an .rvz kept without a checksum check). A verified
+        copy filed later clears the mark."""
         with self.connect() as conn:
             conn.execute(
-                "INSERT INTO game_owned_files (rom_id, path, size, sha1, imported_at) "
-                "VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP) "
+                "INSERT INTO game_owned_files (rom_id, path, size, sha1, imported_at, unchecked) "
+                "VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, ?) "
                 "ON CONFLICT(rom_id) DO UPDATE SET path = excluded.path, "
                 "size = excluded.size, sha1 = excluded.sha1, "
-                "imported_at = CURRENT_TIMESTAMP",
-                (rom_id, path, size, sha1),
+                "imported_at = CURRENT_TIMESTAMP, unchecked = excluded.unchecked",
+                (rom_id, path, size, sha1, 1 if unchecked else 0),
             )
             conn.commit()
 
@@ -635,7 +653,7 @@ class GamesDatabase:
         with self.connect() as conn:
             rows = conn.execute(
                 "SELECT o.id, o.rom_id, o.path, o.size, o.sha1, o.imported_at, r.name AS rom_name, "
-                "r.alt_group AS alt_group "
+                "r.alt_group AS alt_group, o.unchecked AS unchecked "
                 "FROM game_owned_files o "
                 "JOIN game_roms r ON r.id = o.rom_id "
                 "WHERE r.game_id = ? ORDER BY r.id",

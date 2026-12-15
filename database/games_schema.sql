@@ -73,7 +73,9 @@ CREATE TABLE IF NOT EXISTS game_owned_files (
     path        TEXT NOT NULL,
     size        INTEGER,
     sha1        TEXT,
-    imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    -- 1: kept without a checksum check (an .rvz with no DolphinTool)
+    unchecked   INTEGER NOT NULL DEFAULT 0
 );
 
 -- Layer-2 metadata per catalog game (docs/design-games.md §3): the IGDB

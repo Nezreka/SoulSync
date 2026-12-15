@@ -809,6 +809,8 @@ export interface GamesTitleDetail {
   discs?: GameDisc[];
   disc_count?: number;
   discs_owned?: number;
+  /** filed without a checksum check: an .rvz, with no DolphinTool to read it */
+  unchecked?: boolean;
   source: 'catalog' | 'igdb';
   title_id: string;
   catalog_game_id: number | null;

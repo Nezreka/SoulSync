@@ -417,6 +417,68 @@ class GamesAcquisition:
                     return "iso_to_chd"
         return None
 
+    def _accept_unchecked_rvz(
+        self, scan_results: list[ScanResult], game_id: int, system_id: int
+    ) -> list[ScanResult]:
+        """An .rvz that couldn't be checked (DolphinTool isn't installed),
+        accepted for the wanted game when its file name is that game's: the
+        same title, the same disc, and, where the catalog has more than one
+        region of it, the region the name says. Filed as owned and marked
+        unchecked. Anything less certain is refused as before."""
+        rvz = [r for r in scan_results if r.unchecked]
+        if not rvz:
+            return []
+        target = self.db.get_game(game_id) or {}
+        key = _base_title_key(target.get("name"))
+        if not key:
+            return []
+        res = max(rvz, key=lambda r: (r.container_hashes.size if r.container_hashes else 0))
+        stem = Path(res.path).stem
+        if _base_title_key(stem) != key:
+            return []
+
+        def disc_of(name: str | None) -> int:
+            m = re.search(r"\(disc\s*(\d+)", str(name or ""), re.IGNORECASE)
+            return int(m.group(1)) if m else 0
+
+        want_disc = int(target.get("disc_number") or 0) or disc_of(target.get("name"))
+        if disc_of(stem) != want_disc and not (want_disc <= 1 and disc_of(stem) <= 1):
+            return []
+        # the DAT entry it's filed as: the wanted one when it has roms, else
+        # (an IGDB stub) the catalog entry of the same title the name points at
+        options = [target] if self.db.roms_for_game(game_id) else [
+            g for g in self.db.search_games(target.get("name") or "", system_id=system_id, limit=50)
+            if _base_title_key(g.get("name")) == key
+            and max(disc_of(g.get("name")), 1) == max(want_disc, 1)
+        ]
+        if len(options) > 1:
+            low = stem.casefold()
+            named = [g for g in options if g.get("region") and str(g["region"]).split(",")[0].strip().casefold() in low]
+            options = named
+        if len(options) != 1:
+            return []
+        game = options[0]
+        roms = self.db.roms_for_game(int(game["id"]))
+        if not roms:
+            return []
+        logger.info("download: %s kept unchecked as %r (no DolphinTool)", res.path.name, game.get("name"))
+        return [ScanResult(
+            path=res.path,
+            entry_name=res.entry_name,
+            status=STATUS_VERIFIED,
+            reason="kept without a checksum check: DolphinTool isn't installed to read an .rvz",
+            game_name=game.get("name"),
+            rom_name=roms[0]["name"],
+            game_id=int(game["id"]),
+            rom_id=int(roms[0]["id"]),
+            region=game.get("region"),
+            revision=game.get("revision"),
+            hashes=res.hashes,
+            container_format="rvz",
+            container_hashes=res.container_hashes,
+            unchecked=True,
+        )]
+
     def effective_region_preferences(self, wishlist_item: dict) -> list[str]:
         override = parse_region_list(wishlist_item.get("region_preference"))
         if override:
@@ -997,6 +1059,14 @@ class GamesAcquisition:
                     stub_wish = self.db.get_wishlist_for_game(stub_game_id)
                     if stub_wish is not None and self.db.get_wishlist_for_game(game_id) is None:
                         self.db.move_wishlist_item(stub_wish["id"], game_id)
+
+        if not matched:
+            # an .rvz with no DolphinTool to check it: kept, marked not
+            # checked, when its name is the wanted game's (and disc's)
+            matched = self._accept_unchecked_rvz(scan_results, game_id, system_id)
+            if matched and matched[0].game_id is not None and matched[0].game_id != game_id:
+                game_id = int(matched[0].game_id)
+                self.db.update_download(download_id, {"game_id": game_id})
 
         if not matched:
             if scan_results:

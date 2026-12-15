@@ -245,6 +245,7 @@ function PlayerGameDetailPage() {
           <div className={k.badges}>
             {d.age_rating ? <Badge>{d.age_rating}</Badge> : null}
             {d.coop ? <Badge tone="yes">Co-op</Badge> : null}
+            {d.unchecked ? <Badge>Not checked</Badge> : null}
             {d.owned ? (
               <Badge tone="yes">
                 {(d.disc_count ?? 0) > 1

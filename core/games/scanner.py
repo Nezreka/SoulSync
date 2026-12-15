@@ -67,6 +67,8 @@ class ScanResult:
     container_format: str | None = None
     container_hashes: RomHashes | None = None
     archive_member: str | None = None
+    # kept without a checksum check (an .rvz with no DolphinTool to read it)
+    unchecked: bool = False
 
 
 def _classify_unmatched(db: GamesDatabase, system_id: int, entry_name: str) -> tuple[str, str]:
@@ -98,6 +100,17 @@ def _identify_candidate(
     db: GamesDatabase, system_id: int, path: Path, candidate: HashedCandidate
 ) -> ScanResult:
     """Match one hashed candidate against the catalog, or classify it."""
+    if candidate.unchecked:
+        return ScanResult(
+            path=path,
+            entry_name=candidate.entry_name,
+            status=STATUS_UNKNOWN,
+            reason="a compressed GameCube / Wii disc that can't be checked without DolphinTool",
+            hashes=candidate.hashes,
+            container_format=candidate.container_format,
+            container_hashes=candidate.container_hashes,
+            unchecked=True,
+        )
     # (hashes, matched_via_stripped_view) — the primary hashes are the
     # header-stripped view when a copier header was present; the raw
     # hashes are the file exactly as it sits on disk. header_stripped

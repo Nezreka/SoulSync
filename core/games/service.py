@@ -2183,6 +2183,13 @@ class GamesLibrary:
                 "discs": catalog_detail.get("discs") or [],
                 "disc_count": int(catalog_detail.get("disc_count") or 0),
                 "discs_owned": int(catalog_detail.get("discs_owned") or 0),
+                # filed without a checksum check (an .rvz, no DolphinTool to read it)
+                "unchecked": any(
+                    bool(f.get("unchecked"))
+                    for d in ([{"id": catalog_detail["id"]}] + list(catalog_detail.get("discs") or []))
+                    if d.get("id") is not None
+                    for f in self.db.owned_files_for_game(int(d["id"]))
+                ),
                 "wishlisted": bool(catalog_detail.get("wishlisted")),
                 "wishlist_id": catalog_detail.get("wishlist_id"),
                 "wishlist_status": catalog_detail.get("wishlist_status"),

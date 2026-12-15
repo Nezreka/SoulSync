@@ -342,7 +342,7 @@ def file_verified_rom(
     def _record_all_owned(target_dest: Path) -> None:
         rec_size = expected_hashes.size if expected_hashes else target_dest.stat().st_size
         rec_sha1 = expected_hashes.sha1 if expected_hashes else None
-        if is_chd and result.game_id is not None:
+        if (is_chd or result.unchecked) and result.game_id is not None:
             # One verified CHD consolidates the full disc (CUE + all BIN tracks
             # or ISO) for this Redump game entry.
             game_roms = db.roms_for_game(result.game_id)
@@ -353,6 +353,7 @@ def file_verified_rom(
                         str(target_dest),
                         size=rec_size,
                         sha1=rec_sha1,
+                        unchecked=result.unchecked,
                     )
                 return
         db.record_owned_file(
@@ -360,6 +361,7 @@ def file_verified_rom(
             str(target_dest),
             size=rec_size,
             sha1=rec_sha1,
+            unchecked=result.unchecked,
         )
 
     if dest.exists() and not replace_existing:

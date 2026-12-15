@@ -741,8 +741,8 @@ def evaluate_and_rank_candidates(
                     score += 25.0
                 elif cand.format_hint == "rvz":
                     # verified through DolphinTool: without it an RVZ can't
-                    # be checked, so a plain ISO goes first
-                    score += 20.0 if _can_verify_rvz() else -15.0
+                    # be checked (kept, marked not checked), so a plain ISO goes first
+                    score += 20.0 if _can_verify_rvz() else 0.0
                 elif cand.format_hint == "iso":
                     score += 5.0
             elif disc_format_preference == "iso" and cand.format_hint == "iso":

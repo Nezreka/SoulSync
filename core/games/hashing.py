@@ -131,6 +131,9 @@ class HashedCandidate:
     container_format: str | None = None
     container_hashes: RomHashes | None = None
     archive_member: str | None = None
+    # an .rvz kept without a checksum check (DolphinTool isn't installed):
+    # ``hashes`` are the file's own, which no DAT lists
+    unchecked: bool = False
 
 
 def hash_stream(stream: BinaryIO, skip: int = 0, limit: int | None = None) -> RomHashes:
@@ -362,11 +365,17 @@ def hash_dolphin_container_candidate(
     run_fn = runner or subprocess.run
     binary = find_dolphin_tool(tool_bin)
     if not binary:
-        return [], [(
-            path.name,
-            "DolphinTool is needed to verify RVZ / WIA / GCZ discs against Redump "
-            "(put DolphinTool from a Dolphin build in config/tools, or add it to PATH)",
-        )]
+        # no DolphinTool: the disc can't be checked. it's handed on unchecked,
+        # and a download names the game it's for (acquisition decides)
+        with path.open("rb") as fh:
+            own = hash_stream(fh)
+        return [HashedCandidate(
+            entry_name=path.name,
+            hashes=own,
+            container_format="rvz",
+            container_hashes=own,
+            unchecked=True,
+        )], []
     with tempfile.TemporaryDirectory(prefix=".soulsync_rvz_", dir=str(path.parent)) as tmp:
         iso = Path(tmp) / (path.stem + ".iso")
         try:
