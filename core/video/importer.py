@@ -26,7 +26,7 @@ import threading
 import uuid
 from typing import Any, Callable
 
-from core.video import organization
+from core.video import hardlinks, organization
 from core.video.download_pipeline import basename_of
 from core.video.library_paths import quality_full
 from core.video.quality_eval import resolution_rank
@@ -720,19 +720,21 @@ def run_import(dl: dict, src_path: str, *, fs: Any, prober: Callable | None = No
             except Exception:   # noqa: BLE001 - a failed pre-recycle falls through to copy error/manual import
                 pass
         linked = False
+        link_info = None
         if move_mode:
             fs.move(src_path, dest["path"])
         elif is_torrent and settings.get("torrent_hardlinks", True) and hasattr(fs, "link"):
             # the library and the seeding torrent share one file on disk
             # (radarr's hardlinks). safe because nothing writes into a library
             # video in place: renames and moves keep the link. a link can't
-            # cross drives or every share: then it's a copy, as before.
+            # cross mounts (two docker volumes on one disk too) or every share:
+            # then it's a copy, and that is said where the user sees it (#2763)
             try:
                 fs.link(src_path, dest["path"])
                 linked = True
+                link_info = hardlinks.note_result(src_path, dest["path"], True)
             except OSError as e:
-                logger.info("video import: couldn't hardlink %s (%s), copying it",
-                            os.path.basename(str(src_path)), e)
+                link_info = hardlinks.note_result(src_path, dest["path"], False, e)
                 fs.copy(src_path, dest["path"])
         else:
             fs.copy(src_path, dest["path"])
@@ -755,6 +757,10 @@ def run_import(dl: dict, src_path: str, *, fs: Any, prober: Callable | None = No
         logger.info("video import: hardlinked %s into the library (the torrent seeds the same file)",
                     os.path.basename(str(dest["path"])))
     patch = {"status": "completed", "progress": 100.0, "dest_path": dest["path"],
+             # how the file went in, for the download row (#2763)
+             "import_note": _transfer_note(move_mode, is_torrent, linked, link_info, settings),
+             # transient: the organizer keeps the link outcome for the settings row
+             "_hardlink": link_info,
              "quality_label": plan.get("quality_label") or dl.get("quality_label"),
              # transient (underscore = stripped by update_video_download): lets the
              # monitor fire the 'Quality Upgrade Landed' event trigger
@@ -768,6 +774,23 @@ def run_import(dl: dict, src_path: str, *, fs: Any, prober: Callable | None = No
     if not move_mode and not is_torrent:
         patch["_cleanup_source"] = src_path
     return patch
+
+
+def _transfer_note(move_mode: bool, is_torrent: bool, linked: bool, link_info: dict | None,
+                   settings: dict) -> str:
+    """the download row's note on how the file went into the library (#2763)"""
+    if move_mode:
+        return hardlinks.transfer_note("move", "Moved into the library.")
+    if linked:
+        return hardlinks.transfer_note("hardlink", (link_info or {}).get("message") or
+                                       "Hardlinked: one file on disk under two names.")
+    if is_torrent:
+        if link_info:
+            return hardlinks.transfer_note("copy", "Copied. " + (link_info.get("message") or ""))
+        return hardlinks.transfer_note(
+            "copy", "Copied: the torrent keeps seeding its own copy"
+            + (" (hardlinks are off in Settings)." if not settings.get("torrent_hardlinks", True) else "."))
+    return hardlinks.transfer_note("copy", "Copied into the library, then the download copy is removed.")
 
 
 _UMASK_LOCK = threading.Lock()

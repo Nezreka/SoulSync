@@ -150,10 +150,12 @@ describe('the load', () => {
     });
     expect(el('vo-movie-template').disabled).toBe(true);
     await shown();
-    // the organization, the Whisper model status it fills in, and the
+    // the organization, the Whisper model status it fills in, what the last
+    // torrent's hardlink did (#2763), and the
     // Missing Subtitles job's line (blank from the music side before, AUDIT 36)
     expect([...new Set(calls.map((c) => c.url))].sort()).toEqual([
       '/api/video/organization',
+      '/api/video/organization/hardlinks',
       '/api/video/repair/jobs',
       '/api/video/subtitles/ai/jobs?active=1',
       '/api/video/subtitles/whisper/status',

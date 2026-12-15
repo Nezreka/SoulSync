@@ -231,6 +231,54 @@ def episode_keys_for(filename: Any, *, want_season: Any = None,
     return []
 
 
+# Where an extra goes inside the show's folder: the local extras folder names
+# Plex and Jellyfin both read (#2764). A sample, proof or screens file is not
+# an extra; those are still skipped.
+_EXTRA_FOLDERS = {
+    "featurette": "Featurettes", "featurettes": "Featurettes",
+    "behind the scenes": "Behind The Scenes", "deleted scenes": "Deleted Scenes",
+    "trailer": "Trailers", "trailers": "Trailers",
+    "extra": "Other", "extras": "Other", "bonus": "Other", "bonus features": "Other",
+}
+
+# a pack's movie folder: 'Films', 'Movies', 'Film' ... (#2764)
+_MOVIE_DIRS = frozenset({"film", "films", "movie", "movies", "filme", "peliculas",
+                         "películas", "les films"})
+
+
+def extra_folder(path: Any) -> Optional[str]:
+    """The extras folder a pack file belongs in ('Featurettes', 'Other' ...),
+    or None when it isn't an extra (a sample, an episode, anything else)."""
+    junk = _is_junk(str(path or ""))
+    return _EXTRA_FOLDERS.get(junk) if junk else None
+
+
+def _in_movie_dir(path: str) -> bool:
+    parts = str(path or "").replace("\\", "/").split("/")[:-1]
+    return any(d.strip().lower() in _MOVIE_DIRS for d in parts)
+
+
+def movie_guess(path: Any) -> Optional[Dict[str, Any]]:
+    """{title, year, in_movie_dir} when a pack file with no episode number
+    looks like a movie: a title and a year in its name ('South Park Bigger
+    Longer and Uncut (1999).mkv'), or any file in a 'Films' folder. A dated
+    daily episode ('Show.2024.03.05') is not a movie. None otherwise."""
+    from core.video.release_parse import extract_title, parse_release
+    base = os.path.basename(str(path or ""))
+    stem = os.path.splitext(base)[0]
+    parsed = parse_release(stem)
+    if parsed.get("air_date") or parsed.get("episode") is not None:
+        return None
+    in_dir = _in_movie_dir(str(path or ""))
+    year = parsed.get("year")
+    title = extract_title(stem) if year else ""
+    if not title and in_dir:
+        title = extract_title(stem) or stem
+    if not title or not (year or in_dir):
+        return None
+    return {"title": title.strip(" -_.([{"), "year": year, "in_movie_dir": in_dir}
+
+
 def _inside(path: Any, root: Any) -> str:
     """The part of ``path`` that belongs to the PACK — everything above the pack
     folder is the user's own directory layout and must not be read for junk
@@ -250,7 +298,10 @@ def map_pack(files: Iterable[Any], *, want_season: Any = None, root: Any = None,
     """Assign a pack's files to episodes.
 
     ``files`` = [{"path", "size_bytes"}, ...]. Returns
-    ``{"claimed": {(s, e): {...}}, "skipped": [{"path", "why"}]}``. ``root`` is the
+    ``{"claimed": {(s, e): {...}}, "skipped": [{"path", "why"}], "movies": [...],
+    "extras": [...]}``: ``movies`` are files with no episode number that name a
+    title and a year (or sit in a 'Films' folder), ``extras`` are featurettes,
+    bonus and the like with the extras folder they go in (#2764). ``root`` is the
     pack folder; the sample/extras check is scoped inside it, because the folders
     ABOVE it are the user's own layout and say nothing about the release.
 
@@ -271,13 +322,26 @@ def map_pack(files: Iterable[Any], *, want_season: Any = None, root: Any = None,
       that season's."""
     claimed: Dict[tuple, Dict[str, Any]] = {}
     skipped: List[Dict[str, str]] = []
+    movies: List[Dict[str, Any]] = []
+    extras: List[Dict[str, Any]] = []
 
     for entry in (files or []):
         if isinstance(entry, dict):
             path, size = entry.get("path"), entry.get("size_bytes")
         else:
             path, size = entry, None
-        why = classify_file(_inside(path, root), size)
+        inside = _inside(path, root)
+        why = classify_file(inside, size)
+        folder = extra_folder(inside) if why and _ext(str(path or "")) in VIDEO_EXTS else None
+        if folder:
+            # an extra: unless it is numbered as a special ('Bonus/Show S00E03'),
+            # it goes into the show's extras folder, not nowhere (#2764)
+            keys = episode_keys_for(path, want_season=None)
+            if keys and all(k[0] == 0 for k in keys):
+                why = None
+            else:
+                extras.append({"path": str(path), "size_bytes": size, "folder": folder})
+                continue
         if why:
             skipped.append({"path": str(path or ""), "why": why})
             continue
@@ -285,6 +349,12 @@ def map_pack(files: Iterable[Any], *, want_season: Any = None, root: Any = None,
         keys = episode_keys_for(path, want_season=want_season,
                                 air_dates=air_dates, absolute_map=absolute_map)
         if not keys:
+            guess = movie_guess(inside)
+            if guess:
+                # a movie inside a show pack ('Films/South Park (1999).mkv'):
+                # the caller looks it up and files it as a movie (#2764)
+                movies.append({"path": str(path), "size_bytes": size, **guess})
+                continue
             skipped.append({"path": str(path), "why": "no episode number in the filename",
                             "unplaced": True})
             continue
@@ -295,13 +365,15 @@ def map_pack(files: Iterable[Any], *, want_season: Any = None, root: Any = None,
             except (TypeError, ValueError):
                 wanted = None
             if wanted is not None:
-                off = [k for k in keys if k[0] != wanted]
+                # specials (season 0) ride along with any season: they are
+                # the show's, and season 0 is where they go (#2764)
+                off = [k for k in keys if k[0] != wanted and k[0] != 0]
                 if off and len(off) == len(keys):
                     skipped.append({"path": str(path),
                                     "why": "season %s, but this pack is season %s" % (off[0][0], wanted),
                                     "unplaced": True})
                     continue
-                keys = [k for k in keys if k[0] == wanted]
+                keys = [k for k in keys if k[0] in (wanted, 0)]
 
         for key in keys:
             prev = claimed.get(key)
@@ -319,7 +391,7 @@ def map_pack(files: Iterable[Any], *, want_season: Any = None, root: Any = None,
             skipped.append({"path": loser,
                             "why": "another file for S%02dE%02d was larger" % key})
 
-    return {"claimed": claimed, "skipped": skipped}
+    return {"claimed": claimed, "skipped": skipped, "movies": movies, "extras": extras}
 
 
 def unclaimed_episodes(claimed: Dict[tuple, Any], wanted: Iterable[tuple]) -> List[tuple]:
@@ -384,4 +456,5 @@ def want_season_of(dl: Any) -> Optional[int]:
 
 
 __all__ = ["map_pack", "episode_keys_for", "classify_file", "unclaimed_episodes",
+           "extra_folder", "movie_guess",
            "is_pack_download", "want_season_of", "VIDEO_EXTS", "MIN_EPISODE_BYTES"]

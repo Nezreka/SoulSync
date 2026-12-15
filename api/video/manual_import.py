@@ -310,6 +310,8 @@ def register_routes(bp):
         patch = run_import(row, src, fs=fs, settings=settings,
                            force=True, override=override, recycle=discarder(db, settings),
                            plan=plan)
+        from core.video.hardlinks import remember
+        remember(db, patch.get("_hardlink"))
         try:
             db.update_video_download(dl_id, **patch)
         except Exception:

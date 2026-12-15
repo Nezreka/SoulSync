@@ -417,6 +417,12 @@ After the music library folder moves, these point the library's file records at 
 
 Settings: `library.watch_folders` (default true), `library.watch_poll_minutes` (15), `library.watch_root_modes` (`{folder: mode}`), `library.watch_max_live_folders` (100000). A change reaches open pages as the `library:changed` socket event.
 
+### Torrent hardlinks (web UI routes, admins only, #2763)
+
+- `GET /api/video/organization/hardlinks`: `{success, last}`. `last` is what the last torrent import did, or null before one: `{ok, message, download_dir, library_dir, download_mount, library_mount, error, errno, at}`. A copy because the folders are on two mounts says `Hardlinks aren't possible here: <download path> and <library path> are on different mounts. Mount a common parent folder into the container.`
+- `POST /api/video/organization/hardlinks/check` `{download_dir?}`: makes a real hardlink from each download folder (the one typed, the last torrent's, the path mappings) into each library folder and removes it again. `{success, ok, results: [{ok, message, download_dir, library_dir, download_mount, library_mount, error}]}`; `success: false` with `error` when there is no download folder to test.
+- A video download row's `import_note` (JSON) says how its file went in, `{transfer: "hardlink"|"copy"|"move", transfer_note}`, and for a pack what went where (#2764): `pack: {episodes, specials, failed, movies: [{file, title, year, dest}], extras: [{file, dest}], needs_hand: [{file, why}], not_placed: [{file, why}]}`.
+
 ### Holiday music (web UI routes, #2332)
 
 - `GET /api/library/v2/holiday/<artist|album|track>/<id>`: `{holiday, decided_by: "track"|"album"|"artist"|"auto", override: true|false|null, detected, scope, season: {mode, season_start, season_end, write_tag, in_season, allows_holiday, shows_holiday_mix}}`.

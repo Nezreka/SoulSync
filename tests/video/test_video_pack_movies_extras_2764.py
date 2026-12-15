@@ -1,0 +1,242 @@
+"""#2764: a show pack that also holds the movies, the specials and the bonus.
+
+'South Park - S01 à S28 + Films + Bonus' is one torrent: every season, the
+specials, the South Park movie and a bonus folder. Each file now goes where
+it belongs: episodes to the show, specials to season 0, the movie to the
+movie library (matched on TMDB, a confident match only, else Needs a hand),
+and the bonus files to the show's extras folder. The pack row says what
+went where.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+
+import pytest
+
+from core.video import download_monitor as dm
+from core.video.season_pack import extra_folder, map_pack, movie_guess
+
+_BIG = 40 << 20
+
+
+# ── the mapping ──────────────────────────────────────────────────────────────
+
+def _files(*names):
+    return [{"path": "/dl/SP/" + n, "size_bytes": _BIG} for n in names]
+
+
+def test_movies_in_a_films_folder_or_with_a_year_are_movies():
+    out = map_pack(_files(
+        "Saison 01/South Park S01E01.mkv",
+        "Films/South Park Bigger Longer and Uncut (1999).mkv",
+        "South Park - Le Film (1999) MULTi 1080p.mkv",
+        "Films/Le Film Sans Annee.mkv",
+    ), root="/dl/SP")
+    assert (1, 1) in out["claimed"]
+    titles = sorted((m["title"], m["year"]) for m in out["movies"])
+    assert ("South Park Bigger Longer and Uncut", 1999) in titles
+    assert ("South Park Le Film", 1999) in titles
+    # a Films folder file with no year still counts as a movie (it goes to a hand)
+    assert ("Le Film Sans Annee", None) in titles
+    assert not [s for s in out["skipped"] if s.get("unplaced")]
+
+
+def test_a_dated_daily_episode_is_not_a_movie():
+    assert movie_guess("The Daily Show 2024.03.05 1080p.mkv") is None
+    assert movie_guess("mystery.mkv") is None
+
+
+def test_bonus_files_are_extras_with_their_folder():
+    out = map_pack(_files(
+        "Bonus/Making of.mkv",
+        "Featurettes/Creating South Park.mkv",
+        "South Park S01E01 Sample.mkv",
+    ), root="/dl/SP")
+    folders = sorted((os.path.basename(x["path"]), x["folder"]) for x in out["extras"])
+    assert folders == [("Creating South Park.mkv", "Featurettes"), ("Making of.mkv", "Other")]
+    # a sample is still a sample, not an extra
+    assert [os.path.basename(s["path"]) for s in out["skipped"]] == ["South Park S01E01 Sample.mkv"]
+
+
+def test_a_numbered_special_in_the_bonus_folder_is_season_0():
+    out = map_pack(_files("Bonus/South Park S00E03.mkv"), root="/dl/SP")
+    assert (0, 3) in out["claimed"] and not out["extras"]
+
+
+def test_specials_ride_along_with_a_season_pack():
+    out = map_pack(_files("Show S01E01.mkv", "Show S00E01.mkv", "Show S02E01.mkv"), want_season=1)
+    assert set(out["claimed"]) == {(1, 1), (0, 1)}
+    assert [s["why"] for s in out["skipped"]] == ["season 2, but this pack is season 1"]
+
+
+def test_extra_folder_names():
+    assert extra_folder("Behind The Scenes/x.mkv") == "Behind The Scenes"
+    assert extra_folder("Deleted Scenes/x.mkv") == "Deleted Scenes"
+    assert extra_folder("Trailers/x.mkv") == "Trailers"
+    assert extra_folder("Samples/x.mkv") is None
+    assert extra_folder("Show S01E01.mkv") is None
+
+
+def test_a_release_naming_several_seasons_imports_them_all():
+    assert dm._names_several_seasons({"release_title": "South Park - S01 à S28 + Films + Bonus [MULTI]"})
+    assert dm._names_several_seasons({"release_title": "Show.COMPLETE.1080p"})
+    assert not dm._names_several_seasons({"release_title": "Show.S01.1080p"})
+
+
+# ── the importer ─────────────────────────────────────────────────────────────
+
+class _DB:
+    def __init__(self):
+        self.added, self.updates, self.removed = [], [], []
+
+    def add_video_download(self, rec):
+        self.added.append(rec)
+        return 100 + len(self.added)
+
+    def update_video_download(self, dl_id, **fields):
+        self.updates.append((dl_id, fields))
+
+    def record_download_history(self, row):
+        pass
+
+    def remove_from_wishlist(self, kind, **kw):
+        self.removed.append((kind, kw))
+
+    def show_tmdb_id(self, mid):
+        return 44
+
+    def get_setting(self, k):
+        return None
+
+
+def _pack_row(release="South Park - S01 à S28 + Films + Bonus [MULTI] 1080p", season=1, **over):
+    ctx = {"scope": "season", "title": "South Park", "season": season, "year": 1997}
+    row = {"id": 7, "kind": "show", "title": "South Park", "source": "torrent",
+           "client_ref": "abc", "release_title": release,
+           "search_ctx": json.dumps(ctx), "media_id": "2190", "media_source": "tmdb"}
+    row.update(over)
+    return row
+
+
+def _make(tmp_path, names):
+    root = tmp_path / "South Park - S01 a S28 + Films + Bonus"
+    for n in names:
+        p = root / n
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"\0" * _BIG)
+    return str(root)
+
+
+@pytest.fixture
+def lib(tmp_path, monkeypatch):
+    tv = tmp_path / "tv" / "South Park (1997)"
+    movies = tmp_path / "movies"
+    movies.mkdir(parents=True)
+    seen = []
+
+    def organize(dl, src, *, _pre_persist_dest=False):
+        seen.append(dl)
+        ctx = json.loads(dl["search_ctx"])
+        if dl["kind"] == "movie":
+            dest = movies / ("%s (%s)" % (dl["title"], dl["year"])) / os.path.basename(src)
+        else:
+            dest = tv / ("Season %02d" % ctx["season"]) / os.path.basename(src)
+        return {"status": "completed", "dest_path": str(dest), "quality_label": "1080p",
+                "import_note": json.dumps({"transfer": "hardlink"})}
+
+    looked = []
+
+    def lookup(title, year):
+        looked.append((title, year))
+        if "bigger longer" in title.lower():
+            return {"tmdb_id": 9473, "title": "South Park: Bigger, Longer & Uncut", "year": 1999}
+        return None
+    monkeypatch.setattr(dm, "_pack_movie_lookup", lookup)
+    monkeypatch.setattr(dm, "_pack_movie_target", lambda db, tid, title: str(movies))
+    return {"organize": organize, "seen": seen, "looked": looked, "tv": tv, "movies": movies}
+
+
+def test_every_piece_goes_to_its_place(tmp_path, lib):
+    root = _make(tmp_path, [
+        "Saison 01/South Park S01E01.mkv",
+        "Saison 02/South Park S02E01.mkv",
+        "Specials/South Park S00E01.mkv",
+        "Films/South Park Bigger Longer and Uncut (1999).mkv",
+        "Films/Mystery Movie (2003).mkv",
+        "Bonus/Making of.mkv",
+    ])
+    db = _DB()
+    out = dm._make_pack_importer(db, lib["organize"])(_pack_row(), root, None)
+    assert out["status"] == "completed"
+    # the release names S01 to S28: season 2 goes in too, though season 1 was asked
+    eps = sorted((json.loads(d["search_ctx"]).get("season"), json.loads(d["search_ctx"]).get("episode"))
+                 for d in lib["seen"] if d["kind"] == "show")
+    assert eps == [(0, 1), (1, 1), (2, 1)]
+    # the movie is filed as the TMDB movie, in the movie library, as its own row
+    movie = [d for d in lib["seen"] if d["kind"] == "movie"]
+    assert len(movie) == 1 and movie[0]["media_id"] == "9473"
+    assert movie[0]["target_dir"] == str(lib["movies"])
+    assert movie[0]["title"] == "South Park: Bigger, Longer & Uncut"
+    assert json.loads(movie[0]["search_ctx"])["scope"] == "movie"
+    assert movie[0]["video_library_id"] is None and movie[0]["poster_url"] is None
+    # the unmatched movie waits in Needs a hand with its file
+    hand = [r for r in db.added if r.get("status") == "import_failed"]
+    assert len(hand) == 1 and hand[0]["kind"] == "movie" and hand[0]["title"] == "Mystery Movie"
+    hand_update = [f for _i, f in db.updates if f.get("error")]
+    assert hand_update[0]["dest_path"].endswith("Mystery Movie (2003).mkv")
+    # the bonus is in the show's extras folder, a real file there
+    extra = lib["tv"] / "Other" / "Making of.mkv"
+    assert extra.exists()
+    # the row says what went where, and keeps the pack folder for the hand
+    note = json.loads(out["import_note"])["pack"]
+    assert note["episodes"] == 2 and note["specials"] == 1
+    assert [m["title"] for m in note["movies"]] == ["South Park: Bigger, Longer & Uncut"]
+    assert len(note["extras"]) == 1 and note["needs_hand"][0]["file"].endswith("Mystery Movie (2003).mkv")
+    assert out["_pack_unplaced"] >= 1
+    assert json.loads(out["import_note"])["transfer"] == "hardlink"
+
+
+def test_a_movie_with_no_year_goes_to_a_hand_without_a_lookup(tmp_path, lib):
+    root = _make(tmp_path, ["South Park S01E01.mkv", "Films/Le Film.mkv"])
+    db = _DB()
+    out = dm._make_pack_importer(db, lib["organize"])(_pack_row(), root, None)
+    assert lib["looked"] == []
+    note = json.loads(out["import_note"])["pack"]
+    assert "no year" in note["needs_hand"][0]["why"]
+
+
+def test_tmdb_not_set_up_is_a_hand_not_a_crash(tmp_path, lib, monkeypatch):
+    def down(title, year):
+        raise LookupError("TMDB isn't set up, so the movie couldn't be looked up")
+    monkeypatch.setattr(dm, "_pack_movie_lookup", down)
+    root = _make(tmp_path, ["South Park S01E01.mkv", "Films/South Park Bigger Longer and Uncut (1999).mkv"])
+    out = dm._make_pack_importer(_DB(), lib["organize"])(_pack_row(), root, None)
+    assert out["status"] == "completed"
+    assert "TMDB isn't set up" in json.loads(out["import_note"])["pack"]["needs_hand"][0]["why"]
+
+
+def test_extras_with_no_show_folder_are_reported_not_lost(tmp_path, lib):
+    root = _make(tmp_path, ["Films/South Park Bigger Longer and Uncut (1999).mkv", "Bonus/Making of.mkv"])
+    out = dm._make_pack_importer(_DB(), lib["organize"])(_pack_row(), root, None)
+    assert out["status"] == "completed"        # the movie went in
+    note = json.loads(out["import_note"])["pack"]
+    assert note["not_placed"][0]["file"].endswith("Making of.mkv")
+    assert "no show folder" in note["not_placed"][0]["why"]
+    assert out["_pack_unplaced"] == 1
+
+
+def test_a_season_picked_by_hand_is_kept(tmp_path, lib):
+    root = _make(tmp_path, ["South Park S01E01.mkv", "South Park S02E01.mkv"])
+    row = _pack_row(search_ctx=json.dumps({"scope": "season", "season": 1, "title": "South Park",
+                                           "picked_by_user": True}))
+    dm._make_pack_importer(_DB(), lib["organize"])(row, root, None)
+    assert [json.loads(d["search_ctx"])["season"] for d in lib["seen"]] == [1]
+
+
+def test_show_dir_reads_past_the_season_folder():
+    assert dm._show_dir_of(["/tv/Show (2020)/Season 01/x.mkv"]) == "/tv/Show (2020)"
+    assert dm._show_dir_of(["/tv/Show (2020)/Specials/x.mkv"]) == "/tv/Show (2020)"
+    assert dm._show_dir_of(["/tv/Show (2020)/x.mkv"]) == "/tv/Show (2020)"
+    assert dm._show_dir_of([None]) is None
