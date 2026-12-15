@@ -60,6 +60,8 @@ export interface ArcCtx {
   room: string;
   events: readonly { username?: string; p?: { k?: unknown; g?: unknown } }[];
   toast: (m: string, t?: 'success' | 'error' | 'info') => void;
+  /** open "ask the room" (trivia lives on the room's own card) */
+  onTrivia: () => void;
 }
 
 // ── the sidebar ───────────────────────────────────────────────────────────
@@ -567,9 +569,7 @@ export function ArcadeLobby({ c }: { c: ArcCtx }) {
               'everyone else votes their move',
               () => void arc.newGame('w', null, true),
             )}
-            {tile('triv', '🎓', 'Trivia', 'first right answer takes the pot', () =>
-              c.toast('Trivia opens from the arcade in the next update', 'info'),
-            )}
+            {tile('triv', '🎓', 'Trivia', 'first right answer takes the pot', c.onTrivia)}
             {tile('slots', '🎰', 'Slots', 'solo, against your own luck', arc.openSlots)}
           </div>
           <div className="chat-arc-tilefoot">

@@ -72,6 +72,7 @@ import { ChatShareSheet } from './chat-share';
 import { ChatSocial } from './chat-social';
 import { JukeboxAdd } from './chat-text';
 import { uploadedMeta } from './chat-tools';
+import { TriviaAsk, TriviaCard, useTrivia } from './chat-trivia';
 import { ChatUserCard } from './chat-user-card';
 import { ChatWanted } from './chat-wanted';
 import { WatchCard, WatchPicker } from './chat-watch';
@@ -205,6 +206,12 @@ export function ChatView(props: {
   const leaveParty = useRef<() => void>(() => undefined);
   leaveParty.current = watch.leave;
   const [watchPicker, setWatchPicker] = useState(false);
+  const [triviaAsk, setTriviaAsk] = useState(false);
+  const trivia = useTrivia({
+    events: state.protocol,
+    selfName,
+    bankDelta: shareApi.arcadeBankDelta,
+  });
   const arc = useArcade({
     room: busRoom.current || null,
     available: channelled,
@@ -227,6 +234,7 @@ export function ChatView(props: {
     room: room || state.home,
     events: state.protocol,
     toast,
+    onTrivia: () => setTriviaAsk(true),
   };
   const { close: arcClose } = arc;
   useEffect(() => {
@@ -860,6 +868,15 @@ export function ChatView(props: {
             setCardUser(null);
             setBrowseUser(n);
           }}
+          onChallenge={
+            state.canSend && arc.ready && channelled
+              ? (n, v) => {
+                  setCardUser(null);
+                  void arc.newGame('w', v, false, n);
+                  toast(`Challenge sent: ${n} is the only one who can join`, 'success');
+                }
+              : undefined
+          }
         />
       ) : null}
       {social ? (
@@ -929,6 +946,17 @@ export function ChatView(props: {
             onPicker={(results, q) => setJbxPicker({ results, q })}
           />
         </div>
+      ) : null}
+      {triviaAsk ? (
+        <TriviaAsk
+          onClose={() => setTriviaAsk(false)}
+          send={(p) => {
+            // the card lives in the room: asking from the arcade goes back to it
+            arc.close();
+            void actions.sendProtocol(p as { k: string });
+          }}
+          toast={toast}
+        />
       ) : null}
       {watchPicker ? <WatchPicker w={watch} onClose={() => setWatchPicker(false)} /> : null}
       {jbxPicker ? (
@@ -1371,6 +1399,15 @@ export function ChatView(props: {
                   isMod={isMod}
                   onVote={(o) => void actions.sendProtocol({ k: 'poll.vote', o })}
                   onEnd={() => void actions.sendProtocol({ k: 'poll.end' })}
+                />
+              ) : null}
+              {trivia && isRoom && !state.search ? (
+                <TriviaCard
+                  t={trivia}
+                  self={selfName}
+                  canSend={state.canSend}
+                  isMod={isMod}
+                  send={(p) => void actions.sendProtocol(p as { k: string })}
                 />
               ) : null}
               {pinsOpen && isRoom ? (

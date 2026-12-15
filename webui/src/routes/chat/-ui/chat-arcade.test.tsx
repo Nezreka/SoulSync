@@ -371,3 +371,98 @@ describe('slots', () => {
     expect(api.arcadeBankDelta).not.toHaveBeenCalled();
   });
 });
+
+describe('trivia and challenges', () => {
+  beforeEach(() => localStorage.clear());
+  const H = () =>
+    (globalThis as unknown as { ChatHash: { sha256: (s: string) => string } }).ChatHash;
+  const norm = (s: string) =>
+    (
+      globalThis as unknown as { ChatProtocol: { normalizeTriviaAnswer: (s: string) => string } }
+    ).ChatProtocol.normalizeTriviaAnswer(s);
+
+  it('asks from the arcade: only the fingerprint of the answer goes out', async () => {
+    const api = renderAs('zed', []);
+    await openArcade();
+    fireEvent.click(screen.getByRole('button', { name: /Trivia/ }));
+    const ask = screen.getByRole('dialog', { name: 'Ask the room' });
+    fireEvent.change(within(ask).getByPlaceholderText(/Aphex Twin/), {
+      target: { value: 'Aphex Twin, 1992?' },
+    });
+    fireEvent.change(within(ask).getByPlaceholderText('Selected Ambient Works 85-92'), {
+      target: { value: 'Selected Ambient Works 85-92' },
+    });
+    fireEvent.change(within(ask).getByPlaceholderText('0'), { target: { value: '900' } });
+    fireEvent.click(within(ask).getByRole('button', { name: 'Ask the room' }));
+    await waitFor(() =>
+      expect(api.protocol).toHaveBeenCalledWith(
+        'SoulSync',
+        expect.objectContaining({
+          k: 'trv.ask',
+          q: 'Aphex Twin, 1992?',
+          h: H().sha256(norm('Selected Ambient Works 85-92')),
+          pot: 500,
+        }),
+      ),
+    );
+    expect(JSON.stringify(api.protocol.mock.calls)).not.toContain('Selected Ambient');
+    // back in the room for the card
+    expect(screen.queryByText('The Arcade')).toBeNull();
+  });
+
+  it('the card takes a guess; a won pot is booked once', async () => {
+    const h = H().sha256(norm('Homogenic'));
+    const api = renderAs('zed', [
+      ev('amy', { k: 'trv.ask', id: 'trivq0001', q: 'Björk, 1997?', h, pot: 50 }),
+      ev('zed', { k: 'trv.guess', id: 'trivq0001', a: 'homogenic!' }),
+    ]);
+    await waitFor(() =>
+      expect(document.querySelector('.chat-triv-winline')?.textContent).toMatch(
+        /zed takes the 🪙50 pot/,
+      ),
+    );
+    await waitFor(() => expect(api.arcadeBankDelta).toHaveBeenCalledWith(50));
+    expect(api.arcadeBankDelta).toHaveBeenCalledTimes(1);
+  });
+
+  it('an open question takes our answer', async () => {
+    const api = renderAs('zed', [
+      ev('amy', {
+        k: 'trv.ask',
+        id: 'trivq0002',
+        q: 'Björk, 1997?',
+        h: H().sha256(norm('Homogenic')),
+        pot: 0,
+      }),
+    ]);
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Your answer' }), {
+      target: { value: 'Post' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Answer' }));
+    await waitFor(() =>
+      expect(api.protocol).toHaveBeenCalledWith('SoulSync', {
+        k: 'trv.guess',
+        id: 'trivq0002',
+        a: 'Post',
+      }),
+    );
+  });
+
+  it("a challenge from someone's card is a private table with them in the other seat", async () => {
+    const api = renderAs('zed', []);
+    await screen.findByText('hi');
+    fireEvent.click(
+      within(document.querySelector('.chat-users') as HTMLElement).getByRole('button', {
+        name: 'amy',
+      }),
+    );
+    fireEvent.click(await screen.findByRole('button', { name: '⚔ Challenge' }));
+    fireEvent.click(screen.getByRole('button', { name: '⚪ Gomoku' }));
+    await waitFor(() =>
+      expect(api.protocol).toHaveBeenCalledWith(
+        'SoulSync',
+        expect.objectContaining({ k: 'gm.new', v: 'gomoku', o: 'amy', c: 'w' }),
+      ),
+    );
+  });
+});

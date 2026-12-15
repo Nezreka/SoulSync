@@ -60,6 +60,7 @@ export function ChatUserCard({
   onClose,
   onMessage,
   onBrowse,
+  onChallenge,
   onListsChanged,
 }: {
   name: string;
@@ -69,6 +70,8 @@ export function ChatUserCard({
   onMessage: (name: string) => void;
   /** open their shares (the browse drawer) */
   onBrowse?: (name: string) => void;
+  /** a private arcade table with them in the only other seat */
+  onChallenge?: (name: string, variant: string) => void;
   /** a list changed: the page re-reads who's hidden, muted and a friend */
   onListsChanged: () => void;
 }) {
@@ -77,6 +80,7 @@ export function ChatUserCard({
   const [note, setNote] = useState('');
   const [noteDirty, setNoteDirty] = useState(false);
   const [, bump] = useState(0);
+  const [challenging, setChallenging] = useState(false);
   const self = !!selfName && name === selfName;
 
   useEffect(() => {
@@ -271,6 +275,17 @@ export function ChatUserCard({
               📁 Browse shares
             </button>
           ) : null}
+          {!self && onChallenge ? (
+            <button
+              type="button"
+              className="modal-button modal-button--secondary"
+              title="Invite them to a private Arcade game"
+              aria-expanded={challenging}
+              onClick={() => setChallenging((v) => !v)}
+            >
+              ⚔ Challenge
+            </button>
+          ) : null}
           {!self ? (
             <button
               type="button"
@@ -282,6 +297,33 @@ export function ChatUserCard({
             </button>
           ) : null}
         </div>
+        {challenging && onChallenge ? (
+          <div className="chat-card-challenge">
+            <span className="chat-card-challenge-label">
+              Pick the game: only they can take the seat
+            </span>
+            <div className="chat-card-challenge-btns">
+              {(
+                [
+                  ['chess', '♟ Chess'],
+                  ['connect4', '🔴 Connect 4'],
+                  ['battleship', '🚢 Battleship'],
+                  ['othello', '⚫ Othello'],
+                  ['gomoku', '⚪ Gomoku'],
+                ] as const
+              ).map(([v, label]) => (
+                <button
+                  key={v}
+                  type="button"
+                  className="chat-arc-btn"
+                  onClick={() => onChallenge(name, v)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
       </div>
     </div>
   );
