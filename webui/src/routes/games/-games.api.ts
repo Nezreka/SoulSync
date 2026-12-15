@@ -1046,7 +1046,9 @@ export async function postGameTelemetry(
   );
 }
 
-/** a collection's platform folders, each mapped to a console (#2740) */
+// ── collections indexed in place, and their jobs (#2766-#2775) ──────────
+
+/** a collection's platform folder: its console and what it holds (#2740 #2770 #2771) */
 export interface GamesPlatformFolder {
   folder: string;
   path: string;
@@ -1054,80 +1056,212 @@ export interface GamesPlatformFolder {
   options: string[];
   state: 'mapped' | 'ambiguous' | 'unsupported' | 'unknown' | 'skipped';
   chosen: boolean;
+  /** game candidates (the files indexing reads), their size, and other files */
+  files?: number;
+  bytes?: number;
+  meta_files?: number;
+  content?: 'games' | 'metadata' | 'empty' | 'error' | 'missing';
+  errors?: string[];
+  /** since the last look: a folder that appeared or went away */
+  change?: 'new' | 'missing' | null;
 }
 
-export async function detectGamesPlatforms(
-  root: string,
-): Promise<{ root: string; folders: GamesPlatformFolder[]; systems: string[] }> {
-  return readJson(apiClient.post('games/platforms/detect', { json: { root }, timeout: 60_000 }));
+export type GamesJobState = 'running' | 'paused' | 'interrupted' | 'done' | 'cancelled' | 'failed';
+
+export interface GamesIndexSystemRow {
+  folder: string;
+  system: string;
+  state: 'waiting' | 'running' | 'done' | 'failed';
+  error: string | null;
+  files_total: number;
+  files_done: number;
+  bytes_total: number;
+  bytes_done: number;
+  verified: number;
+  new: number;
+  already: number;
+  updated: number;
+  unverified: number;
+  failed: number;
+  playlists: number;
+  rechecked: number;
+  games: number | null;
+  disc_sets: number | null;
+  reused: boolean;
+  reasons?: Record<string, number>;
+  samples?: { file: string; status: string; reason: string }[];
 }
 
-/** several DAT catalogs as one job, a row per console (#2742) */
-export interface GamesDatSyncJob {
-  job_id: string;
-  status: 'running' | 'done';
-  systems: {
-    system: string;
-    status: 'waiting' | 'syncing' | 'done' | 'failed';
-    games: number | null;
-    error: string | null;
-  }[];
-}
-
-export async function syncGamesDats(
-  systems: string[] | 'all',
-  onProgress?: (job: GamesDatSyncJob) => void,
-): Promise<GamesDatSyncJob> {
-  let job = await readJson<GamesDatSyncJob>(
-    apiClient.post('games/dats/sync', { json: { systems, background: true }, timeout: 30_000 }),
-  );
-  for (;;) {
-    onProgress?.(job);
-    if (job.status === 'done') return job;
-    await new Promise((r) => setTimeout(r, 1500));
-    job = await readJson<GamesDatSyncJob>(
-      apiClient.get(`games/dats/sync/${job.job_id}`, { timeout: 30_000 }),
-    );
-  }
-}
-
-export interface GamesIndexResult {
-  root: string;
-  systems: {
-    folder: string;
-    system: string;
-    indexed: number;
-    kept: number;
-    unverified: number;
-    error: string | null;
-  }[];
-  skipped_folders: string[];
-  indexed: number;
+export interface GamesIndexSummary {
+  systems: number;
+  systems_done: number;
+  systems_failed: number;
+  files: number;
+  verified: number;
+  new: number;
+  already: number;
+  updated: number;
+  unverified: number;
+  failed: number;
+  playlists: number;
+  games: number;
+  disc_sets: number;
+  skipped_folders: number;
+  unsupported_folders: number;
   forgotten: number;
 }
 
-/** record a collection's verified roms where they sit, read-only (#2739) */
-export async function indexGamesInPlace(
-  root: string,
-  opts: { onProgress?: (job: GamesScanJob) => void; signal?: AbortSignal } = {},
-): Promise<GamesIndexResult> {
-  let job = await readJson<GamesScanJob>(
-    apiClient.post('games/library/index-in-place', { json: { root }, timeout: 30_000 }),
+export interface GamesDatSyncRow {
+  system: string;
+  status: 'waiting' | 'syncing' | 'done' | 'failed';
+  games: number | null;
+  /** the catalog's titles, counted the way the Import header counts them (#2767) */
+  titles: number | null;
+  error: string | null;
+}
+
+/** a durable job: indexing a collection, or syncing catalogs. the same
+ *  shape for both, so any page (and an activity view) can list them */
+export interface GamesJob {
+  job_id: string;
+  kind: 'index' | 'dat_sync';
+  title: string;
+  collection_id: number | null;
+  state: GamesJobState;
+  phase: string;
+  started_at: number;
+  finished_at: number | null;
+  updated_at: number | null;
+  elapsed_s: number;
+  error: string | null;
+  params: Record<string, unknown>;
+  can_pause: boolean;
+  can_resume: boolean;
+  can_cancel: boolean;
+  progress: {
+    files_total?: number;
+    files_done?: number;
+    bytes_total?: number;
+    bytes_done?: number;
+    counted?: boolean;
+    current?: { folder: string; system: string; file: string; index: number; of: number } | null;
+    systems: GamesIndexSystemRow[] | GamesDatSyncRow[];
+    eta_s?: number | null;
+  };
+  summary: Partial<GamesIndexSummary> & { done?: number };
+  report?: {
+    root: string | null;
+    systems: GamesIndexSystemRow[];
+    skipped_folders: { folder: string; reason: string }[];
+    summary: GamesIndexSummary;
+  };
+  /** catalog sync rows (dat_sync jobs) */
+  systems?: GamesDatSyncRow[];
+}
+
+export interface GamesCollection {
+  id: number;
+  root: string;
+  name: string;
+  folder_map: Record<string, string>;
+  folders: GamesPlatformFolder[];
+  systems: string[];
+  detected_at: number | null;
+  available: boolean;
+  active_job: GamesJob | null;
+  last_job: GamesJob | null;
+}
+
+export interface GamesCollectionDetect {
+  collection: GamesCollection;
+  available: boolean;
+  access: { exists: boolean; readable: boolean; writable: boolean; read_only: boolean };
+  error: string | null;
+  folders: GamesPlatformFolder[];
+}
+
+export interface GamesCatalogReadiness {
+  system: string;
+  name: string;
+  state: 'ready' | 'missing' | 'outdated' | 'unsupported';
+  titles: number;
+  synced_at: number | null;
+}
+
+export function fetchGamesJobs(
+  params: {
+    kind?: GamesJob['kind'];
+    collection_id?: number;
+    active?: boolean;
+    limit?: number;
+  } = {},
+): Promise<{ jobs: GamesJob[] }> {
+  const searchParams: Record<string, string> = {};
+  if (params.kind) searchParams.kind = params.kind;
+  if (params.collection_id != null) searchParams.collection_id = String(params.collection_id);
+  if (params.active != null) searchParams.active = params.active ? '1' : '0';
+  if (params.limit != null) searchParams.limit = String(params.limit);
+  return readJson(apiClient.get('games/jobs', { searchParams }));
+}
+
+export function fetchGamesJob(jobId: string): Promise<GamesJob> {
+  return readJson(apiClient.get(`games/jobs/${encodeURIComponent(jobId)}`));
+}
+
+export function gamesJobAction(
+  jobId: string,
+  action: 'pause' | 'resume' | 'cancel',
+): Promise<GamesJob> {
+  return readJson(apiClient.post(`games/jobs/${encodeURIComponent(jobId)}/${action}`));
+}
+
+export function fetchGamesCollections(): Promise<{ collections: GamesCollection[] }> {
+  return readJson(apiClient.get('games/collections'));
+}
+
+export function createGamesCollection(root: string, name?: string): Promise<GamesCollection> {
+  return readJson(
+    apiClient.post('games/collections', { json: { root, ...(name ? { name } : {}) } }),
   );
-  for (;;) {
-    opts.onProgress?.(job);
-    if (job.status === 'done' && job.preview) return job.preview as unknown as GamesIndexResult;
-    if (job.status === 'cancelled') throw new Error('Indexing cancelled.');
-    if (job.status === 'failed') throw new Error(job.error || 'Indexing failed.');
-    if (opts.signal?.aborted) {
-      await apiClient.post(`games/import/scan/${job.job_id}/cancel`).catch(() => undefined);
-      throw new Error('Indexing cancelled.');
-    }
-    await new Promise((r) => setTimeout(r, 1500));
-    job = await readJson<GamesScanJob>(
-      apiClient.get(`games/import/scan/${job.job_id}`, { timeout: 30_000 }),
-    );
-  }
+}
+
+export function updateGamesCollection(
+  id: number,
+  body: { name?: string; root?: string; folder_map?: Record<string, string | null> },
+): Promise<GamesCollection> {
+  return readJson(apiClient.patch(`games/collections/${id}`, { json: body }));
+}
+
+export function deleteGamesCollection(id: number): Promise<{ deleted: boolean }> {
+  return readJson(apiClient.delete(`games/collections/${id}`));
+}
+
+/** look at a collection's folders again: no hashing, but a big share on a
+ *  slow NAS still takes a while to list */
+export function detectGamesCollection(id: number): Promise<GamesCollectionDetect> {
+  return readJson(apiClient.post(`games/collections/${id}/detect`, { timeout: 300_000 }));
+}
+
+export function indexGamesCollection(id: number, folders?: string[]): Promise<GamesJob> {
+  return readJson(
+    apiClient.post(`games/collections/${id}/index`, { json: folders ? { folders } : {} }),
+  );
+}
+
+export function fetchGamesCatalogReadiness(
+  systems: string[],
+): Promise<{ systems: GamesCatalogReadiness[] }> {
+  return readJson(apiClient.post('games/dats/readiness', { json: { systems } }));
+}
+
+/** sync catalogs as a durable job (one at a time: a running one is returned) */
+export function startGamesDatSync(systems: string[] | 'all', force = false): Promise<GamesJob> {
+  return readJson(
+    apiClient.post('games/dats/sync', {
+      json: { systems, background: true, force },
+      timeout: 30_000,
+    }),
+  );
 }
 
 /** live game sessions anyone may watch (Watching now), filtered by the

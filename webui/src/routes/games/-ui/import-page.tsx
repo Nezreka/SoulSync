@@ -8,13 +8,17 @@
  *     Preview scan (read-only DAT checksum verification), and Import verified primary button
  *   - Filterable file verdict inbox (All, Verified, Already owned, Skipped / Unverified, Failed)
  *   - Needs Attention queue backed by game_unverified_files with Wishlist & Dismiss actions
+ *   - Two ways in, chosen first (#2768): organize new games into a writable library
+ *     (the scan + import above), or connect an existing collection where it sits
+ *     (collection-setup.tsx, step by step). A running index job shows on page entry
+ *     with its progress and controls, without starting anything (#2766)
  */
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { Button } from '@/components/form/form';
+import { Button, OptionCard, OptionCardGroup } from '@/components/form/form';
 import { PageFrame, PageHeader } from '@/components/page-header';
 import { Badge, Notice, Skeleton } from '@/components/primitives';
 
@@ -36,8 +40,22 @@ import {
   syncGamesDat,
 } from '../-games.api';
 import { formatBytes } from '../-games.format';
-import { CollectionPanel } from './collection-panel';
+import { CollectionSetup } from './collection-setup';
 import styles from './games-import.module.css';
+import { IndexJobPanel } from './index-job-panel';
+import { useActiveGamesJobs } from './use-games-jobs';
+
+type ImportMode = 'organize' | 'connect';
+const MODE_KEY = 'games.import.mode';
+
+function savedMode(): ImportMode | null {
+  try {
+    const v = window.localStorage.getItem(MODE_KEY);
+    return v === 'organize' || v === 'connect' ? v : null;
+  } catch {
+    return null;
+  }
+}
 
 type InboxFilter = 'all' | 'verified' | 'already_owned' | 'skipped' | 'failed';
 
@@ -145,6 +163,18 @@ export function GamesImportPage() {
   const [filter, setFilter] = useState<InboxFilter>('all');
   const [scanPreview, setScanPreview] = useState<GamesImportScanPreview | null>(null);
   const [importReport, setImportReport] = useState<GamesImportReport | null>(null);
+  const [mode, setModeState] = useState<ImportMode | null>(savedMode);
+  const [focusCollection, setFocusCollection] = useState<{ id: number; at: number } | null>(null);
+  const setMode = (next: ImportMode) => {
+    setModeState(next);
+    try {
+      window.localStorage.setItem(MODE_KEY, next);
+    } catch {
+      /* private mode: the choice lasts this visit */
+    }
+  };
+  // a running (or paused) index job is shown on entry, whatever the mode (#2766)
+  const activeJobs = useActiveGamesJobs('index');
 
   const setup = useQuery({
     queryKey: ['games', 'setup'],
@@ -206,10 +236,10 @@ export function GamesImportPage() {
   // Automatically read the configured Import folder (just like Music & Video Import)
   // whenever the page opens or the user switches console systems.
   useEffect(() => {
-    if (!configuredImportFolder || customFolderOpen) return;
+    if (mode !== 'organize' || !configuredImportFolder || customFolderOpen) return;
     scanMut.mutate({ folder: configuredImportFolder, system, silent: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [configuredImportFolder, customFolderOpen, system]);
+  }, [mode, configuredImportFolder, customFolderOpen, system]);
 
   const importMut = useMutation({
     mutationFn: () => importGamesFolder(activeFolder, system),
@@ -380,7 +410,7 @@ export function GamesImportPage() {
               aria-label="Refresh"
               onClick={() => {
                 void queryClient.invalidateQueries({ queryKey: ['games'] });
-                if (activeFolder) {
+                if (activeFolder && mode === 'organize') {
                   scanMut.mutate({ folder: activeFolder, system });
                 }
               }}
@@ -445,340 +475,394 @@ export function GamesImportPage() {
               </span>
             )}
           </span>
-          <span className={styles.stripStat}>
-            <strong>{totalCatalogGames.toLocaleString()}</strong> DAT titles across{' '}
-            <strong>{totalSystems}</strong> system{totalSystems === 1 ? '' : 's'}
+          <span
+            className={styles.stripStat}
+            title="Every catalog on this server, all consoles. A multi-disc game counts once."
+          >
+            <strong>{totalCatalogGames.toLocaleString()}</strong> catalog titles in{' '}
+            <strong>{totalSystems}</strong> console catalog{totalSystems === 1 ? '' : 's'}
           </span>
           <span className={styles.stripStat}>
             <strong>{unverifiedItems.length}</strong> unverified in queue
           </span>
         </div>
 
-        <section className={styles.panel}>
+        {activeJobs.data?.jobs.length && mode !== 'connect'
+          ? activeJobs.data.jobs.map((job) => (
+              <IndexJobPanel
+                key={job.job_id}
+                job={job}
+                compact
+                onOpen={() => {
+                  setMode('connect');
+                  if (job.collection_id != null) {
+                    setFocusCollection({ id: job.collection_id, at: Date.now() });
+                  }
+                }}
+              />
+            ))
+          : null}
+
+        <section className={styles.panel} aria-label="How to add games">
           <div className={styles.panelHead}>
-            <h2 className={styles.panelTitle}>
-              {configuredImportFolder && !customFolderOpen
-                ? 'Verify & import from your Import folder'
-                : 'Scan & verify a ROM folder'}
-            </h2>
+            <h2 className={styles.panelTitle}>How do you want to add games?</h2>
             <p className={styles.panelSub}>
-              {configuredImportFolder && !customFolderOpen
-                ? 'Pick the console system for the ROMs in your Import folder — SoulSync hashes every file against that system’s DAT and files only exact verified matches.'
-                : 'Pick the exact console system — SoulSync hashes every file against that system’s DAT and files only exact verified matches.'}
+              You can use both: they work side by side, and you can switch at any time.
             </p>
           </div>
-
-          <form
-            className={styles.formRow}
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!activeFolder) return;
-              importMut.mutate();
-            }}
-          >
-            {!configuredImportFolder || customFolderOpen ? (
-              <div className={styles.field}>
-                <label className={styles.fieldLabel} htmlFor="games-import-folder">
-                  ROM folder path{' '}
-                  {configuredImportFolder ? (
-                    <button
-                      type="button"
-                      style={{
-                        marginLeft: 8,
-                        padding: 0,
-                        border: 0,
-                        background: 'none',
-                        color: 'var(--accent-light)',
-                        font: 'inherit',
-                        fontSize: 12,
-                        cursor: 'pointer',
-                      }}
-                      onClick={() => setCustomFolderOpen(false)}
-                    >
-                      Use configured Import folder
-                    </button>
-                  ) : null}
-                </label>
-                <input
-                  id="games-import-folder"
-                  className={styles.input}
-                  type="text"
-                  value={folder}
-                  onChange={(e) => setFolder(e.target.value)}
-                  placeholder="/path/to/roms"
-                  aria-label="Folder to import from"
-                />
-              </div>
-            ) : null}
-
-            <div className={styles.field}>
-              <label className={styles.fieldLabel} htmlFor="games-import-system">
-                System
-              </label>
-              <select
-                id="games-import-system"
-                className={styles.select}
-                value={system}
-                onChange={(e) => setSystem(e.target.value)}
-                aria-label="System"
-              >
-                {systemOptions.map((s) => (
-                  <option key={s.code} value={s.code}>
-                    {s.name} ({s.code.toUpperCase()})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={!activeFolder || busy || syncDatMut.isPending}
-              onClick={() => scanMut.mutate({ folder: activeFolder, system })}
-            >
-              {scanMut.isPending ? 'Scanning…' : 'Preview scan'}
-            </Button>
-
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={!activeFolder || busy || syncDatMut.isPending}
-            >
-              {importMut.isPending ? 'Importing…' : 'Import'}
-            </Button>
-          </form>
-
-          {configuredImportFolder && !customFolderOpen ? (
-            <div style={{ marginTop: 8 }}>
-              <button
-                type="button"
-                style={{
-                  padding: 0,
-                  border: 0,
-                  background: 'none',
-                  color: 'var(--text-3)',
-                  font: 'inherit',
-                  fontSize: 12,
-                  cursor: 'pointer',
-                }}
-                onClick={() => {
-                  setFolder(configuredImportFolder);
-                  setCustomFolderOpen(true);
-                }}
-              >
-                Scan a different folder instead…
-              </button>
-            </div>
-          ) : null}
-
-          {scanMut.isError ? (
-            <Notice tone="danger">
-              {scanMut.error instanceof Error ? scanMut.error.message : 'Folder scan failed.'}
-            </Notice>
-          ) : null}
-
-          {importMut.isError ? (
-            <Notice tone="danger">
-              {importMut.error instanceof Error ? importMut.error.message : 'ROM import failed.'}
-            </Notice>
-          ) : null}
+          <OptionCardGroup>
+            <OptionCard
+              selected={mode === 'organize'}
+              onClick={() => setMode('organize')}
+              title="Organize new games into my library"
+              description="SoulSync verifies each file in your Import folder, then copies the verified ones into your library folder, named and sorted its way. Needs a library folder SoulSync can write to."
+            />
+            <OptionCard
+              selected={mode === 'connect'}
+              onClick={() => setMode('connect')}
+              title="Use a collection where it sits"
+              description="For a Batocera, RomM or EmulationStation folder kept by other apps. SoulSync records the verified games where they are and plays them from there. It only reads: a read-only mount is fine."
+            />
+          </OptionCardGroup>
         </section>
 
-        {scanMut.isPending ? (
-          <Notice tone="info">
-            <span>
-              {scanJob
-                ? `${scanJob.phase}${
-                    scanJob.total
-                      ? `: ${scanJob.processed.toLocaleString()} of ${scanJob.total.toLocaleString()} files`
-                      : ''
-                  } · ${Math.round(scanJob.elapsed_s)}s`
-                : 'Starting the scan…'}{' '}
-              The scan keeps going if you leave this page; coming back picks it up.
-            </span>{' '}
-            <Button type="button" variant="secondary" onClick={() => scanAbort.current?.abort()}>
-              Cancel scan
-            </Button>
-          </Notice>
-        ) : null}
-        {scanMut.isPending || importMut.isPending ? (
-          <Skeleton style={{ height: 180, borderRadius: 12 }} />
-        ) : null}
-
-        {scanPreview ? (
-          <section className={styles.stack}>
-            <div className={styles.statsRow}>
-              <div className={styles.statCard}>
-                <span className={styles.statValue}>{scanPreview.counts.verified}</span>
-                <span className={styles.statLabel}>Verified ready to file</span>
-              </div>
-              <div className={styles.statCard}>
-                <span className={styles.statValue}>{scanPreview.counts.already_owned}</span>
-                <span className={styles.statLabel}>Already owned</span>
-              </div>
-              <div className={styles.statCard}>
-                <span className={styles.statValue}>{skippedScanCount}</span>
-                <span className={styles.statLabel}>Held back (unverified)</span>
-              </div>
-              <div className={styles.statCard}>
-                <span className={styles.statValue}>{scanPreview.counts.total}</span>
-                <span className={styles.statLabel}>Total ROM entries scanned</span>
-              </div>
-            </div>
-
-            <div className={styles.toolbar}>
-              <div className={styles.pills} role="group" aria-label="Filter scan preview">
-                {(
-                  [
-                    ['all', 'All', scanPreview.counts.total],
-                    ['verified', 'Verified', scanPreview.counts.verified],
-                    ['already_owned', 'Already owned', scanPreview.counts.already_owned],
-                    ['skipped', 'Held back', skippedScanCount],
-                  ] as Array<[InboxFilter, string, number]>
-                ).map(([key, label, count]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={styles.pill}
-                    aria-pressed={filter === key}
-                    onClick={() => setFilter(key)}
-                  >
-                    {label}
-                    <span className={styles.pillCount}>{count}</span>
-                  </button>
-                ))}
-              </div>
-              {scanPreview.counts.verified > 0 ? (
-                <Button
-                  variant="primary"
-                  disabled={importMut.isPending || !libraryReady}
-                  onClick={() => importMut.mutate()}
-                >
-                  File {scanPreview.counts.verified} verified ROM
-                  {scanPreview.counts.verified === 1 ? '' : 's'}
-                </Button>
-              ) : null}
-            </div>
-
-            {filteredScanItems.length === 0 ? (
-              <div className={styles.empty}>
-                <h3 className={styles.emptyTitle}>Nothing in this filter</h3>
-                <p className={styles.emptySub}>
-                  Switch filters above to inspect other scanned ROM entries.
+        {mode === 'organize' ? (
+          <>
+            <section className={styles.panel}>
+              <div className={styles.panelHead}>
+                <h2 className={styles.panelTitle}>
+                  {configuredImportFolder && !customFolderOpen
+                    ? 'Verify & import from your Import folder'
+                    : 'Scan & verify a ROM folder'}
+                </h2>
+                <p className={styles.panelSub}>
+                  {configuredImportFolder && !customFolderOpen
+                    ? 'Pick the console system for the ROMs in your Import folder — SoulSync hashes every file against that system’s DAT and files only exact verified matches.'
+                    : 'Pick the exact console system — SoulSync hashes every file against that system’s DAT and files only exact verified matches.'}
                 </p>
               </div>
-            ) : (
-              <div className={styles.list}>
-                {filteredScanItems.map((item, idx) => {
-                  const badge = scanStatusBadge(item.status);
-                  return (
-                    <div key={`${item.filename}-${item.entry}-${idx}`} className={styles.row}>
-                      <Badge tone={badge.tone}>{badge.label}</Badge>
-                      <div className={styles.rowMain}>
-                        <div className={styles.rowTitle}>
-                          {item.game_id != null && item.game_name ? (
-                            <Link
-                              to="/games/$system/$titleId"
-                              params={{
-                                system: scanPreview.system,
-                                titleId: String(item.game_id),
-                              }}
-                              style={{ color: 'inherit', textDecoration: 'none' }}
-                            >
-                              {item.game_name}
-                            </Link>
-                          ) : (
-                            item.entry || item.filename
-                          )}
-                          {item.region ? <Badge tone="neutral">{item.region}</Badge> : null}
-                          {item.header_stripped ? (
-                            <Badge tone="neutral">512B header stripped</Badge>
-                          ) : null}
-                        </div>
-                        <div className={styles.rowSub}>
-                          <span>File: {item.entry || item.filename}</span>
-                          {item.size ? <span>· {formatBytes(item.size)}</span> : null}
-                          <span>· {item.reason}</span>
-                        </div>
-                      </div>
-                      <div className={styles.rowActions}>
-                        {item.sha1 ? (
-                          <span className={styles.mono} title={`SHA-1: ${item.sha1}`}>
-                            SHA1 {item.sha1.slice(0, 10)}
-                          </span>
-                        ) : null}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
-        ) : null}
 
-        {importReport ? (
-          <section className={styles.stack}>
-            <Notice tone={importReport.counts.failed > 0 ? 'warning' : 'success'}>
-              Imported <strong>{importReport.counts.imported}</strong> verified ROM(s) ·{' '}
-              <strong>{importReport.counts.already_present}</strong> already owned ·{' '}
-              <strong>{importReport.counts.skipped}</strong> skipped (unverified)
-              {importReport.counts.failed > 0 ? (
-                <>
-                  {' '}
-                  · <strong>{importReport.counts.failed}</strong> failed
-                </>
-              ) : null}
-              .
-            </Notice>
-
-            <div className={styles.toolbar}>
-              <div className={styles.pills} role="group" aria-label="Filter import report">
-                {(
-                  [
-                    ['all', 'All', reportRows.length],
-                    ['verified', 'Filed', importReport.counts.imported],
-                    ['already_owned', 'Already owned', importReport.counts.already_present],
-                    ['skipped', 'Skipped', importReport.counts.skipped],
-                    ['failed', 'Failed', importReport.counts.failed],
-                  ] as Array<[InboxFilter, string, number]>
-                ).map(([key, label, count]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={styles.pill}
-                    aria-pressed={filter === key}
-                    onClick={() => setFilter(key)}
-                  >
-                    {label}
-                    <span className={styles.pillCount}>{count}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {visibleReportRows.length > 0 ? (
-              <div className={styles.list}>
-                {visibleReportRows.map((row) => (
-                  <div key={row.key} className={styles.row}>
-                    <Badge tone={row.tone}>{row.badgeLabel}</Badge>
-                    <div className={styles.rowMain}>
-                      <div className={styles.rowTitle}>{row.title}</div>
-                      <div className={styles.rowSub}>{row.sub}</div>
-                    </div>
-                    <div className={styles.rowActions} />
+              <form
+                className={styles.formRow}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!activeFolder) return;
+                  importMut.mutate();
+                }}
+              >
+                {!configuredImportFolder || customFolderOpen ? (
+                  <div className={styles.field}>
+                    <label className={styles.fieldLabel} htmlFor="games-import-folder">
+                      ROM folder path{' '}
+                      {configuredImportFolder ? (
+                        <button
+                          type="button"
+                          style={{
+                            marginLeft: 8,
+                            padding: 0,
+                            border: 0,
+                            background: 'none',
+                            color: 'var(--accent-light)',
+                            font: 'inherit',
+                            fontSize: 12,
+                            cursor: 'pointer',
+                          }}
+                          onClick={() => setCustomFolderOpen(false)}
+                        >
+                          Use configured Import folder
+                        </button>
+                      ) : null}
+                    </label>
+                    <input
+                      id="games-import-folder"
+                      className={styles.input}
+                      type="text"
+                      value={folder}
+                      onChange={(e) => setFolder(e.target.value)}
+                      placeholder="/path/to/roms"
+                      aria-label="Folder to import from"
+                    />
                   </div>
-                ))}
-              </div>
+                ) : null}
+
+                <div className={styles.field}>
+                  <label className={styles.fieldLabel} htmlFor="games-import-system">
+                    System
+                  </label>
+                  <select
+                    id="games-import-system"
+                    className={styles.select}
+                    value={system}
+                    onChange={(e) => setSystem(e.target.value)}
+                    aria-label="System"
+                  >
+                    {systemOptions.map((s) => (
+                      <option key={s.code} value={s.code}>
+                        {s.name} ({s.code.toUpperCase()})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={!activeFolder || busy || syncDatMut.isPending}
+                  onClick={() => scanMut.mutate({ folder: activeFolder, system })}
+                >
+                  {scanMut.isPending ? 'Scanning…' : 'Preview scan'}
+                </Button>
+
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={!activeFolder || busy || syncDatMut.isPending}
+                >
+                  {importMut.isPending ? 'Importing…' : 'Import'}
+                </Button>
+              </form>
+
+              {configuredImportFolder && !customFolderOpen ? (
+                <div style={{ marginTop: 8 }}>
+                  <button
+                    type="button"
+                    style={{
+                      padding: 0,
+                      border: 0,
+                      background: 'none',
+                      color: 'var(--text-3)',
+                      font: 'inherit',
+                      fontSize: 12,
+                      cursor: 'pointer',
+                    }}
+                    onClick={() => {
+                      setFolder(configuredImportFolder);
+                      setCustomFolderOpen(true);
+                    }}
+                  >
+                    Scan a different folder instead…
+                  </button>
+                </div>
+              ) : null}
+
+              {scanMut.isError ? (
+                <Notice tone="danger">
+                  {scanMut.error instanceof Error ? scanMut.error.message : 'Folder scan failed.'}
+                </Notice>
+              ) : null}
+
+              {importMut.isError ? (
+                <Notice tone="danger">
+                  {importMut.error instanceof Error
+                    ? importMut.error.message
+                    : 'ROM import failed.'}
+                </Notice>
+              ) : null}
+            </section>
+
+            {scanMut.isPending ? (
+              <Notice tone="info">
+                <span>
+                  {scanJob
+                    ? `${scanJob.phase}${
+                        scanJob.total
+                          ? `: ${scanJob.processed.toLocaleString()} of ${scanJob.total.toLocaleString()} files`
+                          : ''
+                      } · ${Math.round(scanJob.elapsed_s)}s`
+                    : 'Starting the scan…'}{' '}
+                  The scan keeps going if you leave this page; coming back picks it up.
+                </span>{' '}
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => scanAbort.current?.abort()}
+                >
+                  Cancel scan
+                </Button>
+              </Notice>
             ) : null}
-          </section>
+            {scanMut.isPending || importMut.isPending ? (
+              <Skeleton style={{ height: 180, borderRadius: 12 }} />
+            ) : null}
+
+            {scanPreview ? (
+              <section className={styles.stack}>
+                <div className={styles.statsRow}>
+                  <div className={styles.statCard}>
+                    <span className={styles.statValue}>{scanPreview.counts.verified}</span>
+                    <span className={styles.statLabel}>Verified ready to file</span>
+                  </div>
+                  <div className={styles.statCard}>
+                    <span className={styles.statValue}>{scanPreview.counts.already_owned}</span>
+                    <span className={styles.statLabel}>Already owned</span>
+                  </div>
+                  <div className={styles.statCard}>
+                    <span className={styles.statValue}>{skippedScanCount}</span>
+                    <span className={styles.statLabel}>Held back (unverified)</span>
+                  </div>
+                  <div className={styles.statCard}>
+                    <span className={styles.statValue}>{scanPreview.counts.total}</span>
+                    <span className={styles.statLabel}>Total ROM entries scanned</span>
+                  </div>
+                </div>
+
+                <div className={styles.toolbar}>
+                  <div className={styles.pills} role="group" aria-label="Filter scan preview">
+                    {(
+                      [
+                        ['all', 'All', scanPreview.counts.total],
+                        ['verified', 'Verified', scanPreview.counts.verified],
+                        ['already_owned', 'Already owned', scanPreview.counts.already_owned],
+                        ['skipped', 'Held back', skippedScanCount],
+                      ] as Array<[InboxFilter, string, number]>
+                    ).map(([key, label, count]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        className={styles.pill}
+                        aria-pressed={filter === key}
+                        onClick={() => setFilter(key)}
+                      >
+                        {label}
+                        <span className={styles.pillCount}>{count}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {scanPreview.counts.verified > 0 ? (
+                    <Button
+                      variant="primary"
+                      disabled={importMut.isPending || !libraryReady}
+                      onClick={() => importMut.mutate()}
+                    >
+                      File {scanPreview.counts.verified} verified ROM
+                      {scanPreview.counts.verified === 1 ? '' : 's'}
+                    </Button>
+                  ) : null}
+                </div>
+
+                {filteredScanItems.length === 0 ? (
+                  <div className={styles.empty}>
+                    <h3 className={styles.emptyTitle}>Nothing in this filter</h3>
+                    <p className={styles.emptySub}>
+                      Switch filters above to inspect other scanned ROM entries.
+                    </p>
+                  </div>
+                ) : (
+                  <div className={styles.list}>
+                    {filteredScanItems.map((item, idx) => {
+                      const badge = scanStatusBadge(item.status);
+                      return (
+                        <div key={`${item.filename}-${item.entry}-${idx}`} className={styles.row}>
+                          <Badge tone={badge.tone}>{badge.label}</Badge>
+                          <div className={styles.rowMain}>
+                            <div className={styles.rowTitle}>
+                              {item.game_id != null && item.game_name ? (
+                                <Link
+                                  to="/games/$system/$titleId"
+                                  params={{
+                                    system: scanPreview.system,
+                                    titleId: String(item.game_id),
+                                  }}
+                                  style={{ color: 'inherit', textDecoration: 'none' }}
+                                >
+                                  {item.game_name}
+                                </Link>
+                              ) : (
+                                item.entry || item.filename
+                              )}
+                              {item.region ? <Badge tone="neutral">{item.region}</Badge> : null}
+                              {item.header_stripped ? (
+                                <Badge tone="neutral">512B header stripped</Badge>
+                              ) : null}
+                            </div>
+                            <div className={styles.rowSub}>
+                              <span>File: {item.entry || item.filename}</span>
+                              {item.size ? <span>· {formatBytes(item.size)}</span> : null}
+                              <span>· {item.reason}</span>
+                            </div>
+                          </div>
+                          <div className={styles.rowActions}>
+                            {item.sha1 ? (
+                              <span className={styles.mono} title={`SHA-1: ${item.sha1}`}>
+                                SHA1 {item.sha1.slice(0, 10)}
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+            ) : null}
+
+            {importReport ? (
+              <section className={styles.stack}>
+                <Notice tone={importReport.counts.failed > 0 ? 'warning' : 'success'}>
+                  Imported <strong>{importReport.counts.imported}</strong> verified ROM(s) ·{' '}
+                  <strong>{importReport.counts.already_present}</strong> already owned ·{' '}
+                  <strong>{importReport.counts.skipped}</strong> skipped (unverified)
+                  {importReport.counts.failed > 0 ? (
+                    <>
+                      {' '}
+                      · <strong>{importReport.counts.failed}</strong> failed
+                    </>
+                  ) : null}
+                  .
+                </Notice>
+
+                <div className={styles.toolbar}>
+                  <div className={styles.pills} role="group" aria-label="Filter import report">
+                    {(
+                      [
+                        ['all', 'All', reportRows.length],
+                        ['verified', 'Filed', importReport.counts.imported],
+                        ['already_owned', 'Already owned', importReport.counts.already_present],
+                        ['skipped', 'Skipped', importReport.counts.skipped],
+                        ['failed', 'Failed', importReport.counts.failed],
+                      ] as Array<[InboxFilter, string, number]>
+                    ).map(([key, label, count]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        className={styles.pill}
+                        aria-pressed={filter === key}
+                        onClick={() => setFilter(key)}
+                      >
+                        {label}
+                        <span className={styles.pillCount}>{count}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {visibleReportRows.length > 0 ? (
+                  <div className={styles.list}>
+                    {visibleReportRows.map((row) => (
+                      <div key={row.key} className={styles.row}>
+                        <Badge tone={row.tone}>{row.badgeLabel}</Badge>
+                        <div className={styles.rowMain}>
+                          <div className={styles.rowTitle}>{row.title}</div>
+                          <div className={styles.rowSub}>{row.sub}</div>
+                        </div>
+                        <div className={styles.rowActions} />
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
+          </>
         ) : null}
 
-        <section className={styles.panel}>
-          <CollectionPanel
-            defaultRoot={setup.data?.folders.library_folder ?? ''}
-            savedMap={setup.data?.acquisition?.platform_folder_map ?? {}}
-          />
-        </section>
+        {mode === 'connect' ? (
+          <section className={styles.panel}>
+            <CollectionSetup
+              defaultRoot={setup.data?.folders.library_folder ?? ''}
+              focus={focusCollection}
+            />
+          </section>
+        ) : null}
 
         <section className={styles.stack}>
           <div className={styles.panelHead}>
