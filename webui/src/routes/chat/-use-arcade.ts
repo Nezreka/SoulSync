@@ -27,6 +27,7 @@ import {
   type ArcGame,
   type ArcState,
 } from './-chat.arcade';
+import { answerFor, readFen, revealOwed, secretKey, type BsSecret } from './-chat.battleship';
 import { chatProtocol } from './-chat.protocol';
 import { store } from './-use-chat';
 
@@ -68,6 +69,16 @@ export interface ArcView {
 }
 
 const SETTLED_KEY = 'chatWagerSettled';
+
+/** our fleet for a game, as committed (it never leaves this browser until the reveal) */
+export function readSecret(gid: string): BsSecret | null {
+  try {
+    const raw = store.get(secretKey(gid));
+    return raw ? (JSON.parse(raw) as BsSecret) : null;
+  } catch {
+    return null;
+  }
+}
 
 export function useArcade(o: {
   room: string | null;
@@ -254,6 +265,28 @@ export function useArcade(o: {
     },
     [cg, selfName, send],
   );
+
+  // battleship: answer shots at our fleet, truthfully, from the board only we
+  // hold, and reveal it once it's down. on every fold, board open or not
+  const bsAnswered = useRef<Record<string, 1>>({});
+  useEffect(() => {
+    if (!canSend || !selfName) return;
+    for (const id of st.order) {
+      const g = st.games[id]!;
+      if (g.variant !== 'battleship' || g.status !== 'live') continue;
+      const seat = seatOf(g, selfName);
+      const bs = seat ? readFen(g.fen) : null;
+      if (!seat || !bs) continue;
+      const secret = readSecret(g.id);
+      if (!secret?.board) continue;
+      const ans = answerFor(bs, seat, secret.board);
+      const key = ans ? `${g.id}|${ans.key}` : '';
+      // marked only when it went out: a dropped send retries on the next fold
+      if (ans && !bsAnswered.current[key] && move(g.id, `r:${ans.res}`))
+        bsAnswered.current[key] = 1;
+      if (revealOwed(bs, seat) && secret.salt) move(g.id, `v:${secret.salt}:${secret.board}`);
+    }
+  }, [st, canSend, selfName, move]);
 
   /** a ballot for the room's move: the fold commits it once enough agree */
   const vote = useCallback(

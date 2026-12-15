@@ -5,6 +5,7 @@ import type { ChatApi } from '../-chat.api';
 import type { ChatProtocolEvent } from '../-chat.types';
 
 import gamesSrc from '../../../../static/chat-games.js?raw';
+import hashSrc from '../../../../static/chat-hash.js?raw';
 import protocolSrc from '../../../../static/chat-protocol.js?raw';
 import enginesrc from '../../../../static/chess-engine.js?raw';
 import { ChatView } from './chat-page';
@@ -17,9 +18,10 @@ beforeAll(() => {
   new Function(protocolSrc)();
   new Function(enginesrc)();
   new Function(gamesSrc)();
+  new Function(hashSrc)();
 });
 afterAll(() => {
-  for (const k of ['ChatProtocol', 'ChessEngine', 'ChatGames'])
+  for (const k of ['ChatProtocol', 'ChessEngine', 'ChatGames', 'ChatHash'])
     delete (globalThis as Record<string, unknown>)[k];
 });
 
@@ -267,5 +269,74 @@ describe('the grid games', () => {
     fireEvent.click(screen.getByRole('button', { name: /Open Connect 4: amy vs bob/ }));
     await screen.findByText('Waiting on amy.');
     expect(screen.queryByRole('button', { name: /Drop in column/ })).toBeNull();
+  });
+});
+
+describe('battleship', () => {
+  beforeEach(() => localStorage.clear());
+
+  it('lays out a fleet, then commits only its fingerprint; the layout stays here', async () => {
+    const api = renderAs('zed', [
+      ev('zed', { k: 'gm.new', g: 'bsgame01', v: 'battleship', c: 'w' }),
+      ev('amy', { k: 'gm.join', g: 'bsgame01' }),
+    ]);
+    await openArcade();
+    fireEvent.click(screen.getByRole('button', { name: /Open Battleship: zed vs amy/ }));
+    expect(await screen.findByText('Lay out your fleet')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'a1' }));
+    expect(screen.getByText(/Place your Battleship/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '🎲 Random' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Commit fleet' }));
+    await waitFor(() =>
+      expect(api.protocol).toHaveBeenCalledWith(
+        'SoulSync',
+        expect.objectContaining({
+          k: 'gm.move',
+          g: 'bsgame01',
+          v: 'battleship',
+          m: expect.stringMatching(/^c:[0-9a-f]{32}$/),
+        }),
+      ),
+    );
+    const secret = JSON.parse(localStorage.getItem('chat_bs_bsgame01') ?? 'null') as {
+      salt: string;
+      board: string;
+    };
+    expect(secret.board.replaceAll('.', '')).toHaveLength(17);
+    // the layout itself never went out
+    const sent = JSON.stringify(api.protocol.mock.calls);
+    expect(sent).not.toContain(secret.board);
+  });
+
+  it('answers a shot at our fleet by itself, from the board only we hold', async () => {
+    const board = `11111${'.'.repeat(95)}`;
+    localStorage.setItem('chat_bs_bsgame02', JSON.stringify({ salt: 'abcd', board }));
+    const H = (globalThis as unknown as { ChatHash: { commit: (s: string, b: string) => string } })
+      .ChatHash;
+    const api = renderAs('zed', [
+      ev('amy', { k: 'gm.new', g: 'bsgame02', v: 'battleship', c: 'w' }),
+      ev('zed', { k: 'gm.join', g: 'bsgame02' }),
+      ev('amy', {
+        k: 'gm.move',
+        g: 'bsgame02',
+        v: 'battleship',
+        n: 0,
+        m: `c:${H.commit('x', `2222${'.'.repeat(96)}`)}`,
+      }),
+      ev('zed', {
+        k: 'gm.move',
+        g: 'bsgame02',
+        v: 'battleship',
+        n: 1,
+        m: `c:${H.commit('abcd', board)}`,
+      }),
+      ev('amy', { k: 'gm.move', g: 'bsgame02', v: 'battleship', n: 2, m: 's:c1' }),
+    ]);
+    await waitFor(() =>
+      expect(api.protocol).toHaveBeenCalledWith(
+        'SoulSync',
+        expect.objectContaining({ k: 'gm.move', g: 'bsgame02', m: 'r:hit' }),
+      ),
+    );
   });
 });

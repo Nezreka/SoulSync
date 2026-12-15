@@ -57,6 +57,7 @@ import {
   type ArcCtx,
   type BoardFor,
 } from './chat-arcade';
+import { BattleshipBoard } from './chat-arcade-battleship';
 import { Connect4Board, GomokuBoard, OthelloBoard } from './chat-arcade-grids';
 import { ChatShareBrowser } from './chat-browse';
 import { ChatComposer, setDraft, type ChatComposerHandle } from './chat-composer';
@@ -136,6 +137,7 @@ const ARC_BOARDS: Record<string, BoardFor> = {
   connect4: Connect4Board,
   othello: OthelloBoard,
   gomoku: GomokuBoard,
+  battleship: BattleshipBoard,
 };
 
 const SOCIAL_NAV: readonly [SocialTab, string, string][] = [
