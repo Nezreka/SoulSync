@@ -314,6 +314,8 @@ class Artist:
     followers: int
     image_url: Optional[str] = None
     external_urls: Optional[Dict[str, str]] = None
+    # how many releases deezer lists for them (nb_album), when it says
+    album_count: Optional[int] = None
 
     @classmethod
     def from_deezer_artist(cls, artist_data: Dict[str, Any]) -> 'Artist':
@@ -330,7 +332,9 @@ class Artist:
             genres=[],
             followers=artist_data.get('nb_fan', 0),
             image_url=image_url,
-            external_urls=external_urls if external_urls else None
+            external_urls=external_urls if external_urls else None,
+            album_count=(artist_data['nb_album'] if isinstance(artist_data.get('nb_album'), int)
+                         else None),
         )
 
 
@@ -347,6 +351,9 @@ class Album:
     explicit: Optional[bool] = None
     upc: Optional[str] = None
     barcode: Optional[str] = None
+    # the album artist's deezer id, when the answer names one (a search does,
+    # an artist's own album list doesn't): music apps link the album to them
+    artist_id: Optional[str] = None
 
     @classmethod
     def from_deezer_album(cls, album_data: Dict[str, Any]) -> 'Album':
@@ -385,6 +392,8 @@ class Album:
             explicit=bool(album_data.get('explicit_lyrics', False)),
             upc=upc_str,
             barcode=upc_str,
+            artist_id=(str(artist_data['id']) if isinstance(artist_data, dict) and artist_data.get('id')
+                       else None),
         )
 
 
@@ -1221,13 +1230,27 @@ class DeezerClient:
                 'artists': [{'name': artist_data.get('name', '')}] if isinstance(artist_data, dict) else [],
             }
 
+            # every artist of the song, the main one first: deezer's
+            # contributors when it sends them, each once (#2754: a collab
+            # showed its main artist alone)
+            main = {
+                'id': str(artist_data.get('id', '')) if isinstance(artist_data, dict) else '',
+                'name': artist_data.get('name', '') if isinstance(artist_data, dict) else '',
+            }
+            song_artists = [main]
+            for c in track_data.get('contributors') or []:
+                if not isinstance(c, dict) or not c.get('name'):
+                    continue
+                cid = str(c.get('id') or '')
+                if any((cid and cid == a['id']) or str(c['name']).casefold() == str(a['name']).casefold()
+                       for a in song_artists):
+                    continue
+                song_artists.append({'id': cid, 'name': str(c['name'])})
+
             tracks.append({
                 'id': str(track_data.get('id', '')),
                 'name': track_data.get('title', ''),
-                'artists': [{
-                    'id': str(artist_data.get('id', '')) if isinstance(artist_data, dict) else '',
-                    'name': artist_data.get('name', '') if isinstance(artist_data, dict) else '',
-                }],
+                'artists': song_artists,
                 'album': album_payload,
                 'duration_ms': (track_data.get('duration') or 0) * 1000,  # Deezer is seconds
                 'popularity': track_data.get('rank', 0),

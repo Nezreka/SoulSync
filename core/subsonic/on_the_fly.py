@@ -192,6 +192,8 @@ def ensure_table(cursor) -> None:
         "CREATE INDEX IF NOT EXISTS idx_subsonic_otf_promoted_time "
         "ON subsonic_otf_tracks (promoted, last_played_at, created_at)"
     )
+    # a liked song saved before it carried its id is found again by name (#2753)
+    cursor.execute("CREATE INDEX IF NOT EXISTS idx_subsonic_otf_title ON subsonic_otf_tracks (title)")
 
 
 def _db_cache_key(db) -> Optional[str]:
@@ -262,6 +264,72 @@ def _make_key(
     return "meta:" + hashlib.sha1(norm.encode("utf-8"), usedforsecurity=False).hexdigest()[:20]
 
 
+def key_for(
+    *,
+    title: str,
+    artist: str,
+    album: str = "",
+    spotify_id: Optional[str] = None,
+    provider: Optional[str] = None,
+    provider_id: Optional[str] = None,
+    lib2_track_id: Optional[int] = None,
+    **_ignored: Any,
+) -> str:
+    """the track_key ``register_track`` files these under, without filing"""
+    clean_prov = str(provider or "").strip().lower() or None
+    clean_pid = str(provider_id).strip() if provider_id else None
+    clean_sp = str(spotify_id).strip() if spotify_id else None
+    if clean_prov == "spotify" and clean_pid and not clean_sp:
+        clean_sp = clean_pid
+    elif clean_sp and not clean_prov:
+        clean_prov = "spotify"
+        clean_pid = clean_sp
+    return _make_key(str(title or "").strip() or "Unknown Title", str(artist or "").strip() or "Unknown Artist",
+                     str(album or "").strip(), spotify_id=clean_sp, provider=clean_prov,
+                     provider_id=clean_pid, lib2_track_id=lib2_track_id)
+
+
+def ids_for_keys(db, keys: List[str]) -> Dict[str, int]:
+    """{track_key: row id} for the keys that have a row"""
+    out: Dict[str, int] = {}
+    keys = [k for k in dict.fromkeys(keys) if k]
+    with _conn(db) as conn:
+        _ensure_once(db, conn)
+        for i in range(0, len(keys), 500):
+            chunk = keys[i:i + 500]
+            for r in conn.execute("SELECT id, track_key FROM subsonic_otf_tracks WHERE track_key IN (%s)"
+                                  % ",".join("?" for _ in chunk), chunk).fetchall():
+                out[r["track_key"]] = int(r["id"])
+    return out
+
+
+def find_by_names(db, songs: List[Tuple[str, str, str]], *,
+                  not_provider: Optional[str] = None) -> Dict[Tuple[str, str, str], Dict[str, Any]]:
+    """{(title, artist, album): row} for the songs an on-the-fly row has with
+    that exact title, artist and album and a real id (not ``not_provider``'s),
+    the oldest row first: the song a playlist entry saved by its name only
+    was added from (#2753). one query on the title index"""
+    want = {(str(t or "").strip(), str(a or "").strip(), str(al or "").strip()) for t, a, al in songs}
+    want = {w for w in want if w[0]}
+    out: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+    if not want:
+        return out
+    titles = sorted({w[0] for w in want})
+    with _conn(db) as conn:
+        _ensure_once(db, conn)
+        for i in range(0, len(titles), 500):
+            chunk = titles[i:i + 500]
+            rows = conn.execute(
+                "SELECT * FROM subsonic_otf_tracks WHERE title IN (%s) AND provider IS NOT NULL "
+                "AND provider_id IS NOT NULL AND provider IS NOT ? ORDER BY id"
+                % ",".join("?" for _ in chunk), (*chunk, not_provider)).fetchall()
+            for r in rows:
+                k = (r["title"], r["artist"], r["album"] or "")
+                if k in want:
+                    out.setdefault(k, dict(r))
+    return out
+
+
 def register_track(
     db,
     *,
@@ -298,15 +366,9 @@ def register_track(
         clean_pid = clean_sp
     clean_cover = str(cover_url).strip() if cover_url else None
     clean_year = _parse_year(release_year)
-    key = _make_key(
-        clean_title,
-        clean_artist,
-        clean_album,
-        spotify_id=clean_sp,
-        provider=clean_prov,
-        provider_id=clean_pid,
-        lib2_track_id=lib2_track_id,
-    )
+    # one rule for the key, shared with key_for (a lookup without filing)
+    key = key_for(title=clean_title, artist=clean_artist, album=clean_album, spotify_id=clean_sp,
+                  provider=clean_prov, provider_id=clean_pid, lib2_track_id=lib2_track_id)
     now = time.time()
     with _conn(db) as conn:
         _ensure_once(db, conn)
@@ -583,9 +645,12 @@ def _default_downloader(row: Dict[str, Any], cache_dir: str, *, ydl_factory=None
         shutil.rmtree(stage_dir, ignore_errors=True)
 
 
+# "english" alone dropped every upload with "English Lyrics" or "Eng Sub" in
+# its title, the song itself with subtitles (#2754): only an english version
+# is another take
 _ODD_TAKES = (
     "live", "cover", "karaoke", "remix", "slowed", "sped up",
-    "reverb", "8d", "instrumental", "nightcore", "english",
+    "reverb", "8d", "instrumental", "nightcore", "english ver", "eng ver",
 )
 
 
@@ -650,7 +715,8 @@ def _best_candidate(
         # the title and a length within 2 s still pin the song down
         best = _best_candidate(entries, title, artist, duration_ms, strict_artist=False)
         if best is None:
-            # the title written another way ("*Asterisk" for "＊〜アスタリスク〜", #2515)
+            # the title written another way: "*Asterisk" for "＊〜アスタリスク〜"
+            # (#2515), or "メタり！！" for "METALI!!" (#2754)
             best = _other_script_title_upload(entries, want_t, names, duration_ms)
     return best
 
@@ -663,12 +729,16 @@ def _has_other_script(text: str) -> bool:
 
 
 def _other_script_title_upload(entries, want_t: str, names, duration_ms: int):
-    """for a title in another script only: the artist's own channel and a
-    length within 2 s of the song pin it down, when its upload carries a
-    romanized or english title. never a live take, cover, remix and so on,
-    and two different uploads that both fit is too close to call"""
-    if not duration_ms or not names or not _has_other_script(want_t):
+    """the song's title and its upload's in different scripts: the artist's
+    own channel and a length within 2 s of the song pin it down. a title in
+    another script whose upload is romanized or english (#2515), or a
+    romanized title whose official upload is in its own script (#2754: the
+    catalogue's "METALI!!" is "メタり！！" on BABYMETAL's channel). never a live
+    take, cover, remix and so on, and two different uploads that both fit is
+    too close to call"""
+    if not duration_ms or not names:
         return None
+    ours_other = _has_other_script(want_t)
     want_s = duration_ms / 1000.0
     fits = []
     for e in entries:
@@ -679,9 +749,9 @@ def _other_script_title_upload(entries, want_t: str, names, duration_ms: int):
         if not any(_is_artist_channel(channel, n) for n in names):
             continue            # the artist's own channel, not a fan or label reupload
         got_t = _fold(e.get("title"))
-        if _has_other_script(got_t):
-            # an upload titled in another script that isn't our title is
-            # another song: only a romanized or english title stands in
+        if _has_other_script(got_t) == ours_other:
+            # the same script as ours and the title isn't in it (the first
+            # pass looked): another song. only the other script stands in
             continue
         if any(w in _words(got_t) for w in _ODD_TAKES if " " not in w) \
                 or any(w in got_t for w in _ODD_TAKES if " " in w):

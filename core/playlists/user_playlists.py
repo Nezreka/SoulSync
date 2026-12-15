@@ -152,6 +152,16 @@ def clean_track(raw: Any) -> Optional[Dict[str, Any]]:
     origin = clean_origin(raw.get('source'), raw.get('source_id'))
     if origin:
         track['extra_data'] = {'origin': origin}
+    # every artist of a collab, when the page knows them: 'artist_name' is
+    # the joined display string, and a song liked in a music app came back
+    # from Liked Songs as one artist 'A, B, C' (#2753)
+    names: List[str] = []
+    for a in raw.get('artists') if isinstance(raw.get('artists'), list) else ():
+        name = ' '.join(str((a.get('name') if isinstance(a, dict) else a) or '').split())
+        if name and name not in names:
+            names.append(name)
+    if len(names) > 1:
+        track['extra_data'] = dict(track.get('extra_data') or {}, artists=names)
     # a song picked from the library (a music app) names its library track,
     # so it never has to be found again by name
     lib2_id = raw.get('lib2_track_id')

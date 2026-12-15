@@ -29,7 +29,7 @@ from __future__ import annotations
 import json
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError as FutureTimeout
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from utils.logging_config import get_logger
@@ -44,8 +44,14 @@ ENTITY_TTL_S = 24 * 3600
 SEARCH_TTL_S = 30 * 60
 _SEARCH_CACHE_MAX = 256
 
+# what core.deezer_client.Album says when deezer sent no artist (an artist's
+# own album list never does), and what an empty name is stored as: never an
+# artist's name (#2754)
+_NO_NAMES = ("Unknown Artist", "Unknown")
+
 _pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="subsonic-catalogue")
 _search_cache: Dict[Tuple[str, str, int], Tuple[float, Any]] = {}
+_inflight: Dict[Tuple[str, str, int], Future] = {}
 _cache_lock = threading.Lock()
 _ensured: set = set()
 
@@ -78,18 +84,43 @@ def _call(fn: Callable[[], Any], default: Any) -> Any:
     return default
 
 
-def _cached(key: Tuple[str, str, int], fn: Callable[[], Any], default: Any) -> Any:
-    now = time.time()
+def _settle(key: Tuple[str, str, int], fut: Future) -> None:
+    """a finished provider call: its answer is remembered, even one that came
+    after the app stopped waiting. a failure never is (#2754): it answered
+    "nothing found" for half an hour after one slow moment"""
     with _cache_lock:
-        hit = _search_cache.get(key)
-        if hit and now - hit[0] < SEARCH_TTL_S:
-            return hit[1]
-    value = _call(fn, default)
-    with _cache_lock:
+        if _inflight.get(key) is fut:
+            _inflight.pop(key, None)
+        if fut.cancelled() or fut.exception() is not None:
+            return
         if len(_search_cache) >= _SEARCH_CACHE_MAX:
             _search_cache.pop(next(iter(_search_cache)))
-        _search_cache[key] = (now, value)
-    return value
+        _search_cache[key] = (time.time(), fut.result())
+
+
+def _cached(key: Tuple[str, str, int], fn: Callable[[], Any], default: Any) -> Any:
+    """one provider call per key, bounded and cached. an app searching while
+    you type asks the same thing again and again: one call runs for all of
+    them instead of each queueing its own on the small pool (#2754). a slow
+    or failing call answers ``default`` and is not remembered"""
+    with _cache_lock:
+        hit = _search_cache.get(key)
+        if hit and time.time() - hit[0] < SEARCH_TTL_S:
+            return hit[1]
+        fut = _inflight.get(key)
+        fresh = fut is None
+        if fresh:
+            fut = _pool.submit(fn)
+            _inflight[key] = fut
+    if fresh:
+        fut.add_done_callback(lambda f: _settle(key, f))
+    try:
+        return fut.result(timeout=TIMEOUT_S)
+    except FutureTimeout:
+        logger.debug("catalogue call timed out")
+    except Exception as e:  # noqa: BLE001 - an app answer never fails on the provider
+        logger.debug("catalogue call failed: %s", e)
+    return default
 
 
 # ── the table ───────────────────────────────────────────────────────────
@@ -111,8 +142,15 @@ def ensure_table(conn) -> None:
             data_json TEXT,                     -- the tracklist, once asked for
             fetched_at REAL,
             created_at REAL NOT NULL,
+            album_count INTEGER,                -- an artist's releases, when known (#2754)
+            library_artist_id INTEGER,          -- the library artist this artist is (#2754)
             UNIQUE(kind, provider, provider_id)
         )""")
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(subsonic_catalogue)").fetchall()}
+    if "album_count" not in cols:
+        conn.execute("ALTER TABLE subsonic_catalogue ADD COLUMN album_count INTEGER")
+    if "library_artist_id" not in cols:
+        conn.execute("ALTER TABLE subsonic_catalogue ADD COLUMN library_artist_id INTEGER")
 
 
 def _conn(db):
@@ -125,6 +163,9 @@ def _conn(db):
     return conn
 
 
+_NO_NAMES_SQL = ", ".join("'%s'" % n for n in _NO_NAMES)
+
+
 def _remember(db, kind: str, _provider_id: Any, **facts) -> Dict[str, Any]:
     """the row for one provider artist or album, made or refreshed"""
     pid = str(_provider_id)
@@ -133,25 +174,37 @@ def _remember(db, kind: str, _provider_id: Any, **facts) -> Dict[str, Any]:
     try:
         conn.execute(
             "INSERT INTO subsonic_catalogue (kind, provider, provider_id, name, artist_name, "
-            " artist_provider_id, image_url, release_date, release_type, track_count, created_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(kind, provider, provider_id) DO UPDATE SET "
-            " name=excluded.name, "
-            " artist_name=COALESCE(excluded.artist_name, subsonic_catalogue.artist_name), "
+            " artist_provider_id, image_url, release_date, release_type, track_count, album_count, "
+            " created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(kind, provider, provider_id) DO UPDATE SET "
+            # a stand-in name never replaces a real one: opening an album
+            # whose artist deezer didn't name renamed the artist (#2754)
+            f" name=CASE WHEN excluded.name IN ({_NO_NAMES_SQL}) THEN subsonic_catalogue.name "
+            "  ELSE excluded.name END, "
+            f" artist_name=COALESCE(CASE WHEN excluded.artist_name IN ({_NO_NAMES_SQL}) THEN NULL "
+            "  ELSE excluded.artist_name END, subsonic_catalogue.artist_name), "
             " artist_provider_id=COALESCE(excluded.artist_provider_id, subsonic_catalogue.artist_provider_id), "
             " image_url=COALESCE(excluded.image_url, subsonic_catalogue.image_url), "
             " release_date=COALESCE(excluded.release_date, subsonic_catalogue.release_date), "
             " release_type=COALESCE(excluded.release_type, subsonic_catalogue.release_type), "
-            " track_count=COALESCE(excluded.track_count, subsonic_catalogue.track_count)",
+            " track_count=COALESCE(excluded.track_count, subsonic_catalogue.track_count), "
+            # a search's count stands in until the artist's page counts them
+            " album_count=COALESCE(subsonic_catalogue.album_count, excluded.album_count)",
             (kind, PROVIDER, pid, facts.get("name") or "Unknown", facts.get("artist_name"),
              str(facts["artist_provider_id"]) if facts.get("artist_provider_id") else None,
              facts.get("image_url"), facts.get("release_date"), facts.get("release_type"),
-             facts.get("track_count"), time.time()))
+             facts.get("track_count"), facts.get("album_count"), time.time()))
         conn.commit()
         row = conn.execute("SELECT * FROM subsonic_catalogue WHERE kind=? AND provider=? AND provider_id=?",
                            (kind, PROVIDER, pid)).fetchone()
         return dict(row)
     finally:
         conn.close()
+
+
+def _real_name(name: Any) -> Optional[str]:
+    text = str(name or "").strip()
+    return text if text and text not in _NO_NAMES else None
 
 
 def get(db, kind: str, n: int) -> Optional[Dict[str, Any]]:
@@ -182,7 +235,9 @@ def _artist_facts(a: Any) -> Optional[Dict[str, Any]]:
     if not pid or not name:
         return None
     image = get_("image_url") or get_("picture_xl") or get_("picture_big") or get_("picture_medium")
-    return {"provider_id": pid, "name": name, "image_url": image}
+    count = get_("album_count") if get_("album_count") is not None else get_("nb_album")
+    return {"provider_id": pid, "name": name, "image_url": image,
+            "album_count": int(count) if isinstance(count, int) and count >= 0 else None}
 
 
 def _album_facts(al: Any, artist: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
@@ -193,11 +248,18 @@ def _album_facts(al: Any, artist: Optional[Dict[str, Any]] = None) -> Optional[D
         return None
     artists = get_("artists") or []
     first = artists[0] if artists else None
-    a_name = (first if isinstance(first, str) else (first or {}).get("name")) if first else None
+    # Album.from_deezer_album says 'Unknown Artist' when deezer sent none (an
+    # artist's own album list never does): that's no artist, so the page's
+    # artist fills it in. every release on an artist page said "Unknown
+    # Artist", and opening one renamed the artist (#2754)
+    a_name = _real_name(first if isinstance(first, str) else (first or {}).get("name")) if first else None
     raw_artist = get_("artist")
     if isinstance(raw_artist, dict):
-        a_name = a_name or raw_artist.get("name")
-    a_id = (raw_artist or {}).get("id") if isinstance(raw_artist, dict) else None
+        a_name = a_name or _real_name(raw_artist.get("name"))
+    # the album artist's id: a raw dict's artist, the client's Album.artist_id
+    a_id = (raw_artist or {}).get("id") if isinstance(raw_artist, dict) else get_("artist_id")
+    if not a_name:
+        a_id = None
     image = get_("image_url") or get_("cover_xl") or get_("cover_big") or get_("cover_medium")
     return {"provider_id": pid, "name": name,
             "artist_name": a_name or (artist or {}).get("name"),
@@ -215,7 +277,12 @@ _RELEASE_TYPES = {"album": "Album", "single": "Single", "ep": "EP", "compile": "
 
 def artist_id3(row: Dict[str, Any], album_count: Optional[int] = None) -> Dict[str, Any]:
     out = {"id": "%s-%s" % (XARTIST, row["id"]), "name": row["name"],
-           "coverArt": "%s-%s" % (XARTIST, row["id"]), "albumCount": album_count or 0}
+           "coverArt": "%s-%s" % (XARTIST, row["id"])}
+    # the count the artist's page shows, else the source's. search said
+    # "0 albums" for every unowned artist (#2754); unknown is left out
+    count = album_count if album_count is not None else row.get("album_count")
+    if count is not None:
+        out["albumCount"] = int(count)
     if row.get("image_url"):
         out["artistImageUrl"] = row["image_url"]
     return out
@@ -249,9 +316,15 @@ def album_id3(row: Dict[str, Any], artist_id: Optional[str] = None,
 
 
 def search(db, query: str, *, artist_count: int, album_count: int,
-           owned_artists: set, owned_albums: set) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+           owned_artists: set, owned_albums: set,
+           library_artists: Optional[Callable[[List[str]], Dict[str, Dict[str, Any]]]] = None,
+           ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """deezer artists and albums for a search, none the library has.
-    ``owned_artists`` normalised names, ``owned_albums`` (artist, album)"""
+    ``owned_artists`` normalised names, ``owned_albums`` (artist, album).
+    ``library_artists(provider ids)`` answers {provider id: {"entry": the
+    library artist's entry or None when it's listed already, "titles": its
+    album titles, normalised}} for the ones that are a library artist under
+    another name (#2754): the library's entry stands in for deezer's"""
     q = (query or "").strip().strip('"')
     if len(q) < 2 or (artist_count <= 0 and album_count <= 0):
         return [], []
@@ -261,21 +334,40 @@ def search(db, query: str, *, artist_count: int, album_count: int,
     albums_raw = _cached(("albums", _norm(q), album_count),
                          lambda: _client().search_albums(q, limit=min(25, album_count + 5)), []) \
         if album_count > 0 else []
+    artist_facts = [f for f in (_artist_facts(a) for a in artists_raw or []) if f]
+    album_facts = [f for f in (_album_facts(al) for al in albums_raw or []) if f]
+    mine: Dict[str, Dict[str, Any]] = {}
+    if library_artists is not None:
+        pids = {str(f["provider_id"]) for f in artist_facts}
+        pids |= {str(f["artist_provider_id"]) for f in album_facts if f.get("artist_provider_id")}
+        try:
+            mine = library_artists(sorted(pids)) if pids else {}
+        except Exception:  # noqa: BLE001 - names alone still keep the library's out
+            logger.debug("library artists by deezer id unreadable", exc_info=True)
     artists, albums = [], []
-    for a in artists_raw or []:
-        facts = _artist_facts(a)
-        if not facts or _norm(facts["name"]) in owned_artists:
+    for facts in artist_facts:
+        if _norm(facts["name"]) in owned_artists:
             continue
-        artists.append(artist_id3(_remember(db, "artist", facts["provider_id"], **facts)))
+        lib = mine.get(str(facts["provider_id"]))
+        if lib is not None:
+            # the library's artist spelt another way: theirs, listed once
+            if lib.get("entry") is not None and all(x["id"] != lib["entry"]["id"] for x in artists):
+                artists.append(lib["entry"])
+        else:
+            artists.append(artist_id3(_remember(db, "artist", facts["provider_id"], **facts)))
         if len(artists) >= artist_count:
             break
-    for al in albums_raw or []:
-        facts = _album_facts(al)
-        if not facts or (_norm(facts.get("artist_name")), _norm(facts["name"])) in owned_albums:
+    for facts in album_facts:
+        if (_norm(facts.get("artist_name")), _norm(facts["name"])) in owned_albums:
             continue
+        lib = mine.get(str(facts.get("artist_provider_id") or ""))
+        if lib is not None and _norm(facts["name"]) in (lib.get("titles") or ()):
+            continue            # the library has it, under its own spelling of the artist
         row = _remember(db, "album", facts["provider_id"], **facts)
         artist_id = None
-        if facts.get("artist_provider_id"):
+        if lib is not None and lib.get("artist_id"):
+            artist_id = lib["artist_id"]
+        elif facts.get("artist_provider_id"):
             arow = _remember(db, "artist", facts["artist_provider_id"], name=facts.get("artist_name"))
             artist_id = "%s-%s" % (XARTIST, arow["id"])
         albums.append(album_id3(row, artist_id))
@@ -298,15 +390,30 @@ def releases(db, artist_row: Dict[str, Any], *, skip: set,
         if not facts:
             continue
         key = _norm(facts["name"])
-        if key in skip or key in seen:
+        if key in seen:
             continue
         seen.add(key)
+        if key in skip:
+            continue
         facts["artist_name"] = facts.get("artist_name") or artist_row["name"]
         row = _remember(db, "album", facts["provider_id"], **facts)
         out.append(album_id3(row, artist_id or "%s-%s" % (XARTIST, artist_row["id"])))
     out.sort(key=lambda a: (str(a.get("releaseDate", {}).get("year", "")) if isinstance(
         a.get("releaseDate"), dict) else ""), reverse=True)
+    if raw and artist_row.get("id"):
+        # how many releases they have, for search's album count (#2754)
+        _set(db, int(artist_row["id"]), album_count=len(seen))
     return out
+
+
+def _set(db, row_id: int, **values) -> None:
+    conn = _conn(db)
+    try:
+        conn.execute("UPDATE subsonic_catalogue SET %s WHERE id = ?" % ", ".join("%s = ?" % k for k in values),
+                     (*values.values(), int(row_id)))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def tracklist(db, album_row: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -346,7 +453,26 @@ def tracklist(db, album_row: Dict[str, Any]) -> List[Dict[str, Any]]:
     return tracks
 
 
+def _names_and_ids(value: Any) -> List[Tuple[str, str]]:
+    """[(name, id)] from a list of names or {id, name} dicts, each name once"""
+    out: List[Tuple[str, str]] = []
+    for x in value if isinstance(value, list) else []:
+        name = str((x.get("name") if isinstance(x, dict) else x) or "").strip()
+        pid = str((x.get("id") if isinstance(x, dict) else "") or "").strip()
+        if name and all(name != n for n, _ in out):
+            out.append((name, pid))
+    return out
+
+
 def top_tracks(artist_row: Dict[str, Any], limit: int) -> List[Dict[str, Any]]:
+    """the artist's popular songs: [{title, artist (the display string),
+    artists, album, album_provider_id, album_artist, album_artist_provider_id,
+    image_url, duration_ms, provider_id}].
+
+    the client answers spotify-shaped dicts (artists[], album.images[],
+    duration_ms); this read deezer's raw keys and got none of them: every
+    song 0:00 and credited to the page's artist, its album filed under them
+    too (#2754). a raw deezer dict (artist{}, cover_*, duration) still reads"""
     raw = _cached(("top", str(artist_row["provider_id"]), limit),
                   lambda: _client().get_artist_top_tracks(str(artist_row["provider_id"]), limit=limit), [])
     out = []
@@ -354,13 +480,29 @@ def top_tracks(artist_row: Dict[str, Any], limit: int) -> List[Dict[str, Any]]:
         if not isinstance(t, dict):
             continue
         album = t.get("album") if isinstance(t.get("album"), dict) else {}
-        artist = t.get("artist") if isinstance(t.get("artist"), dict) else {}
+        raw_artist = t.get("artist") if isinstance(t.get("artist"), dict) else {}
+        credited = _names_and_ids(t.get("artists")) or _names_and_ids([raw_artist])
+        main, main_id = credited[0] if credited else (artist_row["name"], str(artist_row["provider_id"]))
+        # whose album it is: a song they're featured on is on someone else's
+        # record. the album's own artist when the answer names one, else the
+        # song's main artist
+        album_artists = _names_and_ids(album.get("artists"))
+        album_artist = album_artists[0][0] if album_artists else main
+        album_artist_id = (album_artists[0][1] if album_artists else "") or (
+            main_id if _norm(album_artist) == _norm(main) else "")
+        images = album.get("images") if isinstance(album.get("images"), list) else []
+        image = next((i.get("url") for i in images if isinstance(i, dict) and i.get("url")), None)
+        duration_ms = int(t.get("duration_ms") or 0) or int(t.get("duration") or 0) * 1000
         out.append({"title": t.get("title") or t.get("name") or "",
-                    "artist": artist.get("name") or artist_row["name"],
+                    "artist": ", ".join(n for n, _ in credited) or main,
+                    "artists": [n for n, _ in credited] or [main],
                     "album": album.get("title") or album.get("name") or "",
-                    "album_provider_id": album.get("id"),
-                    "image_url": album.get("cover_xl") or album.get("cover_big") or album.get("cover_medium"),
-                    "duration_ms": int(t.get("duration") or 0) * 1000,
+                    "album_provider_id": album.get("id") or None,
+                    "album_artist": album_artist,
+                    "album_artist_provider_id": album_artist_id or None,
+                    "image_url": image or album.get("cover_xl") or album.get("cover_big")
+                    or album.get("cover_medium"),
+                    "duration_ms": duration_ms,
                     "provider_id": str(t.get("id") or "")})
     return [t for t in out if t["title"]]
 
@@ -378,18 +520,25 @@ def find_artist(db, name: str) -> Optional[Dict[str, Any]]:
     return None
 
 
-def find_album(db, artist: str, album: str) -> Optional[Dict[str, Any]]:
+def find_album(db, artist: str, album: str, artists: Optional[List[str]] = None) -> Optional[Dict[str, Any]]:
     """the deezer album an artist's release name is, or None: a searched song
     by an artist the library doesn't have links to it (#2574). the title and
-    the artist both have to match, so a near miss links nothing"""
-    a, t = _norm(artist), _norm(album)
+    the artist both have to match, so a near miss links nothing.
+
+    ``artists``: every artist the song credits. a collab's album is one of
+    theirs, and "BABYMETAL, Electric Callboy" never equals the album's
+    artist "BABYMETAL" (#2754): search by the first, accept any of them"""
+    credited = [str(x).strip() for x in (artists or []) if str(x or "").strip()] or [artist]
+    first = credited[0]
+    a, t = _norm(first), _norm(album)
     if not a or not t:
         return None
+    names = {_norm(x) for x in credited} | {_norm(artist)}
     hits = _cached(("album-by-name", a + "\x00" + t, 1),
-                   lambda: _client().search_albums(f"{artist} {album}", limit=5), [])
+                   lambda: _client().search_albums(f"{first} {album}", limit=5), [])
     for al in hits or []:
         facts = _album_facts(al)
-        if facts and _norm(facts["name"]) == t and _norm(facts.get("artist_name")) == a:
+        if facts and _norm(facts["name"]) == t and _norm(facts.get("artist_name")) in names:
             return _remember(db, "album", facts["provider_id"], **facts)
     return None
 
@@ -402,6 +551,106 @@ def artist_for_provider_id(db, provider_id: Any, name: str) -> Dict[str, Any]:
     return _remember(db, "artist", provider_id, name=name)
 
 
+# ── a library artist's deezer artist (#2754) ───────────────────────────────
+#
+# a library artist without a deezer id was found by its name only, so one
+# deezer spells another way (彩糸乃七 / Saishinonana) got no releases you
+# don't own on its page, and search listed both. what's found is kept on the
+# catalogue's row (library_artist_id), never written to the library
+
+def library_link(db, lib_artist_id: int) -> Optional[Dict[str, Any]]:
+    """the catalogue artist a library artist was found to be, or None"""
+    conn = _conn(db)
+    try:
+        row = conn.execute("SELECT * FROM subsonic_catalogue WHERE kind = 'artist' AND provider = ? "
+                           "AND library_artist_id = ? ORDER BY id LIMIT 1",
+                           (PROVIDER, int(lib_artist_id))).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def link_library_artist(db, row: Dict[str, Any], lib_artist_id: int) -> Dict[str, Any]:
+    """remember that this catalogue artist is that library artist"""
+    if row.get("library_artist_id") == int(lib_artist_id):
+        return row
+    conn = _conn(db)
+    try:
+        conn.execute("UPDATE subsonic_catalogue SET library_artist_id = NULL "
+                     "WHERE kind = 'artist' AND library_artist_id = ? AND id != ?",
+                     (int(lib_artist_id), int(row["id"])))
+        conn.execute("UPDATE subsonic_catalogue SET library_artist_id = ? WHERE id = ?",
+                     (int(lib_artist_id), int(row["id"])))
+        conn.commit()
+    finally:
+        conn.close()
+    return {**row, "library_artist_id": int(lib_artist_id)}
+
+
+def library_links(db, provider_ids: List[str]) -> Dict[str, int]:
+    """{deezer artist id: library artist id} for the ones found to be one"""
+    ids = [str(p) for p in provider_ids if p]
+    if not ids:
+        return {}
+    conn = _conn(db)
+    try:
+        rows = conn.execute(
+            "SELECT provider_id, library_artist_id FROM subsonic_catalogue WHERE kind = 'artist' "
+            "AND provider = ? AND library_artist_id IS NOT NULL AND provider_id IN (%s)"
+            % ",".join("?" for _ in ids), (PROVIDER, *ids)).fetchall()
+        return {str(r[0]): int(r[1]) for r in rows}
+    finally:
+        conn.close()
+
+
+def artist_by_album_id(db, album_provider_id: Any) -> Optional[Dict[str, Any]]:
+    """the artist of a deezer album the library knows the id of: the surest
+    way there is to the artist, whatever their name"""
+    raw = _cached(("album-raw", str(album_provider_id), 0),
+                  lambda: _client().get_album_raw(album_provider_id), None)
+    artist = (raw or {}).get("artist") if isinstance(raw, dict) else None
+    facts = _artist_facts(artist) if isinstance(artist, dict) else None
+    return _remember(db, "artist", facts["provider_id"], **facts) if facts else None
+
+
+def artist_by_albums(db, albums: List[Tuple[str, int]]) -> Optional[Dict[str, Any]]:
+    """the deezer artist whose releases these are, by their titles: ``albums``
+    [(title, track count or 0)], the first three asked. a title is a weak
+    clue (every artist has a "Greatest Hits"), so it takes two titles
+    pointing at one artist more than at any other, or else exactly one
+    artist whose release of that title has as many tracks"""
+    votes: Dict[str, set] = {}
+    facts_by: Dict[str, Dict[str, Any]] = {}
+    counted: Dict[str, bool] = {}
+    for title, count in albums[:3]:
+        t = _norm(title)
+        if not t:
+            continue
+        hits = _cached(("album-title", t, 10), lambda title=title: _client().search_albums(title, limit=10), [])
+        for al in hits or []:
+            facts = _album_facts(al)
+            if not facts or _norm(facts["name"]) != t or not facts.get("artist_provider_id"):
+                continue
+            pid = str(facts["artist_provider_id"])
+            votes.setdefault(pid, set()).add(t)
+            facts_by.setdefault(pid, {"provider_id": pid, "name": facts.get("artist_name")})
+            if count and facts.get("track_count") and int(facts["track_count"]) == int(count):
+                counted[pid] = True
+    if not votes:
+        return None
+    ranked = sorted(votes.items(), key=lambda kv: len(kv[1]), reverse=True)
+    best, titles = ranked[0]
+    runner_up = len(ranked[1][1]) if len(ranked) > 1 else 0
+    if len(titles) >= 2 and runner_up < len(titles):
+        return _remember(db, "artist", best, name=facts_by[best].get("name"))
+    # one title each: the one artist whose release has as many tracks
+    agree = [pid for pid in votes if counted.get(pid)]
+    if len(agree) == 1:
+        return _remember(db, "artist", agree[0], name=facts_by[agree[0]].get("name"))
+    return None
+
+
 __all__ = ["SWITCH", "XARTIST", "XALBUM", "enabled", "get", "search", "releases", "tracklist",
            "top_tracks", "find_artist", "find_album", "artist_for_provider_id", "album_row_for", "artist_id3",
-           "album_id3"]
+           "album_id3", "library_link", "link_library_artist", "library_links", "artist_by_album_id",
+           "artist_by_albums"]
