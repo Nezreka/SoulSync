@@ -1,7 +1,14 @@
 {
   "version": 1,
   "height": 1080,
-  "block": 4320,
+  "block": 5760,
+  "buffer": 1440,
+  "cameos":[[76,0,585,516],[689,80,847,285],[45,523,731,492],[941,409,390,610]],
+  "waysides":[[0,0,1076,360],[1090,0,1082,360],[0,364,1080,349],[1086,365,1086,350]],
+  "greenways": [[0,0,2172,344],[0,350,2172,362]],
+  "county": [[10,20,420,315],[462,41,362,296],[847,64,400,270],[40,347,293,371],[416,455,428,186],[844,414,416,261],[2,734,424,470],[431,726,389,480],[832,726,405,480]],
+  "keepsakes":[[8,0,417,437],[476,54,300,375],[908,50,294,388],[25,458,364,341],[424,452,403,342],[920,459,307,337],[34,817,350,430],[422,813,376,434],[909,837,311,393]],
+  "lamps":[[230,10,145,860],[740,40,320,830],[1326,10,364,860]],
   "speed": 36,
   "referenceWidth": 640,
   "rooms": {
@@ -46,6 +53,8 @@
     "flotilla.png",
     "herd.png",
     "curios.png",
+    "cameos.png",
+    "county.png","greenways.png","lamps.png","keepsakes.png","waysides.png",
     "mast.png",
     "cove.png",
     "pasture.png",
@@ -129,7 +138,13 @@
       "the picnic basket",
       "the fox",
       "the red wagon",
-      "the sleeping dog"
+      "the sleeping dog",
+      "the red radio",
+      "the travel suitcase",
+      "the wind-up dinosaur",
+      "the orange robot",
+      "the candy thief",
+      "the captain duck"
     ],
     "sea": [
       "the pearl oyster",
@@ -162,16 +177,16 @@
     {
       "district": "downtown",
       "asset": "towers",
-      "left": -285,
+      "left": 120,
       "bottom": 933,
-      "width": 2490,
+      "width": 2030,
       "parallax": 0.56,
       "opacity": 0.84
     },
     {
       "district": "downtown",
       "asset": "towers",
-      "left": 2185,
+      "left": 2120,
       "bottom": 938,
       "width": 1450,
       "parallax": 0.56,
@@ -273,7 +288,7 @@
     [475, 527, 530, 482],
     [1020, 608, 516, 295]
   ],
-  "curioSizes": [24, 58, 27, 33, 39, 46],
+  "curioSizes": [24, 58, 27, 33, 39, 46, 34, 39, 33, 29, 34, 31],
   "flotilla": [
     [16, 4, 606, 420],
     [677, 0, 532, 423],

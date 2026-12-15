@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, it } from 'vitest';
 
@@ -9,6 +9,7 @@ import {
   expressAt,
   skyPass,
   streetFind,
+  streetLamp,
   district,
   Journey,
   vehicle,
@@ -38,7 +39,7 @@ it('clears the viaduct before dispatching the next express', () => {
   for (const next of [interval - 1, 2 * interval - 1]) {
     const last = expressAt(next - 0.01);
     expect(last.nose + 380 + 384 * last.coaches).toBeLessThan(0);
-    expect(expressAt(next).nose).toBe(plan.block);
+    expect(expressAt(next).nose).toBe(plan.block - plan.buffer);
   }
 });
 
@@ -80,10 +81,34 @@ it('tracks daylight across a UTC date boundary and adjusts leaf motion', () => {
   expect(breeze('wind').drift).toBeGreaterThan(breeze(null).drift);
 });
 
+it('keeps the city sprite rectangles inside the shipped sheets and every clue drawable', () => {
+  for (const name of ['county', 'keepsakes', 'waysides', 'lamps', 'greenways', 'cameos'] as const) {
+    expect(plan.art).toContain(name + '.png');
+    const png = readFileSync(resolve('static/screensaver', name + '.png'));
+    for (const [x, y, width, height] of plan[name]) {
+      expect(x + width).toBeLessThanOrEqual(png.readUInt32BE(16));
+      expect(y + height).toBeLessThanOrEqual(png.readUInt32BE(20));
+    }
+  }
+  expect(plan.find.city).toHaveLength(plan.curioSizes.length);
+  expect(plan.find.city).toHaveLength(plan.curios.length + plan.keepsakes.length - 3);
+});
+
+it('keeps rural lamps sparse and aligns the curved heads across district boundaries', () => {
+  const poles = plan.block / 360;
+  expect(streetLamp(poles)?.kind).toBe(1);
+  expect(streetLamp(poles * 3 + 1)).toBeNull();
+  expect(streetLamp(poles * 3 + 3)?.kind).toBe(1);
+  expect(streetLamp(poles * 4)?.bulb).toBeGreaterThan(4 * plan.block + 100);
+  expect(streetLamp(poles * 5 - 1)?.kind).toBe(0);
+  expect(streetLamp(-1)?.kind).toBe(0);
+});
+
 it('visits both shores and wraps after the last district', () => {
   expect(district(-1)).toBe('cruise');
   expect(district(plan.route.length)).toBe('downtown');
-  expect(plan.block / plan.speed).toBe(120);
+  expect((plan.block - plan.buffer) / plan.speed).toBe(120);
+  expect(plan.buffer / plan.speed).toBe(40);
   expect(plan.strips.filter((a) => a.asset === 'palace')).toHaveLength(1);
   for (const strip of plan.strips) expect(plan.art).toContain(strip.asset + '.png');
 });
