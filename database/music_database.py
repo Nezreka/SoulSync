@@ -29381,7 +29381,7 @@ class MusicDatabase:
                         WHERE mp.profile_id = ?
                           AND {_WISHLISTED}
                         GROUP BY mpt.playlist_id
-                    """.replace("{_WISHLISTED}", self._MIRROR_TRACK_WISHLISTED), (profile_id,))
+                    """.replace("{_WISHLISTED}", self._mirror_track_wishlisted_sql()), (profile_id,))
                     for row in cursor.fetchall():
                         pid = row['playlist_id']
                         if pid in result:
@@ -29435,21 +29435,38 @@ class MusicDatabase:
     # a mirrored track is wishlisted under the id sync filed it under: the
     # matched id once discovery found one (often deezer's), the playlist's own
     # id before that. asking only for the source id read 0 for every
-    # deezer-identified spotify playlist (#1721).
-    _MIRROR_TRACK_WISHLISTED = (
-        "((mpt.source_track_id IS NOT NULL AND mpt.source_track_id != '' "
-        "AND EXISTS (SELECT 1 FROM wishlist_tracks wt "
-        "WHERE wt.profile_id = mp.profile_id AND wt.spotify_track_id = mpt.source_track_id)) "
-        "OR (json_valid(mpt.extra_data) "
-        "AND json_extract(mpt.extra_data, '$.matched_data.id') IS NOT NULL "
-        "AND EXISTS (SELECT 1 FROM wishlist_tracks wt "
-        "WHERE wt.profile_id = mp.profile_id "
-        "AND wt.spotify_track_id = json_extract(mpt.extra_data, '$.matched_data.id'))))"
-    )
+    # deezer-identified spotify playlist (#1721), and asking only for the bare
+    # id missed every release-scoped `<track_id>::<album_id>` row that
+    # allow_duplicate_tracks (on by default) writes.
+    @staticmethod
+    def _mirror_track_wishlisted_sql() -> str:
+        from core.wishlist.identity import wishlist_key_matches_sql
+
+        source_match = wishlist_key_matches_sql("wt.spotify_track_id", "mpt.source_track_id")
+        matched_expr = "CAST(json_extract(mpt.extra_data, '$.matched_data.id') AS TEXT)"
+        matched_match = wishlist_key_matches_sql("wt.spotify_track_id", matched_expr)
+        return (
+            "((mpt.source_track_id IS NOT NULL AND mpt.source_track_id != '' "
+            "AND EXISTS (SELECT 1 FROM wishlist_tracks wt "
+            f"WHERE wt.profile_id = mp.profile_id AND {source_match})) "
+            "OR (json_valid(mpt.extra_data) "
+            "AND json_extract(mpt.extra_data, '$.matched_data.id') IS NOT NULL "
+            f"AND {matched_expr} != '' "
+            "AND EXISTS (SELECT 1 FROM wishlist_tracks wt "
+            f"WHERE wt.profile_id = mp.profile_id AND {matched_match})))"
+        )
 
     def get_wishlisted_ids(self, ids, profile_id: Optional[int] = None) -> set:
-        """which of ``ids`` have a wishlist row, for this profile when given."""
+        """which of ``ids`` have a wishlist row, for this profile when given.
+
+        Matches both bare rows (``<id>``) and release-scoped composite rows
+        (``<id>::<album_id>``) via ``core.wishlist.identity``, returning the
+        matching entries from ``ids``.
+        """
+        from core.wishlist.identity import bare_wishlist_track_id, wishlist_bare_id_sql
+
         wanted = sorted({str(i) for i in ids or [] if i})
+        wanted_set = set(wanted)
         found: set = set()
         if not wanted:
             return found
@@ -29459,17 +29476,27 @@ class MusicDatabase:
                 cursor.execute("PRAGMA table_info(wishlist_tracks)")
                 scoped = profile_id is not None and any(
                     r[1] == 'profile_id' for r in cursor.fetchall())
-                # sqlite caps bound parameters, so ask in chunks
-                for start in range(0, len(wanted), 500):
-                    chunk = wanted[start:start + 500]
-                    sql = ("SELECT spotify_track_id FROM wishlist_tracks WHERE spotify_track_id IN ("
-                           + ",".join("?" * len(chunk)) + ")")
-                    params = list(chunk)
+                bare_expr = wishlist_bare_id_sql("spotify_track_id")
+                # sqlite caps bound parameters; each chunk binds twice (exact + bare)
+                for start in range(0, len(wanted), 250):
+                    chunk = wanted[start:start + 250]
+                    marks = ",".join("?" * len(chunk))
+                    sql = (
+                        f"SELECT spotify_track_id FROM wishlist_tracks "
+                        f"WHERE (spotify_track_id IN ({marks}) OR {bare_expr} IN ({marks}))"
+                    )
+                    params = list(chunk) + list(chunk)
                     if scoped:
                         sql += " AND profile_id = ?"
                         params.append(int(profile_id))
                     cursor.execute(sql, params)
-                    found.update(str(r[0]) for r in cursor.fetchall())
+                    for row in cursor.fetchall():
+                        key = str(row[0])
+                        if key in wanted_set:
+                            found.add(key)
+                        bare = bare_wishlist_track_id(key)
+                        if bare in wanted_set:
+                            found.add(bare)
         except Exception as e:
             logger.debug(f"wishlisted id lookup failed: {e}")
         return found
@@ -29505,7 +29532,7 @@ class MusicDatabase:
                         JOIN mirrored_playlists mp ON mp.id=mpt.playlist_id
                         WHERE mpt.playlist_id = ?
                           AND {_WISHLISTED}
-                    """.replace("{_WISHLISTED}", self._MIRROR_TRACK_WISHLISTED), (playlist_id,))
+                    """.replace("{_WISHLISTED}", self._mirror_track_wishlisted_sql()), (playlist_id,))
                     result['wishlisted'] = cursor.fetchone()['wishlisted'] or 0
                 except Exception as extra_err:
                     logger.debug(f"Wishlist count failed for playlist {playlist_id}: {extra_err}")
