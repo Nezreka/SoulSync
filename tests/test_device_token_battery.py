@@ -256,6 +256,8 @@ OPTED_IN = {
     "games_api.games_favorite": A.PLAYBACK,
     "games_api.games_player_catalog": A.PLAYBACK,
     "games_api.games_art": A.PLAYBACK,
+    # art and media used in place on a collection's own folders (#2779)
+    "games_api.games_media_file": A.PLAYBACK,
     "games_api.games_sessions_list": A.PLAYBACK,
     "games_api.games_session_start": A.PLAYBACK,
     "games_api.games_session_get": A.PLAYBACK,
