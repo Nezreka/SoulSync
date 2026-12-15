@@ -364,6 +364,11 @@ export async function setKeepServerEdits(playlistId: number, on: boolean): Promi
   );
 }
 
+/** in "Sync all playlists" or left out (a mirror identify made starts out) */
+export async function setAutoSync(playlistId: number, on: boolean): Promise<void> {
+  await send(`/api/mirrored-playlists/${playlistId}/preferences`, json('PATCH', { auto_sync: on }));
+}
+
 export async function setPrivatePlays(playlistId: number, on: boolean): Promise<void> {
   await send(
     `/api/mirrored-playlists/${playlistId}/preferences`,

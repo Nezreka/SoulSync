@@ -547,7 +547,9 @@ def _resolve_pipeline_playlists(
         # automations never save profile_id, so "all" falls back to the profile
         # the engine is running this as (the automation's owner), not admin
         owner = profile_id or get_background_profile()
-        return db.get_mirrored_playlists(int(owner)) if owner else db.get_mirrored_playlists()
+        rows = db.get_mirrored_playlists(int(owner)) if owner else db.get_mirrored_playlists()
+        # one its owner left out of automatic sync (identify made it) waits
+        return [p for p in rows if str(p.get('auto_sync', 1)) != '0']
     if playlist_id:
         playlist = (
             db.get_mirrored_playlist(int(playlist_id), profile_id=int(profile_id))

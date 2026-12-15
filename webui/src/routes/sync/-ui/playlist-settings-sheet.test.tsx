@@ -261,3 +261,42 @@ describe('the keep changes made in your music apps row', () => {
     expect(screen.queryByLabelText('Keep changes made in your music apps')).toBeNull();
   });
 });
+
+describe('the sync with all my playlists row', () => {
+  function renderAuto(over: Partial<MirroredPlaylistRow>) {
+    stubPreview();
+    const onToggleAutoSync = vi.fn();
+    render(
+      <PlaylistSettingsSheet
+        row={{ id: 9, name: 'Favorite Tracks', source: 'tidal', ...over }}
+        name="Favorite Tracks"
+        sourceLabel="Tidal"
+        scheduleLabel="Daily"
+        onRename={vi.fn()}
+        onToggleOrganize={vi.fn()}
+        onSetSyncMode={vi.fn()}
+        onToggleAutoSync={onToggleAutoSync}
+        onDelete={vi.fn()}
+        onClose={vi.fn()}
+      />,
+    );
+    return onToggleAutoSync;
+  }
+
+  it('says a mirror identify made is left out, and turns it on', () => {
+    // a Favorite Tracks of 5000 went to a wishlist through "sync all"
+    const toggle = renderAuto({ auto_sync: 0 });
+    const box = screen.getByLabelText('Sync with all my playlists') as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(screen.getByText(/made when you identified the playlist/)).toBeTruthy();
+    fireEvent.click(box);
+    expect(toggle).toHaveBeenCalledWith(true);
+  });
+
+  it('is on for a mirror you made', () => {
+    renderAuto({ auto_sync: 1 });
+    expect((screen.getByLabelText('Sync with all my playlists') as HTMLInputElement).checked).toBe(
+      true,
+    );
+  });
+});

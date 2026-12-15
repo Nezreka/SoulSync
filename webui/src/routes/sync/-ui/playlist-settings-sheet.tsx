@@ -44,6 +44,8 @@ export interface PlaylistSettingsSheetProps {
   onTogglePrivatePlays?: (enabled: boolean) => void;
   /** a My Playlist takes back edits made on the server (#2561); absent hides the row */
   onToggleKeepServerEdits?: (enabled: boolean) => void;
+  /** in "Sync all playlists" or left out; absent hides the row */
+  onToggleAutoSync?: (enabled: boolean) => void;
   /** find uncatalogued tracks (#2097); absent hides the row */
   onToggleUncatalogued?: (enabled: boolean) => void;
   /** '' = back to the global mode */
@@ -74,6 +76,7 @@ export function PlaylistSettingsSheet({
   onTogglePrivatePlays,
   onToggleKeepServerEdits,
   onToggleUncatalogued,
+  onToggleAutoSync,
   onSetSyncMode,
   onToggleAutoRemove,
   onEditSource,
@@ -320,6 +323,27 @@ export function PlaylistSettingsSheet({
               <option value="replace">Replace (delete and recreate)</option>
             </select>
           </div>
+          {onToggleAutoSync && !row.is_request_list ? (
+            <div className={styles.row}>
+              <div className={styles.rowText}>
+                <div className={styles.rowTitle}>Sync with all my playlists</div>
+                <div className={styles.rowDesc}>
+                  {row.auto_sync === 0 || row.auto_sync === false
+                    ? 'Left out: this mirror was made when you identified the playlist. Turn on to sync it, and get its missing songs, with the rest'
+                    : 'Sync all playlists includes this one, and wishlists its missing songs'}
+                </div>
+              </div>
+              <label className={styles.switch}>
+                <input
+                  type="checkbox"
+                  aria-label="Sync with all my playlists"
+                  checked={!(row.auto_sync === 0 || row.auto_sync === false)}
+                  onChange={(e) => onToggleAutoSync(e.target.checked)}
+                />
+                <span />
+              </label>
+            </div>
+          ) : null}
           {onToggleKeepServerEdits && own && !row.is_request_list ? (
             <div className={styles.row}>
               <div className={styles.rowText}>
