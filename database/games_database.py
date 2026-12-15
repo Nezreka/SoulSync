@@ -57,7 +57,9 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 #      failed check is kept cleared, not deleted: it's what stops that release
 #      being grabbed again).
 # v13: game_scan_cache (a scanned file's hashes while it's unchanged, #2735).
-SCHEMA_VERSION = 13
+# v14: game_owned_files.external + archive_member (a collection indexed in
+#      place, read-only, a rom inside a zip played from it, #2738 #2739).
+SCHEMA_VERSION = 14
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
@@ -221,6 +223,12 @@ class GamesDatabase:
             conn.execute(
                 "ALTER TABLE game_owned_files ADD COLUMN unchecked INTEGER NOT NULL DEFAULT 0"
             )
+        if "external" not in owned_cols:
+            conn.execute(
+                "ALTER TABLE game_owned_files ADD COLUMN external INTEGER NOT NULL DEFAULT 0"
+            )
+        if "archive_member" not in owned_cols:
+            conn.execute("ALTER TABLE game_owned_files ADD COLUMN archive_member TEXT")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_games_disc_set ON games(system_id, disc_set)")
         if prev_version < 9:
             refresh_catalog_groups(conn)
@@ -642,7 +650,8 @@ class GamesDatabase:
                 "VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, ?) "
                 "ON CONFLICT(rom_id) DO UPDATE SET path = excluded.path, "
                 "size = excluded.size, sha1 = excluded.sha1, "
-                "imported_at = CURRENT_TIMESTAMP, unchecked = excluded.unchecked",
+                "imported_at = CURRENT_TIMESTAMP, unchecked = excluded.unchecked, "
+                "external = 0, archive_member = NULL",
                 (rom_id, path, size, sha1, 1 if unchecked else 0),
             )
             conn.commit()
@@ -661,7 +670,8 @@ class GamesDatabase:
         with self.connect() as conn:
             rows = conn.execute(
                 "SELECT o.id, o.rom_id, o.path, o.size, o.sha1, o.imported_at, r.name AS rom_name, "
-                "r.alt_group AS alt_group, o.unchecked AS unchecked "
+                "r.alt_group AS alt_group, o.unchecked AS unchecked, "
+                "o.external AS external, o.archive_member AS archive_member "
                 "FROM game_owned_files o "
                 "JOIN game_roms r ON r.id = o.rom_id "
                 "WHERE r.game_id = ? ORDER BY r.id",
@@ -1231,6 +1241,40 @@ class GamesDatabase:
                 "size = excluded.size, mtime_ns = excluded.mtime_ns, payload = excluded.payload",
                 rows,
             )
+            conn.commit()
+
+    # ── a collection indexed in place (#2738 #2739) ─────────────────────
+    def record_external_file(
+        self, rom_id: int, path: str, *, archive_member: str | None,
+        size: int | None, sha1: str | None,
+    ) -> bool:
+        """note a verified rom where it already sits, read-only. never over a
+        copy soulsync filed itself (that one stays the owned file)"""
+        with self.connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO game_owned_files (rom_id, path, size, sha1, imported_at, external, archive_member) "
+                "VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, 1, ?) "
+                "ON CONFLICT(rom_id) DO UPDATE SET path = excluded.path, size = excluded.size, "
+                "sha1 = excluded.sha1, archive_member = excluded.archive_member "
+                "WHERE game_owned_files.external = 1",
+                (rom_id, path, size, sha1, archive_member),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def external_files_under(self, root: str) -> list[dict]:
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, rom_id, path, archive_member FROM game_owned_files "
+                "WHERE external = 1 AND (path = ? OR path LIKE ?)",
+                (root, root.rstrip("/\\") + "%"),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def forget_owned_file(self, owned_id: int) -> None:
+        """the record only: an external file itself is never touched"""
+        with self.connect() as conn:
+            conn.execute("DELETE FROM game_owned_files WHERE id = ?", (int(owned_id),))
             conn.commit()
 
     def close_interrupted_jobs(self, download_id: int | None = None) -> int:

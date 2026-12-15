@@ -414,7 +414,8 @@ class GamesAcquisition:
             and self.settings.disc_format_preference == "chd"
         ):
             for row in self.db.owned_files_for_game(game_id):
-                if _ext_lower(row.get("path")) in UPGRADEABLE_DISC_EXTS:
+                # a read-only collection's copy is left as it is (#2738)
+                if _ext_lower(row.get("path")) in UPGRADEABLE_DISC_EXTS and not row.get("external"):
                     return "iso_to_chd"
         return None
 
@@ -1139,6 +1140,7 @@ class GamesAcquisition:
                 Path(row["path"])
                 for row in self.db.owned_files_for_game(game_id)
                 if row.get("path") and _ext_lower(row["path"]) in UPGRADEABLE_DISC_EXTS
+                and not row.get("external")  # a read-only collection is never touched
             ]
 
         filed_entries: list[dict[str, Any]] = []

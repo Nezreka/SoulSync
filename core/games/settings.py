@@ -49,6 +49,8 @@ KEY_SEED_RATIO_GOAL = "seed_ratio_goal"
 KEY_SEED_TIME_GOAL_HOURS = "seed_time_goal_hours"
 KEY_SEED_REMOVE_DATA = "seed_remove_data"
 KEY_SEED_OVERRIDES = "seed_overrides"
+# a collection's own folder names -> console codes ("" skips a folder) (#2740)
+KEY_PLATFORM_FOLDER_MAP = "platform_folder_map"
 KEY_AUTO_CLEAR_EXTRACTED_SETS = "auto_clear_extracted_sets"
 
 # P3/P4 play, cores, saves, concurrency & optional user-supplied TURN (§6, §12).
@@ -118,6 +120,7 @@ _API_FIELDS = {
     "seed_time_goal_hours": KEY_SEED_TIME_GOAL_HOURS,
     "seed_remove_data": KEY_SEED_REMOVE_DATA,
     "seed_overrides": KEY_SEED_OVERRIDES,
+    "platform_folder_map": KEY_PLATFORM_FOLDER_MAP,
     "auto_clear_extracted_sets": KEY_AUTO_CLEAR_EXTRACTED_SETS,
     "cores_folder": KEY_CORES_FOLDER,
     "saves_folder": KEY_SAVES_FOLDER,
@@ -417,6 +420,17 @@ class GamesSettings:
         return normalize_overrides(self._get(KEY_SEED_OVERRIDES))
 
     @property
+    def platform_folder_map(self) -> dict[str, str]:
+        """the user's folder -> console choices; "" means skip that folder"""
+        import json
+
+        try:
+            raw = json.loads(self._get(KEY_PLATFORM_FOLDER_MAP) or "{}")
+        except ValueError:
+            return {}
+        return {str(k): str(v or "") for k, v in raw.items()} if isinstance(raw, dict) else {}
+
+    @property
     def auto_clear_extracted_sets(self) -> bool:
         raw = self._get(KEY_AUTO_CLEAR_EXTRACTED_SETS)
         if raw is None:
@@ -438,6 +452,7 @@ class GamesSettings:
             "region_preference_order": self.region_preference_order,
             "organization_template": self.organization_template,
             "scan_exclusions": self.scan_exclusions,
+            "platform_folder_map": self.platform_folder_map,
             "colon_replacement": self.colon_replacement,
             "disc_format_preference": self.disc_format_preference,
             "acquisition_sources": self.acquisition_sources,
@@ -536,6 +551,17 @@ def _normalize_setting_value(field: str, raw) -> str:
         from core.downloads.seed_rules import dumps
 
         return dumps(raw)
+    if field == "platform_folder_map":
+        import json
+
+        from core.games.systems import SYSTEM_SPECS
+
+        codes = {spec.code for spec in SYSTEM_SPECS}
+        items = raw.items() if isinstance(raw, dict) else []
+        return json.dumps({
+            str(k).strip(): (str(v).strip() if str(v or "").strip() in codes else "")
+            for k, v in items if str(k).strip()
+        })
     if field == "disc_format_preference":
         val = str(raw or "").strip().lower()
         return val if val in VALID_DISC_FORMATS else DEFAULT_DISC_FORMAT_PREFERENCE

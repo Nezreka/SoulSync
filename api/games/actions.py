@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import threading
 
+from pathlib import Path
+
 from flask import jsonify
 
 from core.profile_context import admin_only
@@ -168,6 +170,56 @@ def register_routes(bp):
             return jsonify({"error": "no such scan"}), 404
         return jsonify(job.public(with_result=False))
 
+    @bp.route("/dats/sync/<job_id>", methods=["GET"])
+    @admin_only
+    def games_dats_sync_job(job_id: str):
+        from core.games.dat_jobs import get_job
+
+        job = get_job(job_id)
+        if job is None:
+            return jsonify({"error": "that sync is gone (the server restarted)"}), 404
+        return jsonify(job)
+
+    @bp.route("/library/index-in-place", methods=["POST"])
+    @admin_only
+    def games_index_in_place():
+        """record a collection's verified roms where they sit, read-only
+        (#2738 #2739). a job followed at /import/scan/<job_id>"""
+        from core.games.scan_jobs import start_index
+
+        from . import get_games_library, json_object_body
+
+        body, error = json_object_body()
+        if error is not None:
+            return error
+        root = (body.get("root") or "").strip()
+        if not root:
+            return jsonify({"error": "pick the collection's folder"}), 400
+        if not Path(root).is_dir():
+            return jsonify({"error": f"not a folder: {root}"}), 400
+        job = start_index(get_games_library(), root)
+        return jsonify(job.public(with_result=False)), 202
+
+    @bp.route("/platforms/detect", methods=["POST"])
+    @admin_only
+    def games_platforms_detect():
+        """which console each folder of a ROM library is (#2740 #2742)"""
+        from core.games.platform_folders import detect_platforms
+
+        from . import get_games_library, json_object_body
+
+        body, error = json_object_body()
+        if error is not None:
+            return error
+        library = get_games_library()
+        root = (body.get("root") or library.settings.library_folder or "").strip()
+        if not root:
+            return jsonify({"error": "a folder is required"}), 400
+        try:
+            return jsonify(detect_platforms(root, library.settings.platform_folder_map))
+        except ValueError as err:
+            return jsonify({"error": str(err)}), 400
+
     @bp.route("/dats/sync", methods=["POST"])
     @admin_only
     def games_dats_sync():
@@ -178,6 +230,19 @@ def register_routes(bp):
             return error
         system = (body.get("system") or "").strip() or None
         force = bool(body.get("force", False))
+        if body.get("background") or isinstance(body.get("systems"), list):
+            # several catalogs: a job with a row per console (#2742)
+            from core.games.dat_jobs import start_sync
+            from core.games.systems import SYSTEM_SPECS
+
+            known = [spec.code for spec in SYSTEM_SPECS]
+            wanted = body.get("systems")
+            if wanted is None or wanted == "all":
+                wanted = known
+            wanted = [str(c) for c in wanted if str(c) in known]
+            if not wanted:
+                return jsonify({"error": "pick at least one supported console"}), 400
+            return jsonify(start_sync(get_games_library(), wanted, force=force)), 202
         try:
             res = get_games_library().sync_dats(system=system, force=force)
         except ValueError as err:

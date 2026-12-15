@@ -1340,8 +1340,13 @@ class GamesLibrary:
         files = self.db.owned_files_for_set(game_id)
         deleted, failed = 0, []
         folders: set[Path] = set()
+        # a read-only collection indexed in place is never written to: its
+        # files stay, only soulsync's records go (#2738)
+        kept_external = sum(1 for f in files if f.get("external"))
         if delete_files:
             for f in files:
+                if f.get("external"):
+                    continue
                 path = Path(str(f.get("path") or ""))
                 if not str(path):
                     continue
@@ -1355,6 +1360,8 @@ class GamesLibrary:
             # the set's playlist goes with its discs
             name = (self.db.get_game(game_id) or {}).get("name") or ""
             for folder in folders:
+                if not folder.is_dir():
+                    continue
                 for m3u in folder.glob("*.m3u"):
                     try:
                         listed = m3u.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -1370,11 +1377,17 @@ class GamesLibrary:
                 tuple(ids))
             forgotten = cur.rowcount
             conn.commit()
-        return {"forgotten": int(forgotten or 0), "deleted": deleted, "failed": failed}
+        return {"forgotten": int(forgotten or 0), "deleted": deleted, "failed": failed,
+                "external_kept": kept_external}
 
     def redownload(self, game_id: int) -> dict:
         """delete the game's files, put it on the wishlist and search for it
         now: a fresh verified copy replaces the old one"""
+        if any(f.get("external") for f in self.db.owned_files_for_set(game_id)):
+            raise RuntimeError(
+                "This game is in a read-only collection SoulSync only reads from, "
+                "so it can't be replaced here."
+            )
         removed = self.remove_from_library(game_id, delete_files=True)
         wish = self.db.get_wishlist_for_game(int(game_id))
         if wish is None:

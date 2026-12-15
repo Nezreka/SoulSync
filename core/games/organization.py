@@ -241,12 +241,41 @@ def _extract_result_to(result: ScanResult, dest: Path) -> None:
 _LAUNCH_EXT_ORDER = (".m3u", ".cue", ".gdi", ".chd", ".iso", ".rvz", ".gcz", ".cso", ".pbp", ".img", ".bin")
 
 
-def launch_files_by_disc(db: GamesDatabase, game_id: int) -> list[Path]:
+def external_launch_file(row: dict, cache_dir: Path) -> Path:
+    """the file to load for an owned row: itself, or (a rom indexed inside a
+    zip / 7z of a read-only collection, #2739) the rom unpacked into
+    soulsync's own cache. the collection is only ever read"""
+    path = Path(row["path"])
+    member = row.get("archive_member")
+    if not member:
+        return path
+    import hashlib
+
+    st = path.stat()
+    tag = hashlib.sha1(f"{path}|{member}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:16]
+    dest = Path(cache_dir) / tag / Path(member).name
+    if dest.is_file():
+        return dest
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".part")
+    if zipfile.is_zipfile(path):
+        with zipfile.ZipFile(path) as archive, archive.open(member) as src, tmp.open("wb") as out:
+            shutil.copyfileobj(src, out)
+    else:
+        extract_7z_member(path, member, tmp)
+    tmp.replace(dest)
+    return dest
+
+
+def launch_files_by_disc(db: GamesDatabase, game_id: int, *, cache_dir: Path | None = None) -> list[Path]:
     """the file a core loads for each owned disc of the game, disc by disc: a
     disc filed as .cue + .bin tracks is its .cue. a multi-disc game is every
-    disc of its set (a DAT lists each disc as its own game)"""
+    disc of its set (a DAT lists each disc as its own game). a rom inside an
+    indexed archive is unpacked into ``cache_dir`` first"""
     by_disc: dict[tuple, list[Path]] = {}
     for row in db.owned_files_for_set(game_id):
+        if row.get("archive_member") and cache_dir is not None:
+            row = {**row, "path": str(external_launch_file(row, cache_dir))}
         if row.get("path"):
             # a disc is its catalog game's disc (a Redump set), or the disc a
             # rom's own name says (a DAT that lists the discs as one game's roms)

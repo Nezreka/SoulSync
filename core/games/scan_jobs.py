@@ -142,3 +142,47 @@ def cancel_job(job_id: str) -> ScanJob | None:
         job.cancel.set()
         job.phase = "Cancelling"
     return job
+
+
+def start_index(library, root: str) -> ScanJob:
+    """index a collection in place as a job (#2739): the same progress,
+    cancel and one-at-a-time rules as a preview"""
+    from core.games.index_in_place import index_collection
+
+    key = (_resolved(root), "index", library.settings.scan_exclusions or "")
+    with _lock:
+        for job in _jobs.values():
+            if job.key() == key and job.status == "running":
+                return job
+        job = ScanJob(id=uuid.uuid4().hex[:12], folder=key[0], system="index", exclusions=key[2])
+        _jobs[job.id] = job
+
+    def progress(done: int, total: int) -> None:
+        job.processed = done
+        job.total = total
+
+    def phase(text: str) -> None:
+        job.phase = text
+
+    def run() -> None:
+        try:
+            job.result = index_collection(
+                library, root, phase=phase, progress=progress, should_stop=job.cancel.is_set,
+            )
+            job.status = "done"
+            job.phase = "Done"
+        except ScanCancelled:
+            job.status = "cancelled"
+            job.phase = "Cancelled"
+        except ValueError as err:
+            job.status = "failed"
+            job.error = str(err)
+        except Exception:  # noqa: BLE001
+            logger.exception("indexing %r in place failed", root)
+            job.status = "failed"
+            job.error = "indexing failed"
+        finally:
+            job.finished_at = time.time()
+
+    threading.Thread(target=run, name=f"games-index-{job.id}", daemon=True).start()
+    return job

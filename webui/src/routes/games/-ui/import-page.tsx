@@ -36,6 +36,7 @@ import {
   syncGamesDat,
 } from '../-games.api';
 import { formatBytes } from '../-games.format';
+import { CollectionPanel } from './collection-panel';
 import styles from './games-import.module.css';
 
 type InboxFilter = 'all' | 'verified' | 'already_owned' | 'skipped' | 'failed';
@@ -771,6 +772,13 @@ export function GamesImportPage() {
             ) : null}
           </section>
         ) : null}
+
+        <section className={styles.panel}>
+          <CollectionPanel
+            defaultRoot={setup.data?.folders.library_folder ?? ''}
+            savedMap={setup.data?.acquisition?.platform_folder_map ?? {}}
+          />
+        </section>
 
         <section className={styles.stack}>
           <div className={styles.panelHead}>

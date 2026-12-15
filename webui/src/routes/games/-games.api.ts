@@ -1045,3 +1045,87 @@ export async function postGameTelemetry(
     }),
   );
 }
+
+/** a collection's platform folders, each mapped to a console (#2740) */
+export interface GamesPlatformFolder {
+  folder: string;
+  path: string;
+  system: string | null;
+  options: string[];
+  state: 'mapped' | 'ambiguous' | 'unsupported' | 'unknown' | 'skipped';
+  chosen: boolean;
+}
+
+export async function detectGamesPlatforms(
+  root: string,
+): Promise<{ root: string; folders: GamesPlatformFolder[]; systems: string[] }> {
+  return readJson(apiClient.post('games/platforms/detect', { json: { root }, timeout: 60_000 }));
+}
+
+/** several DAT catalogs as one job, a row per console (#2742) */
+export interface GamesDatSyncJob {
+  job_id: string;
+  status: 'running' | 'done';
+  systems: {
+    system: string;
+    status: 'waiting' | 'syncing' | 'done' | 'failed';
+    games: number | null;
+    error: string | null;
+  }[];
+}
+
+export async function syncGamesDats(
+  systems: string[] | 'all',
+  onProgress?: (job: GamesDatSyncJob) => void,
+): Promise<GamesDatSyncJob> {
+  let job = await readJson<GamesDatSyncJob>(
+    apiClient.post('games/dats/sync', { json: { systems, background: true }, timeout: 30_000 }),
+  );
+  for (;;) {
+    onProgress?.(job);
+    if (job.status === 'done') return job;
+    await new Promise((r) => setTimeout(r, 1500));
+    job = await readJson<GamesDatSyncJob>(
+      apiClient.get(`games/dats/sync/${job.job_id}`, { timeout: 30_000 }),
+    );
+  }
+}
+
+export interface GamesIndexResult {
+  root: string;
+  systems: {
+    folder: string;
+    system: string;
+    indexed: number;
+    kept: number;
+    unverified: number;
+    error: string | null;
+  }[];
+  skipped_folders: string[];
+  indexed: number;
+  forgotten: number;
+}
+
+/** record a collection's verified roms where they sit, read-only (#2739) */
+export async function indexGamesInPlace(
+  root: string,
+  opts: { onProgress?: (job: GamesScanJob) => void; signal?: AbortSignal } = {},
+): Promise<GamesIndexResult> {
+  let job = await readJson<GamesScanJob>(
+    apiClient.post('games/library/index-in-place', { json: { root }, timeout: 30_000 }),
+  );
+  for (;;) {
+    opts.onProgress?.(job);
+    if (job.status === 'done' && job.preview) return job.preview as unknown as GamesIndexResult;
+    if (job.status === 'cancelled') throw new Error('Indexing cancelled.');
+    if (job.status === 'failed') throw new Error(job.error || 'Indexing failed.');
+    if (opts.signal?.aborted) {
+      await apiClient.post(`games/import/scan/${job.job_id}/cancel`).catch(() => undefined);
+      throw new Error('Indexing cancelled.');
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+    job = await readJson<GamesScanJob>(
+      apiClient.get(`games/import/scan/${job.job_id}`, { timeout: 30_000 }),
+    );
+  }
+}

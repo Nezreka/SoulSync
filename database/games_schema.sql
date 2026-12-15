@@ -75,7 +75,11 @@ CREATE TABLE IF NOT EXISTS game_owned_files (
     sha1        TEXT,
     imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     -- 1: kept without a checksum check (an .rvz with no DolphinTool)
-    unchecked   INTEGER NOT NULL DEFAULT 0
+    unchecked   INTEGER NOT NULL DEFAULT 0,
+    -- 1: indexed in place in a collection soulsync never writes to (#2738)
+    external    INTEGER NOT NULL DEFAULT 0,
+    -- the rom inside a zip / 7z at path, for an indexed archive (#2739)
+    archive_member TEXT
 );
 
 -- Layer-2 metadata per catalog game (docs/design-games.md §3): the IGDB

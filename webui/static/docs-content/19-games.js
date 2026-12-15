@@ -79,6 +79,14 @@ Play needs the **game host**, the program that runs a game on your server and st
 
 A game waits at its first frame until you're watching, so nothing (the intro included) plays before your screen is ready.
 
+## A collection you already have (Batocera, RomM)
+
+Games, Import, **Use a collection where it sits**: point it at the folder holding \`snes\`, \`psx\`, \`megadrive\` and so on. **Detect consoles** maps each folder to its console (Batocera and RomM names are known; change or skip any folder, the choice is kept). **Sync catalogs** fetches the DATs for those consoles, or **Sync all catalogs** for every console. **Index in place** then records each verified game where it already is, zips included, and you can play it from there.
+
+SoulSync only reads such a collection: nothing in it is written, renamed, moved or deleted, so a read-only mount is fine. Deleting a game there only removes it from SoulSync, and redownload, upgrades and CHD conversion leave it alone. Saves, artwork and anything unpacked to play live in SoulSync's own folders. Index again any time: new games are added, and games whose files are gone are dropped.
+
+Scans skip artwork, video, manual and NAS folders (\`images\`, \`videos\`, \`manuals\`, \`@eaDir\`, \`#recycle\`) on their own. Add your own under Settings, Library, Import, **Skip during scans**. A long preview runs in the background: you can leave the page and come back.
+
 ## GameCube and Wii discs (RVZ)
 
 A GameCube or Wii disc in Dolphin's compressed formats (\`.rvz\`, \`.wia\`, \`.gcz\`) is verified through the ISO it holds, the way a CHD is: **DolphinTool** (it comes with every Dolphin build) turns it back into an ISO beside the file, the ISO is checked against Redump, and the library keeps the compressed file. Put \`DolphinTool.exe\` (Windows) or \`dolphin-tool\` (Linux) in \`config/tools\` or on PATH. Without it an RVZ can't be verified, so downloads pick a plain ISO first. NKit images can never verify.

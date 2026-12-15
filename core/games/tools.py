@@ -238,6 +238,7 @@ def convert_game_to_chd(
     owned = db.owned_files_for_game(game_id)
     convertible = [
         row for row in owned if Path(row["path"]).suffix.lower() in UPGRADEABLE_DISC_EXTS
+        and not row.get("external")  # a read-only collection is never converted (#2738)
     ]
     if not convertible:
         return {"ok": True, "converted": 0, "message": "Already in CHD/RVZ or no convertible disc files"}

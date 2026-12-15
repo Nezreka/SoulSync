@@ -412,10 +412,19 @@ class GamesSessionManager:
         # the file a core loads (a .cue, not its tracks)
         from core.games.organization import launch_files_by_disc
 
-        files = launch_files_by_disc(self.db, game_id)
+        cache_dir = self.saves.saves_dir.parent / "external_cache"
+        files = launch_files_by_disc(self.db, game_id, cache_dir=cache_dir)
         if not files:
             raise ValueError("Game is not owned yet — acquire or import verified ROMs before playing.")
         disc_count = len(files)
+        external = any(r.get("external") for r in self.db.owned_files_for_set(game_id))
+        if disc_count >= 2 and is_disc_system(system_code) and external:
+            # a read-only collection: its playlist lives in soulsync's cache,
+            # never beside the discs (#2738)
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            m3u = cache_dir / f"game_{int(game_id)}.m3u"
+            m3u.write_text("\n".join(str(f) for f in files) + "\n", encoding="utf-8")
+            return str(m3u), disc_count
         if disc_count >= 2 and is_disc_system(system_code):
             # §9: always launch the unified .m3u for multi-disc games: one
             # save across the discs, and the disc swap goes through it
