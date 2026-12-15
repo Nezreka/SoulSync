@@ -79,6 +79,10 @@ Play needs the **game host**, the program that runs a game on your server and st
 
 A game waits at its first frame until you're watching, so nothing (the intro included) plays before your screen is ready.
 
+## GameCube and Wii discs (RVZ)
+
+A GameCube or Wii disc in Dolphin's compressed formats (\`.rvz\`, \`.wia\`, \`.gcz\`) is verified through the ISO it holds, the way a CHD is: **DolphinTool** (it comes with every Dolphin build) turns it back into an ISO beside the file, the ISO is checked against Redump, and the library keeps the compressed file. Put \`DolphinTool.exe\` (Windows) or \`dolphin-tool\` (Linux) in \`config/tools\` or on PATH. Without it an RVZ can't be verified, so downloads pick a plain ISO first. NKit images can never verify.
+
 ## Requests, issues and managing a game
 
 **Game requests** follow each profile's **Game requests** permission: Auto-approve adds a game straight to the wishlist, Require approval sends it to **Games → Requests** for an admin or moderator (approving it wishlists the game and searches for it right away), and Requests off has no Get. Admins always get games straight away.

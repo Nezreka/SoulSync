@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
-from core.games.hashing import SNES_HEADER_SIZE, extract_7z_member, hash_stream
+from core.games.hashing import KEPT_CONTAINERS, SNES_HEADER_SIZE, extract_7z_member, hash_stream
 from core.games.scanner import STATUS_VERIFIED, ScanResult, scan_folder
 from database.games_database import GamesDatabase
 from utils.logging_config import get_logger
@@ -66,11 +66,14 @@ def _copy_content(source: BinaryIO, dest: Path, strip_header: bool) -> None:
 def _canonical_filename(result: ScanResult) -> str:
     if result.container_format == "chd":
         return f"{result.game_name or Path(str(result.rom_name)).stem}.chd"
+    if result.container_format == "rvz":
+        # a GameCube / Wii disc kept compressed, under its own extension
+        return f"{result.game_name or Path(str(result.rom_name)).stem}{Path(result.path).suffix.lower()}"
     return str(result.rom_name)
 
 
 def _expected_file_hashes(result: ScanResult):
-    if result.container_format == "chd":
+    if result.container_format in KEPT_CONTAINERS:
         return result.container_hashes
     return result.hashes
 
@@ -109,7 +112,7 @@ def _file_verified_content(result: ScanResult, library_root: Path) -> Path:
 
 def _extract(result: ScanResult, dest: Path) -> None:
     """Stream one verified result's content out to ``dest``."""
-    if result.container_format == "chd":
+    if result.container_format in KEPT_CONTAINERS:
         with result.path.open("rb") as source:
             _copy_content(source, dest, False)
     elif result.container_format == "7z" and result.archive_member:
@@ -146,7 +149,7 @@ def _record_owned(
         return
     hashes = hashes if hashes is not None else _expected_file_hashes(result)
     try:
-        if result.container_format == "chd" and result.game_id is not None:
+        if result.container_format in KEPT_CONTAINERS and result.game_id is not None:
             game_roms = db.roms_for_game(result.game_id)
             if game_roms:
                 for rom_row in game_roms:
@@ -206,7 +209,7 @@ def import_folder(
         if result.status != STATUS_VERIFIED:
             report.skipped.append(result)
             continue
-        if result.container_format == "chd":
+        if result.container_format in KEPT_CONTAINERS:
             chd_key = (result.game_id, result.path)
             if chd_key in seen_chds:
                 continue

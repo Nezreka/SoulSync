@@ -124,6 +124,8 @@ def _identify_candidate(
             reason = "hash verified against the DAT"
             if candidate.container_format == "chd":
                 reason += " (CHD disc verified)"
+            elif candidate.container_format == "rvz":
+                reason += " (compressed GameCube / Wii disc verified)"
             elif via_stripped:
                 reason += "; 512-byte copier header stripped for hashing"
             return ScanResult(

@@ -401,6 +401,21 @@ _PC_RELEASE_RE = re.compile(
 _DISC_NO_RE = re.compile(r"\b(?:disc|disk|cd)\s*[-_ ]?(\d{1,2})\b", re.IGNORECASE)
 
 
+_RVZ_TOOL: dict = {}
+
+
+def _can_verify_rvz() -> bool:
+    """is DolphinTool here to verify an RVZ (looked up once a minute)"""
+    import time as _time
+
+    from core.games.hashing import find_dolphin_tool
+
+    now = _time.monotonic()
+    if now - _RVZ_TOOL.get("at", -1e9) > 60:
+        _RVZ_TOOL.update(at=now, ok=bool(find_dolphin_tool()))
+    return bool(_RVZ_TOOL.get("ok"))
+
+
 def _other_disc(release_title: str, filename: str, game_name: str) -> bool:
     """the wanted game is one disc of a set ("... (Disc 2)") and the release
     says it's another disc. the title check drops bracketed tags, so the
@@ -725,7 +740,9 @@ def evaluate_and_rank_candidates(
                 if cand.format_hint == "chd":
                     score += 25.0
                 elif cand.format_hint == "rvz":
-                    score += 20.0
+                    # verified through DolphinTool: without it an RVZ can't
+                    # be checked, so a plain ISO goes first
+                    score += 20.0 if _can_verify_rvz() else -15.0
                 elif cand.format_hint == "iso":
                     score += 5.0
             elif disc_format_preference == "iso" and cand.format_hint == "iso":

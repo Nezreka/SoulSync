@@ -320,6 +320,81 @@ def find_chdman(explicit: str | None = None) -> str | None:
     return None
 
 
+# a GameCube / Wii disc in Dolphin's compressed formats: kept as it is,
+# verified through the ISO it holds (the DAT lists the ISO)
+DOLPHIN_CONTAINER_EXTS = (".rvz", ".wia", ".gcz")
+# containers the library keeps whole, verified through what they hold
+KEPT_CONTAINERS = ("chd", "rvz")
+
+
+def find_dolphin_tool(explicit: str | None = None) -> str | None:
+    """Locate Dolphin's ``DolphinTool`` (``dolphin-tool`` on Linux) on PATH or
+    in SoulSync's tool folders."""
+    if explicit and Path(explicit).is_file():
+        return str(explicit)
+    for name in ("DolphinTool", "dolphin-tool"):
+        found = shutil.which(name)
+        if found:
+            return found
+    for rel in (
+        Path("tools/DolphinTool.exe"),
+        Path("tools/dolphin-tool"),
+        Path("config/tools/DolphinTool.exe"),
+        Path("config/tools/dolphin-tool"),
+        Path("config/tools/Dolphin-x64/DolphinTool.exe"),
+    ):
+        if rel.is_file():
+            return str(rel.resolve())
+    return None
+
+
+def hash_dolphin_container_candidate(
+    path: Path,
+    system: str,
+    *,
+    tool_bin: str | None = None,
+    runner=None,
+) -> tuple[list[HashedCandidate], list[tuple[str, str]]]:
+    """Verify an ``.rvz`` / ``.wia`` / ``.gcz`` disc against the DAT: DolphinTool
+    turns it back into the ISO it holds (beside it, never on the system
+    drive), the ISO is hashed, then deleted. The library keeps the
+    compressed file; an NKit image (scrubbed) won't match, as with NKit ISOs."""
+    run_fn = runner or subprocess.run
+    binary = find_dolphin_tool(tool_bin)
+    if not binary:
+        return [], [(
+            path.name,
+            "DolphinTool is needed to verify RVZ / WIA / GCZ discs against Redump "
+            "(put DolphinTool from a Dolphin build in config/tools, or add it to PATH)",
+        )]
+    with tempfile.TemporaryDirectory(prefix=".soulsync_rvz_", dir=str(path.parent)) as tmp:
+        iso = Path(tmp) / (path.stem + ".iso")
+        try:
+            proc = run_fn(
+                [binary, "convert", f"--input={path}", f"--output={iso}", "--format=iso"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=1800,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            return [], [(path.name, f"DolphinTool could not run: {exc}")]
+        if getattr(proc, "returncode", 1) != 0 or not iso.is_file():
+            err = (getattr(proc, "stderr", "") or getattr(proc, "stdout", "") or "").strip()
+            snippet = err.splitlines()[-1][:200] if err else "conversion failed"
+            return [], [(path.name, f"DolphinTool couldn't read this disc: {snippet}")]
+        with iso.open("rb") as fh:
+            iso_hashes = hash_stream(fh)
+    with path.open("rb") as fh:
+        container_hashes = hash_stream(fh)
+    return [HashedCandidate(
+        entry_name=path.stem + ".iso",
+        hashes=iso_hashes,
+        container_format="rvz",
+        container_hashes=container_hashes,
+    )], []
+
+
 def find_7z_extractor() -> tuple[str, str] | None:
     """Locate a ``.7z`` extractor (``7z``, ``7zz``, ``bsdtar``, or Windows ``tar``)."""
     global _7Z_EXTRACTOR_CACHE
@@ -637,6 +712,8 @@ def hash_candidate(
     try:
         if is_chd_file(path):
             return hash_chd_candidate(path, system)
+        if path.suffix.lower() in DOLPHIN_CONTAINER_EXTS:
+            return hash_dolphin_container_candidate(path, system)
         if is_7z_file(path):
             return hash_7z_candidate(path, system)
         if zipfile.is_zipfile(path):

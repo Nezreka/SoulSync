@@ -1071,7 +1071,7 @@ class GamesAcquisition:
         filed_entries: list[dict[str, Any]] = []
         filed_chds: dict[tuple[int | None, Path], tuple[Path, bool]] = {}
         for res in matched:
-            chd_key = (res.game_id, res.path) if res.container_format == "chd" else None
+            chd_key = (res.game_id, res.path) if res.container_format in ("chd", "rvz") else None
             if chd_key is not None and chd_key in filed_chds:
                 dest, already = filed_chds[chd_key]
             else:

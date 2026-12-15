@@ -31,7 +31,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from core.games.hashing import SNES_HEADER_SIZE, extract_7z_member, hash_stream
+from core.games.hashing import KEPT_CONTAINERS, SNES_HEADER_SIZE, extract_7z_member, hash_stream
 from core.games.scanner import STATUS_VERIFIED, ScanResult
 from core.games.systems import get_system_spec, is_disc_system
 from core.text.colons import replace_colons
@@ -187,7 +187,7 @@ def _extract_result_to(result: ScanResult, dest: Path) -> None:
     os.close(fd)
     tmp_path = Path(tmp_name)
     try:
-        if result.container_format == "chd":
+        if result.container_format in KEPT_CONTAINERS:
             with result.path.open("rb") as src:
                 _copy_stream(src, tmp_path, False)
         elif result.container_format == "7z" and result.archive_member:
@@ -217,7 +217,7 @@ def _extract_result_to(result: ScanResult, dest: Path) -> None:
 
         expected = (
             result.container_hashes
-            if result.container_format == "chd"
+            if result.container_format in KEPT_CONTAINERS
             else result.hashes
         )
         if expected is not None:
@@ -316,9 +316,13 @@ def file_verified_rom(
         )
 
     is_chd = result.container_format == "chd"
+    # a disc kept compressed is filed under the game's name with its own
+    # extension: .chd, or a GameCube / Wii disc's .rvz / .wia / .gcz
     effective_rom_name = (
         f"{result.game_name or Path(result.rom_name).stem}.chd"
         if is_chd
+        else f"{result.game_name or Path(result.rom_name).stem}{Path(result.path).suffix.lower()}"
+        if result.container_format == "rvz"
         else result.rom_name
     )
     dest = render_game_path(
@@ -330,10 +334,10 @@ def file_verified_rom(
         revision=result.revision,
         template=template,
         colon_replacement=colon_replacement,
-        ext_override=".chd" if is_chd else None,
+        ext_override=".chd" if is_chd else Path(result.path).suffix.lower() if result.container_format == "rvz" else None,
     )
 
-    expected_hashes = result.container_hashes if is_chd else result.hashes
+    expected_hashes = result.container_hashes if result.container_format in KEPT_CONTAINERS else result.hashes
 
     def _record_all_owned(target_dest: Path) -> None:
         rec_size = expected_hashes.size if expected_hashes else target_dest.stat().st_size
