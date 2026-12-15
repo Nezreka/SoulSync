@@ -19,6 +19,8 @@ import {
   fetchGameTitleDetail,
   gameGetMessage,
   installGamesCore,
+  redownloadGame,
+  removeGameFromLibrary,
   restoreGameBackup,
   wishlistGameTitle,
 } from '@/routes/games/-games.api';
@@ -34,6 +36,7 @@ import { GamepadIcon, PlayIcon } from '../-ui/icons';
 import { Badge, CardRail, Hero, PlayerLink, styles as k } from '../-ui/kit';
 import { NotFound, NotPartOfProfile } from '../-ui/not-part';
 import { useSections } from '../-ui/sections';
+import { ConfirmSheet } from '../-ui/sheet';
 import { useGameControllers } from '../-ui/use-game-controllers';
 
 export const Route = createFileRoute('/player/games/$system/$titleId')({
@@ -100,6 +103,29 @@ function PlayerGameDetailPage() {
       void qc.invalidateQueries({ queryKey: ['games'] });
     },
     onError: (err) => setNotice(err instanceof Error ? err.message : 'That didn’t work.'),
+  });
+
+  // admins: delete an owned game, or get a fresh copy. saves are kept
+  const [manage, setManage] = useState<'delete' | 'redownload' | null>(null);
+  const manageMut = useMutation({
+    mutationFn: (action: 'delete' | 'redownload') =>
+      (action === 'delete'
+        ? removeGameFromLibrary(gameId!, true)
+        : redownloadGame(gameId!)) as Promise<unknown>,
+    onSuccess: (_r, action) => {
+      setManage(null);
+      setNotice(
+        action === 'delete'
+          ? 'Deleted from the library. Your saves are kept.'
+          : 'Deleted, and getting a fresh copy. Your saves are kept.',
+      );
+      void qc.invalidateQueries({ queryKey: ['player', 'games'] });
+      void qc.invalidateQueries({ queryKey: ['games'] });
+    },
+    onError: (err) => {
+      setManage(null);
+      setNotice(err instanceof Error ? err.message : 'That didn’t work.');
+    },
   });
 
   // this profile's star on the game
@@ -283,6 +309,26 @@ function PlayerGameDetailPage() {
               >
                 {mine?.favorite ? '★ Favorite' : '☆ Favorite'}
               </button>
+            ) : null}
+            {sections.isAdmin && d.owned && gameId !== null ? (
+              <>
+                <button
+                  type="button"
+                  className={k.btn}
+                  onClick={() => setManage('redownload')}
+                  data-nav
+                >
+                  Redownload
+                </button>
+                <button
+                  type="button"
+                  className={k.btn}
+                  onClick={() => setManage('delete')}
+                  data-nav
+                >
+                  Delete
+                </button>
+              </>
             ) : null}
             {liveSession ? (
               <PlayerLink
@@ -575,6 +621,22 @@ function PlayerGameDetailPage() {
       />
 
       {padModalOpen ? <ControllerModal onClose={() => setPadModalOpen(false)} /> : null}
+      {manage ? (
+        <ConfirmSheet
+          title={manage === 'delete' ? `Delete ${d.name}?` : `Redownload ${d.name}?`}
+          confirm={manage === 'delete' ? 'Delete' : 'Redownload'}
+          danger={manage === 'delete'}
+          busy={manageMut.isPending}
+          onConfirm={() => manageMut.mutate(manage)}
+          onClose={() => setManage(null)}
+        >
+          <p>
+            {manage === 'delete'
+              ? 'It comes out of the library and its files are deleted from disk, every disc of it. Your saves and Instant Resume are kept.'
+              : 'Its files are deleted and a fresh verified copy is downloaded. Your saves and Instant Resume are kept.'}
+          </p>
+        </ConfirmSheet>
+      ) : null}
     </>
   );
 }
