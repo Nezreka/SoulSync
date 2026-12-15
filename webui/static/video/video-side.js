@@ -642,8 +642,44 @@
         for (var i = 0; i < buttons.length; i++) {
             buttons[i].classList.toggle('active', buttons[i].getAttribute('data-games-path') === matched);
         }
+        if (Date.now() - gamesBadgeAt > 5000) {
+            gamesBadgeAt = Date.now();
+            startGamesBadges();
+            refreshGamesBadges();
+        }
     }
+    var gamesBadgeAt = 0;
     window._syncGamesNav = syncGamesNavActive;
+
+    // the games sidebar's little numbers (wishlist, watchlist, downloads
+    // moving), like the music and video sides show. polled while the games
+    // sidebar is the one on screen
+    var gamesBadgeTimer = null;
+    function refreshGamesBadges() {
+        var any = document.querySelector('[data-games-badge]');
+        if (!any || !any.offsetParent || document.hidden) return;
+        fetch('/api/games/nav-counts', { credentials: 'same-origin' })
+            .then(function (r) { return r.ok ? r.json() : null; })
+            .then(function (d) {
+                if (!d) return;
+                document.querySelectorAll('[data-games-badge]').forEach(function (b) {
+                    var n = Number(d[b.getAttribute('data-games-badge')] || 0);
+                    b.textContent = n > 99 ? '99+' : String(n);
+                    b.classList.toggle('hidden', n <= 0);
+                });
+            })
+            .catch(function () { /* the badges just keep their last numbers */ });
+    }
+    // the repeat starts the first time the games sidebar is on screen (the
+    // games nav syncing), never at load for someone on the music side
+    function startGamesBadges() {
+        if (gamesBadgeTimer) return;
+        var any = document.querySelector('[data-games-badge]');
+        if (!any || !any.offsetParent) return;
+        gamesBadgeTimer = setInterval(refreshGamesBadges, 30000);
+        document.addEventListener('visibilitychange', refreshGamesBadges);
+    }
+    window._refreshGamesBadges = refreshGamesBadges;
 
     function onSharedVideoUrl() {
         var path = (window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname).replace(/\/+$/, '');

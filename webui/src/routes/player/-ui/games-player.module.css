@@ -37,6 +37,18 @@
     color 140ms var(--pl-ease);
 }
 
+/* the gamepad glyph had no size in here and grew to fill the pill,
+   squeezing the label onto three lines */
+.controllerPill svg {
+  width: calc(var(--u) * 1.15);
+  height: calc(var(--u) * 1.15);
+  flex-shrink: 0;
+}
+
+.controllerPill > span:last-child {
+  white-space: nowrap;
+}
+
 .controllerPill:hover {
   background: var(--elev-a12);
   color: var(--pl-text);

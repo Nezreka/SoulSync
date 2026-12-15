@@ -24,6 +24,31 @@ logger = get_logger("games_api.dashboard")
 
 
 def register_routes(bp):
+    @bp.route("/nav-counts", methods=["GET"])
+    @signed_in
+    def games_nav_counts():
+        """the sidebar's little numbers: wishes still open, watchlist rules,
+        downloads moving. three small counts, cheap enough to poll"""
+        from . import games_access_gate, get_games_library
+
+        denied = games_access_gate()
+        if denied is not None:
+            return denied
+        try:
+            db = get_games_library().db
+            wl = db.wishlist_counts()
+            dl = db.download_counts()
+            with db.connect() as conn:
+                watch = int(conn.execute("SELECT COUNT(*) FROM game_watchlist").fetchone()[0])
+            return jsonify({
+                "wishlist": int(wl.get("total", 0)) - int(wl.get("fulfilled", 0)),
+                "watchlist": watch,
+                "downloads": int(dl.get("active", 0)),
+            })
+        except Exception:
+            logger.exception("games nav counts failed")
+            return jsonify({"error": "could not count"}), 500
+
     @bp.route("/dashboard", methods=["GET"])
     @signed_in
     def games_dashboard():
