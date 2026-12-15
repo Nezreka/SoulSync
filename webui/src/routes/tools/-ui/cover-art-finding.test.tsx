@@ -313,3 +313,32 @@ describe('coverPlanLine', () => {
     );
   });
 });
+
+describe('a missing artist photo shows the photo it would apply (#2760)', () => {
+  const photoFinding = {
+    id: 12,
+    finding_type: 'missing_artist_art',
+    severity: 'info',
+    status: 'pending',
+    entity_type: 'artist',
+    entity_id: 'lib2:83',
+    title: 'Missing artist photo: Lena Raine',
+    description: 'Artist "Lena Raine" is missing a picture; verified photo found on Deezer.',
+    details: {
+      artist_id: 83,
+      artist_name: 'Lena Raine',
+      found_artist_url: 'https://deezer/photo.jpg',
+      artist_artwork_source: 'Deezer',
+    },
+  } as unknown as RepairFinding;
+
+  it('draws the found photo next to the artist having none', () => {
+    renderDetail(photoFinding);
+    const img = screen.getByAltText(
+      'Found on Deezer: Suggested photo of Lena Raine',
+    ) as HTMLImageElement;
+    expect(img.src).toBe('https://deezer/photo.jpg');
+    expect(screen.getByText('No photo')).toBeTruthy();
+    expect(screen.getByText(/Nothing changes until you press Use for artist/)).toBeTruthy();
+  });
+});

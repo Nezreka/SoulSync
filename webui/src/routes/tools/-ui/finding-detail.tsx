@@ -58,7 +58,7 @@ import {
 // The artist-detail `enhanced` family is gone on this branch (Library v2
 // replaced it); the same helper still lives beside the sync server view.
 import { formatDurationMs } from '../../sync/-sync.server';
-import { CoverArtFinding } from './cover-art-finding';
+import { ArtistPhotoFinding, CoverArtFinding } from './cover-art-finding';
 import { NativeDuplicateReview } from './native-duplicate-review';
 import { TagChangeTable } from './tag-changes';
 
@@ -1341,6 +1341,10 @@ function FindingDetailBody({
         </>
       );
     }
+
+    case 'missing_artist_art':
+      // #2760: the photo it would apply, before it's applied
+      return <ArtistPhotoFinding finding={finding} />;
 
     case 'missing_cover_art':
       // #2169: the library, the files, the folder and the found cover side

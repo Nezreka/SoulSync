@@ -2389,7 +2389,14 @@ function FindingCard({
           album={finding.album_thumb_url}
           // #2169: a cover finding with no cover shows an empty tile, never
           // the artist's photo standing in for one
-          artist={finding.finding_type === 'missing_cover_art' ? null : finding.artist_thumb_url}
+          artist={
+            finding.finding_type === 'missing_cover_art'
+              ? null
+              : finding.finding_type === 'missing_artist_art'
+                ? // #2760: the photo it found, so a wrong match shows in the list
+                  String(finding.details?.found_artist_url || '') || finding.artist_thumb_url
+                : finding.artist_thumb_url
+          }
           file={finding.entity_type === 'file' || finding.entity_type === 'folder'}
         />
         <div className="repair-finding-content">
