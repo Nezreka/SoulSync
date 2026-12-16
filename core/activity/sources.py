@@ -134,6 +134,24 @@ AUTOMATIONS_LINK = {"href": "/automations", "label": "Open Automations"}
 _AUTOMATION_STATE = {"completed": "done", "error": "failed", "timeout": "failed"}
 
 
+# each automation's latest run in the window, driven from the automations
+# table (about a hundred rows): one seek per automation down
+# idx_arh_automation_started, newest first, stopping at the first run that
+# isn't skipped. a GROUP BY over the run history walked all of it (15k rows,
+# 5 s on a live server's disk) on every drawer open
+LATEST_RUNS_SQL = (
+    "SELECT h.id, h.automation_id, h.started_at, h.finished_at, h.duration_seconds, "
+    "h.status, h.summary, a.name, a.profile_id, a.is_system "
+    "FROM automations a JOIN automation_run_history h ON h.id = ("
+    "  SELECT h2.id FROM automation_run_history h2 "
+    "  WHERE h2.automation_id = a.id AND h2.started_at >= ? AND h2.status != 'skipped' "
+    "  ORDER BY h2.started_at DESC LIMIT 1"
+    ") "
+    "WHERE {where} "
+    "ORDER BY h.started_at DESC LIMIT ?"
+)
+
+
 def automations_source() -> Source:
     def active() -> List[Dict[str, Any]]:
         from core.automation import progress as ap
@@ -166,8 +184,7 @@ def automations_source() -> Source:
         if db is None:
             return []
         viewer = ask.viewer if ask is not None else Viewer(None, True)
-        where = ["h.started_at >= ?", "h.status != 'skipped'",
-                 "COALESCE(a.action_type, '') != 'run_repair_job'"]
+        where = ["COALESCE(a.action_type, '') != 'run_repair_job'"]
         params: List[Any] = [_iso(since)]
         if not (ask is not None and ask.show_system and viewer.is_admin):
             where.append("COALESCE(a.is_system, 0) = 0")
@@ -176,20 +193,7 @@ def automations_source() -> Source:
             params.append(viewer.profile_id)
         params.append(int(limit))
         with db._get_connection() as conn:
-            rows = conn.execute(
-                "SELECT h.id, h.automation_id, h.started_at, h.finished_at, h.duration_seconds, "
-                "h.status, h.summary, a.name, a.profile_id, a.is_system "
-                "FROM automation_run_history h JOIN ("
-                # sqlite takes a bare column from the row MAX() picked: the
-                # id of each automation's latest run by its start
-                "  SELECT h.id AS id, MAX(h.started_at) AS latest FROM automation_run_history h "
-                "  LEFT JOIN automations a ON a.id = h.automation_id "
-                f"  WHERE {' AND '.join(where)} GROUP BY h.automation_id"
-                ") last ON last.id = h.id "
-                "LEFT JOIN automations a ON a.id = h.automation_id "
-                "ORDER BY h.started_at DESC LIMIT ?",
-                params,
-            ).fetchall()
+            rows = conn.execute(LATEST_RUNS_SQL.format(where=" AND ".join(where)), params).fetchall()
         out = []
         for r in rows:
             state = _AUTOMATION_STATE.get(r["status"], "done")

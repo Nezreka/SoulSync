@@ -167,3 +167,26 @@ describe('the way in', () => {
     expect(JS).toContain("window.addEventListener('ss:jobs-changed', _seedActivityJobs)");
   });
 });
+
+describe('the layers', () => {
+  const STYLE = readFileSync(resolve(process.cwd(), 'static/style.css'), 'utf8');
+  const DRAWER = readFileSync(
+    resolve(process.cwd(), 'src/features/server-activity/drawer.module.css'),
+    'utf8',
+  );
+  const over = (rule: string) => {
+    const at = STYLE.indexOf(`${rule} {`);
+    expect(at, `${rule} is gone`).toBeGreaterThan(-1);
+    const z = /z-index:\s*calc\(var\(--z-float\) \+ (\d+)\)/.exec(STYLE.slice(at, at + 400));
+    expect(z, `${rule} is no longer on the floating layer`).not.toBeNull();
+    return Number(z![1]);
+  };
+
+  it('the cancel confirm sits over the drawer, and the PIN lock over both', () => {
+    expect(DRAWER).toContain('z-index: var(--z-float);');
+    const confirm = over('#confirm-modal-overlay');
+    const lock = over('.launch-pin-overlay');
+    expect(confirm).toBeGreaterThan(0);
+    expect(lock).toBeGreaterThan(confirm);
+  });
+});

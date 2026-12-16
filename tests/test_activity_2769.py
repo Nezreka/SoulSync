@@ -447,6 +447,22 @@ def test_the_real_app_sends_the_routes_here_and_nowhere_else():
 
 # ── review of aa1733365 ─────────────────────────────────────────────────────
 
+def _migration_index_sql() -> str:
+    """the CREATE INDEX the boot migration runs, from its own source"""
+    import inspect
+    import re
+
+    from database.music_database import MusicDatabase
+
+    src = inspect.getsource(MusicDatabase._initialize_database)
+    found = re.search(r'"(CREATE INDEX IF NOT EXISTS idx_arh_automation_started "\s*"[^"]*)"', src)
+    assert found, "the boot migration no longer makes idx_arh_automation_started"
+    return re.sub(r'"\s*"', "", found.group(1))
+
+
+_ARH_INDEX_SQL = _migration_index_sql()
+
+
 def _automations_db(path: Path):
     conn = sqlite3.connect(path)
     conn.executescript("""
@@ -455,7 +471,11 @@ def _automations_db(path: Path):
         CREATE TABLE automation_run_history (id INTEGER PRIMARY KEY AUTOINCREMENT, automation_id INTEGER,
                                              started_at TEXT, finished_at TEXT, duration_seconds REAL,
                                              status TEXT, summary TEXT);
+        CREATE INDEX idx_arh_automation_id ON automation_run_history(automation_id);
+        CREATE INDEX idx_arh_started_at ON automation_run_history(started_at);
     """)
+    # the index the boot migration makes for the Activity view
+    conn.execute(_ARH_INDEX_SQL)
     conn.commit()
     conn.close()
 
@@ -711,3 +731,20 @@ def test_repair_runs_are_pruned_and_indexed_for_the_history(tmp_path):
     finally:
         conn.close()
     assert dead == (RUN_HISTORY_KEEP, run_id) and other == 5 and status == "completed"
+
+
+def test_the_latest_run_read_seeks_the_new_index_per_automation(flood):
+    from core.activity.sources import LATEST_RUNS_SQL, _getters
+
+    conn = _getters["database"]()._get_connection()
+    try:
+        where = "COALESCE(a.action_type, '') != 'run_repair_job' AND COALESCE(a.is_system, 0) = 0"
+        plan = [r[3] for r in conn.execute("EXPLAIN QUERY PLAN " + LATEST_RUNS_SQL.format(where=where),
+                                            ("2000-01-01", 50))]
+    finally:
+        conn.close()
+    # driven from the automations table, one seek per automation, never a
+    # walk over the whole run history
+    assert any(p.startswith("SCAN a") for p in plan), plan
+    assert any("USING INDEX idx_arh_automation_started (automation_id=? AND started_at>?)" in p for p in plan), plan
+    assert not any(p.startswith("SCAN h") for p in plan), plan

@@ -39397,10 +39397,12 @@ div.artist-hero-badge {
 
 /* ── Launch PIN Lock Screen ─────────────────────────────────────────── */
 
+/* the lock covers everything, the drawers' floating layer and the confirm
+   dialog above it (#2769) included */
 .launch-pin-overlay {
     position: fixed;
     inset: 0;
-    z-index: 1000000;
+    z-index: calc(var(--z-float) + 2);
     background: rgba(var(--n8-rgb), 0.97);
     backdrop-filter: blur(24px);
     display: flex;
