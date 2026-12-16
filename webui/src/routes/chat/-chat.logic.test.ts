@@ -409,6 +409,36 @@ describe('groupMessages', () => {
     });
     expect(dm[1]).toMatchObject({ self: true, user: 'me', ext: false });
   });
+
+  // from chat.js's render harness (tests/js/chat_render_harness.mjs), which
+  // checked its renderGroups: the badge rules now hold for the page that draws
+  const badged = (badge: string) =>
+    groupMessages([m('a', '2026-07-19T10:00:00', 'hi', { badge })], {
+      isRoom: true,
+      selfName: 'me',
+      newMarker: null,
+    })[1] as { badge: string };
+
+  it('a flair badge shows, a staff word or profanity never does (defense in depth)', () => {
+    expect(badged('crate digger').badge).toBe('crate digger');
+    expect(badged('device').badge).toBe('device');
+    expect(badged('scunthorpe').badge).toBe('scunthorpe');
+    for (const b of ['admin', 'LEAD DEV!', 'SoulSync Admin', 'shit', 'f.u.c.k', '"><img src=x>'])
+      expect(badged(b).badge, b).toBe('');
+  });
+
+  it('a badge change splits the group, the same badge keeps it folded', () => {
+    const run = (b1: string, b2: string) =>
+      groupMessages(
+        [
+          m('a', '2026-07-19T10:00:00', 'one', { badge: b1 }),
+          m('a', '2026-07-19T10:01:00', 'two', { badge: b2 }),
+        ],
+        { isRoom: true, selfName: 'me', newMarker: null },
+      ).filter((i) => i.kind === 'group').length;
+    expect(run('crate digger', 'night owl')).toBe(2);
+    expect(run('crate digger', 'crate digger')).toBe(1);
+  });
 });
 
 describe('send format', () => {

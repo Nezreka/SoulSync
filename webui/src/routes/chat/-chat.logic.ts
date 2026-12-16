@@ -5,6 +5,8 @@
 
 import type { ChatChannelCategory, ChatMessage, ChatReaction, ChatThread } from './-chat.types';
 
+import { cleanBadge } from './-chat.settings';
+
 /** channels are tags inside the SoulSync room, not separate rooms */
 export const CHAT_CHANNELS: readonly ChatChannelCategory[] = [
   {
@@ -523,7 +525,10 @@ export function groupMessages(
     }
     seenAny = true;
     const t = tsMs(ts);
-    const badge = typeof m.badge === 'string' ? m.badge : '';
+    // the server re-checks a badge on receive (core/chat_codec.py badge_of);
+    // dropping staff words and profanity again here is defense in depth, as
+    // chat.js's renderGroups did
+    const badge = typeof m.badge === 'string' ? cleanBadge(m.badge) : '';
     if (
       group &&
       group.user === user &&

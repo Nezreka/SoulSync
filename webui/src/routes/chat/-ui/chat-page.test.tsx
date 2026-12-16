@@ -1,10 +1,11 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ChatApi } from '../-chat.api';
 import type { ChatMessage, ChatRoomResponse } from '../-chat.types';
 
 import { ChatFailure } from '../-chat.api';
+import { resetBeacons } from '../-use-chat';
 import { ChatView } from './chat-page';
 
 const status = {
@@ -97,6 +98,7 @@ function renderChat(f = fakeApi()) {
 
 beforeEach(() => {
   localStorage.clear();
+  resetBeacons();
   // jsdom has no layout: give the list a size so scroll maths runs
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value() {} });
 });
@@ -145,6 +147,33 @@ describe('ChatView', () => {
       room: 'SoulSync',
       plain: true,
     });
+  });
+
+  it('says hello once per room with our avatar, never in plain text or without one', async () => {
+    const hellos = (f: ReturnType<typeof fakeApi>) =>
+      f.raw.protocol.mock.calls.filter((c) => (c[1] as { k: string }).k === 'hello');
+    // plain text (#general, all messages): a hello would be a noise line
+    localStorage.setItem('chat_avatar', '3');
+    let f = renderChat();
+    await screen.findByText('hello');
+    expect(hellos(f)).toHaveLength(0);
+    cleanup();
+    // SoulSync only, with an avatar: once, carrying the face
+    localStorage.setItem('chat_ss_only', '1');
+    f = renderChat();
+    await waitFor(() => expect(hellos(f)).toHaveLength(1));
+    expect(hellos(f)[0]).toEqual(['SoulSync', { k: 'hello', av: 3 }]);
+    await act(async () => {
+      window.dispatchEvent(new Event('visibilitychange'));
+    });
+    expect(hellos(f)).toHaveLength(1);
+    cleanup();
+    // no avatar, nothing to announce
+    resetBeacons();
+    localStorage.removeItem('chat_avatar');
+    f = renderChat();
+    await screen.findByText('hello');
+    expect(hellos(f)).toHaveLength(0);
   });
 
   it('Enter inside an open ``` fence is a new line, and sends once the fence closes', async () => {

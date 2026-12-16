@@ -7,6 +7,7 @@ import type { JbxResult } from '../-chat.jukebox';
 import type { ChatMessage } from '../-chat.types';
 
 import { chatApi } from '../-chat.api';
+import { bucketMembers } from '../-chat.devs';
 import {
   applyEdits,
   CHAT_CHANNELS,
@@ -63,7 +64,7 @@ import { SlotMachine } from './chat-arcade-slots';
 import { ChatShareBrowser } from './chat-browse';
 import { ChatComposer, setDraft, type ChatComposerHandle } from './chat-composer';
 import { JukeboxBar, JukeboxPanel, JukeboxSearch } from './chat-jukebox';
-import { ChatMessages, type LineHandlers } from './chat-messages';
+import { ChatMessages, DevBadge, type LineHandlers } from './chat-messages';
 import styles from './chat-page.module.css';
 import { PollCard } from './chat-poll';
 import { ChatRoomBrowser } from './chat-rooms';
@@ -522,6 +523,11 @@ export function ChatView(props: {
     () => (cp?.reducePoll && isRoom ? cp.reducePoll(state.protocol) : null),
     [cp, isRoom, state.protocol],
   );
+  // who's tuned in to the room jukebox: folded once per change, never per member
+  const tunedNames = useMemo(
+    () => new Set(Object.keys(cp?.reduceTuned?.([...state.protocol]) ?? {})),
+    [cp, state.protocol],
+  );
   const [revealed, setRevealed] = useState<ReadonlySet<string>>(() => new Set());
   const [pinsOpen, setPinsOpen] = useState(false);
   const [topicDraft, setTopicDraft] = useState<string | null>(null);
@@ -764,11 +770,8 @@ export function ChatView(props: {
     const names = [...state.users]
       .sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()))
       .filter((n) => !f || n.toLowerCase().includes(f));
-    const you = names.filter((n) => n === selfName);
-    const fr = names.filter((n) => n !== selfName && friends.has(n));
-    const apps = names.filter((n) => n !== selfName && !friends.has(n) && !vanillaUsers.has(n));
-    const rest = names.filter((n) => n !== selfName && !friends.has(n) && vanillaUsers.has(n));
-    return { you, fr, apps, rest, none: !names.length };
+    const b = bucketMembers(names, { self: selfName, friends, vanilla: vanillaUsers });
+    return { ...b, none: !names.length };
   }, [state.users, userFilter, selfName, friends, vanillaUsers]);
 
   if (state.statusError && !state.status) {
@@ -797,7 +800,7 @@ export function ChatView(props: {
       key={n}
       type="button"
       className={`chat-user${extra}${friends.has(n) ? ' chat-user--friend' : ''}`}
-      title={n}
+      title={tunedNames.has(n) ? `${n}: listening to the room jukebox` : n}
       onClick={() => setCardUser(n)}
     >
       {/* chat.js's member row: a face (its preset avatar, else initials)
@@ -810,17 +813,22 @@ export function ChatView(props: {
         ) : (
           <span className="chat-av chat-av--fill">{initials(n)}</span>
         )}
-        <span className="chat-user-dot" />
+        <span className={`chat-user-dot${tunedNames.has(n) ? ' chat-user-dot--tuned' : ''}`} />
       </span>
       <span className="chat-user-main">
         <span className="chat-user-name">
           {n}
+          <DevBadge name={n} mod="inline" />
           {friends.has(n) ? (
             <span className="chat-user-friend-star" title="Friend">
               ⭐
             </span>
           ) : null}
         </span>
+        {/* the shared jukebox is what the room is doing together */}
+        {tunedNames.has(n) ? (
+          <span className="chat-user-act chat-user-tuned">♫ Listening to the jukebox</span>
+        ) : null}
       </span>
     </button>
   );
@@ -1718,6 +1726,22 @@ export function ChatView(props: {
                   onChange={(e) => setUserFilter(e.target.value)}
                 />
                 <div>
+                  {usersShown.leads.length ? (
+                    <>
+                      <div className="chat-users-label chat-users-label--sub">
+                        👑 Lead Developer · {usersShown.leads.length}
+                      </div>
+                      {usersShown.leads.map((n) => userRow(n, ' chat-user--dev'))}
+                    </>
+                  ) : null}
+                  {usersShown.devs.length ? (
+                    <>
+                      <div className="chat-users-label chat-users-label--sub">
+                        🛠️ Developer · {usersShown.devs.length}
+                      </div>
+                      {usersShown.devs.map((n) => userRow(n, ' chat-user--dev'))}
+                    </>
+                  ) : null}
                   {usersShown.you.length ? (
                     <>
                       <div className="chat-users-label chat-users-label--sub">You</div>

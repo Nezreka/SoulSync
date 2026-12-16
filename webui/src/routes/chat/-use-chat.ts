@@ -93,6 +93,13 @@ export function takePendingPm(): string {
   return user;
 }
 
+/** rooms we've said hello in this session (chat.js state.beaconed) */
+const beaconed = new Set<string>();
+/** for tests: forget the hellos */
+export function resetBeacons(): void {
+  beaconed.clear();
+}
+
 export interface UseChatOptions {
   api?: ChatApi;
   /** the room or DM to open first (?room= / ?pm=), else the home room */
@@ -148,6 +155,16 @@ export function useChat(opts: UseChatOptions = {}) {
   const openPm = useCallback((user: string) => {
     if (user) dispatch({ type: 'openPm', user });
   }, []);
+
+  // now-playing presence (chat.js __ssNowPlaying, which the media player
+  // calls on every track) goes to the room this page has open, and keeps
+  // following you around the app after you leave it, as it always did
+  useEffect(() => {
+    if (!room) return;
+    (
+      globalThis as { ChatPage?: { setRoom?: (r: string, canSend: boolean) => void } }
+    ).ChatPage?.setRoom?.(room, state.canSend);
+  }, [room, state.canSend]);
 
   // "message this user" from anywhere in the app (chat.js messageUser): the
   // name waits on window.__ssChatOpenPm. Boot takes it, so it wins over the
@@ -268,6 +285,31 @@ export function useChat(opts: UseChatOptions = {}) {
     [],
   );
 
+  /**
+   * say hello once per room per session (chat.js _sendJoinBeacon): it carries
+   * our avatar, so the room has a face for us before we've said anything, and
+   * marks us SoulSync in their member lists. never in plain text, where it
+   * would be a line of noise for vanilla clients, and not without an avatar
+   */
+  const sendJoinBeacon = useCallback(
+    (roomName: string) => {
+      const s = stateRef.current;
+      const av = avatarId();
+      if (!av || beaconed.has(roomName)) return;
+      const plain = plainMode({
+        isRoom: true,
+        ssOnly: ssOnlyRef.current,
+        channelled,
+        channel: s.channel,
+        thread: s.thread?.id ?? null,
+      });
+      if (plain) return;
+      beaconed.add(roomName);
+      api.protocol(roomName, { k: 'hello', av }).catch(() => beaconed.delete(roomName));
+    },
+    [api, channelled],
+  );
+
   const refresh = useCallback(async () => {
     const s = stateRef.current;
     const v = s.view;
@@ -289,6 +331,7 @@ export function useChat(opts: UseChatOptions = {}) {
         ingestProtocol(v.room, body.protocol);
         // anything after the room's first load is live (an offer made now)
         shareArmed.current = true;
+        if (body.joined !== false && body.can_send) sendJoinBeacon(v.room);
       } else {
         const body = await api.conversation(v.user);
         dispatch({
@@ -306,7 +349,7 @@ export function useChat(opts: UseChatOptions = {}) {
       });
     }
     await convos;
-  }, [api, ingestProtocol]);
+  }, [api, ingestProtocol, sendJoinBeacon]);
 
   // poll the open view: at once on open, then every 4s while visible
   useEffect(() => {

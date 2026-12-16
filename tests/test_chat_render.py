@@ -21,6 +21,9 @@ _CHAT_JS = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8", 
 _UI = _ROOT / "webui" / "src" / "routes" / "chat" / "-ui"
 _COMPOSER = (_UI / "chat-composer.tsx").read_text(encoding="utf-8", errors="replace")
 _MESSAGES = (_UI / "chat-messages.tsx").read_text(encoding="utf-8", errors="replace")
+_LOGIC = (_UI.parent / "-chat.logic.ts").read_text(encoding="utf-8", errors="replace")
+_USE_CHAT = (_UI.parent / "-use-chat.ts").read_text(encoding="utf-8", errors="replace")
+_TOOLS = (_UI / "chat-tools.tsx").read_text(encoding="utf-8", errors="replace")
 
 
 def _node():
@@ -63,17 +66,16 @@ class TestWiring:
         assert "t.classList.add('chat-spoiler--shown')" in _MESSAGES   # the page reveals it
 
     def test_own_room_echo_renders_rich(self):
-        assert "rich: state.view === 'room'" in _CHAT_JS
+        # our own line shows at once as rich unless it went out as plain text
+        assert "rich: !plain," in _USE_CHAT
 
     def test_external_clients_are_tagged_and_filterable(self):
         # a plaintext ROOM message = a non-SoulSync client; tagged + dimmed,
         # and the head toggle can hide them entirely (persisted)
-        assert "state.view === 'room' && !m.rich && !self" in _CHAT_JS
-        assert "chat-ext-tag" in _CHAT_JS and "via Soulseek" in _CHAT_JS
-        assert "data-chat-filter" in _CHAT_JS
-        use_chat = (_UI.parent / "-use-chat.ts").read_text(encoding="utf-8", errors="replace")
-        assert "store.set('chat_ss_only'" in use_chat
-        assert "from other Soulseek clients hidden" in _CHAT_JS
+        assert "const ext = opts.isRoom && !m.rich && !self;" in _LOGIC
+        assert "chat-ext-tag" in _MESSAGES and "via Soulseek" in _MESSAGES
+        assert "store.set('chat_ss_only'" in _USE_CHAT
+        assert "from other Soulseek clients" in _MESSAGES
 
     def test_auto_join_has_an_opt_out(self):
         ws = (_ROOT / "web_server.py").read_text(encoding="utf-8", errors="replace")
@@ -113,17 +115,16 @@ class TestUnreadAffordances:
         # typing ``` then Enter must NEWLINE (Discord rule), not send the
         # fragment — this is why 'code blocks didn't work' live
         assert "if (fences % 2 === 1) return;" in _COMPOSER
-        assert "codeblock: ['```\\n', '\\n```']" in _CHAT_JS
+        assert "pair: ['```\\n', '\\n```']" in _TOOLS
 
     def test_pm_self_messages_wear_our_name(self):
         # live-verified: slskd stamps username = the PARTNER on BOTH directions
-        assert "if (self && state.view === 'pm') user = state.selfName || 'you';" in _CHAT_JS
+        assert "if (self && !opts.isRoom) user = opts.selfName || 'you';" in _LOGIC
 
     def test_jump_pill_and_new_divider(self):
-        assert "data-chat-jump" in _CHAT_JS
-        assert "showJumpPill(shown.length - state.renderedCount)" in _CHAT_JS
-        assert "chat-new-sep" in _CHAT_JS
+        assert 'className="chat-jump-pill"' in _MESSAGES
+        assert 'className="chat-new-sep"' in _MESSAGES
         # the divider position freezes on room open; reading at the bottom
         # advances only the STORED marker
-        assert "localStorage.getItem('chat_seen_'" in _CHAT_JS
-        assert "localStorage.setItem('chat_seen_'" in _CHAT_JS
+        assert "newMarker: store.get(`chat_seen_${name}`)," in _USE_CHAT
+        assert "store.set(`chat_seen_${s.view.room}`, newest);" in _USE_CHAT

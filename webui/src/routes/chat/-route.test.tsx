@@ -56,7 +56,14 @@ function answer(url: string): unknown {
   return {};
 }
 
-type ChatPageGlobal = { ChatPage?: { markRoomSeen?: () => void }; __ssChatOpenPm?: string };
+type ChatPageGlobal = {
+  ChatPage?: {
+    markRoomSeen?: () => void;
+    setRoom?: (room: string, canSend: boolean) => void;
+    setSelfName?: (n: string) => void;
+  };
+  __ssChatOpenPm?: string;
+};
 
 describe('chat route', () => {
   beforeEach(() => {
@@ -117,6 +124,16 @@ describe('chat route', () => {
     renderRoute();
     await screen.findByText('hello room');
     expect(markRoomSeen).toHaveBeenCalled();
+  });
+
+  it('tells chat.js who we are and the room it has open (mentions, now-playing presence)', async () => {
+    const setRoom = vi.fn();
+    const setSelfName = vi.fn();
+    (globalThis as ChatPageGlobal).ChatPage = { setRoom, setSelfName };
+    renderRoute();
+    await screen.findByText('hello room');
+    expect(setSelfName).toHaveBeenCalledWith('me');
+    await waitFor(() => expect(setRoom).toHaveBeenCalledWith('SoulSync', true));
   });
 
   it("opens the DM chat.js's message-this-user asked for, on boot", async () => {

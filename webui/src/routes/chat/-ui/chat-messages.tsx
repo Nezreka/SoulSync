@@ -3,6 +3,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 
 import type { ChatLinkPreview } from '../-chat.api';
 import type { ChatMessage } from '../-chat.types';
 
+import { devTitle, isDev, isLeadDev } from '../-chat.devs';
 import {
   displayText,
   editsLeft,
@@ -84,6 +85,19 @@ export interface LineHandlers {
   onHaveWanted?: (user: string, title: string, artist: string) => void;
   /** the share button on someone's wanted card: offer it from our library */
   onShareWanted?: (card: import('../-chat.share').WantedCardInfo) => void;
+}
+
+/** chat.js's dev tag: a check and LEAD DEV or DEV, nothing for everyone else */
+export function DevBadge({ name, mod }: { name: string; mod?: 'inline' | 'lg' }) {
+  if (!isDev(name)) return null;
+  return (
+    <span
+      className={`chat-dev-badge${mod ? ` chat-dev-badge--${mod}` : ''}`}
+      title={devTitle(name)}
+    >
+      <span className="chat-dev-badge-check">✔</span> {isLeadDev(name) ? 'LEAD DEV' : 'DEV'}
+    </span>
+  );
 }
 
 export function Avatar({
@@ -594,6 +608,7 @@ export function ChatMessages(p: ChatMessagesProps) {
                     >
                       {it.user}
                     </button>
+                    <DevBadge name={it.user} />
                     {it.badge ? <span className="chat-user-badge">{it.badge}</span> : null}
                     {it.ext ? (
                       <span

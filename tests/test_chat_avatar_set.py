@@ -1,7 +1,8 @@
 """the chat avatar set: 1-99 cartoons, 100 reserved, 101-244 the games set.
 
-the count lives in two places, chat.js (what the picker shows and what a
-render accepts) and api/chat.py (what the server lets you save). if they
+the count lives in two places, the chat page (-chat.settings.ts AVATAR_COUNT:
+what the picker shows and what a render accepts; chat.js's copy left with its
+page code) and api/chat.py (what the server lets you save). if they
 drift the picker offers faces the server refuses, or the server accepts ids
 no client draws. every id also needs its file or the picker shows a broken
 image.
@@ -19,9 +20,10 @@ AVATAR_DIR = ROOT / "webui" / "static" / "avatar"
 
 
 def _js_count() -> int:
-    js = (ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
-    m = re.search(r"var CHAT_AVATARS = (\d+);", js)
-    assert m, "chat.js lost its CHAT_AVATARS constant"
+    ts = (ROOT / "webui" / "src" / "routes" / "chat" / "-chat.settings.ts").read_text(
+        encoding="utf-8")
+    m = re.search(r"export const AVATAR_COUNT = (\d+);", ts)
+    assert m, "the chat page lost its AVATAR_COUNT constant"
     return int(m.group(1))
 
 
