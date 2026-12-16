@@ -5,13 +5,19 @@ same pattern: one job at a time, a state dict the UI polls, and live progress
 over a socket event throttled to ~1/s (start/finish always emit so the UI
 flips state instantly). This is that pattern, once — each job module keeps its
 own public surface and delegates the concurrency/emit mechanics here.
+
+Every channel is listed (JobChannel.channels()) and stamps its run's start
+and finish, so the Activity view (core/activity, #2769) can show any of them
+without knowing them by name; on_start / on_finish are its hooks, set at
+startup, and a failing hook never touches the job.
 """
 
 from __future__ import annotations
 
 import threading
 import time
-from typing import Callable, Optional
+import weakref
+from typing import Callable, ClassVar, List, Optional
 
 from utils.logging_config import get_logger
 
@@ -21,13 +27,33 @@ logger = get_logger("video.collections.jobs")
 class JobChannel:
     """One background job's state + throttled socket progress."""
 
+    #: core/activity's hooks: a run started, a run finished (set at startup)
+    on_start: ClassVar[Optional[Callable[["JobChannel"], None]]] = None
+    on_finish: ClassVar[Optional[Callable[["JobChannel"], None]]] = None
+    _all: ClassVar["weakref.WeakSet[JobChannel]"] = weakref.WeakSet()
+
     def __init__(self, event: str, idle_fields: dict):
         self.event = event
         self._idle = dict(idle_fields)
-        self.job = {"running": False, "phase": "idle", **self._idle}
+        self.job = {"running": False, "phase": "idle", "started_at": None, "finished_at": None, **self._idle}
         self._lock = threading.Lock()
         self._emit: Optional[Callable] = None
         self._last_emit = 0.0
+        JobChannel._all.add(self)
+
+    @classmethod
+    def channels(cls) -> List["JobChannel"]:
+        """every channel made so far, by event name"""
+        return sorted(cls._all, key=lambda c: c.event)
+
+    def _hook(self, name: str) -> None:
+        fn = getattr(JobChannel, name, None)
+        if fn is None:
+            return
+        try:
+            fn(self)
+        except Exception:   # noqa: BLE001 - the activity view never breaks a job
+            logger.debug("%s %s hook failed", self.event, name, exc_info=True)
 
     def set_emitter(self, fn) -> None:
         self._emit = fn
@@ -53,14 +79,18 @@ class JobChannel:
             if self.job["running"]:
                 return False
             self.job.update(running=True, phase="starting", **self._idle)
+            self.job.update(started_at=time.time(), finished_at=None)
             self.job.update(start_fields)
         self.emit(force=True)
+        self._hook("on_start")
         return True
 
     def release(self) -> None:
         """Mark not-running and emit the final state (call from finally)."""
         self.job["running"] = False
+        self.job["finished_at"] = time.time()
         self.emit(force=True)
+        self._hook("on_finish")
 
 
 __all__ = ["JobChannel"]

@@ -1,6 +1,7 @@
 import '@vitejs/plugin-react/preamble';
 import { createRoot } from 'react-dom/client';
 
+import { mountJobsActivityHost } from '@/features/activity/host';
 import { mountFeaturePickerHost } from '@/features/feature-picker/host';
 import { mountHelpHost } from '@/features/help/host';
 import { mountOnboardingHost } from '@/features/onboarding/host';
@@ -95,6 +96,8 @@ mountPersonEditorHost();
 mountSettingsHost();
 // the server activity drawer (#2155: the shell opens it for admins only)
 mountServerActivityHost();
+// the Activity drawer the bell opens (#2769): window.SoulSyncJobs
+mountJobsActivityHost();
 // the help sheet the ? button opens (scrap/help/PLAN.md): window.SoulSyncHelp
 mountHelpHost();
 void bootstrapApp();

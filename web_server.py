@@ -26202,6 +26202,42 @@ _configure_tasks_api(
 )
 app.register_blueprint(_create_tasks_blueprint())
 
+# the Activity view (#2769): every job system's running jobs and recent history
+# in one list, each read through its own adapter (core/activity/sources.py).
+# the nudge carries nothing: open views and the bell fetch their own list.
+from api.activity import create_blueprint as _create_activity_blueprint
+from core import activity as _activity
+from core.activity import sources as _activity_sources
+from core.activity.store import ActivityHistory as _ActivityHistory
+
+
+def _activity_games_library():
+    # never makes a games database for an install that has no games side
+    import api.games as _games_api
+    if _games_api._games_library is None:
+        from database.games_database import default_path as _games_db_path
+        if not os.path.exists(_games_db_path()):
+            return None
+    return _games_api.get_games_library()
+
+
+def _activity_nudge(owner):
+    socketio.emit('jobs:changed', {}, to=ADMIN_SOCKET_ROOM)
+    if owner is not None:
+        socketio.emit('jobs:changed', {}, to=f'member:{owner}')
+
+
+_activity_history = _ActivityHistory(lambda: get_database()._get_connection())
+_activity.configure(emit=_activity_nudge, recorder=_activity_history.record,
+                    history_reader=_activity_history.since)
+_activity_sources.install(
+    games_library=_activity_games_library,
+    repair_worker=lambda: repair_worker,
+    database=get_database,
+    scan_manager=lambda: web_scan_manager,
+)
+app.register_blueprint(_create_activity_blueprint())
+
 # Download cooldowns for streaming sources (#2414): the status and the cancel
 # of a waiting track (api/source_cooldowns.py), and what a waiting track's
 # retry needs to start as a batch (core/downloads/source_waits.py).

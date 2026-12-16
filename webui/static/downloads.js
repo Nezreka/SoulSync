@@ -4672,6 +4672,7 @@ window.addEventListener('ss:webui-profile-context-changed', function () {
 });
 
 function _notifResetForProfile() {
+    _activityJobs = { running: 0, jobs: [] };
     _notifState.history = [];
     _notifState.unreadCount = 0;
     _notifState.pending = [];
@@ -4747,6 +4748,7 @@ const _notifGlyphs = {
     down: _NOTIF_SVG('<path d="M12 4v12M7 11l5 5 5-5M5 20h14"/>'),
     clock: _NOTIF_SVG('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
     chip: _NOTIF_SVG('<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>'),
+    jobs: _NOTIF_SVG('<path d="M4 6h10M4 12h16M4 18h7"/><circle cx="18" cy="6" r="2"/><circle cx="15" cy="18" r="2"/>'),
 };
 // what each kind is called where a symbol alone would not say it
 const _NOTIF_KIND_LABEL = { success: 'Done', error: 'Problem', warning: 'Warning', info: 'Info' };
@@ -5416,7 +5418,7 @@ function _adminTasksActive() {
 
 function _updateOverlayBell() {
     const btn = document.getElementById('notif-bell-btn');
-    if (btn) btn.classList.toggle('notif-bell-working', _adminTasksActive() || _musicTasksActive());
+    if (btn) btn.classList.toggle('notif-bell-working', _adminTasksActive() || _musicTasksActive() || _activityTasksActive());
     _ensureTaskPolling();
 }
 
@@ -5425,7 +5427,7 @@ function _updateOverlayBell() {
 // strand an Active card in its last "running" state. Stops itself when idle.
 let _taskPollTimer = null;
 function _ensureTaskPolling() {
-    const active = _adminTasksActive() || _musicTasksActive();
+    const active = _adminTasksActive() || _musicTasksActive() || _activityTasksActive();
     if (active && !_taskPollTimer) {
         _taskPollTimer = setInterval(_seedNotifTasks, 12000);
     } else if (!active && _taskPollTimer) {
@@ -5903,6 +5905,77 @@ function toggleNotifPanel() {
     }
 }
 
+// ── the Activity view (#2769) ───────────────────────────────────────────────
+// every job system's running jobs, in one list (/api/jobs, core/activity):
+// a member's own, an admin's every one. the bell glows while any runs, counts
+// them on its Activity button, and pins a card for the ones it has no card of
+// its own for (indexing a games collection, syncing catalogs, the backup
+// download, the library upgrade). the button and "See all" open the Activity
+// drawer (src/features/activity), which shows them all with their history.
+// a page load reads the list once, so a job started before a refresh lights
+// the bell again; the server's 'jobs:changed' nudge (core.js) reads it again.
+const _ACTIVITY_PINNED = ['games', 'backup', 'library-upgrade'];
+let _activityJobs = { running: 0, jobs: [] };
+let _activitySeedTimer = null;
+let _activityAsk = 0;
+
+function _activityTasksActive() {
+    return (_activityJobs.running || 0) > 0;
+}
+
+function _activityButtonTitle() {
+    const n = _activityJobs.running || 0;
+    return n ? `Activity: ${n} ${n === 1 ? 'job' : 'jobs'} running` : 'Activity: running jobs and recent history';
+}
+
+function _activitySaw(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    const jobs = Array.isArray(payload.active) ? payload.active : [];
+    _activityJobs = { running: Number(payload.running) || jobs.length, jobs };
+    const bell = document.getElementById('notif-bell-btn');
+    if (bell) bell.title = _activityJobs.running ? `Notifications · ${_activityButtonTitle().replace('Activity: ', '')}` : 'Notifications';
+    const btn = document.querySelector('#notif-panel [data-notif-jobs]');
+    if (btn) { btn.title = _activityButtonTitle(); btn.setAttribute('aria-label', _activityButtonTitle()); }
+    _updateOverlayBell();
+    _patchOverlayActive();
+}
+
+// several nudges in a row (a job's start, its first checkpoint) read once
+function _seedActivityJobs() {
+    if (_activitySeedTimer) return;
+    _activitySeedTimer = setTimeout(() => {
+        _activitySeedTimer = null;
+        const ask = ++_activityAsk;
+        fetch('/api/jobs?history=0', { headers: { Accept: 'application/json' } })
+            .then(r => (r.ok ? r.json() : null))
+            .then(d => { if (d && ask === _activityAsk) _activitySaw(d); })
+            .catch(() => {});
+    }, 250);
+}
+
+function _activityActiveHTML() {
+    return (_activityJobs.jobs || []).filter(j => _ACTIVITY_PINNED.includes(j.source)).map(j => {
+        const p = j.progress;
+        const pct = p && p.total ? (Number(p.done) / Number(p.total)) * 100 : null;
+        const bits = [j.phase, j.scope].filter(Boolean).map(_escToast);
+        if (p && p.total && p.unit !== 'bytes' && p.unit !== '%') {
+            bits.push(`${Math.round(p.done).toLocaleString()} / ${Math.round(p.total).toLocaleString()} ${_escToast(p.unit || '')}`.trim());
+        }
+        const cls = j.state === 'paused' || j.state === 'interrupted' ? 'done' : '';
+        return _taskCardHTML(j.title || j.type, pct, bits.join(' · ') || _escToast(j.type),
+            cls, '<button type="button" class="notif-active-link" onclick="_openJobsActivity()">Open Activity</button>');
+    }).join('');
+}
+
+function _openJobsActivity(tab) {
+    _closeNotifPanel();
+    if (window.SoulSyncJobs) window.SoulSyncJobs.open(tab);
+}
+
+window.SoulSyncJobsBell = { saw: _activitySaw };
+window.addEventListener('ss:jobs-changed', _seedActivityJobs);
+window.addEventListener('ss:webui-profile-context-changed', _seedActivityJobs);
+
 // ── running now ──────────────────────────────────────────────────────────────
 // Every long job pins a row here. Three show; the rest fold under one line, so
 // a busy night does not push the notes off the panel.
@@ -5911,6 +5984,7 @@ const _NOTIF_JOBS_SHOWN = 3;
 // what Running now asks the server for. a member asks for their own things
 // only: the server's jobs answer an admin alone (#2170)
 function _seedNotifTasks() {
+    _seedActivityJobs();
     _seedMusicAutomationTask();
     _seedMusicDownloadTask();
     _seedLastfmImportTask();
@@ -5927,7 +6001,7 @@ function _seedNotifTasks() {
 function _renderActiveHost() {
     const host = document.querySelector('#notif-panel [data-notif-active-host]');
     if (!host) return;
-    const cards = _musicActiveHTML() + (_notifViewerIsAdmin()
+    const cards = _musicActiveHTML() + _activityActiveHTML() + (_notifViewerIsAdmin()
         ? _overlayActiveHTML() + _colSyncActiveHTML() + _colArtActiveHTML() + _videoBulkActiveHTML()
         : '');
     const scratch = document.createElement('div');
@@ -5937,7 +6011,8 @@ function _renderActiveHost() {
     const open = !!_notifState.jobsOpen;
     const extra = Math.max(0, jobs.length - _NOTIF_JOBS_SHOWN);
     jobs.forEach((job, i) => { if (!open && i >= _NOTIF_JOBS_SHOWN) job.classList.add('notif-active--folded'); });
-    host.innerHTML = `<div class="notif-section"><span>Running now</span><b>${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'}</b></div>`
+    host.innerHTML = `<div class="notif-section"><span>Running now</span><b>${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'}</b>`
+        + `<button type="button" class="notif-active-link" onclick="_openJobsActivity()">See all</button></div>`
         + jobs.map(j => j.outerHTML).join('')
         + (extra ? `<button type="button" class="notif-active-more" onclick="_toggleNotifJobs()">${open ? 'Show fewer' : `and ${extra} more running`}</button>` : '');
 }
@@ -6154,6 +6229,7 @@ function _openNotifPanel() {
         <div class="notif-panel-header">
             <span class="notif-panel-title">Notifications</span>
             <span class="notif-health" data-notif-health>${_notifHealthHTML()}</span>
+            <button class="notif-icon-btn" type="button" data-notif-jobs onclick="_openJobsActivity()" title="${_activityButtonTitle()}" aria-label="${_activityButtonTitle()}">${_notifGlyphs.jobs}</button>
             <button class="notif-icon-btn" type="button" onclick="_openNotifHistory()" title="History" aria-label="History">${_notifGlyphs.history}</button>
             <button class="notif-icon-btn" type="button" data-notif-clear onclick="_clearNotifHistory()" title="Clear this list" aria-label="Clear this list">${_notifGlyphs.clear}</button>
         </div>

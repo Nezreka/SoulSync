@@ -1123,6 +1123,9 @@ function initializeWebSocket() {
     socket.on('collections:sync', (data) => { if (typeof updateCollectionSyncTask === 'function') updateCollectionSyncTask(data); });
     socket.on('collections:artwork', (data) => { if (typeof updateCollectionArtTask === 'function') updateCollectionArtTask(data); });
     socket.on('video:bulk', (data) => { if (typeof updateVideoBulkTask === 'function') updateVideoBulkTask(data); });
+    // a job started, changed or finished somewhere (#2769): the bell and an
+    // open Activity drawer read their own list again; the nudge carries nothing
+    socket.on('jobs:changed', () => { window.dispatchEvent(new CustomEvent('ss:jobs-changed')); });
     // the video tools page is React now (/tools?media=video): hand the frame
     // over the same ss: seam the music maintenance hero listens on.
     socket.on('video:repair:progress', (data) => { window.dispatchEvent(new CustomEvent('ss:video-repair-progress', { detail: data })); });
