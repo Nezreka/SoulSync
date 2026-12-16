@@ -47,6 +47,8 @@ i18next.use(initReactI18next).init({
   pluralSeparator: '_',
   interpolation: { escapeValue: false }, // React escapes for us
   returnNull: false,
+  // i18next logs an ad for its hosted service to every visitor's console
+  showSupportNotice: false,
 });
 
 /** Key lookup for code outside React (legacy shell modules, event handlers). */
