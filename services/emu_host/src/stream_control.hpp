@@ -173,10 +173,13 @@ private:
  *          everyday loss is repaired by NACK and isn't the bitrate's fault)
  *   cut    x(1 - loss/2) on >10% loss in one report or >5% two in a row;
  *          on a round trip past max(1.5x base, base + 30 ms) two reports
- *          running and still rising (a queue building), or four running (a
- *          queue standing full: a link sent exactly what it carries), to
- *          0.85x of what the receiver got (its received kbps: the link's
- *          real size), at most 0.85x the target
+ *          running and still rising (a queue building): 0.85x; or four
+ *          running (a queue standing full: a link sent exactly what it
+ *          carries): to 0.85x of what the receiver got (its received kbps:
+ *          the link's real size), at most 0.85x the target. a standing queue only cuts
+ *          when the receiver got 70% of what was sent: high for four reports
+ *          with far less arriving is a new path (wifi to LTE), and the round
+ *          trip's base starts again there instead of sliding to the floor
  *   climb  after 2 clean reports: x1.5 a second back to 85% of last_good (the
  *          rate before this episode's first cut), +8% a second to last_good,
  *          then +8% per 2 s probing past it to the ceiling. with no last_good
@@ -201,6 +204,22 @@ public:
         clean_ = 0;
     }
 
+    // a new peer: what was learnt about the last one's link (its round
+    // trip, a queue, an episode) says nothing about this one
+    void reset_link() {
+        rtts_.clear();
+        high_run_ = 0;
+        standing_ = false;
+        prev_high_ = false;
+        prev_rtt_ = 0.0;
+        prev_loss_ = 0.0;
+        clean_ = 0;
+        last_good_ = 0;
+        in_episode_ = false;
+        raised_in_episode_ = false;
+        reached_good_at_ = -100.0;
+    }
+
     // start below the ceiling with nothing known (a cold climb from here)
     void start_at(int kbps) {
         target_ = std::clamp(kbps, floor_, ceiling_);
@@ -209,17 +228,31 @@ public:
     }
 
     // a receiver report: packets lost since the last one (%), the round trip
-    // (ms; 0 unknown), and the video it received (kbps; 0 unknown). returns
-    // the new target, or 0 if unchanged
-    int on_report(double loss_pct, double rtt_ms, double now_s, double recv_kbps = 0.0) {
+    // (ms; 0 unknown), the video it received (kbps; 0 unknown) and what the
+    // encoder sends now (kbps; 0: the target). returns the new target, or 0
+    // if unchanged
+    int on_report(double loss_pct, double rtt_ms, double now_s, double recv_kbps = 0.0, double applied_kbps = 0.0) {
+        if (applied_kbps <= 0) applied_kbps = target_;
         bool high = false, rtt_trigger = false;
+        standing_ = false;
         if (rtt_ms > 0) {
             rtts_.push_back(rtt_ms);
             if (rtts_.size() > 30) rtts_.pop_front();
             double base = *std::min_element(rtts_.begin(), rtts_.end());
             high = rtt_ms > std::max(base * 1.5, base + 30.0);
             high_run_ = high ? high_run_ + 1 : 0;
-            rtt_trigger = (high && prev_high_ && rtt_ms > prev_rtt_) || high_run_ >= 4;
+            bool rising = high && prev_high_ && rtt_ms > prev_rtt_;
+            bool standing = high_run_ >= 4;
+            if (standing && !rising && recv_kbps > 0 && recv_kbps < applied_kbps * 0.7) {
+                // high and flat with far less arriving than sent: not a queue
+                // this rate built, a new path. its round trip is the base now
+                rtts_.assign(1, rtt_ms);
+                high_run_ = 0;
+                high = false;
+                standing = false;
+            }
+            rtt_trigger = rising || standing;
+            standing_ = standing;
             prev_high_ = high;
             prev_rtt_ = rtt_ms;
         }
@@ -234,7 +267,7 @@ public:
             if (rtt_trigger) factor = std::min(factor, 0.85);
             int next = std::max(floor_, static_cast<int>(target_ * factor));
             // the link's real size: what got through
-            if (rtt_trigger && recv_kbps > 0) next = std::max(floor_, std::min(next, static_cast<int>(recv_kbps * 0.85)));
+            if (standing_ && recv_kbps > 0) next = std::max(floor_, std::min(next, static_cast<int>(recv_kbps * 0.85)));
             if (rtt_trigger) high_run_ = 0;
             if (in_episode_ && raised_in_episode_) {
                 // climbed back and failed again: the rate that just failed is
@@ -310,6 +343,7 @@ private:
     double prev_loss_ = 0.0;
     bool prev_high_ = false;
     int high_run_ = 0;
+    bool standing_ = false;
     double prev_rtt_ = 0.0;
     double last_cut_ = -100.0;
     double last_raise_ = -100.0;
@@ -349,10 +383,15 @@ public:
         return std::max(pick, current);
     }
 
-    // the new encoder bitrate, or 0 for no change now
+    // the new encoder bitrate, or 0 for no change now. raises wait out
+    // min_interval; a cut doesn't (a link that just shrank can't wait 2 s),
+    // only 0.5 s after the last cut at most
     int update(int target, double now_s) {
         int want = step_for(target, applied_);
-        if (want == applied_ || now_s - last_change_ < min_interval_) return 0;
+        if (want == applied_) return 0;
+        if (want > applied_ && now_s - last_change_ < min_interval_) return 0;
+        if (want < applied_ && now_s - last_down_ < std::min(0.5, min_interval_)) return 0;
+        if (want < applied_) last_down_ = now_s;
         applied_ = want;
         last_change_ = now_s;
         return applied_;
@@ -366,6 +405,7 @@ private:
     double min_interval_;
     int applied_;
     double last_change_ = -100.0;
+    double last_down_ = -100.0;
 };
 
 /* A thinner picture for a thin link: below `low` kbps for 3 s the stream
