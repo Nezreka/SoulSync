@@ -28736,19 +28736,12 @@ def _inject_shell_i18n():
     def t(key: str, **params) -> str:
         return _i18n_core.translate_in(tree, key, **params)
 
-    bundle = _i18n_core.for_client(language, config_dir=config_dir)
-    # `ensure_ascii=False` is worth it just here: escaped Cyrillic tripled the
-    # payload to 17 KB. The `tojson` filter escapes what could close the script
-    # tag, so those characters are escaped by hand instead.
-    bundle_json = json.dumps(bundle, ensure_ascii=False, separators=(",", ":"))
-    for raw, escaped in (("<", "\\u003c"), (">", "\\u003e"), ("&", "\\u0026"),
-                         ("\u2028", "\\u2028"), ("\u2029", "\\u2029")):
-        bundle_json = bundle_json.replace(raw, escaped)
+    # built once per look at the pack folders, not per page: see page_bundle_json
+    bundle_json = _i18n_core.page_bundle_json(language, config_dir=config_dir)
 
     return {
         "t": t,
         "shell_lang": language,
-        "i18n_bundle": bundle,
         "i18n_bundle_json": bundle_json,
     }
 

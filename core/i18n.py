@@ -21,6 +21,7 @@ import json
 import os
 import re
 import threading
+import time
 from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
@@ -44,6 +45,14 @@ BUILTIN_ROOT = _REPO_ROOT / "webui" / "src" / "i18n" / "locales"
 # but a same-size write with a coarse mtime is not, and that would serve stale text.
 _cache: Dict[tuple, Any] = {}
 _cache_lock = threading.Lock()
+
+# a page load trusts the last look at the pack folders for this long. inside the
+# window it touches no file at all; past it one walk of the two roots notices a
+# pack someone dropped in or edited by hand. uploads, removals and resets call
+# invalidate(), so those show on the next load either way.
+RESCAN_SECONDS = 5.0
+_clock = time.monotonic
+_disk: Dict[str, tuple] = {}            # config dir -> (checked_at, snapshot)
 
 
 def _config_root(config_dir: Optional[Path]) -> Path:
@@ -107,15 +116,67 @@ def normalise_tag(requested: Optional[str]) -> Optional[str]:
     return "-".join(out)
 
 
+def _scan_root(root: Path) -> tuple:
+    """Every catalog file under one root: (relative parts, mtime_ns, size).
+
+    Languages sit one level down (`ru/nav.json`), personal packs three
+    (`profiles/<id>/ru/nav.json`); nothing deeper is a catalog."""
+    found: list = []
+    try:
+        for top, dirs, files in os.walk(root):
+            rel = Path(top).relative_to(root).parts
+            if len(rel) >= 3:
+                dirs[:] = []
+            for name in files:
+                if not name.endswith(".json"):
+                    continue
+                try:
+                    stat = os.stat(os.path.join(top, name))
+                except OSError:
+                    continue
+                found.append((rel + (name,), stat.st_mtime_ns, stat.st_size))
+    except OSError:
+        return ()
+    return tuple(sorted(found))
+
+
+def _disk_snapshot(config_dir: Optional[Path]) -> tuple:
+    """What the pack folders hold, rescanned at most every RESCAN_SECONDS.
+
+    Every cache below is keyed on this, so a page load inside the window costs
+    no syscalls, and a file whose mtime or size changed is a new key after it."""
+    key = str(config_dir) if config_dir else ""
+    now = _clock()
+    with _cache_lock:
+        hit = _disk.get(key)
+    if hit is not None and now - hit[0] < RESCAN_SECONDS:
+        return hit[1]
+    snapshot = (_scan_root(BUILTIN_ROOT), _scan_root(instance_root(config_dir)))
+    with _cache_lock:
+        _disk[key] = (now, snapshot)
+    return snapshot
+
+
+def _languages_in(files: tuple) -> set:
+    return {parts[0] for parts, _m, _s in files
+            if len(parts) == 2 and not parts[0].startswith(".") and parts[0] != "profiles"}
+
+
 def pack_languages(config_dir: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
     """Every language on disk, with where it came from and how complete it is.
 
     The browser shows this list, so a pack someone dropped into
     ``config/i18n/`` appears without a restart and without a code change.
     """
-    builtin = {p.name for p in BUILTIN_ROOT.iterdir() if p.is_dir()} if BUILTIN_ROOT.is_dir() else set()
-    instance = instance_root(config_dir)
-    packs = {p.name for p in instance.iterdir() if p.is_dir() and not p.name.startswith(".")} if instance.is_dir() else set()
+    snapshot = _disk_snapshot(config_dir)
+    return copy.deepcopy(_pack_languages_cached(str(config_dir) if config_dir else "", snapshot))
+
+
+@lru_cache(maxsize=8)
+def _pack_languages_cached(config_dir_key: str, snapshot: tuple) -> Dict[str, Dict[str, Any]]:
+    config_dir = Path(config_dir_key) if config_dir_key else None
+    builtin = _languages_in(snapshot[0])
+    packs = _languages_in(snapshot[1])
 
     out: Dict[str, Dict[str, Any]] = {}
     for lang in available_languages(config_dir):
@@ -183,10 +244,9 @@ def remove_language(lang: str, config_dir: Optional[Path] = None) -> Dict[str, A
 
 def namespaces() -> list[str]:
     """Namespaces are whatever the source locale ships — the source locale defines the contract."""
-    root = BUILTIN_ROOT / SOURCE_LANGUAGE
-    if not root.is_dir():
-        return []
-    return sorted(p.stem for p in root.glob("*.json"))
+    builtin = _disk_snapshot(None)[0]
+    return sorted(parts[1][:-len(".json")] for parts, _m, _s in builtin
+                  if len(parts) == 2 and parts[0] == SOURCE_LANGUAGE)
 
 
 def available_languages(config_dir: Optional[Path] = None) -> list[str]:
@@ -195,16 +255,8 @@ def available_languages(config_dir: Optional[Path] = None) -> list[str]:
     `profiles/` lives next to the language directories and is not one; without
     the guard it shows up in the picker as a language called "profiles".
     """
-    langs = {SOURCE_LANGUAGE}
-    for root in (BUILTIN_ROOT, instance_root(config_dir)):
-        if not root.is_dir():
-            continue
-        for child in root.iterdir():
-            if not child.is_dir() or child.name.startswith(".") or child.name == "profiles":
-                continue
-            if any(child.glob("*.json")):
-                langs.add(child.name)
-    return sorted(langs)
+    builtin, instance = _disk_snapshot(config_dir)
+    return sorted({SOURCE_LANGUAGE} | _languages_in(builtin) | _languages_in(instance))
 
 
 def _deep_merge(base: Dict[str, Any], extra: Dict[str, Any]) -> Dict[str, Any]:
@@ -232,29 +284,19 @@ def _namespace_sources(lang: str, ns: str, profile_id: Optional[int], config_dir
 
 
 def _layer_stamp(lang: str, profile_id: Optional[int], config_dir: Optional[Path]) -> tuple:
-    """Identity of every layer file, one scandir per layer.
+    """Identity of every layer file for one language, from the disk snapshot.
 
     The merged tree is cached against this, so dropping a pack in or editing one
-    invalidates the cache without a restart — three syscalls per page, not one
-    stat per namespace per translate() call.
+    invalidates the cache without a restart, and a page load inside the rescan
+    window reads nothing from disk.
     """
-    roots = [BUILTIN_ROOT / lang, instance_root(config_dir) / lang]
-    if profile_id:
-        roots.append(personal_root(profile_id, config_dir) / lang)
-    stamp = []
-    for root in roots:
-        entries: list = []
-        try:
-            with os.scandir(root) as walk:
-                for entry in walk:
-                    if not entry.name.endswith(".json"):
-                        continue
-                    stat = entry.stat()
-                    entries.append((entry.name, stat.st_mtime_ns, stat.st_size))
-        except OSError:
-            entries = []
-        stamp.append((str(root), tuple(sorted(entries))))
-    return tuple(stamp)
+    builtin, instance = _disk_snapshot(config_dir)
+    mine = ("profiles", str(int(profile_id)), lang) if profile_id else None
+    return (
+        tuple(f for f in builtin if f[0][0] == lang and len(f[0]) == 2),
+        tuple(f for f in instance if (f[0][0] == lang and len(f[0]) == 2)
+              or (mine is not None and f[0][:3] == mine and len(f[0]) == 4)),
+    )
 
 
 def _frozen(tree: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -464,6 +506,35 @@ def resolve_language(requested: Optional[str], config_dir: Optional[Path] = None
 def for_client(lang: str, profile_id: Optional[int] = None,
                config_dir: Optional[Path] = None) -> Dict[str, Any]:
     """Payload the browser needs: one merged tree plus the resolved language."""
+    return json.loads(page_bundle_json(lang, profile_id, config_dir))
+
+
+def page_bundle_json(lang: str, profile_id: Optional[int] = None,
+                     config_dir: Optional[Path] = None) -> str:
+    """for_client as the JSON the page inlines, built once per disk snapshot.
+
+    Every page load used to rebuild it: list the languages, work out each pack's
+    coverage, copy the tree and serialise it, about a quarter second on a slow
+    mount. Unescaped UTF-8 (escaped Cyrillic tripled it), with what could close
+    the script tag escaped by hand, since `tojson` is not used for it."""
+    snapshot = _disk_snapshot(config_dir)
+    return _page_bundle_cached(lang, profile_id, str(config_dir) if config_dir else "", snapshot)
+
+
+@lru_cache(maxsize=16)
+def _page_bundle_cached(lang: str, profile_id: Optional[int], config_dir_key: str,
+                        snapshot: tuple) -> str:
+    config_dir = Path(config_dir_key) if config_dir_key else None
+    text = json.dumps(_build_client(lang, profile_id, config_dir),
+                      ensure_ascii=False, separators=(",", ":"))
+    for raw, escaped in (("<", "\\u003c"), (">", "\\u003e"), ("&", "\\u0026"),
+                         ("\u2028", "\\u2028"), ("\u2029", "\\u2029")):
+        text = text.replace(raw, escaped)
+    return text
+
+
+def _build_client(lang: str, profile_id: Optional[int],
+                  config_dir: Optional[Path]) -> Dict[str, Any]:
     resolved = resolve_language(lang, config_dir)
     return {
         "language": resolved,
@@ -519,7 +590,10 @@ def invalidate() -> None:
     """
     with _cache_lock:
         _cache.clear()
+        _disk.clear()
     _catalog_cached.cache_clear()
+    _pack_languages_cached.cache_clear()
+    _page_bundle_cached.cache_clear()
     _merged_cached.cache_clear()
     _catalog_view.cache_clear()
     _merged_view.cache_clear()
