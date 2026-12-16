@@ -4209,6 +4209,35 @@ def screensaver_embed():
     return response
 
 
+@app.route('/static/screensaver/roku/<path:rel>')
+@public
+@device_playback
+def screensaver_roku_pack(rel):
+    """Soul City's pack for the TV apps (the Roku app, the Shield's native
+    saver): the art they draw it with, at stable urls. The Docker image has it
+    built in; a source install downloads the one CI built for its own source,
+    in the background, the first time an app asks (core/screensaver/roku_pack.py).
+    Until it's in, every file answers 503 with what's happening"""
+    from core.screensaver import roku_pack
+    folder, state = roku_pack.locate(rel)
+    if folder is None:
+        if state['status'] == 'failed':
+            words = state.get('error') or "Soul City couldn't be fetched. It'll be tried again in a while."
+        else:
+            words = 'Soul City is on its way to this server. It will be ready in a minute or two.'
+        response = jsonify({'status': state['status'], 'error': words})
+        response.status_code = 503
+        response.headers['Retry-After'] = '30'
+        response.headers['Cache-Control'] = 'no-store'
+        return response
+    # the index and the manifest change with the pack; the art under them is
+    # named once per pack and can be kept a while
+    fresh = rel in ('city.json', roku_pack.MANIFEST)
+    response = send_from_directory(folder, rel, max_age=0 if fresh else 3600)
+    response.headers['X-Soul-City-Pack'] = state['status']
+    return response
+
+
 @app.route('/sw.js')
 @public
 def service_worker():

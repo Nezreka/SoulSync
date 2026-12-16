@@ -1,15 +1,45 @@
 # SoulSync WebUI Dockerfile
 # Multi-architecture support for AMD64 and ARM64
 
-FROM --platform=$BUILDPLATFORM node:24-slim AS webui-builder
+# webui's packages alone, so the Soul City bake below takes its node_modules
+# from right after npm ci, not after the build (a webui change doesn't wait on
+# or rebuild the bake)
+FROM --platform=$BUILDPLATFORM node:24-slim AS webui-deps
 
 WORKDIR /app/webui
 
 COPY webui/package.json webui/package-lock.json ./
 RUN npm ci
 
+FROM webui-deps AS webui-builder
+
 COPY webui/ ./
 RUN npm run build
+
+# Stage 1a: Soul City's pack for the TV apps (core/screensaver/roku_pack.py,
+# docs/screensaver-rendering.md "The TV apps' pack"). The bake draws the web's
+# own renderer in a headless browser, so it runs in the Playwright image CI
+# uses (its browsers match webui's @playwright/test), on the build platform
+# only: the pack is the same for every arch. Only the pack's inputs are copied,
+# so the layer cache keeps the pack until the city itself changes. Built in,
+# Docker users never download it.
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/playwright:v1.59.1-jammy AS roku-city-bake
+WORKDIR /src
+COPY --from=webui-deps /app/webui/node_modules webui/node_modules
+COPY webui/src/routes/player/-ui/screensaver/ webui/src/routes/player/-ui/screensaver/
+COPY webui/static/screensaver/ webui/static/screensaver/
+COPY scripts/screensaver_pack/ scripts/screensaver_pack/
+RUN node scripts/screensaver_pack/bake_world.mjs /src /bake
+
+FROM --platform=$BUILDPLATFORM python:3.11-slim AS roku-city-pack
+RUN pip install --no-cache-dir Pillow==12.2.0 numpy==2.2.6
+WORKDIR /src
+COPY core/screensaver/roku_pack.py core/screensaver/roku_pack.py
+COPY webui/src/routes/player/-ui/screensaver/ webui/src/routes/player/-ui/screensaver/
+COPY webui/static/screensaver/ webui/static/screensaver/
+COPY scripts/screensaver_pack/ scripts/screensaver_pack/
+COPY --from=roku-city-bake /bake /bake
+RUN python scripts/screensaver_pack/pack.py /src /bake /pack
 
 # Stage 1b: Native Emulator Host Sidecar (soulsync-emu-host — docs/design-games.md §6)
 # Runs in parallel with webui-builder and Python builder; builds pinned libdatachannel
@@ -260,6 +290,7 @@ ENV SOULSYNC_COMMIT_SHA=${COMMIT_SHA}
 # 2026-05-08 — see the .dockerignore comment for the same incident.
 COPY --chown=soulsync:soulsync . .
 COPY --chown=soulsync:soulsync --from=webui-builder /app/webui/static/dist /app/webui/static/dist
+COPY --chown=soulsync:soulsync --from=roku-city-pack /pack /app/webui/static/screensaver/roku
 
 # .br and .gz copies of every web UI text file (js, css, svg, json...), at max
 # compression: the server sends them to browsers that take them, so the first
