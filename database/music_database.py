@@ -26792,6 +26792,10 @@ class MusicDatabase:
         try:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
+                # counted before the write: inside it, on a busy disk, the
+                # COUNT held the write lock for 15 s
+                cursor.execute("SELECT COUNT(*) FROM quarantine_source_blocks")
+                total = cursor.fetchone()[0]
                 cursor.execute("""
                     INSERT OR IGNORE INTO quarantine_source_blocks
                         (username, filename, trigger, expected_artist, expected_track)
@@ -26799,18 +26803,15 @@ class MusicDatabase:
                 """, (str(username), str(filename), str(trigger or 'unknown'),
                       str(expected_artist or ''), str(expected_track or '')))
                 inserted = cursor.rowcount > 0
-                if inserted:
-                    cursor.execute("SELECT COUNT(*) FROM quarantine_source_blocks")
-                    total = cursor.fetchone()[0]
-                    if total > self.QUARANTINE_BLOCK_CAP:
-                        cursor.execute("""
-                            DELETE FROM quarantine_source_blocks
-                            WHERE id IN (
-                                SELECT id FROM quarantine_source_blocks
-                                ORDER BY created_at ASC, id ASC
-                                LIMIT ?
-                            )
-                        """, (total - self.QUARANTINE_BLOCK_CAP,))
+                if inserted and total + 1 > self.QUARANTINE_BLOCK_CAP:
+                    cursor.execute("""
+                        DELETE FROM quarantine_source_blocks
+                        WHERE id IN (
+                            SELECT id FROM quarantine_source_blocks
+                            ORDER BY created_at ASC, id ASC
+                            LIMIT ?
+                        )
+                    """, (total + 1 - self.QUARANTINE_BLOCK_CAP,))
                 conn.commit()
                 return inserted
         except Exception as e:
