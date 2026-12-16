@@ -51,13 +51,17 @@ _BOX_SET_TRACK_MULTIPLE = 4.5
 # to a fixpoint so stacked qualifiers ("30th Anniversary Super Deluxe")
 # all come off.
 _EDITION_QUALIFIER_PATTERNS = [
-    r"\b\d+(?:st|nd|rd|th)\s+anniversary\s+super\s+deluxe(?:\s+edition)?\b",
-    r"\b\d+(?:st|nd|rd|th)\s+anniversary(?:\s+edition)?\b",
-    r"\banniversary(?:\s+edition)?\b",
-    r"\bsuper\s+deluxe(?:\s+edition)?\b",
-    r"\bdeluxe(?:\s+edition)?\b",
-    r"\bexpanded(?:\s+edition)?\b",
-    r"\bremaster(?:ed)?(?:\s+\d{4})?\b",
+    r"\b\d+(?:st|nd|rd|th)\s+anniversary\s+super\s+deluxe(?:\s+(?:edition|version))?\b",
+    r"\b\d+(?:st|nd|rd|th)\s+anniversary(?:\s+(?:edition|version))?\b",
+    r"\banniversary(?:\s+(?:edition|version))?\b",
+    r"\bsuper\s+deluxe(?:\s+(?:edition|version))?\b",
+    r"\bdeluxe(?:\s+(?:edition|version))?\b",
+    r"\bexpanded(?:\s+(?:edition|version))?\b",
+    # a year before "Remaster" only right after a bracket or a spaced dash
+    # ("(2019 Remaster)", "- 2011 Remastered Version"), so a year that is
+    # part of the title ("1999 Remastered", "1975-1985 Remastered") stays
+    r"(?:(?<=[(\[{])|(?<=\s[-\u2013\u2014]))\s*\d{4}\s+remaster(?:ed)?(?:\s+(?:edition|version))?\b",
+    r"\bremaster(?:ed)?(?:\s+\d{4})?(?:\s+(?:edition|version))?\b",
     r"\bspecial\s+edition\b",
     r"\bcollector'?s\s+edition\b",
     r"\bdefinitive(?:\s+edition)?\b",
@@ -96,8 +100,8 @@ def edition_group_key(album_name: str) -> str:
         key = _EMPTY_BRACKETS_RE.sub(" ", key)
     key = re.sub(r"\s+", " ", key).strip()
     # Drop a trailing bare dash left behind by qualifier removal
-    # ("Album - Remastered 2011" -> "Album -" -> "Album").
-    key = re.sub(r"\s*-\s*$", "", key).strip()
+    # ("Album - Remastered 2011" -> "Album -" -> "Album"), en/em dash too.
+    key = re.sub(r"\s*[-\u2013\u2014]\s*$", "", key).strip()
     key = key.lower()
     if not key:
         # The whole title was qualifiers (e.g. an album literally named
