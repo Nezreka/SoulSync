@@ -108,6 +108,43 @@ describe('people lists', () => {
 });
 
 describe('user card', () => {
+  it("a dev's card and DM wear the dev tag, as chat.js's did; nobody else's do", async () => {
+    const api = renderChat(
+      (() => {
+        const a = fakeApi();
+        a.room.mockResolvedValue({
+          room: 'SoulSync',
+          joined: true,
+          messages: [
+            ...msgs,
+            { username: 'ezra9', timestamp: '2026-12-08T10:03:00', message: 'shipped', rich: true },
+          ],
+          users: ['amy', 'bob', 'me', 'ezra9'].map((username) => ({ username })),
+          can_send: true,
+        });
+        a.conversation.mockResolvedValue({ username: 'ezra9', messages: [], can_send: true });
+        return a;
+      })(),
+    );
+    const plain = await openCard('amy');
+    expect(plain.querySelector('.chat-dev-badge')).toBeNull();
+    fireEvent.keyDown(plain, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: "amy's card" })).toBeNull());
+    const card = await openCard('ezra9');
+    const tag = card.querySelector('.chat-card-head .chat-dev-badge');
+    expect(tag?.className).toBe('chat-dev-badge chat-dev-badge--lg');
+    expect(tag?.textContent).toContain('DEV');
+    expect(tag?.textContent).not.toContain('LEAD');
+    fireEvent.click(within(card).getByRole('button', { name: 'Message' }));
+    await waitFor(() => expect(api.conversation).toHaveBeenCalledWith('ezra9'));
+    const head = await waitFor(() => {
+      const t = document.querySelector('.chat-head .chat-head-title');
+      expect(t?.textContent).toContain('ezra9');
+      return t!;
+    });
+    expect(head.querySelector('.chat-dev-badge')?.getAttribute('title')).toBe('SoulSync Developer');
+  });
+
   it('a name opens their card: presence, info, our history with them, the note', async () => {
     const api = renderChat();
     const card = await openCard('amy');

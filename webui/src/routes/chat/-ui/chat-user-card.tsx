@@ -5,6 +5,7 @@ import type { ChatUserCard as CardData } from '../-chat.api';
 import { chatApi, type ChatApi } from '../-chat.api';
 import { inList, nameHue, PEOPLE_LISTS, toggleInList, type PeopleList } from '../-chat.logic';
 import { store } from '../-use-chat';
+import { DevBadge } from './chat-messages';
 import { fmtBytes } from './chat-tools';
 
 // the user card chat.js opens on a name: presence and info from slskd, our
@@ -157,6 +158,7 @@ export function ChatUserCard({
             {name.charAt(0).toUpperCase()}
           </span>
           <span className="chat-card-name">{name}</span>
+          <DevBadge name={name} mod="lg" />
           {friend ? <span className="chat-friend-badge">⭐ Friend</span> : null}
         </div>
         <div className="chat-card-info">

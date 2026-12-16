@@ -1310,7 +1310,15 @@ export function ChatView(props: {
               <>
                 {state.view?.kind === 'pm' ? (
                   <>
-                    <span className="chat-head-title">{state.view.user}</span>
+                    <span className="chat-head-title">
+                      {state.view.user}
+                      <DevBadge name={state.view.user} />
+                      {friends.has(state.view.user) ? (
+                        <span className="chat-friend-badge" title="Friend">
+                          ⭐ Friend
+                        </span>
+                      ) : null}
+                    </span>
                     <span className="chat-head-sub">private message</span>
                     <div className={`chat-head-actions ${styles.headActions}`}>
                       <button
