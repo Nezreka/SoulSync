@@ -94,13 +94,16 @@ fs.writeFileSync(
 );
 
 // ── bundle it ─────────────────────────────────────────────────────────
-const { rolldown } = await import(pathToFileURL(path.join(webui, 'node_modules/rolldown/dist/index.mjs')).href);
+// SOULSYNC_NODE_MODULES points at another checkout's webui/node_modules
+// (a worktree without its own install)
+const modules = process.env.SOULSYNC_NODE_MODULES || path.join(webui, 'node_modules');
+const { rolldown } = await import(pathToFileURL(path.join(modules, 'rolldown/dist/index.mjs')).href);
 const bundle = await rolldown({ input: path.join(work, 'entry.ts') });
 await bundle.write({ file: path.join(work, 'bundle.js'), format: 'iife' });
 await bundle.close();
 
 // ── draw the tiles ────────────────────────────────────────────────────
-const { chromium } = await import(pathToFileURL(path.join(webui, 'node_modules/playwright/index.mjs')).href);
+const { chromium } = await import(pathToFileURL(path.join(modules, 'playwright/index.mjs')).href);
 // --disable-dev-shm-usage: a container's /dev/shm is 64 MB, too small for the canvas
 const browser = await chromium.launch({ args: ['--allow-file-access-from-files', '--disable-dev-shm-usage'] });
 const page = await (await browser.newContext({ viewport: { width: TILE, height: 1080 } })).newPage();

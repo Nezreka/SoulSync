@@ -52,7 +52,7 @@ node scripts/screensaver_pack/bake_world.mjs . /tmp/city-bake
 python scripts/screensaver_pack/pack.py . /tmp/city-bake webui/static/screensaver/roku
 ```
 
-A pack in `webui/static/screensaver/roku` is served as it is (gitignored).
+A pack in `webui/static/screensaver/roku` is served as it is (gitignored). In a checkout without its own `webui/node_modules` (a worktree), set `SOULSYNC_NODE_MODULES` to another checkout's `webui/node_modules`.
 
 ## Roku
 
