@@ -409,7 +409,7 @@ const WRITERS: Record<string, Writer> = {
       title: s.file || withoutPrefix(finding.title),
       sub: s.folder,
       problem: `This audio file is on disk but not in your library.${quality ? ` It is ${quality}.` : ''}`,
-      fix: `${verb} asks whether to send it to staging to be imported, or delete it.`,
+      fix: `${verb} asks whether to send it to staging to be imported, add it where it is from its own tags, or delete it.`,
     };
   },
 

@@ -49,6 +49,8 @@ Paste a Spotify, Apple Music, Deezer or MusicBrainz link (or a MusicBrainz id) i
             body: `
 Switch to the **Files** tab to query your configured download source directly. Instead of metadata-first results, you see the raw files available with full detail: format, bitrate, quality score, file size, uploader name, upload speed, and availability. A source chip row above the results lets you pick which configured source to search; with nothing picked, the search uses the orchestrator's default — your single source, or the first source in your hybrid chain.
 
+**YouTube on the Files tab.** Pick YouTube as the source and you get YouTube Music's catalog songs first, then the plain videos the catalog doesn't list: a live set, a session, a performance that only exists on someone's channel. Each video shows once. Or paste a YouTube video or playlist link into the box to see exactly that video. YouTube downloads are always audio only, and **Download** opens the usual chooser: as-is, matched to a release, or **Tag it yourself** (type the artist, title and album, and the file lands on that artist's page).
+
 ## Filters
 
 Narrow results by:

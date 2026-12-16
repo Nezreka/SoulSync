@@ -536,7 +536,44 @@ export function FindingDetail(props: FindingDetailProps) {
   return (
     <SaidAlready.Provider value={{ path, names }}>
       <FindingDetailBody {...props} />
+      {finding.finding_type === 'library_retag' &&
+      finding.status === 'pending' &&
+      props.onFixAction ? (
+        <UseFileTagsInstead finding={finding} onFixAction={props.onFixAction} />
+      ) : null}
     </SaidAlready.Provider>
+  );
+}
+
+/**
+ * #2794: Library Re-tag goes one way, library into the file. When the file is
+ * the one that's right (tagged in Picard), the Library takes the file's values
+ * instead. Nothing is written to the file.
+ */
+function UseFileTagsInstead({
+  finding,
+  onFixAction,
+}: {
+  finding: RepairFinding;
+  onFixAction: (finding: RepairFinding, action: string) => void;
+}) {
+  const go = async (event: React.MouseEvent) => {
+    event.stopPropagation();
+    const confirmed = await window.showConfirmDialog?.({
+      title: 'Use the file tags',
+      message:
+        "The Library takes this file's title, track and disc number, album, year and genre, saved as your own edits so enrichment doesn't put the old values back. The file is not changed. Artist names are left alone.",
+      confirmText: 'Use file tags',
+    });
+    if (confirmed) onFixAction(finding, 'use_file_tags');
+  };
+  return (
+    <div className="tag-history-actions">
+      <button className="repair-btn" type="button" onClick={(event) => void go(event)}>
+        Use file tags instead
+      </button>
+      <span className="tag-history-note">The file is right: the Library follows it.</span>
+    </div>
   );
 }
 

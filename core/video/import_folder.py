@@ -428,8 +428,12 @@ def import_entry(db, entry: Dict[str, Any], ident: Dict[str, Any], *,
             ctx["picked_by_user"] = True
         if scope == "episode":
             ctx.update({"season": ident["season"], "episode": ident["episode"]})
+        if ident.get("transfer") in ("keep", "move"):
+            # a manual import from a title's page said how the file goes in (#2793)
+            ctx["transfer"] = ident["transfer"]
+            ctx["via"] = "manual_import"
         src = (entry.get("main") or _main_file(entry.get("files") or [])) if scope != "series" else None
-        target = (target_for or _default_target_for)(
+        target = ident.get("target_dir") or (target_for or _default_target_for)(
             db, kind, {"media_id": ident["tmdb_id"], "media_source": "tmdb", "title": ident.get("title")})
         row = {
             "kind": kind, "title": ident.get("title"), "year": ident.get("year"),

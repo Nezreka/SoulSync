@@ -746,6 +746,8 @@ A re-point from the **Matches** list (or **Fix match** in the [library line](#vd
 
 On a TMDB page for something you own but SoulSync didn't recognise, **More → I have this** links it to your copy. An unmatched copy is re-identified as that title on the spot; a copy matched to a different title asks first.
 
+When the copy isn't in the library at all yet, the same dialog has **Locate the file** and **Import a file**. Locate lets you browse your video library folders (or paste a path as SoulSync sees it, which on Docker is the container's path), pick the file and, for a show, the season and episode. It's added as this title where it is: nothing is renamed, moved or copied, and a copy you already have stays beside it. Import takes a finished file from the import folder or a download folder and runs it through the importer as this title: your naming template, the library your rules pick (or one you choose), and the upgrade rules, so a file that isn't better than your copy is refused rather than written over. The original is kept by default (a hardlink where the disk allows, else a copy); pick Move to move it. Both show the file's quality, the copies you have and any problem before anything happens. On a library page the same two are under **More**.
+
 Episodes are treated as facts: a scan that no longer sees an episode **demotes** it to missing rather than deleting the row, so your history and watch state survive server hiccups.
 `
         },
@@ -772,7 +774,7 @@ A title with no profile of its own uses its kind's default: set **New movies use
 | Series type | For |
 |-------------|-----|
 | **Standard** | Regular season/episode shows |
-| **Daily** | Talk shows, soaps — date-based episodes |
+| **Daily** | Talk shows, soaps — date-based episodes. Searched by air date, also by the host's short name the scene uses (\`Jimmy Kimmel 2026.12.15\` for Jimmy Kimmel Live!, \`Seth Meyers\` for Late Night with Seth Meyers), and by id with the date where the indexer supports it. A release under the short name counts only with the exact air date |
 | **Anime** | Absolute numbering and anime-specific matching |
 
 Both the quality profile and series type ride the download pipeline for every future grab and upgrade of that title. See [Quality Profiles & Formats](#vdl-quality).
