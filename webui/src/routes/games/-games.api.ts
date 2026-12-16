@@ -471,12 +471,31 @@ export function fetchGamesDownloads(
   );
 }
 
-export async function retryGamesDownload(downloadId: number): Promise<{
+/** retry a failed download, or drop an active one's release and grab the
+ * next (its data is kept unless deleteFiles) */
+export async function retryGamesDownload(
+  downloadId: number,
+  opts: { deleteFiles?: boolean } = {},
+): Promise<{
   outcome: string;
   reason?: string;
   download: GamesDownloadItem | null;
 }> {
-  return readJson(apiClient.post(`games/downloads/${downloadId}/retry`, { json: {} }));
+  return readJson(
+    apiClient.post(`games/downloads/${downloadId}/retry`, {
+      json: opts.deleteFiles ? { delete_files: true } : {},
+    }),
+  );
+}
+
+/** a release given up on as stalled may be grabbed again */
+export async function allowGamesReleaseAgain(downloadId: number): Promise<{ allowed: boolean }> {
+  return readJson(apiClient.post(`games/downloads/${downloadId}/allow-again`, { json: {} }));
+}
+
+/** every release of a game given up on as stalled may be grabbed again */
+export async function clearGamesBlocklist(gameId: number): Promise<{ cleared: number }> {
+  return readJson(apiClient.post('games/downloads/blocklist/clear', { json: { game_id: gameId } }));
 }
 
 /** "Keep waiting": don't give up on this download as stalled for a while */

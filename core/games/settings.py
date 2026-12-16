@@ -93,7 +93,7 @@ _STALL_FIELDS = {
     "stall_metadata_minutes": (20, 0, 24 * 60, True),
     "stall_dead_minutes": (45, 0, 7 * 24 * 60, True),
     "stall_min_kbps": (1.0, 0.0, 100_000.0, False),
-    "stall_max_eta_days": (3.0, 0.0, 365.0, False),
+    "stall_max_eta_days": (0.0, 0.0, 365.0, False),
     "stall_max_attempts": (5, 0, 50, True),
 }
 

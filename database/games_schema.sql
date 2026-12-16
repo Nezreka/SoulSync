@@ -216,8 +216,12 @@ CREATE TABLE IF NOT EXISTS game_downloads (
     stall_snoozed_until REAL,
     -- 1: given up on as stalled. like a failed check, never grabbed again
     blocklisted         INTEGER NOT NULL DEFAULT 0,
-    -- which try of one search this is (the attempt cap)
-    attempt             INTEGER NOT NULL DEFAULT 1
+    -- which try of one search this is
+    attempt             INTEGER NOT NULL DEFAULT 1,
+    -- the last look (a longer gap is downtime, not stuck time) and what the
+    -- clock measures ('bytes' for a torrent, 'pct' for the rest)
+    last_checked_at     REAL,
+    clock_unit          TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_game_downloads_status ON game_downloads (status);

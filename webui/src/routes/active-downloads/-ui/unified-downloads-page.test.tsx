@@ -1,5 +1,5 @@
 import { createMemoryHistory } from '@tanstack/react-router';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -325,6 +325,7 @@ describe('the unified downloads page', () => {
       seeding_status: 'none',
       stall,
       attempt: 3,
+      blocklisted: status === 'failed',
       created_at: '2026-12-12T10:00:00Z',
       completed_at: null,
       updated_at: '2026-12-12T10:00:00Z',
@@ -377,15 +378,27 @@ describe('the unified downloads page', () => {
           },
         }),
       ),
-      http.post('/api/games/downloads/:id/retry', ({ params }) => {
-        hits.push(`retry ${String(params.id)}`);
+      http.post('/api/games/downloads/:id/retry', async ({ params, request }) => {
+        const body = (await request.json()) as { delete_files?: boolean };
+        hits.push(`retry ${String(params.id)}${body.delete_files ? ' delete' : ''}`);
         return HttpResponse.json({ outcome: 'retrying', reason: 'skipped', download: null });
+      }),
+      http.post('/api/games/downloads/:id/allow-again', ({ params }) => {
+        hits.push(`allow ${String(params.id)}`);
+        return HttpResponse.json({ allowed: true });
       }),
       http.post('/api/games/downloads/:id/keep-waiting', ({ params }) => {
         hits.push(`keep ${String(params.id)}`);
         return HttpResponse.json({ download: null });
       }),
     );
+    // the SoulSync confirm: no the first time, then yes
+    const answers = [false, true, true];
+    const asked: { message?: string; destructive?: boolean }[] = [];
+    window.showConfirmDialog = (opts) => {
+      asked.push(opts ?? {});
+      return Promise.resolve(answers.shift() ?? false);
+    };
     renderRoute('/active-downloads?media=games');
     expect(
       await screen.findByText('No peers for 32 min, trying another release in 13 min'),
@@ -398,14 +411,46 @@ describe('the unified downloads page', () => {
     const stuckRow = document.querySelector('[data-gdl-row="21"]') as HTMLElement;
     const queuedRow = document.querySelector('[data-gdl-row="22"]') as HTMLElement;
     expect(queuedRow.textContent).not.toContain('Try another');
+    const tryAnother = () =>
+      Array.from(stuckRow.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Try another'),
+      ) as HTMLButtonElement;
+    // asked first, and nothing happens on no
     await act(async () => {
-      (
-        Array.from(stuckRow.querySelectorAll('button')).find((b) =>
-          b.textContent?.includes('Try another'),
-        ) as HTMLButtonElement
-      ).click();
+      tryAnother().click();
+    });
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0].message).toContain('What it has downloaded stays on disk');
+    expect(asked[0].destructive).toBe(false);
+    expect(hits).toEqual([]);
+    // yes: dropped, its files kept
+    await act(async () => {
+      tryAnother().click();
     });
     await waitFor(() => expect(hits).toContain('retry 21'));
+    // the queued one only has it in its menu, behind the confirm, here with delete
+    await act(async () => {
+      fireEvent.click(queuedRow.querySelector('.dlc-more') as HTMLElement);
+    });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('menuitem', { name: 'Try another release and delete this one' }),
+      );
+    });
+    await waitFor(() => expect(hits).toContain('retry 22 delete'));
+    expect(asked[2].destructive).toBe(true);
+    // a release given up on can be allowed again
+    await act(async () => {
+      fireEvent.click(
+        (document.querySelector('[data-gdl-row="23"]') as HTMLElement).querySelector(
+          '.dlc-more',
+        ) as HTMLElement,
+      );
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Allow this release again' }));
+    });
+    await waitFor(() => expect(hits).toContain('allow 23'));
     // the drawer has keep waiting
     await act(async () => {
       stuckRow.click();
@@ -414,5 +459,6 @@ describe('the unified downloads page', () => {
       screen.getByRole('button', { name: 'Keep waiting' }).click();
     });
     await waitFor(() => expect(hits).toContain('keep 21'));
+    Reflect.deleteProperty(window, 'showConfirmDialog');
   });
 });

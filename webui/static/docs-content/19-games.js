@@ -50,17 +50,17 @@ SoulSync watches every download and moves on from one that's stuck. The clock is
 
 A **torrent** counts as stuck when, for its settings' time:
 - it never gets its metadata (a dead magnet): **20 minutes**
-- it has no seeds and no peers, the client calls it stalled, or it's too slow: **45 minutes**. Too slow is its **average** speed since it last moved properly: under **1 KB/s**, or slow enough to take more than **3 days**. A trickle of a few bytes doesn't keep a dead torrent alive.
+- it has no seeds and no peers (the client calling it stalled counts only then), or it's too slow: **45 minutes**. Too slow is its **average** speed since it last moved properly, under **1 KB/s**, so a trickle of a few bytes doesn't keep a dead torrent alive. A torrent with peers and data coming in faster than that is never given up on, however big it is. You can also set a longest time to finish (off by default; never for a full set).
 
-A torrent waiting in your client's own queue, or paused there, isn't stuck: the clock waits with it.
+A torrent waiting in your client's own queue, or paused there, isn't stuck: the clock waits with it. Time SoulSync isn't running (a restart, a reboot, a power cut) never counts, nothing is given up on in the first 10 minutes after SoulSync starts, and at most 3 in one go.
 
-A stuck torrent is removed from the client with its data (one you added yourself keeps its files), that release is **never grabbed again** for that game, and the next release is tried. After **5** stuck releases, the game goes back to the Wishlist saying **Waiting for a new release**, and the next scheduled search looks again.
+A stuck torrent is removed from the client, that release is **never grabbed again** for that game, and the next release is tried. Its data is deleted only when it was dead (no metadata or no peers) and nothing else uses it: a torrent you added yourself, one another game, music or video download shares, or a slow one keeps its files. After **5** stuck releases for a wish, the game goes back to the Wishlist saying **Waiting for a new release**, and the next scheduled search looks again.
 
 A Soulseek peer that leaves you queued for 30 minutes, or stops sending for 15, and a Usenet job with no progress for 2 hours, are stopped and the next release is tried the same way.
 
-On the Downloads page each one says where it stands, like **No peers for 32 min, trying another release in 13 min**, or **Stalled, tried 3 releases**. **Try another release now** drops it straight away; **Keep waiting** gives it another 6 hours. The times and the number of releases are in **Settings → Downloads → Games → Stuck downloads** (0 turns a rule off).
+On the Downloads page each one says where it stands, like **No peers for 32 min, trying another release in 13 min**, or **Stalled, tried 3 releases**. A stuck one has **Try another**, which asks first and keeps what it downloaded; any download's menu has **Try another release now** and **Try another release and delete this one**. **Keep waiting** gives it another 6 hours. A release given up on can be let back in from its menu: **Allow this release again**, or **Allow every blocked release of this game**. The times and the number of releases are in **Settings → Downloads → Games → Stuck downloads** (0 turns a rule off).
 
-Downloads that were already stuck before this was added are judged on the next check, from when the client added them.
+After the update that added this, nothing is given up on for an hour, and downloads already running start their clock then. A magnet that has had no metadata and not a byte since the client added it is judged from then.
 
 ## Wishlist and Watchlist
 

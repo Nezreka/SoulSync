@@ -687,15 +687,18 @@ def test_a_download_stuck_in_a_peers_queue_moves_on(tmp_path: Path, library: Gam
     clock = {"t": time.time()}
     acq._clock = lambda: clock["t"]
     acq.poll_active_downloads()                      # the clock starts
-    clock["t"] += 20 * 60
-    acq.poll_active_downloads()                      # 20 minutes queued: still waiting
+
+    def watch(minutes):                              # the monitor looks every few seconds
+        for _ in range(minutes):
+            clock["t"] += 60
+            acq.poll_active_downloads()
+    watch(20)                                        # 20 minutes queued: still waiting
     assert cancelled == [] and grabbed == ["soulseek:slow:beta.sfc"]
-    clock["t"] += 11 * 60
-    acq.poll_active_downloads()                      # 31 minutes: give up, try the next
+    watch(10)                                        # 30 minutes: give up, try the next
     assert cancelled == [("slow", "Beta Saga (Europe) (Rev 1).sfc")]
     assert grabbed[-1] == "soulseek:next:beta.sfc"
     stalled = [d for d in library.db.list_downloads() if d["ref_key"] == "soulseek:slow:beta.sfc"][0]
-    assert stalled["status"] == "failed" and "queue for 31 minutes" in stalled["error"]
+    assert stalled["status"] == "failed" and "queue for 30 minutes" in stalled["error"]
 
 
 def test_progress_is_never_a_stall(tmp_path: Path, library: GamesLibrary, monkeypatch) -> None:

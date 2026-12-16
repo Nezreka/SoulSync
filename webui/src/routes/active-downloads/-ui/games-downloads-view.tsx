@@ -18,6 +18,8 @@ import {
   cancelGamesDownload,
   clearFailedGamesDownloads,
   deleteGamesDownload,
+  allowGamesReleaseAgain,
+  clearGamesBlocklist,
   fetchGamesDownloads,
   keepWaitingGamesDownload,
   pollGamesDownloads,
@@ -118,6 +120,22 @@ function isChdmanMissing(row: GamesDownloadItem): boolean {
 /** stuck, not just held back by the client (its queue, paused by hand) */
 function isStuck(row: GamesDownloadItem): boolean {
   return Boolean(row.stall?.can_snooze) && ACTIVE_STATUSES.has(row.status);
+}
+
+/** the SoulSync confirm before a release is dropped: what happens, plainly */
+async function confirmSkip(row: GamesDownloadItem, deleteFiles: boolean): Promise<boolean> {
+  const what = row.release_title || 'This release';
+  const options = {
+    title: deleteFiles ? 'Try another release and delete this one?' : 'Try another release?',
+    message: deleteFiles
+      ? `${what} is removed from the download client with everything it has downloaded, and never grabbed again for ${row.game_name}. SoulSync then grabs the next release.`
+      : `${what} is removed from the download client and never grabbed again for ${row.game_name}. What it has downloaded stays on disk. SoulSync then grabs the next release.`,
+    confirmText: deleteFiles ? 'Try another and delete' : 'Try another',
+    cancelText: 'Keep this one',
+    destructive: deleteFiles,
+  };
+  if (typeof window.showConfirmDialog === 'function') return window.showConfirmDialog(options);
+  return window.confirm(options.message);
 }
 
 function downloadRowSub(row: GamesDownloadItem): { text: string; tone?: 'bad' | 'live' } {
@@ -393,7 +411,10 @@ function DownloadRow({
   open,
   onToggle,
   onRetry,
+  onSkip,
   onKeepWaiting,
+  onAllowAgain,
+  onClearBlocklist,
   onCancel,
   onDismiss,
 }: {
@@ -401,7 +422,11 @@ function DownloadRow({
   open: boolean;
   onToggle: (id: number) => void;
   onRetry: (id: number) => void;
+  /** drop an active download's release and grab the next (after the confirm) */
+  onSkip: (id: number, deleteFiles: boolean) => void;
   onKeepWaiting: (id: number) => void;
+  onAllowAgain: (id: number) => void;
+  onClearBlocklist: (gameId: number) => void;
   onCancel: (id: number) => void;
   onDismiss: (id: number) => void;
 }) {
@@ -411,9 +436,15 @@ function DownloadRow({
   const isFailed = row.status === 'hash_failed' || FAILED_STATUSES.has(row.status);
   const needsChdman = isChdmanMissing(row);
   const canRetry = row.status === 'failed' || row.status === 'hash_failed';
-  // an active download can always be swapped for another release
+  // any active download can be swapped for another release from the menu,
+  // behind the confirm; a stuck one gets it as a button
   const canSkip = row.status === 'queued' || row.status === 'downloading';
   const stuck = isStuck(row);
+  const askSkip = (deleteFiles: boolean) => {
+    void confirmSkip(row, deleteFiles).then((ok) => {
+      if (ok) onSkip(row.id, deleteFiles);
+    });
+  };
   const canKeepWaiting = stuck && !row.stall?.snoozed;
   const downloading = row.status === 'downloading';
   const pct = clampPct(row.progress);
@@ -442,7 +473,26 @@ function DownloadRow({
           {
             key: 'skip',
             label: 'Try another release now',
-            onSelect: () => onRetry(row.id),
+            onSelect: () => askSkip(false),
+          },
+          {
+            key: 'skip-delete',
+            label: 'Try another release and delete this one',
+            onSelect: () => askSkip(true),
+          },
+        ]
+      : []),
+    ...(row.blocklisted
+      ? [
+          {
+            key: 'allow-again',
+            label: 'Allow this release again',
+            onSelect: () => onAllowAgain(row.id),
+          },
+          {
+            key: 'clear-blocklist',
+            label: 'Allow every blocked release of this game',
+            onSelect: () => onClearBlocklist(row.game_id),
           },
         ]
       : []),
@@ -670,7 +720,7 @@ function DownloadRow({
               primary
               icon={DlIcon.retry}
               title="Drop this release (it won't be grabbed again) and try the next one"
-              onClick={() => onRetry(row.id)}
+              onClick={() => askSkip(false)}
             >
               Try another
             </DlButton>
@@ -724,8 +774,8 @@ function DownloadRow({
                     Retry next source
                   </DlButton>
                 ) : null}
-                {canSkip ? (
-                  <DlButton primary={stuck} icon={DlIcon.retry} onClick={() => onRetry(row.id)}>
+                {stuck ? (
+                  <DlButton primary icon={DlIcon.retry} onClick={() => askSkip(false)}>
                     Try another release now
                   </DlButton>
                 ) : null}
@@ -939,6 +989,40 @@ export function GamesDownloadsView() {
             ? 'No other release left. The game is back on the wishlist, waiting for a new one.'
             : res.reason || 'No remaining sources to retry.',
         moved ? 'success' : 'info',
+      );
+    },
+  });
+
+  const skipMut = useMutation({
+    mutationFn: (v: { id: number; deleteFiles: boolean }) =>
+      retryGamesDownload(v.id, { deleteFiles: v.deleteFiles }),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      const moved = res.outcome === 'grabbed' || res.outcome === 'retrying';
+      window.showToast?.(
+        moved
+          ? 'Trying another release.'
+          : 'No other release left. The game is back on the wishlist, waiting for a new one.',
+        moved ? 'success' : 'info',
+      );
+    },
+  });
+
+  const allowAgainMut = useMutation({
+    mutationFn: (id: number) => allowGamesReleaseAgain(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      window.showToast?.('That release can be grabbed again.', 'success');
+    },
+  });
+
+  const clearBlocklistMut = useMutation({
+    mutationFn: (gameId: number) => clearGamesBlocklist(gameId),
+    onSuccess: (res) => {
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      window.showToast?.(
+        `${res.cleared} blocked release${res.cleared === 1 ? '' : 's'} can be grabbed again.`,
+        'success',
       );
     },
   });
@@ -1246,7 +1330,10 @@ export function GamesDownloadsView() {
                         open={expandedDownload === row.id}
                         onToggle={(id) => setExpandedDownload((prev) => (prev === id ? null : id))}
                         onRetry={(id) => retryMut.mutate(id)}
+                        onSkip={(id, deleteFiles) => skipMut.mutate({ id, deleteFiles })}
                         onKeepWaiting={(id) => keepWaitingMut.mutate(id)}
+                        onAllowAgain={(id) => allowAgainMut.mutate(id)}
+                        onClearBlocklist={(gameId) => clearBlocklistMut.mutate(gameId)}
                         onCancel={(id) => cancelMut.mutate(id)}
                         onDismiss={(id) => dismissMut.mutate(id)}
                       />

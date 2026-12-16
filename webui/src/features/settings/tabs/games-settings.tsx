@@ -644,7 +644,7 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
   const [stallMeta, setStallMeta] = useState(20);
   const [stallDead, setStallDead] = useState(45);
   const [stallKbps, setStallKbps] = useState(1);
-  const [stallEtaDays, setStallEtaDays] = useState(3);
+  const [stallEtaDays, setStallEtaDays] = useState(0);
   const [stallAttempts, setStallAttempts] = useState(5);
 
   useEffect(() => {
@@ -656,7 +656,7 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
       setStallMeta(Number(acq.stall_metadata_minutes ?? 20));
       setStallDead(Number(acq.stall_dead_minutes ?? 45));
       setStallKbps(Number(acq.stall_min_kbps ?? 1));
-      setStallEtaDays(Number(acq.stall_max_eta_days ?? 3));
+      setStallEtaDays(Number(acq.stall_max_eta_days ?? 0));
       setStallAttempts(Number(acq.stall_max_attempts ?? 5));
     }
   }, [
@@ -740,7 +740,7 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
 
       <Card
         title="Stuck downloads"
-        hint="A torrent that stops moving is removed (its data too, unless you added it yourself), that release is never grabbed again for the game, and the next one is tried. The clock survives restarts. 0 turns a rule off."
+        hint="A torrent that stops moving is removed from the client, that release is never grabbed again for the game, and the next one is tried. Its data goes too only when it was dead, not just slow, and nothing else uses it. Time SoulSync isn't running never counts. 0 turns a rule off."
       >
         <Row
           label="No metadata after (minutes)"
@@ -759,7 +759,7 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
         <Row
           label="Dead or too slow after (minutes)"
           htmlFor="games-stall-dead"
-          help="No seeds or peers, stalled in the client, or too slow on average, for this long."
+          help="No seeds or peers, or too slow on average, for this long. A torrent with peers and data coming in is never given up on."
           field
         >
           <NumberField
@@ -787,7 +787,7 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
         <Row
           label="Too slow if it would take over (days)"
           htmlFor="games-stall-eta"
-          help="At its average speed."
+          help="At its average speed, with no peers to count on. 0 = off (the default); never for a full set."
           field
         >
           <NumberField

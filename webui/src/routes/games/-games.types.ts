@@ -347,6 +347,8 @@ export interface GamesDownloadItem {
   stall?: GamesDownloadStall | null;
   /** which try of one search this is */
   attempt?: number;
+  /** given up on as stalled: never grabbed again unless allowed */
+  blocklisted?: boolean;
   created_at: string;
   completed_at: string | null;
   updated_at: string;

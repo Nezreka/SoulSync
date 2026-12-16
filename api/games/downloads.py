@@ -3,8 +3,11 @@
   GET    /api/games/downloads                     -> downloads + set_extraction &
                                                      hash_verification jobs + counts
   POST   /api/games/downloads/<id>/retry          -> try another release: an active one is
-                                                     stopped and blocklisted first; a failed
-                                                     one retries from the next source
+                                                     stopped and blocklisted first, its data
+                                                     kept unless {"delete_files": true}; a
+                                                     failed one retries from the next source
+  POST   /api/games/downloads/<id>/allow-again    -> a release given up on may be grabbed again
+  POST   /api/games/downloads/blocklist/clear     -> {"game_id"}: every stalled release of a game
   POST   /api/games/downloads/<id>/keep-waiting   -> don't give up on it as stalled for a while
                                                      ({"hours": 6} by default)
   POST   /api/games/downloads/<id>/cancel         -> cancel active download
@@ -110,6 +113,7 @@ def public_download(dl: dict, rules=None, now: float | None = None) -> dict:
         # release in 13 min"); None when there's nothing to say
         "stall": stall.describe(dl, rules or stall.StallRules(), time.time() if now is None else now),
         "attempt": int(dl.get("attempt") or 1),
+        "blocklisted": bool(dl.get("blocklisted")),
         "created_at": dl.get("created_at"),
         "completed_at": dl.get("completed_at"),
         "updated_at": dl.get("updated_at"),
@@ -184,8 +188,10 @@ def register_routes(bp):
         gate = setup_gate(library)
         if gate is not None:
             return gate
+        body = request.get_json(silent=True) or {}
+        delete_files = bool(body.get("delete_files")) if isinstance(body, dict) else False
         try:
-            res = library.retry_download(download_id)
+            res = library.retry_download(download_id, delete_files=delete_files)
         except ValueError:
             return jsonify({"error": "download not found"}), 404
         except Exception:
@@ -200,6 +206,35 @@ def register_routes(bp):
             "reason": res.get("reason"),
             "download": public_download(res["download"]) if res.get("download") else None,
         })
+
+    @bp.route("/downloads/<int:download_id>/allow-again", methods=["POST"])
+    @admin_only
+    def games_download_allow_again(download_id: int):
+        from . import get_games_library, setup_gate
+
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        if library.db.get_download(download_id) is None:
+            return jsonify({"error": "download not found"}), 404
+        return jsonify({"allowed": library.allow_release_again(download_id)})
+
+    @bp.route("/downloads/blocklist/clear", methods=["POST"])
+    @admin_only
+    def games_downloads_blocklist_clear():
+        from . import get_games_library, setup_gate
+
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        body = request.get_json(silent=True) or {}
+        try:
+            game_id = int(body.get("game_id"))
+        except (TypeError, ValueError, AttributeError):
+            return jsonify({"error": "game_id required"}), 400
+        return jsonify({"cleared": library.clear_game_blocklist(game_id)})
 
     @bp.route("/downloads/<int:download_id>/keep-waiting", methods=["POST"])
     @admin_only
