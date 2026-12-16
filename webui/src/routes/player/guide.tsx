@@ -56,6 +56,7 @@ import {
   type GuideProgram,
 } from './-lib/schedule';
 import {
+  favoritesNowQuery,
   favoritesQuery,
   guideChannelsQuery,
   personTitlesQuery,
@@ -172,6 +173,8 @@ function useFavorites() {
       if (ctx?.before) queryClient.setQueryData(favoritesQuery().queryKey, ctx.before);
       notifyError("Couldn't save your favorites")(e);
     },
+    // home's Favorite channels row follows
+    onSettled: () => queryClient.invalidateQueries({ queryKey: favoritesNowQuery().queryKey }),
   });
   const list = favorites.data ?? [];
   const set = useMemo(() => new Set(list), [list]);

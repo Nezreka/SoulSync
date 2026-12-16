@@ -186,6 +186,30 @@ def window(built: Dict[str, Any], frm_ms: float, to_ms: float, *, offset: int = 
             "channels": out}
 
 
+def favorites_now(built: Dict[str, Any], favorites: List[str], now_ms: float,
+                  ahead_ms: float = 3 * 3_600_000) -> Dict[str, Any]:
+    """home's Favorite channels row: the profile's favorite channels in its
+    own order, each with its programs from what's on now to ``ahead_ms`` on
+    (enough to tune it, as the guide does), one window over the favorites
+    only. ``now`` is the index of the program airing at now_ms in each
+    channel's programs (-1 when nothing is). a favorite the guide no longer
+    has (gone, hidden in the lineup) is left out."""
+    # every channel id has text, so no favorites matches none (an empty
+    # ``only`` would mean every channel)
+    got = window(built, now_ms, now_ms + ahead_ms, only=set(favorites) or {""})
+    by_id = {c["id"]: c for c in got["channels"]}
+    base_s = int(got["base_s"])
+    now_s = int(now_ms // 1000) - base_s
+    out = []
+    for cid in favorites:
+        c = by_id.get(cid)
+        if c is None:
+            continue
+        c["now"] = next((i for i, p in enumerate(c["programs"]) if p[0] <= now_s < p[1]), -1)
+        out.append(c)
+    return {**got, "total": len(out), "now": int(now_ms), "channels": out}
+
+
 def _fingerprint(inputs: Dict[str, Any]) -> str:
     return hashlib.sha1(json.dumps(inputs, sort_keys=True, default=str).encode()).hexdigest()
 

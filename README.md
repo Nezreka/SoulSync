@@ -269,6 +269,7 @@ Every page is there: **Home, Movies, TV, Music, YouTube, Audiobooks, Podcasts, H
 - **Channels from your own library** that run on the server's clock, so every device shows the same thing airing. Tune in at the minute it's on, then channel up and down like a TV (page up / down, a remote's channel keys, or type a channel number).
 - **Make channels**: movies, TV or one show start to finish; genres, decades, studios, networks, a film series, a lowest score, only what's new, kids only; shuffled or in order. Admins make them for everyone, anyone can make their own, and each profile arranges its own lineup.
 - **Premieres** are decided by the server, YouTube can be a channel source, and **retro commercial breaks** are an opt-in.
+- **Favorite channels**: star a channel and Home gets a **Favorite channels** row under *On Live TV right now*, with what's on each favorite now, on every screen of the profile.
 - **Reminders** ring on whichever screen you have open, set on the TV and heard on the phone. Faces on a channel show who else is watching, and you can join them where they are.
 
 ## Watch parties & watching now

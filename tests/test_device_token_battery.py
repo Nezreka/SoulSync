@@ -159,6 +159,8 @@ OPTED_IN = {
     "player.remove_guide_channel": A.PLAYBACK,
     "player.get_guide_lineup": A.PLAYBACK,
     "player.guide_schedule": A.PLAYBACK,
+    # home's Favorite channels row: what's on the profile's favorites now
+    "player.guide_favorites_now": A.PLAYBACK,
     "player.put_guide_lineup": A.PLAYBACK,
     "player.guide_watched": A.PLAYBACK,
     # the evening's premieres: server-decided, every device shows the same
@@ -366,6 +368,8 @@ OPTED_IN = {
     "live_tv.live_diagnostics": A.PLAYBACK,
     "live_tv.live_guide_sources": A.PLAYBACK,
     "live_tv.live_dvr_recordings_list": A.PLAYBACK,
+    # which sides run: the apps hide an off side's tabs (#2783)
+    "sides_api.sides_state": A.PLAYBACK,
 }
 
 IGNORED = {"HEAD", "OPTIONS"}

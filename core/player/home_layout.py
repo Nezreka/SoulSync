@@ -24,7 +24,9 @@ uses.
 
 the server checks the shape and size, not the row names: the player knows
 its rows and drops ones it doesn't (an old layout after an update, a row
-from a newer build). a layout is small: 60 rows at most, plus the rows
+from a newer build). "favorite-channels" (what's on the profile's
+favorite guide channels) has cards only when it has favorites; a saved
+layout without it gets it on, under "live-guide". a layout is small: 60 rows at most, plus the rows
 about libraries (two a library, and on this day).
 
 library rows (scrap/HOME_LIBRARIES_CONTRACT.md) follow the libraries the
@@ -75,6 +77,7 @@ ROWS = [
     ("recent-music", "Recently added music", "Newest albums", _SQUARE, "standard", True),
     ("youtube", "Recently added YouTube", "Fresh from the channels you follow", _WIDE, "wide", True),
     ("live-guide", "On Live TV right now", "Tune straight into what's airing across your channels", _WIDE, "wide", True),
+    ("favorite-channels", "Favorite channels", "What's on now on the channels you starred in the guide", _WIDE, "wide", True),
     ("premieres", "Premieres tonight", "What's new, and when it airs on the guide", _WIDE, "wide", True),
     ("discovery-playlists", "SoulSync Discovery Playlists", "Made for you, daily mixes, moods & curated playlists", _SQUARE, "standard", True),
     ("top-movies", "Top 10 movies today", "Today's most watched films that you have", _POSTER, "ranked", True),
@@ -97,6 +100,8 @@ GENRE_ROW = re.compile(r"^genre:(movie|show):([^\x00-\x1f]{1,60})$")
 # rows about one library, and on this day (home videos)
 LIB_ROW = re.compile(r"^lib-(recent|continue):(\d{1,9})$")
 MEMORIES = "home-memories"
+# the profile's favorite guide channels, what's on now (GET /api/player/guide/favorites/now)
+FAVORITES = "favorite-channels"
 LIB_KINDS = ("movie", "show")
 # two rows a library, and on this day
 MAX_LIB_ROWS = 2 * MAX_LIBRARIES + 1
@@ -137,7 +142,7 @@ def is_library_row(rid: str) -> bool:
 # on anyone's home, and gets them back where they were when it comes back on.
 # music, live tv and discovery rows belong to no side and always stay.
 _SIDE_ROWS = {
-    "video": frozenset(("continue", "recent-movies", "new-episodes", "youtube", "premieres",
+    "video": frozenset(("continue", "recent-movies", "new-episodes", "youtube", "premieres", "favorite-channels",
                         "top-movies", "top-shows", "collections", "because", "seasonal",
                         "recent-shows", "genre-picks", "top-rated", "rediscover")),
     "audiobooks": frozenset(("audiobooks",)),
@@ -389,6 +394,12 @@ def normalize(layout: Any, libs: Optional[List[Dict[str, Any]]] = None,
     for r in ROWS:
         if r[0] not in seen and own < MAX_ROWS:
             own += 1
+            if r[0] == FAVORITES:
+                # it shows only when the profile starred channels, so it
+                # comes in on, right under the live row, the first time
+                at = next((i + 1 for i, x in enumerate(rows) if x["id"] == "live-guide"), len(rows))
+                rows.insert(at, {"id": r[0], "style": r[4], "on": True})
+                continue
             rows.append({"id": r[0], "style": r[4], "on": False})
     rows = _with_library_rows(rows, seen, libs)
     rows = _with_collection_rows(rows, seen, cols)

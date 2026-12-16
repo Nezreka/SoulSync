@@ -1605,6 +1605,19 @@ export const favoritesQuery = () =>
     staleTime: 5 * MINUTE,
   });
 
+/** home's Favorite channels row: what's on the favorites now (asked again while the guide builds) */
+export const favoritesNowQuery = () =>
+  queryOptions({
+    queryKey: ['player', 'guide-favorites-now'],
+    queryFn: () =>
+      apiClient
+        .get('player/guide/favorites/now')
+        .json<import('./-lib/favorite-channels').FavoritesNow>(),
+    staleTime: MINUTE,
+    refetchInterval: (q) => (q.state.data?.building ? 2_500 : MINUTE),
+    retry: false,
+  });
+
 export async function saveFavorites(channels: string[]): Promise<string[]> {
   return (
     (
