@@ -994,12 +994,18 @@ class DeezerClient:
             return self._build_enhanced_track(cached)
         # Otherwise fall through to fetch full data from API
 
-        data = self._api_get(f'track/{track_id}')
+        data = self._fetch_track_raw(str(track_id))
         if not data:
             return None
 
         cache.store_entity('deezer', 'track', str(track_id), data)
         return self._build_enhanced_track(data)
+
+    @rate_limited
+    def _fetch_track_raw(self, track_id: str) -> Optional[Dict[str, Any]]:
+        """/track/<id>, inside the shared deezer budget: a cache miss here ran
+        straight past core/deezer_throttle, once per imported song (#2785)"""
+        return self._api_get(f'track/{track_id}')
 
     def _build_enhanced_track(self, track_data: Dict[str, Any]) -> Dict[str, Any]:
         """Build Spotify-compatible enhanced track dict from raw Deezer data"""

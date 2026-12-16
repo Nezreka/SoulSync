@@ -83,6 +83,7 @@ MUSIC_FIX_NATURE: Dict[str, str] = {
     'artist_merge_doubt': DECISION,       # merges into whichever has more albums
     'artist_merge_made': DECISION,        # undoes a merge
     'artist_merged_by_mistake': DECISION,
+    'provider_id_mismatch': DECISION,     # moves or drops an artist's provider id (#2786)
     'canonical_version': DECISION,        # pins an edition
     'file_tags_differ': DECISION,         # the library takes what the files say
     'compilation_track_origin': DECISION, # refiles compilation songs

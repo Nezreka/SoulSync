@@ -545,6 +545,30 @@ def test_polling_end_to_end_finds_a_new_album(tmp_path):
     assert calls and calls[-1][1] == [(music, False), (os.path.join(music, "Artist"), True)]
 
 
+def test_a_new_folder_changes_its_parent_whatever_the_mtime_says(tmp_path):
+    # a share keeps mtimes in coarse ticks: the root's can read the same
+    # after a new artist folder appears in it
+    service, music, _staging, calls = _service(
+        tmp_path, mounts_reader=lambda: [(str(tmp_path), "nfs4")])
+    service.refresh(0.0)
+    service._next_refresh = 10_000
+    now = time.monotonic()
+    service.tick(now)
+    before = os.stat(music).st_mtime_ns
+    album = os.path.join(music, "Artist", "Album")
+    os.makedirs(album)
+    path = os.path.join(album, "01.flac")
+    open(path, "wb").write(b"x")
+    old = time.time() - 120
+    os.utime(path, (old, old))
+    os.utime(music, ns=(before, before))     # the same tick, as far as the root shows
+    service.roots[music].next_poll = 0
+    service.tick(now + 1)
+    service.tick(now + 7)
+    service.tick(now + 13)
+    assert calls and calls[-1][1] == [(music, False), (os.path.join(music, "Artist"), True)]
+
+
 def test_per_folder_settings_and_the_global_switch(tmp_path):
     service, music, staging, _ = _service(
         tmp_path, values={"library.watch_root_modes": {str(tmp_path / "music"): "off"}})

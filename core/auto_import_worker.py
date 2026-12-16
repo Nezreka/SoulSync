@@ -93,6 +93,14 @@ class _ActiveImport:
     track_name: str = ''
 
 
+def _same_artist(source_name: Any, tag_name: Any) -> bool:
+    """the metadata source's artist is the one the tags name (#2762)"""
+    from core.library2.artist_id_names import id_names_fit_credits
+    if not str(source_name or "").strip():
+        return False
+    return id_names_fit_credits([source_name], [tag_name])
+
+
 def _compute_folder_hash(audio_files: List[str]) -> str:
     """Deterministic hash of folder contents for change detection."""
     items = []
@@ -1654,7 +1662,10 @@ class AutoImportWorker:
                 # search result had one — without this the standalone
                 # library write can't populate the source-id column on
                 # the artists row even though we know the ID.
-                'artist_id': result.get('artist_id', '') if result else '',
+                # only when the search result's artist is the tags' artist: its
+                # id beside another name put a cast's id on a singer (#2762)
+                'artist_id': (result.get('artist_id', '') if result and _same_artist(
+                    result.get('artist_name'), artist) else ''),
                 'track_name': title,
                 'image_url': result.get('image_url', '') if result else '',
                 'release_date': tags.get('year', '') or (result.get('release_date', '') if result else ''),

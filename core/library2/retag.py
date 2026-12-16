@@ -618,7 +618,19 @@ def _db_data_for_row(conn, row: Any) -> Dict[str, Any]:
     if data.get('edition_id'):
         album_row = conn.execute('SELECT * FROM lib2_release_editions WHERE id=?', (data['edition_id'],)).fetchone()
     artist_row = conn.execute('SELECT * FROM lib2_artists WHERE id=?', (row['album_artist_id'],)).fetchone()
-    for kind, entity in [('track', row), ('album', album_row), ('artist', artist_row)]:
+    # the *_ARTIST_ID tags sit beside ARTIST: the album artist's ids only when
+    # the track credits them. a soundtrack's cast id beside Donny Osmond told
+    # every reader the cast was him (#2762)
+    artist_kind = 'artist'
+    track_credit = data.get('track_artist')
+    if artist_row is not None and track_credit:
+        from core.library2.artist_id_names import id_names_fit_credits
+        if not id_names_fit_credits([artist_row['name']],
+                                    [track_credit] + list(data.get('artists_list') or [])):
+            # kept as the album artist's (the refresh below reads them), never
+            # written as the track artist's id tag
+            artist_kind = 'album_artist'
+    for kind, entity in [('track', row), ('album', album_row), (artist_kind, artist_row)]:
         if entity is not None:
             for source, value in _stored_source_ids(entity).items():
                 known.setdefault(source, {})[kind] = value
@@ -1378,7 +1390,8 @@ def refresh_metadata(database, track_ids, *, source='auto', **kwargs):
             for kind, entity_id, provider_id in (
                 ('track', row['id'], (ids.get(source) or {}).get('track')),
                 ('album', row['album_id'], album_id),
-                ('artist', row['album_artist_id'], (ids.get(source) or {}).get('artist')),
+                ('artist', row['album_artist_id'], (ids.get(source) or {}).get('artist')
+                 or (ids.get(source) or {}).get('album_artist')),
             ):
                 if entity_id and provider_id:
                     targets[(kind, entity_id, str(provider_id))] = str(provider_id)

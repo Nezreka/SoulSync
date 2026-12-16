@@ -797,12 +797,9 @@ def _process_musicbrainz_source(pp: dict, metadata: dict, cfg, runtime, track_ti
                           for _c in _rel_ac
                           for _n in (_c.get("name"), (_c.get("artist") or {}).get("name"))
                           if _n}
-            if _rel_artist and _rel_artist.casefold() != "various artists":
-                _leaked = (_cur_tr and _cur_aa.casefold() == _cur_tr.casefold()
-                           and _cur_tr.casefold() not in _rel_names
-                           and _rel_artist.casefold() != _cur_tr.casefold())
-                if not _cur_aa or _leaked:
-                    metadata["album_artist"] = _rel_artist
+            _fixed = release_album_artist(_cur_aa, _cur_tr, _rel_artist, _rel_names)
+            if _fixed:
+                metadata["album_artist"] = _fixed
         # #1510: ALBUMARTISTSORT names the sort names of the album artist(s)
         # the primary source settled on (album_artist, plus the full list when
         # the album context names more than one) — or is left out entirely
@@ -858,6 +855,143 @@ def _process_musicbrainz_source(pp: dict, metadata: dict, cfg, runtime, track_ti
                     artist_detail.get("genres", []), key=lambda x: x.get("count", 0), reverse=True,
                 )
             ]
+
+
+def _note_id_tag_name(pp: dict, tag: str, name: Any) -> None:
+    """the provider's own name for the artist id a source put in ``tag``"""
+    if isinstance(name, str) and name.strip():
+        pp.setdefault("id_tag_names", {})[tag] = name.strip()
+
+
+# a provider artist-id tag, and the tag that names that artist beside it
+_ALBUM_ARTIST_ID_TAGS = frozenset({"MUSICBRAINZ_ALBUMARTISTID"})
+
+
+def _artist_id_tag_provider(tag: str) -> str:
+    if tag == "MUSICBRAINZ_ALBUMARTISTID":
+        return "musicbrainz"
+    return tag[:-len("_ARTIST_ID")].lower() if tag.endswith("_ARTIST_ID") else ""
+
+
+def drop_misfit_artist_id_tags(pp: dict, metadata: dict, context: Optional[dict]) -> list:
+    """A provider artist-id tag is left out (or swapped for the right id)
+    when it is provably someone else's than the artist the file names beside
+    it: ARTIST for a track artist id, ALBUMARTIST for an album artist id
+    (#2762).
+
+    The Mulan soundtrack's songs were tagged ARTIST "Lea Salonga, ..." with
+    DEEZER_ARTIST_ID 159582732, the track's main artist "Mulan - Cast": a file
+    that told anything reading it the cast's id was hers. The names an id goes
+    by are what the source said for it (``pp["id_tag_names"]``) and every name
+    the download pairs it with. Proof that it's someone else's: one of them is
+    a production's group credit, or another artist this file or download
+    credits apart from the tag's. Then the credited artist's own id from the
+    source's credit list takes its place (``pp["id_tag_choices"]``), else the
+    tag is left out. A spelling difference ("P!nk" / "Pink") is no proof and
+    the id stays. A list-valued id (musicbrainz' per-credit ids) was matched
+    to the credits by name already. Returns the tags changed."""
+    from core.library2.artist_id_names import (
+        could_be,
+        distinct_markers,
+        download_id_names,
+        id_names_fit_credits,
+        is_ensemble_credit,
+        names_agree,
+    )
+    tags = pp.get("id_tags") or {}
+    known = pp.get("id_tag_names") or {}
+    choices = pp.get("id_tag_choices") or {}
+    swap = metadata.get("_library_names") if isinstance(metadata.get("_library_names"), dict) else {}
+    track_credits = [metadata.get("artist")] + list(metadata.get("_artists_list") or [])
+    album_credits = [metadata.get("album_artist")] + list(metadata.get("_album_artists_list") or [])
+    ctx_credits = []
+    _credit_list = (context or {}).get("_source_track_credits") if isinstance(context, dict) else None
+    if isinstance(_credit_list, dict):
+        ctx_credits = [a.get("name") for a in _credit_list.get("artists") or [] if isinstance(a, dict)]
+    changed = []
+    for tag in list(tags):
+        provider = _artist_id_tag_provider(tag)
+        value = tags.get(tag)
+        if not provider or not isinstance(value, str) or not value.strip():
+            continue
+        album_tag = tag in _ALBUM_ARTIST_ID_TAGS
+        credits = [c for c in (album_credits if album_tag else track_credits)
+                   if isinstance(c, str) and c.strip()]
+        if not credits:
+            continue
+        names = [known[tag]] if known.get(tag) else []
+        names += download_id_names(context or {}, value.strip(), source=provider)
+        if id_names_fit_credits(names, credits, library_names=swap):
+            continue
+        others = [c for c in (track_credits if album_tag else album_credits) + ctx_credits
+                  + [n for _pid, n in choices.get(tag, ())]
+                  if isinstance(c, str) and c.strip()
+                  and not any(could_be(c, mine) for mine in credits)]
+        proof = next((n for n in names if is_ensemble_credit(n)
+                      or any(names_agree(n, other) for other in others)
+                      # the act's "Jr." or a tribute to it: someone else
+                      or any(could_be(n, c) and distinct_markers(n) != distinct_markers(c)
+                             for c in credits)), None)
+        if not proof:
+            continue            # spelled another way: not proof, the id stays
+        own = next((pid for pid, name in choices.get(tag, ())
+                    if pid != value and any(names_agree(name, c) for c in credits)), None)
+        if own:
+            tags[tag] = own
+            logger.info("Metadata: %s %s is %r, not the file's %r: the credited artist's %s instead (#2762)",
+                        tag, value, proof, credits[0], own)
+        else:
+            tags.pop(tag, None)
+            logger.info("Metadata: %s %s is %r, not the file's %r: left out (#2762)",
+                        tag, value, proof, credits[0])
+        changed.append(tag)
+    return changed
+
+
+def _deezer_upgrade_track_id(source: Any, source_ids: dict, track_info: Any,
+                             original_search: Any) -> tuple:
+    """the deezer track whose contributors can give a one-artist credit its
+    full list, and whether it came only from where the file was downloaded.
+
+    a deezer-sourced import's own track id; else a track dict that says its
+    provider is deezer (a search hit carries "provider", which the import's
+    source never read); else the deezer download the file came from. a single
+    song from search got "Lea Salonga" for a duet the album download would
+    have credited in full (#2785)"""
+    if str(source or "").strip().lower() == "deezer" and source_ids.get("track_id"):
+        return str(source_ids["track_id"]), False
+    for payload in (track_info, original_search):
+        if not isinstance(payload, dict):
+            continue
+        said = str(payload.get("provider") or payload.get("source") or payload.get("_source") or "")
+        if said.strip().lower() == "deezer" and str(payload.get("id") or "").strip().isdigit():
+            return str(payload["id"]).strip(), False
+    meta = original_search.get("_source_metadata") if isinstance(original_search, dict) else None
+    provenance = _deezer_provenance_id(meta)
+    if provenance:
+        return provenance, True
+    return "", False
+
+
+def _deezer_track_contributors(track_id: str) -> Optional[dict]:
+    """a deezer track's title and every artist it credits, for the contributors
+    upgrade. any cached /track/<id> answer with a contributors list will do
+    (the full-payload check get_track_details makes is for its other fields,
+    and its album artist lookup can cost a second call); otherwise one call
+    through the client, inside the shared deezer budget (#2785)"""
+    try:
+        from core.metadata.cache import get_metadata_cache
+        cached = get_metadata_cache().get_entity('deezer', 'track', str(track_id))
+    except Exception:  # noqa: BLE001 - no cache: ask deezer
+        cached = None
+    if isinstance(cached, dict) and isinstance(cached.get('contributors'), list) and cached.get('title'):
+        from core.deezer_client import contributor_names
+        artist = cached.get('artist') if isinstance(cached.get('artist'), dict) else {}
+        return {'name': cached['title'], 'raw_data': cached,
+                'artists': contributor_names(cached['contributors'], artist.get('name') or '')}
+    from core.metadata import get_deezer_client
+    deezer = get_deezer_client()
+    return deezer.get_track_details(str(track_id)) if deezer else None
 
 
 def _deezer_provenance_id(provenance) -> str:
@@ -918,9 +1052,23 @@ def _process_deezer_source(pp: dict, metadata: dict, cfg, runtime, track_title: 
         dz_artist_id = provenance.get("artist_id")
     if dz_artist_id:
         pp["id_tags"]["DEEZER_ARTIST_ID"] = str(dz_artist_id)
+        if dz_result is not None:
+            _note_id_tag_name(pp, "DEEZER_ARTIST_ID", (dz_result.get("artist") or {}).get("name"))
 
     dz_details = _call_source_lookup("Deezer track details", dz_client.get_track_details, dz_track_id)
     if dz_details:
+        # whose id the main-artist id is, and the song's own credits with
+        # theirs: the tag must name the artist the file does (#2762)
+        _raw = dz_details.get("raw_data") if isinstance(dz_details.get("raw_data"), dict) else {}
+        _main = _raw.get("artist") if isinstance(_raw.get("artist"), dict) else {}
+        if dz_artist_id and str(_main.get("id") or "") == str(dz_artist_id):
+            _note_id_tag_name(pp, "DEEZER_ARTIST_ID", _main.get("name"))
+        _choices = [(str(c.get("id")), str(c.get("name"))) for c in (_raw.get("contributors") or [])
+                    if isinstance(c, dict) and c.get("id") and c.get("name")]
+        if _main.get("id") and _main.get("name"):
+            _choices.append((str(_main["id"]), str(_main["name"])))
+        if _choices:
+            pp.setdefault("id_tag_choices", {})["DEEZER_ARTIST_ID"] = _choices
         bpm_val = dz_details.get("bpm")
         if bpm_val and bpm_val > 0:
             pp["deezer_bpm"] = bpm_val
@@ -1035,6 +1183,7 @@ def _process_tidal_source(pp: dict, metadata: dict, cfg, runtime, track_title: s
         td_artist = td_result.get("artist", {})
         if isinstance(td_artist, dict) and td_artist.get("id"):
             pp["id_tags"]["TIDAL_ARTIST_ID"] = str(td_artist["id"])
+            _note_id_tag_name(pp, "TIDAL_ARTIST_ID", td_artist.get("name"))
         if td_track_id:
             td_details = _call_source_lookup("Tidal track details", tidal_client.get_track, str(td_track_id))
             if td_details:
@@ -1074,6 +1223,7 @@ def _process_hifi_source(pp: dict, metadata: dict, cfg, runtime, track_title: st
             hifi_artist_id = hifi_track.get("artist_id")
             if hifi_artist_id:
                 pp["id_tags"]["HIFI_ARTIST_ID"] = str(hifi_artist_id)
+                _note_id_tag_name(pp, "HIFI_ARTIST_ID", hifi_track.get("artist"))
             if hifi_track_id:
                 hifi_details = _call_source_lookup("HiFi track details", hifi_client.get_track_info, hifi_track_id)
                 if hifi_details:
@@ -1118,6 +1268,7 @@ def _process_qobuz_source(pp: dict, metadata: dict, cfg, runtime, track_title: s
                 pp["id_tags"]["QOBUZ_TRACK_ID"] = str(qz_track_id)
             if qz_performer.get("id"):
                 pp["id_tags"]["QOBUZ_ARTIST_ID"] = str(qz_performer["id"])
+                _note_id_tag_name(pp, "QOBUZ_ARTIST_ID", qz_artist_name)
             qz_isrc = qz_result.get("isrc")
             if isinstance(qz_isrc, dict):
                 qz_isrc = qz_isrc.get("value", qz_isrc.get("id", ""))
@@ -1899,6 +2050,28 @@ def _adds_featuring(title, base) -> bool:
     return _title_has_featuring(title[len(base):])
 
 
+# "soundtrack to your escape" is an album title, not a soundtrack
+_SOUNDTRACK_TITLE = re.compile(
+    r"\b(soundtrack(?!\s+to\b)|motion picture|original (?:[a-z-]+ )?cast|cast recording|"
+    r"original score)\b",
+    re.IGNORECASE)
+# case-sensitive: "Ost" is a word ("Made in Ost", "Ost & Kjex"), OST is the abbreviation
+_OST_TITLE = re.compile(r"(?<![A-Za-z])(?:OST|O\.S\.T\.?)(?![A-Za-z])")
+
+
+def _reference_is_soundtrack(reference: dict, metadata: dict) -> bool:
+    """is the referenced release a soundtrack or a compilation, where each song
+    has a singer of its own beside the album artist? a various artists credit,
+    the release's type, or a title that says so (#2785)."""
+    album_artist = str(reference.get('artist_name') or '').strip().casefold()
+    if album_artist in VARIOUS_ARTIST_NAMES:
+        return True
+    if str(reference.get('_album_type') or '').strip().lower() in ('compilation', 'soundtrack'):
+        return True
+    title = reference.get('album_title') or metadata.get('album') or ''
+    return bool(_SOUNDTRACK_TITLE.search(str(title)) or _OST_TITLE.search(str(title)))
+
+
 def _apply_metadata_reference(metadata: dict, reference: dict) -> None:
     """a metadata reference (a release the person pointed this file at)
     overrides the names and numbers. an artist it replaces takes the list
@@ -1914,6 +2087,19 @@ def _apply_metadata_reference(metadata: dict, reference: dict) -> None:
     hand_set = set(reference.get('_manual_fields') or {}) & {'track_artist', 'artists_list'}
     keep_import_artists = bool(ref_artists) and not hand_set and _names_cover(
         metadata.get('_artists_list') or [], ref_artists)
+    # a soundtrack's or compilation's row that only knows the album artist
+    # (an album download's track list that named no artist per song) is no
+    # word on who sings this one: the import's own credit for the song stays
+    # ("Jodi Benson; Disney" on the Little Mermaid soundtrack, not "Alan
+    # Menken", #2785). on any other album the song's artist IS the album
+    # artist, and a release the person picked wins: "mgk" over the import's
+    # "Machine Gun Kelly", Taylor Swift over a "Kidz Bop Kids" mismatch
+    if not keep_import_artists and not hand_set and ref_artists and reference.get('artist_name') \
+            and metadata.get('_artists_list') and _reference_is_soundtrack(reference, metadata):
+        from core.library2.artist_id_names import names_agree
+        if all(names_agree(a, reference['artist_name']) for a in ref_artists) and not any(
+                names_agree(a, reference['artist_name']) for a in metadata['_artists_list']):
+            keep_import_artists = True
     for key, ref_key in (('title', 'title'), ('artist', 'track_artist'), ('album', 'album_title'),
                          ('album_artist', 'artist_name')):
         if key == 'artist' and keep_import_artists:
@@ -2244,6 +2430,48 @@ def _album_artist_names(artists) -> list:
         if name and name != "Unknown Artist" and name not in names:
             names.append(name)
     return names if len(names) > 1 else []
+
+
+def release_album_artist(current: str, track_artist: str, release_artist: str,
+                         release_names: set) -> Optional[str]:
+    """#2259: the release's own credit as the album artist, when the album
+    artist is missing or is only the track's artist leaked into it (the
+    track's artist isn't one of the release's). None leaves it as it is.
+
+    a release credited to Various Artists is one too (#2785): a song from
+    the Aladdin soundtrack downloaded on its own kept "Lea Salonga" as the
+    album artist. that one follows the compilation setting, the switch that
+    files every other various-artists release"""
+    from core.imports.compilation import VARIOUS_ARTISTS, _detect_enabled, is_various_artists_name
+    current, track_artist = (current or "").strip(), (track_artist or "").strip()
+    release_artist = (release_artist or "").strip()
+    if not release_artist:
+        return None
+    various = is_various_artists_name(release_artist)
+    if various and not _detect_enabled():
+        return None
+    leaked = (track_artist and current.casefold() == track_artist.casefold()
+              and track_artist.casefold() not in release_names
+              and release_artist.casefold() != track_artist.casefold())
+    if current and not leaked:
+        return None
+    return VARIOUS_ARTISTS if various else release_artist
+
+
+def _album_is_not_the_artists(album_ctx: Any, artist_dict: Any) -> bool:
+    """the album is credited to Various Artists, or to no one this artist
+    could be: its genres are the release's, not the artist's"""
+    if not isinstance(album_ctx, dict) or not isinstance(artist_dict, dict):
+        return False
+    from core.imports.compilation import _album_credit_names, is_various_artists_credit
+    if is_various_artists_credit(album_ctx):
+        return True
+    credits = [n for n in _album_credit_names(album_ctx) if n]
+    name = str(artist_dict.get("name") or "").strip()
+    if not credits or not name:
+        return False
+    from core.library2.artist_id_names import could_be
+    return not any(could_be(name, c) for c in credits)
 
 
 def _source_album_genres(album_ctx, source: str, source_ids: dict) -> list:
@@ -2837,6 +3065,7 @@ def extract_source_metadata(context: dict, artist: dict, album_info: dict) -> di
     # source says "Machine Gun Kelly", the library, which finds them by id,
     # "mgk"). the same names the folder was built with
     library_artist_names = library_names(context, artist_dict)
+    metadata["_library_names"] = dict(library_artist_names or {})
     if all_artists:
         # Deezer upgrade path: Deezer's `/search` endpoint only returns
         # the primary artist for each track. The full contributors
@@ -2847,37 +3076,47 @@ def extract_source_metadata(context: dict, artist: dict, album_info: dict) -> di
         # settings on. One extra API call per Deezer-sourced track,
         # only when the search response had a single artist (so it's
         # a no-op when search already returned multiple).
-        if (source == "deezer" and len(all_artists) == 1
-                and source_ids.get("track_id")):
+        dz_upgrade_id, dz_from_provenance = _deezer_upgrade_track_id(
+            source, source_ids, track_info, original_search)
+        if len(all_artists) == 1 and dz_upgrade_id:
             try:
-                from core.metadata import get_deezer_client
-                deezer = get_deezer_client()
-                if deezer:
-                    full = deezer.get_track_details(str(source_ids["track_id"]))
-                    if full and isinstance(full.get("artists"), list) and len(full["artists"]) > 1:
-                        upgraded = [a for a in full["artists"] if a]
-                        if upgraded:
-                            logger.info(
-                                "Metadata: Deezer contributors upgrade — search returned "
-                                "%d artist, /track/<id> returned %d (%s)",
-                                len(all_artists), len(upgraded), upgraded,
-                            )
-                            all_artists = upgraded
-                            # #2486: the full list, with deezer's ids, for the
-                            # library's credits (autolink adds the guests the
-                            # library is missing; the tags alone had them)
-                            from core.deezer_client import contributor_names
-                            raw = (full.get("raw_data") or {}).get("contributors") or []
-                            credits, seen = [], set()
-                            for c in raw if isinstance(raw, list) else []:
-                                if isinstance(c, dict) and c.get("id") and c.get("name") \
-                                        and str(c["id"]) not in seen:
-                                    seen.add(str(c["id"]))
-                                    credits.append({"id": str(c["id"]), "name": str(c["name"])})
-                            if len(credits) > 1 and contributor_names(raw, "") == [c["name"] for c in credits]:
-                                context["_source_track_credits"] = {
-                                    "source": "deezer", "track_id": str(source_ids["track_id"]),
-                                    "artists": credits}
+                full = _deezer_track_contributors(str(dz_upgrade_id))
+                if full and isinstance(full.get("artists"), list) and len(full["artists"]) > 1:
+                    upgraded = [a for a in full["artists"] if a]
+                    if upgraded and dz_from_provenance:
+                        # the deezer track the file came from, asked about a
+                        # song another source matched: only when it is that
+                        # song, by that song's artist (the same singer's
+                        # other song has other guests)
+                        from core.library2.artist_id_names import could_be
+                        from core.metadata.musicbrainz_tags import track_title_agrees
+                        if not any(could_be(a, all_artists[0]) for a in upgraded) \
+                                or not full.get("name") \
+                                or not track_title_agrees(metadata.get("title"),
+                                                          {"title": full.get("name")}):
+                            upgraded = []
+                    if upgraded:
+                        logger.info(
+                            "Metadata: Deezer contributors upgrade — search returned "
+                            "%d artist, /track/<id> returned %d (%s)",
+                            len(all_artists), len(upgraded), upgraded,
+                        )
+                        all_artists = upgraded
+                        # #2486: the full list, with deezer's ids, for the
+                        # library's credits (autolink adds the guests the
+                        # library is missing; the tags alone had them)
+                        from core.deezer_client import contributor_names
+                        raw = (full.get("raw_data") or {}).get("contributors") or []
+                        credits, seen = [], set()
+                        for c in raw if isinstance(raw, list) else []:
+                            if isinstance(c, dict) and c.get("id") and c.get("name") \
+                                    and str(c["id"]) not in seen:
+                                seen.add(str(c["id"]))
+                                credits.append({"id": str(c["id"]), "name": str(c["name"])})
+                        if len(credits) > 1 and contributor_names(raw, "") == [c["name"] for c in credits]:
+                            context["_source_track_credits"] = {
+                                "source": "deezer", "track_id": str(dz_upgrade_id),
+                                "artists": credits}
             except Exception as e:
                 logger.debug("Deezer contributors upgrade failed: %s", e)
 
@@ -3163,9 +3402,17 @@ def extract_source_metadata(context: dict, artist: dict, album_info: dict) -> di
     # m1 (#1567): when the batch album context is distrusted its genres are a
     # stranger's genres — skip the album_ctx fallback (the track keeps its
     # artist genres; per-track enrichment sources can still fill the gap).
-    genres = artist_dict.get("genres") or (
+    # a soundtrack or compilation is its own genre, not its singer's: "Lea
+    # Salonga" brought Pop and R&B to the Aladdin soundtrack's song (#2785).
+    # only the genres the album context already carries (the download's album
+    # lookup put them there): the artist's genres still save a deezer call
+    album_first = not batch_album_distrusted and _album_is_not_the_artists(album_ctx, artist_dict)
+    _ctx_album_genres = [g for g in (album_ctx.get("genres") or []) if isinstance(g, str) and g.strip()] \
+        if album_first and isinstance(album_ctx, dict) and isinstance(album_ctx.get("genres"), list) else []
+    genres = (_ctx_album_genres
+              or artist_dict.get("genres") or (
         [] if batch_album_distrusted else _source_album_genres(album_ctx, source, source_ids)
-    )
+    ))
     if genres:
         from core.genre_filter import filter_genres
 
@@ -3381,6 +3628,7 @@ def embed_source_ids(audio_file, metadata: dict, context: dict = None, runtime=N
                     pp["id_tags"]["HIFI_TRACK_ID"] = str(cached_meta["track_id"])
                 if cfg.get("hifi.tags.artist_id", True) and cached_meta.get("artist_id"):
                     pp["id_tags"]["HIFI_ARTIST_ID"] = str(cached_meta["artist_id"])
+                    _note_id_tag_name(pp, "HIFI_ARTIST_ID", original_search.get("artist"))
                 if cfg.get("hifi.tags.isrc", True) and cached_meta.get("isrc"):
                     pp["hifi_isrc"] = cached_meta["isrc"]
                 if cfg.get("hifi.tags.bpm", True) and cached_meta.get("bpm"):
@@ -3397,6 +3645,7 @@ def embed_source_ids(audio_file, metadata: dict, context: dict = None, runtime=N
                     pp["id_tags"]["TIDAL_TRACK_ID"] = str(cached_meta["track_id"])
                 if cfg.get("tidal.tags.artist_id", True) and cached_meta.get("artist_id"):
                     pp["id_tags"]["TIDAL_ARTIST_ID"] = str(cached_meta["artist_id"])
+                    _note_id_tag_name(pp, "TIDAL_ARTIST_ID", original_search.get("artist"))
                 if cfg.get("tidal.tags.isrc", True) and cached_meta.get("isrc"):
                     pp["tidal_isrc"] = cached_meta["isrc"]
                 if cfg.get("tidal.tags.bpm", True) and cached_meta.get("bpm"):
@@ -3461,6 +3710,11 @@ def embed_source_ids(audio_file, metadata: dict, context: dict = None, runtime=N
     # everything the sources had to say is in `metadata` and `pp` now
     if on_resolved is not None:
         on_resolved()
+
+    try:
+        drop_misfit_artist_id_tags(pp, metadata, context)
+    except Exception as exc:  # noqa: BLE001 - a check that fails leaves the tags as they were
+        logger.debug("artist id tag check failed: %s", exc)
 
     try:
         # Skip the early return when the genre fallback is on — there may be

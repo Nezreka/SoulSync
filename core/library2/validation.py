@@ -91,7 +91,12 @@ def import_reference(context):
     from database.music_database import get_database
     with closing(get_database()._get_connection()) as conn:
         rows = _track_rows(conn, [int(track_id)])
-        return _db_data_for_row(conn, rows[0]) if rows else None
+        if not rows:
+            return None
+        data = _db_data_for_row(conn, rows[0])
+        # the release's type: a soundtrack's songs keep their own singers (#2785)
+        data['_album_type'] = rows[0]['album_type'] if 'album_type' in rows[0].keys() else None
+        return data
 
 
 #: the tags an import fills from the library when the file came out blank:

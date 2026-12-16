@@ -2170,6 +2170,7 @@ def reconcile_unmapped_native_artists(
     cooldown_hours: Optional[float] = None,
     combined_only: bool = False,
     sweep: bool = True,
+    should_stop: Optional[Callable[[], bool]] = None,
 ) -> Dict[str, Any]:
     """Resolve every still-unmapped artist by name (the backlog healer).
 
@@ -2203,6 +2204,17 @@ def reconcile_unmapped_native_artists(
         # queued behind them (dec 11)
         released = release_borrowed_artist_identities(conn)
         conn.commit()
+        # a provider id the provider names as someone else (#2762): off the
+        # artist, so this run resolves them by name and the merge folds twins
+        try:
+            from core.library2.artist_id_names import deezer_artist_name, sweep_heal
+            # the twin check each sweep, the full pass once a day
+            misnamed = sweep_heal(conn, fetch_name=deezer_artist_name, should_stop=should_stop)
+            conn.commit()
+            released["artist_ids"] = list(dict.fromkeys(
+                list(released.get("artist_ids") or []) + misnamed["artist_ids"]))
+        except Exception as exc:  # noqa: BLE001 - the next sweep tries again
+            logger.warning("artist id name check failed: %s", exc)
         pruned = prune_browse_only_artists(conn)
         conn.commit()
         placeholders = clear_placeholder_artist_images(conn)
