@@ -201,7 +201,6 @@ describe('the window contract', () => {
       'openSourceConfig',
       'openTrackDetail',
       'openWatchlistHistoryModal',
-      'patchChatMessages',
       'playLibraryTrack',
       'probeSourceOnOpen',
       'refreshDiscoverInboxBadge',

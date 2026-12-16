@@ -16,7 +16,11 @@ export interface YouTubePlayerEvent {
 }
 
 export interface YouTubePlayer {
-  loadVideoById(videoId: string): void;
+  loadVideoById(video: string | { videoId: string; startSeconds?: number }): void;
+  /** the chat jukebox: per-listener volume, the true length, ended or not */
+  setVolume?(volume: number): void;
+  getDuration?(): number;
+  getPlayerState?(): number;
   playVideo(): void;
   pauseVideo(): void;
   destroy(): void;

@@ -16,6 +16,15 @@ _JS = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
 _PROTO = (_ROOT / "webui" / "static" / "chat-protocol.js").read_text(encoding="utf-8")
 _HTML = (_ROOT / "webui" / "index.html").read_text(encoding="utf-8")
 _CSS = (_ROOT / "webui" / "static" / "style.css").read_text(encoding="utf-8")
+# the page is React since the handover: what it sends and shows is pinned here,
+# chat.js keeps the folds' renderers
+_UI = _ROOT / "webui" / "src" / "routes" / "chat" / "-ui"
+_PAGE = (_UI / "chat-page.tsx").read_text(encoding="utf-8")
+_POLL = (_UI / "chat-poll.tsx").read_text(encoding="utf-8")
+_COMPOSER = (_UI / "chat-composer.tsx").read_text(encoding="utf-8")
+_JBX = (_UI.parent / "-use-jukebox.ts").read_text(encoding="utf-8")
+# the YouTube player is the app's, so it outlives the page
+_PLAYER = (_UI.parent / "-chat.jukebox-player.ts").read_text(encoding="utf-8")
 
 
 def test_reducers_exist_and_are_exported():
@@ -25,88 +34,69 @@ def test_reducers_exist_and_are_exported():
 
 
 def test_pin_wiring():
-    # pin action on room messages + the board renders from the bus
-    assert "data-chat-pin-user" in _JS and "data-chat-pin-ts" in _JS
-    assert "reducePins(_roomEvents())" in _JS
-    assert "data-chat-pins-toggle" in _JS
-    assert "pin.del" in _JS
-    assert "data-chat-pinbar" in _HTML
+    # pin action on room messages + the board renders from the bus (the
+    # React page's since the handover)
+    assert "cp.reducePins(state.protocol)" in _PAGE
+    assert "k: 'pin.add'" in _PAGE and "k: 'pin.del'" in _PAGE
+    assert 'title="Pinned messages"' in _PAGE
     assert ".chat-pinbar" in _CSS
 
-
 def test_poll_wiring():
-    assert "reducePoll(_roomEvents())" in _JS
-    assert "'poll.start'" in _JS and "'poll.vote'" in _JS and "'poll.end'" in _JS
-    # only the starter sees End poll (reducer enforces it too — belt & braces)
-    assert "poll.by === state.selfName" in _JS
-    assert "data-chat-poll-pop" in _HTML and "data-chat-poll-btn" in _HTML
+    assert "cp.reducePoll(state.protocol)" in _PAGE
+    assert "k: 'poll.start'" in _POLL
+    assert "k: 'poll.vote'" in _PAGE and "k: 'poll.end'" in _PAGE
+    # only the starter (or a moderator) sees End poll; the reducer enforces it too
+    assert "poll.by === self || isMod" in _POLL
+    assert 'title="Start a room poll"' in _COMPOSER
     assert ".chat-poll-bar" in _CSS
 
-
 def test_topic_wiring():
-    assert "reduceTopic(_roomEvents())" in _JS
-    assert "'topic.set'" in _JS
-    assert "data-chat-topic-input" in _JS
-    # the open topic input must survive the 4s poll's renderHead
-    assert "if (state.topicEditing) return;" in _JS
-
+    assert "cp.reduceTopic(state.protocol)" in _PAGE
+    assert "k: 'topic.set'" in _PAGE
+    # the open topic input is its own draft state, so the 4s poll can't clobber it
+    assert "const [topicDraft, setTopicDraft] = useState<string | null>(null);" in _PAGE
 
 def test_tuned_presence_wiring():
-    assert "reduceTuned(_roomEvents())" in _JS
-    assert "'jbx.tune'" in _JS
-    assert "chat-user-tuned" in _JS and ".chat-user-tuned" in _CSS
-
+    assert "cp?.reduceTuned?.([...state.protocol])" in _PAGE
+    assert "k: 'jbx.tune', on: 1" in _PLAYER and "k: 'jbx.tune', on: 0" in _PLAYER
+    assert "chat-user-tuned" in _PAGE and ".chat-user-tuned" in _CSS
 
 def test_bus_surfaces_paint_together():
-    """One ingest → every reduced surface repaints (a fresh event may touch
-    any of them; painting piecemeal is how surfaces drift stale)."""
-    assert "renderBusUI()" in _JS
-    ingest = _JS[_JS.index("function _ingestProtocol"):_JS.index("function sendProtocol")]
-    assert "renderBusUI()" in ingest
-    bus_ui = _JS[_JS.index("function renderBusUI"):_JS.index("function renderPinbar")]
-    for call in ("renderJukebox()", "renderPinbar()", "renderPoll()", "renderHead()"):
-        assert call in bus_ui
-
+    """One bus log -> every reduced surface (a fresh event may touch any of
+    them; painting piecemeal is how surfaces drift stale). The page folds each
+    surface from the same state.protocol, so one arrival repaints them all."""
+    for fold in ("cp.reducePins(state.protocol)", "cp.reduceTopic(state.protocol)",
+                 "cp.reducePoll(state.protocol)", "cp?.reduceTuned?.([...state.protocol])"):
+        assert fold in _PAGE, fold
 
 def test_polls_are_room_only():
     """Bus events mean nothing in a PM — the poll button must hide there."""
-    composer = _JS[_JS.index("function renderComposer"):_JS.index("var _FMT")]
-    assert "data-chat-poll-btn" in composer
-
+    gate = _COMPOSER[:_COMPOSER.index('title="Start a room poll"')][-300:]
+    assert "p.isRoom" in gate
 
 def test_p4_review_catches_pinned():
-    """P4 adversarial review — three catches must stay fixed:
-    (1) a socket protocol event during history-search must not rebuild the
-    head (it would clobber the search input mid-typing); (2) the room switch
-    tunes out BEFORE state.room flips so the jbx.tune off event reaches the
-    OLD room — otherwise you show as listening there forever; (3) the tuned
-    map reduces once per user-list render, not once per user."""
-    js = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
-    bus_ui = js[js.index("function renderBusUI"):js.index("function renderPinbar")]
-    assert "if (!state.searchMode) renderHead();" in bus_ui
-    open_room = js[js.index("function openRoom"):js.index("function loadRooms")]
-    assert open_room.index("_jbxTuneOut()") < open_room.index("state.room = nextRoom")
-    users_list = js[js.index("function renderUsersList"):js.index("function renderSide")]
-    # Assert the INTENT, not the exact call: the room's events are folded ONCE
-    # per render (they're now hoisted and shared with the now-playing reducer),
-    # never per user.
-    assert users_list.count("reduceTuned(") == 1
-    assert users_list.count("_roomEvents()") == 1
-    user_btn = js[js.index("function _userBtn"):js.index("function renderUsers(")]
-    assert "reduceTuned" not in user_btn
-
+    """P4 adversarial review — the catches that still apply on the React page:
+    (1) the room switch tunes out to the OLD room (the jbx.tune off event goes
+    where we were listening, or we'd show as listening there forever); (2)
+    the tuned map folds once per change, never once per member. (chat.js's
+    third, a protocol event rebuilding the head mid-search, has no React
+    twin: the head is drawn from state, not rebuilt over the input.)"""
+    # behavior: -ui/chat-jukebox.test.tsx "the player outlives the page..."
+    # (a page in another room sends the tune-off to SoulSync, the old room)
+    tune_out = _PLAYER[_PLAYER.index("export function stopPlayer(): void {"):]
+    tune_out = tune_out[:tune_out.index("\n}\n")]
+    assert "const s = session;" in tune_out
+    assert "void s.deps.protocol(s.room, { k: 'jbx.tune', on: 0 })" in tune_out
+    assert "if (session && session.room !== room) stopPlayer();" in _PLAYER
+    assert _PAGE.count("reduceTuned") == 1
+    row = _PAGE[_PAGE.index("const userRow = "):]
+    assert "reduceTuned" not in row[:row.index("\n  );\n")]
 
 def test_poll_dismissal_survives_refresh():
-    import shutil
-    import subprocess
+    """a dismissed closed poll stays dismissed across a refresh, under the
+    same key chat.js used (its node harness left with its page code; the page
+    pins it in -ui/chat-poll.test.tsx)"""
+    assert "return `chat_poll_dismissed:${JSON.stringify([self, room])}`;" in _POLL
+    test = (_UI / "chat-poll.test.tsx").read_text(encoding="utf-8")
+    assert "dismissing it sticks" in test
 
-    import pytest
-
-    node = shutil.which("node")
-    if not node:
-        pytest.skip("node not available")
-    result = subprocess.run(
-        [node, "chat_poll_dismiss_harness.mjs"], cwd=_ROOT / "tests" / "js",
-        capture_output=True, text=True, timeout=30,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr

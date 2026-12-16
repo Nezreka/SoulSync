@@ -237,15 +237,24 @@ def test_push_loop_feeds_the_archive():
 
 
 def test_frontend_store_and_scrollback_pins():
-    js = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8", errors="replace")
-    assert "function mergeMessages(" in js
-    assert "function loadOlder(" in js
-    assert "/api/chat/room/history?room=" in js   # room-scoped since multi-room P1
-    assert "scroller.scrollTop < 60) loadOlder()" in js
+    # the chat page is React since the handover (chat.js's store left with its
+    # page code); behaviour pinned by -chat.store.test.ts ("trims deep
+    # scrollback only when the reader is at the bottom", "older pages merge in order and stop when the archive is done")
+    chat = _ROOT / "webui" / "src" / "routes" / "chat"
+    logic = (chat / "-chat.logic.ts").read_text(encoding="utf-8", errors="replace")
+    store = (chat / "-chat.store.ts").read_text(encoding="utf-8", errors="replace")
+    hook = (chat / "-use-chat.ts").read_text(encoding="utf-8", errors="replace")
+    api = (chat / "-chat.api.ts").read_text(encoding="utf-8", errors="replace")
+    lst = (chat / "-ui" / "chat-messages.tsx").read_text(encoding="utf-8", errors="replace")
+    assert "export function mergeMessages(" in logic
+    assert "const loadOlder = useCallback(" in hook
+    assert "apiClient.get('chat/room/history', {" in api   # room-scoped since multi-room P1
+    assert "if (el.scrollTop < TOP_LOAD_PX && !p.loadingOlder && !p.historyDone) {" in lst
     # scroll anchor preserved when history prepends
-    assert "host.scrollHeight - prevH + prevTop" in js
+    assert "el.scrollTop = el.scrollHeight - was.height + el.scrollTop;" in lst
     # store trims once the reader returns to the bottom
-    assert "state.msgs.slice(-300)" in js
+    assert "export const STORE_TRIM = 300;" in logic
+    assert "if (a.atBottom && msgs.length > STORE_TRIM) {" in store
 
 
 class TestArchiveSearch:

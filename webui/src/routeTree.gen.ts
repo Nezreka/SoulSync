@@ -32,6 +32,7 @@ import { Route as ImportRouteRouteImport } from './routes/import/route'
 import { Route as GamesRouteRouteImport } from './routes/games/route'
 import { Route as DiscoverRouteRouteImport } from './routes/discover/route'
 import { Route as DashboardRouteRouteImport } from './routes/dashboard/route'
+import { Route as ChatRouteRouteImport } from './routes/chat/route'
 import { Route as ChartsRouteRouteImport } from './routes/charts/route'
 import { Route as CalendarRouteRouteImport } from './routes/calendar/route'
 import { Route as AutomationsRouteRouteImport } from './routes/automations/route'
@@ -227,6 +228,11 @@ const DiscoverRouteRoute = DiscoverRouteRouteImport.update({
 const DashboardRouteRoute = DashboardRouteRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ChatRouteRoute = ChatRouteRouteImport.update({
+  id: '/chat',
+  path: '/chat',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ChartsRouteRoute = ChartsRouteRouteImport.update({
@@ -649,6 +655,7 @@ export interface FileRoutesByFullPath {
   '/automations': typeof AutomationsRouteRoute
   '/calendar': typeof CalendarRouteRoute
   '/charts': typeof ChartsRouteRoute
+  '/chat': typeof ChatRouteRoute
   '/dashboard': typeof DashboardRouteRoute
   '/discover': typeof DiscoverRouteRoute
   '/games': typeof GamesRouteRouteWithChildren
@@ -754,6 +761,7 @@ export interface FileRoutesByTo {
   '/automations': typeof AutomationsRouteRoute
   '/calendar': typeof CalendarRouteRoute
   '/charts': typeof ChartsRouteRoute
+  '/chat': typeof ChatRouteRoute
   '/dashboard': typeof DashboardRouteRoute
   '/discover': typeof DiscoverRouteRoute
   '/issues': typeof IssuesRouteRoute
@@ -857,6 +865,7 @@ export interface FileRoutesById {
   '/automations': typeof AutomationsRouteRoute
   '/calendar': typeof CalendarRouteRoute
   '/charts': typeof ChartsRouteRoute
+  '/chat': typeof ChatRouteRoute
   '/dashboard': typeof DashboardRouteRoute
   '/discover': typeof DiscoverRouteRoute
   '/games': typeof GamesRouteRouteWithChildren
@@ -965,6 +974,7 @@ export interface FileRouteTypes {
     | '/automations'
     | '/calendar'
     | '/charts'
+    | '/chat'
     | '/dashboard'
     | '/discover'
     | '/games'
@@ -1070,6 +1080,7 @@ export interface FileRouteTypes {
     | '/automations'
     | '/calendar'
     | '/charts'
+    | '/chat'
     | '/dashboard'
     | '/discover'
     | '/issues'
@@ -1172,6 +1183,7 @@ export interface FileRouteTypes {
     | '/automations'
     | '/calendar'
     | '/charts'
+    | '/chat'
     | '/dashboard'
     | '/discover'
     | '/games'
@@ -1279,6 +1291,7 @@ export interface RootRouteChildren {
   AutomationsRouteRoute: typeof AutomationsRouteRoute
   CalendarRouteRoute: typeof CalendarRouteRoute
   ChartsRouteRoute: typeof ChartsRouteRoute
+  ChatRouteRoute: typeof ChatRouteRoute
   DashboardRouteRoute: typeof DashboardRouteRoute
   DiscoverRouteRoute: typeof DiscoverRouteRoute
   GamesRouteRoute: typeof GamesRouteRouteWithChildren
@@ -1467,6 +1480,13 @@ declare module '@tanstack/react-router' {
       path: '/dashboard'
       fullPath: '/dashboard'
       preLoaderRoute: typeof DashboardRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/chat': {
+      id: '/chat'
+      path: '/chat'
+      fullPath: '/chat'
+      preLoaderRoute: typeof ChatRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/charts': {
@@ -2243,6 +2263,7 @@ const rootRouteChildren: RootRouteChildren = {
   AutomationsRouteRoute: AutomationsRouteRoute,
   CalendarRouteRoute: CalendarRouteRoute,
   ChartsRouteRoute: ChartsRouteRoute,
+  ChatRouteRoute: ChatRouteRoute,
   DashboardRouteRoute: DashboardRouteRoute,
   DiscoverRouteRoute: DiscoverRouteRoute,
   GamesRouteRoute: GamesRouteRouteWithChildren,

@@ -184,44 +184,55 @@ def test_no_search_seam_means_paste_only(jbx_app):
 
 # ── frontend pins ───────────────────────────────────────────────────────────
 
+_CHAT_DIR = _ROOT / "webui" / "src" / "routes" / "chat"
+
+
+def _src(name):
+    """the React chat page's jukebox (chat.js's left with its page code at the
+    handover): the hook, its rules and its view"""
+    return (_CHAT_DIR / name).read_text(encoding="utf-8")
+
+
 def test_frontend_jukebox_wiring():
-    js = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
+    hook, rules = _src("-use-jukebox.ts"), _src("-chat.jukebox.ts")
     # the reducer is the single source of truth — no shadow queue state
-    assert "reduceJukebox" in js and "nextTrack" in js
-    # room-tagged protocol log: jukebox events must never mix rooms
-    assert "e.room === room" in js
-    assert "room: room, p: p" in js
+    assert "cp.reduceJukebox([...events])" in hook and "cp.nextTrack(" in hook
+    # room-scoped: the page's bus log is the open room's only
+    assert "if (protoRef.current.room !== roomName) return;" in _src("-use-chat.ts")
     # DJ pool = PROTOCOL-CAPABLE clients only (live-test catch: envelope
     # messages also come from pre-jukebox versions — electing one of those
     # gets a DJ that can never press play, and the queue starves forever)
-    assert "emitters[e.username] = 1" in js
-    assert "cls[n] === 'soulsync'" not in js
+    assert "const speakers = new Set(events.map((e) => e.username));" in hook
     # starvation fallback: any capable client kicks a DJ-less queue
-    assert "starvedAt" in js and "45000" in js
+    assert "o.nowMs - o.starvedAt > 45_000" in rules
     # playback is opt-in (autoplay-with-sound needs the tune-in gesture)
-    assert "data-chat-jbx-tunein" in js and "_jbxTuneOut" in js
+    assert "const tuneIn = useCallback(" in hook and "const tuneOut = useCallback(" in hook
     # DJ double-fire guard + watchdog for stale/absent now-playing
-    assert "lastAdvanceAt" in js and "_jbxWatchdog" in js
-    assert "'/api/chat/jukebox/resolve'" in js
+    assert "lastAdvanceAt" in hook and "const watchdog = useCallback(" in hook
+    assert "'chat/jukebox/resolve'" in _src("-chat.api.ts")
 
     proto = (_ROOT / "webui" / "static" / "chat-protocol.js").read_text(encoding="utf-8")
     assert "reduceJukebox" in proto and "_saneDuration" in proto
 
-    html = (_ROOT / "webui" / "index.html").read_text(encoding="utf-8")
-    assert "data-chat-jukebox" in html and "data-chat-jbx-form" in html
-    assert "data-chat-jbx-player" in html
+    ui = _src("-ui/chat-jukebox.tsx")
+    assert "export function JukeboxBar" in ui and "export function JukeboxPanel" in ui
+    assert "chat-jbx-player" in ui
 
     css = (_ROOT / "webui" / "static" / "style.css").read_text(encoding="utf-8")
     assert ".chat-jukebox" in css and ".chat-jbx-vote" in css
 
-
 def test_switching_rooms_tunes_out():
     """Playing room A's track while looking at room B would be chaos — the
     room switch must destroy the player."""
-    js = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
-    open_room = js[js.index("function openRoom"):js.index("function loadRooms")]
-    assert "_jbxTuneOut()" in open_room
-
+    # leaving the page keeps the app's player (-chat.jukebox-player.ts);
+    # another room's page stops it. behavior: -ui/chat-jukebox.test.tsx
+    # "the player outlives the page..."
+    hook = _src("-use-jukebox.ts")
+    switch = hook[hook.index("// a new room tunes out (and says so to the old room)"):]
+    assert "if (t && room && t !== room) tuneOut();" in switch[:400]
+    assert "}, [room, tuneOut]);" in switch[:500]
+    player = _src("-chat.jukebox-player.ts")
+    assert "if (session && session.room !== room) stopPlayer();" in player
 
 def test_review_catches_pinned():
     """P3 adversarial review — the four catches must stay fixed:
@@ -231,19 +242,21 @@ def test_review_catches_pinned():
     now-change during iframe boot isn't skipped; (4) the DJ double-fire
     guard outlasts a slow slskd roundtrip (a duplicate jbx.now restarts the
     track for the whole room)."""
-    js = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
-    render = js[js.index("function renderJukebox"):js.index("function toggleJukebox")]
-    # (1) sync happens BEFORE the panel-visibility early return
-    assert render.index("_jbxSyncPlayer") < render.index("if (!show) return;")
+    hook = _src("-use-jukebox.ts")
+    # (1) the bus room is the last room, also while a DM is open
+    assert "/** the room the bus is for (the last room, also while a DM is open) */" in hook
+    # the player itself is the app's (-chat.jukebox-player.ts)
+    player = _src("-chat.jukebox-player.ts")
+    sync = player[player.index("export function syncPlayer("):player.index("const lastAdvance = ")]
     # (2) between tracks: keep the player
-    sync = js[js.index("function _jbxSyncPlayer"):js.index("function _jbxOnPlayerState")]
-    assert "if (!now) return;" in sync
-    assert "_jbxTuneOut(); return;" not in sync
-    # (3) onReady catches a now-change during boot
-    assert "_jbxSyncPlayer(_jbxState().now)" in sync
+    assert "if (!s || !now || !Player) return;" in sync
+    assert "} catch {\n      stopPlayer();\n    }" in sync   # only a failed load tunes out
+    # (3) onReady catches a now-change during boot. behavior:
+    # -ui/chat-jukebox.test.tsx "a track change while the player boots..."
+    assert "s.latest = now;" in sync
+    assert "if (s.latest && s.latest.id !== s.playingId) syncPlayer(s.latest);" in sync
     # (4) roundtrip-proof guard
-    assert "15000" in js[js.index("function _jbxAdvance"):js.index("function _jbxLoadYT")]
-
+    assert "Date.now() - lastAdvanceAt.current < 15_000" in hook
 
 def test_watchdog_polls_the_player_not_just_the_event():
     """Live-test catch #2 (Boulder): a pasted-link track has NO duration
@@ -251,85 +264,77 @@ def test_watchdog_polls_the_player_not_just_the_event():
     missing the queue sat until the 15-minute unknown-length cap. The
     watchdog must ask a tuned-in player directly — getPlayerState() for
     ended, getDuration() for the real length."""
-    js = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
-    wd = js[js.index("function _jbxWatchdog"):js.index("function _jbxAdvance")]
-    assert "getPlayerState() === 0" in wd
+    hook = _src("-use-jukebox.ts")
+    wd = hook[hook.index("const watchdog = useCallback("):]
+    wd = wd[:wd.index("}, [inRoom")]
+    assert "playerState() === YT_ENDED" in wd
+    assert "return session?.player?.getPlayerState?.() ?? -1;" in _src("-chat.jukebox-player.ts")
     assert "playerEnded" in wd
-    # the player-truth duration lives in the shared helper the watchdog calls
-    assert "_jbxEffDuration(st.now)" in wd
-    eff = js[js.index("function _jbxEffDuration"):js.index("function _jbxSkipNeeded")]
-    assert "getDuration()" in eff
-
+    assert "effDuration: effDuration(s.now)" in wd
+    eff = hook[hook.index("const effDuration = useCallback("):hook.index("// ── the player")]
+    assert "return playerDuration(now.id);" in eff
+    player = _src("-chat.jukebox-player.ts")
+    assert "const d = session.player.getDuration?.() ?? 0;" in player
 
 def test_jukebox_level_up_wiring():
     """The polish pass: thumbnails, progress bar, skip votes, pull-your-own,
     history with replay, audio-only, local volume — all reduced from the
     same stream (three new verbs: jbx.skip / jbx.unsub, history from
     jbx.now handoffs), still zero server surface."""
-    js = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
+    hook, rules, ui = _src("-use-jukebox.ts"), _src("-chat.jukebox.ts"), _src("-ui/chat-jukebox.tsx")
     # free YouTube thumbnails, no API
-    assert "i.ytimg.com/vi/" in js
+    assert "i.ytimg.com/vi/" in rules
     # skip is majority-of-listeners, deterministic from the tuned set
-    assert "_jbxSkipNeeded" in js and "Math.ceil(n / 2)" in js
-    assert "'jbx.skip'" in js and "'jbx.unsub'" in js
+    assert "Math.max(1, Math.ceil(tuned / 2))" in rules
+    assert "k: 'jbx.skip'" in hook and "k: 'jbx.unsub'" in hook
     # the watchdog treats a skip majority as end-of-track
-    wd = js[js.index("function _jbxWatchdog"):js.index("function _jbxAdvance")]
-    assert "st.skips >= _jbxSkipNeeded()" in wd
+    assert "const skipped = !!st.now && st.skips >= o.needed;" in rules
     # audio-only collapses the container but never kills the iframe
-    assert "chat-jbx-player--audio" in js
+    assert "chat-jbx-player--audio" in ui
     css = (_ROOT / "webui" / "static" / "style.css").read_text(encoding="utf-8")
     assert "height: 0 !important" in css.split(".chat-jbx-player--audio", 1)[1][:120]
     # volume is local-only (player.setVolume, persisted, never a protocol event)
-    assert "chat_jbx_vol" in js and "setVolume" in js
+    vol = hook[hook.index("const setVol = useCallback("):]
+    vol = vol[:vol.index("}, []);")]
+    assert "store.set('chat_jbx_vol'" in vol and "setVolume" in vol and "send(" not in vol
     proto = (_ROOT / "webui" / "static" / "chat-protocol.js").read_text(encoding="utf-8")
     assert "skipVotes" in proto and "history" in proto
-
 
 def test_auto_dj_radio_wiring():
     """Radio mode: shared jbx.radio toggle (latest wins, reduced like all
     bus state); when the queue runs dry the DJ searches something related
     to the last-heard track and queues it marked auto — vote/skippable
     like any human pick, 25s cooldown, never fights the paste-only 503."""
-    js = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
-    assert "_jbxAutoQueue" in js and "'jbx.radio'" in js
-    wd = js[js.index("function _jbxWatchdog"):js.index("function _jbxAutoQueue")]
-    assert "st.radio && _jbxIsDj()" in wd            # only the DJ tops up
-    auto = js[js.index("function _jbxAutoQueue"):js.index("function _jbxAdvance")]
-    assert "25000" in auto                            # cooldown
-    assert "avoid[h.id] = 1" in auto                  # history never replays
-    assert "a: 1" in auto                             # marked auto
+    hook, rules = _src("-use-jukebox.ts"), _src("-chat.jukebox.ts")
+    assert "k: 'jbx.radio'" in hook
+    assert "const autoQueue = !st.queue.length && st.radio && o.isDj" in rules   # only the DJ tops up
+    auto = hook[hook.index("const autoQueue = useCallback("):hook.index("const watchdog = useCallback(")]
+    assert "25_000" in auto                                # cooldown
+    assert "!avoid.ids.has(x.id)" in auto                  # history never replays
+    assert "subEvent(pick, { why })" in auto               # marked auto
+    assert "p.a = 1;" in rules
     proto = (_ROOT / "webui" / "static" / "chat-protocol.js").read_text(encoding="utf-8")
     assert "jbx.radio" in proto and "entry.auto = true" in proto
-    html = (_ROOT / "webui" / "index.html").read_text(encoding="utf-8")
-    assert "data-chat-jbx-radio" in html
-
+    assert "chat-jbx-radiobtn" in _src("-ui/chat-jukebox.tsx")
 
 def test_watchdog_drives_queue_with_panel_closed():
     """Correctness pass (Boulder): advancing must not depend on the DJ having
     the jukebox PANEL open. The watchdog gates on being in a room (not
-    panel-open) and is ticked from the 4s room refresh, so the elected DJ
-    starts/advances the queue even with the panel closed — otherwise the
-    queue stalled until a 45s starvation fallback, or froze entirely."""
-    js = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
-    wd = js[js.index("function _jbxWatchdog"):js.index("function _jbxAutoQueue")]
-    assert "if (state.view !== 'room') return;" in wd     # room-view, not panel-open
-    assert "if (!state.jukebox.open) return;" not in wd    # the old gate is gone
-    # ticked from the room refresh (which itself is behind pageVisible + room)
-    refresh_room = js[js.index("_sendJoinBeacon();"):js.index("_sendJoinBeacon();") + 200]
-    assert "_jbxWatchdog();" in refresh_room
-
+    panel-open) and ticks on its own clock, so the elected DJ starts and
+    advances the queue even with the panel closed."""
+    hook = _src("-use-jukebox.ts")
+    wd = hook[hook.index("const watchdog = useCallback("):]
+    assert "if (!inRoom || document.visibilityState === 'hidden') return;" in wd[:200]
+    assert "open" not in wd[:wd.index("}, [inRoom")]           # the panel isn't the gate
+    assert "// the watchdog runs whenever we're in the room, panel open or not" in hook
 
 def test_radio_refill_requires_a_listener():
     """Auto-DJ must not generate an endless stream in an unwatched room —
     radio refill is gated on someone being tuned in. (Advancing an existing
     finite queue stays unconditional; it just drains.)"""
-    js = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
-    wd = js[js.index("function _jbxWatchdog"):js.index("function _jbxAutoQueue")]
-    assert "st.radio && _jbxIsDj() && _jbxHasListeners()" in wd
-    assert "function _jbxHasListeners" in js
-    fn = js[js.index("function _jbxHasListeners"):js.index("function _jbxHasListeners") + 600]
-    assert "state.jukebox.tunedIn" in fn and "reduceTuned(_roomEvents())" in fn
-
+    rules, hook = _src("-chat.jukebox.ts"), _src("-use-jukebox.ts")
+    assert "st.radio && o.isDj && o.hasListeners" in rules
+    assert "hasListeners: tunedRoom() === room || tuned > 0," in hook
 
 def test_search_projection_includes_views():
     """The resolve search results carry view_count so the modal cards can
@@ -343,37 +348,29 @@ def test_search_projection_includes_views():
 def test_jukebox_search_modal_wiring():
     """Free-text search opens a rich pop-in modal (video-card grid) instead of
     the cramped dropdown; a pasted link still adds straight in."""
-    js = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
-    assert "_openJbxSearchModal" in js and "_jbxSearchCards" in js
+    ui = _src("-ui/chat-jukebox.tsx")
     # a single result (pasted link / lone match) still adds directly, no modal
-    submit = js[js.index("function _jbxSubmit"):js.index("function _fmtViews")]
-    assert "results.length === 1" in submit and "_jbxPick(results[0])" in submit
-    assert "_openJbxSearchModal(results, qtext)" in submit
+    assert "if (r.results.length === 1) {" in ui and "void jb.pick(r.results[0]);" in ui
+    assert "onPicker(r.results, text);" in ui
     # cards use the free youtube thumbnail + duration + views
-    cards = js[js.index("function _jbxSearchCards"):js.index("function _openJbxSearchModal")]
-    assert "_jbxThumb(r.id)" in cards and "chat-jbx-vdur" in cards and "_fmtViews(r.views)" in cards
-    # card click adds to the queue and closes the modal
-    assert "data-chat-jbx-vpick" in js and "_closeJbxSearchModal()" in js
-    html = (_ROOT / "webui" / "index.html").read_text(encoding="utf-8")
-    assert "data-chat-jbx-search-modal" in html and "data-chat-jbx-searchgrid" in html
+    assert "export function JukeboxSearch" in ui and "chat-jbx-searchgrid" in ui
+    assert "jbxThumb(" in ui and "chat-jbx-vdur" in ui and "fmtViews(" in ui
     css = (_ROOT / "webui" / "static" / "style.css").read_text(encoding="utf-8")
     assert ".chat-jbx-vcard" in css and ".chat-jbx-searchgrid" in css
-
 
 def test_jukebox_display_honesty_fallback():
     """A playing track whose now-event scrolled out of the bounded protocol
     log (or was flagged 'ended' on a wrong duration) must not flip the panel
     to 'Nothing playing' — the live player's track keeps showing."""
-    js = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
-    rj = js[js.index("function renderJukebox"):js.index("function toggleJukebox")]
-    assert "state.jukebox.playingNow" in rj
-    assert "_ps === 1 || _ps === 2 || _ps === 3" in rj   # only while actually playing
+    hook, player = _src("-use-jukebox.ts"), _src("-chat.jukebox-player.ts")
+    assert "const ours = tunedIn ? playingNow() : null;" in hook
+    assert "if ((!now || ended) && ours && playerLive()) {" in hook
+    # only while playing
+    assert "return playerAlive() && YT_LIVE.has(playerState());" in player
     # the fallback source is set when the player is pointed at a track...
-    assert js.count("state.jukebox.playingNow = now") >= 2
-    # ...and cleared on a genuine end + on tune-out
-    ended = js[js.index("function _jbxOnPlayerState"):js.index("function _jbxOnPlayerState") + 400]
-    assert "state.jukebox.playingNow = null" in ended
-
+    assert player.count("s.playingNow = now;") >= 2
+    # ...and cleared on a genuine end; tune-out drops the whole session
+    assert "s.playingNow = null;" in player and "session = null;" in player
 
 # ── the radio's local rung: the similar-artist graph ────────────────────────
 
