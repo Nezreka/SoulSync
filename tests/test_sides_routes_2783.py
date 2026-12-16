@@ -17,6 +17,14 @@ os.environ['SOULSYNC_TEST_DB_READY'] = '1'
 from core import sides  # noqa: E402
 from core import ui_features as uf  # noqa: E402
 
+# conftest marks the video download monitor started so no test spawns it,
+# but only once the first test sets up. web_server boots at import, here at
+# collection, and its side workers would start the real monitor first
+import core.video.download_monitor as _monitor  # noqa: E402
+
+with _monitor._lock:
+    _monitor._started = True
+
 web_server = pytest.importorskip('web_server')
 
 
@@ -25,6 +33,26 @@ def _client(pid):
     with c.session_transaction() as s:
         s['profile_id'] = pid
     return c
+
+
+@pytest.fixture(autouse=True)
+def _no_real_video_download_monitor(monkeypatch):
+    """turning video off and on here runs the side's workers. the video
+    download monitor must never really start in the test process (conftest
+    marks it started for the whole suite): its start and stop are stand-ins,
+    and the mark is put back exactly as it was."""
+    import threading
+
+    import core.video.download_monitor as monitor
+    mark = monitor._started
+    monkeypatch.setattr(monitor, "ensure_started", lambda *a, **k: None)
+    monkeypatch.setattr(monitor, "stop", lambda timeout=5.0: True)
+    yield
+    with monitor._lock:
+        monitor._started = mark
+    alive = [t.name for t in threading.enumerate()
+             if t.name == "video-download-monitor" and t.is_alive()]
+    assert alive == [], f"a real video download monitor ran in the test process: {alive}"
 
 
 @pytest.fixture
