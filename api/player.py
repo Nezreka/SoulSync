@@ -2569,6 +2569,43 @@ def guide_schedule():
     return jsonify(service.window(built, frm, to, offset=offset, limit=limit, only=only))
 
 
+@bp.route("/api/player/guide/favorites/now", methods=["GET"])
+@device_playback
+@self_only
+def guide_favorites_now():
+    """home's Favorite channels row, for every player: this profile's
+    favorite channels in its order, each as /guide/schedule draws a channel
+    (programs from now to ?hours= on, 3 by default, at most 12) plus ``now``,
+    the index of the program airing now (-1 when none). one read of the
+    favorites and one window of the cached guide, over the favorites only.
+    no favorites, or the video side off for the server: no channels, and
+    the guide isn't built to say so. 202 {building: true} while the day's
+    first guide is still being made, as /guide/schedule answers"""
+    from core.player import favorites
+    from core.player.guide import service
+    pid = _profile()
+    if pid is None:
+        return _signed_out()
+    try:
+        hours = min(12.0, max(0.5, float(request.args.get("hours") or 3)))
+    except ValueError:
+        return jsonify({"success": False, "error": "bad_request", "message": "hours is a number"}), 400
+    try:
+        favs = [] if "video" in _off_sides() else favorites.get(player_db(), pid)
+    except Exception:  # noqa: BLE001
+        return _failed("favorites read")
+    now = time.time() * 1000
+    if not favs:
+        return jsonify({"success": True, "version": 1, "now": int(now), "total": 0, "channels": []})
+    built = service.guide_for(str(pid), _guide_fetch(), wait=8.0)
+    if built is None:
+        why = service.failed(str(pid))
+        if why:
+            return jsonify({"success": False, "error": why}), 500
+        return jsonify({"success": True, "building": True, "retry_after": 2, "channels": []}), 202
+    return jsonify(service.favorites_now(built, favs, now, hours * 3_600_000))
+
+
 @bp.route("/api/player/guide/lineup", methods=["PUT"])
 @device_playback
 @self_only

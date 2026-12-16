@@ -13,6 +13,7 @@ import {
   studioCollectionCards,
 } from './-lib/collections';
 import { deviceId } from './-lib/device';
+import { FAVORITES_ROW, favoriteChannelCards } from './-lib/favorite-channels';
 import { guideScheduleOptions, sharedCommercials } from './-lib/guide-schedule';
 import { parseGenreRow, type HomeLayout } from './-lib/home-layout';
 import {
@@ -55,6 +56,7 @@ import {
   discoverListQuery,
   discoverMoreLikeQuery,
   discoverPlaylistsQuery,
+  favoritesNowQuery,
   finishProgress,
   homeLayoutQuery,
   playerGamesCatalogQuery,
@@ -89,6 +91,7 @@ export const Route = createFileRoute('/player/')({
 const FALLBACK_ROWS = [
   'continue',
   'live-guide',
+  FAVORITES_ROW,
   'premieres',
   'new-episodes',
   'collections',
@@ -308,6 +311,16 @@ function PlayerHome() {
     return out;
   }, [guideCat.data, commercials, premieresQ.data]);
 
+  // Favorite channels: what's on the profile's favorites now, as the server's guide airs it
+  const favoritesNow = useQuery({
+    ...favoritesNowQuery(),
+    enabled: sections.video && isOn(FAVORITES_ROW),
+  });
+  const favoriteCards = useMemo<RailCard[]>(
+    () => favoriteChannelCards(favoritesNow.data, Date.now()),
+    [favoritesNow.data],
+  );
+
   // Premieres tonight: what's new and when it airs, on the channel the guide airs it on
   const premiereCards = useMemo<RailCard[]>(() => {
     const pool = guideCat.data;
@@ -373,6 +386,7 @@ function PlayerHome() {
     const once = (cards: RailCard[], n = 50) => oneCardPerTitle(cards, copies).slice(0, n);
     out.continue = watching.map((r) => ({ title: r.label, cards: r.cards }));
     one('live-guide', 'On Live TV right now', liveGuideCards, '/player/guide');
+    one(FAVORITES_ROW, 'Favorite channels', favoriteCards, '/player/guide?filter=favorites');
     one('premieres', 'Premieres tonight', premiereCards, '/player/guide');
     one(
       'new-episodes',
@@ -584,6 +598,7 @@ function PlayerHome() {
     memories.data,
     watching,
     liveGuideCards,
+    favoriteCards,
     premiereCards,
     collectionCards,
     seasonalInfo,

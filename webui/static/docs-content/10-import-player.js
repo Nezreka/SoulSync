@@ -292,6 +292,16 @@ A tempo or key already tagged in the file wins: on a test of 400 songs the tags 
 **Media Session API** — SoulSync integrates with your OS media controls (lock screen, system tray) for play/pause, next/previous, and seek.
 `
         },
+        {
+            id: 'player-favorite-channels',
+            title: 'Favorite Channels on Home',
+            lede: 'What is on the guide channels you starred, right under On Live TV right now.',
+            body: `
+Star a channel in the guide (**Add to favorites** beside its name) and home gets a **Favorite channels** row, in the web player and the phone and TV app: one card for each favorite, in the order you starred them, with what is airing now, how far in it is and its artwork. Pick one and it does what the **On Live TV right now** row does: the app tunes the channel, the web player opens the guide on your favorites. Favorites are kept on the server, so every screen of a profile has the same ones.
+
+The row only shows while you have favorites and the video side is on. It is a normal home row: **Customize home** hides it, moves it or makes its cards larger. A home you arranged before it existed gets it switched on, just under the live row.
+`
+        },
     ]
 });
 

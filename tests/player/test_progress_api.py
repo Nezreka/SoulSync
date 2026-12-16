@@ -291,7 +291,7 @@ def test_every_player_route_declares_its_access():
                                                                   or r.rule.endswith("/more"))]
     library = [r for r in rules if r not in own and r not in music and r not in playlists and r not in discover]
     # library includes POST /playable (#2525): which owned titles can play here
-    assert len(own) == 71 and len(library) == 16 and len(music) == 2 and len(playlists) == 7
+    assert len(own) == 72 and len(library) == 16 and len(music) == 2 and len(playlists) == 7
     # soulsync's discovery playlists: the manager's discover gate, the same as its discover page
     assert len(discover) == 3
     for rule in discover:
@@ -344,8 +344,10 @@ def test_home_layout_is_per_profile_and_checked(client):
                                            {"id": "genre:movie:Sci-Fi & Fantasy", "style": "large"}]}
     saved = client.put("/api/player/home-layout", json={"layout": layout, "device": "*"}).get_json()
     assert saved["layout"]["rows"][1] == {"id": "genre:movie:Sci-Fi & Fantasy", "style": "large", "on": True}
-    # the rows it left out come back after, off
-    assert all(not r["on"] for r in saved["layout"]["rows"][2:])
+    # the rows it left out come back after, off (favorite channels on: it
+    # only shows when the profile starred channels)
+    assert all(not r["on"] for r in saved["layout"]["rows"][2:] if r["id"] != "favorite-channels")
+    assert next(r for r in saved["layout"]["rows"] if r["id"] == "favorite-channels")["on"] is True
     assert saved["scope"] == "all"
     got = client.get("/api/player/home-layout?device=tv-livingroom").get_json()
     assert got["scope"] == "all" and got["layout"]["billboard"] is False
