@@ -69,11 +69,14 @@ def _prepare_imported_artists(database, config_manager=None, *, progress=None):
 
 
 def run_post_import_precache(database: Any, config_manager: Any, *,
-                             progress: ProgressCb = None) -> Dict[str, str]:
+                             progress: ProgressCb = None,
+                             wait: Optional[Callable[[], Any]] = None) -> Dict[str, str]:
     """Prepare artist identities, resolve tracklists, then read file tags.
 
     Returns one status per stage (``"ok"`` or the error text) so a caller can
-    log or surface what did not complete.
+    log or surface what did not complete. ``wait`` gates the tag reads (local
+    file i/o, the one stage that works the disk and cpu, not the network)
+    for the background run; the import button's run passes none.
     """
     results: Dict[str, str] = {}
     prepare_imported_artists(database, config_manager, progress=progress)
@@ -95,7 +98,7 @@ def run_post_import_precache(database: Any, config_manager: Any, *,
 
     def _tags() -> None:
         from core.library2.tag_cache import precache_tag_cache
-        precache_tag_cache(database, config_manager, progress=progress)
+        precache_tag_cache(database, config_manager, progress=progress, wait=wait)
 
     def _artist_rollup() -> None:
         """Warm the artist list's ordering key while we are already here.
@@ -118,6 +121,23 @@ def run_post_import_precache(database: Any, config_manager: Any, *,
 
 __all__ = ["run_post_import_precache", "prepare_imported_artists", "ArtistPreparationError",
            "full_preparation_pending", "start_background_preparation"]
+
+
+JOB = "library_preparation"
+
+
+def _governed_wait() -> None:
+    """the background preparation's tag reads step aside like any medium
+    job (core/background_work): a game streaming, a busy cpu, a scan. called
+    between files, never inside a transaction"""
+    try:
+        from core.background_work.governor import MEDIUM, get_governor
+        gov = get_governor()
+    except Exception:  # noqa: BLE001 - no governor: it runs, as before
+        return
+    reason = gov.wait_for_room(JOB, MEDIUM)
+    if reason:
+        logger.debug("Library preparation waited: %s", reason)
 
 
 _background_lock = threading.Lock()
@@ -205,7 +225,8 @@ def start_background_preparation(database: Any, config_manager: Any, *, full: bo
         try:
             if full:
                 _set_full_pending(database, True)
-                results = run_post_import_precache(database, config_manager, progress=progress)
+                results = run_post_import_precache(database, config_manager, progress=progress,
+                                                   wait=_governed_wait)
                 if all(status == "ok" for status in results.values()):
                     _set_full_pending(database, False)
             else:

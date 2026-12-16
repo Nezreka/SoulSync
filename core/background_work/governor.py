@@ -14,6 +14,12 @@ room:
 - a scan or a sync (core/background_pause) holds the database: decoding
   jobs wait for those too
 - low free memory pauses heavy work
+- a game streaming from the server (core/games/sessions) pauses heavy and
+  medium work in every mode but "always": the emulator is one core and the
+  gpu, so the whole machine's cpu can look fine while the game starves.
+  a game that reports emulating under GAME_SLOW_SHARE of its frame rate
+  holds heavy work off like a buffering player (report_stall), after the
+  game ends too
 
 each job says what it costs: HEAVY (decodes or encodes files: sonic
 analysis, intro detection, scrub thumbnails), MEDIUM (decodes one file
@@ -27,7 +33,8 @@ the mode is the admin's (background_work.mode):
   smart   (default) as above
   idle    only while nobody is playing anything
   night   only from 01:00 to 07:00 (a job may still do urgent items)
-  always  never steps aside for streams (still for scans and syncs)
+  always  never steps aside for streams or games (still for scans and syncs)
+a streaming game pauses heavy and medium work in smart, idle and night.
 hysteresis keeps it from flapping: it pauses at once and resumes only after
 the room has been there for a while.
 """
@@ -58,6 +65,12 @@ STALL_HOLD = 120.0        # a reported stall keeps heavy work off this long
 MIN_FREE_MEMORY = 0.08    # share of ram that must stay free for heavy work
 NIGHT = (1, 7)
 _CPU_REASONS = ("the server is busy", "streams need the CPU")
+GAME_REASON = "a game is streaming"
+GAME_SLOW_REASON = "a game was running slow"
+# the reasons that hold in idle and night modes too, not only in smart
+_GAME_REASONS = (GAME_REASON, GAME_SLOW_REASON)
+# a game emulating under this share of its target frame rate is starving
+GAME_SLOW_SHARE = 0.9
 
 
 @dataclass
@@ -71,6 +84,8 @@ class Pressure:
     transcodes: int = 0           # conversions running
     cpu_transcodes: int = 0       # of those, on the cpu
     stalled_at: float = 0.0       # last stall a player reported
+    stall_kind: str = "player"    # who reported it: "player" or "game"
+    games: int = 0                # game sessions streaming from this server
     holders: List[str] = field(default_factory=list)  # scans / syncs holding the db
 
     @property
@@ -83,6 +98,8 @@ class Pressure:
                 "free_memory": round(self.free_memory, 3), "playing": self.playing,
                 "transcodes": self.transcodes, "cpu_transcodes": self.cpu_transcodes,
                 "stalled_ago": (round(self.at - self.stalled_at) if self.stalled_at else None),
+                "stall_kind": self.stall_kind if self.stalled_at else None,
+                "games": self.games,
                 "holders": list(self.holders)}
 
 
@@ -128,12 +145,26 @@ def _default_sample(registered: Set[int], stalled_at: float) -> Pressure:
         p.cpu_transcodes += n  # hls sessions don't say their encoder: be careful
     except Exception:  # noqa: BLE001, S110 - a missing signal counts as none
         pass
+    p.games = _streaming_games()
     try:
         from core import background_pause
         p.holders = sorted(background_pause.holders())
     except Exception:  # noqa: BLE001, S110 - a missing signal counts as none
         pass
     return p
+
+
+def _streaming_games() -> int:
+    """game sessions emulating on this server right now. only looks when the
+    games side is loaded at all: nothing imports it just to count none"""
+    import sys
+    mod = sys.modules.get("core.games.sessions")
+    if mod is None:
+        return 0
+    try:
+        return int(mod.streaming_session_count())
+    except Exception:  # noqa: BLE001 - a missing signal counts as none
+        return 0
 
 
 # the psutil handle for each registered pid, made when it registers. psutil
@@ -166,6 +197,7 @@ class Governor:
         self._by_job: Dict[str, Set[int]] = {}
         self._suspended: Set[int] = set()
         self._stalled_at = 0.0
+        self._stall_kind = "player"
         self.pressure = Pressure()
         # per cost class: is it paused, and since when has there been room
         self._paused: Dict[str, Optional[str]] = {HEAVY: None, MEDIUM: None}
@@ -205,11 +237,30 @@ class Governor:
     def stopped(self) -> bool:
         return self._stopped
 
-    def report_stall(self) -> None:
-        """a player ran dry: heavy work steps aside for a while"""
+    def report_stall(self, kind: str = "player") -> None:
+        """a player ran dry (or a game emulated slow, kind "game"): heavy
+        work steps aside for STALL_HOLD"""
         with self._lock:
             self._stalled_at = time.time()
+            self._stall_kind = "game" if kind == "game" else "player"
         self.refresh()
+
+    def wait_for_room(self, job: str, cost: str, *, poll: float = SAMPLE_SECONDS,
+                      should_stop: Optional[Callable[[], bool]] = None) -> Optional[str]:
+        """block while this cost class waits (a loop between items that has
+        no ffmpeg to suspend). never call it holding a database transaction:
+        a paused job would hold the write lock the whole pause. returns the
+        reason it waited for, or None when it never waited"""
+        first: Optional[str] = None
+        while not self._stopped:
+            reason = self.gate(job, cost)
+            if not reason:
+                break
+            first = first or reason
+            if should_stop is not None and should_stop():
+                break
+            self._stop.wait(poll)
+        return first
 
     def note(self, job: str, **state: Any) -> None:
         """what a job is doing, for the live strip (current item, counts)"""
@@ -234,6 +285,9 @@ class Governor:
         mode = self.mode()
         if cost != NETWORK and p.holders:
             return "a scan or a sync is running"
+        if mode != "always" and cost != NETWORK and self._paused.get(cost) in _GAME_REASONS:
+            # a game holds work in every mode the admin didn't say "always" for
+            return self._paused.get(cost)
         if mode == "night":
             h = self._now().hour
             if not (NIGHT[0] <= h < NIGHT[1]):
@@ -246,9 +300,11 @@ class Governor:
 
     def _judge(self, cost: str, p: Pressure, now: float) -> Optional[str]:
         """why this cost class must pause right now, or None when there's room"""
+        if p.games:
+            return GAME_REASON
         if cost == HEAVY:
             if p.stalled_at and p.at - p.stalled_at < STALL_HOLD:
-                return "a player was buffering"
+                return GAME_SLOW_REASON if p.stall_kind == "game" else "a player was buffering"
             if p.cpu_transcodes:
                 return "a stream is being converted on the CPU"
             if p.free_memory < MIN_FREE_MEMORY:
@@ -262,7 +318,9 @@ class Governor:
         with self._lock:
             registered = set(self._registered)
             stalled = self._stalled_at
+            stall_kind = self._stall_kind
         p = self._sample_fn(registered, stalled)
+        p.stall_kind = stall_kind
         now = self._clock()
         to_suspend: List[int] = []
         to_resume: List[int] = []

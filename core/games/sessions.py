@@ -27,6 +27,7 @@ import json
 import threading
 import time
 import uuid
+import weakref
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -84,6 +85,34 @@ QUICK_ACTIONS = (
     {"id": "save_it", "label": "Save it!"},
     {"id": "gg", "label": "GG!"},
 )
+
+
+# every session manager in this process, for the background work governor's
+# count of streaming games (core/background_work/governor.py). weak: a
+# manager that goes away (a test's) drops out on its own
+_MANAGERS: "weakref.WeakSet[GamesSessionManager]" = weakref.WeakSet()
+
+# a game emulating under this share of its frame rate tells the governor, at
+# most once per SLOW_REPORT_EVERY_S per session
+SLOW_REPORT_EVERY_S = 10.0
+
+
+def streaming_session_count() -> int:
+    """game sessions emulating on this server now: a live host process
+    that isn't paused. a parked or ended session has no host; the games
+    pages themselves never start one"""
+    return sum(m.streaming_count() for m in list(_MANAGERS))
+
+
+def _tell_governor_slow(session_id: str, emu_fps: float, target_fps: float) -> None:
+    try:
+        from core.background_work.governor import get_governor
+        get_governor().report_stall(kind="game")
+    except Exception:  # noqa: BLE001 - the game runs on without it
+        logger.debug("couldn't tell the governor game %s ran slow", session_id[:8], exc_info=True)
+        return
+    logger.info("game session %s: emulating %s of %s fps, background work held off",
+                session_id[:8], emu_fps, target_fps)
 
 
 class ConcurrencyLimitError(RuntimeError):
@@ -146,12 +175,20 @@ class GamesSessionManager:
         # the last host sample per session (rates) and when it was last logged
         self._stats_samples: dict[str, tuple[float, int, int]] = {}
         self._stats_logged: dict[str, float] = {}
+        self._slow_reported: dict[str, float] = {}
         self._lock = threading.Lock()
         self._hosts: dict[str, EmuHostHandle] = {}
         self._reaper: threading.Thread | None = None
         # starts one at a time: a second start of a game already running
         # joins it instead of racing it to a second emulator
         self._start_lock = threading.RLock()
+        _MANAGERS.add(self)
+
+    def streaming_count(self) -> int:
+        """this manager's sessions with a running, unpaused emulator"""
+        with self._lock:
+            hosts = list(self._hosts.values())
+        return sum(1 for h in hosts if h.is_native and not h.paused)
 
     # ── Permissions (§8) ────────────────────────────────────────────────
     def _central_permission_context(self, profile_id: int) -> dict[str, Any] | None:
@@ -1359,6 +1396,7 @@ class GamesSessionManager:
         host = self.host_stats(session_id)
         if host is not None:
             merged["host"] = host
+            self._check_slow(session_id, host)
             last = self._stats_logged.get(session_id, 0.0)
             if time.monotonic() - last >= self.TELEMETRY_LOG_EVERY_S and host.get("emu_fps") is not None:
                 self._stats_logged[session_id] = time.monotonic()
@@ -1383,6 +1421,22 @@ class GamesSessionManager:
             )
             conn.commit()
         return merged
+
+    def _check_slow(self, session_id: str, host: dict[str, Any]) -> None:
+        """a game emulating under GAME_SLOW_SHARE of its frame rate is
+        starving: background work stays off longer (the governor's stall
+        hold), the way a buffering player holds it"""
+        from core.background_work.governor import GAME_SLOW_SHARE
+        emu, target = host.get("emu_fps"), host.get("target_fps")
+        if emu is None or not target or host.get("paused") or host.get("waiting_for_viewer"):
+            return
+        if float(emu) >= GAME_SLOW_SHARE * float(target):
+            return
+        now = time.monotonic()
+        if now - self._slow_reported.get(session_id, -1e9) < SLOW_REPORT_EVERY_S:
+            return
+        self._slow_reported[session_id] = now
+        _tell_governor_slow(session_id, emu, target)
 
     def server_load_summary(self) -> dict[str, Any]:
         """Dashboard server-load honesty card (§6, §12)."""

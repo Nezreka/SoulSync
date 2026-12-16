@@ -93,6 +93,8 @@ Play needs the **game host**, the program that runs a game on your server and st
 
 A game waits at its first frame until you're watching, so nothing (the intro included) plays before your screen is ready.
 
+While a game streams, the server's own background work (song analysis, intros and credits, preview thumbnails, loudness, the library's tag reads) waits until it ends, so the game keeps its CPU core and the graphics card. Enrichment keeps going. If the game still runs slow, that work stays off for 2 more minutes after. **Background work → Always** (System › Tasks) turns this off. On Windows the game host also runs a step above normal priority.
+
 ## A collection you already have (Batocera, RomM)
 
 Games, Import starts with two choices: **Organize new games into my library** (SoulSync verifies the files in your Import folder and copies the verified ones into a library folder it can write to) or **Use a collection where it sits**. You can use both.
