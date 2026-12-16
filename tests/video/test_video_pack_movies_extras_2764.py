@@ -460,6 +460,49 @@ def test_a_small_number_in_a_movie_or_special_is_not_an_episode(tmp_path, lib):
     assert out["_pack_unplaced"] == 2         # the special, and the movie waiting on a hand
 
 
+def test_a_daily_file_whose_date_isnt_known_is_left_not_numbered(tmp_path, lib):
+    """a date the show's list doesn't have (newer, or a day off) must not be
+    read as an absolute number off its digits: 2024.03.05 is not episode 3"""
+    conn = _VDB["db"]._get_connection()
+    try:
+        conn.execute("INSERT INTO shows (id, title, tmdb_id, monitored, series_type) "
+                     "VALUES (1, 'The Daily Show', 2224, 1, 'daily')")
+        conn.execute("INSERT INTO seasons (id, show_id, season_number, monitored) VALUES (101, 1, 1, 1)")
+        conn.executemany("INSERT INTO episodes (show_id, season_id, season_number, episode_number, air_date) "
+                         "VALUES (1, 101, 1, ?, ?)",
+                         [(1, "2024-03-04"), (2, "2024-02-01"), (3, "2024-02-02")])
+        conn.commit()
+    finally:
+        conn.close()
+    root = _make(tmp_path, ["The.Daily.Show.2024.03.04.Guest.1080p.mkv",
+                            "The.Daily.Show.2024.03.05.Guest.1080p.mkv"])
+    row = _pack_row(release="The.Daily.Show.2024.03.1080p", title="The Daily Show", media_id="2224",
+                    search_ctx=json.dumps({"scope": "series", "title": "The Daily Show"}))
+    db = _DB()
+    out = dm._make_pack_importer(db, lib["organize"])(row, root, None)
+    assert [os.path.basename(d["filename"]) for d in lib["seen"]] == \
+        ["The.Daily.Show.2024.03.04.Guest.1080p.mkv"]
+    assert _eps(lib) == [(1, 1)]
+    assert lib["looked"] == [] and out["_pack_unplaced"] == 1
+
+
+def test_an_anime_special_doesnt_take_the_real_episode(tmp_path, lib):
+    _seed({1: 1}, tmdb=37854, title="One Piece", series_type="anime", per_season=3)
+    root = tmp_path / "pk"
+    root.mkdir()
+    for name, size in (("One Piece (1999) - 01 [1080p].mkv", 4000),
+                       ("One Piece (1999) - 02 [1080p].mkv", 4000),
+                       ("One Piece Christmas Special 2 [1080p].mkv", 9000),
+                       ("One Piece OVA 01 [1080p].mkv", 9000)):
+        (root / name).write_bytes(b"\0" * size)
+    row = _pack_row(release="One Piece S01 1080p", title="One Piece", media_id="37854",
+                    search_ctx=json.dumps({"scope": "season", "season": 1, "title": "One Piece"}))
+    out = dm._make_pack_importer(_DB(), lib["organize"])(row, str(root), None)
+    shows = sorted(os.path.basename(d["filename"]) for d in lib["seen"] if d["kind"] == "show")
+    assert shows == ["One Piece (1999) - 01 [1080p].mkv", "One Piece (1999) - 02 [1080p].mkv"]
+    assert out["_pack_unplaced"] == 2
+
+
 def test_a_list_read_claim_never_displaces_a_named_file():
     # outside the importer too: whatever the sizes, the SxxEyy file keeps its slot
     out = map_pack([{"path": "/p/Show S01E02.mkv", "size_bytes": 2000},

@@ -167,6 +167,10 @@ def _coerce_season(want_season: Any) -> Optional[int]:
         return None
 
 
+# a special, an OVA or OAD, named so: never an absolute-numbered episode
+_SPECIAL_NAME = re.compile(r"(?i)(?<![a-z])(?:specials?|ova|oad|christmas|xmas)(?![a-z])")
+
+
 def episode_keys_for(filename: Any, *, want_season: Any = None,
                      air_dates: Optional[Dict[str, tuple]] = None,
                      absolute_map: Optional[Dict[int, tuple]] = None) -> List[tuple]:
@@ -208,8 +212,11 @@ def episode_keys_for(filename: Any, *, want_season: Any = None,
         if hit:
             return [hit]
 
-    # Anime: scene numbering is absolute with no season.
-    if absolute_map:
+    # Anime: scene numbering is absolute with no season. never for a dated
+    # name (its date's digits aren't an episode: a date the list doesn't know
+    # stays unplaced), nor a special or an OVA ('Christmas Special 2' is not
+    # the real '- 02', #2764)
+    if absolute_map and not parsed.get("air_date") and not _SPECIAL_NAME.search(base):
         # only the numbers the name carries are worth asking about: a
         # thousand-episode show times a thousand-file pack is a million
         # checks otherwise
