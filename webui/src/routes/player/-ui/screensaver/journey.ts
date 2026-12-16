@@ -133,6 +133,52 @@ export function vehicle(slot: number, dir: number, seed: number) {
       : ordinary % 8;
   return { sheet, index, rect: plan[sheet][index], scale: plan.sizes[sheet][index] };
 }
+
+const localNotches: Record<number, number[][]> = {
+  1: [[890, 1010, 181, 196]],
+  3: [
+    [1080, 1154, 184, 199],
+    [664, 715, 184, 199],
+  ],
+  7: [[820, 1013, 845, 864]],
+  9: [
+    [642, 760, 846, 866],
+    [1013, 1213, 846, 866],
+  ],
+};
+// Use the slot's nominal crossing of the camera center, independent of frame
+// time, suspension drift and viewport resizing. A car keeps its livery even
+// while crossing the boundary between two districts.
+export function routeVehicle(
+  slot: number,
+  lane: (typeof plan.lanes)[number],
+  seed: number,
+  holiday: HolidayId | null,
+) {
+  const dir = Math.sign(lane.speed);
+  const regular = vehicle(slot, dir, seed);
+  const crossing = (960 - (slot + 0.5) * lane.spacing) / lane.speed;
+  const position = 960 + crossing * plan.speed;
+  const districtIndex = Math.floor((position + plan.buffer / 2) / spacing);
+  const zone = district(districtIndex, holiday);
+  const parade = zone === 'holiday' && holiday !== null;
+  const interval = parade ? 3 : 4;
+  const batch = Math.floor(slot / interval);
+  const key = seed + dir * 103 + batch;
+  // Stagger the local slots between lanes. Preserve the rare visitors.
+  if (
+    regular.sheet === 'visitors' ||
+    mod(slot, interval) !== 1 + Math.floor(hash(key) * (interval - 1))
+  )
+    return regular;
+  const sheet = parade ? 'parade' : 'locals';
+  const row = parade
+    ? ['christmas', 'halloween', 'thanksgiving', 'fireworks'].indexOf(holiday)
+    : route.indexOf(zone);
+  if (row < 0) return regular;
+  const index = row * 2 + mod(batch + seed + Number(dir < 0), 2);
+  return { sheet, index, rect: plan[sheet][index], scale: plan.sizes[sheet][index] };
+}
 // Reserve truck clearance first, then scatter the remaining space between
 // four drivers. The same clearance holds across adjacent group boundaries.
 export function trafficGroup(
@@ -1615,7 +1661,10 @@ export class Journey {
         for (const [slot, x] of positions.entries()) {
           if (x < -300 || x > w + 300) continue;
           const i = group * 4 + slot;
-          const { sheet, index, rect, scale } = vehicle(i, dir, this.seed);
+          const choice = routeVehicle(i, lane, this.seed, this.holiday);
+          const { sheet, index, rect, scale } = this.art.has(choice.sheet + '.png')
+            ? choice
+            : vehicle(i, dir, this.seed);
           const fleet = this.art.get(sheet + '.png');
           if (!fleet) continue;
           const [sx, sy, sw, sh] = rect;
@@ -1636,9 +1685,36 @@ export class Journey {
             c.translate(0, -10 - 4 * Math.sin(t * 2));
             this.glow(0, 4, 48, '#49d8ff88');
           }
+          // Several tall roofs nest between the tires of the preceding row.
+          // Clip the unused margins in atlas coordinates, keeping the full wheels.
+          const notch = sheet === 'locals' ? localNotches[index] : undefined;
+          if (notch) {
+            c.save();
+
+            const unit = width / sw;
+            c.beginPath();
+            c.rect(-width / 2, -height, width, height);
+            for (const [left, right, top, bottom] of notch)
+              c.rect(
+                (left - sx) * unit - width / 2,
+                (top - sy) * unit - height,
+                (right - left) * unit,
+                (bottom - top) * unit,
+              );
+            c.clip('evenodd');
+          }
           c.drawImage(fleet, sx, sy, sw, sh, -width / 2, -height, width, height);
-          this.glow(-width * 0.46, -19, 40, '#ffeab899');
-          this.oval(-width * 0.46, -19, 3, 3, '#fff5d3');
+          if (notch) c.restore();
+          const lamp =
+            sheet === 'locals'
+              ? plan.localLights[index]
+              : sheet === 'parade'
+                ? plan.paradeLights[index]
+                : null;
+          const hx = width * (lamp ? lamp[0] - 0.5 : -0.46),
+            hy = lamp ? -height * lamp[1] : -19;
+          this.glow(hx, hy, 40, '#ffeab899');
+          this.oval(hx, hy, 3, 3, '#fff5d3');
           this.glow(width * 0.46, -20, 21, '#ff414691');
           const location = x + t * plan.speed;
           const pole = Math.floor((location - 22) / 360);

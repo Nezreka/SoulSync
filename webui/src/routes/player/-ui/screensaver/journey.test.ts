@@ -15,6 +15,7 @@ import {
   Journey,
   vehicle,
   trafficGroup,
+  routeVehicle,
   roomLife,
   lampPower,
   breeze,
@@ -365,5 +366,21 @@ it('keeps a city find planted on its surface as the camera moves', () => {
     expect(first.x - second.x).toBeCloseTo(plan.speed);
     expect(second.y).toBe(first.y);
     expect(second.y).toBeGreaterThan(880);
+  }
+});
+
+it('gives every district and holiday a distinct pair of local vehicles', () => {
+  for (const holiday of ['christmas', 'halloween', 'thanksgiving', 'fireworks'] as const) {
+    const seen = new Set<number>(),
+      special = new Set<number>();
+    for (const lane of plan.lanes)
+      for (let i = -520; i < 520; i++) {
+        const car = routeVehicle(i, lane, 4, holiday);
+        if (car.sheet === 'locals') seen.add(car.index);
+        if (car.sheet === 'parade') special.add(car.index);
+      }
+    expect(seen.size).toBe(12);
+    const start = ['christmas', 'halloween', 'thanksgiving', 'fireworks'].indexOf(holiday) * 2;
+    expect(special).toEqual(new Set([start, start + 1]));
   }
 });

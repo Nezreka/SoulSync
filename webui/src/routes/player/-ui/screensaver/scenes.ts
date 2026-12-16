@@ -3495,6 +3495,7 @@ export const holidayStreets = [
   'festive-gates.png',
   'markets.png',
   'revelers.png',
+  'parade.png',
 ];
 export function playbackImages(sc: SceneDef, seasonal = false) {
   if (sc.id === 'voyage') return [...plan.voyage];
