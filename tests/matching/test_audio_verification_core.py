@@ -177,3 +177,32 @@ def test_multi_artist_credit_combines_with_cross_script_aliases():
     )
     assert out.decision == Decision.PASS
     assert out.artist_sim == 1.0
+
+
+# follow-up to #2788: a name in a multi-artist credit that comes close but not
+# close enough no longer raises the artist score. on the aliases path it used
+# to, and that kept these correct files at SKIP. none may become a FAIL (a
+# quarantine that is never retried); nothing here may become a PASS either.
+@pytest.mark.parametrize("expected_artist, credit", [
+    ("Adele", "Glee Cast, Lea Michele, Naya Rivera & Adele Adkins"),
+    ("Beyonce", "Jay-Z, Kendrick Lamar, Pharrell Williams & Beyonce Knowles Carter"),
+    ("Taylor", "Ed Sheeran, Future, Kendrick Lamar & Taylor Swift Band"),
+])
+def test_near_miss_credit_on_the_aliases_path_stays_skip(expected_artist, credit):
+    out = evaluate(
+        "Someone Like You", expected_artist,
+        [_rec("Someone Like You", credit)],
+        fingerprint_score=0.95,
+        aliases_provider=lambda: ["\u30a2\u30c7\u30eb"],
+    )
+    assert out.decision == Decision.SKIP
+
+
+def test_a_credit_with_no_near_name_still_fails_on_the_aliases_path():
+    out = evaluate(
+        "Someone Like You", "Coldplay",
+        [_rec("Someone Like You", "Khalil Turk, Ahmad Zahir & Googoosh")],
+        fingerprint_score=0.95,
+        aliases_provider=lambda: ["\u30b3\u30fc\u30eb\u30c9\u30d7\u30ec\u30a4"],
+    )
+    assert out.decision == Decision.FAIL

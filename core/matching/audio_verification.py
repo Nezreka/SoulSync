@@ -256,7 +256,30 @@ def _alias_aware_artist_sim(expected_artist: str, actual_artist: str,
             "(direct sim=%.2f, alias %r → score=%.2f)",
             expected_artist, actual_artist, direct, winner, score,
         )
+    if score < CLEAR_MISMATCH_THRESHOLD:
+        score = max(score, _partial_credit_floor(expected_artist, actual_artist, resolved))
     return score
+
+
+def _partial_credit_floor(expected_artist: str, actual_artist: str, aliases) -> float:
+    """CLEAR_MISMATCH_THRESHOLD when one name in a multi-artist credit came
+    close (at least that score, against the expected artist or an alias),
+    else 0.
+
+    A near-miss token no longer raises the artist score (#2788), but on this
+    path it used to, and that kept a correct file ambiguous (SKIP) instead of
+    a clear mismatch (FAIL, quarantined, never retried): "Adele" against
+    "Glee Cast, Lea Michele, Naya Rivera & Adele Adkins". The floor keeps
+    those at SKIP without lifting anything toward PASS."""
+    from core.matching.artist_aliases import split_artist_credit
+
+    credits = split_artist_credit(actual_artist)
+    if len(credits) < 2:
+        return 0.0
+    names = [expected_artist, *(str(a) for a in aliases if a)]
+    near = any(similarity(name, credit) >= CLEAR_MISMATCH_THRESHOLD
+               for name in names for credit in credits)
+    return CLEAR_MISMATCH_THRESHOLD if near else 0.0
 
 
 def _find_best_title_artist_match(recordings, expected_title, expected_artist,
