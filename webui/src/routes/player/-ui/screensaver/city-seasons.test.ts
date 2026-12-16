@@ -1,7 +1,14 @@
 import { it, expect } from 'vitest';
 
 import plan from '../../../../../static/screensaver/journey.json';
-import { holidayDepth, holidayTown, winterFlurries, moonPhase, section } from './city-seasons';
+import {
+  winterPosition,
+  holidayDepth,
+  holidayTown,
+  winterFlurries,
+  moonPhase,
+  section,
+} from './city-seasons';
 import { holidayFor } from './holidays';
 import { Journey, district, streetLamp, route } from './journey';
 import { BUILTIN_SCENES, playbackImages, playbackScene, holidayStreets } from './scenes';
@@ -118,6 +125,21 @@ it('keeps the woods behind the square and the stalls closer to the camera', () =
       expect(trees).toBeGreaterThan(0);
       expect(trees).toBeLessThan(square);
       expect(square).toBeLessThan(1);
+    }
+  }
+});
+
+it('keeps winter firs moving behind the shops and the shops behind the curb', () => {
+  for (const width of [1440, 1920, 2560]) {
+    for (const at of [550, 3735]) {
+      for (let u = 0; u <= width; u += 180) {
+        const x = u - at;
+        const travel = (tree: boolean) =>
+          180 + winterPosition(at, x, width, tree) - winterPosition(at, x - 180, width, tree);
+        expect(travel(true)).toBeGreaterThan(0);
+        expect(travel(true)).toBeLessThan(travel(false));
+        expect(travel(false)).toBeLessThan(180);
+      }
     }
   }
 });

@@ -366,11 +366,62 @@ function northline(j: Journey, x: number, w: number, t: number, mid: number) {
   // the water open between the bakery and the parcel office.
   const fence = [0, 700, 765, 279],
     bank = [780, 681, 756, 300];
+  // Root the firs in the back of the snowfield, behind the two shops.
+  for (const [at, width, mirror] of [
+    [165, 211, 1],
+    [346, 170, 1],
+    [876, 226, 1],
+    [3350, 192, 1],
+    [4020, 234, 1],
+    [4160, 160, 1],
+  ]) {
+    const u = winterPosition(at, x, w, true);
+    if (x + u < -width || x + u > w + width) continue;
+    c.save();
+    c.translate(u, 909);
+    c.scale((mirror * width) / 204, width / 204);
+    c.beginPath();
+    c.moveTo(-102, -276);
+    c.lineTo(102, -276);
+    c.lineTo(102, -113);
+    c.lineTo(76, -99);
+    c.lineTo(95, -88);
+    c.lineTo(79, -82);
+    c.lineTo(94, -69);
+    c.lineTo(68, -65);
+    c.lineTo(81, -49);
+    c.lineTo(57, -48);
+    c.lineTo(89, -18);
+    c.lineTo(96, -9);
+    c.lineTo(54, -5);
+    c.lineTo(-102, 0);
+    c.closePath();
+    c.clip();
+    j.cutout('snowbank', [0, 700, 204, 276], 0, 0, 204);
+    c.restore();
+  }
+  for (const [at, size, rect] of winterShops) {
+    const u = winterPosition(at, x, w, false);
+    if (x + u < -size / 2 || x + u > w + size / 2) continue;
+    // Trace the eaves in source pixels to leave out the firs baked into
+    // the sheet. Preserve the snow at the foundation and the front steps.
+    c.save();
+    const scale = size / rect[2];
+    c.translate(u - size / 2, 935 - scale * rect[3]);
+    c.scale(scale, scale);
+    const outline = rect[0] === 0 ? bakery : postOffice;
+    c.beginPath();
+    for (const [a, b] of outline) c.lineTo(a - rect[0], b);
+    c.closePath();
+    c.clip();
+    j.cutout('snowbank', rect, rect[2] / 2, rect[3], rect[2]);
+    c.restore();
+  }
   for (const [u, size, rect] of winterStops) {
     if (x + u < -size / 2 || x + u > w + size / 2) continue;
     j.cutout('snowbank', rect, u, 947, size);
   }
-  j.cutout('snowbank', bank, 1435, 911, 848);
+  j.cutout('snowbank', bank, 1370, 922, 936);
   c.save();
   c.translate(2950, 0);
   c.scale(-1, 1);
@@ -386,11 +437,58 @@ function northline(j: Journey, x: number, w: number, t: number, mid: number) {
   c.restore();
 }
 
+// Ease the offset at the approaches to stay inside the snowfield.
+export function winterPosition(at: number, x: number, w: number, tree: boolean) {
+  return at + (tree ? 218 : 46) * Math.tanh((w / 2 - x - at) / 800);
+}
+const bakery = [
+  [119, 205],
+  [120, 195],
+  [179, 130],
+  [207, 62],
+  [207, 0],
+  [544, 0],
+  [544, 94],
+  [583, 149],
+  [635, 184],
+  [639, 199],
+  [628, 211],
+  [619, 218],
+  [619, 298],
+  [646, 311],
+  [682, 327],
+  [734, 334],
+  [745, 351],
+  [54, 351],
+  [71, 337],
+  [116, 317],
+  [132, 295],
+  [145, 262],
+  [145, 222],
+];
+const postOffice = [
+  [790, 0],
+  [1354, 0],
+  [1354, 101],
+  [1399, 176],
+  [1398, 190],
+  [1374, 205],
+  [1374, 258],
+  [1385, 296],
+  [1413, 298],
+  [1414, 320],
+  [1464, 332],
+  [1536, 351],
+  [790, 351],
+];
+const winterShops: [number, number, number[]][] = [
+  [550, 609, [0, 0, 745, 351]],
+  [3735, 590, [790, 0, 746, 351]],
+];
 const winterStops: [number, number, number[]][] = [
-  [-265, 740, [0, 700, 765, 279]],
-  [550, 1010, [0, 0, 745, 351]],
-  [3735, 970, [790, 0, 746, 351]],
-  [4480, 677, [0, 700, 765, 279]],
+  [-205, 860, [0, 700, 765, 279]],
+
+  [4450, 740, [0, 700, 765, 279]],
   [5560, 795, [780, 353, 756, 325]],
 ];
 
