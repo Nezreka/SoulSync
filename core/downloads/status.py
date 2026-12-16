@@ -421,6 +421,11 @@ def build_batch_status_data(batch_id: str, batch: dict, live_transfers_lookup: d
     album_bundle = _build_album_bundle_status(batch)
     if album_bundle:
         response_data['album_bundle'] = album_bundle
+    if batch.get('wishlist_rows') is not None:
+        # the wishlist rows this batch holds, in every phase: before its tasks
+        # exist the download window showed the whole wishlist as this batch,
+        # every song "On Wishlist" (#2782)
+        response_data['wishlist_rows'] = list(batch.get('wishlist_rows') or [])
 
     if response_data["phase"] in ('analysis', 'queued'):
         # Surface analysis_progress for both phases — ``queued`` rows
