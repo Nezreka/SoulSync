@@ -1,7 +1,13 @@
 """the Activity view: the jobs running now and what finished lately (#2769).
 
-    GET  /api/jobs                                  ?history=0|1&days=1-7&limit=1-100
-         {running, active: [job], history: [job], sources: [{key, label}]}
+    GET  /api/jobs                       ?history=0|1&days=1-7&limit=1-50&system=0|1
+         {running, waiting, active: [job], history: [job], sources: [{key, label}]}
+
+running counts what goes on by itself (running, queued, cancelling): the
+bell glows and polls for those. waiting counts what waits for someone
+(paused, interrupted): listed under Needs you, never a reason to poll.
+limit is per source. system=1 (admins) adds the server's own scheduled
+system automations to the history, which otherwise leaves them out
     POST /api/jobs/<source>/<job_id>/<action>   cancel | pause | resume
 
 every signed-in profile may ask: a member gets their own jobs (their
@@ -54,7 +60,7 @@ def activity_list():
     active = activity.active_jobs(who)
     out = {
         "success": True,
-        "running": len(active),
+        **activity.counts(active),
         "active": active,
         "sources": [{"key": s.key, "label": s.label} for s in activity.all_sources()
                     if who.is_admin or s.per_profile],
@@ -64,7 +70,10 @@ def activity_list():
     if request.args.get("history", "1") not in ("0", "false", "no"):
         days = _int_arg("days", activity.HISTORY_DAYS)
         out["days"] = max(1, min(days, activity.HISTORY_DAYS))
-        out["history"] = activity.history(who, days=days, limit=_int_arg("limit", activity.HISTORY_LIMIT))
+        system = request.args.get("system", "0") in ("1", "true", "yes")
+        out["system"] = bool(system and who.is_admin)
+        out["history"] = activity.history(who, days=days, limit=_int_arg("limit", activity.HISTORY_LIMIT),
+                                          show_system=system)
     return jsonify(out)
 
 

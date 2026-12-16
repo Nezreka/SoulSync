@@ -193,6 +193,22 @@ def list_jobs(library, *, kind=None, collection_id=None, active=None, limit=50) 
     return [public(library, r) for r in rows]
 
 
+def peek_jobs(library, *, active: bool, limit: int = 50) -> list[dict]:
+    """list_jobs for a read that must not write (the Activity view, #2769):
+    no reconcile. a 'running' row no thread runs is shown the way reconcile
+    would leave it, interrupted, and the next pause, resume, cancel or games
+    page read writes that down"""
+    rows = _store(library).list_jobs(active=active, limit=limit)
+    with _lock:
+        live = set(_live)
+    out = []
+    for row in rows:
+        if row["state"] == "running" and row["id"] not in live:
+            row = {**row, "state": "interrupted"}
+        out.append(public(library, row))
+    return out
+
+
 def get_job(library, job_id: str, *, with_report: bool = True) -> dict | None:
     reconcile(library)
     row = _store(library).get_job(job_id)

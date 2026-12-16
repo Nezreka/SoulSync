@@ -404,12 +404,23 @@ def _take_progress(p) -> None:
     _JOB.update(p)
 
 
+#: told when a run is over, with its outcome: the Activity view keeps it in
+#: its history (#2769). set at startup; it must return at once
+on_finish = None
+
+
 def _finish() -> None:
     """the run is over: its time, and its outcome kept for the page (#2718),
     on disk so a restart doesn't lose it"""
     if _CANCEL.is_set() and _JOB.get("phase") not in ("error",):
         _JOB.update(phase="cancelled", cancelled=True)
     _JOB.update(running=False, finished_at=time.time(), title=None)
+    hook = on_finish
+    if hook is not None:
+        try:
+            hook({k: v for k, v in _JOB.items() if k != "failures"})
+        except Exception:  # noqa: BLE001 - history is a nicety
+            logger.debug("overlay finish hook failed", exc_info=True)
     try:
         path = AssetStore.default().root / LAST_RUN_FILE
         path.parent.mkdir(parents=True, exist_ok=True)

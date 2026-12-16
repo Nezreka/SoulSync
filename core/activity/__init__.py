@@ -27,6 +27,7 @@ its id from the system that runs it; nothing is ever submitted again.
 
 from __future__ import annotations
 
+import queue
 import threading
 import time
 from dataclasses import dataclass, field
@@ -37,12 +38,18 @@ from utils.logging_config import get_logger
 logger = get_logger("activity")
 
 ACTIVE_STATES = ("running", "queued", "paused", "interrupted", "cancelling")
+#: what goes on by itself: the bell glows and polls for these. a queued job
+#: is counted because it starts on its own once the one before it is done
+RUNNING_STATES = ("running", "queued", "cancelling")
+#: what waits for someone: listed under Needs you, never counted as running
+WAITING_STATES = ("paused", "interrupted")
 FINISHED_STATES = ("done", "failed", "cancelled")
 ACTIONS = ("cancel", "pause", "resume")
 
-#: how far back the history goes, and how much of it one answer carries
+#: how far back the history goes, and how many rows each SOURCE may bring:
+#: every source reads its own window, so a busy one never pushes the rest out
 HISTORY_DAYS = 7
-HISTORY_LIMIT = 100
+HISTORY_LIMIT = 50
 
 
 @dataclass(frozen=True)
@@ -51,12 +58,22 @@ class Viewer:
     is_admin: bool
 
 
+@dataclass(frozen=True)
+class HistoryAsk:
+    """what one history read is for: whose, and whether the server's own
+    system jobs (a scheduled cleanup every few minutes) are wanted too"""
+    viewer: Viewer
+    show_system: bool = False
+
+
 @dataclass
 class Source:
     """one job system's adapter.
 
     active()   -> the jobs running (or paused, queued, interrupted) now
-    history(since, limit) -> finished jobs since an epoch, newest first
+    history(since, limit, ask) -> finished jobs since an epoch, newest first,
+                  at most ``limit``, for ``ask.viewer`` (a source may narrow
+                  its own query to the viewer; the registry checks again)
     control(job_id, action) -> carries an action out; the job after, or None
     actions    -> what control() can do at all (the source's capability)
     """
@@ -64,7 +81,7 @@ class Source:
     key: str
     label: str
     active: Callable[[], List[Dict[str, Any]]]
-    history: Optional[Callable[[float, int], List[Dict[str, Any]]]] = None
+    history: Optional[Callable[[float, int, HistoryAsk], List[Dict[str, Any]]]] = None
     control: Optional[Callable[[str, str], Optional[Dict[str, Any]]]] = None
     actions: tuple = ()
     #: the sources a member can ever have jobs in; the rest are the server's
@@ -115,10 +132,11 @@ def configure(*, emit: Optional[Callable[[Optional[int]], None]] = None,
 
 
 def reset() -> None:
-    """tests: no sources, no emitter, no table"""
+    """tests: no sources, no emitter, no table, nothing waiting to be written"""
     global _emit, _recorder, _history_reader
     with _lock:
         _sources.clear()
+    drain()
     _emit = _recorder = _history_reader = None
 
 
@@ -262,34 +280,55 @@ def active_jobs(viewer: Viewer) -> List[Dict[str, Any]]:
     return out
 
 
+def counts(active: List[Dict[str, Any]]) -> Dict[str, int]:
+    """running (goes on by itself) and waiting (needs someone), apart"""
+    return {
+        "running": sum(1 for j in active if j.get("state") in RUNNING_STATES),
+        "waiting": sum(1 for j in active if j.get("state") in WAITING_STATES),
+    }
+
+
 def history(viewer: Viewer, *, days: int = HISTORY_DAYS, limit: int = HISTORY_LIMIT,
-            now: Optional[float] = None) -> List[Dict[str, Any]]:
+            now: Optional[float] = None, show_system: bool = False) -> List[Dict[str, Any]]:
+    """the finished jobs, newest first. ``limit`` is per source: each source
+    reads its own window, so ten thousand cleanup runs never push a games
+    index or a repair job out of the list"""
     days = max(1, min(int(days or HISTORY_DAYS), HISTORY_DAYS))
     limit = max(1, min(int(limit or HISTORY_LIMIT), HISTORY_LIMIT))
     since = (now or time.time()) - days * 86400
+    ask = HistoryAsk(viewer=viewer, show_system=bool(show_system and viewer.is_admin))
+    wanted = [s for s in all_sources() if viewer.is_admin or s.per_profile]
     rows: List[Dict[str, Any]] = []
-    for source in all_sources():
-        if source.history is None or (not viewer.is_admin and not source.per_profile):
+    for source in wanted:
+        if source.history is None:
             continue
-        rows.extend(_safe(lambda s=source: s.history(since, limit), f"{source.key} history"))
-    if _history_reader is not None:
-        wanted = {s.key for s in all_sources() if viewer.is_admin or s.per_profile}
-        recorded = _safe(lambda: _history_reader(since, limit), "recorded history")
-        rows.extend(r for r in recorded if r.get("source") in wanted)
+        rows.extend(_safe(lambda s=source: s.history(since, limit, ask), f"{source.key} history"))
+    # a source's own row is the truer one: the recorded copy of the same
+    # job only fills in what the source no longer has
     seen: set = set()
+    own = {r.get("key") for r in rows}
+    if _history_reader is not None:
+        keys = {s.key for s in wanted}
+        recorded = _safe(lambda: _history_reader(since, limit * max(1, len(keys))), "recorded history")
+        rows.extend(r for r in recorded if r.get("source") in keys and r.get("key") not in own)
+    per_source: Dict[str, int] = {}
     out: List[Dict[str, Any]] = []
+    rows.sort(key=lambda j: j.get("finished_at") or j.get("started_at") or 0, reverse=True)
     for item in rows:
         if item.get("state") not in FINISHED_STATES or not may_see(viewer, item):
             continue
         when = item.get("finished_at") or item.get("started_at") or 0
         if when < since or item.get("key") in seen:
             continue
+        src = item.get("source", "")
+        if per_source.get(src, 0) >= limit:
+            continue
+        per_source[src] = per_source.get(src, 0) + 1
         seen.add(item.get("key"))
         public = _public(viewer, item)
         public["controls"] = []  # a finished job has nothing left to control
         out.append(public)
-    out.sort(key=lambda j: j.get("finished_at") or j.get("started_at") or 0, reverse=True)
-    return out[:limit]
+    return out
 
 
 def find(viewer: Viewer, source_key: str, job_id: str) -> Optional[Dict[str, Any]]:
@@ -329,6 +368,8 @@ def control(viewer: Viewer, source_key: str, job_id: str, action: str) -> Dict[s
         raise ControlError(f"This job can't {action} right now.", 409)
     try:
         after = source.control(str(job_id), action)  # type: ignore[union-attr]
+    except ControlError:
+        raise  # the source's own answer (the job changed under the click)
     except Exception as exc:  # noqa: BLE001
         logger.warning("activity %s %s on %s failed: %s", action, job_id, source_key, exc)
         raise ControlError("That didn't work: the server log has the details.", 500) from exc
@@ -338,27 +379,67 @@ def control(viewer: Viewer, source_key: str, job_id: str, action: str) -> Dict[s
     return _public(viewer, after)
 
 
+# the history is written on its own thread: a job's last step (a JobChannel
+# release, the end of an overlay run) never waits on the music database,
+# which a long write can hold for its whole 30 s busy timeout
+_queue: "queue.Queue[Dict[str, Any]]" = queue.Queue(maxsize=1000)
+_writer: Optional[threading.Thread] = None
+_writer_lock = threading.Lock()
+
+
+def _write_loop() -> None:
+    while True:
+        item = _queue.get()
+        try:
+            recorder = _recorder
+            if recorder is not None:
+                recorder(item)
+        except Exception:  # noqa: BLE001
+            logger.debug("activity history record failed", exc_info=True)
+        finally:
+            _queue.task_done()
+        notify(item.get("owner"))
+
+
+def _start_writer() -> None:
+    global _writer
+    with _writer_lock:
+        if _writer is None or not _writer.is_alive():
+            _writer = threading.Thread(target=_write_loop, name="activity-history", daemon=True)
+            _writer.start()
+
+
+def drain(timeout: float = 10.0) -> bool:
+    """wait for every queued record to be written (tests, shutdown)"""
+    end = time.time() + timeout
+    while _queue.unfinished_tasks and time.time() < end:
+        time.sleep(0.01)
+    return not _queue.unfinished_tasks
+
+
 def record_finished(item: Dict[str, Any]) -> None:
     """a job whose system keeps no history of its own has finished: keep it
-    for the history (bounded, store.py). never raises"""
+    for the history (bounded, store.py), written on the history thread.
+    returns at once and never raises"""
     if _recorder is None or item.get("state") not in FINISHED_STATES:
         notify(item.get("owner"))
         return
     try:
-        _recorder(item)
-    except Exception:  # noqa: BLE001
-        logger.debug("activity history record failed", exc_info=True)
-    notify(item.get("owner"))
+        _queue.put_nowait(dict(item))
+    except queue.Full:
+        logger.debug("activity history queue full: %s not kept", item.get("key"))
+        return
+    _start_writer()
 
 
 def summary(viewer: Viewer) -> Dict[str, Any]:
     active = active_jobs(viewer)
-    return {"running": len(active), "jobs": active}
+    return {**counts(active), "jobs": active}
 
 
 __all__ = [
-    "ACTIONS", "ACTIVE_STATES", "FINISHED_STATES", "HISTORY_DAYS", "HISTORY_LIMIT",
-    "ControlError", "Source", "Viewer", "active_jobs", "can", "configure", "control",
-    "all_sources", "epoch", "find", "get_source", "history", "job", "may_control", "may_see", "notify",
+    "ACTIONS", "ACTIVE_STATES", "FINISHED_STATES", "HISTORY_DAYS", "HISTORY_LIMIT", "RUNNING_STATES",
+    "WAITING_STATES", "ControlError", "HistoryAsk", "Source", "Viewer", "active_jobs", "can",
+    "configure", "control", "counts", "drain", "all_sources", "epoch", "find", "get_source", "history", "job", "may_control", "may_see", "notify",
     "record_finished", "register", "reset", "summary", "unregister",
 ]

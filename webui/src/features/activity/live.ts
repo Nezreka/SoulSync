@@ -30,10 +30,12 @@ function tellShell(payload: ActivityPayload) {
   }
 }
 
-export function useActivity(open: boolean, withHistory: boolean) {
+export function useActivity(open: boolean, withHistory: boolean, system = false) {
   const [state, setState] = useState<ActivityState>({ data: null, receivedAt: 0, error: null });
   const history = useRef(withHistory);
   history.current = withHistory;
+  const withSystem = useRef(system);
+  withSystem.current = system;
   const asking = useRef(0);
   // the newest read whose running jobs, and whose history, are on screen: an
   // older answer never replaces a newer one, but a running-only read never
@@ -46,7 +48,7 @@ export function useActivity(open: boolean, withHistory: boolean) {
     const ask = ++asking.current;
     const wantHistory = full ?? history.current;
     try {
-      const result = await getActivity(wantHistory);
+      const result = await getActivity(wantHistory, withSystem.current);
       if (result.ok) {
         const freshActive = ask > shownActive.current;
         const freshHistory = Boolean(result.data.history) && ask > shownHistory.current;
@@ -85,10 +87,10 @@ export function useActivity(open: boolean, withHistory: boolean) {
     };
   }, [open, refresh]);
 
-  // Recent reads its history when it opens
+  // Recent reads its history when it opens, and again when Show system flips
   useEffect(() => {
     if (open && withHistory) void refresh();
-  }, [open, withHistory, refresh]);
+  }, [open, withHistory, system, refresh]);
 
   return { ...state, refresh };
 }

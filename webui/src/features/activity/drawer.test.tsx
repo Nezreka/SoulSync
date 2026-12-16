@@ -7,7 +7,7 @@
  */
 
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { HttpResponse, http, server } from '@/test/msw';
 
@@ -43,9 +43,11 @@ function job(over: Partial<ActivityJob>): ActivityJob {
 
 function payload(over: Partial<ActivityPayload> = {}): ActivityPayload {
   const active = over.active ?? [job({})];
+  const waiting = active.filter((a) => a.state === 'paused' || a.state === 'interrupted').length;
   return {
     success: true,
-    running: active.length,
+    running: active.length - waiting,
+    waiting,
     active,
     sources: [
       { key: 'games', label: 'Games' },
@@ -95,6 +97,7 @@ function mount() {
 beforeEach(() => window.sessionStorage.clear());
 afterEach(() => {
   delete window.SoulSyncJobs;
+  Reflect.deleteProperty(window, 'showConfirmDialog');
   window.sessionStorage.clear();
 });
 
@@ -154,6 +157,7 @@ describe('the Activity drawer', () => {
         ),
       ),
     );
+    window.showConfirmDialog = vi.fn(async () => true);
     const api = mount();
     act(() => api.open());
     const games = (await screen.findByText('Index Batocera')).closest('li')!;
@@ -161,6 +165,70 @@ describe('the Activity drawer', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Only an admin can change this job.',
     );
+  });
+
+  it('a cancel asks first, in the SoulSync confirm modal, and No sends nothing', async () => {
+    const hits = serve(() => payload());
+    const confirm = vi.fn(async () => false);
+    window.showConfirmDialog = confirm;
+    const api = mount();
+    act(() => api.open());
+    const games = (await screen.findByText('Index Batocera')).closest('li')!;
+    fireEvent.click(within(games).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    expect(confirm.mock.calls[0]).toEqual([
+      expect.objectContaining({ confirmText: 'Cancel job', destructive: true }),
+    ]);
+    expect(hits.posts).toEqual([]);
+    confirm.mockResolvedValueOnce(true);
+    fireEvent.click(within(games).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(hits.posts).toEqual(['games/abc/cancel']));
+  });
+
+  it('a paused or interrupted job is under Needs you, and says how long it ran', async () => {
+    serve(() =>
+      payload({
+        active: [
+          job({}),
+          job({
+            key: 'games:p',
+            id: 'p',
+            title: 'Index Retro',
+            state: 'interrupted',
+            elapsed_s: 2700,
+            controls: ['resume', 'cancel'],
+          }),
+        ],
+      }),
+    );
+    const api = mount();
+    act(() => api.open());
+    const needs = await screen.findByRole('region', { name: 'Needs you' });
+    const item = within(needs).getByText('Index Retro').closest('li')!;
+    expect(within(item).getByText(/ran 45m/)).toBeInTheDocument();
+    expect(within(item).queryByText(/running 45m/)).toBeNull();
+    expect(within(needs).queryByText('Index Batocera')).toBeNull();
+    expect(screen.getByRole('list', { name: 'Running jobs' })).toHaveTextContent('Index Batocera');
+    expect(screen.getByRole('list', { name: 'Running jobs' })).not.toHaveTextContent('Index Retro');
+  });
+
+  it('Show system is off until an admin turns it on, then the history asks for it', async () => {
+    const hits = serve(() => payload({ active: [] }));
+    const api = mount();
+    act(() => api.open('recent'));
+    const chip = await screen.findByRole('button', { name: 'Show system' });
+    expect(chip).toHaveAttribute('aria-pressed', 'false');
+    expect(hits.reads.some((q) => q.includes('system=1'))).toBe(false);
+    fireEvent.click(chip);
+    await waitFor(() => expect(hits.reads.some((q) => q.includes('system=1'))).toBe(true));
+  });
+
+  it('a member gets no Show system chip', async () => {
+    serve(() => payload({ active: [], is_admin: false }));
+    const api = mount();
+    act(() => api.open('recent'));
+    await screen.findByText('Nothing finished lately');
+    expect(screen.queryByRole('button', { name: 'Show system' })).toBeNull();
   });
 
   it('Recent lists finished, failed and cancelled jobs with their summaries', async () => {

@@ -40,12 +40,17 @@ export interface ActivityJob {
 
 export interface ActivityPayload {
   success: boolean;
+  /** what goes on by itself: running, queued, cancelling */
   running: number;
+  /** what waits for someone: paused, interrupted */
+  waiting: number;
   active: ActivityJob[];
   history?: ActivityJob[];
   sources: { key: string; label: string }[];
   is_admin: boolean;
   days: number;
+  /** the server's own system automations are in the history (admins, asked for) */
+  system?: boolean;
 }
 
 export type Result<T> = { ok: true; data: T } | { ok: false; error: string; status: number };
@@ -74,8 +79,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<Result<T>> 
   return { ok: true, data: body as T };
 }
 
-export function getActivity(withHistory: boolean, signal?: AbortSignal) {
-  return request<ActivityPayload>(`/api/jobs${withHistory ? '' : '?history=0'}`, { signal });
+/** system: the history also has the server's own scheduled system automations */
+export function getActivity(withHistory: boolean, system = false, signal?: AbortSignal) {
+  const query = withHistory ? (system ? '?system=1' : '') : '?history=0';
+  return request<ActivityPayload>(`/api/jobs${query}`, { signal });
 }
 
 export function controlJob(job: Pick<ActivityJob, 'source' | 'id'>, action: JobAction) {

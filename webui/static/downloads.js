@@ -5914,8 +5914,12 @@ function toggleNotifPanel() {
 // drawer (src/features/activity), which shows them all with their history.
 // a page load reads the list once, so a job started before a refresh lights
 // the bell again; the server's 'jobs:changed' nudge (core.js) reads it again.
+// only what goes on by itself (running, queued, cancelling) lights the bell and
+// keeps it polling: a paused or interrupted job waits for someone, so it sits
+// under "Needs you" and costs nothing until it is resumed.
 const _ACTIVITY_PINNED = ['games', 'backup', 'library-upgrade'];
-let _activityJobs = { running: 0, jobs: [] };
+const _ACTIVITY_WAITING = ['paused', 'interrupted'];
+let _activityJobs = { running: 0, waiting: 0, jobs: [] };
 let _activitySeedTimer = null;
 let _activityAsk = 0;
 
@@ -5931,7 +5935,8 @@ function _activityButtonTitle() {
 function _activitySaw(payload) {
     if (!payload || typeof payload !== 'object') return;
     const jobs = Array.isArray(payload.active) ? payload.active : [];
-    _activityJobs = { running: Number(payload.running) || jobs.length, jobs };
+    // the server's count, never the list's length: the list has paused jobs too
+    _activityJobs = { running: Number(payload.running) || 0, waiting: Number(payload.waiting) || 0, jobs };
     const bell = document.getElementById('notif-bell-btn');
     if (bell) bell.title = _activityJobs.running ? `Notifications · ${_activityButtonTitle().replace('Activity: ', '')}` : 'Notifications';
     const btn = document.querySelector('#notif-panel [data-notif-jobs]');
@@ -5953,18 +5958,41 @@ function _seedActivityJobs() {
     }, 250);
 }
 
+// "ran 45m": how long a job that waits had run before it stopped
+function _activityRan(seconds) {
+    const s = Math.max(0, Math.round(Number(seconds) || 0));
+    if (s < 60) return `ran ${s}s`;
+    const m = Math.floor(s / 60);
+    if (m < 60) return `ran ${m}m`;
+    return `ran ${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+function _activityCardHTML(j, waiting) {
+    const p = j.progress;
+    const pct = p && p.total ? (Number(p.done) / Number(p.total)) * 100 : null;
+    const bits = [waiting ? (j.state === 'interrupted' ? 'Stopped by a restart' : 'Paused') : j.phase, j.scope]
+        .filter(Boolean).map(_escToast);
+    if (p && p.total && p.unit !== 'bytes' && p.unit !== '%') {
+        bits.push(`${Math.round(p.done).toLocaleString()} / ${Math.round(p.total).toLocaleString()} ${_escToast(p.unit || '')}`.trim());
+    }
+    if (waiting && j.elapsed_s) bits.push(_activityRan(j.elapsed_s));
+    // the line ellipsizes in its own span, so the link at its end never clips
+    const line = `<span class="notif-active-line">${bits.join(' · ') || _escToast(j.type)}</span>`;
+    return _taskCardHTML(j.title || j.type, pct, line, waiting ? 'done' : '',
+        `<button type="button" class="notif-active-link" onclick="_openJobsActivity()">${waiting ? 'Resume in Activity' : 'Open Activity'}</button>`);
+}
+
+// the running jobs the bell has no card of its own for
 function _activityActiveHTML() {
-    return (_activityJobs.jobs || []).filter(j => _ACTIVITY_PINNED.includes(j.source)).map(j => {
-        const p = j.progress;
-        const pct = p && p.total ? (Number(p.done) / Number(p.total)) * 100 : null;
-        const bits = [j.phase, j.scope].filter(Boolean).map(_escToast);
-        if (p && p.total && p.unit !== 'bytes' && p.unit !== '%') {
-            bits.push(`${Math.round(p.done).toLocaleString()} / ${Math.round(p.total).toLocaleString()} ${_escToast(p.unit || '')}`.trim());
-        }
-        const cls = j.state === 'paused' || j.state === 'interrupted' ? 'done' : '';
-        return _taskCardHTML(j.title || j.type, pct, bits.join(' · ') || _escToast(j.type),
-            cls, '<button type="button" class="notif-active-link" onclick="_openJobsActivity()">Open Activity</button>');
-    }).join('');
+    return (_activityJobs.jobs || [])
+        .filter(j => _ACTIVITY_PINNED.includes(j.source) && !_ACTIVITY_WAITING.includes(j.state))
+        .map(j => _activityCardHTML(j, false)).join('');
+}
+
+// every job that waits for someone (paused, cut off by a restart), any source
+function _activityWaitingHTML() {
+    return (_activityJobs.jobs || []).filter(j => _ACTIVITY_WAITING.includes(j.state))
+        .map(j => _activityCardHTML(j, true)).join('');
 }
 
 function _openJobsActivity(tab) {
@@ -6004,17 +6032,26 @@ function _renderActiveHost() {
     const cards = _musicActiveHTML() + _activityActiveHTML() + (_notifViewerIsAdmin()
         ? _overlayActiveHTML() + _colSyncActiveHTML() + _colArtActiveHTML() + _videoBulkActiveHTML()
         : '');
+    const waiting = _activityWaitingHTML();
     const scratch = document.createElement('div');
     scratch.innerHTML = cards;
     const jobs = Array.from(scratch.children);
-    if (!jobs.length) { host.innerHTML = ''; return; }
-    const open = !!_notifState.jobsOpen;
-    const extra = Math.max(0, jobs.length - _NOTIF_JOBS_SHOWN);
-    jobs.forEach((job, i) => { if (!open && i >= _NOTIF_JOBS_SHOWN) job.classList.add('notif-active--folded'); });
-    host.innerHTML = `<div class="notif-section"><span>Running now</span><b>${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'}</b>`
-        + `<button type="button" class="notif-active-link" onclick="_openJobsActivity()">See all</button></div>`
-        + jobs.map(j => j.outerHTML).join('')
-        + (extra ? `<button type="button" class="notif-active-more" onclick="_toggleNotifJobs()">${open ? 'Show fewer' : `and ${extra} more running`}</button>` : '');
+    if (!jobs.length && !waiting) { host.innerHTML = ''; return; }
+    let html = '';
+    if (jobs.length) {
+        const open = !!_notifState.jobsOpen;
+        const extra = Math.max(0, jobs.length - _NOTIF_JOBS_SHOWN);
+        jobs.forEach((job, i) => { if (!open && i >= _NOTIF_JOBS_SHOWN) job.classList.add('notif-active--folded'); });
+        html += `<div class="notif-section"><span>Running now</span><b>${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'}</b>`
+            + `<button type="button" class="notif-active-link" onclick="_openJobsActivity()">See all</button></div>`
+            + jobs.map(j => j.outerHTML).join('')
+            + (extra ? `<button type="button" class="notif-active-more" onclick="_toggleNotifJobs()">${open ? 'Show fewer' : `and ${extra} more running`}</button>` : '');
+    }
+    if (waiting) {
+        const n = (_activityJobs.jobs || []).filter(j => _ACTIVITY_WAITING.includes(j.state)).length;
+        html += `<div class="notif-section"><span>Needs you</span><b>${n} ${n === 1 ? 'job' : 'jobs'}</b></div>` + waiting;
+    }
+    host.innerHTML = html;
 }
 
 // ── working in the background ────────────────────────────────────────────────

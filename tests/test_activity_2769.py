@@ -26,11 +26,31 @@ ALICE = Viewer(profile_id=2, is_admin=False)
 BOB = Viewer(profile_id=3, is_admin=False)
 
 
+def _hooks():
+    from core import backup_bundle
+    from core.video.collections.job_channel import JobChannel
+    from core.video.overlays import service
+
+    return (JobChannel.on_start, JobChannel.on_finish, service.on_finish, backup_bundle.on_export_finished)
+
+
+def _set_hooks(saved):
+    from core import backup_bundle
+    from core.video.collections.job_channel import JobChannel
+    from core.video.overlays import service
+
+    JobChannel.on_start, JobChannel.on_finish, service.on_finish, backup_bundle.on_export_finished = saved
+
+
 @pytest.fixture(autouse=True)
 def _clean_registry():
+    # the class and module hooks install() sets go back to what they were:
+    # a test (or the real app's import) never leaves them on for the next
+    saved = _hooks()
     activity.reset()
     yield
     activity.reset()
+    _set_hooks(saved)
 
 
 class FakeSource:
@@ -40,7 +60,7 @@ class FakeSource:
         self.jobs = []
         self.done = []
         self.calls = []
-        self.source = Source(key, key.title(), lambda: list(self.jobs), lambda since, limit: list(self.done),
+        self.source = Source(key, key.title(), lambda: list(self.jobs), lambda since, limit, ask=None: list(self.done),
                              self._control, actions, per_profile=per_profile, member_controls=member_controls)
         activity.register(self.source)
 
@@ -260,7 +280,9 @@ def test_a_games_index_cut_off_by_a_restart_is_the_same_job_resumable(games):
     # a refresh (another read) finds the same job and submits nothing
     again = activity.active_jobs(ADMIN)
     assert [x["key"] for x in again] == ["games:job1"]
-    assert _rows(db) == [("job1", "interrupted")]
+    # and a read never writes: the row is put right by the next control or
+    # the games page, not by a status poll
+    assert _rows(db) == [("job1", "running")]
     # a member never sees the server's games jobs
     assert activity.active_jobs(ALICE) == []
 
@@ -276,7 +298,6 @@ def test_resume_from_the_activity_view_keeps_the_job_when_the_folder_is_away(gam
 def test_cancel_from_the_activity_view_moves_the_job_to_history(games):
     lib, store, db = games
     _index_row(store)
-    activity.active_jobs(ADMIN)  # the read reconciles it: interrupted
     activity.control(ADMIN, "games", "job1", "cancel")
     assert activity.active_jobs(ADMIN) == []
     hist = activity.history(ADMIN)
@@ -339,6 +360,7 @@ def test_recorded_runs_reach_the_history_for_admins_only(tmp_path):
                                  started_at=time.time() - 5, finished_at=time.time()))
     # a running job is never recorded as history
     activity.record_finished(job("video", "v@2", type="Bulk edit", title="Bulk edit", state="running"))
+    assert activity.drain()
     assert [r["key"] for r in store.since(0, 10)] == ["video:v@1"]
     assert [h["key"] for h in activity.history(ADMIN)] == ["video:v@1"]
     assert activity.history(ALICE) == []
@@ -366,6 +388,7 @@ def test_a_job_channel_reports_its_runs_start_and_finish():
         ch.job.update(phase="done", done=5, synced=4, failed=1)
         ch.release()
         assert [j for j in activity.active_jobs(ADMIN) if j["type"] == "Activity 2769"] == []
+        assert activity.drain()
         assert recorded and recorded[-1]["state"] == "done"
         assert recorded[-1]["summary"] == "4 synced, 1 failed"
         assert recorded[-1]["key"] == live[0]["key"]
@@ -420,3 +443,271 @@ def test_the_real_app_sends_the_routes_here_and_nowhere_else():
     sources = {s.key for s in activity.all_sources()}
     if sources:  # the app registered its adapters (a reset in this file may have cleared them)
         assert {"games", "automations", "repair", "downloads", "video"} <= sources
+
+
+# ── review of aa1733365 ─────────────────────────────────────────────────────
+
+def _automations_db(path: Path):
+    conn = sqlite3.connect(path)
+    conn.executescript("""
+        CREATE TABLE automations (id INTEGER PRIMARY KEY, name TEXT, profile_id INTEGER,
+                                  is_system INTEGER DEFAULT 0, action_type TEXT);
+        CREATE TABLE automation_run_history (id INTEGER PRIMARY KEY AUTOINCREMENT, automation_id INTEGER,
+                                             started_at TEXT, finished_at TEXT, duration_seconds REAL,
+                                             status TEXT, summary TEXT);
+    """)
+    conn.commit()
+    conn.close()
+
+    def connect():
+        c = sqlite3.connect(path)
+        c.row_factory = sqlite3.Row
+        return c
+
+    return SimpleNamespace(_get_connection=connect)
+
+
+def _iso(ts):
+    from datetime import datetime, timezone
+
+    return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
+
+
+@pytest.fixture()
+def flood(tmp_path):
+    """a week like the live one: a system cleanup every minute (10k runs), a
+    repair job run as an automation, a member's mix, an admin's sync"""
+    from core.activity import sources
+
+    db = _automations_db(tmp_path / "music.db")
+    now = time.time()
+    conn = db._get_connection()
+    conn.executemany("INSERT INTO automations (id, name, profile_id, is_system, action_type) VALUES (?, ?, ?, ?, ?)", [
+        (1, "Clean Completed Downloads", None, 1, "clean_downloads"),
+        (2, "Dead file scan", None, 0, "run_repair_job"),
+        (3, "Alice's mix", 2, 0, "refresh_mix"),
+        (4, "Nightly sync", 1, 0, "sync_playlists"),
+    ])
+    rows = [(1, _iso(now - 60 * i), _iso(now - 60 * i + 1), 1, "completed", "nothing to clean")
+            for i in range(10000)]
+    rows += [(2, _iso(now - 3600 * i), _iso(now - 3600 * i + 5), 5, "completed", "") for i in range(1, 40)]
+    rows += [(3, _iso(now - 86400 * i), _iso(now - 86400 * i + 9), 9, "completed", f"mix {i}") for i in (1, 2, 3)]
+    rows += [(4, _iso(now - 7200), _iso(now - 7100), 100, "error", "no source answered")]
+    conn.executemany("INSERT INTO automation_run_history (automation_id, started_at, finished_at, "
+                     "duration_seconds, status, summary) VALUES (?, ?, ?, ?, ?, ?)", rows)
+    conn.commit()
+    conn.close()
+    sources._getters.clear()
+    sources._getters["database"] = lambda: db
+    activity.register(sources.automations_source())
+    # a source with an older run: a busy one must never push it out
+    games = FakeSource("games")
+    games.done = [job("games", "g1", type="Game indexing", title="Index Batocera", state="done",
+                      started_at=now - 5 * 86400, finished_at=now - 5 * 86400 + 60)]
+    yield now
+    sources._getters.clear()
+
+
+def test_a_flood_of_system_runs_never_pushes_the_rest_out(flood):
+    hist = activity.history(ADMIN)
+    titles = [h["title"] for h in hist]
+    # one row per automation, its last run; no system run, no repair-job run
+    assert sorted(t for t in titles if t != "Index Batocera") == ["Alice's mix", "Nightly sync"]
+    assert "Index Batocera" in titles
+    mix = next(h for h in hist if h["title"] == "Alice's mix")
+    assert mix["summary"] == "mix 1"
+    assert next(h for h in hist if h["title"] == "Nightly sync")["state"] == "failed"
+
+
+def test_show_system_adds_the_system_automation_once(flood):
+    hist = activity.history(ADMIN, show_system=True)
+    clean = [h for h in hist if h["title"] == "Clean Completed Downloads"]
+    assert len(clean) == 1 and clean[0]["owner"] is None
+    assert "Dead file scan" not in [h["title"] for h in hist]  # the repair source has those
+    assert "Index Batocera" in [h["title"] for h in hist]
+
+
+def test_a_member_reads_only_their_own_automations_and_never_the_system(flood):
+    assert [h["title"] for h in activity.history(ALICE)] == ["Alice's mix"]
+    assert [h["title"] for h in activity.history(ALICE, show_system=True)] == ["Alice's mix"]
+    assert activity.history(BOB) == []
+
+
+def test_the_member_filter_is_in_the_query(flood, monkeypatch):
+    from core.activity import sources
+
+    seen = []
+    real = sources._getters["database"]()
+
+    class Spy:
+        def _get_connection(self):
+            conn = real._get_connection()
+            conn.set_trace_callback(seen.append)
+            return conn
+
+    sources._getters["database"] = lambda: Spy()
+    activity.history(ALICE)
+    # the trace has the values filled in
+    assert any("a.profile_id = 2" in q and "is_system" in q and "run_repair_job" in q for q in seen)
+
+
+def test_the_limit_is_per_source():
+    now = time.time()
+    busy = FakeSource("busy")
+    busy.done = [job("busy", f"b{i}", type="Busy", title=f"b{i}", state="done", finished_at=now - i)
+                 for i in range(500)]
+    quiet = FakeSource("quiet")
+    quiet.done = [job("quiet", "q", type="Quiet", title="q", state="done", finished_at=now - 86400)]
+    hist = activity.history(ADMIN, now=now)
+    assert sum(1 for h in hist if h["source"] == "busy") == activity.HISTORY_LIMIT
+    assert [h["key"] for h in hist if h["source"] == "quiet"] == ["quiet:q"]
+
+
+def test_paused_and_interrupted_jobs_wait_and_do_not_count_as_running(client):
+    src = FakeSource("games")
+    src.jobs = [job("games", "a", type="T", title="a", state="paused"),
+                job("games", "b", type="T", title="b", state="interrupted"),
+                job("games", "c", type="T", title="c", state="queued")]
+    body = client.get("/api/jobs?history=0").get_json()
+    assert body["running"] == 1 and body["waiting"] == 2 and len(body["active"]) == 3
+    src.jobs = src.jobs[:2]
+    body = client.get("/api/jobs?history=0").get_json()
+    assert body["running"] == 0 and body["waiting"] == 2
+
+
+def test_recording_never_runs_on_the_jobs_thread():
+    import threading
+
+    gate = threading.Event()
+    wrote = []
+
+    def slow(item):
+        gate.wait(10)
+        wrote.append((item["key"], threading.current_thread().name))
+
+    activity.configure(recorder=slow)
+    started = time.time()
+    activity.record_finished(job("video", "v@9", type="T", title="t", state="done", finished_at=started))
+    assert time.time() - started < 1 and wrote == []
+    gate.set()
+    assert activity.drain()
+    assert wrote == [("video:v@9", "activity-history")]
+
+
+def test_a_backup_cancel_never_discards_a_download_that_went_ready(monkeypatch):
+    from core import backup_bundle
+    from core.activity import sources
+
+    discarded = []
+    monkeypatch.setattr(backup_bundle, "discard_export", lambda: discarded.append(1) or True)
+    monkeypatch.setattr(backup_bundle, "export_status", lambda: {"id": "abc", "state": "ready"})
+    src = sources.backup_source()
+    with pytest.raises(activity.ControlError) as err:
+        src.control("abc", "cancel")
+    assert err.value.status == 409 and discarded == []
+    monkeypatch.setattr(backup_bundle, "export_status", lambda: {"id": "new", "state": "preparing"})
+    with pytest.raises(activity.ControlError):
+        src.control("abc", "cancel")
+    assert discarded == []
+    src.control("new", "cancel")
+    assert discarded == [1]
+
+
+def test_an_overlay_cancel_only_stops_the_run_it_was_asked_about(monkeypatch):
+    from core.activity import sources
+    from core.video.overlays import service
+
+    stopped = []
+    monkeypatch.setattr(service, "cancel", lambda: stopped.append(1) or True)
+    monkeypatch.setattr(service, "status", lambda: {"running": True, "started_at": 200.0, "phase": "applying"})
+    src = sources.overlays_source()
+    with pytest.raises(activity.ControlError):
+        src.control("overlays@100", "cancel")
+    assert stopped == []
+    src.control("overlays@200", "cancel")
+    assert stopped == [1]
+
+
+def test_finished_overlay_and_backup_runs_are_recorded(monkeypatch, tmp_path):
+    from core import backup_bundle
+    from core.activity import sources
+    from core.video.overlays import service
+
+    store = ActivityHistory(_connect(tmp_path / "music.db"))
+    activity.configure(recorder=store.record, history_reader=store.since)
+    activity.register(sources.overlays_source())
+    activity.register(sources.backup_source())
+    sources.install()
+    # the overlay run ends (its last-run file goes to a tmp folder)
+    monkeypatch.setattr(service, "AssetStore", SimpleNamespace(default=lambda: SimpleNamespace(root=tmp_path)))
+    saved = dict(service._JOB)
+    try:
+        service._JOB.update(running=True, phase="done", mode="apply", started_at=time.time() - 30,
+                            applied=12, skipped=3, failed=0, done=15, total=15)
+        service._finish()
+    finally:
+        service._JOB.clear()
+        service._JOB.update(saved)
+    # the download that could not be prepared
+    monkeypatch.setitem(backup_bundle._export, "id", "exp1")
+    backup_bundle._export.update(state="preparing", created=_iso(time.time() - 10), dir=None)
+    try:
+        backup_bundle._fail_export("exp1", "no room")
+    finally:
+        backup_bundle._export.clear()
+    assert activity.drain()
+    rows = {r["source"]: r for r in store.since(0, 10)}
+    assert rows["overlays"]["state"] == "done" and rows["overlays"]["summary"] == "12 updated, 3 unchanged"
+    assert rows["backup"]["state"] == "failed" and rows["backup"]["error"] == "no room"
+    monkeypatch.setattr(service, "status", lambda: {"running": False, "phase": "idle"})
+    monkeypatch.setattr(backup_bundle, "export_status", lambda: None)
+    assert {h["source"] for h in activity.history(ADMIN)} == {"overlays", "backup"}
+
+
+def test_a_held_download_leaves_recent_once_it_is_claimed(monkeypatch):
+    from core import backup_bundle
+    from core.activity import sources
+
+    activity.register(sources.backup_source())
+    st = {"id": "exp2", "state": "ready", "created": _iso(time.time() - 60)}
+    monkeypatch.setattr(backup_bundle, "export_status", lambda: st)
+    [held] = activity.history(ADMIN)
+    assert held["summary"] == "ready to download"
+    st["state"] = "sending"
+    assert activity.history(ADMIN) == []
+
+
+def test_repair_runs_are_pruned_and_indexed_for_the_history(tmp_path):
+    from core.repair_jobs.base import JobResult
+    from core.repair_worker import RUN_HISTORY_KEEP, RepairWorker
+    from database.music_database import MusicDatabase
+
+    path = tmp_path / "music.db"
+    conn = sqlite3.connect(path)
+    conn.executescript("""
+        CREATE TABLE repair_findings (id INTEGER PRIMARY KEY);
+        CREATE TABLE repair_job_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, job_id TEXT, started_at TIMESTAMP,
+            finished_at TIMESTAMP, duration_seconds REAL, items_scanned INTEGER, findings_created INTEGER,
+            auto_fixed INTEGER, errors INTEGER, status TEXT);
+    """)
+    MusicDatabase._migrate_repair_worker_columns(None, conn.cursor())
+    conn.commit()
+    assert conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'idx_rjr_started'").fetchone()
+    conn.executemany("INSERT INTO repair_job_runs (job_id, started_at, status) VALUES (?, datetime('now', ?), ?)",
+                     [("dead", "-90 days", "completed")] * 150 + [("dead", "-1 days", "completed")] * 3
+                     + [("other", "-90 days", "completed")] * 5)
+    conn.execute("INSERT INTO repair_job_runs (job_id, started_at, status) VALUES ('dead', datetime('now'), 'running')")
+    run_id = conn.execute("SELECT MAX(id) FROM repair_job_runs").fetchone()[0]
+    conn.commit()
+    conn.close()
+    worker = RepairWorker.__new__(RepairWorker)
+    worker.db = SimpleNamespace(_get_connection=lambda: sqlite3.connect(path))
+    worker._record_job_finish(run_id, "dead", JobResult(scanned=3), 1.0)
+    conn = sqlite3.connect(path)
+    try:
+        dead = conn.execute("SELECT COUNT(*), MAX(id) FROM repair_job_runs WHERE job_id = 'dead'").fetchone()
+        other = conn.execute("SELECT COUNT(*) FROM repair_job_runs WHERE job_id = 'other'").fetchone()[0]
+        status = conn.execute("SELECT status FROM repair_job_runs WHERE id = ?", (run_id,)).fetchone()[0]
+    finally:
+        conn.close()
+    assert dead == (RUN_HISTORY_KEEP, run_id) and other == 5 and status == "completed"

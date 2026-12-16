@@ -36,6 +36,20 @@ export type Tab = 'running' | 'recent';
 export const TABS: Tab[] = ['running', 'recent'];
 
 const EXIT_MS = 420;
+const WAITING = new Set(['paused', 'interrupted']);
+
+/** a cancel is asked about first, in the SoulSync confirm modal */
+async function sureToCancel(job: ActivityJob): Promise<boolean> {
+  const options = {
+    title: 'Cancel this job?',
+    message: `${job.title || job.type} stops after the step it is on. What it finished so far stays done.`,
+    confirmText: 'Cancel job',
+    cancelText: 'Keep it',
+    destructive: true,
+  };
+  if (typeof window.showConfirmDialog === 'function') return window.showConfirmDialog(options);
+  return window.confirm(options.message);
+}
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
@@ -161,6 +175,7 @@ export function Drawer({ open, tab, onTab, onClose }: DrawerProps) {
   const [mounted, setMounted] = useState(open);
   const [shown, setShown] = useState(false);
   const [source, setSource] = useState('all');
+  const [system, setSystem] = useState(false);
   const [busy, setBusy] = useState<Record<string, JobAction>>({});
   const [said, setSaid] = useState<string | null>(null);
   const panel = useRef<HTMLDivElement>(null);
@@ -169,7 +184,7 @@ export function Drawer({ open, tab, onTab, onClose }: DrawerProps) {
   const panelId = useId();
   const tabId = (t: Tab) => `${panelId}-tab-${t}`;
 
-  const live = useActivity(open, tab === 'recent');
+  const live = useActivity(open, tab === 'recent', system);
   const now = useClock(open);
 
   useEffect(() => {
@@ -224,6 +239,7 @@ export function Drawer({ open, tab, onTab, onClose }: DrawerProps) {
 
   const onControl = useCallback(
     async (job: ActivityJob, action: JobAction) => {
+      if (action === 'cancel' && !(await sureToCancel(job))) return;
       setBusy((b) => ({ ...b, [job.key]: action }));
       setSaid(null);
       const result = await controlJob(job, action);
@@ -249,11 +265,27 @@ export function Drawer({ open, tab, onTab, onClose }: DrawerProps) {
   if (!mounted) return null;
 
   const data = live.data;
-  const running = data?.active ?? [];
+  const active = data?.active ?? [];
+  // what goes on by itself, and what waits for someone (paused, cut off by a restart)
+  const running = active.filter((x) => !WAITING.has(x.state));
+  const waiting = active.filter((x) => WAITING.has(x.state));
   const sources = data?.sources ?? [];
   const history = (data?.history ?? []).filter((h) => source === 'all' || h.source === source);
+  // every source reads its own window (server side), so a busy one never
+  // crowds the others out of these chips
   const shownSources = sources.filter((s) => (data?.history ?? []).some((h) => h.source === s.key));
-  const rows = tab === 'running' ? running : history;
+  const rows = tab === 'running' ? active : history;
+  const row = (job: ActivityJob) => (
+    <JobRow
+      key={job.key}
+      job={job}
+      receivedAt={live.receivedAt}
+      now={now}
+      busy={busy[job.key] ?? null}
+      onControl={(x, a) => void onControl(x, a)}
+      onOpen={onOpen}
+    />
+  );
 
   return (
     <div className={d.root} data-jobs-activity data-shown={shown || undefined}>
@@ -271,7 +303,7 @@ export function Drawer({ open, tab, onTab, onClose }: DrawerProps) {
           <h2 id={titleId} className={d.title}>
             <span
               className={d.liveDot}
-              data-live={running.length > 0 || undefined}
+              data-live={(data?.running ?? running.length) > 0 || undefined}
               aria-hidden="true"
             />
             Activity
@@ -290,7 +322,7 @@ export function Drawer({ open, tab, onTab, onClose }: DrawerProps) {
             idFor={tabId}
             controls={panelId}
             options={[
-              { value: 'running', label: 'Running', count: data ? running.length : null },
+              { value: 'running', label: 'Running', count: data ? active.length : null },
               { value: 'recent', label: 'Recent' },
             ]}
           />
@@ -320,38 +352,57 @@ export function Drawer({ open, tab, onTab, onClose }: DrawerProps) {
               {said}
             </div>
           ) : null}
-          {tab === 'recent' && shownSources.length > 1 ? (
+          {tab === 'recent' && (shownSources.length > 1 || data?.is_admin) ? (
             <div className={j.filters} role="group" aria-label="Show jobs from">
-              {[{ key: 'all', label: 'Everything' }, ...shownSources].map((s) => (
+              {shownSources.length > 1
+                ? [{ key: 'all', label: 'Everything' }, ...shownSources].map((s) => (
+                    <button
+                      key={s.key}
+                      type="button"
+                      className={j.chip}
+                      aria-pressed={source === s.key}
+                      onClick={() => setSource(s.key)}
+                    >
+                      {s.label}
+                    </button>
+                  ))
+                : null}
+              {data?.is_admin ? (
                 <button
-                  key={s.key}
                   type="button"
                   className={j.chip}
-                  aria-pressed={source === s.key}
-                  onClick={() => setSource(s.key)}
+                  aria-pressed={system}
+                  title="The server's own scheduled automations, like Clean Completed Downloads"
+                  onClick={() => setSystem((on) => !on)}
                 >
-                  {s.label}
+                  Show system
                 </button>
-              ))}
+              ) : null}
             </div>
           ) : null}
           {live.error && !data ? (
             <ErrorState message={live.error} onRetry={() => void live.refresh()} />
           ) : !data || (tab === 'recent' && !data.history) ? (
             <Loading />
+          ) : rows.length && tab === 'running' ? (
+            <>
+              {running.length ? (
+                <ul className={j.list} aria-label="Running jobs">
+                  {running.map(row)}
+                </ul>
+              ) : null}
+              {waiting.length ? (
+                <section className={j.waiting} aria-label="Needs you">
+                  <h3 className={j.section}>Needs you</h3>
+                  <ul className={j.list} aria-label="Jobs waiting for you">
+                    {waiting.map(row)}
+                  </ul>
+                </section>
+              ) : null}
+            </>
           ) : rows.length ? (
-            <ul className={j.list} aria-label={tab === 'running' ? 'Running jobs' : 'Recent jobs'}>
-              {rows.map((job) => (
-                <JobRow
-                  key={job.key}
-                  job={job}
-                  receivedAt={live.receivedAt}
-                  now={now}
-                  busy={busy[job.key] ?? null}
-                  onControl={(x, a) => void onControl(x, a)}
-                  onOpen={onOpen}
-                />
-              ))}
+            <ul className={j.list} aria-label="Recent jobs">
+              {rows.map(row)}
             </ul>
           ) : tab === 'running' ? (
             <EmptyState icon={<RetryIcon size={22} />} title="Nothing running">

@@ -160,6 +160,7 @@ describe('running now', () => {
           _NOTIF_JOBS_SHOWN: 3,
           _musicActiveHTML: () => '<div>mine</div>',
           _activityActiveHTML: () => '',
+          _activityWaitingHTML: () => '',
           _overlayActiveHTML: () => '<div>overlays</div>',
           _colSyncActiveHTML: () => '<div>collections</div>',
           _colArtActiveHTML: () => '<div>artwork</div>',

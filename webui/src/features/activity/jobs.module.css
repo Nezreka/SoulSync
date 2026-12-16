@@ -190,3 +190,21 @@
   color: var(--danger-light);
   font-size: 12.5px;
 }
+
+/* "Needs you": the paused and interrupted jobs, under the running ones */
+.waiting {
+  margin-top: 18px;
+}
+
+.waiting:first-child {
+  margin-top: 0;
+}
+
+.section {
+  margin: 0 0 10px;
+  color: var(--fg-a70);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}

@@ -5315,6 +5315,11 @@ body.max-performance .nav-button.active:hover {
     cursor: pointer;
 }
 .notif-active-link:hover { color: var(--text-1); }
+.notif-active-line {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
 .notif-active-more {
     display: block;
     padding: 2px 16px 8px;
@@ -6281,9 +6286,10 @@ body:has(.discog-modal-overlay.visible) .activity-float-btn {
 }
 
 /* Confirm Dialog Modal */
-/* Confirm dialog must sit above all other modals (playlist, download, etc.) */
+/* Confirm dialog must sit above all other modals (playlist, download, etc.),
+   and above the drawers on the floating layer (Activity asks before a cancel) */
 #confirm-modal-overlay {
-    z-index: 200000;
+    z-index: calc(var(--z-float) + 1);
 }
 
 .confirm-modal {

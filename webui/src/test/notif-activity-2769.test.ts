@@ -42,14 +42,18 @@ function job(source: string, title: string, over: Record<string, unknown> = {}) 
   };
 }
 
+const scope = (jobs: unknown[]) => ({
+  _activityJobs: { running: jobs.length, jobs },
+  _ACTIVITY_PINNED: ['games', 'backup', 'library-upgrade'],
+  _ACTIVITY_WAITING: ['paused', 'interrupted'],
+  _taskCardHTML: card,
+  _escToast: esc,
+});
+const CARDS = ['_activityRan', '_activityCardHTML'];
+
 describe('the pinned cards', () => {
   const html = (jobs: unknown[]) =>
-    lift<() => string>(['_activityActiveHTML'], '_activityActiveHTML', {
-      _activityJobs: { running: jobs.length, jobs },
-      _ACTIVITY_PINNED: ['games', 'backup', 'library-upgrade'],
-      _taskCardHTML: card,
-      _escToast: esc,
-    })();
+    lift<() => string>([...CARDS, '_activityActiveHTML'], '_activityActiveHTML', scope(jobs))();
 
   it('pins the jobs the bell had no card for, and only those', () => {
     const out = html([
@@ -62,7 +66,9 @@ describe('the pinned cards', () => {
       job('backup', 'Preparing the backup download'),
       job('video', 'Collection sync'),
     ]);
-    expect(out).toContain('Index Batocera|Hashing PSX · Batocera · 40 / 100 files');
+    expect(out).toContain(
+      'Index Batocera|<span class="notif-active-line">Hashing PSX · Batocera · 40 / 100 files',
+    );
     expect(out).toContain('data-pct="40"');
     expect(out).toContain('Preparing the backup download');
     // the bell's own cards already show these
@@ -72,6 +78,35 @@ describe('the pinned cards', () => {
 
   it('a job that cannot say how far along it is gets no percentage', () => {
     expect(html([job('library-upgrade', 'Moving')])).toContain('data-pct=""');
+  });
+
+  it('a paused job is not a running card', () => {
+    expect(html([job('games', 'Index Retro', { state: 'paused' })])).toBe('');
+  });
+});
+
+describe('Needs you', () => {
+  const html = (jobs: unknown[]) =>
+    lift<() => string>([...CARDS, '_activityWaitingHTML'], '_activityWaitingHTML', scope(jobs))();
+
+  it('lists every paused or interrupted job, any source, with how long it ran', () => {
+    const out = html([
+      job('games', 'Index Retro', { state: 'interrupted', elapsed_s: 2700 }),
+      job('automations', 'Nightly mix', { state: 'paused', elapsed_s: 30 }),
+      job('games', 'Index Batocera'),
+    ]);
+    expect(out).toContain(
+      'Index Retro|<span class="notif-active-line">Stopped by a restart · ran 45m',
+    );
+    expect(out).toContain('Nightly mix|<span class="notif-active-line">Paused · ran 30s');
+    expect(out).not.toContain('running');
+    expect(out).not.toContain('Index Batocera');
+  });
+
+  it('sits under its own heading in the bell', () => {
+    const host = extractFunction('_renderActiveHost', JS);
+    expect(host).toContain('<span>Needs you</span>');
+    expect(host).toContain('_activityWaitingHTML()');
   });
 });
 
@@ -98,6 +133,10 @@ describe('the count', () => {
       expect(bell.title).toBe('Notifications · 2 jobs running');
       expect(glow).toBe(1);
       seen.saw({ running: 0, active: [] });
+      expect(bell.title).toBe('Notifications');
+      // a paused job is listed, but nothing runs: no glow, no poll
+      seen.saw({ running: 0, waiting: 1, active: [job('games', 'a', { state: 'paused' })] });
+      expect(seen.now().running).toBe(0);
       expect(bell.title).toBe('Notifications');
     } finally {
       bell.remove();

@@ -27,7 +27,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 from core import activity
-from core.activity import Source, job
+from core.activity import HistoryAsk, Source, Viewer, job
 from utils.logging_config import get_logger
 
 logger = get_logger("activity.sources")
@@ -59,15 +59,16 @@ GAMES_LINK = {"href": "/games/import", "label": "Open Games import"}
 _GAMES_TYPE = {"index": "Game indexing", "dat_sync": "Catalog sync"}
 
 
-def _games_job(library, row: Dict[str, Any]) -> Dict[str, Any]:
-    scope = None
-    cid = row.get("collection_id")
-    if cid is not None:
-        try:
-            found = library.db.jobs.get_collection(cid)
-            scope = (found or {}).get("name")
-        except Exception:  # noqa: BLE001
-            scope = None
+def _collection_names(library) -> Dict[Any, str]:
+    """every collection's name, read once (one connection) for a whole list"""
+    try:
+        return {c.get("id"): c.get("name") for c in library.db.jobs.list_collections()}
+    except Exception:  # noqa: BLE001 - the rows show without their collection
+        return {}
+
+
+def _games_job(library, row: Dict[str, Any], names: Dict[Any, str]) -> Dict[str, Any]:
+    scope = names.get(row.get("collection_id"))
     progress = row.get("progress") or {}
     summ = row.get("summary") or {}
     if row.get("kind") == "index":
@@ -100,15 +101,20 @@ def games_source() -> Source:
         if lib is None:
             return []
         from core.games import jobs
-        return [_games_job(lib, r) for r in jobs.list_jobs(lib, active=True, limit=50)]
+        # peek, not list: a read never writes (list_jobs reconciles)
+        rows = jobs.peek_jobs(lib, active=True, limit=50)
+        names = _collection_names(lib) if any(r.get("collection_id") is not None for r in rows) else {}
+        return [_games_job(lib, r, names) for r in rows]
 
-    def history(since: float, limit: int) -> List[Dict[str, Any]]:
+    def history(since: float, limit: int, ask=None) -> List[Dict[str, Any]]:
         lib = library()
         if lib is None:
             return []
         from core.games import jobs
-        rows = jobs.list_jobs(lib, active=False, limit=min(limit, 200))
-        return [_games_job(lib, r) for r in rows if (r.get("finished_at") or r.get("started_at") or 0) >= since]
+        rows = [r for r in jobs.peek_jobs(lib, active=False, limit=min(limit, 200))
+                if (r.get("finished_at") or r.get("started_at") or 0) >= since]
+        names = _collection_names(lib) if any(r.get("collection_id") is not None for r in rows) else {}
+        return [_games_job(lib, r, names) for r in rows]
 
     def control(job_id: str, action: str) -> Optional[Dict[str, Any]]:
         lib = library()
@@ -117,7 +123,7 @@ def games_source() -> Source:
         from core.games import jobs
         fn = {"pause": jobs.pause, "resume": jobs.resume, "cancel": jobs.cancel}[action]
         row = fn(lib, job_id)
-        return _games_job(lib, row) if row else None
+        return _games_job(lib, row, _collection_names(lib)) if row else None
 
     return Source("games", "Games", active, history, control, ("pause", "resume", "cancel"))
 
@@ -147,18 +153,42 @@ def automations_source() -> Source:
             ))
         return out
 
-    def history(since: float, limit: int) -> List[Dict[str, Any]]:
+    def history(since: float, limit: int, ask: Optional[HistoryAsk] = None) -> List[Dict[str, Any]]:
+        """the last run of each automation in the window, newest first.
+
+        a live server runs ten thousand system automations a week (Clean
+        Completed Downloads alone every few minutes), so: the server's own
+        system automations only when asked for (an admin's Show system),
+        repair-job automations never (the repair source has those runs), a
+        member's own automations only, decided in the query, and one row per
+        automation, its latest run"""
         db = _get("database")
         if db is None:
             return []
+        viewer = ask.viewer if ask is not None else Viewer(None, True)
+        where = ["h.started_at >= ?", "h.status != 'skipped'",
+                 "COALESCE(a.action_type, '') != 'run_repair_job'"]
+        params: List[Any] = [_iso(since)]
+        if not (ask is not None and ask.show_system and viewer.is_admin):
+            where.append("COALESCE(a.is_system, 0) = 0")
+        if not viewer.is_admin:
+            where.append("a.profile_id = ?")
+            params.append(viewer.profile_id)
+        params.append(int(limit))
         with db._get_connection() as conn:
             rows = conn.execute(
                 "SELECT h.id, h.automation_id, h.started_at, h.finished_at, h.duration_seconds, "
                 "h.status, h.summary, a.name, a.profile_id, a.is_system "
-                "FROM automation_run_history h LEFT JOIN automations a ON a.id = h.automation_id "
-                "WHERE h.started_at >= ? AND h.status != 'skipped' "
+                "FROM automation_run_history h JOIN ("
+                # sqlite takes a bare column from the row MAX() picked: the
+                # id of each automation's latest run by its start
+                "  SELECT h.id AS id, MAX(h.started_at) AS latest FROM automation_run_history h "
+                "  LEFT JOIN automations a ON a.id = h.automation_id "
+                f"  WHERE {' AND '.join(where)} GROUP BY h.automation_id"
+                ") last ON last.id = h.id "
+                "LEFT JOIN automations a ON a.id = h.automation_id "
                 "ORDER BY h.started_at DESC LIMIT ?",
-                (_iso(since), int(limit)),
+                params,
             ).fetchall()
         out = []
         for r in rows:
@@ -207,7 +237,7 @@ def repair_source() -> Source:
             ))
         return out
 
-    def history(since: float, limit: int) -> List[Dict[str, Any]]:
+    def history(since: float, limit: int, ask=None) -> List[Dict[str, Any]]:
         worker = _get("repair_worker")
         if worker is None:
             return []
@@ -381,40 +411,51 @@ def _channel_finished(channel) -> None:
 
 # ── overlays ────────────────────────────────────────────────────────────────
 
-def overlays_source() -> Source:
-    def as_job(st: Dict[str, Any]) -> Dict[str, Any]:
-        mode = st.get("mode")
-        kind = {"remove": "Removing overlays", "reset": "Resetting posters"}.get(mode, "Applying overlays")
-        running = bool(st.get("running"))
-        phase = st.get("phase") or ""
-        if running:
-            state = "cancelling" if phase == "cancelling" else "running"
-        else:
-            state = {"error": "failed", "cancelled": "cancelled"}.get(phase, "done")
-        return job(
-            "overlays", f"overlays@{int(st.get('started_at') or 0)}", type="Poster overlays", title=kind,
-            state=state, started_at=st.get("started_at"), finished_at=st.get("finished_at"),
-            done=st.get("done"), total=st.get("total"), unit="posters",
-            summary=(st.get("title") or "") if running else _counts(
-                ((st.get("applied"), "updated"), (st.get("skipped"), "unchanged"), (st.get("failed"), "failed"))),
-            error=st.get("error") if state == "failed" else None,
-            actions=("cancel",) if state == "running" else (),
-        )
+def overlays_job(st: Dict[str, Any]) -> Dict[str, Any]:
+    mode = st.get("mode")
+    kind = {"remove": "Removing overlays", "reset": "Resetting posters"}.get(mode, "Applying overlays")
+    running = bool(st.get("running"))
+    phase = st.get("phase") or ""
+    if running:
+        state = "cancelling" if phase == "cancelling" else "running"
+    else:
+        state = {"error": "failed", "cancelled": "cancelled"}.get(phase, "done")
+    return job(
+        "overlays", f"overlays@{int(st.get('started_at') or 0)}", type="Poster overlays", title=kind,
+        state=state, started_at=st.get("started_at"), finished_at=st.get("finished_at"),
+        done=st.get("done"), total=st.get("total"), unit="posters",
+        summary=(st.get("title") or "") if running else _counts(
+            ((st.get("applied"), "updated"), (st.get("skipped"), "unchanged"), (st.get("failed"), "failed"))),
+        error=st.get("error") if state == "failed" else None,
+        actions=("cancel",) if state == "running" else (),
+    )
 
+
+def _overlays_finished(st: Dict[str, Any]) -> None:
+    activity.record_finished(overlays_job(st))
+
+
+def overlays_source() -> Source:
     def active() -> List[Dict[str, Any]]:
         from core.video.overlays import service
         st = service.status()
-        return [as_job(st)] if st.get("running") else []
+        return [overlays_job(st)] if st.get("running") else []
 
-    def history(since: float, limit: int) -> List[Dict[str, Any]]:
+    def history(since: float, limit: int, ask=None) -> List[Dict[str, Any]]:
+        # every finished run is recorded (activity_history); the last one is
+        # also on disk, from before the recording began
         from core.video.overlays import service
         st = service.status()
         if st.get("running") or not st.get("started_at"):
             return []
-        return [as_job(st)]
+        return [overlays_job(st)]
 
     def control(job_id: str, action: str) -> Optional[Dict[str, Any]]:
         from core.video.overlays import service
+        st = service.status()
+        # the run asked about, not whichever run is on now
+        if not st.get("running") or overlays_job(st)["id"] != str(job_id):
+            raise activity.ControlError("That run isn't running any more.", 409)
         service.cancel()
         return None
 
@@ -424,32 +465,48 @@ def overlays_source() -> Source:
 # ── the backup download ─────────────────────────────────────────────────────
 
 SETTINGS_LINK = {"href": "/settings", "label": "Open Settings"}
+_BACKUP_STATE = {"preparing": "running", "cancelling": "cancelling", "ready": "done",
+                 "sending": "done", "failed": "failed", "cancelled": "cancelled"}
+
+
+def backup_job(st: Dict[str, Any], *, held: bool = True) -> Dict[str, Any]:
+    """held: the download waits, prepared, in memory. a recorded one says
+    only that it was prepared: it is gone once it is downloaded or replaced"""
+    s = _BACKUP_STATE.get(st.get("state"), "done")
+    said = ("ready to download" if held else "prepared") if s == "done" else ""
+    return job(
+        "backup", st.get("id") or "export", type="Backup", title="Preparing the backup download",
+        state=s, phase=st.get("stage") or "", started_at=st.get("created"), finished_at=st.get("finished"),
+        done=st.get("done"), total=st.get("total"), unit="bytes",
+        summary=said, error=st.get("error"),
+        link=SETTINGS_LINK, actions=("cancel",) if s == "running" else (),
+    )
+
+
+def _backup_finished(st: Dict[str, Any]) -> None:
+    activity.record_finished(backup_job(st, held=False))
 
 
 def backup_source() -> Source:
-    def as_job(st: Dict[str, Any]) -> Dict[str, Any]:
-        s = {"preparing": "running", "cancelling": "cancelling", "ready": "done", "failed": "failed"}.get(
-            st.get("state"), "done")
-        return job(
-            "backup", st.get("id") or "export", type="Backup", title="Preparing the backup download",
-            state=s, phase=st.get("stage") or "", started_at=st.get("created"),
-            done=st.get("done"), total=st.get("total"), unit="bytes",
-            summary="ready to download" if s == "done" else "", error=st.get("error"),
-            link=SETTINGS_LINK, actions=("cancel",) if s == "running" else (),
-        )
-
     def active() -> List[Dict[str, Any]]:
         from core import backup_bundle
         st = backup_bundle.export_status()
-        return [as_job(st)] if st and st.get("state") in ("preparing", "cancelling") else []
+        return [backup_job(st)] if st and st.get("state") in ("preparing", "cancelling") else []
 
-    def history(since: float, limit: int) -> List[Dict[str, Any]]:
+    def history(since: float, limit: int, ask=None) -> List[Dict[str, Any]]:
+        # the held download only while it waits: once downloaded (the
+        # download drops it) or replaced, the recorded row says "prepared"
         from core import backup_bundle
         st = backup_bundle.export_status()
-        return [as_job(st)] if st and st.get("state") in ("ready", "failed") else []
+        return [backup_job(st)] if st and st.get("state") == "ready" else []
 
     def control(job_id: str, action: str) -> Optional[Dict[str, Any]]:
         from core import backup_bundle
+        st = backup_bundle.export_status() or {}
+        # only the download asked about, and only while it is being prepared:
+        # one that went ready in between is kept, not thrown away
+        if st.get("id") != str(job_id) or st.get("state") != "preparing":
+            raise activity.ControlError("That download isn't being prepared any more.", 409)
         backup_bundle.discard_export()
         return None
 
@@ -474,6 +531,16 @@ def install(**getters: Callable[[], Any]) -> None:
         JobChannel.on_finish = _channel_finished
     except Exception:  # noqa: BLE001 - video then shows its jobs live, with no history
         logger.debug("video job channel hooks not set", exc_info=True)
+    try:
+        from core.video.overlays import service
+        service.on_finish = _overlays_finished
+    except Exception:  # noqa: BLE001 - overlays then keep only their last run
+        logger.debug("overlay finish hook not set", exc_info=True)
+    try:
+        from core import backup_bundle
+        backup_bundle.on_export_finished = _backup_finished
+    except Exception:  # noqa: BLE001
+        logger.debug("backup finish hook not set", exc_info=True)
 
 
-__all__ = ["BUILTIN", "channel_job", "install"] + [f.__name__ for f in BUILTIN]
+__all__ = ["BUILTIN", "backup_job", "channel_job", "install", "overlays_job"] + [f.__name__ for f in BUILTIN]
