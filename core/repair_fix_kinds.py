@@ -69,6 +69,7 @@ MUSIC_FIX_NATURE: Dict[str, str] = {
     'library_retag': TAGS,                # a tag-scan finding only fills blanks in bulk; a Re-tag job's stored diff overwrites what differs
     # files: something on disk moves or is rewritten
     'path_mismatch': FILES,               # moves the file to the template path
+    'misfiled_song_repair': FILES,        # moves the song file into its own album's folder
     'track_number_mismatch': FILES,       # renames through Reorganize when "Reorganize files" is on (default)
     'unknown_artist': FILES,              # re-files the track; Reorganize moves it (default)
     'zero_length_mp4': FILES,             # remuxes the file in place

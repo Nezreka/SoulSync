@@ -353,6 +353,20 @@
     },
     {
       "side": "music",
+      "type": "misfiled_song_repair",
+      "nature": "files",
+      "fixable": true,
+      "destructive": false,
+      "acquires": false,
+      "moves_files": true,
+      "writes_tags": false,
+      "needs_decision": false,
+      "safe": false,
+      "auto_fix_default": false,
+      "auto_fix_switch": true
+    },
+    {
+      "side": "music",
       "type": "missing_artist_art",
       "nature": "data",
       "fixable": true,
