@@ -222,6 +222,71 @@ describe('chat route', () => {
     expect(await screen.findByText(/Valtari/)).toBeTruthy();
   });
 
+  it('a share pushed while the room is still loading is news, not history', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = input instanceof Request ? input.url : String(input);
+        if (new URL(url, 'http://x').pathname.endsWith('/api/chat/room')) await gate;
+        return new Response(JSON.stringify(answer(url)), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+    renderRoute();
+    // the room view is open (chat.js stood down), its first load not in yet
+    await waitFor(() =>
+      expect(
+        (fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.some((c) =>
+          /\/api\/chat\/room\?/.test(String(c[0] instanceof Request ? c[0].url : c[0])),
+        ),
+      ).toBe(true),
+    );
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('ss:chat-room-protocol', {
+          detail: {
+            room: 'SoulSync',
+            events: [
+              {
+                username: 'amy',
+                timestamp: '2026-12-16T10:00:00',
+                p: { k: 'want.share', to: 'me', t: 'Kveikur', a: 'Sigur Rós', tr: ['k.flac|1'] },
+              },
+            ],
+          },
+        }),
+      );
+    });
+    release();
+    expect(await screen.findByText(/Kveikur/)).toBeTruthy();
+  });
+
+  it('a newer offer wins over one held for another room', async () => {
+    const offer = (t: string, at: number) => ({
+      room: 'Other',
+      from: 'amy',
+      p: { k: 'want.share', to: 'me', t, a: 'Sigur Rós', tr: ['x.flac|1'] },
+      at,
+    });
+    const takePendingShare = vi.fn(() => offer('Older one', Date.now() - 5000));
+    (globalThis as ChatPageGlobal).ChatPage = { takePendingShare };
+    renderRoute();
+    await screen.findByText('hello room'); // SoulSync: the offer is held for Other
+    takePendingShare.mockImplementation(() => offer('Newer one', Date.now()));
+    act(() => {
+      (globalThis as ChatPageGlobal).__ssChatOpen = { room: 'Other' };
+      window.dispatchEvent(new CustomEvent('ss:chat-open'));
+    });
+    expect(await screen.findByText(/Newer one/)).toBeTruthy();
+    expect(screen.queryByText(/Older one/)).toBeNull();
+  });
+
   it('the url follows the view, replaced in place', async () => {
     const { router } = renderRoute(['/chat?media=video']);
     await screen.findByText('hello room');

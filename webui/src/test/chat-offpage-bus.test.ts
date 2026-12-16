@@ -27,6 +27,7 @@ let toast: ReturnType<typeof vi.fn>;
 let posts: { url: string; body: Record<string, unknown> }[];
 let roomLog: unknown;
 let refuse = 0;
+let statusFails = 0;
 let cj: ChatJs;
 
 beforeAll(() => {
@@ -42,6 +43,7 @@ beforeEach(() => {
   (window as unknown as { showToast: unknown }).showToast = toast;
   posts = [];
   refuse = 0;
+  statusFails = 0;
   roomLog = { protocol: [] };
   vi.stubGlobal(
     'fetch',
@@ -55,6 +57,10 @@ beforeEach(() => {
         return new Response(JSON.stringify({ ok: true, queued: 1 }), { status: 200 });
       }
       if (url.startsWith('/api/chat/room?')) return new Response(JSON.stringify(roomLog));
+      if (url === '/api/chat/status' && statusFails > 0) {
+        statusFails--;
+        throw new TypeError('offline');
+      }
       if (url === '/api/chat/status')
         return new Response(JSON.stringify({ username: 'me', room: 'SoulSync', can_send: true }));
       return new Response('{}');
@@ -127,14 +133,34 @@ describe('a share offered to us, off the page', () => {
     );
   });
 
-  it('stands down while the page is up, and ignores another room and ourselves', () => {
+  it('stands down while the page shows the room, and ignores another room and ourselves', () => {
     cj.setPageUp(true);
+    cj.setRoom('SoulSync', true, true);
     push([ev('amy', { k: 'want.share', to: 'me', t: 'A' })]);
     cj.setPageUp(false);
     push([ev('amy', { k: 'want.share', to: 'me', t: 'B' })], 'Elsewhere');
     push([ev('me', { k: 'want.share', to: 'me', t: 'C' })]);
     push([ev('amy', { k: 'want.share', to: 'bob', t: 'D' })]);
     expect(toast).not.toHaveBeenCalled();
+    expect(cj.takePendingShare()).toBeNull();
+  });
+
+  it('while the page boots (no view yet) it is still ours', () => {
+    cj.setPageUp(true);
+    push([ev('amy', { k: 'want.share', to: 'me', t: 'Heim', tr: ['h.flac|1'] })]);
+    expect(cj.takePendingShare()).toMatchObject({ from: 'amy', p: { t: 'Heim' } });
+  });
+
+  it('an offer left half an hour goes stale', () => {
+    sessionStorage.setItem(
+      'chat_pending_share',
+      JSON.stringify({
+        room: 'SoulSync',
+        from: 'amy',
+        p: { t: 'old' },
+        at: Date.now() - 31 * 60_000,
+      }),
+    );
     expect(cj.takePendingShare()).toBeNull();
   });
 
@@ -173,6 +199,61 @@ describe('a share offered to us, off the page', () => {
       });
       await vi.waitFor(() =>
         expect(toast).toHaveBeenCalledWith('🎉 @amy accepted your share of "Kveikur"!', 'success'),
+      );
+    } finally {
+      w.ChatPage = shared;
+      w.__ssNowPlaying = np;
+    }
+  });
+
+  it('a held push replayed after the page mounted is still ours: the page has no view yet', async () => {
+    const shared = cj;
+    const w = window as unknown as { ChatPage: ChatJs; __ssNowPlaying: unknown };
+    const np = w.__ssNowPlaying;
+    // eslint-disable-next-line @typescript-eslint/no-implied-eval
+    new Function(JS)();
+    const fresh = w.ChatPage;
+    try {
+      // the page showed the room earlier this session, then went away
+      fresh.setRoom('SoulSync', true, true);
+      fresh.setPageUp(false);
+      fresh.onRoomProtocol({
+        room: 'SoulSync',
+        events: [ev('amy', { k: 'want.accept', to: 'me', t: 'Route One' })],
+      });
+      fresh.setPageUp(true); // back on the page before chat.js knows who we are
+      await vi.waitFor(() =>
+        expect(toast).toHaveBeenCalledWith(
+          '🎉 @amy accepted your share of "Route One"!',
+          'success',
+        ),
+      );
+    } finally {
+      w.ChatPage = shared;
+      w.__ssNowPlaying = np;
+    }
+  });
+
+  it('when asking who we are fails, the next push asks again', async () => {
+    const shared = cj;
+    const w = window as unknown as { ChatPage: ChatJs; __ssNowPlaying: unknown };
+    const np = w.__ssNowPlaying;
+    // eslint-disable-next-line @typescript-eslint/no-implied-eval
+    new Function(JS)();
+    const fresh = w.ChatPage;
+    try {
+      statusFails = 1;
+      const accept = (t: string) =>
+        fresh.onRoomProtocol({
+          room: 'SoulSync',
+          events: [ev('amy', { k: 'want.accept', to: 'me', t })],
+        });
+      accept('Lost');
+      await flush();
+      await flush();
+      accept('Found');
+      await vi.waitFor(() =>
+        expect(toast).toHaveBeenCalledWith('🎉 @amy accepted your share of "Found"!', 'success'),
       );
     } finally {
       w.ChatPage = shared;
@@ -348,6 +429,7 @@ describe('mention toasts and the room badge', () => {
 
   it('stay quiet only while that room itself is on screen', () => {
     cj.setPageUp(true);
+    cj.setRoom('SoulSync', true, true);
     mention('SoulSync');
     expect(toast).not.toHaveBeenCalled();
   });

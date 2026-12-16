@@ -99,7 +99,13 @@ export function takePendingOpen(): { room?: string; pm?: string } | null {
 type ChatJs = {
   setRoom?: (room: string | null, canSend: boolean, viewing: boolean) => void;
   markRoomSeen?: () => void;
-  takePendingShare?: () => { room?: string; from: string; p: Partial<ShareOfferPayload> } | null;
+  takePendingShare?: () => {
+    room?: string;
+    from: string;
+    p: Partial<ShareOfferPayload>;
+    /** when chat.js kept it (ms) */
+    at?: number;
+  } | null;
 };
 const chatJs = () => (globalThis as { ChatPage?: ChatJs }).ChatPage;
 
@@ -109,6 +115,9 @@ const beaconed = new Set<string>();
 export function resetBeacons(): void {
   beaconed.clear();
 }
+
+/** chat.js's PENDING_SHARE_TTL: an offer left this long has gone stale */
+const PENDING_SHARE_TTL = 30 * 60 * 1000;
 
 export interface UseChatOptions {
   api?: ChatApi;
@@ -186,15 +195,17 @@ export function useChat(opts: UseChatOptions = {}) {
   }, [view, room, state.canSend]);
 
   // a share offered to us while the page was away (chat.js kept it): shown
-  // once we're in its room
   // once we're in its room. chat.js keeps one also while the page shows a DM
-  // (it has the room's bus then), so every room view looks again
+  // (it has the room's bus then), so every room view looks again. one held
+  // for another room gives way to a newer one, and goes stale like chat.js's
   const pendingShare = useRef<ReturnType<NonNullable<ChatJs['takePendingShare']>>>(null);
   useEffect(() => {
     if (!room) return;
-    const ps = pendingShare.current ?? chatJs()?.takePendingShare?.() ?? null;
+    const held = pendingShare.current;
+    const taken = chatJs()?.takePendingShare?.() ?? null;
     pendingShare.current = null;
-    if (!ps) return;
+    const ps = !held || (taken && (taken.at ?? 0) >= (held.at ?? 0)) ? taken : held;
+    if (!ps || Date.now() - (ps.at ?? Date.now()) > PENDING_SHARE_TTL) return;
     if (!ps.room || ps.room === room) setIncomingShare({ from: ps.from, p: ps.p });
     else pendingShare.current = ps;
   }, [room]);
@@ -303,7 +314,7 @@ export function useChat(opts: UseChatOptions = {}) {
   );
 
   const ingestProtocol = useCallback(
-    (roomName: string, events: ChatProtocolEvent[] | undefined) => {
+    (roomName: string, events: ChatProtocolEvent[] | undefined, pushed = false) => {
       if (protoRef.current.room !== roomName) return;
       const { log, fresh } = mergeProtocol(protoRef.current.log, events);
       if (!fresh.length) return;
@@ -313,8 +324,9 @@ export function useChat(opts: UseChatOptions = {}) {
       (
         globalThis as { ChatPage?: { setProtocolLog?: (l: unknown[]) => void } }
       ).ChatPage?.setProtocolLog?.(log);
-      // armed once the room's first load is in (refresh), so its history never pops up
-      const live = shareArmed.current;
+      // a socket push is news, always. a fetch is the room's archive until its
+      // first load is in (refresh arms it), so its history never pops up
+      const live = pushed || shareArmed.current;
       for (const fn of freshSubs.current) {
         try {
           fn(roomName, fresh, live);
@@ -447,7 +459,7 @@ export function useChat(opts: UseChatOptions = {}) {
     const onProto = (e: Event) => {
       const d = (e as CustomEvent<{ room?: string; events?: ChatProtocolEvent[] }>).detail;
       const v = stateRef.current.view;
-      if (d && v?.kind === 'room' && d.room === v.room) ingestProtocol(v.room, d.events);
+      if (d && v?.kind === 'room' && d.room === v.room) ingestProtocol(v.room, d.events, true);
     };
     const onUnread = () => void refresh();
     window.addEventListener('ss:chat-room-message', onMsgs);

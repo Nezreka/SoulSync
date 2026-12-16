@@ -2070,9 +2070,14 @@
                     state.canSend = !!res.body.can_send;
                 }
             }
-            // the pushes that came while we asked who we are
+            return res.ok;
+        }, function () { return false; }).then(function (ok) {
+            // the pushes that came while we asked who we are. no answer: they
+            // go (a replay would only ask again at once), and the next push
+            // asks afresh
             var waiting = _busWaiting;
             _busWaiting = [];
+            if (!ok || !state.selfName) { _selfFetched = false; return; }
             waiting.forEach(onRoomProtocol);
         });
     }
@@ -2326,6 +2331,10 @@
         });
     }
 
+    // an offer nobody looked at for half an hour has gone stale (the sharer
+    // moved on): the page doesn't pop it up out of nowhere
+    var PENDING_SHARE_TTL = 30 * 60 * 1000;
+
     function takePendingShare() {
         var raw = null;
         try {
@@ -2335,7 +2344,9 @@
         if (!raw) return null;
         try {
             var o = JSON.parse(raw);
-            return o && o.from && o.p ? o : null;
+            if (!o || !o.from || !o.p) return null;
+            if (typeof o.at !== 'number' || Date.now() - o.at > PENDING_SHARE_TTL) return null;
+            return o;
         } catch (e) { return null; }
     }
 
@@ -2476,7 +2487,9 @@
         // room: presence and its bus, as before the page was opened
         setPageUp: function (up) {
             state.pageUp = !!up;
-            if (!up) state.viewing = !!state.room;
+            // up: no view yet (it boots), so the bus stays ours until the
+            // page's first setRoom says it shows the room
+            state.viewing = up ? false : !!state.room;
         },
         // a share offered to us while the page was away, for the page to show
         takePendingShare: takePendingShare,
