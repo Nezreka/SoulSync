@@ -1,0 +1,101 @@
+# Bakes Soul City's pack for the TV apps (the Roku app, the Shield's native
+# screensaver) and publishes it as a release a source install downloads the
+# first time an app asks (core/screensaver/roku_pack.py). The release is
+# tagged by the pack version, a hash of everything the pack is made from (the
+# renderer, its art, the bake), so the city is only baked again when it
+# changes, and a server only ever downloads the pack built from its own
+# source. Docker images build the same pack in (Dockerfile roku-city-*).
+#
+# On a feature branch it bakes and uploads the pack as a workflow artifact
+# only; dev and main publish the release.
+name: Soul City pack (TV apps)
+
+on:
+  push:
+    paths:
+      - "webui/src/routes/player/-ui/screensaver/**"
+      - "webui/static/screensaver/**"
+      - "scripts/screensaver_pack/**"
+      - "core/screensaver/**"
+      - ".github/workflows/screensaver-pack.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: screensaver-pack-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Pack version
+        id: v
+        run: |
+          v=$(python -c "import importlib.util as u; s=u.spec_from_file_location('rp','core/screensaver/roku_pack.py'); m=u.module_from_spec(s); s.loader.exec_module(m); print(m.source_fingerprint())")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "tag=roku-city-$v" >> "$GITHUB_OUTPUT"
+          echo "pack version: $v"
+
+      - name: Already published?
+        id: have
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${{ steps.v.outputs.tag }}" --repo "${{ github.repository }}" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v6
+        if: steps.have.outputs.exists != 'true'
+        with:
+          # Matches the Dockerfile's node:24-slim webui-builder stage
+          node-version: 24
+          cache: npm
+          cache-dependency-path: webui/package-lock.json
+
+      - name: Install the renderer's tools
+        if: steps.have.outputs.exists != 'true'
+        run: |
+          (cd webui && npm ci && npx playwright install --with-deps chromium)
+          python -m pip install --upgrade pip
+          python -m pip install Pillow==12.2.0 numpy==2.2.6
+
+      - name: Bake the street
+        if: steps.have.outputs.exists != 'true'
+        run: node scripts/screensaver_pack/bake_world.mjs "$GITHUB_WORKSPACE" "$RUNNER_TEMP/bake"
+
+      - name: Pack it
+        if: steps.have.outputs.exists != 'true'
+        run: python scripts/screensaver_pack/pack.py "$GITHUB_WORKSPACE" "$RUNNER_TEMP/bake" "$RUNNER_TEMP/pack" --release "$RUNNER_TEMP/release"
+
+      - name: Upload the pack
+        if: steps.have.outputs.exists != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.v.outputs.tag }}
+          path: ${{ runner.temp }}/release
+          retention-days: 30
+
+      - name: Publish the release
+        if: steps.have.outputs.exists != 'true' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/release"
+          sum=$(sha256sum soulsync-roku-city.zip | cut -d' ' -f1)
+          gh release create "${{ steps.v.outputs.tag }}" soulsync-roku-city.zip soulsync-roku-city.json \
+            --repo "${{ github.repository }}" --prerelease --target "${{ github.sha }}" \
+            --title "Soul City pack ${{ steps.v.outputs.version }}" \
+            --notes "Soul City's art for the TV apps (Roku, Shield), pack version ${{ steps.v.outputs.version }}, built from commit ${{ github.sha }}. A SoulSync server installed from source downloads it the first time an app asks; Docker images have it built in. soulsync-roku-city.json is its manifest: every file's sha256 and the zip's ($sum)."

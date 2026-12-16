@@ -19,7 +19,8 @@ jobs:
     runs-on: ubuntu-latest
 
     permissions:
-      contents: read
+      # write: the release step attaches Soul City's pack to the version release
+      contents: write
       packages: write
 
     steps:
@@ -64,6 +65,24 @@ jobs:
             ghcr.io/${{ env.OWNER }}/soulsync:latest
             ${{ inputs.version_tag && format('boulderbadgedad/soulsync:{0}', inputs.version_tag) || '' }}
             ${{ inputs.version_tag && format('ghcr.io/{0}/soulsync:{1}', env.OWNER, inputs.version_tag) || '' }}
+
+      # Soul City's pack for the TV apps rides along on the version release
+      # (the image has it built in; a source install downloads it from the
+      # roku-city-<version> release screensaver-pack.yml publishes)
+      - name: Attach the Soul City pack to the release
+        if: success() && inputs.version_tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_TAG: ${{ inputs.version_tag }}
+        run: |
+          v=$(python3 -c "import importlib.util as u; s=u.spec_from_file_location('rp','core/screensaver/roku_pack.py'); m=u.module_from_spec(s); s.loader.exec_module(m); print(m.source_fingerprint())")
+          if ! gh release view "$VERSION_TAG" --repo "${{ github.repository }}" > /dev/null 2>&1; then
+            echo "no release $VERSION_TAG yet: attach the pack (roku-city-$v) by hand once it exists"; exit 0
+          fi
+          mkdir -p pack && gh release download "roku-city-$v" --repo "${{ github.repository }}" -D pack \
+            -p soulsync-roku-city.zip -p soulsync-roku-city.json || { echo "no pack release roku-city-$v yet"; exit 0; }
+          gh release upload "$VERSION_TAG" pack/soulsync-roku-city.zip pack/soulsync-roku-city.json \
+            --repo "${{ github.repository }}" --clobber
 
       - name: Announce release to Discord
         if: success() && inputs.version_tag
