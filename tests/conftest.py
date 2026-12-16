@@ -1456,6 +1456,22 @@ def _inert_video_enrichment_engine():
     yield engine
 
 
+def pytest_collectstart(collector):
+    """mark the video download monitor started before any test file imports.
+
+    a file that imports web_server at module level boots the side workers
+    during collection, before the session fixture below runs, and that started
+    a real monitor thread in the test process (#2783: test_side_routes and
+    test_sides_routes). collection is the first point every file passes.
+    """
+    if getattr(collector.config, "_soulsync_monitor_inert", False):
+        return
+    import core.video.download_monitor as monitor
+    with monitor._lock:
+        monitor._started = True
+    collector.config._soulsync_monitor_inert = True
+
+
 @pytest.fixture(autouse=True, scope='session')
 def _inert_video_download_monitor():
     """Pre-mark the video download monitor as started so no test can spawn it.

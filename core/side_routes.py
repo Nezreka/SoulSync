@@ -245,17 +245,19 @@ _OFF_READS: Dict[Tuple[str, str], Callable[[], Any]] = {
     ("video", "/api/video/downloads/active"): lambda: {"downloads": []},
     ("video", "/api/video/bulk/status"): lambda: {
         "action": None, "changed": 0, "done": 0, "error": None, "failed": 0, "label": None,
-        "ok": 0, "phase": "idle", "pushed": 0, "running": False, "total": 0},
+        "ok": 0, "phase": "idle", "pushed": 0, "running": False, "total": 0,
+        "started_at": None, "finished_at": None},
     ("video", "/api/video/overlays/apply/status"): lambda: {
         "applied": 0, "cancelled": False, "done": 0, "error": None, "failed": 0, "failures": [],
         "finished_at": None, "mode": None, "phase": "idle", "running": False, "skipped": 0,
         "started_at": None, "title": None, "total": 0},
     ("video", "/api/video/collections/sync/status"): lambda: {
         "added": 0, "done": 0, "error": None, "failed": 0, "name": None, "phase": "idle",
-        "removed": 0, "running": False, "synced": 0, "total": 0, "wishlisted": 0},
+        "removed": 0, "running": False, "synced": 0, "total": 0, "wishlisted": 0,
+        "started_at": None, "finished_at": None},
     ("video", "/api/video/collections/posters/regenerate/status"): lambda: {
         "done": 0, "error": None, "failed": 0, "name": None, "phase": "idle", "rendered": 0,
-        "running": False, "total": 0},
+        "running": False, "total": 0, "started_at": None, "finished_at": None},
     ("video", "/api/video/scan/status"): lambda: {"last_scan_at": None, "state": "idle"},
     ("video", "/api/video/issues/counts"): _issue_counts,
     ("video", "/api/video/requests/counts"): lambda: {"success": True, "pending": 0, "active": 0},
