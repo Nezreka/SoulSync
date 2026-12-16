@@ -1567,6 +1567,25 @@ The manager shows you what's *missing* from a collection — and lets you **wish
 
 A list collection (franchise, universe, chart, keyword or imported list) can also **wishlist its missing titles on every sync** — the *Wishlist members I don't own* box in the editor, or *Wishlist the movies I'm missing* when creating from a preset pack. It's always off unless you tick it, and the picker tells you how many titles that means before you create anything. Imported collections always land with it off.
 
+## Artwork
+
+Each collection's card shows art from one of four **sources**, picked in the editor under *Presentation*, *Artwork source*:
+
+- **Follow server**: the poster your server shows for the collection, a custom or Kometa poster included. When you change it on the server, the card follows on the next sync. On Plex, a collection with no poster chosen shows Plex's own member composite.
+- **Automatic**: a poster chosen on the server when there is one, else the SoulSync collage.
+- **Generated**: the SoulSync collage (or the real franchise, studio or director art, the *Auto artwork* button). Rendering one in the editor switches the source to Generated.
+- **Custom**: a poster URL you set by hand. Typing one switches the source to Custom, and syncs and refreshes keep it.
+
+**Default** is Follow server for collections you **adopted** from the server, Generated for collections SoulSync made, and Custom when a poster URL was set by hand. The default for adopted collections can be changed in *More*, *Artwork from server*. The editor shows which source is active and what the card is showing.
+
+The source only decides what SoulSync shows. Choosing one **never uploads anything to the server**: an adopted collection's poster on Plex or Jellyfin is never touched. Only collections SoulSync made push their Generated or Custom poster to the server on sync, as before.
+
+**Artwork from server** (*More*, *Artwork from server*) reads the current poster of every collection linked to your server, in one go: all collections or the ones you selected, movies, shows or both, and optionally only the ones with missing artwork or a generated collage. *Preview* shows what would update, what's unchanged and what's skipped and why, without downloading anything. *Refresh artwork* then runs in the background with live progress, and lists every collection that was updated, skipped or failed, with the reason and a *Retry failed* button. Posters set by hand are left alone unless you tick *Also replace posters set by hand*. If the server can't be reached or a download fails, the last good poster is kept. Nothing is written to the server, and members and rules are never touched. A collection's editor has a *From server* button for just that one.
+
+Changes are spotted cheaply: one listing of the server gives each collection's poster key (Plex's thumb path with its timestamp, Jellyfin's image tag), and only a poster whose key moved is downloaded. A second run with unchanged posters downloads and changes nothing. The images are cached beside the video database in *video_poster_assets/collections*.
+
+The bulk *Refresh artwork* (re-render the SoulSync collages) only renders collections whose source is Generated, or Follow server and Automatic ones whose server has no poster.
+
 ## Home and the Guide
 
 Every collection has two switches in the editor, under *In the SoulSync player*:
@@ -1971,6 +1990,8 @@ Base path: \`/api/video\`. **Admin-only** for every method.
 | GET/POST/PUT/DELETE | \`/collections...\` | Collection CRUD, presets, preview, members, missing |
 | POST | \`/collections/{id}/sync\`, \`/collections/sync\`, \`/collections/server/adopt\` | Sync collections to Plex/Jellyfin; adopt existing |
 | POST | \`/collections/{id}/wishlist_missing\`, \`/collections/posters/regenerate\` | Wishlist gaps; regenerate posters |
+| GET/PUT | \`/collections/artwork/default\` | The artwork source adopted collections default to |
+| POST | \`/collections/artwork/server/preview\`, \`/collections/artwork/server/refresh\` · GET \`/collections/artwork/server/status\` | Artwork from server: preview, start the background refresh, follow it |
 | GET/POST/PUT | \`/repair/jobs...\`, \`/repair/status\`, \`/repair/toggle\`, \`/repair/pause\`, \`/repair/resume\` | Library Maintenance jobs & scheduler |
 | GET/POST | \`/repair/findings...\` | Findings: list (type, search, sort), counts, fix, resolve, dismiss, reopen, bulk, clear |
 | GET | \`/repair/findings/groups\`, \`/repair/finding-types\` | Findings folded by type; the type catalog (label, verb, fixable, touches files, downloads) |

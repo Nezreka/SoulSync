@@ -810,6 +810,9 @@ _set_colsync_emit(socketio.emit)
 # Live artwork-refresh progress → 'collections:artwork' socket events (bell + studio).
 from core.video.collections.poster_gen import set_artwork_progress_emitter as _set_colart_emit
 _set_colart_emit(socketio.emit)
+# Live server-artwork refresh progress → 'collections:server-art' socket events (studio).
+from core.video.collections.server_art import set_server_art_progress_emitter as _set_colsrvart_emit
+_set_colsrvart_emit(socketio.emit)
 # Live bulk-metadata progress → 'video:bulk' socket events (bell + library bar).
 from core.video.bulk_ops import set_bulk_progress_emitter as _set_bulk_emit
 _set_bulk_emit(socketio.emit)

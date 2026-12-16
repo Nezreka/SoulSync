@@ -28,6 +28,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from core.video.collections.poster_gen import is_generated_ref, read_poster
 from core.video.collections.resolver import ResolvedCollection, resolve_collection
+from core.video.collections.server_art import get_default, needs_generated, pushes_art
 from utils.logging_config import get_logger
 
 logger = get_logger("video.collections.sync")
@@ -75,7 +76,9 @@ def members_signature(definition: Dict[str, Any], server_ids) -> str:
         "sort": so,
         "sync_mode": (definition or {}).get("sync_mode"),
         "pinned": bool((definition or {}).get("pinned")),
-        "poster": (definition or {}).get("poster_url"),
+        # only art we push counts: a followed server poster or an adopted
+        # collection's art never goes to the server, so it never re-syncs one
+        "poster": (definition or {}).get("poster_url") if pushes_art(definition or {}) else None,
         "mode": (definition or {}).get("collection_mode"),
         # ORDER is captured whenever it drives the server object: an explicit custom order, or a
         # ranked list/chart (so re-ranking the source re-syncs + re-orders, not only add/remove).
@@ -188,10 +191,11 @@ def sync_collection(db, definition: Dict[str, Any], *, source,
 
     # Default-on artwork — BEFORE the signature, so the very first sync pushes
     # the art with no signature churn. Best-effort: a failed render just leaves
-    # the poster empty and tries again next sync. Adopted collections opt out
-    # (keep_server_art): their existing server poster is the user's choice.
-    if (poster_generator and did is not None and not definition.get("poster_url")
-            and not (definition.get("definition") or {}).get("keep_server_art")):
+    # the poster empty and tries again next sync. Only where the art source
+    # wants a collage (server_art.needs_generated): an adopted collection's own
+    # server poster comes first, a collage only when the server has none (#2790).
+    if (poster_generator and did is not None
+            and needs_generated(definition, get_default(db))):
         try:
             url = poster_generator(definition, res.owned)
         except Exception:   # noqa: BLE001 - art is a nicety, never fail the sync
@@ -277,7 +281,9 @@ def sync_collection(db, definition: Dict[str, Any], *, source,
     try:
         # A generated poster's poster_url is OUR serve route — the media server
         # can't fetch that relative URL, so push the file bytes instead.
-        poster_url = definition.get("poster_url")
+        # Only SoulSync's own collections push SoulSync's art; an adopted or
+        # server-following collection's poster on the server is never touched.
+        poster_url = definition.get("poster_url") if pushes_art(definition) else None
         poster_bytes = None
         if is_generated_ref(poster_url):
             poster_bytes = read_poster(did)
@@ -536,6 +542,11 @@ def sync_all_collections(db, *, source, list_fetcher: Optional[Callable] = None,
     wishlist_missing feeds its unowned members to the wishlist."""
     defs = [d for d in db.list_collection_definitions() if d.get("enabled")]
     total = len(defs)
+    # Follow-the-server art first (#2792): one listing, a download only where
+    # the server's poster moved, so the default-on collage below sees fresh
+    # state and an unreachable server keeps every poster.
+    from core.video.collections.server_art import refresh_following
+    refresh_following(db, source)
     results: List[Dict[str, Any]] = []
     wishlisted = 0
     for i, light in enumerate(defs):
@@ -625,6 +636,9 @@ def sync_one_now(db, definition_id, *, force: bool = False) -> Dict[str, Any]:
     c = db.get_collection_definition(definition_id)
     if not c:
         return {"ok": False, "error": "not found"}
+    from core.video.collections.server_art import refresh_following
+    refresh_following(db, src, ids=[c["id"]])
+    c = db.get_collection_definition(definition_id) or c
     r = sync_collection(db, c, source=src, list_fetcher=_default_fetcher(db, None), force=force,
                         poster_generator=_default_poster_generator(db))
     if r.get("ok"):

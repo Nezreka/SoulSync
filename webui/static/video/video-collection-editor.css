@@ -671,3 +671,18 @@ body:not(.video-admin) [data-video-collection-studio] { display: none !important
     .vce-stat { padding: 12px 16px; }
     .vce-gallery { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
 }
+
+/* ── artwork from server (#2791) + art source (#2792) ────────────────────── */
+.vce-srvart-opts { max-width: 760px; margin-bottom: 18px; }
+.vce-srvart-row { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 10px; }
+.vce-srvart-row .vce-flabel { margin: 0; min-width: 92px; }
+.vce-srvart-row .vce-tab[disabled] { opacity: .4; cursor: default; }
+.vce-srvart-default { max-width: 460px; }
+.vce-srvart-out { max-width: 760px; }
+.vce-srvart-out .vce-stats { margin-bottom: 16px; }
+.vce-srvart-out .vce-entry { cursor: default; flex-wrap: wrap; }
+.vce-srvart-head { margin: 18px 0 8px; }
+.vce-srvart-pick { display: flex; gap: 8px; align-items: center; }
+.vce-srvart-pick .vce-input { flex: 1; min-width: 0; }
+.vce-srvart-active { margin: 6px 0 12px; }
+.vce-srvart-active b { color: var(--ink); font-weight: 700; }

@@ -537,6 +537,18 @@ _COLUMN_MIGRATIONS = [
     # kind (core/player/collections.placement), 0/1 = an admin chose
     ("collection_definitions", "show_on_home", "INTEGER"),
     ("collection_definitions", "show_in_guide", "INTEGER"),
+    # collection artwork source (#2792): NULL = the default (adopted ones follow
+    # the server, soulsync-made ones are generated), else follow|auto|generated|custom
+    ("collection_definitions", "art_source", "TEXT"),
+    # the server's own poster, cached on disk (#2790/#2791): the key it was cached
+    # at (plex thumb path with its timestamp, jellyfin image tag), our serve url
+    # (?v= content hash), whether it is plex's member composite, when it was
+    # last checked and the last fetch error (the cached image is kept on errors)
+    ("collection_definitions", "server_art_key", "TEXT"),
+    ("collection_definitions", "server_art_url", "TEXT"),
+    ("collection_definitions", "server_art_composite", "INTEGER"),
+    ("collection_definitions", "server_art_at", "TEXT"),
+    ("collection_definitions", "server_art_error", "TEXT"),
     # Watch state from the server (drives 'watched' smart-collection rules)
     ("movies", "play_count", "INTEGER"),
     ("movies", "last_viewed_at", "TEXT"),
@@ -8107,7 +8119,9 @@ class VideoDatabase:
             rows = conn.execute(
                 "SELECT id, name, kind, media_type, poster_url, summary, sort_order, "
                 "sync_mode, pinned, wishlist_missing, enabled, window_start, window_end, "
-                "collection_mode, show_on_home, show_in_guide, created_at, updated_at"
+                "collection_mode, show_on_home, show_in_guide, art_source, server_art_url, "
+                "server_art_key, server_art_composite, server_art_at, server_art_error, "
+                "created_at, updated_at"
                 + (", definition " if with_definition else " ") +
                 "FROM collection_definitions ORDER BY updated_at DESC, id DESC").fetchall()
             out = []
@@ -8181,7 +8195,7 @@ class VideoDatabase:
         allowed = {"name", "kind", "media_type", "definition", "poster_url", "summary",
                    "sort_order", "sync_mode", "pinned", "wishlist_missing", "enabled",
                    "window_start", "window_end", "collection_mode",
-                   "show_on_home", "show_in_guide"}
+                   "show_on_home", "show_in_guide", "art_source"}
         sets, params = [], []
         placement_only = True
         for k, v in fields.items():
@@ -8190,6 +8204,12 @@ class VideoDatabase:
             if k in self._COLLECTION_PLACEMENT_COLS:
                 sets.append(f"{k}=?")
                 params.append(self._placement_value(v))
+                continue
+            if k == "art_source":
+                # where the card's art comes from changes no members: the
+                # player's shelves needn't resolve again ("default" clears)
+                sets.append("art_source=?")
+                params.append(None if v in ("", "default") else str(v))
                 continue
             placement_only = False
             if k == "definition":
@@ -8215,6 +8235,49 @@ class VideoDatabase:
             return cur.rowcount > 0
         except sqlite3.Error:
             logger.exception("update_collection_definition failed for %s", definition_id)
+            return False
+        finally:
+            conn.close()
+
+    def set_collection_server_art(self, definition_id: int, *, key, url, composite,
+                                  error=None, art_source=None) -> bool:
+        """Record the server poster cached for a collection (#2791). Leaves
+        updated_at alone: the art is not the definition, so the gallery order
+        and the player's resolved shelves stay put. ``art_source`` optionally
+        sets the source in the same write (a refresh that took over a custom
+        poster on request)."""
+        sets = ["server_art_key=?", "server_art_url=?", "server_art_composite=?",
+                "server_art_error=?", "server_art_at=datetime('now')"]
+        params = [key, url, 1 if composite else 0, error]
+        if art_source:
+            sets.append("art_source=?")
+            params.append(str(art_source))
+        params.append(int(definition_id))
+        conn = self._get_connection()
+        try:
+            cur = conn.execute(
+                f"UPDATE collection_definitions SET {', '.join(sets)} WHERE id=?", params)
+            conn.commit()
+            return cur.rowcount > 0
+        except sqlite3.Error:
+            logger.exception("set_collection_server_art failed for %s", definition_id)
+            return False
+        finally:
+            conn.close()
+
+    def note_collection_server_art_error(self, definition_id: int, error) -> bool:
+        """A failed server-art fetch: the cached image and its key stay (the
+        key still differs from the server's, so the next run tries again), and
+        the reason is recorded. updated_at stays."""
+        conn = self._get_connection()
+        try:
+            cur = conn.execute(
+                "UPDATE collection_definitions SET server_art_error=? WHERE id=?",
+                (str(error)[:300] if error else None, int(definition_id)))
+            conn.commit()
+            return cur.rowcount > 0
+        except sqlite3.Error:
+            logger.exception("note_collection_server_art_error failed for %s", definition_id)
             return False
         finally:
             conn.close()
@@ -8624,6 +8687,7 @@ class VideoDatabase:
                 "SELECT d.id, d.name, d.kind, d.media_type, d.definition, d.poster_url, "
                 "d.summary, d.pinned, d.enabled, d.window_start, d.window_end, d.updated_at, "
                 "d.sort_order, d.show_on_home, d.show_in_guide, "
+                "d.art_source, d.server_art_url, d.server_art_composite, d.server_art_at, "
                 "m.member_ids, m.missing, m.def_updated_at, m.library_sig, m.error, "
                 "m.resolved_at "
                 "FROM collection_definitions d "
