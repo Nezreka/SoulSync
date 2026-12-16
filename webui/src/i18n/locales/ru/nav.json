@@ -21,6 +21,44 @@
     "downloads": {
       "title": "Загрузки"
     },
+    "games": {
+      "automations": {
+        "title": "Автоматизации"
+      },
+      "dashboard": {
+        "title": "Панель"
+      },
+      "downloads": {
+        "title": "Загрузки"
+      },
+      "import": {
+        "title": "Импорт"
+      },
+      "issues": {
+        "title": "Проблемы"
+      },
+      "library": {
+        "title": "Библиотека"
+      },
+      "requests": {
+        "title": "Запросы"
+      },
+      "search": {
+        "title": "Поиск"
+      },
+      "settings": {
+        "title": "Настройки"
+      },
+      "tools": {
+        "title": "Инструменты"
+      },
+      "watchlist": {
+        "title": "Список просмотра"
+      },
+      "wishlist": {
+        "title": "Список желаний"
+      }
+    },
     "help": {
       "title": "Справка"
     },
@@ -54,6 +92,7 @@
     },
     "section": {
       "collect": "Собрать",
+      "find": "Найти",
       "manage": "Управлять",
       "system": "Система"
     },

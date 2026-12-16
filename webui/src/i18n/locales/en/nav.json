@@ -21,6 +21,44 @@
     "downloads": {
       "title": "Downloads"
     },
+    "games": {
+      "automations": {
+        "title": "Automations"
+      },
+      "dashboard": {
+        "title": "Dashboard"
+      },
+      "downloads": {
+        "title": "Downloads"
+      },
+      "import": {
+        "title": "Import"
+      },
+      "issues": {
+        "title": "Issues"
+      },
+      "library": {
+        "title": "Library"
+      },
+      "requests": {
+        "title": "Requests"
+      },
+      "search": {
+        "title": "Search"
+      },
+      "settings": {
+        "title": "Settings"
+      },
+      "tools": {
+        "title": "Tools"
+      },
+      "watchlist": {
+        "title": "Watchlist"
+      },
+      "wishlist": {
+        "title": "Wishlist"
+      }
+    },
     "help": {
       "title": "Help & Docs"
     },
@@ -54,6 +92,7 @@
     },
     "section": {
       "collect": "Collect",
+      "find": "Find",
       "manage": "Manage",
       "system": "System"
     },
