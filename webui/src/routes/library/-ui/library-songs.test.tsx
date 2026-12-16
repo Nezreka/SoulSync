@@ -199,6 +199,9 @@ describe('the Songs view', () => {
     expect(screen.getByText('MP3 · 320 kbps')).toBeTruthy();
     const params = new URL(songCalls().at(-1)!.url, 'http://x').searchParams;
     expect(params.get('search')).toBe('you proof');
+    // the library's own list asks for wishlisted and enriched hits too; the
+    // server answers every other caller (player, apps) with owned songs only
+    expect(params.get('catalogue')).toBe('1');
     expect(screen.getByText('2 matches')).toBeTruthy();
   });
 
@@ -443,6 +446,8 @@ describe('best in class: playing', () => {
     expect(songCalls().at(-1)!.url).not.toContain('/songs/shuffle');
     expect(lastSongsParams().get('dupes')).toBe('1');
     expect(lastSongsParams().get('limit')).toBe('500');
+    // a queue is files: never the unowned hits a search can list
+    expect(lastSongsParams().get('owned_only')).toBe('1');
     delete window.playTrackList;
   });
 

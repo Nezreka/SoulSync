@@ -261,6 +261,18 @@ def test_copies_compare_best_file_first(conn):
     assert Q.song_copies(conn, 999999) == []
 
 
+def _build_search_index(conn):
+    from core.library2 import song_search
+
+    path = conn.execute("PRAGMA database_list").fetchone()[2]
+
+    class _Database:
+        def _get_connection(self):
+            return lib2_seed.row_conn(path)
+
+    assert song_search.rebuild(_Database())
+
+
 def test_search_finds_wishlisted_and_enriched_album_tracks_but_browse_stays_owned(conn):
     # 1. Enriched unowned track on an album already in the library (Dangerous has owned tracks)
     alb_id = conn.execute("SELECT id FROM lib2_albums WHERE title = 'Dangerous'").fetchone()[0]
@@ -297,26 +309,34 @@ def test_search_finds_wishlisted_and_enriched_album_tracks_but_browse_stays_owne
     )
     conn.commit()
 
+    # follow-up to #2788: only the library page asks for the catalogue, and
+    # only a search the index answers widens (never a pass over every track)
+    assert titles(songs(conn, search='Cover Me', catalogue=True)) == []
+    _build_search_index(conn)
+    # every other caller (player, apps, sonic adventure) plays what it gets
+    assert titles(songs(conn, search='Cover Me')) == []
+    assert titles(songs(conn, search='Before I Die')) == []
+
     # Unfiltered browse stays owned-only
-    unfiltered = titles(songs(conn))
+    unfiltered = titles(songs(conn, catalogue=True))
     assert 'Cover Me Up' not in unfiltered
     assert 'Before I Die' not in unfiltered
 
     # Search finds the enriched unowned track on the owned album, excluding ghost + private
-    cover_res = songs(conn, search='Cover Me')
+    cover_res = songs(conn, search='Cover Me', catalogue=True)
     assert titles(cover_res) == ['Cover Me Up']
     row = cover_res['songs'][0]
     assert row['file_path'] == '' and row['copies'] == 0 and row['wishlisted'] is False
 
     # Search finds the wishlisted track and flags it as wishlisted
-    wl_res = songs(conn, search='Before I Die')
+    wl_res = songs(conn, search='Before I Die', catalogue=True)
     assert titles(wl_res) == ['Before I Die']
     wl_row = wl_res['songs'][0]
     assert wl_row['file_path'] == '' and wl_row['copies'] == 0 and wl_row['wishlisted'] is True
 
     # owned_only=True keeps file-picker / Play-all searches restricted to live files
-    assert titles(songs(conn, search='Cover Me', owned_only=True)) == []
-    assert titles(songs(conn, search='Before I Die', owned_only=True)) == []
+    assert titles(songs(conn, search='Cover Me', catalogue=True, owned_only=True)) == []
+    assert titles(songs(conn, search='Before I Die', catalogue=True, owned_only=True)) == []
 
     # Same-tier match ranks owned ahead of unowned
     conn.execute(
@@ -325,7 +345,7 @@ def test_search_finds_wishlisted_and_enriched_album_tracks_but_browse_stays_owne
         (alb_id,),
     )
     conn.commit()
-    friends_rows = [s for s in songs(conn, search='Friends')['songs'] if s['title'] == 'Friends']
+    friends_rows = [s for s in songs(conn, search='Friends', catalogue=True)['songs'] if s['title'] == 'Friends']
     assert len(friends_rows) == 2
     assert bool(friends_rows[0]['file_path']) is True
     assert bool(friends_rows[1]['file_path']) is False

@@ -98,7 +98,14 @@ export const LIBRARY_PAGE_SIZE = 75;
 export const PLAY_ALL_LIMIT = 500;
 
 function songsParams(search: LibrarySearch, limit: number, page = search.page) {
-  const params: Record<string, string | number> = { search: search.q, page, limit };
+  // the library page's lists show wishlisted and enriched tracks a search
+  // finds too; the server keeps every other caller (player, apps) owned only
+  const params: Record<string, string | number> = {
+    search: search.q,
+    page,
+    limit,
+    catalogue: '1',
+  };
   if (search.letter && search.letter !== 'all') params.letter = search.letter;
   if (search.sort) params.sort = search.sort;
   if (search.dupes) params.dupes = '1';

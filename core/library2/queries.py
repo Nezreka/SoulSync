@@ -835,14 +835,19 @@ def _song_catalogue_membership(conn) -> str:
 
 def list_songs(conn, *, search: str = "", letter: str = "all", sort: str = "title",
                dupes: bool = False, quality: str = "", page: int = 1, limit: int = 75,
-               profile_id: int = 1, owned_only: bool = False) -> Dict[str, Any]:
+               profile_id: int = 1, owned_only: bool = False,
+               catalogue: bool = False) -> Dict[str, Any]:
     """The library's songs (upstream #1906): every catalogue track with a live
     file in the caller's library, searchable by title and artist.
 
-    When searching (``search`` non-empty and no file-only filter active and
-    ``owned_only`` is False), results also include wishlisted/monitored tracks
-    and enriched tracks on releases already in the library, ranked behind owned
-    matches within the same title/artist match tier.
+    ``catalogue`` (the library page's own lists only) widens a search to
+    wishlisted/monitored tracks and enriched tracks on releases already in the
+    library, ranked behind owned matches within the same match tier. Off by
+    default: the player, the apps and every other caller play what they get,
+    and an unowned row has no file. Also off for a file-only filter
+    (``dupes``, ``quality``), ``owned_only``, and a search the search index
+    can't answer, so the wider membership check only ever runs on the index's
+    hits, never over the whole catalogue.
 
     A search orders by match (exact title, title prefix, title, then artist)
     whatever the sort. ``dupes`` keeps songs with more than one copy;
@@ -851,9 +856,9 @@ def list_songs(conn, *, search: str = "", letter: str = "all", sort: str = "titl
     page = max(1, int(page))
     limit = max(1, min(int(limit), 500))
     q = str(search or "").strip()
-    include_unowned = bool(q) and not dupes and not quality and not owned_only
-    where = [_song_catalogue_membership(conn) if include_unowned
-             else f"EXISTS (SELECT 1 {_song_files_sql('t')})"]
+    include_unowned = bool(q) and catalogue and not dupes and not quality and not owned_only
+    # the membership is settled once the search knows it has index hits
+    where = [""]
     params: Dict[str, Any] = {}
     if letter and letter != "all":
         from database.music_database import _library_stripped_sql
@@ -893,6 +898,7 @@ def list_songs(conn, *, search: str = "", letter: str = "all", sort: str = "titl
         # serve exactly), and the folded scan below runs as before
         from .song_search import matching_ids
         hits = matching_ids(conn, fq)
+        include_unowned = include_unowned and hits is not None
         if hits is not None:
             params["hits"] = json.dumps(hits)
             where.append("t.id IN (SELECT value FROM json_each(:hits))")
@@ -921,6 +927,8 @@ def list_songs(conn, *, search: str = "", letter: str = "all", sort: str = "titl
                  f" WHEN t.ft LIKE :like ESCAPE '\\' THEN 2 ELSE 3 END,{owned_tie}"
                  f" (CASE WHEN t.ft LIKE :like ESCAPE '\\' THEN t.ak END) COLLATE NOCASE,"
                  f" t.album_id, t.disc_number, t.track_number, t.id")
+    where[0] = (_song_catalogue_membership(conn) if include_unowned
+                else f"EXISTS (SELECT 1 {_song_files_sql('t')})")
     base = f"{_SONG_FROM} WHERE {' AND '.join(where)}"
     filtered = bool(q) or (letter not in ("", "all")) or dupes or bool(quality)
     if filtered:
