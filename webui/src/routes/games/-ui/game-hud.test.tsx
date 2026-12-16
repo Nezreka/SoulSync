@@ -47,6 +47,45 @@ describe('the play HUD shows both sides', () => {
     expect(container.querySelector('[data-hud="game"]')?.getAttribute('data-slow')).toBe('true');
   });
 
+  it('shows press to screen, the buffers and what the host sends', () => {
+    const { container } = render(
+      <GameHudLines
+        telemetry={{
+          ...browser,
+          inputLatencyMs: 38.5,
+          inputLatencyP90Ms: 51,
+          audioBufferMs: 22,
+          videoBufferMs: 4,
+          host: {
+            ...host,
+            bitrate_kbps: 6000,
+            bitrate_ceiling_kbps: 8000,
+            keyframes_sent: 2,
+            intra_refresh: true,
+          },
+        }}
+        fallback={{}}
+      />,
+    );
+    const text = container.textContent ?? '';
+    expect(text).toContain('Press to screen 38.5 ms (slowest 10% 51.0 ms)');
+    expect(text).toContain('Buffered: sound 22.0 ms · picture 4.0 ms');
+    expect(text).toContain('Sending 6.0 of 8.0 Mbps · 2 keyframes (intra refresh)');
+  });
+
+  it('says when the encoder keeps a fixed bitrate', () => {
+    const { container } = render(
+      <GameHudLines
+        telemetry={{
+          ...browser,
+          host: { ...host, bitrate_kbps: 8000, bitrate_ceiling_kbps: 8000, bitrate_fixed: true },
+        }}
+        fallback={{}}
+      />,
+    );
+    expect(container.textContent ?? '').toContain('Sending 8.0 Mbps (fixed)');
+  });
+
   it('shows the browser side alone before the host answers', () => {
     const { container } = render(<GameHudLines telemetry={null} fallback={{ rtt_ms: 4 }} />);
     expect(container.textContent).toContain('RTT 4 ms');

@@ -1064,6 +1064,17 @@ export interface GameHostStats {
   paused?: boolean;
   waiting_for_viewer?: boolean;
   webrtc_connected?: boolean;
+  /** the bitrate the host sends at now (it drops under loss), and its ceiling */
+  bitrate_kbps?: number | null;
+  bitrate_ceiling_kbps?: number | null;
+  /** an encoder that can't change bitrate while open (AMF, QSV): it stays at the ceiling */
+  bitrate_fixed?: boolean | null;
+  /** keyframes sent (only when asked for, with intra refresh), and the last one's size */
+  keyframes_sent?: number | null;
+  keyframe_kb?: number | null;
+  intra_refresh?: boolean | null;
+  /** gaps the host left in the sound so it never fell behind the picture */
+  audio_gaps?: number | null;
 }
 
 export async function postGameTelemetry(
@@ -1077,6 +1088,10 @@ export async function postGameTelemetry(
     bitrate_kbps?: number;
     frames_dropped?: number;
     freeze_count?: number;
+    input_latency_ms?: number;
+    input_latency_p90_ms?: number;
+    audio_buffer_ms?: number;
+    video_buffer_ms?: number;
   },
 ): Promise<{ telemetry: Record<string, unknown> & { host?: GameHostStats } }> {
   return readJson(

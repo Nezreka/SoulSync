@@ -281,7 +281,11 @@ class EmuHostHandle:
         }
 
     def negotiate_webrtc_offer(
-        self, sdp: str, sdp_type: str = "offer", ice_servers: list[dict[str, Any]] | None = None
+        self,
+        sdp: str,
+        sdp_type: str = "offer",
+        ice_servers: list[dict[str, Any]] | None = None,
+        audio_sync: bool = True,
     ) -> dict[str, Any]:
         """Forward browser WebRTC SDP offer to the native sidecar (libdatachannel)."""
         if not self.is_native:
@@ -296,6 +300,8 @@ class EmuHostHandle:
             sdp=sdp,
             type=sdp_type,
             ice_servers=ice_servers or [],
+            # false: the sound in a stream of its own, no lip sync holding the picture back
+            audio_sync=bool(audio_sync),
         )
 
     def add_webrtc_ice(self, candidate: str, mid: str = "") -> dict[str, Any]:

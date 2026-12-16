@@ -41,9 +41,32 @@ export function GameHudLines({
             {(host.encoder || '–').replace('h264_', '').toUpperCase()} ·{' '}
             {(host.renderer || '–').split(' / ')[0].replace('/PCIe/SSE2', '')}
           </span>
+          {host.bitrate_kbps != null ? (
+            <span data-hud="rate">
+              Sending {(host.bitrate_kbps / 1000).toFixed(1)}
+              {host.bitrate_ceiling_kbps && host.bitrate_kbps < host.bitrate_ceiling_kbps
+                ? ` of ${(host.bitrate_ceiling_kbps / 1000).toFixed(1)}`
+                : ''}{' '}
+              Mbps{host.bitrate_fixed ? ' (fixed)' : ''} · {host.keyframes_sent ?? 0} keyframes
+              {host.intra_refresh ? ' (intra refresh)' : ''}
+            </span>
+          ) : null}
           {host.waiting_for_viewer ? <span>Waiting for the stream</span> : null}
           {host.paused ? <span>Paused</span> : null}
         </>
+      ) : null}
+      {telemetry?.inputLatencyMs != null ? (
+        <span data-hud="input">
+          Press to screen {ms(telemetry.inputLatencyMs)}
+          {telemetry.inputLatencyP90Ms != null
+            ? ` (slowest 10% ${ms(telemetry.inputLatencyP90Ms)})`
+            : ''}
+        </span>
+      ) : null}
+      {telemetry?.audioBufferMs != null || telemetry?.videoBufferMs != null ? (
+        <span data-hud="buffers">
+          Buffered: sound {ms(telemetry?.audioBufferMs)} · picture {ms(telemetry?.videoBufferMs)}
+        </span>
       ) : null}
       <span data-hud="received">
         Received {telemetry ? fps(telemetry.fps) : '–'} fps

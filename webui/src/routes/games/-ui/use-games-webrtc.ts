@@ -5,9 +5,14 @@
  * - RTCPeerConnection configured with server ICE/TURN list
  * - Chromium `playoutDelayHint = 0` on video & audio receivers
  * - Unreliable, unordered DataChannel (`ordered: false, maxRetransmits: 0`)
- * - Independent ~120 Hz input polling loop (not coupled to rAF) reading
- *   W3C Gamepad API + keyboard bindings and transmitting `{slot, buttons_mask,
- *   axes, seq, epoch}` snapshots
+ * - Input sent the moment it changes (a key, a gamepad read every 4 ms), a
+ *   repeat of each change one tick later, and a 50 ms heartbeat for loss:
+ *   `{slot, buttons_mask, axes, seq, epoch}` snapshots
+ * - Press to screen measured (input-latency.ts): the host echoes each frame's
+ *   input seq, requestVideoFrameCallback says when that frame shows
+ * - A once-a-second `{type: 'net', loss_pct, rtt_ms, recv_kbps}` report the
+ *   host sets its bitrate by (recv_kbps: the video that got through, the
+ *   link's real size when a queue builds)
  * - Rumble feedback routed to `gamepad.vibrationActuator.playEffect('dual-rumble')`
  * - 1 Hz `pc.getStats()` telemetry loop driving the F9 Telemetry HUD
  *
@@ -25,6 +30,8 @@ import {
   sendGameWebRtcIce,
   sendGameWebRtcOffer,
 } from '../-games.api';
+import { InputLatencyMeter, intervalBufferMs, intervalLossPct } from './input-latency';
+import { bindKeyRelease } from './key-release';
 
 export type WebRtcStreamState = 'connecting' | 'live' | 'simulator' | 'error';
 
@@ -38,9 +45,20 @@ export interface LiveTelemetry {
   fps: number;
   framesDropped: number;
   freezeCount: number;
+  /** press to screen (ms): the median and the slow end of the last 60 presses */
+  inputLatencyMs?: number | null;
+  inputLatencyP90Ms?: number | null;
+  /** how long the sound and the picture wait in the receiver's buffers (ms) */
+  audioBufferMs?: number | null;
+  videoBufferMs?: number | null;
   /** the game host's side: emulation and sent frame rates, per-frame times */
   host: GameHostStats | null;
 }
+
+// how often the input goes out with nothing changed (loss on the unreliable
+// channel heals within this), and how often a gamepad is read
+const HEARTBEAT_MS = 50;
+const GAMEPAD_POLL_MS = 4;
 
 // Libretro joypad button bit positions (matches services/emu_host/include/libretro_min.h)
 const KEY_TO_RETRO_BIT: Record<string, number> = {
@@ -160,22 +178,75 @@ export function useGamesWebRtc({
     let seq = 0;
     let lastMask = -1;
     let lastAxesKey = '';
-    let tickCounter = 0;
+    let lastSentAt = 0;
+    let repeatChange = false;
     let lastBytesReceived = 0;
     let lastStatsTs = 0;
+    let prevVideoIn: Record<string, number> | null = null;
+    let prevAudioIn: Record<string, number> | null = null;
+    const latency = new InputLatencyMeter();
+
+    // the current input out on the data channel. a change gets a new seq (timed
+    // press to screen) and goes again, same seq, on the next tick: one lost
+    // datagram doesn't hold a press back until the heartbeat
+    const sendInput = (mask: number, axes: number[], change: boolean, again = false) => {
+      if (!dc || dc.readyState !== 'open') return;
+      if (!again) seq++;
+      const now = performance.now();
+      if (change) latency.noteSent(seq, now);
+      lastSentAt = now;
+      try {
+        dc.send(
+          JSON.stringify({
+            slot: slotRef.current,
+            buttons_mask: mask,
+            axes,
+            seq,
+            epoch: epochRef.current,
+          }),
+        );
+      } catch {
+        // Unreliable channel: drop silently if congested.
+      }
+    };
+    // read everything now; out at once if it changed, else only on the heartbeat
+    const pushInput = () => {
+      const { mask, axes, pad } = sampleInput();
+      setGamepadConnected(pad);
+      const axesKey = axes.join(',');
+      const now = performance.now();
+      if (mask !== lastMask || axesKey !== lastAxesKey) {
+        lastMask = mask;
+        lastAxesKey = axesKey;
+        sendInput(mask, axes, true);
+        repeatChange = true;
+      } else if (repeatChange) {
+        repeatChange = false;
+        sendInput(mask, axes, false, true);
+      } else if (now - lastSentAt >= HEARTBEAT_MS) {
+        sendInput(mask, axes, false);
+      }
+    };
 
     const pressedKeys = new Set<string>();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
-      if (e.code in KEY_TO_RETRO_BIT) {
+      if (e.code in KEY_TO_RETRO_BIT && !pressedKeys.has(e.code)) {
         pressedKeys.add(e.code);
+        pushInput();
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      pressedKeys.delete(e.code);
+      if (pressedKeys.delete(e.code)) pushInput();
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    // focus lost (alt-tab, another tab): no keyup ever comes, so let go of everything
+    const unbindRelease = bindKeyRelease(window, document, () => {
+      if (!pressedKeys.size) return;
+      pressedKeys.clear();
+      pushInput();
+    });
 
     const sampleInput = (): {
       mask: number;
@@ -263,6 +334,21 @@ export function useGamesWebRtc({
         lowLatency(aTrans.receiver as ChromiumReceiver);
 
         const remoteStream = new MediaStream();
+        let watching: HTMLVideoElement | null = null;
+        // each shown frame's RTP timestamp and when it's on screen: the other
+        // half of press to screen (Chromium, Safari; Firefox has no rtpTimestamp)
+        const watchFrames = (video: HTMLVideoElement) => {
+          if (watching === video || typeof video.requestVideoFrameCallback !== 'function') return;
+          watching = video;
+          const onFrame: VideoFrameRequestCallback = (_now, meta) => {
+            if (cancelled || watching !== video) return;
+            if (meta.rtpTimestamp !== undefined) {
+              latency.notePresented(meta.rtpTimestamp, meta.expectedDisplayTime);
+            }
+            video.requestVideoFrameCallback(onFrame);
+          };
+          video.requestVideoFrameCallback(onFrame);
+        };
         pc.ontrack = (ev) => {
           lowLatency(ev.receiver as ChromiumReceiver);
           remoteStream.addTrack(ev.track);
@@ -270,6 +356,7 @@ export function useGamesWebRtc({
           if (video) {
             video.srcObject = remoteStream;
             void video.play().catch(() => {});
+            watchFrames(video);
           }
           setStreamState('live');
         };
@@ -296,8 +383,15 @@ export function useGamesWebRtc({
               type?: string;
               strong?: number;
               weak?: number;
+              slot?: number;
+              seq?: number;
+              rtp?: number;
             };
-            if (parsed.type === 'rumble') {
+            if (parsed.type === 'frame') {
+              if (parsed.slot === slotRef.current && parsed.seq != null && parsed.rtp != null) {
+                latency.noteAck(parsed.seq, parsed.rtp);
+              }
+            } else if (parsed.type === 'rumble') {
               triggerRumble(parsed.strong ?? 0, parsed.weak ?? 0);
             }
           } catch {
@@ -319,32 +413,9 @@ export function useGamesWebRtc({
         }
         await pc.setRemoteDescription({ type: answer.type ?? 'answer', sdp: answer.sdp });
 
-        // Independent ~120 Hz input polling loop (not tied to rAF, §6)
-        pollTimer = window.setInterval(() => {
-          const { mask, axes, pad } = sampleInput();
-          setGamepadConnected(pad);
-          if (!dc || dc.readyState !== 'open') return;
-          tickCounter++;
-          const axesKey = axes.join(',');
-          if (mask !== lastMask || axesKey !== lastAxesKey || tickCounter % 2 === 0) {
-            lastMask = mask;
-            lastAxesKey = axesKey;
-            seq++;
-            try {
-              dc.send(
-                JSON.stringify({
-                  slot: slotRef.current,
-                  buttons_mask: mask,
-                  axes,
-                  seq,
-                  epoch: epochRef.current,
-                }),
-              );
-            } catch {
-              // Unreliable channel — drop silently if congested.
-            }
-          }
-        }, 8);
+        // a gamepad has no change events: read it every 4 ms (the browser's
+        // own poll rate), out at once when it changed; keys go from their events
+        pollTimer = window.setInterval(pushInput, GAMEPAD_POLL_MS);
 
         // 1 Hz WebRTC getStats() loop for the F9 Telemetry HUD (§6)
         statsTimer = window.setInterval(() => {
@@ -359,13 +430,24 @@ export function useGamesWebRtc({
             let fps = 0;
             let framesDropped = 0;
             let freezeCount = 0;
+            let intervalLoss = 0;
+            let audioBufferMs: number | null = null;
+            let videoBufferMs: number | null = null;
 
             report.forEach((stat) => {
               const s = stat as Record<string, unknown>;
               if (s.type === 'candidate-pair' && s.state === 'succeeded') {
                 const rtt = Number(s.currentRoundTripTime ?? 0);
                 if (rtt > 0) rttMs = Math.round(rtt * 10000) / 10;
+              } else if (s.type === 'inbound-rtp' && s.kind === 'audio') {
+                const cur = s as Record<string, number>;
+                audioBufferMs = intervalBufferMs(prevAudioIn, cur);
+                prevAudioIn = cur;
               } else if (s.type === 'inbound-rtp' && s.kind === 'video') {
+                const cur = s as Record<string, number>;
+                intervalLoss = intervalLossPct(prevVideoIn, cur);
+                videoBufferMs = intervalBufferMs(prevVideoIn, cur);
+                prevVideoIn = cur;
                 const j = Number(s.jitter ?? 0);
                 jitterMs = Math.round(j * 10000) / 10;
                 const lost = Number(s.packetsLost ?? 0);
@@ -391,6 +473,23 @@ export function useGamesWebRtc({
               }
             });
 
+            // the host sets its bitrate by these: loss this second, the round trip
+            if (dc && dc.readyState === 'open') {
+              try {
+                dc.send(
+                  JSON.stringify({
+                    type: 'net',
+                    loss_pct: intervalLoss,
+                    rtt_ms: rttMs,
+                    recv_kbps: bitrateKbps,
+                  }),
+                );
+              } catch {
+                // the next second's report
+              }
+            }
+            const inputLatencyMs = latency.percentile(0.5);
+            const inputLatencyP90Ms = latency.percentile(0.9);
             const browser = {
               rttMs,
               decodeMs,
@@ -400,6 +499,10 @@ export function useGamesWebRtc({
               fps,
               framesDropped,
               freezeCount,
+              inputLatencyMs,
+              inputLatencyP90Ms,
+              audioBufferMs,
+              videoBufferMs,
             };
             setLiveTelemetry((prev) => ({ ...browser, host: prev?.host ?? null }));
             // the answer carries the host's own numbers: both sides in the HUD
@@ -412,6 +515,14 @@ export function useGamesWebRtc({
               bitrate_kbps: bitrateKbps,
               frames_dropped: framesDropped,
               freeze_count: freezeCount,
+              ...(inputLatencyMs != null
+                ? {
+                    input_latency_ms: inputLatencyMs,
+                    input_latency_p90_ms: inputLatencyP90Ms ?? undefined,
+                  }
+                : {}),
+              ...(audioBufferMs != null ? { audio_buffer_ms: audioBufferMs } : {}),
+              ...(videoBufferMs != null ? { video_buffer_ms: videoBufferMs } : {}),
             })
               .then((res) => {
                 if (!cancelled) setLiveTelemetry({ ...browser, host: res.telemetry.host ?? null });
@@ -435,6 +546,7 @@ export function useGamesWebRtc({
       cancelled = true;
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      unbindRelease();
       if (pollTimer) window.clearInterval(pollTimer);
       if (statsTimer) window.clearInterval(statsTimer);
       try {
