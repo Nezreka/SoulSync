@@ -11,7 +11,15 @@ import type { SaverWeather, LocalWeather } from './weather';
 import { cockpit } from './cockpit';
 import { trenchShadow } from './expeditions';
 import { DENSITY_STEPS, FramePacer, type FrameProbe } from './frame-stats';
-import { bake, Journey, release, solarHour, type Baked, type Banner } from './journey';
+import {
+  bake,
+  clearGlowSprites,
+  Journey,
+  release,
+  solarHour,
+  type Baked,
+  type Banner,
+} from './journey';
 import {
   MAX_SCENE_DIM,
   SCENE_HEIGHT,
@@ -2561,7 +2569,7 @@ export class SceneRenderer {
   /** the ?ssfps=1 readout's probe; null (the default) costs nothing */
   probe: FrameProbe | null = null;
   /** the cadence and the density ladder (frame-stats.ts) */
-  readonly pacer = new FramePacer(() => this.resize());
+  readonly pacer = new FramePacer(() => this.applyDensity());
   private onVisibility = () => {
     if (document.hidden) this.pause();
     else if (this.running) this.resume();
@@ -3314,9 +3322,40 @@ export class SceneRenderer {
   resize() {
     const { clientWidth: w, clientHeight: h } = this.canvas;
     if (!w || !h) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, DPR_CAP, this.pacer.density);
+    const dpr = this.effectiveDpr();
     this.canvas.width = Math.round(w * dpr);
     this.canvas.height = Math.round(h * dpr);
+  }
+
+  private effectiveDpr(): number {
+    return Math.min(window.devicePixelRatio || 1, DPR_CAP, this.pacer.density);
+  }
+
+  /**
+   * the pacer gave up a density rung. a screen whose own ratio is
+   * already at or under the new rung draws the same pixels as before,
+   * so nothing is resized (resizing clears the canvas and every cache)
+   */
+  private applyDensity() {
+    const { clientWidth: w, clientHeight: h } = this.canvas;
+    const dpr = this.effectiveDpr();
+    if (!w || !h) return;
+    if (Math.round(w * dpr) === this.canvas.width && Math.round(h * dpr) === this.canvas.height)
+      return;
+    this.resize();
+  }
+
+  /**
+   * let every baked bitmap go: the backdrop, the city's sky and
+   * caption, the shared glow sprites. on stop, and on every start and
+   * resume, since a hidden page can lose its gpu context and the
+   * bitmaps with it; they rebake on the next frame.
+   */
+  private releaseCaches() {
+    release(this.backdrop?.image);
+    this.backdrop = null;
+    this.journey?.releaseCaches();
+    clearGlowSprites();
   }
 
   start() {
@@ -3333,8 +3372,10 @@ export class SceneRenderer {
     if (this.pacer.shouldDraw(now)) {
       const dt = Math.min(0.05, (now - this.last) / 1000);
       this.last = now;
-      this.step(dt);
+      // the script's whole share of the frame, so a stall in step
+      // counts as script, not as raster the density could fix
       const t0 = performance.now();
+      this.step(dt);
       this.draw();
       this.pacer.drew(performance.now() - t0);
     }
@@ -3357,6 +3398,7 @@ export class SceneRenderer {
     this.running = false;
     cancelAnimationFrame(this.raf);
     document.removeEventListener('visibilitychange', this.onVisibility);
+    this.releaseCaches();
   }
 
   private pause() {
@@ -3366,6 +3408,7 @@ export class SceneRenderer {
   private resume() {
     if (!this.scene) return;
     cancelAnimationFrame(this.raf);
+    this.releaseCaches();
     this.last = performance.now();
     this.pacer.reset(this.last);
     this.raf = requestAnimationFrame(this.loop);

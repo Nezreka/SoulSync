@@ -93,26 +93,37 @@ function push(list: number[], v: number, keep: number) {
 export const DENSITY_STEPS = [1.5, 1.25, 1];
 /** how long the pacer watches before it judges, ms */
 export const PACE_WINDOW_MS = 2000;
-/** frame budgets: 60 needs ~16.7 ms frames, 30 needs ~33.3 */
-const FULL_RATE_MS = 1000 / 60;
-const HALF_RATE_MS = 1000 / 30;
+/** how often a saver held at the half rate tries the full rate again, ms */
+export const REPROBE_MS = 45_000;
+/** callbacks skipped after a reset just to time the display's vsync */
+export const VSYNC_PROBE_FRAMES = 4;
+/** a frame whose script work is under this leaves room for the full rate, ms */
+const LIGHT_WORK_MS = 8;
 
 /**
  * the saver's cadence. every animation-frame callback asks shouldDraw;
- * the pacer answers from the intervals it has seen:
- * - full rate while the device keeps up (median frame under ~22 ms,
- *   about 45 fps);
- * - otherwise a steady 30: draw every other vsync, so the motion moves
- *   in even steps instead of alternating 16/33/50 ms jumps;
- * - and when even 30 slips (median over ~36 ms at the half rate) while
- *   the script had time to spare (its draw under 60% of the frame, so
+ * the pacer answers from what it has seen. it learns the display's
+ * vsync period from the gaps that follow skipped callbacks (a few
+ * skipped on purpose after each reset, then the half rate's own
+ * skips): a skip costs nothing, so each such gap is one vsync, where a
+ * drawn frame's gap is however many vsyncs it took. so a 50 hz european shield, a 24 hz match-frame-rate film
+ * mode and a 75 hz monitor are all judged against their own refresh,
+ * not 60's. then:
+ * - every vsync while the device keeps up (median frame under vsync +
+ *   5.5 ms: ~22 ms at 60 hz);
+ * - otherwise every other vsync, an even half rate, so the motion moves
+ *   in equal steps instead of alternating one, two and three vsyncs.
+ *   never below ~24 fps: a 24 or 25 hz display keeps every vsync;
+ * - when even that slips (median over two vsyncs + 3 ms) while the
+ *   script had time to spare (step + draw under 60% of the frame, so
  *   the raster is what's late, and fewer pixels is what helps), one
  *   step down the density ladder per window, never below the floor.
- *   a frame that's late because the script itself is slow keeps its
- *   density: fewer pixels wouldn't make it any faster.
- * it never steps back up while the saver is open: a device that
- * couldn't hold the rate once will again, and flip-flopping the
- * resolution would read as a flicker.
+ *   a frame late because the script is slow keeps its density.
+ * the half rate isn't forever: while the script's work stays light the
+ * pacer tries the full rate again for a window every 45 s, and a
+ * resume (the saver hidden and shown again) starts from the full rate.
+ * density never steps back up while the saver is open: flip-flopping
+ * the resolution would read as a flicker.
  */
 export class FramePacer {
   /** 1 = every vsync, 2 = every other one */
@@ -121,8 +132,15 @@ export class FramePacer {
   step = 0;
   private windowStart = 0;
   private intervals: number[] = [];
-  private draws: number[] = [];
+  private works: number[] = [];
   private lastDraw = 0;
+  private lastCallback = 0;
+  private lastSkipped = false;
+  /** gaps that followed a skipped callback: a skip costs nothing, so each is one vsync */
+  private raw: number[] = [];
+  private probe = VSYNC_PROBE_FRAMES;
+  private nextReprobe = 0;
+  private reprobing = false;
 
   constructor(
     private readonly onDensity: (dpr: number) => void = () => {},
@@ -133,51 +151,97 @@ export class FramePacer {
     return DENSITY_STEPS[this.step];
   }
 
-  /** a fresh judgement window (the saver resumed or the scene changed) */
+  /** the display's vsync period, ms: the median gap after a skipped callback (60 hz until known) */
+  get vsync(): number {
+    if (this.raw.length < 3) return 1000 / 60;
+    return Math.min(1000 / 20, Math.max(1000 / 250, percentile(this.raw, 0.5)));
+  }
+
+  /** a fresh start (the saver opened or came back): full rate, vsync re-learnt */
   reset(t: number) {
     this.windowStart = t;
     this.intervals = [];
-    this.draws = [];
+    this.works = [];
     this.lastDraw = 0;
+    this.lastCallback = 0;
+    this.lastSkipped = false;
+    this.raw = [];
+    this.probe = VSYNC_PROBE_FRAMES;
+    this.divisor = 1;
+    this.reprobing = false;
+    this.nextReprobe = t + REPROBE_MS;
   }
 
-  /** how long the frame just drawn took the script, ms */
+  /** how long the frame just drawn took the script (step + draw), ms */
   drew(ms: number) {
-    this.draws.push(ms);
+    this.works.push(ms);
   }
 
   /**
    * called on every animation frame with its timestamp: draw now?
-   * at the half rate a callback that lands early skips; one that's a
-   * few ms short of the 33 ms mark still draws, so vsync jitter
-   * never turns a 33 into a 50.
+   * at the half rate a callback that lands early skips; one a few ms
+   * short of two vsyncs still draws, so jitter never turns two into three.
    */
   shouldDraw(t: number): boolean {
+    // a drawn frame's gap is however many vsyncs the frame took; the
+    // gap after a skipped callback is exactly one
+    if (this.lastSkipped && t > this.lastCallback) {
+      this.raw.push(t - this.lastCallback);
+      if (this.raw.length > 60) this.raw.shift();
+    }
+    this.lastCallback = t;
+    this.lastSkipped = this.decide(t) === false;
+    return !this.lastSkipped;
+  }
+
+  private decide(t: number): boolean {
+    if (this.probe > 0) {
+      // the first few callbacks after a reset draw nothing, just to
+      // time the vsync, whatever a frame of the scene costs
+      this.probe--;
+      return false;
+    }
     if (!this.lastDraw) {
       this.lastDraw = t;
-      if (!this.windowStart) this.windowStart = t;
+      this.windowStart = t;
       return true;
     }
     const gap = t - this.lastDraw;
-    if (this.divisor === 2 && gap < HALF_RATE_MS - 6) return false;
+    const vsync = this.vsync;
+    if (this.divisor === 2 && gap < 2 * vsync - 6) return false;
     this.intervals.push(gap);
     this.lastDraw = t;
-    if (t - this.windowStart >= this.window) this.judge(t);
+    if (t - this.windowStart >= this.window) this.judge(t, vsync);
     return true;
   }
 
-  private judge(t: number) {
+  private judge(t: number, vsync: number) {
     const med = percentile(this.intervals, 0.5);
-    const script = this.draws.length ? percentile(this.draws, 0.5) : 0;
+    const work = this.works.length ? percentile(this.works, 0.5) : 0;
     this.intervals = [];
-    this.draws = [];
+    this.works = [];
     this.windowStart = t;
+    const halfAllowed = 2 * vsync <= 1000 / 24 + 1;
     if (this.divisor === 1) {
-      if (med > FULL_RATE_MS + 5.5) this.divisor = 2;
+      if (halfAllowed && med > vsync + 5.5) {
+        this.divisor = 2;
+        this.reprobing = false;
+        this.nextReprobe = t + REPROBE_MS;
+        return;
+      }
+      if (this.reprobing) {
+        // the full rate held: stay
+        this.reprobing = false;
+        return;
+      }
+      if (halfAllowed) return;
+    } else if (work < LIGHT_WORK_MS && t >= this.nextReprobe) {
+      this.divisor = 1;
+      this.reprobing = true;
       return;
     }
-    const rasterBound = script < med * 0.6;
-    if (med > HALF_RATE_MS + 3 && rasterBound && this.step < DENSITY_STEPS.length - 1) {
+    const rasterBound = work < med * 0.6;
+    if (med > 2 * vsync + 3 && rasterBound && this.step < DENSITY_STEPS.length - 1) {
       this.step++;
       this.onDensity(this.density);
     }

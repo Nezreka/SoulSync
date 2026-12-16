@@ -8,12 +8,20 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import plan from '../../../../../static/screensaver/journey.json';
 import { SceneRenderer } from './engine';
-import { DENSITY_STEPS, FramePacer, FrameStats, PACE_WINDOW_MS, percentile } from './frame-stats';
+import {
+  DENSITY_STEPS,
+  FramePacer,
+  FrameStats,
+  PACE_WINDOW_MS,
+  percentile,
+  REPROBE_MS,
+} from './frame-stats';
 import { clearGlowSprites, glowSprite, glowSpriteSize, hexAlpha, Journey } from './journey';
 import { SCENE_HEIGHT, type SceneDef } from './scenes';
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   clearGlowSprites();
 });
 
@@ -69,72 +77,172 @@ function mockOffscreen() {
   return made;
 }
 
+/** a stand-in OffscreenCanvas whose bitmaps record being closed */
+function stubOffscreen() {
+  const bitmaps: { closed: boolean; close: () => void }[] = [];
+  vi.stubGlobal(
+    'OffscreenCanvas',
+    class {
+      constructor(
+        public width: number,
+        public height: number,
+      ) {}
+      getContext() {
+        return recorder().ctx;
+      }
+      transferToImageBitmap() {
+        const b = {
+          closed: false,
+          close() {
+            b.closed = true;
+          },
+        };
+        bitmaps.push(b);
+        return b;
+      }
+    },
+  );
+  return bitmaps;
+}
+
+/**
+ * a display refreshing at hz, and a page whose drawn frame keeps the
+ * main thread busy frameMs (workMs of it script): callbacks land on
+ * vsync ticks, a drawn frame holds the next one back until it's done,
+ * a skipped one costs nothing. returns the gaps between drawn frames.
+ */
+function sim(
+  p: FramePacer,
+  o: {
+    hz: number;
+    frameMs: number | ((i: number) => number);
+    workMs: number;
+    from: number;
+    ms: number;
+  },
+) {
+  const v = 1000 / o.hz;
+  const gaps: number[] = [];
+  let t = Math.ceil(o.from / v) * v;
+  let last = 0;
+  let i = 0;
+  while (t < o.from + o.ms) {
+    if (p.shouldDraw(t)) {
+      if (last) gaps.push(t - last);
+      last = t;
+      p.drew(o.workMs);
+      const busy = typeof o.frameMs === 'number' ? o.frameMs : o.frameMs(i);
+      i++;
+      t += Math.max(1, Math.ceil(busy / v)) * v;
+    } else t += v;
+  }
+  return { gaps, end: t };
+}
+
 describe('frame pacer', () => {
-  const run = (p: FramePacer, from: number, gap: number, ms: number) => {
-    let drawn = 0;
-    for (let t = from; t < from + ms; t += gap) if (p.shouldDraw(t)) drawn++;
-    return drawn;
+  const fresh = (steps: number[] = []) => {
+    const p = new FramePacer((d) => steps.push(d));
+    p.reset(0);
+    return p;
   };
 
-  it('keeps the full rate on a device that nearly holds 60', () => {
-    const p = new FramePacer();
-    p.reset(1);
-    run(p, 1, 20, 3 * PACE_WINDOW_MS);
-    expect(p.divisor).toBe(1);
-  });
+  for (const hz of [60, 50, 75, 25, 24]) {
+    it(`keeps every vsync and the density at ${hz} hz while frames fit`, () => {
+      const steps: number[] = [];
+      const p = fresh(steps);
+      const v = 1000 / hz;
+      const { gaps } = sim(p, { hz, frameMs: v * 0.7, workMs: v * 0.3, from: 0, ms: 6000 });
+      expect(p.vsync).toBeCloseTo(v, 0);
+      expect(p.divisor).toBe(1);
+      expect(steps).toEqual([]);
+      expect(percentile(gaps, 0.5)).toBeCloseTo(v, 0);
+    });
+  }
 
-  it('keeps the full rate on a device that holds 60', () => {
-    const p = new FramePacer();
-    p.reset(1);
-    expect(run(p, 1, 1000 / 60, 3 * PACE_WINDOW_MS)).toBeGreaterThan(300);
-    expect(p.divisor).toBe(1);
-    expect(p.density).toBe(DENSITY_STEPS[0]);
-  });
+  for (const hz of [60, 50, 75, 120]) {
+    it(`settles on an even half rate at ${hz} hz when frames run past a vsync, density kept`, () => {
+      const steps: number[] = [];
+      const p = fresh(steps);
+      const v = 1000 / hz;
+      sim(p, { hz, frameMs: v * 1.3, workMs: v * 0.5, from: 0, ms: 3 * PACE_WINDOW_MS });
+      expect(p.divisor).toBe(2);
+      const { gaps } = sim(p, { hz, frameMs: v * 1.3, workMs: v * 0.5, from: 7000, ms: 4000 });
+      expect(new Set(gaps.map((g) => Math.round(g)))).toEqual(new Set([Math.round(2 * v)]));
+      expect(steps).toEqual([]);
+    });
+  }
 
-  it('drops to an even 30 when frames miss the 60 budget, skipping early callbacks', () => {
-    const p = new FramePacer();
-    p.reset(1);
-    run(p, 1, 30, PACE_WINDOW_MS + 100);
-    expect(p.divisor).toBe(2);
-    expect(p.density).toBe(DENSITY_STEPS[0]);
-    const t = 10_000;
-    expect(p.shouldDraw(t)).toBe(true);
-    // the next vsync is too early at the half rate; the one after draws
-    expect(p.shouldDraw(t + 1000 / 60)).toBe(false);
-    expect(p.shouldDraw(t + 2000 / 60)).toBe(true);
-  });
+  for (const hz of [24, 25]) {
+    it(`never halves a ${hz} hz display, and keeps its density on missed vsyncs`, () => {
+      const steps: number[] = [];
+      const p = fresh(steps);
+      const v = 1000 / hz;
+      sim(p, { hz, frameMs: v * 1.3, workMs: v * 0.3, from: 0, ms: 4 * PACE_WINDOW_MS });
+      expect(p.divisor).toBe(1);
+      expect(steps).toEqual([]);
+    });
+  }
 
-  it('keeps the density when the script itself is what makes 30 slip', () => {
+  it('steps the density down one rung per window when the half rate slips on raster', () => {
     const steps: number[] = [];
-    const p = new FramePacer((d) => steps.push(d));
-    p.reset(1);
-    run(p, 1, 30, PACE_WINDOW_MS + 100);
-    for (let t = 3000; t < 3000 + 3 * PACE_WINDOW_MS; t += 50) if (p.shouldDraw(t)) p.drew(45);
+    const p = fresh(steps);
+    sim(p, { hz: 60, frameMs: 40, workMs: 8, from: 0, ms: PACE_WINDOW_MS + 300 });
     expect(p.divisor).toBe(2);
-    expect(steps).toEqual([]);
-  });
-
-  it('steps the density down one rung per window when even 30 slips, never past the floor', () => {
-    const steps: number[] = [];
-    const p = new FramePacer((d) => steps.push(d));
-    p.reset(1);
-    run(p, 1, 30, PACE_WINDOW_MS + 100);
-    expect(p.divisor).toBe(2);
-    run(p, 3000, 50, PACE_WINDOW_MS + 100);
-    expect(steps).toEqual([DENSITY_STEPS[1]]);
-    run(p, 6000, 50, 10 * PACE_WINDOW_MS);
+    sim(p, { hz: 60, frameMs: 40, workMs: 8, from: 3000, ms: 10 * PACE_WINDOW_MS });
     expect(steps).toEqual(DENSITY_STEPS.slice(1));
     expect(p.density).toBe(DENSITY_STEPS[DENSITY_STEPS.length - 1]);
   });
 
-  it('holds the density while a steady 30 keeps up', () => {
+  it('keeps the density when the script itself is what makes the half rate slip', () => {
     const steps: number[] = [];
-    const p = new FramePacer((d) => steps.push(d));
-    p.reset(1);
-    run(p, 1, 30, PACE_WINDOW_MS + 100);
-    run(p, 3000, 1000 / 60, 5 * PACE_WINDOW_MS);
+    const p = fresh(steps);
+    sim(p, { hz: 60, frameMs: 45, workMs: 42, from: 0, ms: 4 * PACE_WINDOW_MS });
     expect(p.divisor).toBe(2);
     expect(steps).toEqual([]);
+  });
+
+  it('shrugs off a gc-like stall outside the draw', () => {
+    const steps: number[] = [];
+    const p = fresh(steps);
+    const frameMs = (i: number) => (i % 12 === 5 ? 220 : 20);
+    sim(p, { hz: 60, frameMs, workMs: 6, from: 0, ms: 6 * PACE_WINDOW_MS });
+    expect(p.divisor).toBe(2);
+    expect(steps).toEqual([]);
+  });
+
+  it('tries the full rate again once frames turn light, and keeps it if it holds', () => {
+    const p = fresh();
+    sim(p, { hz: 60, frameMs: 25, workMs: 6, from: 0, ms: 3 * PACE_WINDOW_MS });
+    expect(p.divisor).toBe(2);
+    sim(p, { hz: 60, frameMs: 10, workMs: 4, from: 6000, ms: REPROBE_MS + 3 * PACE_WINDOW_MS });
+    expect(p.divisor).toBe(1);
+  });
+
+  it('goes back to the half rate when the re-probe misses', () => {
+    const p = fresh();
+    const seen: number[] = [];
+    let t = 0;
+    while (t < REPROBE_MS + 5 * PACE_WINDOW_MS) {
+      t = sim(p, { hz: 60, frameMs: 25, workMs: 6, from: t, ms: 500 }).end;
+      seen.push(p.divisor);
+    }
+    const first = seen.indexOf(2);
+    const probe = seen.indexOf(1, first);
+    expect(first).toBeGreaterThanOrEqual(0);
+    // one full-rate window, no sooner than the re-probe interval
+    expect(probe * 500).toBeGreaterThanOrEqual(REPROBE_MS);
+    expect(seen.indexOf(2, probe)).toBeGreaterThan(probe);
+    expect(seen[seen.length - 1]).toBe(2);
+  });
+
+  it('starts over at the full rate on a resume', () => {
+    const p = fresh();
+    sim(p, { hz: 60, frameMs: 25, workMs: 6, from: 0, ms: 3 * PACE_WINDOW_MS });
+    expect(p.divisor).toBe(2);
+    p.reset(10_000);
+    expect(p.divisor).toBe(1);
+    // the first callbacks after a reset only time the vsync
+    expect(p.shouldDraw(10_000)).toBe(false);
   });
 });
 
@@ -174,7 +282,7 @@ describe('glow sprites', () => {
   });
 
   it('draws a glow as one sprite blit with its alpha on globalAlpha, and reuses the sprite', () => {
-    mockOffscreen();
+    stubOffscreen();
     const { ctx, calls } = recorder();
     const world = new Journey(ctx, new Map(), 1);
     ctx.globalAlpha = 0.5;
@@ -192,8 +300,17 @@ describe('glow sprites', () => {
     expect(glowSprite('#ffd586', 16)).not.toBe(draws[0].args[0]);
   });
 
-  it('falls back to a live gradient for a colour it cannot split', () => {
+  it('keeps live gradients where there is no OffscreenCanvas', () => {
     mockOffscreen();
+    const { ctx, calls } = recorder();
+    new Journey(ctx, new Map(), 1).glow(0, 0, 10, '#ff000080');
+    expect(glowSprite('#ff0000', 16)).toBeNull();
+    expect(calls.some((c) => c.op === 'createRadialGradient')).toBe(true);
+    expect(calls.some((c) => c.op === 'drawImage')).toBe(false);
+  });
+
+  it('falls back to a live gradient for a colour it cannot split', () => {
+    stubOffscreen();
     const { ctx, calls } = recorder();
     new Journey(ctx, new Map(), 1).glow(0, 0, 10, 'rgba(255,0,0,0.5)');
     expect(calls.some((c) => c.op === 'createRadialGradient')).toBe(true);
@@ -326,19 +443,62 @@ describe('renderer caches', () => {
     expect(fmt).toHaveBeenCalledTimes(1);
   });
 
-  it('steps the canvas density down when the pacer gives up a rung', () => {
+  const sized = (dpr: number) => {
     const { r, canvas } = make();
     Object.defineProperty(canvas, 'clientWidth', { value: 960 });
     Object.defineProperty(canvas, 'clientHeight', { value: 540 });
-    vi.spyOn(window, 'devicePixelRatio', 'get').mockReturnValue(2);
+    vi.spyOn(window, 'devicePixelRatio', 'get').mockReturnValue(dpr);
     r.resize();
+    return { r, canvas };
+  };
+
+  it('steps the canvas density down when the pacer gives up a rung', () => {
+    const { r, canvas } = sized(2);
     expect(canvas.width).toBe(960 * 1.5);
-    const p = r.pacer;
-    p.reset(1);
-    for (let t = 1; t < 2100; t += 30) p.shouldDraw(t);
-    for (let t = 3000; t < 5100; t += 50) p.shouldDraw(t);
+    r.pacer.reset(0);
+    sim(r.pacer, { hz: 60, frameMs: 40, workMs: 8, from: 0, ms: 2 * PACE_WINDOW_MS + 500 });
+    expect(r.pacer.density).toBe(1.25);
     expect(canvas.width).toBe(960 * 1.25);
     expect(canvas.height).toBe(Math.round(540 * 1.25));
+  });
+
+  it('tells the pacer the whole script share of a frame, step and draw together', () => {
+    const { r } = make();
+    r.setScene(scene('#000'), new Map());
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    let tick: FrameRequestCallback = () => undefined;
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      tick = cb;
+      return 1;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const internals = r as unknown as { step: (dt: number) => void; draw: () => void };
+    const step = internals.step.bind(r);
+    internals.step = (dt) => {
+      now += 30; // a stall inside step: the script's, not the raster's
+      step(dt);
+    };
+    internals.draw = () => {
+      now += 5;
+    };
+    const drew = vi.spyOn(r.pacer, 'drew');
+    r.start();
+    for (let i = 1; i <= 8; i++) tick(i * (1000 / 60));
+    expect(drew).toHaveBeenCalled();
+    for (const [ms] of drew.mock.calls) expect(ms).toBe(35);
+    r.stop();
+  });
+
+  it('leaves a screen at or under the new density alone', () => {
+    const { r, canvas } = sized(1);
+    expect(canvas.width).toBe(960);
+    const resize = vi.spyOn(r, 'resize');
+    r.pacer.reset(0);
+    sim(r.pacer, { hz: 60, frameMs: 40, workMs: 8, from: 0, ms: 6 * PACE_WINDOW_MS });
+    expect(r.pacer.density).toBe(1);
+    expect(resize).not.toHaveBeenCalled();
+    expect(canvas.width).toBe(960);
   });
 });
 
@@ -346,67 +506,138 @@ it('keeps the scene height the pacer and caches assume', () => {
   expect(SCENE_HEIGHT).toBe(1080);
 });
 
-it('bakes sprites into ImageBitmaps where OffscreenCanvas exists, and frees them', () => {
-  const bitmaps: { close: () => void; closed: boolean }[] = [];
-  vi.stubGlobal(
-    'OffscreenCanvas',
-    class {
-      constructor(
-        public width: number,
-        public height: number,
-      ) {}
-      getContext() {
-        return recorder().ctx;
-      }
-      transferToImageBitmap() {
-        const b = {
-          closed: false,
-          close() {
-            b.closed = true;
-          },
-        };
-        bitmaps.push(b);
-        return b;
-      }
-    },
-  );
-  try {
+describe('bitmap release', () => {
+  it('frees a glow sprite when the sprites are cleared', () => {
+    const bitmaps = stubOffscreen();
     const { ctx, calls } = recorder();
     new Journey(ctx, new Map(), 1).glow(0, 0, 20, '#ffffff80');
     expect(bitmaps).toHaveLength(1);
     expect(calls.find((c) => c.op === 'drawImage')?.args[0]).toBe(bitmaps[0]);
     clearGlowSprites();
     expect(bitmaps[0].closed).toBe(true);
-  } finally {
-    vi.unstubAllGlobals();
-  }
+  });
+
+  it('frees the old sky and caption when they rebake', () => {
+    const bitmaps = stubOffscreen();
+    const target = document.createElement('canvas');
+    target.width = 1440;
+    target.height = 810;
+    const { ctx } = recorder(target);
+    const world = new Journey(ctx, new Map(), 1);
+    const sky = (hour: number) =>
+      (world as unknown as { sky: (...a: unknown[]) => void }).sky(1920, hour, 0.28, null);
+    sky(21);
+    // the sky's own bitmap is the last made (its glows bake inside it)
+    const first = bitmaps[bitmaps.length - 1];
+    sky(21 + 10 / 3600);
+    expect(first.closed).toBe(true);
+    expect(bitmaps[bitmaps.length - 1].closed).toBe(false);
+    world.shadowedText('Find: a kite', 48, 76, 1820);
+    const caption = bitmaps[bitmaps.length - 1];
+    world.shadowedText('Find: a lantern', 48, 76, 1820);
+    expect(caption.closed).toBe(true);
+  });
+
+  it('stop and start let every baked bitmap go', () => {
+    const bitmaps = stubOffscreen();
+    mockOffscreen();
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const canvas = document.createElement('canvas');
+    canvas.width = 1440;
+    canvas.height = 810;
+    const r = new SceneRenderer(canvas);
+    const scene: SceneDef = {
+      id: 'test',
+      name: 'Test',
+      background: '#000',
+      sky: { from: '#000010', to: '#101030' },
+      layers: [],
+      sprites: [],
+    };
+    r.setScene(scene, new Map());
+    const journey = (r as unknown as { journey: Journey }).journey;
+    const bake = () => {
+      r.renderStill();
+      (journey as unknown as { sky: (...a: unknown[]) => void }).sky(1920, 21, 0.28, null);
+      journey.shadowedText('Find: a kite', 48, 76, 1820);
+      journey.glow(0, 0, 20, '#ffffff80');
+    };
+    bake();
+    expect(bitmaps.length).toBeGreaterThanOrEqual(4);
+    r.stop();
+    expect(bitmaps.every((b) => b.closed)).toBe(true);
+    bake();
+    const second = bitmaps.filter((b) => !b.closed);
+    expect(second.length).toBeGreaterThanOrEqual(4);
+    r.start();
+    expect(second.every((b) => b.closed)).toBe(true);
+    r.stop();
+  });
 });
 
 describe('off-screen culling', () => {
-  const counting = () => {
+  /** the strokes a run drew, each as its polyline */
+  const strokes = (calls: { op: string; args: unknown[] }[]) => {
+    const out: number[][] = [];
+    let pts: number[] = [];
+    for (const c of calls) {
+      if (c.op === 'beginPath') pts = [];
+      if (c.op === 'moveTo' || c.op === 'lineTo')
+        pts.push(c.args[0] as number, c.args[1] as number);
+      if (c.op === 'stroke') out.push(pts);
+    }
+    return out;
+  };
+  const run = (cull: boolean, draw: (j: Journey) => void) => {
     const { ctx, calls } = recorder();
-    return { world: new Journey(ctx, new Map(), 1), calls };
+    const world = new Journey(ctx, new Map(), 1);
+    world.cull = cull;
+    world.time = 37.5;
+    draw(world);
+    return calls;
   };
 
-  it('skips bay ripples outside the bay clip and keeps the ones inside it', () => {
-    const { world, calls } = counting();
-    // the bay ends 100 units into the screen: only the ripples there can show
-    const x = 100 - 435 - (plan.block - plan.buffer);
-    world.bay(x, true, 1920);
-    const strokes = calls.filter((c) => c.op === 'stroke').length;
-    expect(strokes).toBeGreaterThan(0);
-    expect(strokes).toBeLessThan(80);
-    const { world: open, calls: all } = counting();
-    open.bay(0, true, 1920);
-    expect(all.filter((c) => c.op === 'stroke').length).toBeGreaterThan(200);
-  });
+  for (const x of [100 - 435 - (plan.block - plan.buffer), 1500, -2000]) {
+    it(`draws exactly the bay ripples that can show (bay at ${x})`, () => {
+      const w = 1920;
+      const left = Math.max(0, x - 435),
+        right = Math.min(w, x + plan.block - plan.buffer + 435);
+      const key = (s: number[]) => s.join(',');
+      const shown = (s: number[]) => {
+        const xs = s.filter((_, i) => i % 2 === 0);
+        // a ripple's stroke is under 3 units wide
+        return Math.max(...xs) >= left - 2 && Math.min(...xs) <= right + 2;
+      };
+      const culled = new Set(strokes(run(true, (j) => j.bay(x, true, w))).map(key));
+      const full = strokes(run(false, (j) => j.bay(x, true, w)));
+      // every ripple that can show is still drawn, and culling adds nothing
+      for (const s of full.filter(shown)) expect(culled.has(key(s))).toBe(true);
+      const all = new Set(full.map(key));
+      for (const k of culled) expect(all.has(k)).toBe(true);
+      expect(culled.size).toBeLessThanOrEqual(full.length);
+      // and with the bay mostly off screen, most of the work goes
+      if (x < -4000) expect(culled.size).toBeLessThan(full.length / 3);
+    });
+  }
 
-  it('draws only the fence posts on screen', () => {
-    const { world, calls } = counting();
-    world.farm(1820, 1920, 3);
-    const posts = calls.filter(
-      (c) => c.op === 'fillRect' && c.args[1] === 894 && c.args[2] === 8 && c.args[3] === 56,
-    );
-    expect(posts.map((c) => c.args[0])).toEqual([1820, 1910]);
+  it('draws exactly the fence posts and fireflies on screen', () => {
+    const w = 1920;
+    const pick = (calls: { op: string; args: unknown[] }[]) =>
+      calls
+        .filter((c) => c.op === 'fillRect' || c.op === 'drawImage')
+        .map((c) => c.args.map((a) => (typeof a === 'number' ? a : 'img')).join(','));
+    const onScreen = (row: string) => {
+      const [x, , width] = row
+        .split(',')
+        .filter((v) => v !== 'img')
+        .map(Number);
+      return x + width >= 0 && x <= w;
+    };
+    const culled = pick(run(true, (j) => j.farm(1820, w, 3)));
+    const full = pick(run(false, (j) => j.farm(1820, w, 3)));
+    expect(full.length).toBeGreaterThan(culled.length);
+    expect(culled.every((r) => full.includes(r))).toBe(true);
+    expect(full.filter(onScreen).every((r) => culled.includes(r))).toBe(true);
   });
 });

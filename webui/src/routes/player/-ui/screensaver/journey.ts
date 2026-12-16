@@ -214,6 +214,7 @@ export function bake(
   w: number,
   h: number,
   paint: (ctx: CanvasRenderingContext2D) => void,
+  bitmapOnly = false,
 ): Baked | null {
   w = Math.max(1, Math.ceil(w));
   h = Math.max(1, Math.ceil(h));
@@ -225,7 +226,7 @@ export function bake(
       return canvas.transferToImageBitmap();
     }
   }
-  if (typeof document === 'undefined') return null;
+  if (bitmapOnly || typeof document === 'undefined') return null;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
@@ -259,14 +260,21 @@ export function glowSprite(rgb: string, size: number): Baked | null {
   const key = rgb + size;
   const hit = glowSprites.get(key);
   if (hit !== undefined) return hit;
-  const sprite = bake(size, size, (ctx) => {
-    const h = size / 2;
-    const g = ctx.createRadialGradient(h, h, 0, h, h, h);
-    g.addColorStop(0, rgb);
-    g.addColorStop(1, rgb + '00');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, size, size);
-  });
+  const sprite = bake(
+    size,
+    size,
+    (ctx) => {
+      const h = size / 2;
+      const g = ctx.createRadialGradient(h, h, 0, h, h, h);
+      g.addColorStop(0, rgb);
+      g.addColorStop(1, rgb + '00');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, size, size);
+      // bitmaps only: a <canvas> source is snapshotted on every draw,
+      // dearer than the live gradient it would replace
+    },
+    true,
+  );
   glowSprites.set(key, sprite);
   return sprite;
 }
@@ -288,6 +296,11 @@ export class Journey {
   banners: Banner[] = [];
   /** the ?ssfps=1 readout's section marks; null (the default) costs nothing */
   probe: FrameProbe | null = null;
+  /**
+   * skip work that can't reach the screen. always on; the tests turn it
+   * off to prove the skipped work drew nothing visible
+   */
+  cull = true;
   /**
    * vertical washes by their stops: a gradient's coordinates are read
    * in the user space current when it fills, so one gradient serves
@@ -433,6 +446,14 @@ export class Journey {
    * moves on.
    */
   private skyCache: { key: string; image: Baked } | null = null;
+  /** let the baked sky and caption go (the renderer stopped or resumed) */
+  releaseCaches() {
+    release(this.skyCache?.image);
+    this.skyCache = null;
+    release(this.captionShadow?.image);
+    this.captionShadow = null;
+    this.washes.clear();
+  }
   private sky(w: number, hour: number, clouds: number, h: HolidayId | null) {
     const c = this.c;
     const target = canvasOf(c);
@@ -679,7 +700,7 @@ export class Journey {
         for (let k = 0; k < 48; k++) {
           const a = x + k * 90;
           // off-screen fireflies draw nothing; their sway stays inside 30
-          if (a < -30 || a > w + 30) continue;
+          if (this.cull && (a < -30 || a > w + 30)) continue;
           this.glow(
             a + 12 * Math.sin(k + t * 0.6),
             924 + Math.sin(k * 27 + t * 0.7) * 18,
@@ -1297,7 +1318,7 @@ export class Journey {
       const depth = hash(i + 89),
         y = 642 + depth * 301;
       const u = mod(hash(i) * 6200 - t * (6 + depth * 15), 6200) - 120;
-      if (u > clipRight + 2 || u + 80 < clipLeft) continue;
+      if (this.cull ? u > clipRight + 2 || u + 80 < clipLeft : u > w) continue;
       const phase = t * (0.55 + depth) + i;
       const length = (12 + depth * 65) * (0.28 + 0.72 * wave(phase));
       const v = y + (1 + depth * 4) * Math.sin(phase);
@@ -1634,7 +1655,7 @@ export class Journey {
     if (ponyX > -80 && ponyX < w + 80) this.pony(ponyX, 922, this.time);
     for (let k = 0; k < block; k += 90) {
       // a post and its firefly reach 22 either side at most
-      if (x + k < -30 || x + k > w + 30) continue;
+      if (this.cull && (x + k < -30 || x + k > w + 30)) continue;
       this.box(x + k, 894, 8, 56, ink);
       this.glow(
         x + k + Math.sin(this.time + k) * 16,
