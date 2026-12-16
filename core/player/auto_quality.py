@@ -11,19 +11,24 @@ together). this picks:
    converts the 4k file instead
 2. else the copy that needs the least converting (the shortest one at or
    above the target), converted to the rung the screen and the connection
-   allow (1080p, 720p, 480p)
+   allow (1080p, 720p, 480p; 2160p too when the conversion is HEVC: a
+   device that plays HEVC and a GPU that makes it)
 
 and says when converting a 4k file is the plan, so the player can ask
-first (the admin's player.transcode_4k: ask, allow or never).
+first (the admin's player.transcode_4k: ask, allow or never), and whether
+that conversion loses anything: a 4k file converted to 4k HEVC with its
+HDR kept loses nothing, so it needs no question.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Callable, Dict, List, Optional, Set
 
-# the converter's rungs (core/player/hls_vod.QUALITY_LADDER): height, video kbps
-LADDER = (("1080p", 1080, 8000), ("720p", 720, 4000), ("480p", 480, 1500))
+# the converter's rungs (core/player/transcode.QUALITIES): height, video kbps.
+# 2160p is HEVC's only: H.264 out stops at 1080p
+LADDER = (("2160p", 2160, 20000), ("1080p", 1080, 8000), ("720p", 720, 4000), ("480p", 480, 1500))
+UHD = "2160p"
 HEADROOM = 0.75          # a stream takes at most this share of the measured speed
 FOURK = 2000             # a source this tall is "4k" for the question
 _BROWSER_SAFE = {"h264"}  # what every browser plays
@@ -37,6 +42,10 @@ class Caps:
     cap: Optional[int] = None             # the player stepped down after stalling: no taller
     codecs: Set[str] = field(default_factory=lambda: set(_BROWSER_SAFE))
     hdr: bool = False
+    # what a conversion for it makes: HEVC (it plays HEVC and this server's
+    # encoder makes it), and 10-bit HEVC (HDR kept as HDR)
+    hevc_out: bool = False
+    ten_bit_out: bool = False
 
     @classmethod
     def from_args(cls, args: Dict[str, Any]) -> "Caps":
@@ -79,25 +88,46 @@ def plays_as_is(version: Dict[str, Any], caps: Caps) -> bool:
     return True
 
 
+def ladder(uhd: bool = False):
+    """the rungs a conversion can take: 2160p only for HEVC"""
+    return LADDER if uhd else LADDER[1:]
+
+
 def target_height(caps: Caps) -> Optional[int]:
     """the tallest picture the screen shows and the connection carries"""
+    rungs = ladder(caps.hevc_out)
     by_screen = caps.max_height
     by_speed = None
     if caps.kbps:
         budget = caps.kbps * HEADROOM
-        by_speed = next((h for _q, h, k in LADDER if k <= budget), LADDER[-1][1])
+        by_speed = next((h for _q, h, k in rungs if k <= budget), rungs[-1][1])
     picks = [h for h in (by_screen, by_speed, caps.cap) if h]
     return min(picks) if picks else None
 
 
-def rung_for(height: Optional[int]) -> str:
-    """the converter's rung at or under ``height``"""
+def rung_for(height: Optional[int], uhd: bool = False) -> str:
+    """the converter's rung at or under ``height`` (2160p only when uhd:
+    the conversion is HEVC). not knowing the screen is 1080p"""
+    rungs = ladder(uhd)
     if not height:
-        return LADDER[0][0]
-    for q, h, _k in LADDER:
+        return rungs[1][0] if uhd else rungs[0][0]
+    for q, h, _k in rungs:
         if h <= height + 40:  # 1080 on a 1050 tall screen is still 1080p
             return q
-    return LADDER[-1][0]
+    return rungs[-1][0]
+
+
+def hdr_keeps(dynamic_range: Any) -> bool:
+    """HDR a 10-bit HEVC conversion keeps as HDR: HDR10 (and HDR10+, Dolby
+    Vision with an HDR10 base) and HLG. Dolby Vision alone has no picture a
+    plain HDR screen reads, so it's tone mapped"""
+    s = str(dynamic_range or "").upper()
+    return "HDR10" in s or "HLG" in s or s.strip() == "HDR"
+
+
+def keeps_hdr(version: Dict[str, Any], caps: Caps) -> bool:
+    """converted for this device, this copy's HDR stays HDR"""
+    return bool(caps.hevc_out and caps.ten_bit_out and caps.hdr and hdr_keeps(version.get("dynamic_range")))
 
 
 @dataclass
@@ -107,14 +137,27 @@ class Choice:
     converts: bool
     why: str
     big_conversion: bool = False  # a 4k source converted: the player may ask first
+    # what the conversion makes: the codec, the picture's height, HDR kept,
+    # and whether that's less than the source (smaller, or its HDR gone)
+    codec: Optional[str] = None
+    out_height: Optional[int] = None
+    hdr: bool = False
+    loses_quality: bool = False
 
     def public(self) -> Dict[str, Any]:
         v = self.version or {}
-        return {"file_id": v.get("file_id"), "item_id": v.get("item_id"), "height": v.get("height"),
-                "quality": self.quality, "converts": self.converts, "why": self.why}
+        out = {"file_id": v.get("file_id"), "item_id": v.get("item_id"), "height": v.get("height"),
+               "quality": self.quality, "converts": self.converts, "why": self.why}
+        if self.converts:
+            out.update({"codec": self.codec, "out_height": self.out_height, "hdr": self.hdr,
+                        "loses_quality": self.loses_quality})
+        return out
 
 
-def choose(versions: List[Dict[str, Any]], caps: Caps) -> Choice:
+def choose(versions: List[Dict[str, Any]], caps: Caps,
+           too_slow: Optional[Callable[[Dict[str, Any]], bool]] = None) -> Choice:
+    """too_slow(version): this server couldn't convert that kind of 4K copy
+    at 4K fast enough lately (core/player/pace): it converts at 1080p"""
     if not versions:
         return Choice(None, "original", False, "nothing to choose from")
     target = target_height(caps)
@@ -136,12 +179,19 @@ def choose(versions: List[Dict[str, Any]], caps: Caps) -> Choice:
                 else min(direct, key=lambda v: v.get("height") or 0))
         return Choice(best, "original", False, "plays as it is")
     # 2. convert: the shortest copy at or above the target (less to decode)
-    rung = rung_for(target)
-    rung_h = next(h for q, h, _k in LADDER if q == rung)
-    above = [v for v in versions if (v.get("height") or 0) >= rung_h - 40]
-    pick = min(above, key=lambda v: v.get("height") or 0) if above else versions[0]
-    shrink = (pick.get("height") or 0) > rung_h + 40 or not carried(pick)
-    if caps.decode_height and (pick.get("height") or 0) > caps.decode_height + 40:
+    def plan(uhd):
+        rung = rung_for(target, uhd)
+        rung_h = next(h for q, h, _k in LADDER if q == rung)
+        above = [v for v in versions if (v.get("height") or 0) >= rung_h - 40]
+        return rung, rung_h, (min(above, key=lambda v: v.get("height") or 0) if above else versions[0])
+
+    rung, rung_h, pick = plan(caps.hevc_out)
+    if rung == UHD and too_slow is not None and too_slow(pick):
+        # this server can't keep a 4K conversion of this kind up: 1080p
+        rung, rung_h, pick = plan(False)
+    src_h = pick.get("height") or 0
+    shrink = src_h > rung_h + 40 or not carried(pick)
+    if caps.decode_height and src_h > caps.decode_height + 40:
         shrink = True
     quality = rung if shrink else "original"  # original: convert only what must change
     if not plays_as_is(pick, caps):
@@ -150,7 +200,13 @@ def choose(versions: List[Dict[str, Any]], caps: Caps) -> Choice:
         why = "too big for this connection"
     else:
         why = "converted for this screen"
-    return Choice(pick, quality, True, why, big_conversion=(pick.get("height") or 0) >= FOURK)
+    # what comes out: H.264 stops at 1080p whatever the rung said
+    most = rung_h if shrink else (2160 if caps.hevc_out and rung == UHD else 1080)
+    out_h = min(src_h, most) if src_h else most
+    hdr = keeps_hdr(pick, caps)
+    loses = bool(src_h and src_h > out_h + 40) or (bool(pick.get("dynamic_range")) and not hdr)
+    return Choice(pick, quality, True, why, big_conversion=src_h >= FOURK,
+                  codec="hevc" if caps.hevc_out else "h264", out_height=out_h, hdr=hdr, loses_quality=loses)
 
 
 def policy() -> str:

@@ -39,14 +39,14 @@ def test_the_command():
     assert copy == ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-i", "/m/a.mkv",
                     "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn", "-c:v", "copy",
                     "-c:a", "aac", "-b:a", "192k", "-ac", "2",
-                    "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1"]
+                    "-movflags", "frag_keyframe+empty_moov+default_base_moof+delay_moov", "-f", "mp4", "pipe:1"]
     seek = T.command("ffmpeg", "/m/a.mkv", T.plan("hevc", "aac", quality="720p"), 754.5, cpu)
     assert seek == ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-ss", "754.500",
                     "-i", "/m/a.mkv", "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",
                     "-vf", "scale=-2:'min(720,ih)',format=yuv420p", "-c:v", "libx264",
                     "-preset", "veryfast", "-crf", "21", "-profile:v", "high", "-maxrate", "4M", "-bufsize", "4M",
                     "-g", "48", "-keyint_min", "48", "-sc_threshold", "0", "-c:a", "copy",
-                    "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1"]
+                    "-movflags", "frag_keyframe+empty_moov+default_base_moof+delay_moov", "-f", "mp4", "pipe:1"]
     hdr = T.plan("hevc", "aac", hdr="HDR10")
     mapped = T.command("ffmpeg", "x", hdr, 0, cpu, can_tonemap=True)
     assert "tonemap" in mapped[mapped.index("-vf") + 1]
@@ -214,7 +214,8 @@ def test_playable_offers_the_converted_stream_only_when_needed(client):
     body = client.get("/api/player/playable/movie/ac3").get_json()
     assert body["url"] == "/api/player/transcode/movie/ac3?q=original&part=7"
     assert body["transcode"] == {"video": "copy", "audio": "aac", "reasons": ["AC3 audio to AAC"],
-                                 "quality": "original", "tonemap": False, "encoder": None}
+                                 "quality": "original", "tonemap": False, "encoder": None,
+                                 "hdr": False, "height": 1080}
     fine = client.get("/api/player/playable/movie/fine").get_json()
     assert "transcode" not in fine and fine["url"].startswith("/api/player/stream/")
     assert fine["fallback_url"] == "/api/player/transcode/movie/fine?q=original&part=8"

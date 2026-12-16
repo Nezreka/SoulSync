@@ -6,6 +6,9 @@ the least work that plays:
     audio) is copied, untouched
   * anything else is converted: video to h264 (1080p at most, 8 bit), audio
     to stereo aac
+  * a device that plays HEVC (it says so, and the GPU makes HEVC) gets HEVC
+    instead: up to 4K, with HDR10 and HLG kept as 10-bit HDR when it shows
+    HDR (core/player/pace steps a 4K one that can't keep up down to 1080p)
 so a common mkv of h264 with ac3 sound costs only an audio conversion.
 
 out comes fragmented mp4 on a pipe: playable from the first byte, no file
@@ -107,17 +110,67 @@ class Plan:
     src_pix_fmt: Optional[str] = None
     # a picture stored as fields (1080i broadcast): bwdif makes it 50/60 frames
     deinterlace: bool = False
+    # what a converted picture becomes: h264 or hevc, its tallest height and
+    # bitrate ceiling (None: the quality's), HDR kept as 10-bit HDR, and the
+    # source's HDR ('HDR10', 'HLG'...) for the colour tags and a step down
+    out_codec: str = "h264"
+    out_h: Optional[int] = None
+    out_cap: Optional[str] = None
+    keep_hdr: bool = False
+    src_hdr: Optional[str] = None
+    # a 4K conversion timed as it starts (core/player/pace.key), or None
+    pace: Optional[str] = None
+    # the source's height, when known
+    src_height: Optional[int] = None
 
     @property
     def needed(self) -> bool:
         return not (self.copy_video and self.copy_audio)
 
+    @property
+    def height(self) -> int:
+        """the tallest picture this conversion makes"""
+        return self.out_h or QUALITIES[self.quality][0]
+
+    @property
+    def cap(self) -> Optional[str]:
+        return self.out_cap if self.out_h else QUALITIES[self.quality][1]
+
+    def out_height(self) -> Optional[int]:
+        """the converted picture's real height (the source's, when it's smaller)"""
+        if self.copy_video:
+            return self.src_height
+        return min(self.src_height, self.height) if self.src_height else self.height
+
     def public(self, encoder_label: str = "") -> dict:
         """what the player shows about it"""
-        return {"video": "copy" if self.copy_video else "h264",
+        return {"video": "copy" if self.copy_video else self.out_codec,
                 "audio": "copy" if self.copy_audio else "aac", "reasons": self.reasons,
                 "quality": self.quality, "tonemap": self.tonemap,
+                "hdr": bool(self.keep_hdr) if not self.copy_video else bool(self.src_hdr),
+                "height": self.out_height(),
                 "encoder": None if self.copy_video else encoder_label}
+
+    def stepped_down(self) -> "Plan":
+        """the same conversion at 1080p: a 4K one that couldn't keep up"""
+        from dataclasses import replace
+        if self.copy_video or self.height <= 1080:
+            return self
+        return replace(self, out_h=1080, out_cap=QUALITIES["1080p"][1], pace=None,
+                       quality="1080p" if self.quality in ("original", "2160p") else self.quality,
+                       reasons=_video_reason(self, 1080, slow=True) + self.reasons[1:])
+
+    def for_h264(self) -> "Plan":
+        """the same conversion as H.264 (1080p at most, HDR tone mapped): an
+        encoder without HEVC, the CPU retry of a GPU job"""
+        from dataclasses import replace
+        if self.copy_video or self.out_codec == "h264":
+            return self
+        h = min(self.height, MAX_HEIGHT)
+        p = replace(self, out_codec="h264", keep_hdr=False, tonemap=bool(self.src_hdr), pace=None,
+                    out_h=h, out_cap=QUALITIES["1080p"][1] if self.cap else None,
+                    quality="1080p" if self.quality == "2160p" else self.quality)
+        return replace(p, reasons=_video_reason(p, h) + self.reasons[1:])
 
 
 # what a picked quality means: the tallest picture, and a ceiling on the
@@ -130,7 +183,30 @@ QUALITIES = {
     "480p": (480, "1500k"),
     # a chromecast: 1080p at most, no bitrate ceiling on the home network
     "cast": (1080, None),
+    # HEVC only (H.264 out takes 1080p's): a 4K picture, 20 Mbps at most
+    "2160p": (2160, "20M"),
 }
+UHD_HEIGHT = 2160
+UHD_CAP = "20M"
+# where a timed run's -progress file goes, filled in by stream()
+PROGRESS_SLOT = "{progress}"
+
+
+def _video_reason(p: "Plan", out_h: int, slow: bool = False) -> List[str]:
+    """the picture's line in the reasons, for a plan made over (a step
+    down, an H.264 retry)"""
+    src = (p.src_codec or "unknown").upper()
+    to = "HEVC" if p.out_codec == "hevc" else "H.264"
+    words = f"{src} video to {to}"
+    if p.keep_hdr:
+        words += " with HDR kept"
+    if p.src_height and p.src_height > out_h + 40:
+        words += f" at {out_h}p"
+    if slow:
+        words += " (4K couldn't keep up here)"
+    if p.burn is not None:
+        words += " with subtitles drawn in"
+    return [words]
 
 
 def _kbps(cap: Optional[str]) -> Optional[int]:
@@ -163,7 +239,8 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
          quality: str = "original", hdr: Optional[str] = None,
          height: Optional[int] = None, audio: int = 0, burn: Optional[int] = None,
          delay_ms: int = 0, codec_facts: Optional[Dict[str, Any]] = None,
-         copyable: Optional[tuple] = None) -> Plan:
+         copyable: Optional[tuple] = None, hevc: bool = False, ten_bit: bool = False,
+         show_hdr: bool = False, uhd: bool = True, pace_key: Optional[str] = None) -> Plan:
     """copy what a browser plays, convert the rest. unknown counts as
     convert: a guess that fails is a silent picture. a quality below the
     source's own height converts the video too (it has to shrink), and HDR
@@ -173,7 +250,13 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
     bitrate_kbps): 10-bit or 4:2:2 h264 is converted, and a copy over the
     quality's bitrate ceiling is converted down to it.
     copyable: (video codecs, audio codecs) another client plays, in place
-    of the browser table (a chromecast)."""
+    of the browser table (a chromecast).
+
+    hevc: the picture, when converted, becomes HEVC (the device plays it,
+    the encoder makes it): up to 4K (``uhd``; False when this server
+    couldn't keep a 4K one up lately) and, with ``ten_bit`` (the encoder
+    takes 10-bit) and ``show_hdr`` (the screen shows HDR), HDR10 and HLG
+    kept as HDR. pace_key: what a 4K conversion is timed as."""
     from core.video.direct_play import _norm, stream_verdicts
     facts = codec_facts or {}
     if copyable is not None:
@@ -188,8 +271,17 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
         if _norm(audio_codec) == "mp3":
             v = {**v, "audio": "no"}
     quality = quality if quality in QUALITIES else "original"
+    from core.player.auto_quality import hdr_keeps
+    four_k_out = hevc and uhd
+    if quality == "2160p" and not four_k_out:
+        quality = "1080p"  # H.264 stops at 1080p, and so does a 4K that can't keep up
     max_h, cap = QUALITIES[quality]
-    qlabel = f"{max_h}p" if quality == "cast" else quality
+    out_cap = cap
+    if four_k_out and quality == "original":
+        # HEVC: the source's own size, 4K at most (a copy over the ceiling
+        # still copies: the ceiling is on what this makes, not on the source)
+        max_h, out_cap = UHD_HEIGHT, UHD_CAP
+    qlabel = f"{max_h}p" if quality in ("cast", "original") else quality
     # an unknown height shrinks for a picked quality (it may be bigger); a
     # chromecast copies it (a guess that converts every cast is worse)
     shrink = quality != "original" and (height > max_h if height else quality != "cast")
@@ -205,16 +297,21 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
     copy_video = (v["video"] == "yes" and not shrink and burn is None and not deep and not over
                   and not interlaced)
     copy_audio = v["audio"] == "yes"
+    keep_hdr = bool(hevc and ten_bit and show_hdr and hdr and hdr_keeps(hdr) and not copy_video)
+    to = "HEVC" if hevc else "H.264"
+    # a source taller than what comes out says so ("at 1080p"), whatever the quality
+    smaller = shrink or bool(height and height > max_h + 40)
     reasons = []
     if not copy_video:
         if interlaced and v["video"] == "yes" and not (shrink or over or deep or burn is not None):
             reasons.append("interlaced video deinterlaced")
-        elif deep and v["video"] == "yes":
-            reasons.append(deep + (f" at {qlabel}" if shrink else "")
+        elif deep and v["video"] == "yes" and not hevc:
+            reasons.append(deep + (f" at {qlabel}" if smaller else "")
                            + (" with subtitles drawn in" if burn is not None else ""))
         else:
-            reasons.append(f"{(video_codec or 'unknown').upper()} video to H.264"
-                           + (f" at {qlabel}" if shrink or over else "")
+            reasons.append(f"{(video_codec or 'unknown').upper()} video to {to}"
+                           + (" with HDR kept" if keep_hdr else "")
+                           + (f" at {qlabel}" if smaller or over else "")
                            + (f" (the source's {_mbps(src_kbps)} is over {_mbps(cap_kbps)})" if over else "")
                            + (" with subtitles drawn in" if burn is not None else ""))
     if not copy_audio:
@@ -222,11 +319,15 @@ def plan(video_codec: Optional[str], audio_codec: Optional[str], *,
     delay_ms = max(-MAX_DELAY_MS, min(MAX_DELAY_MS, int(delay_ms or 0)))
     if delay_ms:
         reasons.append(f"sound moved {'later' if delay_ms > 0 else 'earlier'} by {abs(delay_ms)} ms")
+    out_codec = "hevc" if hevc and not copy_video else "h264"
     return Plan(copy_video, copy_audio, reasons, quality=quality,
-                tonemap=bool(hdr) and not copy_video, audio=max(0, int(audio or 0)), burn=burn,
+                tonemap=bool(hdr) and not copy_video and not keep_hdr, audio=max(0, int(audio or 0)), burn=burn,
                 delay_ms=delay_ms, src_codec=(facts.get("codec") or _norm(video_codec) or None),
                 src_bit_depth=facts.get("bit_depth"), src_pix_fmt=facts.get("pix_fmt"),
-                deinterlace=interlaced and not copy_video)
+                deinterlace=interlaced and not copy_video, out_codec=out_codec,
+                out_h=max_h, out_cap=out_cap, keep_hdr=keep_hdr, src_hdr=str(hdr) if hdr else None,
+                pace=pace_key if (out_codec == "hevc" and max_h > 1080 and height and height > 1080) else None,
+                src_height=int(height) if height else None)
 
 
 # ── the encoder: the GPU's when it works, else the CPU's ────────────────
@@ -261,6 +362,19 @@ def has_filter(ffmpeg: str, name: str) -> bool:
     return _filters[key]
 
 
+# HDR kept as HDR: the source's transfer, in bt2020 (the HDR10 and HLG
+# metadata on the frames goes through to the encoder: checked with ffmpeg 8
+# and hevc_nvenc, mastering display and light level came out intact)
+_HDR_TRC = {"HLG": "arib-std-b67"}
+
+
+def hdr_tags(p: Plan) -> List[str]:
+    if not p.keep_hdr:
+        return []
+    trc = next((v for k, v in _HDR_TRC.items() if k in str(p.src_hdr or "").upper()), "smpte2084")
+    return ["-color_primaries", "bt2020", "-color_trc", trc, "-colorspace", "bt2020nc"]
+
+
 def _video_args(enc: Any, p: Plan, tonemap: bool, gpu_frames: bool = False,
                 keyframes: Optional[List[str]] = None) -> List[str]:
     """the video encode. gpu_frames: the decoder left the frames on the GPU,
@@ -268,9 +382,12 @@ def _video_args(enc: Any, p: Plan, tonemap: bool, gpu_frames: bool = False,
     keyframes: in place of a keyframe every 2 seconds (HLS cuts)"""
     from core.player import hwaccel
     enc = hwaccel.enc_for(enc)
-    max_h, cap = QUALITIES[p.quality]
+    if p.out_codec == "hevc":
+        enc = hwaccel.as_hevc(enc)
+    max_h, cap = p.height, p.cap
+    ten = p.keep_hdr
     if gpu_frames:
-        args = ["-vf", hwaccel.gpu_scale(enc, max_h), "-c:v", enc.name]
+        args = ["-vf", hwaccel.gpu_scale(enc, max_h, ten), "-c:v", enc.name]
     else:
         chain: List[str] = []
         if p.deinterlace:
@@ -283,14 +400,17 @@ def _video_args(enc: Any, p: Plan, tonemap: bool, gpu_frames: bool = False,
                          "tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv")
         # never upscale; anything taller comes down to the quality's height
         chain.append(f"scale=-2:'min({max_h},ih)'")
-        chain.append("format=yuv420p")
+        # HDR kept: 10-bit frames to an encoder that takes them as they are
+        chain.append("format=p010le" if ten else "format=yuv420p")
+        tail = "" if ten else enc.tail
         if p.burn is not None:
             # the subtitle's pictures over the video, then the same chain
-            graph = f"[0:v:0][0:s:{p.burn}]overlay," + ",".join(chain) + enc.tail + "[v]"
+            graph = f"[0:v:0][0:s:{p.burn}]overlay," + ",".join(chain) + tail + "[v]"
             args = ["-filter_complex", graph, "-c:v", enc.name]
         else:
-            args = ["-vf", ",".join(chain) + enc.tail, "-c:v", enc.name]
-    args += hwaccel.rate_args(enc, cap, max_h, VIDEO_CRF)
+            args = ["-vf", ",".join(chain) + tail, "-c:v", enc.name]
+    args += hwaccel.rate_args(enc, cap, max_h, VIDEO_CRF, ten)
+    args += hdr_tags(p)
     if keyframes:
         args += keyframes
     else:
@@ -309,6 +429,8 @@ class Job:
     # the same job on the CPU, for a GPU that fails before the first byte
     cpu_cmd: Optional[List[str]] = None
     ffmpeg: str = "ffmpeg"
+    # a 4K conversion timed as it starts (core/player/pace), or None
+    pace: Optional[str] = None
 
     @property
     def label(self) -> str:
@@ -327,7 +449,7 @@ def gpu_input(enc: Any, p: Plan, tonemap: bool) -> tuple:
     # tone mapping, burn-in and deinterlacing still run on the CPU: the GPU decodes, the
     # frames come back for those filters
     on_gpu = (not tonemap and p.burn is None and not p.deinterlace
-              and hwaccel.gpu_scale(enc, 1080) is not None)
+              and hwaccel.gpu_scale(enc, 1080, p.keep_hdr) is not None)
     pre += hwaccel.decode_args(enc, on_gpu)
     return pre, on_gpu, (str(p.src_codec).lower(), p.src_bit_depth or 8)
 
@@ -338,9 +460,15 @@ def build(ffmpeg: str, source: str, p: Plan, start: float = 0.0, enc: Any = None
     ``start`` seconds, decoded and encoded on the GPU where it can be"""
     from core.player import hwaccel
     enc = hwaccel.enc_for(enc)
+    if p.out_codec == "hevc" and enc.key not in hwaccel.HEVC:
+        p = p.for_h264()  # the CPU (a retry, or no GPU): H.264 as always
     tonemap = p.tonemap and can_tonemap
     pre, on_gpu, hw_decode = gpu_input(enc, p, tonemap)
     cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin"]
+    if p.pace and not p.copy_video:
+        # how much it has made, for the 4K pace (core/player/pace): a file of
+        # its own, named when it starts (stream puts the path in)
+        cmd += ["-progress", PROGRESS_SLOT]
     cmd += pre
     if start > 0:
         # before -i: a fast seek to the keyframe at or before it
@@ -352,6 +480,8 @@ def build(ffmpeg: str, source: str, p: Plan, start: float = 0.0, enc: Any = None
             "-map", "[v]" if p.burn is not None and not p.copy_video else "0:v:0",
             "-map", f"0:a:{p.audio}?", "-sn", "-dn"]
     cmd += ["-c:v", "copy"] if p.copy_video else _video_args(enc, p, tonemap, on_gpu)
+    if p.out_codec == "hevc" and not p.copy_video:
+        cmd += ["-tag:v", "hvc1"]  # what Apple's players and most TVs look for in mp4
     if p.copy_audio and not p.delay_ms:
         cmd += ["-c:a", "copy"]
     else:
@@ -362,11 +492,16 @@ def build(ffmpeg: str, source: str, p: Plan, start: float = 0.0, enc: Any = None
             # earlier: the first part of the sound cut off
             cmd += ["-af", f"atrim=start={-p.delay_ms / 1000:.3f},asetpts=PTS-STARTPTS"]
         cmd += ["-c:a", "aac", "-b:a", AUDIO_KBPS, "-ac", "2"]
-    cmd += ["-movflags", "frag_keyframe+empty_moov+default_base_moof",
+    # delay_moov: the header waits for the first fragment. AC3 and EAC3
+    # copied (a Shield or a Roku plays them) can't be described before
+    # their first packet: ffmpeg 8 stopped with "Cannot write moov atom
+    # before EAC3 packets parsed" and the stream never started
+    cmd += ["-movflags", "frag_keyframe+empty_moov+default_base_moof+delay_moov",
             "-f", "mp4", "pipe:1"]
     gpu = not p.copy_video and enc.key != "cpu"
     cpu_cmd = build(ffmpeg, source, p, start, hwaccel.CPU, can_tonemap).cmd if gpu else None
-    return Job(cmd, enc if not p.copy_video else None, hw_decode, cpu_cmd, ffmpeg)
+    job_enc = (hwaccel.as_hevc(enc) if p.out_codec == "hevc" else enc) if not p.copy_video else None
+    return Job(cmd, job_enc, hw_decode, cpu_cmd, ffmpeg, pace=p.pace if not p.copy_video else None)
 
 
 def command(ffmpeg: str, source: str, p: Plan, start: float = 0.0,
@@ -408,6 +543,15 @@ class _Run:
         self.used = {"encoder": job.label if job else None,
                      "hw_decode": bool(job and job.hw_decode), "fell_back": None}
         self.last_read = time.monotonic()
+        # a 4K conversion's pace (core/player/pace): its -progress file, the
+        # time the reader spent waiting on ffmpeg, and when it was last read
+        self.progress_path: Optional[str] = None
+        self.meter = None
+        if job is not None and job.pace:
+            from core.player import pace
+            self.meter = pace.Meter(job.pace)
+        self.waited = 0.0
+        self._paced_at = 0.0
 
     def __iter__(self):
         return self
@@ -489,6 +633,7 @@ class _Run:
             except OSError:
                 pass
         self.proc, self.err_file, self.job = proc, err_file, None
+        self.meter = None  # the CPU retry is H.264 at 1080p: nothing to time
         self.used = {"encoder": "CPU", "hw_decode": False, "fell_back": "the GPU failed, so the CPU took over"}
         return True
 
@@ -520,13 +665,39 @@ class _Run:
                 self.last_read = time.monotonic()
                 return data
         else:
+            began = time.monotonic()
             data = self.proc.stdout.read(CHUNK)
             if data:
                 self.last_read = time.monotonic()
+                self.waited += self.last_read - began
+                if self.meter is not None and self.last_read - self._paced_at >= 1.0:
+                    self._paced_at = self.last_read
+                    self._pace()
                 return data
         self._report()
         self.close()
         raise StopIteration
+
+    def _pace(self) -> None:
+        """judge a 4K conversion's pace once it has run long enough. too slow
+        is remembered, so this screen's step down (it asks again when its
+        buffer runs thin) and every later play of this kind start at 1080p"""
+        from core.player import pace
+        meter = self.meter
+        if meter is None or meter.done or not self.progress_path:
+            return
+        try:
+            with open(self.progress_path, "rb") as f:
+                f.seek(0, 2)
+                f.seek(max(0, f.tell() - 4096))
+                text = f.read().decode("utf-8", "replace")
+        except OSError:
+            return
+        verdict = meter.feed(pace.out_seconds(text), waited=self.waited)
+        if verdict is not None:
+            self.used["pace"] = {"speed": round(meter.speed or 0.0, 2), "slow": verdict}
+            if verdict:
+                logger.info("a 4K conversion ran at %.2fx: the player steps down to 1080p", meter.speed or 0.0)
 
     def _report(self):
         try:
@@ -558,6 +729,27 @@ class _Run:
                     self.err_file.close()
                 except OSError:
                     logger.debug("couldn't close ffmpeg's error log", exc_info=True)
+            _drop_file(self.progress_path)
+
+
+def _drop_file(path: Optional[str]) -> None:
+    if path:
+        import os
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+
+
+def _progress_file(argv: List[str]) -> tuple:
+    """(argv, path): a timed run's -progress file made and named in"""
+    if PROGRESS_SLOT not in argv:
+        return argv, None
+    import os
+    import tempfile
+    fd, path = tempfile.mkstemp(prefix="ss_pace_", suffix=".txt")
+    os.close(fd)
+    return [path if a == PROGRESS_SLOT else a for a in argv], path
 
 
 def stream(cmd: Any, owner: Optional[str] = None) -> Iterator[bytes]:
@@ -580,8 +772,10 @@ def stream(cmd: Any, owner: Optional[str] = None) -> Iterator[bytes]:
         if not (_reclaim(full=True) and _slots.acquire(blocking=False)):
             raise Busy()
     err_file = None
+    progress = None
     try:
         import tempfile
+        argv, progress = _progress_file(list(argv))
         err_file = tempfile.TemporaryFile()
         proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=err_file,  # noqa: S603 - our own argv
                                 stdin=subprocess.DEVNULL, bufsize=0)
@@ -589,8 +783,10 @@ def stream(cmd: Any, owner: Optional[str] = None) -> Iterator[bytes]:
         _slots.release()
         if err_file is not None:
             err_file.close()
+        _drop_file(progress)
         raise
     run = _Run(proc, err_file, job)
+    run.progress_path = progress
     with _owners_lock:
         _live.add(run)
         if owner:

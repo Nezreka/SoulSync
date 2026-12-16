@@ -11,7 +11,7 @@ from core.player import hwaccel as H
 from core.player import transcode as T
 
 HEAD = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin"]
-TAIL_COPY_AUDIO = ["-c:a", "copy", "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1"]
+TAIL_COPY_AUDIO = ["-c:a", "copy", "-movflags", "frag_keyframe+empty_moov+default_base_moof+delay_moov", "-f", "mp4", "pipe:1"]
 GOP = ["-g", "48", "-keyint_min", "48", "-sc_threshold", "0"]
 MAP = ["-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn"]
 # the real settings reader, before the fixture below stands in for it

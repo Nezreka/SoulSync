@@ -59,8 +59,18 @@ def gmm(tmp_path, monkeypatch):
 def test_a_youtube_file_carries_its_codecs(gmm):
     src = yt.locate("hQbUSiVpq1I")
     assert src.verdict["video"] == "av1" and src.verdict["audio"] == "opus"
-    assert src.private == {"video_codec": "av1", "audio_codec": "opus", "height": 1080}
+    assert src.private == {"video_codec": "av1", "audio_codec": "opus", "height": 1080, "dynamic_range": None}
     assert src.duration == pytest.approx(612.4)
+
+
+def test_a_youtube_hdr_upload_says_so(gmm, monkeypatch):
+    """an HDR upload (PQ or HLG) is tone mapped for an SDR screen and kept
+    as HDR for an HDR one that plays HEVC: both need to know it's HDR"""
+    hdr = {**_PROBE, "streams": [{**_PROBE["streams"][0], "height": 2160, "color_transfer": "smpte2084"},
+                                 *_PROBE["streams"][1:]]}
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, json.dumps(hdr), ""))
+    src = yt.locate("hQbUSiVpq1I")
+    assert (src.private["height"], src.private["dynamic_range"]) == (2160, "HDR10")
 
 
 def test_a_roku_is_told_it_cant_direct_play_opus(gmm):
