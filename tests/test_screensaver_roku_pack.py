@@ -381,6 +381,16 @@ def test_the_version_follows_the_city_and_ignores_line_endings(tmp_path):
     assert rp.source_fingerprint(tmp_path) != v
 
 
+def test_seasonal_repaints_refresh_the_pack(tmp_path):
+    art = _inputs(tmp_path)
+    old = rp.source_fingerprint(tmp_path)
+    (art / "fest-winter.png").write_bytes(b"winter")
+    winter = rp.source_fingerprint(tmp_path)
+    assert winter != old
+    (art / "fest-winter.png").write_bytes(b"new winter")
+    assert rp.source_fingerprint(tmp_path) != winter
+
+
 def test_the_version_covers_the_real_inputs():
     # every file the bake reads is on the list (a renamed input fails here)
     v = rp.source_fingerprint()

@@ -52,16 +52,18 @@ const SEED = 7;
 // fails the bake instead of quietly baking a moving thing into the street
 const patches = {
   'journey.ts': [
-    // walkers move along the sidewalk: the roku walks them
-    ['  person(x: number, y: number, i: number) {\n', '  person(x: number, y: number, i: number) {\n    if ((globalThis as any).BAKE) return;\n'],
+    // Cut one vehicle at a time through the web renderer, including its trailer.
+    ['const positions = trafficGroup(group, lane, this.seed, t);', 'const positions = group === 0 && lane === (globalThis as any).lane ? [0] : [];'],
+    ['let car = this.drivers.get(key);', 'let car = (globalThis as any).vehicle;'],
+    ['const light = 1 - Math.abs(location - lamp.bulb) / 106;', 'const light = 0;'],
     // the pony trots at its own pace across the pasture
     ['  pony(x: number, y: number, t: number) {\n', '  pony(x: number, y: number, t: number) {\n    if ((globalThis as any).BAKE) return;\n'],
     // lamp light flickers and fades with daylight: the roku lights it
-    ["      this.cutout('lamps', rect, x + [0, 100, 128][kind] * scale, 957, rect[2] * scale);\n",
-      "      this.cutout('lamps', rect, x + [0, 100, 128][kind] * scale, 957, rect[2] * scale);\n      if ((globalThis as any).BAKE) continue;\n"],
+    ["      if (this.holiday) trim(this, this.holiday, x, top, k);\n",
+      "      if (this.holiday) trim(this, this.holiday, x, top, k);\n      if ((globalThis as any).BAKE) continue;\n"],
     // the castle hill and the cove cabin slide at their own parallax
-    ['    const hill = x + 2460', '    if (!(globalThis as any).BAKE) {\n    const hill = x + 2460'],
-    ['    c.globalAlpha = 1;\n    // The ridge art ends at deck level.', '    }\n    c.globalAlpha = 1;\n    // The ridge art ends at deck level.'],
+    ['    const grove = x + 3070;', '    if (!(globalThis as any).BAKE) {\n    const grove = x + 3070;'],
+    ['    // The ridge art ends at deck level.', '    }\n    // The ridge art ends at deck level.'],
     // the express runs its own timetable
     ['    if (head < w && head + 380 + coaches * 384 > 0) {', '    if (!(globalThis as any).BAKE && head < w && head + 380 + coaches * 384 > 0) {'],
     // the lighthouse and the liner hold their place on screen as the bay passes
@@ -77,9 +79,15 @@ const patches = {
     ['      if (chosen && Math.abs(age) < 14) {', '      if ((globalThis as any).BAKE && chosen) continue;\n      if (chosen && Math.abs(age) < 14) {'],
   ],
 };
-for (const f of ['journey.ts', 'city-life.ts', 'expeditions.ts', 'holidays.ts', 'weather.ts']) {
+for (const f of ['journey.ts', 'city-life.ts', 'expeditions.ts', 'holidays.ts', 'weather.ts', 'city-seasons.ts', 'festive.ts', 'seasonal-paint.ts', 'street-secrets.ts']) {
   let text = fs.readFileSync(path.join(saver, f), 'utf8').replace(/\r\n/g, '\n');
   text = text.replaceAll('../../../../../static/screensaver/journey.json', './journey.json');
+  text = text.replaceAll('../../../../../static/screensaver/festive.json', './festive.json');
+  // Parallax is a camera transform. Baking each tile as a viewport would
+  // shear the square and docks at every seam.
+  if (f === 'city-seasons.ts') text = text.replace('0.46 * offset','offset').replace('0.79 * offset','offset').replace(/return at \+ \(tree.*;/, 'return at;');
+  if (f === 'city-life.ts') text = text.replace(/const drift = 175.*;/, 'const drift = 0;');
+  if (f === 'journey.ts') text = text.replace(/const origin = w \/ 2 \+ \(edge.*;/,'const origin = edge - block/2;').replace(/const distance = .*origin.*;/,'const distance = 0;');
   for (const [from, to] of patches[f] ?? []) {
     const n = text.split(from).length - 1;
     if (n !== 1) throw new Error(`patch for ${f} matched ${n} times: ${from.slice(0, 60)}`);
@@ -87,10 +95,11 @@ for (const f of ['journey.ts', 'city-life.ts', 'expeditions.ts', 'holidays.ts', 
   }
   fs.writeFileSync(path.join(work, f), text);
 }
+fs.copyFileSync(path.join(art, 'festive.json'), path.join(work, 'festive.json'));
 fs.copyFileSync(path.join(art, 'journey.json'), path.join(work, 'journey.json'));
 fs.writeFileSync(
   path.join(work, 'entry.ts'),
-  "import * as journey from './journey';\nimport * as life from './city-life';\nimport plan from './journey.json';\n(window as any).SS = { journey, life, plan };\n",
+  "import * as seasons from './city-seasons';\nimport * as secrets from './street-secrets';\nimport * as journey from './journey';\nimport * as life from './city-life';\nimport plan from './journey.json';\n(window as any).SS = { journey, life, plan, seasons, secrets };\n",
 );
 
 // ── bundle it ─────────────────────────────────────────────────────────
@@ -120,24 +129,80 @@ if (!Number.isInteger(tiles)) throw new Error(`a lap (${lap}) is not a whole num
 await page.evaluate(async ({ base, files, seed }) => {
   const S = window.SS;
   const map = new Map();
-  await Promise.all(files.map((f) => new Promise((ok) => {
+  await Promise.all(files.map((f) => new Promise((ok, reject) => {
     const img = new Image();
     img.onload = () => { map.set(f, img); ok(); };
-    img.onerror = () => ok();
+    img.onerror = () => reject(new Error(f));
     img.src = base + f;
   })));
   const c = document.getElementById('c').getContext('2d');
   window.J = new S.journey.Journey(c, map, seed);
   // road() also stamps the city scene's sidewalk props (manifest art, not
   // journey.json's): load them too or downtown's sidewalks come out bare
-}, { base: pathToFileURL(art).href + '/', files: [...plan.art, 'sp-hotdog.png', 'sp-hydrant.png', 'sp-mailbox.png', 'sp-newsstand.png'], seed: SEED });
+}, { base: pathToFileURL(art).href + '/', files: [...plan.art, ...fs.readdirSync(art).filter(f => /^fest-.*\.png$/.test(f)), 'sp-hotdog.png', 'sp-hydrant.png', 'sp-mailbox.png', 'sp-newsstand.png'], seed: SEED });
 
+// Export the same moving artwork for SceneGraph and Canvas. The anchor
+// stays in scene pixels after transparent margins are cropped by pack.py.
+const actors = {};
+const cuts = [];
+for (const [li, lane] of plan.lanes.entries()) {
+  for (const name of ['locals','parade','fleet','commuters','workday']) {
+    for (const [index] of plan[name].entries()) {
+      for (const winter of [false,true]) {
+        if (winter ? name === 'parade' : !['locals','parade'].includes(name)) continue;
+        cuts.push({ key: (winter ? 'winter-' : '') + ['car',li,name,index].join('-'), li, name, index, winter });
+      }
+    }
+  }
+}
+for (let i=0;i<6;i++) for(let frame=0;frame<8;frame++)
+  cuts.push({key:'walk-'+i+'-'+frame, i,frame});
+for (const cut of cuts) {
+  const {url,ax,ay} = await page.evaluate(cut => {
+    const {plan, journey} = window.SS;
+    const canvas = document.createElement('canvas');
+    canvas.width = cut.name ? 900 : 64;
+    canvas.height = cut.name ? 300 : 72;
+    const ax = canvas.width/2, ay = canvas.height - (cut.name ? 76 : 6);
+    const c = canvas.getContext('2d');
+    const j = new journey.Journey(c,window.J.art,7);
+    if (cut.name) {
+      window.lane = plan.lanes[cut.li];
+      window.vehicle = { sheet:cut.name,index:cut.index,rect:plan[cut.name][cut.index],scale:plan.sizes[cut.name][cut.index] };
+      j.holiday = cut.winter ? 'christmas' : null;
+      c.translate(ax,ay-1080+window.lane.groundOffset);
+      j.traffic(1,0);
+    } else {
+      const id = cut.i + 1;
+      const r = Math.sin((id+73)*73.41+97)*19373;
+      const size = .91+.25*(r-Math.floor(r));
+      j.time = (cut.frame*Math.PI/4-id)*size*6.6/25;
+      j.person(ax,ay,id);
+    }
+    return {url:canvas.toDataURL(),ax,ay};
+  },cut);
+  fs.writeFileSync(path.join(raw,cut.key+'.png'), Buffer.from(url.split(',')[1],'base64'));
+  actors[cut.key]={ax,ay};
+}
 const made = [];
+const seasons = {};
+const chimneys = {};
+for (const holiday of [null, 'christmas', 'halloween', 'thanksgiving', 'fireworks']) {
+const tiles = (plan.route.length + Number(!!holiday)) * plan.block / TILE;
+if (holiday) seasons[holiday] = tiles;
+chimneys[holiday || 'normal'] = [];
 for (let k = 0; k < tiles; k++) {
-  for (const [layer, variant] of [['water', 'night'], ['water', 'day'], ['world', 'night']]) {
-    const url = await page.evaluate(({ scroll, w, layer, variant, T }) => {
+  for (const [layer, variant] of (holiday ? [['world', holiday]] : [['water', 'night'], ['water', 'day'], ['world', 'night']])) {
+    const {url, vents} = await page.evaluate(({ scroll, w, layer, variant, T, holiday }) => {
       const S = window.SS, j = window.J, c = j.c, plan = S.plan;
-      const { district } = S.journey;
+      const district = i => S.journey.district(i, holiday);
+      const vents = [];
+      j.person = () => {};
+      j.chimney = (x, y, key, size = 1) => {
+        const m = c.getTransform();
+        const u = m.a*x + m.e;
+        if (u >= 0 && u < w) vents.push([Math.round(scroll+u), Math.round(m.d*y+m.f), Math.round(size*m.d*100)/100]);
+      };
       const spacing = plan.block, block = spacing - plan.buffer;
       globalThis.BAKE = { scroll };
       c.setTransform(1, 0, 0, 1, 0, 0);
@@ -145,7 +210,7 @@ for (let k = 0; k < tiles; k++) {
       c.clearRect(0, 0, w, 1080);
       j.time = T;
       j.weather = null;
-      j.holiday = null;
+      j.holiday = holiday;
       j.windSign = 1;
       // the day bake takes the clear noon value city() computes (clouds 0.28)
       j.daylight = variant === 'day' ? 1 - 0.28 * 0.55 : 0;
@@ -162,6 +227,11 @@ for (let k = 0; k < tiles; k++) {
         }
       } else {
         // city()'s street plane, in its order, minus what moves on its own
+        if (holiday) {
+          // Anchor the square at the district centre across all tiles.
+          for (let i = first-1; i <= last+1; i++) if (district(i) === 'holiday')
+            S.seasons.holidayWoods(j, i*spacing-scroll, w);
+        }
         j.strips(scroll, w, false);
         for (let i = first; i <= last; i++) {
           const x = i * spacing - scroll, d = district(i);
@@ -172,7 +242,7 @@ for (let k = 0; k < tiles; k++) {
             j.billboard(x + 2890, 530, lapN * 3 + 2, 947);
           }
           if (d === 'valley') j.farm(x, w, i);
-          if (d === 'downtown') {
+          if (!holiday && d === 'downtown') {
             S.life.lookout(j, x + 1290, 434, i);
             if (S.life.encounter(i + 19, j.seed) < 0.6) j.cutout('cameos', plan.cameos[0], x + 1491, 647, 67);
             j.glow(x + 957, 777, 240, '#ff965522');
@@ -184,7 +254,9 @@ for (let k = 0; k < tiles; k++) {
         }
         for (let i = first - 1; i <= last + 1; i++) {
           const zone = district(i);
-          S.life.greenway(j, i * spacing - scroll + block, w, i, T);
+          const slot = S.seasons.section(i, holiday);
+          if (slot === null) S.seasons.holidayTown(j, i*spacing-scroll, w, holiday, T);
+          else if (!holiday || zone !== 'valley') S.life.greenway(j, i * spacing - scroll + block, w, slot, T);
           if (zone !== 'beacon' && zone !== 'cruise') continue;
           const origin = i * spacing - scroll;
           j.approach(origin, w, 1, zone === 'beacon' ? 0 : 1);
@@ -195,17 +267,19 @@ for (let k = 0; k < tiles; k++) {
       }
       c.restore();
       globalThis.BAKE = null;
-      return c.canvas.toDataURL('image/png');
-    }, { scroll: k * TILE, w: TILE, layer, variant, T: FROZEN });
+      return {url: c.canvas.toDataURL('image/png'), vents};
+    }, { scroll: k * TILE, w: TILE, layer, variant, T: FROZEN, holiday });
+    chimneys[holiday || 'normal'].push(...vents);
     const name = `${layer}-${variant}-${String(k).padStart(2, '0')}.png`;
     fs.writeFileSync(path.join(raw, name), Buffer.from(url.split(',')[1], 'base64'));
     made.push({ tile: k, layer, variant, file: name });
   }
   console.log('tile', k + 1, 'of', tiles);
 }
+}
 await browser.close();
 fs.writeFileSync(
   path.join(raw, 'bake.json'),
-  JSON.stringify({ tile: TILE, tiles, frozen: FROZEN, seed: SEED, lap, made }, null, 1),
+  JSON.stringify({ tile: TILE, tiles, frozen: FROZEN, seed: SEED, lap, made, seasons, chimneys, actors }, null, 1),
 );
 console.log('baked', made.length, 'images into', raw);

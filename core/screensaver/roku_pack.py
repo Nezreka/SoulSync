@@ -53,6 +53,11 @@ CODE_FILES = (
     f"{SAVER_SRC}/expeditions.ts",
     f"{SAVER_SRC}/holidays.ts",
     f"{SAVER_SRC}/weather.ts",
+    f"{SAVER_SRC}/city-seasons.ts",
+    f"{SAVER_SRC}/festive.ts",
+    f"{SAVER_SRC}/seasonal-paint.ts",
+    f"{SAVER_SRC}/street-secrets.ts",
+    f"{ART}/festive.json",
     "scripts/screensaver_pack/bake_world.mjs",
     "scripts/screensaver_pack/pack.py",
 )
@@ -81,6 +86,7 @@ def art_files(root: Path = ROOT) -> list[str]:
     """the art the pack is cut from: journey.json's list, the props, the scenes"""
     plan = json.loads((root / ART / "journey.json").read_text(encoding="utf-8"))
     names = sorted(set(plan["art"]) | set(PROPS))
+    names = sorted(set(names) | {p.name for p in (root / ART).glob('fest-*.png')})
     return [f"{ART}/journey.json", f"{ART}/manifest.json"] + [f"{ART}/{n}" for n in names]
 
 
