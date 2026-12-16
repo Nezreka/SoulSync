@@ -136,7 +136,7 @@ class Canvas:
 
 def save(img: Image.Image, path: Path):
     path.parent.mkdir(parents=True, exist_ok=True)
-    img.save(path, optimize=True)
+    img.save(path, compress_level=6)
 
 
 def both_scales(img: Image.Image, root: Path, rel: str) -> dict:
@@ -206,6 +206,19 @@ def pack_vehicle(sheet: Image.Image, rect, width: float, dir_: int, out: Path, r
     size = both_scales(img, out, rel)
     size.update({'ax': round(ax, 1), 'ay': round(-top, 1)})
     return size
+
+
+def pack_actors(bake: Path, out: Path, actors: dict) -> dict:
+    sprites = {}
+    for key, origin in actors.items():
+        img = Image.open(bake / 'raw' / f'{key}.png').convert('RGBA')
+        box = img.getchannel('A').getbbox()
+        if not box:
+            raise ValueError(f'empty city sprite: {key}')
+        rel = f'sprites/{key}.png'
+        sprites[key] = {'file': rel, **both_scales(img.crop(box), out, rel),
+                        'ax': origin['ax'] - box[0], 'ay': origin['ay'] - box[1]}
+    return sprites
 
 
 def pack_sprites(checkout: Path, out: Path) -> dict:
@@ -471,7 +484,9 @@ def main(argv):
         'plan': plan_subset(checkout),
         'events': ramp_events(plan, meta['seed']),
         'layers': pack_tiles(bake, out),
-        'sprites': pack_sprites(checkout, out),
+        'sprites': {**pack_sprites(checkout, out), **pack_actors(bake, out, meta['actors'])},
+        'seasons': meta['seasons'],
+        'chimneys': meta['chimneys'],
         'audio': pad(checkout, out),
     }
     (out / 'city.json').write_text(json.dumps(pack, separators=(',', ':')))
