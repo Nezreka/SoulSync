@@ -52,7 +52,9 @@ export function useSections(): SectionAccess {
   return { music, movies, tv, video: movies || tv, podcasts, audiobooks, games, isAdmin };
 }
 
-export type NavGroup = 'main' | 'watch' | 'listen' | 'play';
+// 'foot': drawn at the bottom of the sidebar with Users & Downloads and
+// Settings, not in the groups above (still in the phone's More sheet)
+export type NavGroup = 'main' | 'watch' | 'listen' | 'play' | 'foot';
 
 export const NAV_GROUPS: { id: NavGroup; label?: string }[] = [
   { id: 'main' },
@@ -129,7 +131,7 @@ export const NAV: NavEntry[] = [
     to: '/player/ratings',
     label: 'Your ratings',
     short: 'Ratings',
-    group: 'main',
+    group: 'foot',
     icon: <StarIcon />,
     visible: () => true,
   },

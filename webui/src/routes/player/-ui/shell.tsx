@@ -359,6 +359,22 @@ function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => 
         />
       ) : null}
       <div className={s.sideFoot}>
+        {entries
+          .filter((e) => e.group === 'foot')
+          .map((e) => (
+            <Link
+              key={e.to}
+              to={e.to}
+              className={s.managerLink}
+              data-current={current?.to === e.to ? 'true' : undefined}
+              aria-current={current?.to === e.to ? 'page' : undefined}
+              title={collapsed ? e.label : undefined}
+              data-nav
+            >
+              <span className={s.navIcon}>{e.icon}</span>
+              <span className={s.navLabel}>{e.label}</span>
+            </Link>
+          ))}
         {sections.isAdmin ? (
           <Link
             to="/player/admin-users"
