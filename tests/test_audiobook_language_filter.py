@@ -6,6 +6,7 @@ reaches Audible, Apple or a real database file.
 
 import sqlite3
 import threading
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -121,7 +122,8 @@ def _languages(path):
     try:
         wish = dict(conn.execute("SELECT asin, language FROM audiobook_wishlist"))
         lib = dict(conn.execute(
-            "SELECT asin, json_extract(catalog_book, '$.language') FROM audiobook_library"))
+            "SELECT asin, CASE WHEN json_valid(catalog_book) "
+            "THEN json_extract(catalog_book, '$.language') END FROM audiobook_library"))
         version = conn.execute("PRAGMA user_version").fetchone()[0]
     finally:
         conn.close()
@@ -151,13 +153,62 @@ def test_stored_country_languages_are_cleared_once(tmp_path):
     assert lib == {"L1": "", "L2": "english"}
     assert version == 1
 
+    # a malformed match is left alone, not an error that stops the clean-up
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "INSERT INTO audiobook_library (asin, title, path, imported_at, catalog_book) VALUES "
+        "('L3', 'Broken', '/x/3', 0, '{\"source\": \"apple\", broken')"
+    )
+    conn.execute("PRAGMA user_version = 0")
+    conn.commit()
+    conn.close()
+    AudiobookDatabase(path)._ensure_schema()
+    conn = sqlite3.connect(path)
+    assert conn.execute("SELECT catalog_book FROM audiobook_library WHERE asin = 'L3'").fetchone()[0] \
+        == '{"source": "apple", broken'
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+    conn.close()
+
     # once: a value written after the clean-up is left alone
     conn = sqlite3.connect(path)
+    conn.execute("DELETE FROM audiobook_library WHERE asin = 'L3'")
     conn.execute("UPDATE audiobook_wishlist SET language = 'FRA' WHERE asin = 'A1'")
     conn.commit()
     conn.close()
     AudiobookDatabase(path)._ensure_schema()
     assert _languages(path)[0]["A1"] == "FRA"
+
+
+class _FailingLibraryUpdate:
+    """A cursor whose library UPDATE fails, the way a SQLite without json1 does."""
+
+    def __init__(self, cursor):
+        self._cursor = cursor
+
+    def execute(self, sql, *args):
+        if sql.startswith("UPDATE audiobook_library"):
+            raise sqlite3.OperationalError("no such function: json_valid")
+        return self._cursor.execute(sql, *args)
+
+
+def test_a_failed_clean_up_stays_owed(tmp_path):
+    path = str(tmp_path / "audiobooks.db")
+    db = AudiobookDatabase(path)
+    db.add_to_wishlist({"asin": "A1", "title": "Book A1", "language": "english"})
+    conn = db._connect()
+    conn.execute("UPDATE audiobook_wishlist SET language = 'USA'")
+    conn.execute("PRAGMA user_version = 0")
+    conn.commit()
+
+    db._apply_data_migrations(_FailingLibraryUpdate(conn.cursor()))
+    conn.commit()
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 0
+    db.close()
+
+    # the next open finishes it
+    AudiobookDatabase(path)._ensure_schema()
+    wish, _lib, version = _languages(path)
+    assert wish == {"A1": ""} and version == 1
 
 
 # ---------------------------------------------------------------------------
@@ -184,7 +235,13 @@ class _FakeCatalog:
         self.timeouts = []
         self.lock = threading.Lock()
 
+    apple = None                    # iTunes results, when a test wants Apple to answer
+
     def __call__(self, url, params, ttl, label, result_key=None, timeout=12):
+        if "itunes.apple.com" in url:
+            with self.lock:
+                self.calls.append(("apple", params.get("term")))
+            return {"results": self.apple} if self.apple is not None else None
         store = _HOSTS[url.split("/")[2]]
         with self.lock:
             self.calls.append((store, params["page"]))
@@ -379,3 +436,58 @@ def test_an_empty_language_is_no_filter(client, catalog):
     body = client.get("/api/audiobooks/search?q=hail&language=").get_json()
     assert len(body["results"]) == 5
     assert body["language_storefronts"] == []
+
+
+_APPLE_ITEM = {"collectionId": 77, "collectionName": "Apple Only Book", "country": "USA"}
+
+
+def test_a_window_falls_back_to_real_apple_results(window_client):
+    fake = _FakeCatalog({("us", 0): []})
+    fake.apple = [_APPLE_ITEM]
+    window_client._get_json = fake
+    window = window_client.search_window("hail", marketplace="us", pages=3)
+    assert window.source == "apple"
+    assert [i.title for i in window.items] == ["Apple Only Book"]
+    assert window.items[0].language == ""
+    assert window.complete
+
+
+def test_a_narrator_window_never_asks_apple(window_client):
+    fake = _FakeCatalog({("us", 0): []})
+    fake.apple = [_APPLE_ITEM]
+    window_client._get_json = fake
+    window = window_client.search_window("ray porter", search_type="narrator", marketplace="us")
+    assert window.items == [] and window.source == "audible"
+    assert not [c for c in fake.calls if c[0] == "apple"]
+
+
+def test_a_later_window_never_asks_apple(window_client):
+    fake = _FakeCatalog({("us", 3): []})
+    fake.apple = [_APPLE_ITEM]
+    window_client._get_json = fake
+    window = window_client.search_window("hail", marketplace="us", first_page=4, pages=3)
+    assert window.items == [] and window.source == "audible"
+    assert not [c for c in fake.calls if c[0] == "apple"]
+
+
+def test_parallel_follow_on_pages_still_start_spaced_by_the_pacer():
+    """Real _get_json and real _pace: only the HTTP session is faked."""
+    client = AudiobookClient()
+    starts = {}
+    started = threading.Barrier(2, timeout=5)
+    pages = {0: _products("A", 50), 1: _products("B", 50), 2: _products("C", 50)}
+
+    def get(url, params=None, timeout=None):
+        offset = params["page"]
+        starts[offset] = time.monotonic()
+        if offset > 0:
+            started.wait()          # both follow-on pages in flight at once
+        resp = MagicMock()
+        resp.json.return_value = {"products": pages[offset], "response_groups": ["x"]}
+        return resp
+
+    client._session.get = get
+    window = client.search_window("hail", marketplace="us", pages=3)
+    assert len(window.items) == 150
+    gap = abs(starts[2] - starts[1])
+    assert gap >= 0.15, gap          # _MIN_REQUEST_GAP is 0.2s

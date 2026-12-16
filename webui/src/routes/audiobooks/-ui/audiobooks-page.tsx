@@ -126,6 +126,13 @@ export function AudiobooksBrowsePage() {
       setLanguageStorefronts(found.languageStorefronts);
       setComplete(found.complete);
       setSearching(false);
+      // Any paints from one page straight away; the counts for the whole
+      // window, the ones a language search would show, follow when they land
+      if (language || found.source !== 'audible') return;
+      const deep = await searchAudiobooks(activeQuery, searchType, 40, '', true);
+      if (cancelled || deep.source !== 'audible') return;
+      setLanguages(deep.languages);
+      setComplete(deep.complete);
     })();
     return () => {
       cancelled = true;

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { HttpResponse, http, server } from '@/test/msw';
@@ -145,7 +147,7 @@ describe('audiobook watchlist roles', () => {
 });
 
 describe('audiobook search language', () => {
-  it('asks for facets always and the language only when one is chosen', async () => {
+  it('asks for facets and a language only when told to, so other callers get one page', async () => {
     const seen: string[] = [];
     server.use(
       http.get('/api/audiobooks/search', ({ request }) => {
@@ -165,11 +167,22 @@ describe('audiobook search language', () => {
     );
 
     const found = await searchAudiobooks('hail', 'keywords', 40, 'de');
-    await searchAudiobooks('hail', 'keywords', 40);
+    await searchAudiobooks('hail', 'keywords', 40, '', true);
+    // what every other caller sends (the downloads match modal): one plain page
+    await searchAudiobooks('hail');
 
-    expect(seen).toEqual(['1|de', '1|-']);
+    expect(seen).toEqual(['null|de', '1|-', 'null|-']);
     expect(found.complete).toBe(false);
     expect(found.languageStorefronts).toEqual(['de']);
     expect(found.languages[0]).toEqual({ key: 'de', label: 'German', count: 2 });
+  });
+
+  it('the downloads match modal searches one plain page', () => {
+    const modal = readFileSync(
+      join(__dirname, '..', 'active-downloads', '-ui', 'adl-match-modal.tsx'),
+      'utf8',
+    );
+    const calls = modal.match(/searchAudiobooks\([^)]*\)/g) ?? [];
+    expect(calls).toEqual(['searchAudiobooks(query)']);
   });
 });

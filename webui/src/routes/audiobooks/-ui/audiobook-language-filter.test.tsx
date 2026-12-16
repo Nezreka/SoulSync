@@ -158,7 +158,7 @@ describe('audiobook search language filter', () => {
     await waitFor(() => expect(titles()).toHaveLength(2));
     fireEvent.click(languageGroup().getByRole('button', { name: 'Any' }));
     await waitFor(() => expect(titles()).toHaveLength(4));
-    expect(search).toHaveBeenLastCalledWith('hail mary', 'keywords', 40, '');
+    expect(search).toHaveBeenCalledWith('hail mary', 'keywords', 40, '');
     expect(recallLanguage()).toBe('');
   });
 
@@ -244,13 +244,55 @@ describe('audiobook search language filter, server side', () => {
     expect(recallLanguage()).toBe('');
     const second = render(<AudiobooksBrowsePage />);
     await waitFor(() => expect(titles()).toHaveLength(4));
-    expect(search).toHaveBeenLastCalledWith('hail mary', 'keywords', 40, '');
+    expect(search).toHaveBeenCalledWith('hail mary', 'keywords', 40, '');
     fireEvent.click(languageGroup().getByRole('button', { name: /Spanish/ }));
     await waitFor(() => expect(recallLanguage()).toBe('es'));
     second.unmount();
 
     profile.id = 7;
     expect(recallLanguage()).toBe('de');
+  });
+});
+
+describe('audiobook search language counts under Any', () => {
+  it('paints from one page at once, then fills in the counts for the whole window', async () => {
+    let answerWindow: (value: AudiobookSearchResult) => void = () => undefined;
+    search.mockImplementation(async (_q, _type, _limit, _language = '', facets = false) =>
+      facets
+        ? new Promise<AudiobookSearchResult>((resolve) => {
+            answerWindow = resolve;
+          })
+        : MIXED,
+    );
+    render(<AudiobooksBrowsePage />);
+    // the first page is on screen while the window is still out
+    await waitFor(() => expect(titles()).toHaveLength(4));
+    expect(search).toHaveBeenNthCalledWith(1, 'hail mary', 'keywords', 40, '');
+    expect(search).toHaveBeenNthCalledWith(2, 'hail mary', 'keywords', 40, '', true);
+    expect(languageGroup().getByRole('button', { name: /German/ }).textContent).toBe('German2');
+
+    answerWindow({
+      ...MIXED,
+      languages: [
+        { key: 'en', label: 'English', count: 120 },
+        { key: 'de', label: 'German', count: 12 },
+      ],
+    });
+    await waitFor(() =>
+      expect(languageGroup().getByRole('button', { name: /German/ }).textContent).toBe('German12'),
+    );
+    // the cards are still the first page's
+    expect(titles()).toHaveLength(4);
+  });
+
+  it('a chosen language asks once, with no separate counts request', async () => {
+    window.localStorage.setItem(
+      'soulsync.audiobooks.searchLanguage.v1',
+      JSON.stringify({ 'profile:7': 'de' }),
+    );
+    render(<AudiobooksBrowsePage />);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    expect(search).toHaveBeenCalledTimes(1);
   });
 });
 

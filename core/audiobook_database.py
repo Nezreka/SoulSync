@@ -442,12 +442,16 @@ class AudiobookDatabase:
                 "UPDATE audiobook_wishlist SET language = '' "
                 "WHERE language GLOB '[A-Z][A-Z][A-Z]'"
             )
+            # every json call sits behind json_valid in one CASE: SQLite may
+            # evaluate an AND in any order, and json_extract on a malformed
+            # value raises rather than returning null
             cursor.execute(
                 "UPDATE audiobook_library "
                 "SET catalog_book = json_set(catalog_book, '$.language', '') "
-                "WHERE catalog_book LIKE '%apple%' AND json_valid(catalog_book) "
-                "AND json_extract(catalog_book, '$.source') = 'apple' "
-                "AND COALESCE(json_extract(catalog_book, '$.language'), '') != ''"
+                "WHERE catalog_book LIKE '%apple%' AND CASE WHEN json_valid(catalog_book) "
+                "THEN json_extract(catalog_book, '$.source') = 'apple' "
+                "AND COALESCE(json_extract(catalog_book, '$.language'), '') != '' "
+                "ELSE 0 END"
             )
             cursor.execute("PRAGMA user_version = 1")
         except sqlite3.Error as exc:

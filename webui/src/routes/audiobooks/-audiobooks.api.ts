@@ -103,6 +103,7 @@ export async function searchAudiobooks(
   searchType: AudiobookSearchType = 'keywords',
   limit = 24,
   language = '',
+  facets = false,
 ): Promise<AudiobookSearchResult> {
   const trimmed = query.trim();
   const empty: AudiobookSearchResult = {
@@ -116,14 +117,11 @@ export async function searchAudiobooks(
   };
   if (!trimmed) return empty;
 
-  // facets: the server reads the same three catalogue pages with or without
-  // a language, so the counts beside each language hold still when one is chosen
-  const searchParams: Record<string, string | number> = {
-    q: trimmed,
-    type: searchType,
-    limit,
-    facets: 1,
-  };
+  // a language always reads the three-page window; facets asks for that same
+  // window without one, so the counts hold still when a language is chosen.
+  // only the browse page wants either: anything else is one plain page
+  const searchParams: Record<string, string | number> = { q: trimmed, type: searchType, limit };
+  if (facets) searchParams.facets = 1;
   if (language) searchParams.language = language;
   try {
     const data = await readJson<SearchResponse>(
