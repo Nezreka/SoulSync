@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from core.imports.context import get_import_clean_title
+from core.imports.context import get_import_clean_title, normalize_import_context
 from core.imports.paths import strip_leading_track_number
 
 
@@ -75,3 +75,32 @@ def test_get_import_clean_title_leaves_clean_source_title():
 
 def test_get_import_clean_title_default_untouched():
     assert get_import_clean_title({}, default="Unknown Track") == "Unknown Track"
+
+
+# ── metadata titles keep their leading numbers ───────────────────────────────
+@pytest.mark.parametrize("title", ["02 Panic Room", "3. Stock", "0700h", "0048 + 0729"])
+@pytest.mark.parametrize("flag", ["has_clean_metadata", "has_clean_spotify_data"])
+def test_metadata_title_keeps_its_number(title, flag):
+    raw = {"original_search_result": {"title": title}, flag: True}
+    assert get_import_clean_title(raw) == title
+    assert get_import_clean_title(normalize_import_context(raw)) == title
+
+
+def test_stem_title_without_metadata_is_stripped():
+    ctx = normalize_import_context(
+        {"original_search_result": {"title": "01 Sun It Rises"}, "has_clean_spotify_data": False})
+    assert ctx["has_clean_metadata"] is False
+    assert get_import_clean_title(ctx) == "Sun It Rises"
+
+
+# ── a zero-padded prefix ends where the number ends ──────────────────────────
+@pytest.mark.parametrize("title,expected", [
+    ("0700h", "0700h"),
+    ("0048 + 0729", "0048 + 0729"),
+    ("007 - Title", "Title"),
+    ("007 Title", "Title"),
+    ("07. Title", "Title"),
+])
+def test_zero_padded_prefix(title, expected):
+    assert strip_leading_track_number(title) == expected
+    assert get_import_clean_title({"original_search_result": {"title": title}}) == expected
