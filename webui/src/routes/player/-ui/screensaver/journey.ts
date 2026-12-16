@@ -1598,14 +1598,34 @@ export class Journey {
     c.beginPath();
     c.rect(x, 0, block, 949);
     c.clip();
-    const hill = x + 2460 + Math.max(-620, Math.min(620, (seconds - 42) * 14));
+    const winter = this.holiday === 'christmas' && this.art.has('fest-coast.png');
+    const grove = x + 3070;
+    const hill = winter
+      ? grove + Math.max(-160, Math.min(160, (seconds - 54) * 5))
+      : x + 2460 + Math.max(-620, Math.min(620, (seconds - 42) * 14));
     c.globalAlpha = 1;
     if (!painting(this, 'castle', hill, track - 155, 1390))
       this.cutout('railway', rail.castle, hill, track - 155, 1390);
-    // Separate the distant ridge from the line with two wooded foothills.
-    c.globalAlpha = 1;
-    if (!painting(this, 'forest', hill, track + 15, 1780))
-      this.cutout('parks', plan.parks[1], hill, track + 15, 1780);
+    // Tie the banks to the railway, not the moving castle. Their rocky ends
+    // overlap the portal slopes and continue behind the foreground snow.
+    for (const side of [-1, 1]) {
+      const portal = side === 1 ? x + block - 494 : x + 494;
+      const span = 1920;
+      const center = portal - side * (span / 2 - 370);
+      if (center + span / 2 < 0 || center - span / 2 > w) continue;
+      c.save();
+      c.translate(center, track);
+      c.scale(-side, 1);
+      this.cutout('parks', plan.parks[1], 0, 15, span);
+      c.restore();
+    }
+    // The snow sprite includes a transparent apron. Bury its uneven edge
+    // below the deck, which is painted later along with the original bore.
+    if (winter) {
+      // Back the castle's full range of motion with continuous forest.
+      this.cutout('parks', plan.parks[1], grove, track + 15, 2240);
+      painting(this, 'forest', grove, track + 34, 1520);
+    } else this.cutout('parks', plan.parks[1], hill, track + 15, 1780);
     const cabin = x + 1640 + Math.max(-200, Math.min(200, (seconds - 42) * 6));
     this.stamp('cove', cabin - 192, track + 6, 1030);
     this.glow(cabin, track - 194, 31, '#ffb66155');
