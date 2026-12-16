@@ -1,3 +1,4 @@
+import type { FrameProbe } from './frame-stats';
 import type { HolidayId } from './holidays';
 import type { SaverWeather, LocalWeather } from './weather';
 
@@ -187,8 +188,127 @@ export function streetFind(width: number, time: number, seed: number) {
     y = 912;
   return { id, x, y, opacity, visible: opacity > 0 };
 }
+/**
+ * a soft glow is a radial ramp from one colour to the same colour at
+ * zero alpha, so its look is the colour's rgb times an alpha falloff.
+ * the ramp is painted once per colour and size into a small sprite
+ * and every glow after that is one image draw, with the colour's own
+ * alpha moved onto globalAlpha (identical: the ramp's rgb is constant,
+ * so its alpha is all that varies). a radial gradient per glow was
+ * the frame's biggest single cost on the shield's web view.
+ */
+const glowSprites = new Map<string, Baked | null>();
+
+/** a painted-once image: an ImageBitmap where the browser can make one */
+export type Baked = ImageBitmap | HTMLCanvasElement;
+
+/**
+ * paint once into a w x h image for blitting many times. an
+ * ImageBitmap when there's OffscreenCanvas (every browser the saver
+ * runs in): drawing a <canvas> source makes the browser snapshot it
+ * on every drawImage, which cost more than the glows it replaced,
+ * while a bitmap is just a texture. a <canvas> otherwise (tests);
+ * null with no 2d canvas at all.
+ */
+export function bake(
+  w: number,
+  h: number,
+  paint: (ctx: CanvasRenderingContext2D) => void,
+  bitmapOnly = false,
+): Baked | null {
+  w = Math.max(1, Math.ceil(w));
+  h = Math.max(1, Math.ceil(h));
+  if (typeof OffscreenCanvas !== 'undefined') {
+    const canvas = new OffscreenCanvas(w, h);
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      paint(ctx as unknown as CanvasRenderingContext2D);
+      return canvas.transferToImageBitmap();
+    }
+  }
+  if (bitmapOnly || typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  paint(ctx);
+  return canvas;
+}
+
+/** let a replaced bake's memory go now rather than at the next gc */
+export function release(img: Baked | null | undefined) {
+  if (img && 'close' in img) img.close();
+}
+
+/** the sprite's edge in pixels for a glow of radius r: the next power of two over 2r, 16..512 */
+export function glowSpriteSize(r: number): number {
+  let size = 16;
+  while (size < 2 * r && size < 512) size *= 2;
+  return size;
+}
+
+/** '#rrggbb' or '#rrggbbaa' -> its alpha (0..1); NaN for anything else */
+export function hexAlpha(color: string): number {
+  if (color.length === 7 && color[0] === '#') return 1;
+  if (color.length !== 9 || color[0] !== '#') return NaN;
+  return parseInt(color.slice(7), 16) / 255;
+}
+
+/** the shared ramp sprite for an '#rrggbb' colour, or null where there's no 2d canvas */
+export function glowSprite(rgb: string, size: number): Baked | null {
+  const key = rgb + size;
+  const hit = glowSprites.get(key);
+  if (hit !== undefined) return hit;
+  const sprite = bake(
+    size,
+    size,
+    (ctx) => {
+      const h = size / 2;
+      const g = ctx.createRadialGradient(h, h, 0, h, h, h);
+      g.addColorStop(0, rgb);
+      g.addColorStop(1, rgb + '00');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, size, size);
+      // bitmaps only: a <canvas> source is snapshotted on every draw,
+      // dearer than the live gradient it would replace
+    },
+    true,
+  );
+  glowSprites.set(key, sprite);
+  return sprite;
+}
+
+/** a real 2d context's canvas, or null (a test's stand-in context, no dom) */
+export function canvasOf(c: CanvasRenderingContext2D): HTMLCanvasElement | null {
+  if (typeof HTMLCanvasElement === 'undefined') return null;
+  const canvas = (c as Partial<CanvasRenderingContext2D>).canvas;
+  return canvas instanceof HTMLCanvasElement ? canvas : null;
+}
+
+/** forget every glow sprite (tests) */
+export function clearGlowSprites() {
+  for (const s of glowSprites.values()) release(s);
+  glowSprites.clear();
+}
+
 export class Journey {
   banners: Banner[] = [];
+  /** the ?ssfps=1 readout's section marks; null (the default) costs nothing */
+  probe: FrameProbe | null = null;
+  /**
+   * skip work that can't reach the screen. always on; the tests turn it
+   * off to prove the skipped work drew nothing visible
+   */
+  cull = true;
+  /**
+   * vertical washes by their stops: a gradient's coordinates are read
+   * in the user space current when it fills, so one gradient serves
+   * every translate and scale it is drawn under. built once, not per
+   * frame. bounded: a wash whose stops move each frame (the moon's)
+   * would otherwise grow it forever.
+   */
+  private washes = new Map<string, CanvasGradient>();
   constructor(
     readonly c: CanvasRenderingContext2D,
     readonly art: Map<string, HTMLImageElement>,
@@ -201,11 +321,22 @@ export class Journey {
     this.c.fillStyle = color;
     this.c.fillRect(x, y, w, h);
   }
+  /**
+   * a filled axis-aligned ellipse. built as a rounded rect whose
+   * corners are its half-axes: the same ellipse, but skia files it as
+   * an oval and the gpu draws it analytically, where a full ellipse()
+   * arrives as two arcs, a generic path tessellated on the cpu. the
+   * town draws hundreds a frame and on the shield they were a third
+   * of the gpu thread's time. a negative radius keeps ellipse() so it
+   * throws as before.
+   */
   oval(x: number, y: number, w: number, h: number, color: Paint) {
     const c = this.c;
     c.fillStyle = color;
     c.beginPath();
-    c.ellipse(x, y, w, h, 0, 0, tau);
+    if (w >= 0 && h >= 0 && typeof c.roundRect === 'function')
+      c.roundRect(x - w, y - h, 2 * w, 2 * h, [{ x: w, y: h }]);
+    else c.ellipse(x, y, w, h, 0, 0, tau);
     c.fill();
   }
   path(color: Paint, width: number, ...p: number[]) {
@@ -223,11 +354,27 @@ export class Journey {
     }
   }
   wash(y: number, b: number, ...colors: string[]) {
+    const key = y + ',' + b + ',' + colors.join(',');
+    const hit = this.washes.get(key);
+    if (hit) return hit;
     const g = this.c.createLinearGradient(0, y, 0, b);
     colors.forEach((v, i) => g.addColorStop(i / (colors.length - 1), v));
+    if (this.washes.size >= 256) this.washes.clear();
+    this.washes.set(key, g);
     return g;
   }
   glow(x: number, y: number, r: number, color: string) {
+    const alpha = hexAlpha(color);
+    const sprite = alpha >= 0 && r > 0 ? glowSprite(color.slice(0, 7), glowSpriteSize(r)) : null;
+    if (sprite) {
+      if (alpha <= 0) return;
+      const c = this.c;
+      const before = c.globalAlpha;
+      c.globalAlpha = before * alpha;
+      c.drawImage(sprite, x - r, y - r, r * 2, r * 2);
+      c.globalAlpha = before;
+      return;
+    }
     const g = this.c.createRadialGradient(x, y, 0, x, y, r);
     g.addColorStop(0, color);
     g.addColorStop(1, color.slice(0, 7) + '00');
@@ -288,25 +435,79 @@ export class Journey {
       this.path('#ffd4af99', 1, x - 13, y - 54, x - 5, y - 57, x + 2, y - 58);
     }
   }
-  city(
-    w: number,
-    t: number,
-    h: HolidayId | null,
-    hour: number,
-    weather: SaverWeather | null = null,
-    report: LocalWeather | null = null,
-  ) {
-    this.time = t;
-    this.windSign = report?.wind !== undefined && report.wind > 0 && report.wind < 180 ? -1 : 1;
-    this.weather = weather;
-    this.holiday = h;
-    const c = this.c,
-      scroll = t * plan.speed;
+  /**
+   * the sky over the city: its washes and the sun or moon. they move
+   * only with the hour, so they're painted into one transparent
+   * canvas that a frame draws in a single blit. source-over is
+   * associative, so that blit over the stars and the backdrop is the
+   * same picture as the washes painted over them one by one. repainted
+   * when the canvas, the width, the cloud cover, the holiday or the
+   * hour (in 5 s steps: the sun moves a fifth of a pixel in that time)
+   * moves on.
+   */
+  private skyCache: { key: string; image: Baked } | null = null;
+  /** let the baked sky and caption go (the renderer stopped or resumed) */
+  releaseCaches() {
+    release(this.skyCache?.image);
+    this.skyCache = null;
+    release(this.captionShadow?.image);
+    this.captionShadow = null;
+    this.washes.clear();
+  }
+  private sky(w: number, hour: number, clouds: number, h: HolidayId | null) {
+    const c = this.c;
+    const target = canvasOf(c);
+    const m = target ? c.getTransform() : null;
+    if (!target || !m) {
+      this.paintSky(w, hour, clouds, h);
+      return;
+    }
+    const step = Math.floor(hour * 720) / 720;
+    const halloween = h === 'halloween';
+    const key = [
+      target.width,
+      target.height,
+      w,
+      step,
+      clouds,
+      halloween,
+      m.a,
+      m.b,
+      m.c,
+      m.d,
+      m.e,
+      m.f,
+    ].join('|');
+    if (this.skyCache?.key !== key) {
+      const main = this.c;
+      const image = bake(target.width, target.height, (sky) => {
+        sky.setTransform(m);
+        (this as { c: CanvasRenderingContext2D }).c = sky;
+        try {
+          this.paintSky(w, step, clouds, h);
+        } finally {
+          (this as { c: CanvasRenderingContext2D }).c = main;
+        }
+      });
+      if (!image) {
+        this.paintSky(w, hour, clouds, h);
+        return;
+      }
+      release(this.skyCache?.image);
+      this.skyCache = { key, image };
+    }
+    c.save();
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.globalAlpha = 1;
+    c.drawImage(this.skyCache.image, 0, 0);
+    c.restore();
+  }
+  /** the washes and the sun or moon, painted live onto this.c */
+  paintSky(w: number, hour: number, clouds: number, h: HolidayId | null) {
+    const c = this.c;
     c.save();
     const day = hour >= 6 && hour < 18;
     const progress = mod(hour - 6, 12) / 12;
-    const clouds = report?.clouds ?? (weather === 'rain' || weather === 'snow' ? 0.9 : 0.28);
-    this.daylight = day ? ease(Math.sin(progress * Math.PI) * 3) * (1 - clouds * 0.55) : 0;
     this.box(0, 0, w, 965, this.wash(0, 825, '#23305770', '#5e568aa0', '#f2969dc0', '#ffc393'));
     if (day) {
       c.globalAlpha = ease(Math.sin(progress * Math.PI) * 3);
@@ -317,8 +518,6 @@ export class Journey {
     c.globalAlpha = ease(Math.min(progress, 1 - progress) * 25) * (1 - clouds * 0.78);
     const mx = w * (0.11 + 0.78 * progress),
       my = 465 - 320 * Math.sin(progress * Math.PI);
-    this.reflectionX = mx;
-    this.reflectionStrength = c.globalAlpha;
     this.glow(mx, my, 194, day ? '#ffb0578a' : '#fbe8cd48');
     c.beginPath();
     c.arc(mx, my, 63, 0, tau);
@@ -346,6 +545,33 @@ export class Journey {
       );
     }
     c.restore();
+  }
+  city(
+    w: number,
+    t: number,
+    h: HolidayId | null,
+    hour: number,
+    weather: SaverWeather | null = null,
+    report: LocalWeather | null = null,
+  ) {
+    this.time = t;
+    this.windSign = report?.wind !== undefined && report.wind > 0 && report.wind < 180 ? -1 : 1;
+    this.weather = weather;
+    this.holiday = h;
+    const c = this.c,
+      scroll = t * plan.speed;
+    const day = hour >= 6 && hour < 18;
+    const progress = mod(hour - 6, 12) / 12;
+    const clouds = report?.clouds ?? (weather === 'rain' || weather === 'snow' ? 0.9 : 0.28);
+    this.daylight = day ? ease(Math.sin(progress * Math.PI) * 3) * (1 - clouds * 0.55) : 0;
+    // the water's sun or moon path follows the live hour
+    this.reflectionX = w * (0.11 + 0.78 * progress);
+    this.reflectionStrength = Math.max(
+      0,
+      Math.min(1, ease(Math.min(progress, 1 - progress) * 25) * (1 - clouds * 0.78)),
+    );
+    this.sky(w, hour, clouds, h);
+    this.probe?.mark('sky');
     c.save();
     for (let j = 0; j < 2; j++) {
       const gap = j ? 970 : 690;
@@ -364,6 +590,7 @@ export class Journey {
       }
     }
     c.globalAlpha = 1;
+    this.probe?.mark('clouds');
     for (let j = 0; j < 3; j++) {
       const speed = 3 + j * 4;
       const p = [-70, 980];
@@ -376,6 +603,7 @@ export class Journey {
       }
       this.path(['#60517b', '#443761', '#2b2848'][j], 0, ...p, w + 70, 980);
     }
+    this.probe?.mark('hills');
 
     const first = Math.floor(scroll / spacing),
       last = Math.floor((scroll + w) / spacing);
@@ -406,12 +634,15 @@ export class Journey {
       }
     }
     c.globalAlpha = 1;
+    this.probe?.mark('ridges');
     this.migration(w, t);
     this.skyTraffic(w, t);
     banner(this, w, t);
     const calm = weather !== 'rain' && weather !== 'snow' && weather !== 'wind';
     if (calm) for (let i = first - 1; i <= last + 1; i++) festival(this, i, t, w, day);
+    this.probe?.mark('air');
     this.strips(scroll, w, true);
+    this.probe?.mark('far strips');
     for (let i = first - 1; i <= last + 1; i++) {
       const x = i * spacing - scroll,
         d = district(i);
@@ -422,6 +653,7 @@ export class Journey {
       )
         this.bay(x, d === 'beacon', w, calm && !day ? i : undefined);
     }
+    this.probe?.mark('bay');
     const lap = Math.floor(scroll / (spacing * route.length));
     for (let i = first; i <= last; i++) {
       const zone = district(i);
@@ -437,7 +669,9 @@ export class Journey {
       if (district(i) === 'downtown')
         this.billboard(i * spacing - scroll + 1250, 365, Math.floor(i / route.length) * 3, 650);
     }
+    this.probe?.mark('signs');
     this.strips(scroll, w, false);
+    this.probe?.mark('near strips');
     for (let i = first; i <= last; i++) {
       const x = i * spacing - scroll,
         d = district(i);
@@ -465,6 +699,8 @@ export class Journey {
         if (weather === 'rain' || weather === 'snow' || day) continue;
         for (let k = 0; k < 48; k++) {
           const a = x + k * 90;
+          // off-screen fireflies draw nothing; their sway stays inside 30
+          if (this.cull && (a < -30 || a > w + 30)) continue;
           this.glow(
             a + 12 * Math.sin(k + t * 0.6),
             924 + Math.sin(k * 27 + t * 0.7) * 18,
@@ -477,6 +713,7 @@ export class Journey {
         this.bridge(x, w, i);
       }
     }
+    this.probe?.mark('districts');
     // Transition scenery overlaps both neighbours.
     for (let i = first - 1; i <= last + 1; i++) {
       const zone = district(i);
@@ -486,8 +723,11 @@ export class Journey {
       this.approach(origin, w, 1, zone === 'beacon' ? 0 : 1);
       this.approach(origin + block, w, -1, zone === 'beacon' ? 1 : 0);
     }
+    this.probe?.mark('greenway');
     this.road(w, scroll);
+    this.probe?.mark('road');
     neighbors(this, w, t, weather === 'rain' || weather === 'snow');
+    this.probe?.mark('neighbors');
     const target = streetFind(w, t, this.seed);
     if (target.visible && this.art.has('curios.png')) {
       const { x, id, y } = target;
@@ -500,7 +740,9 @@ export class Journey {
       c.restore();
     }
     streak(this, w, t);
+    this.probe?.mark('curio + streak');
     this.traffic(w, t);
+    this.probe?.mark('traffic');
     c.restore();
   }
 
@@ -835,6 +1077,70 @@ export class Journey {
     satellites(true);
     c.restore();
   }
+  /**
+   * the find's caption, with its 6px ink shadow. a live shadowBlur
+   * blurs the glyphs again every frame (slow on android's web view),
+   * so the shadow alone is rendered once per caption and canvas
+   * transform into a sprite, pixel-aligned with where it fell, and
+   * the frame draws that sprite and then the plain text over it. the
+   * text is the same fill call either way; the shadow is the same
+   * blur of the same glyphs at the same device position.
+   */
+  private captionShadow: { key: string; image: Baked; x: number; y: number } | null = null;
+  shadowedText(text: string, x: number, y: number, maxWidth: number) {
+    const c = this.c;
+    const sprite = this.textShadow(text, x, y, maxWidth);
+    if (!sprite) {
+      c.shadowBlur = 6;
+      c.fillText(text, x, y, maxWidth);
+      c.shadowBlur = 0;
+      return;
+    }
+    c.save();
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.drawImage(sprite.image, sprite.x, sprite.y);
+    c.restore();
+    c.fillText(text, x, y, maxWidth);
+  }
+  private textShadow(text: string, x: number, y: number, maxWidth: number) {
+    const c = this.c;
+    if (!canvasOf(c)) return null;
+    if (c.textBaseline !== 'alphabetic' || (c.textAlign !== 'start' && c.textAlign !== 'left'))
+      return null;
+    const m = c.getTransform();
+    // only a plain colour caption keys cleanly; anything else blurs live
+    const fill = c.fillStyle;
+    if (!m || typeof fill !== 'string') return null;
+    const key = [text, x, y, maxWidth, m.a, m.b, m.c, m.d, m.e, m.f, c.font, fill].join('|');
+    if (this.captionShadow?.key === key) return this.captionShadow;
+    const px = m.a * x + m.c * y + m.e,
+      py = m.b * x + m.d * y + m.f;
+    const sx = Math.hypot(m.a, m.b),
+      sy = Math.hypot(m.c, m.d);
+    const size = (parseFloat(/(\d+(?:\.\d+)?)px/.exec(c.font)?.[1] ?? '31') || 31) * sy;
+    const pad = 16;
+    const left = Math.floor(px) - pad,
+      top = Math.floor(py - size * 1.1) - pad;
+    const width = Math.ceil(Math.min(c.measureText(text).width, maxWidth) * sx) + 2 * pad;
+    const height = Math.ceil(size * 1.5) + 2 * pad;
+    const { font, fillStyle, shadowColor } = c;
+    // draw the glyphs a whole sprite to the left and throw only their
+    // shadow back in: shadow offsets are in device pixels, untransformed
+    const away = width + 4 * pad;
+    const image = bake(width, height, (s) => {
+      s.setTransform(m.a, m.b, m.c, m.d, m.e - left - away, m.f - top);
+      s.font = font;
+      s.fillStyle = fillStyle;
+      s.shadowColor = shadowColor;
+      s.shadowBlur = 6;
+      s.shadowOffsetX = away;
+      s.fillText(text, x, y, maxWidth);
+    });
+    if (!image) return null;
+    release(this.captionShadow?.image);
+    this.captionShadow = { key, image, x: left, y: top };
+    return this.captionShadow;
+  }
   find(id: string, w: number, t: number) {
     if (id !== 'sea' && id !== 'city' && id !== 'voyage') return;
     const target = streetFind(w, t, this.seed);
@@ -851,9 +1157,7 @@ export class Journey {
     c.fillStyle = '#fff7edce';
     c.font = '400 31px system-ui';
     c.shadowColor = ink;
-    c.shadowBlur = 6;
-    c.fillText('Find: ' + plan.find[id][k], 48, w < 920 ? 147 : 76, Math.max(100, w - 100));
-    c.shadowBlur = 0;
+    this.shadowedText('Find: ' + plan.find[id][k], 48, w < 920 ? 147 : 76, Math.max(100, w - 100));
     if (id === 'city') {
       c.restore();
       return;
@@ -1006,11 +1310,15 @@ export class Journey {
     }
     // Ripples get broader and faster toward the deck. Their motion is
     // independent of the foreground scroll, so the waves travel past the shore.
+    // the clip spans x - 435 .. x + block + 435: a ripple wholly outside
+    // it (77 units is the longest one) paints nothing, so skip it
+    const clipLeft = Math.max(-80, x - 435),
+      clipRight = Math.min(w, x + block + 435);
     for (let i = 0; i < 920; i++) {
       const depth = hash(i + 89),
         y = 642 + depth * 301;
       const u = mod(hash(i) * 6200 - t * (6 + depth * 15), 6200) - 120;
-      if (u > w) continue;
+      if (this.cull ? u > clipRight + 2 || u + 80 < clipLeft : u > w) continue;
       const phase = t * (0.55 + depth) + i;
       const length = (12 + depth * 65) * (0.28 + 0.72 * wave(phase));
       const v = y + (1 + depth * 4) * Math.sin(phase);
@@ -1346,6 +1654,8 @@ export class Journey {
     const ponyX = x + block + (x * 53) / plan.speed;
     if (ponyX > -80 && ponyX < w + 80) this.pony(ponyX, 922, this.time);
     for (let k = 0; k < block; k += 90) {
+      // a post and its firefly reach 22 either side at most
+      if (this.cull && (x + k < -30 || x + k > w + 30)) continue;
       this.box(x + k, 894, 8, 56, ink);
       this.glow(
         x + k + Math.sin(this.time + k) * 16,

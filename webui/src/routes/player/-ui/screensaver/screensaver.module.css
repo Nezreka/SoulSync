@@ -45,6 +45,20 @@
   height: 100%;
 }
 
+/* the ?ssfps=1 frame-time readout, a dev aid */
+.fps {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin: 0;
+  padding: 0.5em 0.75em;
+  font: 12px/1.35 monospace;
+  color: white;
+  background: var(--pl-panel-solid);
+  pointer-events: none;
+  white-space: pre;
+}
+
 .strip {
   position: absolute;
   left: 50%;
