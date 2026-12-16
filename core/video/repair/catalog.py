@@ -165,6 +165,7 @@ def job_category(job_id: str) -> str:
 
 def is_safe_type(finding_type: str) -> bool:
     """safe = approving only writes SoulSync's own data. no file is touched
-    and nothing is downloaded."""
-    meta = VIDEO_FINDING_TYPE_META.get(finding_type) or {}
-    return not meta.get("destructive") and not meta.get("acquires")
+    and nothing is downloaded. the same rule music uses
+    (core/repair_fix_kinds.is_safe_flags, #2789)"""
+    from core.repair_fix_kinds import is_safe_flags
+    return is_safe_flags(True, VIDEO_FINDING_TYPE_META.get(finding_type) or {})

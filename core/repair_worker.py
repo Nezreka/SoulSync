@@ -27,6 +27,11 @@ from core.metadata_service import (
 )
 from core.library.path_resolver import resolve_library_file_path
 from core.library2.duplicate_review import NEEDS_YOU_SQL as _NEEDS_YOU_SQL
+from core.repair_fix_kinds import (
+    AUTO_FIX_CONFIG_KEY, DESTRUCTIVE as FIX_DESTRUCTIVE, MUSIC_FIX_NATURE, SWITCHABLE as FIX_SWITCHABLE,
+    auto_fix_on, clean_auto_fix_choices, is_safe_flags, load_auto_fix_choices, music_nature,
+    nature_flags,
+)
 from core.repair_jobs import get_all_jobs
 from core.repair_jobs.base import JobContext, JobResult, RepairJob
 from utils.logging_config import get_logger
@@ -127,23 +132,11 @@ _RETAG_HAS_A_BLANK = (
 LOCKED_FIX_MESSAGE = ('This {what} is locked, so a bulk fix left it alone. '
                       'Fix it from the finding itself, or unlock it.')
 
-DESTRUCTIVE_FINDING_TYPES = frozenset({
-    'orphan_file',            # default 'staging' MOVES the file; 'delete' removes it
-    'dead_file',              # 'remove' drops the library row + file
-    'library_unreachable',    # marks every unreachable file missing: a person's call, never Fix All
-    'corrupt_audio',          # moves to the deleted-files folder, re-wishlists
-    'fake_lossless',          # moves the transcode to the deleted-files folder
-    'unwanted_content',       # deletes/quarantines live + spoken content
-    'short_preview_track',    # deletes the clip, re-wishlists the real track
-    'expired_download',       # deletes the aged download
-    'empty_folder',           # removes the folder
-    'duplicate_tracks',       # keeps one copy, deletes the others
-    'native_duplicate_tracks', # approved, journalled quarantine of redundant copies
-    'native_duplicate_releases', # catalogue merge requires a survivor choice
-    'single_album_redundant', # deletes the redundant single
-    'quality_upgrade',        # 'delete' variant removes the below-profile file
-    'acoustid_mismatch',      # 'delete'/'relocate' both touch files
-})
+# the types whose fix deletes files or moves them to the deleted-files
+# folder. what each one does lives in core/repair_fix_kinds.py, the one table
+# of what every fix does (#2789)
+DESTRUCTIVE_FINDING_TYPES = frozenset(
+    t for t, nature in MUSIC_FIX_NATURE.items() if nature == FIX_DESTRUCTIVE)
 
 # Display metadata for every finding type the jobs can emit. The UI used to
 # keep its own copy of this (20 types) while the backend had 29 handlers, so
@@ -2384,8 +2377,10 @@ class RepairWorker:
 
     def _apply_safe_after_scan(self, job_id: str, *, wait_seconds: float = 20.0,
                                attempts: int = 30) -> None:
-        """#2761: the job's safe fixes, the same rule Fix all safe uses (never
-        a destructive type), once its scan is done. one bulk fix runs at a
+        """#2761: the job's fixes that fix themselves, the same set Fix all
+        safe runs (#2789: data and tags by default, a download or file type
+        only when switched on, never a decision or a destructive type), once
+        its scan is done. one bulk fix runs at a
         time: a run already going is waited for (up to ten minutes), never
         a failure"""
         def run():
@@ -4292,22 +4287,59 @@ class RepairWorker:
         # actually on record — a type missing from the meta table must still
         # be listed rather than vanish from the UI.
         slugs = set(FINDING_TYPE_META) | set(handlers) | set(jobs_by_type)
+        choices = load_auto_fix_choices(getattr(self, '_config_manager', None))
         catalog = []
         for slug in sorted(slugs):
             meta = FINDING_TYPE_META.get(slug, {})
             fixable = slug in handlers
+            # #2789: what approving does, and whether it fixes itself. a type
+            # with no fix has no nature: there is nothing to approve
+            nature = music_nature(slug) if fixable else None
+            flags = nature_flags(nature)
             catalog.append({
                 'type': slug,
                 'label': meta.get('label') or slug.replace('_', ' ').title(),
                 'verb': (meta.get('verb') or 'Fix') if fixable else None,
                 'fixable': fixable,
-                'destructive': slug in DESTRUCTIVE_FINDING_TYPES,
+                **flags,
+                'nature': nature,
+                'safe': is_safe_flags(fixable, flags),
+                'auto_fix': fixable and auto_fix_on(slug, choices),
+                'auto_fix_default': fixable and auto_fix_on(slug, {}),
+                'auto_fix_switch': nature in FIX_SWITCHABLE,
                 'job_ids': sorted(jobs_by_type.get(slug, [])),
                 # What the bulk-fix confirmation says for this type, where the
                 # generic "moves or deletes files ... cannot be undone" is wrong.
                 **({'confirm': meta['confirm']} if meta.get('confirm') else {}),
             })
         return catalog
+
+    def auto_fix_types(self) -> set:
+        """#2789: the fixable types that fix themselves, by the person's
+        switches or their defaults. what "Fix all safe" and the automation's
+        "apply fixes when the scan ends" both run (``safe_only``); never a
+        decision or a destructive type"""
+        choices = load_auto_fix_choices(getattr(self, '_config_manager', None))
+        return {t for t in self._fix_handlers() if auto_fix_on(t, choices)}
+
+    def set_auto_fix(self, finding_type: str, on: bool) -> dict:
+        """switch one type's "Fix automatically". only the types a person may
+        switch are stored; a switch back to the default is dropped, so a
+        default changed later still reaches them"""
+        if finding_type not in self._fix_handlers():
+            return {'success': False, 'error': f'No fix for finding type: {finding_type}'}
+        if music_nature(finding_type) not in FIX_SWITCHABLE:
+            return {'success': False, 'error': 'This one always waits for you: it decides '
+                                              'something or removes files'}
+        if not self._config_manager:
+            return {'success': False, 'error': 'Settings are not available'}
+        choices = load_auto_fix_choices(self._config_manager)
+        if bool(on) == auto_fix_on(finding_type, {}):
+            choices.pop(finding_type, None)
+        else:
+            choices[finding_type] = bool(on)
+        self._config_manager.set(AUTO_FIX_CONFIG_KEY, clean_auto_fix_choices(choices))
+        return {'success': True, 'type': finding_type, 'auto_fix': bool(on)}
 
     def _fix_handlers(self) -> dict:
         """Single source of truth for finding_type → fix handler.
@@ -8521,8 +8553,11 @@ class RepairWorker:
         two can never drift apart again (a stale copy of this list silently
         skipped genre_cleanup / replaygain_retag findings in Fix All).
 
-        ``safe_only`` drops every DESTRUCTIVE_FINDING_TYPES row, which is what
-        makes a one-click "fix everything harmless" honest.
+        ``safe_only`` keeps only the types that fix themselves
+        (``auto_fix_types``, #2789): by default the ones that write data or
+        tags, plus any download or file type the person switched on, never a
+        decision or a destructive type. the Tools page counts the same set
+        from the catalog's ``auto_fix``, so the count and the run agree.
         """
         conn = None
         try:
@@ -8530,7 +8565,7 @@ class RepairWorker:
             cursor = conn.cursor()
             fixable = set(self._fix_handlers().keys())
             if safe_only:
-                fixable -= DESTRUCTIVE_FINDING_TYPES
+                fixable &= self.auto_fix_types()
             if finding_type:
                 fixable &= {finding_type}
             if not fixable:
@@ -8751,11 +8786,11 @@ class RepairWorker:
             if finding_ids:
                 where.append(f"id IN ({_JSON_IDS})")
                 params.append(_json_ids(finding_ids))
-            if safe_only and DESTRUCTIVE_FINDING_TYPES:
-                destructive = sorted(DESTRUCTIVE_FINDING_TYPES)
-                marks = ','.join('?' for _ in destructive)
-                where.append(f"finding_type NOT IN ({marks})")
-                params.extend(destructive)
+            if safe_only:
+                # the same set the run takes (#2789)
+                auto = sorted(self.auto_fix_types())
+                where.append(f"finding_type IN ({','.join('?' for _ in auto) or 'NULL'})")
+                params.extend(auto)
             library = _findings_library_clause()
             if library:
                 where.append(library)

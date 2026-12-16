@@ -70443,6 +70443,8 @@ body.src-modal-open { overflow: hidden; }
     color: var(--warning);
 }
 #tools-page .repair-inbox-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex: none; }
+/* #2789: the opened type's Fix automatically switch, beside its buttons */
+#tools-page .repair-inbox-autofix { width: auto; margin-right: 12px; }
 /* one width for the action column in the list, so the counts line up */
 #tools-page .repair-inbox-head[role="button"] .repair-inbox-actions { min-width: 300px; }
 /* the action is first to the keyboard; to the eye it sits by the arrow */

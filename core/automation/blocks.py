@@ -497,9 +497,12 @@ ACTIONS: list[dict] = [
          {"key": "job_id", "type": "select", "label": "Job",
           "options": [{"value": "all", "label": "All enabled jobs"}],
           "default": "all"},
-         # #2761: what Fix all safe does, never a destructive type
+         # #2761: what Fix all safe does. #2789: the types set to fix
+         # automatically in Tools (tags and data unless changed), never a
+         # decision or a deletion
          {"key": "apply_safe_fixes", "type": "checkbox",
-          "label": "Apply its safe fixes when the scan ends (never deletes)", "default": False}]},
+          "label": "Apply the fixes set to Fix automatically in Tools when the scan ends (never deletes)",
+          "default": False}]},
     # Native audit proposals now support this action without restoring the
     # retired Quality Upgrade Finder or another automatic wishlist writer.
     {"type": "apply_quality_upgrades", "label": "Apply Quality Upgrades", "icon": "arrow-up-circle",

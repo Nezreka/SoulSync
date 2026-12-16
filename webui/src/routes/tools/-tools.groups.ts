@@ -57,18 +57,57 @@ export interface FindingTypeInfo {
   job_ids?: string[];
   /** What the bulk-fix confirmation says, when the generic warning is wrong. */
   confirm?: string;
-  /** Approving starts downloads (a grab, wishlist rows). Video sends it; a
-   *  movie is gigabytes, so "fix all safe" leaves these alone. */
+  /** Approving starts downloads (a grab, Wishlist rows, an upgrade search). */
   acquires?: boolean;
+  /** #2789: approving moves, renames or rewrites files (music). */
+  moves_files?: boolean;
+  /** #2789: approving writes tags, art or lyrics into the files (music). */
+  writes_tags?: boolean;
+  /** #2789: made for a person to decide; never fixes itself (music). */
+  needs_decision?: boolean;
+  /** #2789: one word for all of the above (music). */
+  nature?: FixNature | null;
+  /** #2789: the server's verdict, by the same rule as `isSafeType`. */
+  safe?: boolean;
+  /** #2789: fixes itself: what Fix all safe and the automation run. */
+  auto_fix?: boolean;
+  /** #2789: what `auto_fix` is when nobody switched it. */
+  auto_fix_default?: boolean;
+  /** #2789: the page may offer the Fix automatically switch. */
+  auto_fix_switch?: boolean;
   /** Served one-liner (video). Music's live in FINDING_TYPE_BLURBS below. */
   blurb?: string;
 }
 
-/** Safe = approving only writes data: nothing on disk moves and nothing is
- *  downloaded. What "Fix all safe" promises, so the count and the run must
- *  agree on it. */
+/** What approving a finding does (core/repair_fix_kinds.py). */
+export type FixNature = 'data' | 'tags' | 'files' | 'acquires' | 'decision' | 'destructive';
+
+/** Safe = approving only writes data or tags: nothing on disk moves or goes,
+ *  nothing is downloaded and nobody's decision is guessed. The server sends
+ *  its verdict (`safe`); without one this is the same rule over the same
+ *  flags (core/repair_fix_kinds.is_safe_flags), and fix-kinds-parity.json
+ *  holds the two in step. */
 export function isSafeType(info: FindingTypeInfo | undefined): boolean {
-  return Boolean(info?.fixable && !info.destructive && !info.acquires);
+  if (!info?.fixable) return false;
+  if (typeof info.safe === 'boolean') return info.safe;
+  return !info.destructive && !info.acquires && !info.moves_files && !info.needs_decision;
+}
+
+/** #2789: fixes itself, so Fix all safe and the automation take it. The
+ *  person's switch when the server sends one, else safe. */
+export function isAutoFixType(info: FindingTypeInfo | undefined): boolean {
+  if (!info?.fixable) return false;
+  return typeof info.auto_fix === 'boolean' ? info.auto_fix : isSafeType(info);
+}
+
+/** what a type's fix does, for the Fix automatically switch */
+export function fixNatureNote(info: FindingTypeInfo | undefined): string {
+  if (info?.acquires) return 'Fixing it starts downloads.';
+  if (info?.moves_files) return 'Fixing it moves or rewrites files.';
+  if (info?.writes_tags) return "Fixing it writes into the files' tags.";
+  if (info?.needs_decision) return 'This one is your call, so it always waits for you.';
+  if (info?.destructive) return 'Fixing it removes files, so it always waits for you.';
+  return "Fixing it only changes SoulSync's own data.";
 }
 
 // ── One line explaining every finding type ───────────────────────────────────
@@ -331,9 +370,10 @@ export function visibleGroups(
 /**
  * How many pending findings "Fix all safe" would actually touch.
  *
- * Fixable AND non-destructive: a type with no handler would be counted and
- * then silently skipped by the run, which is how a button comes to report
- * "Fixed 0 of 1,204".
+ * The types that fix themselves (#2789: safe ones unless switched off, plus
+ * any download or file type switched on), the set the server's `safe_only`
+ * runs. A type with no handler would be counted and then silently skipped
+ * by the run, which is how a button comes to report "Fixed 0 of 1,204".
  */
 export function safeFixablePending(
   groups: readonly FindingGroup[],
@@ -341,7 +381,7 @@ export function safeFixablePending(
 ): number {
   let total = 0;
   for (const group of groups) {
-    if (isSafeType(infoOf(group.finding_type))) total += Math.max(0, group.pending || 0);
+    if (isAutoFixType(infoOf(group.finding_type))) total += Math.max(0, group.pending || 0);
   }
   return total;
 }
@@ -361,10 +401,10 @@ export function fixAllSafePlan(
   groups: readonly FindingGroup[],
   infoOf: (findingType: string) => FindingTypeInfo | undefined,
   video = false,
-): { total: number; message: string; confirmText: string } {
+): { total: number; message: string; confirmText: string; chosen: string[] } {
   const rows = groups
     .map((group) => ({ group, info: infoOf(group.finding_type) }))
-    .filter(({ group, info }) => isSafeType(info) && (group.pending || 0) > 0)
+    .filter(({ group, info }) => isAutoFixType(info) && (group.pending || 0) > 0)
     .sort((a, b) => (b.group.pending || 0) - (a.group.pending || 0));
   const total = rows.reduce((sum, { group }) => sum + (group.pending || 0), 0);
   const line = ({ group, info }: (typeof rows)[number]) =>
@@ -381,12 +421,25 @@ export function fixAllSafePlan(
     );
   }
   const retag = rows.some(({ group }) => group.finding_type === 'library_retag');
+  // #2789: the ones a person switched on that are not safe, named outright
+  const risky = rows.filter(({ info }) => !isSafeType(info));
+  const chosen = risky.map(
+    ({ group, info }) => info?.label || group.finding_type.replace(/_/g, ' '),
+  );
+  const does = [
+    risky.some(({ info }) => info?.acquires) ? 'starts downloads' : '',
+    risky.some(({ info }) => !info?.acquires) ? 'moves or rewrites files' : '',
+  ]
+    .filter(Boolean)
+    .join(' and ');
   const paragraphs = [
     `This applies the default fix to ${total.toLocaleString()} finding${total === 1 ? '' : 's'}:`,
     lines.join('\n'),
     video
       ? "These only change SoulSync's own data. Nothing on disk is touched and nothing is downloaded."
-      : 'These only write tags and library data. No file is moved or deleted, and any finding that would do that is left alone.',
+      : chosen.length
+        ? `You set ${chosen.join(', ')} to fix automatically, so this also ${does} for ${chosen.length === 1 ? 'it' : 'them'}. Nothing is deleted, and nothing that is your call is decided for you.`
+        : 'These only write tags and library data. No file is moved or deleted, nothing is downloaded, and any finding that would do that is left alone.',
     retag
       ? "Library Re-tag writes into each file's tags: only the fields that finding names (genre and year included), and a cover where the file has none."
       : '',
@@ -396,6 +449,7 @@ export function fixAllSafePlan(
     total,
     message: paragraphs.filter(Boolean).join('\n\n'),
     confirmText: `Fix ${total.toLocaleString()}`,
+    chosen,
   };
 }
 

@@ -2930,6 +2930,16 @@ With **Fill empty tags automatically** on (`metadata_enhancement.fill_empty_tags
 
 A run's `source` is `queue` (filled on its own), `job` (the Library Re-tag job) or `edition` (an album's edition written into its files, below).
 
+### Fix automatically (web UI routes)
+
+Every fixable music finding type says what approving it does (`core/repair_fix_kinds.py`). `GET /api/repair/finding-types` sends it per type: `nature` (`data`, `tags`, `files`, `acquires`, `decision` or `destructive`), the flags `destructive`, `acquires`, `moves_files`, `writes_tags`, `needs_decision`, `safe` (data or tags only), `auto_fix` (it fixes itself), `auto_fix_default` and `auto_fix_switch` (a person may switch it). Video's catalog sends `safe` and `auto_fix` by the same rule, with no switch.
+
+**Fix all safe** (`POST /api/repair/findings/bulk-fix-start` with `safe_only: true`) and the **Run Maintenance Job** automation's *apply fixes when the scan ends* both run the types with `auto_fix` on: data and tags unless switched off, downloads and file moves only when switched on, decisions and deletions never.
+
+| Route | What it does |
+|-------|--------------|
+| `POST /api/repair/auto-fix` | `{"finding_type": "quality_below_cutoff", "auto_fix": true}`. Switches one type's Fix automatically and answers `{success, type, auto_fix, types}` with the whole catalog. `400` for a decision or destructive type, a type with no fix, or an `auto_fix` that isn't a boolean. Stored as `repair.auto_fix_types`, only the types that differ from their default |
+
 ### Edition retag (web UI routes)
 
 Writes an album's edition into its files' tags. Both routes are admin only.
