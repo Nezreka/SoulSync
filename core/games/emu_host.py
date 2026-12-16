@@ -541,6 +541,22 @@ def reason_code(reason: str) -> str:
     return "host_failed"
 
 
+_ON_WINDOWS = os.name == "nt"
+
+
+def _raise_priority(pid: int) -> None:
+    """the emulator a step above everything else on a windows server
+    (ABOVE_NORMAL): a background job's ffmpeg never takes its core. not on
+    linux, where raising a process takes root"""
+    if not _ON_WINDOWS:
+        return
+    try:
+        import psutil
+        psutil.Process(pid).nice(psutil.ABOVE_NORMAL_PRIORITY_CLASS)
+    except Exception as exc:  # noqa: BLE001 - it runs at normal priority, as before
+        logger.debug("emu-host %s keeps normal priority: %s", pid, exc)
+
+
 def _drain_stderr(proc: subprocess.Popen, tail: deque, session_id: str) -> None:
     """The host's stderr (its own lines, FFmpeg's, the WebRTC library's) into
     the log, kept moving: an unread pipe fills and the host stalls mid-game"""
@@ -710,6 +726,7 @@ def spawn_emu_host(
                 reason = f"The game host couldn't start: {exc}"
                 proc = None
             if proc is not None:
+                _raise_priority(proc.pid)
                 drain = threading.Thread(
                     target=_drain_stderr, args=(proc, tail, session_id),
                     name=f"emu-host-stderr-{session_id[:8]}", daemon=True,
