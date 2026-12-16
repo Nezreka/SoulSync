@@ -5078,6 +5078,7 @@ Every emit below is server → client, pushed from a background thread — none 
 | \`collections:sync\` | S→C | sync job state | Video collection sync progress. |
 | \`collections:cleanup\` | S→C | cleanup state | Video collection server-cleanup progress. |
 | \`collections:artwork\` | S→C | poster-gen state | Collection artwork generation progress. |
+| \`collections:server-art\` | S→C | refresh state | Collection artwork from server refresh progress. |
 
 ## Client → server
 

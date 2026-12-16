@@ -982,6 +982,14 @@ CREATE TABLE IF NOT EXISTS collection_definitions (
     collection_mode  TEXT,                            -- Plex library behavior: default|hide|hideItems|showItems (NULL = leave alone)
     show_on_home     INTEGER,                         -- its own row on the player home (NULL = the default, core/player/collections.placement)
     show_in_guide    INTEGER,                         -- a live channel in the tv guide (NULL = the default)
+    art_source       TEXT,                            -- follow|auto|generated|custom (NULL = the default, #2792)
+    server_art_key   TEXT,                            -- the server poster's key it was cached at (plex thumb, jellyfin tag)
+    server_art_url   TEXT,                            -- our serve url for the cached server poster (?art=server&v=hash)
+    server_art_composite INTEGER,                     -- 1 = plex's member composite, not a chosen poster
+    server_art_at    TEXT,                            -- last checked against the server
+    server_art_error TEXT,                            -- last fetch error (the cached image is kept)
+    custom_poster_url TEXT,                           -- a poster url set by hand (Custom); poster_url holds only the generated route
+    adopt_meta       TEXT,                            -- adopted: the server's sort/mode/summary/pinned as last known (JSON)
     created_at       TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at       TEXT NOT NULL DEFAULT (datetime('now'))
 );

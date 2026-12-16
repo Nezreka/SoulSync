@@ -849,6 +849,9 @@ def _wire_video_emitters():
     # artwork refresh -> 'collections:artwork'
     from core.video.collections.poster_gen import set_artwork_progress_emitter
     set_artwork_progress_emitter(socketio.emit)
+    # server artwork refresh -> 'collections:server-art'
+    from core.video.collections.server_art import set_server_art_progress_emitter
+    set_server_art_progress_emitter(socketio.emit)
     # bulk metadata -> 'video:bulk'
     from core.video.bulk_ops import set_bulk_progress_emitter
     set_bulk_progress_emitter(socketio.emit)

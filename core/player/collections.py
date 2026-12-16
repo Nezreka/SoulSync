@@ -233,10 +233,14 @@ def needs_resolve(row: Dict[str, Any], library_sig: str,
     return None
 
 
-def _shape(row: Dict[str, Any], members: List[int], today=None) -> Dict[str, Any]:
+def _shape(row: Dict[str, Any], members: List[int], today=None,
+           art_default: Optional[str] = None) -> Dict[str, Any]:
+    from core.video.collections.server_art import display_poster
     media_type = "show" if row.get("media_type") == "show" else "movie"
     member_posters = [f"/api/video/poster/{media_type}/{mid}?w=342" for mid in members[:4]]
-    raw_poster = row.get("poster_url")
+    # the art the studio card shows: the server's own poster for an adopted
+    # collection, soulsync's for its own, a hand-set one when set (#2792)
+    raw_poster = display_poster(row, art_default)
     if isinstance(raw_poster, str) and raw_poster.startswith("/api/video/collections/"):
         raw_poster = "/api/player/collections/" + raw_poster[len("/api/video/collections/"):]
     return {
@@ -261,6 +265,8 @@ def read(db, *, today=None, now: Optional[datetime] = None) -> Dict[str, Any]:
     moved under them). what they last held is served meanwhile."""
     rows = db.collection_shelves()
     sig = db.library_signature()
+    from core.video.collections.server_art import get_default
+    art_default = get_default(db)
     out: List[Dict[str, Any]] = []
     pending = 0
     for row in rows:
@@ -270,7 +276,7 @@ def read(db, *, today=None, now: Optional[datetime] = None) -> Dict[str, Any]:
             pending += 1
         members = [int(m) for m in (row.get("members") or []) if m is not None]
         if members:
-            out.append(_shape(row, members, today))
+            out.append(_shape(row, members, today, art_default))
     return {"collections": home_order(out), "pending": pending}
 
 

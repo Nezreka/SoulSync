@@ -793,16 +793,20 @@ def guide_premieres():
 @device_playback
 @requires_any("movies.access", "tv.access")
 def collection_poster(collection_id: int):
-    """Serve a Collection Studio generated poster to any player profile or mobile device."""
+    """Serve a Collection Studio poster to any player profile or mobile device:
+    the generated one, or with ?art=server the server's own poster cached for
+    an adopted or server-following collection (#2792)."""
     from flask import Response
-    from core.video.collections import poster_gen
+    from core.video.collections import poster_gen, server_art
 
-    data = poster_gen.read_poster(collection_id)
+    server = request.args.get("art") == "server"
+    data = (server_art.read_server_art(collection_id) if server
+            else poster_gen.read_poster(collection_id))
     if not data:
         return jsonify({"success": False, "error": "Poster not found"}), 404
     return Response(
         data,
-        mimetype="image/jpeg",
+        mimetype=(server_art.image_mimetype(data) if server else None) or "image/jpeg",
         headers={"Cache-Control": "public, max-age=86400"},
     )
 
