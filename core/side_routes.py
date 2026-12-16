@@ -227,7 +227,21 @@ def _issue_counts() -> Dict[str, Any]:
 # nothing in them. the downloads page, the bell's job pollers, the nav
 # badges, the shared requests and issues pages and the automation builder
 # read these from every side
+def _asked() -> str:
+    """the search a client sent (?q=), for an off side's empty answer"""
+    from flask import has_request_context, request
+    return (request.args.get("q") or "").strip() if has_request_context() else ""
+
+
 _OFF_READS: Dict[Tuple[str, str], Callable[[], Any]] = {
+    # the apps' and the shared search's calls: nothing found, not an error
+    ("video", "/api/video/search"): lambda: {"results": [], "query": _asked()},
+    ("video", "/api/video/search/studios"): lambda: {"results": [], "query": _asked()},
+    ("audiobooks", "/api/audiobooks/search"): lambda: {
+        "success": True, "query": _asked(), "results": [], "source": "audible", "language": "",
+        "languages": [], "complete": True, "has_more": False},
+    ("podcasts", "/api/podcasts/search"): lambda: (
+        {"success": True, "query": _asked(), "results": []} if _asked() else {"success": True, "results": []}),
     ("video", "/api/video/downloads/active"): lambda: {"downloads": []},
     ("video", "/api/video/bulk/status"): lambda: {
         "action": None, "changed": 0, "done": 0, "error": None, "failed": 0, "label": None,
@@ -258,6 +272,27 @@ _OFF_READS: Dict[Tuple[str, str], Callable[[], Any]] = {
 }
 
 
+_bypass: Optional[Callable[[], bool]] = None
+
+
+def set_bypass(fn: Optional[Callable[[], bool]]) -> None:
+    """while fn() is true an off side answers anyway (setup run again saves
+    and reads each side's settings before it turns the side on)"""
+    global _bypass
+    _bypass = fn
+
+
+def off_now(side: str) -> bool:
+    """this side answers "turned off" right now"""
+    from core import sides
+    if not sides.is_off(side):
+        return False
+    try:
+        return not (_bypass is not None and _bypass())
+    except Exception:  # noqa: BLE001 - an unreadable bypass is no bypass
+        return True
+
+
 def off_answer(side: str, rule: str, method: str):
     """(body, status) for a request to a side that's off"""
     from core import sides
@@ -281,7 +316,7 @@ def _proxy(side: str, rule: Dict[str, Any]) -> Callable:
     def view(**kwargs):
         from flask import jsonify, request
         from core import sides
-        if sides.is_off(side) and not loaded(side):
+        if off_now(side):
             body, status = off_answer(side, rule_str, request.method)
             return jsonify(body), status
         return _dispatch(side, endpoint, kwargs)

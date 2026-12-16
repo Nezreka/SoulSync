@@ -1690,16 +1690,30 @@ def _guest_plays_only():
 
 @app.before_request
 def _side_off_refuses_work():
-    """a side that's off for the server (#2783) keeps its routes: a read
-    still answers (empty when there's nothing), so other pages and the apps
-    keep working. work sent to it gets a clean 409 instead of starting
-    anything. after the sign-in gates, so a stranger learns nothing."""
-    if request.method in ('GET', 'HEAD', 'OPTIONS'):
+    """a side that's off for the server (#2783) keeps its routes but answers
+    "turned off": the reads the dashboard and the apps share give their usual
+    shape, empty; other reads 404 and work 409, never starting anything. the
+    same whether its code was loaded at boot or not. after the sign-in
+    gates, so a stranger learns nothing."""
+    if request.method == 'OPTIONS':
         return None
     # setup run again saves each side's settings before it finishes; the
     # side it was told to use comes on when it does
     if config_manager.get('setup.in_progress', False):
         return None
+    shut = _sides.closed(request.method, request.path)
+    if shut is not None:
+        return jsonify(shut[0]), shut[1]
+    if request.method in ('GET', 'HEAD'):
+        side = _sides.side_for_path(request.path)
+        # the audiobook routes are a settings page's, loaded with music
+        if (side is None or request.url_rule is None
+                or request.path.startswith('/api/audiobook-routes')
+                or not _sides.is_off(side)):
+            return None
+        from core import side_routes
+        body, status = side_routes.off_answer(side, request.url_rule.rule, request.method)
+        return jsonify(body), status
     refused = _sides.refuse(request.method, request.path)
     if refused is None:
         return None
@@ -26928,6 +26942,7 @@ app.register_blueprint(_bp_sp())
 # isn't imported until it's turned on, live, no restart (#2783,
 # core/side_routes.py)
 from core import side_routes as _side_routes
+_side_routes.set_bypass(lambda: bool(config_manager.get('setup.in_progress', False)))
 for _side in ("video", "games", "podcasts", "audiobooks"):
     logger.info("side %s: %s", _side,
                 _side_routes.register_side(app, _side, off=_sides.is_off(_side)))

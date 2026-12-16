@@ -49,6 +49,8 @@ export interface FeaturesPayload {
   /** admins only, per side (podcasts, audiobooks, video, games): paused by
    *  an admin, hidden by everyone, and so off for the server (#2783) */
   background?: Record<string, { paused: boolean; everyone_hid: boolean; off?: boolean }>;
+  /** the sides off for the whole server, for everyone (#2783) */
+  sides_off?: string[];
   features: FeatureDef[];
   groups: { id: string; label: string }[];
   presets: { id: string; label: string; desc: string; off: string[] }[];

@@ -116,6 +116,22 @@ def test_an_off_side_answers_without_loading(monkeypatch):
     assert not side_routes.loaded("podcasts")
 
 
+def test_setup_run_again_reaches_an_off_side_through_its_proxy(monkeypatch):
+    """setup saves and reads each side's settings before it turns the side on"""
+    sides.set_check(lambda s: s == "games")
+    monkeypatch.setattr(side_routes, "_loaded", {})
+    c = _proxied_app("games").test_client()
+    saved = side_routes._bypass
+    side_routes.set_bypass(lambda: False)
+    try:
+        assert c.get("/api/games/issues/counts").get_json()["side_off"] == "games"
+        side_routes.set_bypass(lambda: True)
+        assert "side_off" not in c.get("/api/games/issues/counts").get_json()
+        assert side_routes.loaded("games")
+    finally:
+        side_routes.set_bypass(saved)
+
+
 def test_turning_a_side_on_loads_it_on_the_next_request(monkeypatch):
     state = {"off": True}
     sides.set_check(lambda s: state["off"] and s == "games")

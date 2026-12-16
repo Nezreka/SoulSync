@@ -59,6 +59,17 @@ export function useHiddenPages(): string[] {
   return key ? key.split(' ') : [];
 }
 
+/** the sides (video, audiobooks, podcasts, games) off for the whole server
+ *  (#2783), space separated; none without a shell */
+function sidesOffKey(): string {
+  return (window.SoulSyncFeatures?.get().payload?.sides_off ?? []).join(' ');
+}
+
+export function useSidesOff(): string[] {
+  const key = useSyncExternalStore(subscribe, sidesOffKey, () => '');
+  return key ? key.split(' ') : [];
+}
+
 /** an admin locked what this profile shows (#2164): every way into the
  *  picker goes, there's nothing for them to change */
 export function isFeaturesLocked(): boolean {

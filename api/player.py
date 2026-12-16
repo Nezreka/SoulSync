@@ -616,6 +616,9 @@ def video_catalog():
     schedules and the home rails show. read only."""
     try:
         sees_movies, sees_shows, sees_youtube, cap = _video_view()
+        if "video" in _off_sides():
+            # off for the server (#2783): the rails and the guide see no titles
+            sees_movies = sees_shows = sees_youtube = False
         force = str(request.args.get("refresh") or "").strip().lower() in ("1", "true", "yes")
 
         def shaped():
@@ -1190,6 +1193,20 @@ def _home_libraries():
     return _visible_libraries(sees_movies, sees_shows)
 
 
+def _off_sides() -> frozenset:
+    """the sides off for the whole server (#2783): their home rows go"""
+    from core import sides
+    return frozenset(sides.off_sides())
+
+
+def _home_rows_about(off):
+    """(libraries, collections) home has rows about; none while video is off,
+    without loading the video side to ask"""
+    if "video" in off:
+        return [], []
+    return _home_libraries(), _home_collections()
+
+
 def _games_last_played(pid: int):
     """when this profile last played a game (its newest save), None when
     games was never set up here or the lookup fails: the home page never
@@ -1220,12 +1237,14 @@ def get_home_layout():
         return _signed_out()
     try:
         device = home_layout.device(request.args.get("device"))
-        libs = _home_libraries()
-        cols = _home_collections()
+        off = _off_sides()
+        libs, cols = _home_rows_about(off)
         got = home_layout.get(player_db(), pid, device, libs, cols)
-        if got["scope"] is None:  # the default: a saved layout keeps its order
+        if got["scope"] is None and "games" not in off:  # the default: a saved layout keeps its order
             got["layout"] = home_layout.promote_recent_games(got["layout"], _games_last_played(pid))
-        return jsonify({"success": True, **got, "catalog": home_layout.catalog(libs, cols)})
+        got["layout"] = home_layout.without_sides(got["layout"], off)
+        return jsonify({"success": True, **got,
+                        "catalog": home_layout.without_sides(home_layout.catalog(libs, cols), off)})
     except home_layout.LayoutError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001
@@ -1246,11 +1265,12 @@ def put_home_layout():
     try:
         device = home_layout.device(body.get("device"))
         db = player_db()
-        saved = home_layout.put(db, pid, body.get("layout"), device, _home_libraries(),
-                                _home_collections())
+        off = _off_sides()
+        libs, cols = _home_rows_about(off)
+        saved = home_layout.put(db, pid, body.get("layout"), device, libs, cols, off=off)
         if device == home_layout.ALL and body.get("from_device"):
             home_layout.reset(db, pid, home_layout.device(body.get("from_device")))
-        return jsonify({"success": True, "layout": saved,
+        return jsonify({"success": True, "layout": home_layout.without_sides(saved, off),
                         "scope": "all" if device == home_layout.ALL else "device"})
     except home_layout.LayoutError as e:
         return _bad(e)

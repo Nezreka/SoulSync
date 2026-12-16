@@ -78,10 +78,46 @@ def test_work_gets_a_409_and_reads_still_answer(db, video_off):
                   json={'feature': 'video', 'paused': True}).status_code == 200
 
 
+def test_everyone_learns_which_sides_are_off(db, video_off):
+    """the web player's nav drops an off side's sections, a member's too"""
+    member = next((p['id'] for p in video_off if not p.get('is_admin')), None)
+    for pid in [1] + ([member] if member else []):
+        assert _client(pid).get('/api/profiles/me/features').get_json()['sides_off'] == ['video']
+    saved = sides._check
+    sides.set_check(None)
+    try:
+        assert _client(1).get('/api/profiles/me/features').get_json()['sides_off'] == []
+    finally:
+        sides.set_check(saved)
+
+
+def test_reads_answer_turned_off_even_when_the_code_was_loaded(db, video_off):
+    """video was on at this app's boot, so its real routes are loaded: off,
+    they answer just as a side that booted off does"""
+    c = _client(1)
+    r = c.get('/api/video/wishlist/counts')
+    assert r.status_code == 200
+    assert r.get_json()['side_off'] == 'video' and r.get_json()['total'] == 0
+    r = c.get('/api/video/search?q=alien')
+    assert r.get_json() == {'results': [], 'query': 'alien', 'side_off': 'video'}
+    r = c.get('/api/video/library?kind=movies')
+    assert r.status_code == 404 and r.get_json()['side_off'] == 'video'
+    # never the music side's own
+    assert 'side_off' not in (c.get('/api/profiles/me/features').get_json() or {})
+    saved = sides._check
+    sides.set_check(None)
+    try:
+        assert 'side_off' not in (c.get('/api/video/wishlist/counts').get_json() or {})
+    finally:
+        sides.set_check(saved)
+
+
 def test_setup_run_again_can_still_save_the_video_side(db, video_off):
     web_server.config_manager.set('setup.in_progress', True)
     try:
         assert _client(1).post('/api/video/scan', json={}).status_code != 409
+        # and read it: setup's pages load the side's settings before it's on
+        assert 'side_off' not in (_client(1).get('/api/video/wishlist/counts').get_json() or {})
     finally:
         web_server.config_manager.set('setup.in_progress', False)
 

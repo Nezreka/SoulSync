@@ -1730,6 +1730,10 @@ def get_profile_features():
     try:
         db, pid = get_database(), get_current_profile_id()
         body = {'success': True, **ui_features.profile_payload(db, pid)}
+        # the sides off for the whole server (#2783): their sections leave
+        # the player's nav for everyone
+        from core import sides
+        body['sides_off'] = sides.off_sides()
         # install-wide, so only an admin sees or changes it
         if is_admin_request():
             body['background'] = ui_features.background_state(db)

@@ -1151,6 +1151,21 @@
   },
   {
    "defaults": null,
+   "endpoint": "games_api.games_download_allow_again",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/downloads/<int:download_id>/allow-again",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "games_api.games_download_cancel",
    "marks": {
     "_soulsync_access": [
@@ -1166,6 +1181,21 @@
   },
   {
    "defaults": null,
+   "endpoint": "games_api.games_download_keep_waiting",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/downloads/<int:download_id>/keep-waiting",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "games_api.games_download_retry",
    "marks": {
     "_soulsync_access": [
@@ -1177,6 +1207,36 @@
     "POST"
    ],
    "rule": "/api/games/downloads/<int:download_id>/retry",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_downloads_blocklist",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/downloads/blocklist",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_downloads_blocklist_clear",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/downloads/blocklist/clear",
    "strict_slashes": true
   },
   {
@@ -1692,6 +1752,263 @@
   },
   {
    "defaults": null,
+   "endpoint": "games_api.games_media_file",
+   "marks": {
+    "_soulsync_access": [
+     "signed_in",
+     null
+    ],
+    "_soulsync_device": "playback"
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/media/<key>",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_media_roots",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/media/roots",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_media_summary",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/media/summary",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_media_verify",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/media/verify",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_meta_fields",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/metadata/<int:game_id>/fields",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_meta_fields_save",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/metadata/<int:game_id>/fields",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_meta_fill_gaps",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/metadata/fill-gaps",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_meta_gaps",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/metadata/gaps",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_meta_locks",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/metadata/locks",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_meta_migration",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/metadata/migration",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_meta_discover",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/metadata/migration/discover",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_meta_job",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/metadata/migration/jobs/<job_id>",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_meta_apply",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/metadata/migration/jobs/<job_id>/apply",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_meta_job_cancel",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/metadata/migration/jobs/<job_id>/cancel",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_meta_job_rows",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/metadata/migration/jobs/<job_id>/rows",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_meta_preview",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/metadata/migration/preview",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_meta_priority",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "GET",
+    "POST"
+   ],
+   "rule": "/api/games/metadata/priority",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
    "endpoint": "games_api.games_nav_counts",
    "marks": {
     "_soulsync_access": [
@@ -1794,6 +2111,52 @@
     "GET"
    ],
    "rule": "/api/games/player/catalog",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_romm_settings",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "GET",
+    "POST"
+   ],
+   "rule": "/api/games/romm",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_romm_platforms",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/games/romm/platforms",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "games_api.games_romm_test",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ]
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/games/romm/test",
    "strict_slashes": true
   },
   {
@@ -8606,6 +8969,48 @@
     "POST"
    ],
    "rule": "/api/video/organization",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "video_api.video_organization_hardlinks",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ],
+    "_soulsync_access_by_method": {
+     "GET /api/video/organization/hardlinks": [
+      "admin",
+      null
+     ]
+    }
+   },
+   "methods": [
+    "GET"
+   ],
+   "rule": "/api/video/organization/hardlinks",
+   "strict_slashes": true
+  },
+  {
+   "defaults": null,
+   "endpoint": "video_api.video_organization_hardlinks_check",
+   "marks": {
+    "_soulsync_access": [
+     "admin",
+     null
+    ],
+    "_soulsync_access_by_method": {
+     "POST /api/video/organization/hardlinks/check": [
+      "admin",
+      null
+     ]
+    }
+   },
+   "methods": [
+    "POST"
+   ],
+   "rule": "/api/video/organization/hardlinks/check",
    "strict_slashes": true
   },
   {

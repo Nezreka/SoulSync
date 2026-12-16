@@ -45,6 +45,12 @@ CHILD = textwrap.dedent('''
     print("OFF_READ", r.status_code, json.dumps(r.get_json()))
     print("OFF_WORK", c.post("/api/video/scan", json={}).status_code)
     print("OFF_OTHER", c.get("/api/games/library").status_code)
+    r = c.get("/api/video/search?q=alien")
+    print("OFF_SEARCH", r.status_code, json.dumps(r.get_json()))
+    r = c.get("/api/player/home-layout")
+    from core.player import home_layout
+    rows = [x["id"] for x in (r.get_json() or {}).get("layout", {}).get("rows", [])]
+    print("OFF_HOME", r.status_code, json.dumps(sorted({home_layout.row_side(x) or "shared" for x in rows})))
     print("STILL_UNLOADED", json.dumps(sorted(m for m in sys.modules if _side(m))))
 
     # one profile shows movies & tv again and the pause goes: on, live
@@ -54,6 +60,9 @@ CHILD = textwrap.dedent('''
     r = c.get("/api/video/requests/counts")
     print("ON_READ", r.status_code, json.dumps(r.get_json()))
     print("ON_LOADED", "api.video" in sys.modules, side_routes.loaded("video"))
+    r = c.get("/api/player/home-layout")
+    rows = [x["id"] for x in (r.get_json() or {}).get("layout", {}).get("rows", [])]
+    print("ON_HOME", r.status_code, json.dumps(sorted({home_layout.row_side(x) or "shared" for x in rows})))
     running = sorted(w.name for w in sides.workers("video") if w.running)
     print("ON_WORKERS", json.dumps(running))
     print("GAMES_STILL_OFF", "core.games.download_monitor" in sys.modules)
@@ -93,11 +102,17 @@ def test_an_off_side_loads_nothing_and_comes_on_live(tmp_path):
     assert status == "200" and json.loads(body) == {"downloads": [], "side_off": "video"}
     assert got["OFF_WORK"] == "409"
     assert got["OFF_OTHER"] == "404"
+    status, _, body = got["OFF_SEARCH"].partition(" ")
+    assert status == "200" and json.loads(body) == {"results": [], "query": "alien", "side_off": "video"}
+    status, _, body = got["OFF_HOME"].partition(" ")
+    assert status == "200" and json.loads(body) == ["shared"]   # music and live tv only
     # answering those loaded nothing either
     assert json.loads(got["STILL_UNLOADED"]) == []
     status, _, body = got["ON_READ"].partition(" ")
     assert status == "200" and "side_off" not in json.loads(body) and "pending" in json.loads(body)
     assert got["ON_LOADED"] == "True True"
+    status, _, body = got["ON_HOME"].partition(" ")
+    assert status == "200" and json.loads(body) == ["shared", "video"]
     running = json.loads(got["ON_WORKERS"])
     for name in ("video download monitor", "video repair worker", "skip markers",
                  "preview thumbnails", "video turn-on chores"):

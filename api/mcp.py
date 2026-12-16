@@ -108,13 +108,25 @@ class ToolError(Exception):
 TOOLS = API_TOOLS + custom_tools(_find_album, _request_album)
 
 
+def _side_tools_off():
+    """the tools of a side that's off for the server (#2783): its routes only
+    answer "turned off", so the ai isn't offered them"""
+    from core import sides
+    off = tuple(sides.off_sides())
+
+    def gone(tool):
+        return any(tool.path == "/" + s or tool.path.startswith("/" + s + "/") for s in off)
+    return gone
+
+
 def visible_tools(scope):
     from api.auth import SCOPE_ADMIN, read_key_may_access
 
+    gone = _side_tools_off()
     if scope == SCOPE_ADMIN:
-        return list(TOOLS)
-    return [t for t in TOOLS
-            if (t.read_ok if t.handler else read_key_may_access(t.method, t.sample_path()))]
+        return [t for t in TOOLS if not gone(t)]
+    return [t for t in TOOLS if not gone(t)
+            and (t.read_ok if t.handler else read_key_may_access(t.method, t.sample_path()))]
 
 
 def _call_api(tool, args, raw_key):

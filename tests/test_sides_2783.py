@@ -190,6 +190,38 @@ def test_side_for_path():
     assert sides.side_for_path("/api/games-something") is None
 
 
+def test_shared_routes_of_an_off_side_are_closed_reads_and_all():
+    """the public api's video routes and the seerr api live in blueprints that
+    are always loaded: while video is off they answer turned off, every
+    method, and a cors preflight still passes"""
+    assert sides.closed("GET", "/api/v1/video/library") is None   # no check: all on
+    _off("video")
+    body, status = sides.closed("GET", "/api/v1/video/library")
+    assert status == 404 and body["side_off"] == "video" and body["success"] is False
+    body, status = sides.closed("POST", "/api/v1/video/wishlist")
+    assert status == 409 and "turn it back on" in body["error"]
+    assert sides.closed("GET", "/seerr/api/v1/request")[1] == 404
+    assert sides.closed("OPTIONS", "/api/v1/video/library") is None
+    # music's own public api never
+    assert sides.closed("GET", "/api/v1/library/artists") is None
+    assert sides.closed("GET", "/api/v1/videos") is None
+    _off("games")
+    assert sides.closed("GET", "/api/v1/video/library") is None
+
+
+def test_mcp_offers_no_tools_of_an_off_side():
+    import api.mcp as mcp_api
+    from api.auth import SCOPE_ADMIN
+    every = [t.name for t in mcp_api.visible_tools(SCOPE_ADMIN)]
+    assert every == [t.name for t in mcp_api.TOOLS]
+    assert any(n.startswith("video_") for n in every)
+    _off("video")
+    left = [t.name for t in mcp_api.visible_tools(SCOPE_ADMIN)]
+    assert not [n for n in left if n.startswith("video_")]
+    assert set(left) == {n for n in every if not n.startswith("video_")}
+    assert "search_library_artists" in left
+
+
 # ── the real workers: gated, and their stop stops ────────────────────────────
 
 def test_games_download_monitor_wont_start_off_and_stops_cleanly():

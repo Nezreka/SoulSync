@@ -285,6 +285,8 @@ def state() -> Dict[str, Dict[str, Any]]:
 # keep working, work gets a clean 409
 _ROUTE_PREFIXES = (
     ("/api/video", "video"),
+    # the public api's video routes (and the mcp tools on them)
+    ("/api/v1/video", "video"),
     # seerr apps' requests land on the video wishlist
     ("/seerr/api", "video"),
     ("/api/games", "games"),
@@ -318,6 +320,26 @@ def refuse(method: str, path: str) -> Optional[Dict[str, Any]]:
     }
 
 
+# routes of a side that live in a shared, always loaded blueprint: no proxy
+# answers for them, so while the side is off their reads are turned away here
+_SHARED_PREFIXES = (("/api/v1/video", "video"), ("/seerr/api", "video"))
+
+
+def closed(method: str, path: str) -> Optional[tuple]:
+    """(body, status) for any request to a shared blueprint's side routes
+    while that side is off, else None: a read 404s, work 409s."""
+    p = path or ""
+    if (method or "GET").upper() == "OPTIONS":
+        return None
+    for prefix, side in _SHARED_PREFIXES:
+        if (p == prefix or p.startswith(prefix + "/")) and is_off(side):
+            if (method or "GET").upper() in _READ_METHODS:
+                return {"success": False, "side_off": side,
+                        "error": f"{LABELS[side]} is off on this server."}, 404
+            return refuse("POST", p), 409
+    return None
+
+
 class lazy_module:
     """a module that is imported on first use, not when this line runs: a
     side's module named at the top of a shared file (an automation handler,
@@ -345,4 +367,4 @@ def _reset_for_tests() -> None:
 
 __all__ = ["SIDES", "LABELS", "set_check", "forget", "is_off", "is_on", "off_sides", "register",
            "workers", "apply", "changed", "start_reconciler", "stop_reconciler", "stop_all", "state",
-           "side_for_path", "refuse", "lazy_module"]
+           "side_for_path", "refuse", "closed", "lazy_module"]
