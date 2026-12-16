@@ -111,3 +111,87 @@ def test_another_profiles_wishlist_does_not_count(tmp_path):
     assert db.get_wishlisted_ids(["dzX"], profile_id=1) == set()
     assert db.get_wishlisted_ids(["dzX"], profile_id=2) == {"dzX"}
     assert db.get_wishlisted_ids([]) == set()
+
+
+def test_composite_release_wishlist_keys_match_mirror_counts_and_detail(tmp_path):
+    """allow_duplicate_tracks (on by default) stores rows as <track_id>::<album_id>.
+    Both the card counts and the detail modal must recognise them as wishlisted
+    without false-matching sibling prefixes or other profiles."""
+    db = _db(tmp_path)
+    pid = _playlist(db)
+    # reported shape: Spotify track wishlisted under <sp_id>::<album_id>
+    _track(db, pid, 1, "3DLFA7givSJaZW4Y1RknHK",
+           {"discovered": True, "matched_data": {"id": "3DLFA7givSJaZW4Y1RknHK", "album": {"id": "6vF06pQIoQkel9nEQUV8lq"}},
+            "in_library": False, "library_checked_at": 1})
+    # hostile shape: Deezer numeric matched_data.id stored as JSON int, composite key in wishlist
+    _track(db, pid, 2, "sp_dz",
+           {"discovered": True, "matched_data": {"id": 2536320111, "album": {"id": 510870091}},
+            "in_library": False, "library_checked_at": 1})
+    # hostile shape: source_track_id with underscore must not wildcard-match another id
+    _track(db, pid, 3, "sp_wild",
+           {"discovered": True, "matched_data": {"id": "dz_wild"},
+            "in_library": False, "library_checked_at": 1})
+    # hostile shape: prefix sibling in wishlist must not match shorter id
+    _track(db, pid, 4, "abc",
+           {"discovered": True, "matched_data": {"id": "abc"},
+            "in_library": False, "library_checked_at": 1})
+
+    _wish(db, "3DLFA7givSJaZW4Y1RknHK::6vF06pQIoQkel9nEQUV8lq")
+    _wish(db, "2536320111::510870091")
+    _wish(db, "spXwild::alb1")
+    _wish(db, "abcd::alb1")
+    _wish(db, "abc:single_colon")
+
+    counts_batch = db.get_all_mirrored_playlist_status_counts(profile_id=1)[pid]
+    counts_one = db.get_mirrored_playlist_status_counts(pid)
+    assert counts_batch["wishlisted"] == 2
+    assert counts_one["wishlisted"] == 2
+
+    playlist = db.get_mirrored_playlist(pid)
+    playlist["tracks"] = db.get_mirrored_playlist_tracks(pid)
+    _stamp_track_statuses(db, playlist)
+    assert [t["status"] for t in playlist["tracks"]] == [
+        "wishlisted", "wishlisted", "missing", "missing",
+    ]
+    assert playlist["status_counts"]["wishlisted"] == 2
+    assert playlist["status_counts"]["missing"] == 2
+
+    # exact composite lookup stays album-specific, bare lookup matches any release
+    assert db.get_wishlisted_ids(["2536320111"], profile_id=1) == {"2536320111"}
+    assert db.get_wishlisted_ids(["2536320111::510870091"], profile_id=1) == {"2536320111::510870091"}
+    assert db.get_wishlisted_ids(["2536320111::other_alb"], profile_id=1) == set()
+    assert db.get_wishlisted_ids(["abc", "sp_wild"], profile_id=1) == set()
+    assert db.get_wishlisted_ids(["2536320111"], profile_id=2) == set()
+
+
+def test_wishlisted_id_lookup_seeks_the_index_never_scans(tmp_path):
+    """follow-up to #2788: the bare-or-composite lookup must stay an index seek
+    per asked id. folding the stored key into a bare id in sql read every
+    wishlist row (a SCAN with no profile, the whole profile with one)."""
+    db = _db(tmp_path)
+    for n in range(300):
+        _wish(db, f"id{n}::alb{n}", profile_id=1 + n % 3)
+    _wish(db, "dz2::alb9")
+    _wish(db, "plain")
+    with db._get_connection() as conn:
+        conn.execute("ANALYZE")
+        conn.commit()
+    seen = []
+    original = db._get_connection
+
+    def traced():
+        conn = original()
+        conn.set_trace_callback(seen.append)
+        return conn
+
+    db._get_connection = traced
+    assert db.get_wishlisted_ids(["dz2", "plain", "nope"]) == {"dz2", "plain"}
+    assert db.get_wishlisted_ids(["dz2", "plain"], profile_id=1) == {"dz2", "plain"}
+    db._get_connection = original
+    lookups = [sql for sql in seen if "FROM json_each" in sql and "wishlist_tracks" in sql]
+    assert len(lookups) == 2
+    with original() as conn:
+        for sql in lookups:
+            plan = [row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + sql)]
+            assert not any(step.startswith("SCAN wt") for step in plan), plan
+            assert any("spotify_track_id" in step for step in plan), plan

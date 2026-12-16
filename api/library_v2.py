@@ -1815,7 +1815,9 @@ def register_library_v2_routes(app, *, get_database: Callable[[], Any],
                 letter=request.args.get("letter", "all"), sort=request.args.get("sort", "title"),
                 dupes=request.args.get("dupes") == "1",
                 quality=quality if quality in ("lossless", "upgradable") else "",
-                page=page, limit=limit, profile_id=_intent_profile())
+                page=page, limit=limit, profile_id=_intent_profile(),
+                owned_only=request.args.get("owned_only") == "1",
+                catalogue=request.args.get("catalogue") == "1")
             result["songs"] = _hidden_out(conn, result["songs"], "song")
         # opening the tab builds (or catches up) the search index in the
         # background, so it is ready by the time someone types

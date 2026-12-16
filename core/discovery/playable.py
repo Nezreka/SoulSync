@@ -10,8 +10,9 @@ blend is the thing a lidarr companion structurally cannot do.
 import re
 from typing import Any, Dict, List
 
-from utils.logging_config import get_logger
+from core.library2.title_match import sqlite_lower
 from core.matching.artist_credit import split_names
+from utils.logging_config import get_logger
 
 logger = get_logger("discovery.playable")
 
@@ -144,6 +145,67 @@ def _linked_rows(cursor, extra: str, links: List[str]) -> Dict[str, List[Dict[st
     return found
 
 
+def _remember(candidates: Dict, candidate: Dict) -> None:
+    title_key = _norm(candidate["title"])
+    for artist_key in _artist_keys(candidate["artist"], candidate.get("_album_artist")):
+        candidates.setdefault((title_key, artist_key), candidate)
+
+
+def _unicode_title_fallback(cursor, extra: str, wanted: List[Dict[str, Any]],
+                            candidates: Dict) -> None:
+    """owned files whose non-ascii title was asked for in another case.
+
+    The index probe compares ``LOWER(title)`` with sqlite's fold, which
+    leaves every letter outside A-Z as stored. It asks for both the sqlite
+    and the python fold, so a stored ``Сибирь`` or ``сибирь`` is found. A
+    stored title with capitals elsewhere (``СИБИРЬ``, ``сИбирь``) is found
+    by neither, so those leftovers are read from the artist's own tracks
+    (the name_key index) and folded in python.
+    """
+    from core.text.normalize import artist_name_key
+
+    artist_keys = set()
+    wanted_titles = set()
+    for item in wanted:
+        raw_title = str(item.get("title") or item.get("name") or "").strip()
+        raw_artist = str(item.get("artist") or "").strip()
+        if not raw_title or raw_title.isascii() or not raw_artist:
+            continue
+        title = _norm(raw_title)
+        if any((title, key) in candidates for key in _artist_keys(raw_artist)):
+            continue
+        wanted_titles.add(title)
+        for part in _artist_keys(raw_artist):
+            key = artist_name_key(part)
+            if key:
+                artist_keys.add(key)
+    if not artist_keys or not wanted_titles:
+        return
+
+    try:
+        marks = ",".join("?" * len(artist_keys))
+        cursor.execute(
+            f"""SELECT t.id, t.title
+                FROM lib2_artists ar
+                JOIN lib2_albums al ON al.primary_artist_id = ar.id
+                JOIN lib2_tracks t ON t.album_id = al.id
+                WHERE ar.name_key IN ({marks})""",
+            sorted(artist_keys),
+        )
+        ids = [row[0] for row in cursor.fetchall() if _norm(row[1]) in wanted_titles]
+        if not ids:
+            return
+        placeholders = ",".join("?" * len(ids))
+        cursor.execute(
+            _candidate_sql(extra, f"t.id IN ({placeholders})") + " ORDER BY t.id",
+            ids,
+        )
+        for candidate in cursor.fetchall():
+            _remember(candidates, dict(candidate))
+    except Exception:
+        logger.exception("unicode title fallback failed")
+
+
 def resolve_playable_tracks(db, wanted: List[Dict[str, Any]]) -> Dict[str, Any]:
     """Match [{'artist','title'}, ...] against owned tracks.
 
@@ -172,8 +234,16 @@ def resolve_playable_tracks(db, wanted: List[Dict[str, Any]]) -> Dict[str, Any]:
         # candidate titles once, then disambiguate by artist without losing
         # order. (Upstream's optimisation, ported onto the v2 catalogue: the
         # win is in the number of scans, and it is the same win here.)
-        titles = sorted({_norm(str(item.get("title") or item.get("name") or ""))
-                         for item in wanted} - {""})
+        # Probe with both folds. sqlite's LOWER() folds only A-Z: a stored
+        # "Сибирь" is found by sqlite_lower(), a stored "сибирь" (or
+        # "éclair") by python's lower(). The second was the only probe before
+        # and must stay: the name_key fallback below never reaches a
+        # compilation's tracks.
+        titles = sorted({
+            fold(str(item.get("title") or item.get("name") or "").strip())
+            for item in wanted
+            for fold in (sqlite_lower, _norm)
+        } - {""})
         links = sorted({str(item.get("library_track_id") or "").strip()
                         for item in wanted} - {""})
         linked = _linked_rows(cursor, extra, links)
@@ -185,10 +255,8 @@ def resolve_playable_tracks(db, wanted: List[Dict[str, Any]]) -> Dict[str, Any]:
                 titles,
             )
             for candidate in cursor.fetchall():
-                candidate = dict(candidate)
-                title_key = _norm(candidate["title"])
-                for artist_key in _artist_keys(candidate["artist"], candidate.get("_album_artist")):
-                    candidates.setdefault((title_key, artist_key), candidate)
+                _remember(candidates, dict(candidate))
+        _unicode_title_fallback(cursor, extra, wanted, candidates)
         seen_paths = set()
         for item in wanted:
             title = _norm(str(item.get("title") or item.get("name") or ""))

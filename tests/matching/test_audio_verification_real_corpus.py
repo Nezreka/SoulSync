@@ -223,9 +223,9 @@ _REAL_LOOKUPS = [
     ('STORY OF GOD', 'Justin Bieber',
      [('STORY OF GOD', 'Justin Bieber')], 0.97, 'pass'),
     ('SWAG', 'Justin Bieber',
-     [('SWAG', 'Justin Bieber, Cash Cobain & Eddie Benjamin'), ('SWAG', 'Justin Bieber, Cash Cobain & Eddie Benjamin')], 0.97, 'skip'),
+     [('SWAG', 'Justin Bieber, Cash Cobain & Eddie Benjamin'), ('SWAG', 'Justin Bieber, Cash Cobain & Eddie Benjamin')], 0.97, 'pass'),
     ('SWAG', 'Justin Bieber',
-     [('SWAG', 'Justin Bieber, Cash Cobain & Eddie Benjamin'), ('SWAG', 'Justin Bieber, Cash Cobain & Eddie Benjamin')], 0.97, 'skip'),
+     [('SWAG', 'Justin Bieber, Cash Cobain & Eddie Benjamin'), ('SWAG', 'Justin Bieber, Cash Cobain & Eddie Benjamin')], 0.97, 'pass'),
     ('SWEET SPOT', 'Justin Bieber',
      [('SWEET SPOT', 'Justin Bieber & Sexyy Red'), ('SWEET SPOT', 'Justin Bieber & Sexyy Red')], 1.0, 'pass'),
     ('SWEET SPOT', 'Justin Bieber',
@@ -315,9 +315,9 @@ _REAL_LOOKUPS = [
     ('Xscape', 'Michael Jackson',
      [('Xscape', 'Michael Jackson'), ('Xscape', 'Michael Jackson')], 0.99, 'pass'),
     ('Memory Reboot', 'VØJ',
-     [('Memory Reboot', 'VØJ & Narvent')], 1.0, 'skip'),
+     [('Memory Reboot', 'VØJ & Narvent')], 1.0, 'pass'),
     ('Memory Reboot', 'VØJ',
-     [('Memory Reboot', 'VØJ & Narvent')], 0.98, 'skip'),
+     [('Memory Reboot', 'VØJ & Narvent')], 0.98, 'pass'),
 ]
 
 # AcoustID answers these fingerprints with a DIFFERENT artist's recording of the

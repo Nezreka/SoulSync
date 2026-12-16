@@ -259,3 +259,93 @@ def test_copies_compare_best_file_first(conn):
     assert {s['album_title'] for s in copies} == {'Dangerous', 'Dangerous: The Double Album'}
     assert all(s['id'] == f"{s['track_id']}:{s['file_ids'][0]}" for s in copies)
     assert Q.song_copies(conn, 999999) == []
+
+
+def _build_search_index(conn):
+    from core.library2 import song_search
+
+    path = conn.execute("PRAGMA database_list").fetchone()[2]
+
+    class _Database:
+        def _get_connection(self):
+            return lib2_seed.row_conn(path)
+
+    assert song_search.rebuild(_Database())
+
+
+def test_search_finds_wishlisted_and_enriched_album_tracks_but_browse_stays_owned(conn):
+    # 1. Enriched unowned track on an album already in the library (Dangerous has owned tracks)
+    alb_id = conn.execute("SELECT id FROM lib2_albums WHERE title = 'Dangerous'").fetchone()[0]
+    conn.execute(
+        "INSERT INTO lib2_tracks (album_id, title, track_number, disc_number, monitored) "
+        "VALUES (?, 'Cover Me Up', 12, 1, 0)",
+        (alb_id,),
+    )
+    # 2. Wishlisted single (no live file, album itself not owned/monitored, wanted in lib2_wanted_tracks)
+    wl_alb = lib2_seed.album(conn, 'ShadowStep', 'Before I Die', year=2024, origin='discography', monitored=0)
+    wl_tid = conn.execute(
+        "INSERT INTO lib2_tracks (album_id, title, track_number, disc_number, monitored) "
+        "VALUES (?, 'Before I Die', 1, 1, 1)",
+        (wl_alb,),
+    ).lastrowid
+    conn.execute(
+        "INSERT INTO lib2_wanted_tracks (profile_id, track_id, wanted, reason, projection_version) "
+        "VALUES (1, ?, 1, 'wishlist', 1)",
+        (wl_tid,),
+    )
+    # 3. Hostile: unowned track on an unowned, unmonitored discography album (not in library)
+    ghost_alb = lib2_seed.album(conn, 'Ghost Band', 'Unowned LP', year=2020, origin='discography', monitored=0)
+    conn.execute(
+        "INSERT INTO lib2_tracks (album_id, title, track_number, disc_number, monitored) "
+        "VALUES (?, 'Cover Me Ghost', 1, 1, 0)",
+        (ghost_alb,),
+    )
+    # 4. Hostile: unowned enriched track on another profile's private album
+    other_alb = conn.execute("SELECT id FROM lib2_albums WHERE title = 'Elsewhere'").fetchone()[0]
+    conn.execute(
+        "INSERT INTO lib2_tracks (album_id, title, track_number, disc_number, monitored) "
+        "VALUES (?, 'Cover Me Private', 2, 1, 0)",
+        (other_alb,),
+    )
+    conn.commit()
+
+    # follow-up to #2788: only the library page asks for the catalogue, and
+    # only a search the index answers widens (never a pass over every track)
+    assert titles(songs(conn, search='Cover Me', catalogue=True)) == []
+    _build_search_index(conn)
+    # every other caller (player, apps, sonic adventure) plays what it gets
+    assert titles(songs(conn, search='Cover Me')) == []
+    assert titles(songs(conn, search='Before I Die')) == []
+
+    # Unfiltered browse stays owned-only
+    unfiltered = titles(songs(conn, catalogue=True))
+    assert 'Cover Me Up' not in unfiltered
+    assert 'Before I Die' not in unfiltered
+
+    # Search finds the enriched unowned track on the owned album, excluding ghost + private
+    cover_res = songs(conn, search='Cover Me', catalogue=True)
+    assert titles(cover_res) == ['Cover Me Up']
+    row = cover_res['songs'][0]
+    assert row['file_path'] == '' and row['copies'] == 0 and row['wishlisted'] is False
+
+    # Search finds the wishlisted track and flags it as wishlisted
+    wl_res = songs(conn, search='Before I Die', catalogue=True)
+    assert titles(wl_res) == ['Before I Die']
+    wl_row = wl_res['songs'][0]
+    assert wl_row['file_path'] == '' and wl_row['copies'] == 0 and wl_row['wishlisted'] is True
+
+    # owned_only=True keeps file-picker / Play-all searches restricted to live files
+    assert titles(songs(conn, search='Cover Me', catalogue=True, owned_only=True)) == []
+    assert titles(songs(conn, search='Before I Die', catalogue=True, owned_only=True)) == []
+
+    # Same-tier match ranks owned ahead of unowned
+    conn.execute(
+        "INSERT INTO lib2_tracks (album_id, title, track_number, disc_number, monitored) "
+        "VALUES (?, 'Friends', 13, 1, 0)",
+        (alb_id,),
+    )
+    conn.commit()
+    friends_rows = [s for s in songs(conn, search='Friends', catalogue=True)['songs'] if s['title'] == 'Friends']
+    assert len(friends_rows) == 2
+    assert bool(friends_rows[0]['file_path']) is True
+    assert bool(friends_rows[1]['file_path']) is False

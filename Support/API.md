@@ -276,6 +276,11 @@ A cold page load asks for the shell's small status calls (sidebar badges, auth p
 - `GET /api/batch?u=<url>&u=<url>...`: **admin only**. Answers `application/x-ndjson`, one line per url as soon as that url is ready: `{url, status, headers, body}`, where `body` is the url's own answer as text and `headers` its `content-type`, `cache-control`, `etag`, `last-modified` and `vary`. Each url runs as its own GET with your session, so it gets exactly the answer or refusal it would get on its own.
 - Only the shell's own urls run, exactly as the page writes them, query included (`SHELL_URLS` in `api/early_batch.py`), each once; any other url gets no line. A url that can't get one of the 6 shared worker threads, or isn't done after 3 s, is answered `{url, status: 0, skipped: true}`: ask for it directly.
 
+### Library songs (web UI route)
+
+- `GET /api/library/v2/songs?search=&page=&limit=&sort=&letter=&dupes=1&quality=lossless|upgradable`: the caller's songs with a live file, `{songs, pagination}`. Every song has `file_path`, `copies` and `wishlisted`.
+- `catalogue=1` (the library page sends it): a search also lists wishlisted and monitored tracks and the tracks of releases already in the library, owned ones first within a match. Those rows have `file_path: ""`, `copies: 0`, and `wishlisted: true` when they're on the Wishlist. Without it, and with `owned_only=1`, `dupes`, `quality`, a query under 3 characters or before the search index is built, only owned songs come back, so a player or app can play every row.
+
 ### Release calendar (web UI routes)
 
 Your artists' releases around today: every artist with something in your library, plus your watchlist. Needs **Library** (`music.library`).
