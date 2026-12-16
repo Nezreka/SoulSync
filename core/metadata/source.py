@@ -973,6 +973,27 @@ def _deezer_upgrade_track_id(source: Any, source_ids: dict, track_info: Any,
     return "", False
 
 
+def _deezer_track_contributors(track_id: str) -> Optional[dict]:
+    """a deezer track's title and every artist it credits, for the contributors
+    upgrade. any cached /track/<id> answer with a contributors list will do
+    (the full-payload check get_track_details makes is for its other fields,
+    and its album artist lookup can cost a second call); otherwise one call
+    through the client, inside the shared deezer budget (#2785)"""
+    try:
+        from core.metadata.cache import get_metadata_cache
+        cached = get_metadata_cache().get_entity('deezer', 'track', str(track_id))
+    except Exception:  # noqa: BLE001 - no cache: ask deezer
+        cached = None
+    if isinstance(cached, dict) and isinstance(cached.get('contributors'), list) and cached.get('title'):
+        from core.deezer_client import contributor_names
+        artist = cached.get('artist') if isinstance(cached.get('artist'), dict) else {}
+        return {'name': cached['title'], 'raw_data': cached,
+                'artists': contributor_names(cached['contributors'], artist.get('name') or '')}
+    from core.metadata import get_deezer_client
+    deezer = get_deezer_client()
+    return deezer.get_track_details(str(track_id)) if deezer else None
+
+
 def _deezer_provenance_id(provenance) -> str:
     """The deezer track id of the item the user actually picked, or "".
 
@@ -2029,6 +2050,25 @@ def _adds_featuring(title, base) -> bool:
     return _title_has_featuring(title[len(base):])
 
 
+_SOUNDTRACK_TITLE = re.compile(
+    r"\b(soundtrack|motion picture|original (?:[a-z-]+ )?cast|cast recording|"
+    r"original score|music from (?:and inspired by )?the)\b|\bo\.?s\.?t\b",
+    re.IGNORECASE)
+
+
+def _reference_is_soundtrack(reference: dict, metadata: dict) -> bool:
+    """is the referenced release a soundtrack or a compilation, where each song
+    has a singer of its own beside the album artist? a various artists credit,
+    the release's type, or a title that says so (#2785)."""
+    album_artist = str(reference.get('artist_name') or '').strip().casefold()
+    if album_artist in VARIOUS_ARTIST_NAMES:
+        return True
+    if str(reference.get('_album_type') or '').strip().lower() in ('compilation', 'soundtrack'):
+        return True
+    title = reference.get('album_title') or metadata.get('album') or ''
+    return bool(_SOUNDTRACK_TITLE.search(str(title)))
+
+
 def _apply_metadata_reference(metadata: dict, reference: dict) -> None:
     """a metadata reference (a release the person pointed this file at)
     overrides the names and numbers. an artist it replaces takes the list
@@ -2044,12 +2084,15 @@ def _apply_metadata_reference(metadata: dict, reference: dict) -> None:
     hand_set = set(reference.get('_manual_fields') or {}) & {'track_artist', 'artists_list'}
     keep_import_artists = bool(ref_artists) and not hand_set and _names_cover(
         metadata.get('_artists_list') or [], ref_artists)
-    # a row that only knows the album artist (an album download's track list
-    # that named no artist per song) is no word on who sings this one: the
-    # import's own credit for the song stays ("Jodi Benson; Disney" on the
-    # Little Mermaid soundtrack, not "Alan Menken", #2785)
+    # a soundtrack's or compilation's row that only knows the album artist
+    # (an album download's track list that named no artist per song) is no
+    # word on who sings this one: the import's own credit for the song stays
+    # ("Jodi Benson; Disney" on the Little Mermaid soundtrack, not "Alan
+    # Menken", #2785). on any other album the song's artist IS the album
+    # artist, and a release the person picked wins: "mgk" over the import's
+    # "Machine Gun Kelly", Taylor Swift over a "Kidz Bop Kids" mismatch
     if not keep_import_artists and not hand_set and ref_artists and reference.get('artist_name') \
-            and metadata.get('_artists_list'):
+            and metadata.get('_artists_list') and _reference_is_soundtrack(reference, metadata):
         from core.library2.artist_id_names import names_agree
         if all(names_agree(a, reference['artist_name']) for a in ref_artists) and not any(
                 names_agree(a, reference['artist_name']) for a in metadata['_artists_list']):
@@ -3034,41 +3077,43 @@ def extract_source_metadata(context: dict, artist: dict, album_info: dict) -> di
             source, source_ids, track_info, original_search)
         if len(all_artists) == 1 and dz_upgrade_id:
             try:
-                from core.metadata import get_deezer_client
-                deezer = get_deezer_client()
-                if deezer:
-                    full = deezer.get_track_details(str(dz_upgrade_id))
-                    if full and isinstance(full.get("artists"), list) and len(full["artists"]) > 1:
-                        upgraded = [a for a in full["artists"] if a]
-                        if upgraded and dz_from_provenance:
-                            # the deezer track the file came from, asked about a
-                            # song another source matched: only when it credits
-                            # that song's artist too
-                            from core.library2.artist_id_names import could_be
-                            if not any(could_be(a, all_artists[0]) for a in upgraded):
-                                upgraded = []
-                        if upgraded:
-                            logger.info(
-                                "Metadata: Deezer contributors upgrade — search returned "
-                                "%d artist, /track/<id> returned %d (%s)",
-                                len(all_artists), len(upgraded), upgraded,
-                            )
-                            all_artists = upgraded
-                            # #2486: the full list, with deezer's ids, for the
-                            # library's credits (autolink adds the guests the
-                            # library is missing; the tags alone had them)
-                            from core.deezer_client import contributor_names
-                            raw = (full.get("raw_data") or {}).get("contributors") or []
-                            credits, seen = [], set()
-                            for c in raw if isinstance(raw, list) else []:
-                                if isinstance(c, dict) and c.get("id") and c.get("name") \
-                                        and str(c["id"]) not in seen:
-                                    seen.add(str(c["id"]))
-                                    credits.append({"id": str(c["id"]), "name": str(c["name"])})
-                            if len(credits) > 1 and contributor_names(raw, "") == [c["name"] for c in credits]:
-                                context["_source_track_credits"] = {
-                                    "source": "deezer", "track_id": str(dz_upgrade_id),
-                                    "artists": credits}
+                full = _deezer_track_contributors(str(dz_upgrade_id))
+                if full and isinstance(full.get("artists"), list) and len(full["artists"]) > 1:
+                    upgraded = [a for a in full["artists"] if a]
+                    if upgraded and dz_from_provenance:
+                        # the deezer track the file came from, asked about a
+                        # song another source matched: only when it is that
+                        # song, by that song's artist (the same singer's
+                        # other song has other guests)
+                        from core.library2.artist_id_names import could_be
+                        from core.metadata.musicbrainz_tags import track_title_agrees
+                        if not any(could_be(a, all_artists[0]) for a in upgraded) \
+                                or not full.get("name") \
+                                or not track_title_agrees(metadata.get("title"),
+                                                          {"title": full.get("name")}):
+                            upgraded = []
+                    if upgraded:
+                        logger.info(
+                            "Metadata: Deezer contributors upgrade — search returned "
+                            "%d artist, /track/<id> returned %d (%s)",
+                            len(all_artists), len(upgraded), upgraded,
+                        )
+                        all_artists = upgraded
+                        # #2486: the full list, with deezer's ids, for the
+                        # library's credits (autolink adds the guests the
+                        # library is missing; the tags alone had them)
+                        from core.deezer_client import contributor_names
+                        raw = (full.get("raw_data") or {}).get("contributors") or []
+                        credits, seen = [], set()
+                        for c in raw if isinstance(raw, list) else []:
+                            if isinstance(c, dict) and c.get("id") and c.get("name") \
+                                    and str(c["id"]) not in seen:
+                                seen.add(str(c["id"]))
+                                credits.append({"id": str(c["id"]), "name": str(c["name"])})
+                        if len(credits) > 1 and contributor_names(raw, "") == [c["name"] for c in credits]:
+                            context["_source_track_credits"] = {
+                                "source": "deezer", "track_id": str(dz_upgrade_id),
+                                "artists": credits}
             except Exception as e:
                 logger.debug("Deezer contributors upgrade failed: %s", e)
 

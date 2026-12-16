@@ -149,13 +149,23 @@ def _replace_one_track_guess(album_context: Dict[str, Any], album: Dict[str, Any
         album_context['album_type'] = album['album_type']
         album_context.pop('_album_type_known', None)
     artists = album.get('artists')
-    if isinstance(artists, list) and artists:
+    if isinstance(artists, list) and artists and not _various_off(artists):
         album_context['artists'] = artists
     if album.get('genres') and not album_context.get('genres'):
         album_context['genres'] = album['genres']
     logger.info("[Context] Album context was built from one song; the album %r has %d tracks "
                 "by %s (#2785)", album_context.get('name'), total,
                 ", ".join(str(a.get('name') if isinstance(a, dict) else a) for a in artists or []))
+
+
+def _various_off(artists: list) -> bool:
+    """is this the album's various artists credit, with compilation detection
+    turned off? then the song keeps its own album artist, as everywhere else
+    that setting reaches (#2785)"""
+    from core.imports.compilation import VARIOUS_ARTIST_NAMES, _detect_enabled
+    names = {str(a.get('name') if isinstance(a, dict) else a or '').strip().casefold()
+             for a in artists}
+    return bool(names) and names <= set(VARIOUS_ARTIST_NAMES) and not _detect_enabled()
 
 
 # Placeholder album ids used when no real source album id is known — never queryable.
