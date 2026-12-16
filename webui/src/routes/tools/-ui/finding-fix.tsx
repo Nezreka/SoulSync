@@ -18,6 +18,7 @@ import type { FindingPrompts } from './finding-prompts';
 import { findExactArtist, fixFinding, searchLibraryArtists } from '../-tools.api';
 import { findingFilePath, findingRowFixLabel } from '../-tools.core';
 import { ReidentifyModal } from '../../artist-detail/-ui/reidentify-modal';
+import { previewSlotMove } from '../../library/-library-v2.slot-move';
 
 function toast(message: string, type = 'info') {
   window.showToast?.(message, type);
@@ -241,6 +242,36 @@ export function useFindingFix({
         }
         if (type === TYPE_SUSPECT_ALBUM) {
           onReidentify(finding);
+          return;
+        }
+      }
+
+      if (!video && type === 'misfiled_song_repair') {
+        try {
+          const preview = await previewSlotMove(
+            Number(finding.details?.target_id),
+            Number(finding.details?.source_id),
+          );
+          const confirmed = await window.showConfirmDialog?.({
+            title: 'Move Song',
+            message: [
+              `Move “${preview.source.title}” from “${preview.source.album_title}” to “${preview.target.album_title}”?`,
+              preview.path.new ? `Destination: ${preview.path.new}` : preview.path.reason,
+              preview.tags.changes.length
+                ? `${preview.tags.changes.length} tag changes are planned.`
+                : '',
+              preview.source_album_left_empty
+                ? 'The emptied source release may leave the library.'
+                : '',
+            ]
+              .filter(Boolean)
+              .join('\n\n'),
+            confirmText: 'Move Song',
+            destructive: true,
+          });
+          if (!confirmed) return;
+        } catch (error) {
+          toast(error instanceof Error ? error.message : 'Could not preview the move', 'error');
           return;
         }
       }

@@ -103,7 +103,7 @@ export function applySlotMove(
 /** Songs in the library matching the search, with a file to move. */
 export async function searchSlotMoveCandidates(
   query: string,
-  missingTrackId: number,
+  missingTrackId?: number,
 ): Promise<LibrarySong[]> {
   const payload = await readJson<{ success?: boolean; error?: string; songs?: LibrarySong[] }>(
     apiClient.get('library/v2/songs', {
@@ -112,7 +112,9 @@ export async function searchSlotMoveCandidates(
   );
   if (payload.success === false) throw new Error(payload.error || 'Search failed');
   return (payload.songs ?? []).filter(
-    (song) => Number(song.track_id) !== missingTrackId && Boolean(song.file_path),
+    (song) =>
+      (missingTrackId === undefined || Number(song.track_id) !== missingTrackId) &&
+      Boolean(song.file_path),
   );
 }
 
