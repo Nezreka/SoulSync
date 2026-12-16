@@ -19,6 +19,7 @@ import {
   clearFailedGamesDownloads,
   deleteGamesDownload,
   fetchGamesDownloads,
+  keepWaitingGamesDownload,
   pollGamesDownloads,
   retryGamesDownload,
   sweepGamesSeeding,
@@ -114,14 +115,24 @@ function isChdmanMissing(row: GamesDownloadItem): boolean {
   return text.includes('chdman') && (text.includes('required') || text.includes('not installed'));
 }
 
+/** stuck, not just held back by the client (its queue, paused by hand) */
+function isStuck(row: GamesDownloadItem): boolean {
+  return Boolean(row.stall?.can_snooze) && ACTIVE_STATUSES.has(row.status);
+}
+
 function downloadRowSub(row: GamesDownloadItem): { text: string; tone?: 'bad' | 'live' } {
   const pct = clampPct(row.progress);
   const peer = row.source === 'soulseek' && row.username ? `@${row.username}` : null;
   if (row.status === 'hash_failed' || FAILED_STATUSES.has(row.status)) {
+    const why = row.error || row.verification_detail || downloadStatusMeta(row.status).label;
     return {
-      text: row.error || row.verification_detail || downloadStatusMeta(row.status).label,
+      text: row.stall?.kind === 'gave_up' ? `${row.stall.text} · ${why}` : why,
       tone: 'bad',
     };
+  }
+  if (row.stall && ACTIVE_STATUSES.has(row.status)) {
+    // "No peers for 32 min, trying another release in 13 min"
+    return { text: row.stall.text, tone: isStuck(row) ? 'bad' : 'live' };
   }
   if (row.status === 'queued') {
     return {
@@ -382,6 +393,7 @@ function DownloadRow({
   open,
   onToggle,
   onRetry,
+  onKeepWaiting,
   onCancel,
   onDismiss,
 }: {
@@ -389,6 +401,7 @@ function DownloadRow({
   open: boolean;
   onToggle: (id: number) => void;
   onRetry: (id: number) => void;
+  onKeepWaiting: (id: number) => void;
   onCancel: (id: number) => void;
   onDismiss: (id: number) => void;
 }) {
@@ -398,6 +411,10 @@ function DownloadRow({
   const isFailed = row.status === 'hash_failed' || FAILED_STATUSES.has(row.status);
   const needsChdman = isChdmanMissing(row);
   const canRetry = row.status === 'failed' || row.status === 'hash_failed';
+  // an active download can always be swapped for another release
+  const canSkip = row.status === 'queued' || row.status === 'downloading';
+  const stuck = isStuck(row);
+  const canKeepWaiting = stuck && !row.stall?.snoozed;
   const downloading = row.status === 'downloading';
   const pct = clampPct(row.progress);
   const sub = downloadRowSub(row);
@@ -417,6 +434,24 @@ function DownloadRow({
             key: 'setup-chdman',
             label: 'Set up chdman in Settings',
             onSelect: openChdmanSettings,
+          },
+        ]
+      : []),
+    ...(canSkip
+      ? [
+          {
+            key: 'skip',
+            label: 'Try another release now',
+            onSelect: () => onRetry(row.id),
+          },
+        ]
+      : []),
+    ...(canKeepWaiting
+      ? [
+          {
+            key: 'keep-waiting',
+            label: 'Keep waiting',
+            onSelect: () => onKeepWaiting(row.id),
           },
         ]
       : []),
@@ -630,6 +665,15 @@ function DownloadRow({
             >
               Retry
             </DlButton>
+          ) : stuck ? (
+            <DlButton
+              primary
+              icon={DlIcon.retry}
+              title="Drop this release (it won't be grabbed again) and try the next one"
+              onClick={() => onRetry(row.id)}
+            >
+              Try another
+            </DlButton>
           ) : null}
           <DlMore items={menu} />
         </div>
@@ -679,6 +723,14 @@ function DownloadRow({
                   >
                     Retry next source
                   </DlButton>
+                ) : null}
+                {canSkip ? (
+                  <DlButton primary={stuck} icon={DlIcon.retry} onClick={() => onRetry(row.id)}>
+                    Try another release now
+                  </DlButton>
+                ) : null}
+                {canKeepWaiting ? (
+                  <DlButton onClick={() => onKeepWaiting(row.id)}>Keep waiting</DlButton>
                 ) : null}
                 {isActive ? (
                   <DlButton danger icon={DlIcon.x} onClick={() => onCancel(row.id)}>
@@ -879,12 +931,23 @@ export function GamesDownloadsView() {
     mutationFn: (id: number) => retryGamesDownload(id),
     onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey: ['games'] });
+      const moved = res.outcome === 'grabbed' || res.outcome === 'retrying';
       window.showToast?.(
-        res.outcome === 'grabbed'
-          ? 'Retrying from next source.'
-          : res.reason || 'No remaining sources to retry.',
-        res.outcome === 'grabbed' ? 'success' : 'info',
+        moved
+          ? 'Trying another release.'
+          : res.outcome === 'failed'
+            ? 'No other release left. The game is back on the wishlist, waiting for a new one.'
+            : res.reason || 'No remaining sources to retry.',
+        moved ? 'success' : 'info',
       );
+    },
+  });
+
+  const keepWaitingMut = useMutation({
+    mutationFn: (id: number) => keepWaitingGamesDownload(id),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['games'] });
+      window.showToast?.('Keeping it. It gets another 6 hours before SoulSync moves on.', 'info');
     },
   });
 
@@ -1183,6 +1246,7 @@ export function GamesDownloadsView() {
                         open={expandedDownload === row.id}
                         onToggle={(id) => setExpandedDownload((prev) => (prev === id ? null : id))}
                         onRetry={(id) => retryMut.mutate(id)}
+                        onKeepWaiting={(id) => keepWaitingMut.mutate(id)}
                         onCancel={(id) => cancelMut.mutate(id)}
                         onDismiss={(id) => dismissMut.mutate(id)}
                       />

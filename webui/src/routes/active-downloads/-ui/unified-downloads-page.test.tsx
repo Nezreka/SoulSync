@@ -297,4 +297,122 @@ describe('the unified downloads page', () => {
       'Failed',
     );
   });
+
+  it('says plainly when a game download is stuck, and offers try another and keep waiting', async () => {
+    const hits: string[] = [];
+    const row = (id: number, name: string, stall: unknown, status = 'downloading') => ({
+      id,
+      wishlist_id: id,
+      game_id: id,
+      game_name: name,
+      system: 'snes',
+      system_name: 'Super Nintendo',
+      source: 'torrent',
+      release_title: `${name} SNES`,
+      indexer_name: 'Tracker',
+      size_bytes: 65536,
+      is_set_pack: false,
+      is_upgrade: false,
+      upgrade_reason: null,
+      status,
+      progress: 0,
+      speed_bps: 0,
+      eta_seconds: null,
+      error: status === 'failed' ? 'No seeds or peers for 46 min' : null,
+      verification_status: 'pending',
+      verification_detail: null,
+      filed_filename: null,
+      seeding_status: 'none',
+      stall,
+      attempt: 3,
+      created_at: '2026-12-12T10:00:00Z',
+      completed_at: null,
+      updated_at: '2026-12-12T10:00:00Z',
+    });
+    server.use(
+      http.get('/api/games/downloads', () =>
+        HttpResponse.json({
+          downloads: [
+            row(21, 'Stuck Quest', {
+              kind: 'no_peers',
+              text: 'No peers for 32 min, trying another release in 13 min',
+              attempt: 1,
+              snoozed: false,
+              can_snooze: true,
+            }),
+            row(22, 'Queued Kart', {
+              kind: 'queued',
+              text: "Waiting in the download client's queue",
+              attempt: 1,
+              snoozed: false,
+              can_snooze: false,
+            }),
+            row(
+              23,
+              'Gone Saga',
+              {
+                kind: 'gave_up',
+                text: 'Stalled, tried 3 releases',
+                attempt: 3,
+                snoozed: false,
+                can_snooze: false,
+              },
+              'failed',
+            ),
+          ],
+          jobs: [],
+          counts: {
+            total: 3,
+            active: 2,
+            queued: 0,
+            downloading: 2,
+            extracting: 0,
+            verifying: 0,
+            completed: 0,
+            failed: 1,
+            hash_failed: 0,
+            set_extractions: 0,
+            verifications_passed: 0,
+            verifications_failed: 0,
+          },
+        }),
+      ),
+      http.post('/api/games/downloads/:id/retry', ({ params }) => {
+        hits.push(`retry ${String(params.id)}`);
+        return HttpResponse.json({ outcome: 'retrying', reason: 'skipped', download: null });
+      }),
+      http.post('/api/games/downloads/:id/keep-waiting', ({ params }) => {
+        hits.push(`keep ${String(params.id)}`);
+        return HttpResponse.json({ download: null });
+      }),
+    );
+    renderRoute('/active-downloads?media=games');
+    expect(
+      await screen.findByText('No peers for 32 min, trying another release in 13 min'),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Waiting in the download client's queue")).toBeInTheDocument();
+    expect(
+      screen.getByText('Stalled, tried 3 releases · No seeds or peers for 46 min'),
+    ).toBeInTheDocument();
+    // only the stuck one gets the button on its row (the queued one is the client's call)
+    const stuckRow = document.querySelector('[data-gdl-row="21"]') as HTMLElement;
+    const queuedRow = document.querySelector('[data-gdl-row="22"]') as HTMLElement;
+    expect(queuedRow.textContent).not.toContain('Try another');
+    await act(async () => {
+      (
+        Array.from(stuckRow.querySelectorAll('button')).find((b) =>
+          b.textContent?.includes('Try another'),
+        ) as HTMLButtonElement
+      ).click();
+    });
+    await waitFor(() => expect(hits).toContain('retry 21'));
+    // the drawer has keep waiting
+    await act(async () => {
+      stuckRow.click();
+    });
+    await act(async () => {
+      screen.getByRole('button', { name: 'Keep waiting' }).click();
+    });
+    await waitFor(() => expect(hits).toContain('keep 21'));
+  });
 });

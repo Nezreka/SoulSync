@@ -61,7 +61,12 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 #      place, read-only, a rom inside a zip played from it, #2738 #2739).
 # v15: game_systems.dat_synced_at (#2772); saved collections and durable
 #      jobs live in database/games_jobs.py (#2766 #2774 #2775).
-SCHEMA_VERSION = 15
+# v16 (or the next free number: the columns are added by existence, not by
+#      version): game_downloads stall clock (progress_at, progress_mark,
+#      stuck_since, stuck_kind, stall_snoozed_until), blocklisted (a release
+#      given up on as stalled is never grabbed again for that game) and
+#      attempt (which try of one search this is, for the attempt cap).
+SCHEMA_VERSION = 16
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
@@ -209,6 +214,19 @@ class GamesDatabase:
             conn.execute(
                 "ALTER TABLE game_downloads ADD COLUMN cleared INTEGER NOT NULL DEFAULT 0"
             )
+        # the stall clock lives on the row, in wall-clock time: a restart
+        # used to start it again, so a dead torrent waited forever
+        for col, ddl in (
+            ("progress_at", "REAL"),
+            ("progress_mark", "REAL"),
+            ("stuck_since", "REAL"),
+            ("stuck_kind", "TEXT"),
+            ("stall_snoozed_until", "REAL"),
+            ("blocklisted", "INTEGER NOT NULL DEFAULT 0"),
+            ("attempt", "INTEGER NOT NULL DEFAULT 1"),
+        ):
+            if col not in dl_cols:
+                conn.execute(f"ALTER TABLE game_downloads ADD COLUMN {col} {ddl}")
         game_cols = {
             row["name"]
             for row in conn.execute("PRAGMA table_info(games)").fetchall()
@@ -1138,13 +1156,14 @@ class GamesDatabase:
         return self.get_download(download_id)
 
     def failed_refs_for_game(self, game_id: int) -> set[str]:
-        """candidates that downloaded and then failed verification for this game:
-        never grabbed again for it (they'd fail the same way, forever). older
-        rows without a ref_key are matched by user and file for Soulseek"""
+        """candidates that downloaded and then failed verification for this game,
+        or stalled and were given up on: never grabbed again for it (they'd
+        fail the same way, forever). older rows without a ref_key are matched
+        by user and file for Soulseek"""
         with self.connect() as conn:
             rows = conn.execute(
                 "SELECT ref_key, source, username, filename FROM game_downloads "
-                "WHERE game_id = ? AND status = 'hash_failed'",
+                "WHERE game_id = ? AND (status = 'hash_failed' OR blocklisted = 1)",
                 (int(game_id),),
             ).fetchall()
         out: set[str] = set()
@@ -1228,17 +1247,19 @@ class GamesDatabase:
         return row is not None
 
     def delete_download(self, download_id: int) -> bool:
-        """take a download off the list. one that failed the check is only
-        cleared (kept hidden): it's what stops that release being grabbed again"""
+        """take a download off the list. one that failed the check, or was
+        given up on as stalled, is only cleared (kept hidden): it's what stops
+        that release being grabbed again"""
         with self.connect() as conn:
             cur = conn.execute(
-                "UPDATE game_downloads SET cleared = 1 WHERE id = ? AND status = 'hash_failed' "
-                "AND cleared = 0",
+                "UPDATE game_downloads SET cleared = 1 WHERE id = ? "
+                "AND (status = 'hash_failed' OR blocklisted = 1) AND cleared = 0",
                 (int(download_id),),
             )
             if not cur.rowcount:
                 cur = conn.execute(
-                    "DELETE FROM game_downloads WHERE id = ? AND status != 'hash_failed'",
+                    "DELETE FROM game_downloads WHERE id = ? AND status != 'hash_failed' "
+                    "AND blocklisted = 0",
                     (int(download_id),),
                 )
             conn.commit()
@@ -1248,10 +1269,12 @@ class GamesDatabase:
         """Clear failed downloads from the list (a failed check is kept, hidden)."""
         with self.connect() as conn:
             kept = conn.execute(
-                "UPDATE game_downloads SET cleared = 1 WHERE status = 'hash_failed' AND cleared = 0"
+                "UPDATE game_downloads SET cleared = 1 "
+                "WHERE (status = 'hash_failed' OR (blocklisted = 1 AND status IN ('failed', 'cancelled'))) "
+                "AND cleared = 0"
             ).rowcount
             gone = conn.execute(
-                "DELETE FROM game_downloads WHERE status IN ('failed', 'cancelled')"
+                "DELETE FROM game_downloads WHERE status IN ('failed', 'cancelled') AND blocklisted = 0"
             ).rowcount
             conn.commit()
             return int(kept) + int(gone)
@@ -1707,6 +1730,8 @@ _DOWNLOAD_COLUMNS = frozenset({
     "error", "candidate_pool_json", "tried_refs_json", "ref_key",
     "verification_status", "verification_detail", "dest_path",
     "seeding_status", "adopted", "completed_at",
+    "progress_at", "progress_mark", "stuck_since", "stuck_kind", "stall_snoozed_until",
+    "blocklisted", "attempt",
 })
 
 _WISHLIST_SELECT_SQL = (

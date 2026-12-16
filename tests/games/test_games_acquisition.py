@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import binascii
 import hashlib
+import time
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -675,8 +676,6 @@ def _slskd_acq(library, transfers, cancelled, grabbed):
 
 def test_a_download_stuck_in_a_peers_queue_moves_on(tmp_path: Path, library: GamesLibrary, monkeypatch) -> None:
     """a peer that leaves us queued for hours kept the wish "downloading" forever"""
-    import core.games.acquisition as acq_mod
-
     _setup_library(tmp_path, library)
     beta = next(g for g in library.db.list_games() if g["name"] == "Beta Saga (Europe) (Rev 1)")
     transfers = [{"id": "t1", "username": "slow", "filename": "Beta Saga (Europe) (Rev 1).sfc",
@@ -685,8 +684,8 @@ def test_a_download_stuck_in_a_peers_queue_moves_on(tmp_path: Path, library: Gam
     grabbed: list = []
     acq = _slskd_acq(library, transfers, cancelled, grabbed)
     acq.search_and_grab(acq.add_wishlist_item(beta["id"])["id"])
-    clock = {"t": 1000.0}
-    monkeypatch.setattr(acq_mod.time, "monotonic", lambda: clock["t"])
+    clock = {"t": time.time()}
+    acq._clock = lambda: clock["t"]
     acq.poll_active_downloads()                      # the clock starts
     clock["t"] += 20 * 60
     acq.poll_active_downloads()                      # 20 minutes queued: still waiting
@@ -700,8 +699,6 @@ def test_a_download_stuck_in_a_peers_queue_moves_on(tmp_path: Path, library: Gam
 
 
 def test_progress_is_never_a_stall(tmp_path: Path, library: GamesLibrary, monkeypatch) -> None:
-    import core.games.acquisition as acq_mod
-
     _setup_library(tmp_path, library)
     beta = next(g for g in library.db.list_games() if g["name"] == "Beta Saga (Europe) (Rev 1)")
     transfers = [{"id": "t1", "username": "slow", "filename": "Beta Saga (Europe) (Rev 1).sfc",
@@ -709,8 +706,8 @@ def test_progress_is_never_a_stall(tmp_path: Path, library: GamesLibrary, monkey
     cancelled: list = []
     acq = _slskd_acq(library, transfers, cancelled, [])
     acq.search_and_grab(acq.add_wishlist_item(beta["id"])["id"])
-    clock = {"t": 0.0}
-    monkeypatch.setattr(acq_mod.time, "monotonic", lambda: clock["t"])
+    clock = {"t": time.time()}
+    acq._clock = lambda: clock["t"]
     for step in range(1, 10):                        # slow but moving, for 90 minutes
         transfers[0]["transferred"] = step * 10
         clock["t"] += 10 * 60

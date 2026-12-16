@@ -2,7 +2,11 @@
 
   GET    /api/games/downloads                     -> downloads + set_extraction &
                                                      hash_verification jobs + counts
-  POST   /api/games/downloads/<id>/retry          -> retry failed/hash_failed from next source
+  POST   /api/games/downloads/<id>/retry          -> try another release: an active one is
+                                                     stopped and blocklisted first; a failed
+                                                     one retries from the next source
+  POST   /api/games/downloads/<id>/keep-waiting   -> don't give up on it as stalled for a while
+                                                     ({"hours": 6} by default)
   POST   /api/games/downloads/<id>/cancel         -> cancel active download
   DELETE /api/games/downloads/<id>                -> remove finished/failed row
   POST   /api/games/downloads/clear-failed        -> clear failed/hash_failed/cancelled rows
@@ -49,8 +53,12 @@ def _extract_release_year(release_date) -> str | None:
     return None
 
 
-def public_download(dl: dict) -> dict:
+def public_download(dl: dict, rules=None, now: float | None = None) -> dict:
     """Whitelisted public projection of one ``game_downloads`` row."""
+    import time
+
+    from core.games import stall
+
     from . import art_url
 
     dest = dl.get("dest_path")
@@ -98,6 +106,10 @@ def public_download(dl: dict) -> dict:
         "verification_detail": dl.get("verification_detail"),
         "filed_filename": Path(str(dest)).name if dest else None,
         "seeding_status": dl.get("seeding_status") or "none",
+        # stuck or not, in plain words ("No peers for 32 min, trying another
+        # release in 13 min"); None when there's nothing to say
+        "stall": stall.describe(dl, rules or stall.StallRules(), time.time() if now is None else now),
+        "attempt": int(dl.get("attempt") or 1),
         "created_at": dl.get("created_at"),
         "completed_at": dl.get("completed_at"),
         "updated_at": dl.get("updated_at"),
@@ -156,8 +168,9 @@ def register_routes(bp):
             from core.games.download_monitor import ensure_started
 
             ensure_started(wake=False)  # read-only poll: ensure alive without interrupting idle sleep (#1905)
+        rules = library.settings.stall_rules()
         return jsonify({
-            "downloads": [public_download(d) for d in overview["downloads"]],
+            "downloads": [public_download(d, rules) for d in overview["downloads"]],
             "jobs": [public_job(j) for j in overview["jobs"]],
             "counts": overview["counts"],
         })
@@ -187,6 +200,22 @@ def register_routes(bp):
             "reason": res.get("reason"),
             "download": public_download(res["download"]) if res.get("download") else None,
         })
+
+    @bp.route("/downloads/<int:download_id>/keep-waiting", methods=["POST"])
+    @admin_only
+    def games_download_keep_waiting(download_id: int):
+        from . import get_games_library, setup_gate
+
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        body = request.get_json(silent=True) or {}
+        hours = body.get("hours") if isinstance(body, dict) else None
+        updated = library.keep_waiting(download_id, hours)
+        if updated is None:
+            return jsonify({"error": "download not found"}), 404
+        return jsonify({"download": public_download(updated, library.settings.stall_rules())})
 
     @bp.route("/downloads/<int:download_id>/cancel", methods=["POST"])
     @admin_only

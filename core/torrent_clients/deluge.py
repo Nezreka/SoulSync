@@ -70,6 +70,8 @@ class DelugeAdapter:
         'label',
         # the tracker's host name (deluge already drops the announce path)
         'tracker_host',
+        # when it was added (the games stall clock's backfill)
+        'time_added',
     ]
 
     def __init__(self) -> None:
@@ -396,6 +398,8 @@ class DelugeAdapter:
             category=str(item.get('label') or '') or None,
             tracker=tracker_host(item.get('tracker_host')),
             paused=(item.get('state') or '') == 'Paused',
+            added_on=float(item['time_added']) if isinstance(item.get('time_added'), (int, float))
+            and item['time_added'] > 0 else None,
         )
 
     async def remove(self, torrent_id: str, delete_files: bool = False) -> bool:

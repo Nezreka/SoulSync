@@ -479,6 +479,18 @@ export async function retryGamesDownload(downloadId: number): Promise<{
   return readJson(apiClient.post(`games/downloads/${downloadId}/retry`, { json: {} }));
 }
 
+/** "Keep waiting": don't give up on this download as stalled for a while */
+export async function keepWaitingGamesDownload(
+  downloadId: number,
+  hours?: number,
+): Promise<{ download: GamesDownloadItem }> {
+  return readJson(
+    apiClient.post(`games/downloads/${downloadId}/keep-waiting`, {
+      json: hours ? { hours } : {},
+    }),
+  );
+}
+
 export async function cancelGamesDownload(
   downloadId: number,
 ): Promise<{ download: GamesDownloadItem }> {

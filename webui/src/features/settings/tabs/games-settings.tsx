@@ -641,6 +641,11 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
   const [seedHours, setSeedHours] = useState(0);
   const [seedRemoveData, setSeedRemoveData] = useState(true);
   const [autoClearSets, setAutoClearSets] = useState(true);
+  const [stallMeta, setStallMeta] = useState(20);
+  const [stallDead, setStallDead] = useState(45);
+  const [stallKbps, setStallKbps] = useState(1);
+  const [stallEtaDays, setStallEtaDays] = useState(3);
+  const [stallAttempts, setStallAttempts] = useState(5);
 
   useEffect(() => {
     if (acq) {
@@ -648,12 +653,22 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
       setSeedHours(Number(acq.seed_time_goal_hours ?? 0));
       setSeedRemoveData(acq.seed_remove_data !== false);
       setAutoClearSets(acq.auto_clear_extracted_sets !== false);
+      setStallMeta(Number(acq.stall_metadata_minutes ?? 20));
+      setStallDead(Number(acq.stall_dead_minutes ?? 45));
+      setStallKbps(Number(acq.stall_min_kbps ?? 1));
+      setStallEtaDays(Number(acq.stall_max_eta_days ?? 3));
+      setStallAttempts(Number(acq.stall_max_attempts ?? 5));
     }
   }, [
     acq?.seed_ratio_goal,
     acq?.seed_time_goal_hours,
     acq?.seed_remove_data,
     acq?.auto_clear_extracted_sets,
+    acq?.stall_metadata_minutes,
+    acq?.stall_dead_minutes,
+    acq?.stall_min_kbps,
+    acq?.stall_max_eta_days,
+    acq?.stall_max_attempts,
   ]);
 
   if (!open) return null;
@@ -724,6 +739,83 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
       </Card>
 
       <Card
+        title="Stuck downloads"
+        hint="A torrent that stops moving is removed (its data too, unless you added it yourself), that release is never grabbed again for the game, and the next one is tried. The clock survives restarts. 0 turns a rule off."
+      >
+        <Row
+          label="No metadata after (minutes)"
+          htmlFor="games-stall-meta"
+          help="A magnet that hasn't found its torrent's metadata by then is dead."
+          field
+        >
+          <NumberField
+            id="games-stall-meta"
+            min={0}
+            step={5}
+            value={stallMeta}
+            onChange={(e) => setStallMeta(Math.max(0, Number(e.target.value) || 0))}
+          />
+        </Row>
+        <Row
+          label="Dead or too slow after (minutes)"
+          htmlFor="games-stall-dead"
+          help="No seeds or peers, stalled in the client, or too slow on average, for this long."
+          field
+        >
+          <NumberField
+            id="games-stall-dead"
+            min={0}
+            step={5}
+            value={stallDead}
+            onChange={(e) => setStallDead(Math.max(0, Number(e.target.value) || 0))}
+          />
+        </Row>
+        <Row
+          label="Too slow under (KB/s)"
+          htmlFor="games-stall-kbps"
+          help="Averaged over the whole stretch, so a trickle doesn't keep a dead torrent alive."
+          field
+        >
+          <NumberField
+            id="games-stall-kbps"
+            min={0}
+            step={1}
+            value={stallKbps}
+            onChange={(e) => setStallKbps(Math.max(0, Number(e.target.value) || 0))}
+          />
+        </Row>
+        <Row
+          label="Too slow if it would take over (days)"
+          htmlFor="games-stall-eta"
+          help="At its average speed."
+          field
+        >
+          <NumberField
+            id="games-stall-eta"
+            min={0}
+            step={1}
+            value={stallEtaDays}
+            onChange={(e) => setStallEtaDays(Math.max(0, Number(e.target.value) || 0))}
+          />
+        </Row>
+        <Row
+          label="Releases to try per search"
+          htmlFor="games-stall-attempts"
+          help="After this many stuck releases the game goes back to the wishlist, waiting for a new release. The next scheduled search tries again."
+          field
+        >
+          <NumberField
+            id="games-stall-attempts"
+            min={0}
+            max={50}
+            step={1}
+            value={stallAttempts}
+            onChange={(e) => setStallAttempts(Math.max(0, Number(e.target.value) || 0))}
+          />
+        </Row>
+      </Card>
+
+      <Card
         title="DAT verification & acquisition invariants"
         hint="Enforced automatically on every wishlist grab and manual release grab."
       >
@@ -759,6 +851,11 @@ export function GamesDownloadPolicies({ open }: { open: boolean }) {
               seed_time_goal_hours: seedHours,
               seed_remove_data: seedRemoveData,
               auto_clear_extracted_sets: autoClearSets,
+              stall_metadata_minutes: stallMeta,
+              stall_dead_minutes: stallDead,
+              stall_min_kbps: stallKbps,
+              stall_max_eta_days: stallEtaDays,
+              stall_max_attempts: stallAttempts,
             })
           }
         >

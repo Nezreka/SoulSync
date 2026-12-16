@@ -1569,7 +1569,13 @@ class GamesLibrary:
         }
 
     def retry_download(self, download_id: int) -> dict:
-        return self.acquisition.retry_from_next_source(download_id)
+        # an active one is stopped and blocklisted first ("Try another release now")
+        return self.acquisition.try_another_release(download_id)
+
+    def keep_waiting(self, download_id: int, hours: float | None = None) -> dict | None:
+        if hours is None:
+            return self.acquisition.keep_waiting(download_id)
+        return self.acquisition.keep_waiting(download_id, hours)
 
     def cancel_download(self, download_id: int) -> dict | None:
         return self.acquisition.cancel_download(download_id)
