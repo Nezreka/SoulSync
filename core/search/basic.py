@@ -26,6 +26,44 @@ _CANONICAL_SOURCES = frozenset({
 })
 
 
+def _youtube_video_id(track: Any) -> str:
+    filename = str(getattr(track, 'filename', '') or '')
+    return filename.split('||', 1)[0].strip() if '||' in filename else ''
+
+
+def _with_youtube_videos(target: Any, query: str, result: Any, run_async: Callable) -> Any:
+    """The files search on YouTube shows plain videos too (#2795).
+
+    The YouTube source asks the YouTube Music catalog first and only searches
+    videos when the catalog has nothing. That suits an automatic download, but
+    on the files search it hid every video the catalog doesn't list: a live
+    set, a session, a performance only on someone's channel. When the catalog
+    answered, the video search runs as well and its hits go after the
+    catalog's, each video once."""
+    try:
+        tracks, albums = result
+    except (TypeError, ValueError):
+        return result
+    tracks = list(tracks or [])
+    from_catalog = any((getattr(t, '_source_metadata', None) or {}).get('catalog') for t in tracks)
+    if not from_catalog:
+        return result      # the catalog was empty: this already is the video search
+    try:
+        more, _ = run_async(target.search(query, use_catalog=False))
+    except TypeError:
+        return result      # a source without the switch
+    except Exception as exc:   # noqa: BLE001 - the catalog hits still show
+        logger.warning("youtube video search for %r failed: %s", query, exc)
+        return result
+    seen = {_youtube_video_id(t) for t in tracks}
+    for hit in more or []:
+        vid = _youtube_video_id(hit)
+        if vid and vid not in seen:
+            seen.add(vid)
+            tracks.append(hit)
+    return tracks, albums
+
+
 def _effective_source_metadata(result: Mapping[str, Any]) -> dict:
     direct = result.get('_source_metadata')
     if isinstance(direct, dict):
@@ -205,6 +243,8 @@ def run_basic_search(
         # prowlarr indexers that failed while others answered (#1831)
         result, found = run_async(collect_search_warnings(hinted()))
         noted.extend(found)
+        if source == 'youtube':
+            result = _with_youtube_videos(target, q, result, run_async)
         return result
 
     queries = list(dict.fromkeys([query, *more_queries]))
