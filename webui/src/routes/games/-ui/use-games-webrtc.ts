@@ -10,8 +10,9 @@
  *   `{slot, buttons_mask, axes, seq, epoch}` snapshots
  * - Press to screen measured (input-latency.ts): the host echoes each frame's
  *   input seq, requestVideoFrameCallback says when that frame shows
- * - A once-a-second `{type: 'net', loss_pct, rtt_ms}` report the host sets its
- *   bitrate by
+ * - A once-a-second `{type: 'net', loss_pct, rtt_ms, recv_kbps}` report the
+ *   host sets its bitrate by (recv_kbps: the video that got through, the
+ *   link's real size when a queue builds)
  * - Rumble feedback routed to `gamepad.vibrationActuator.playEffect('dual-rumble')`
  * - 1 Hz `pc.getStats()` telemetry loop driving the F9 Telemetry HUD
  *
@@ -30,6 +31,7 @@ import {
   sendGameWebRtcOffer,
 } from '../-games.api';
 import { InputLatencyMeter, intervalBufferMs, intervalLossPct } from './input-latency';
+import { bindKeyRelease } from './key-release';
 
 export type WebRtcStreamState = 'connecting' | 'live' | 'simulator' | 'error';
 
@@ -239,6 +241,12 @@ export function useGamesWebRtc({
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    // focus lost (alt-tab, another tab): no keyup ever comes, so let go of everything
+    const unbindRelease = bindKeyRelease(window, document, () => {
+      if (!pressedKeys.size) return;
+      pressedKeys.clear();
+      pushInput();
+    });
 
     const sampleInput = (): {
       mask: number;
@@ -468,7 +476,14 @@ export function useGamesWebRtc({
             // the host sets its bitrate by these: loss this second, the round trip
             if (dc && dc.readyState === 'open') {
               try {
-                dc.send(JSON.stringify({ type: 'net', loss_pct: intervalLoss, rtt_ms: rttMs }));
+                dc.send(
+                  JSON.stringify({
+                    type: 'net',
+                    loss_pct: intervalLoss,
+                    rtt_ms: rttMs,
+                    recv_kbps: bitrateKbps,
+                  }),
+                );
               } catch {
                 // the next second's report
               }
@@ -531,6 +546,7 @@ export function useGamesWebRtc({
       cancelled = true;
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      unbindRelease();
       if (pollTimer) window.clearInterval(pollTimer);
       if (statsTimer) window.clearInterval(statsTimer);
       try {

@@ -1,21 +1,31 @@
 /* The stream's small decisions, kept apart from FFmpeg and libdatachannel so
  * each is unit tested (tests/stream_control_test.cpp):
  *
- *   AudioClock       where each block of sound sits on the wall clock: a game
- *                    running below full speed (or a pause) leaves a gap instead
- *                    of sound that arrives later and later
- *   KeyframeGate     a receiver's keyframe requests (PLI/FIR), at most one
- *                    keyframe per interval
- *   RateController   the bitrate under loss and delay: down fast, up slowly,
- *                    never past the configured ceiling
+ *   AudioClock       where each block of sound sits on the wall clock: steered
+ *                    to it by the resampler (a slow servo, +-0.5%), a gap or a
+ *                    drop only when it's 125 ms off (a pause, a stall)
+ *   KeyframeGate     a receiver's keyframe requests (PLI/FIR): one keyframe
+ *                    per interval, a refused ask kept and answered when the
+ *                    window opens, any keyframe out answers it
+ *   RateController   the bitrate under loss and delay: holds through light
+ *                    loss, cuts on heavy loss or a growing queue, climbs back
+ *                    fast to what last worked, then slowly past it
+ *   BitratePlan      the bitrate the encoder gets: in ~25% steps, at most one
+ *                    change per interval (NVENC makes an IDR for each)
+ *   QualityStep      a lower stream height while the link is too thin for it
+ *   SeqLock          one writer, readers on any thread, never a torn copy
  *   vbv_bits         a one-frame encoder buffer: no frame much bigger than the rest
  */
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <deque>
+#include <type_traits>
 
 namespace soulsync {
 
@@ -29,22 +39,24 @@ inline int64_t vbv_bits(int bitrate_kbps, double fps) {
 /* The sound's place on the wall clock.
  *
  * Each block of resampled sound gets a timeline position in 48 kHz samples.
- * Normally blocks follow on (position += size): the sound is continuous. But
- * the sound is made as fast as the game runs, and a receiver plays it at real
- * time: a game running at 90% speed sends 0.9 s of sound a second, every
- * packet a little later than its timestamp says it should be. The receiver
- * reads that as a network getting worse and grows its buffer (Chrome's went
- * to 0.7 s, its target to 1.5 s) while the picture stays immediate: the sound
- * drifts further and further behind the picture.
+ * Blocks follow on (position += size): the sound is continuous. But the sound
+ * is made as fast as the game runs, and a receiver plays it at real time: a
+ * game at 90% speed sends 0.9 s of sound a second, every packet a little later
+ * than its timestamp says. The receiver reads that as a network getting worse
+ * and grows its buffer (Chrome's went to 0.7 s, its target to 1.5 s) while
+ * the picture stays immediate: the sound drifts further behind the picture.
  *
- * So the timeline is held to the wall clock: when the sound falls more than
- * `slack` behind real time, the timeline jumps forward to real time (the
- * receiver hears a short gap, as a slow game sounds anyway, and its buffer
- * stays small); when it runs more than `slack` ahead (a core that makes more
- * sound than it says), the block is dropped. */
+ * So the timeline is held to the wall clock, gently: servo_delta() is the
+ * resampler's correction (swr_set_compensation, at most +-0.5%, a tenth of
+ * the lag a second) that steers the lag to 0 with no audible step. Only past
+ * `slack` (125 ms: a pause, a stall, a game far below full speed) does the
+ * timeline jump forward (a gap) or a block go (a drop). The emulator's
+ * catch-up after a late frame (up to 100 ms of frames back to back) stays
+ * inside that, and its caller places sound at the frame's scheduled time
+ * (wall clock minus what the loop still owes), so catching up never clicks. */
 class AudioClock {
 public:
-    explicit AudioClock(int rate = 48000, int slack_samples = 2400) : rate_(rate), slack_(slack_samples) {}
+    explicit AudioClock(int rate = 48000, int slack_samples = 6000) : rate_(rate), slack_(slack_samples) {}
 
     struct Placement {
         bool drop = false;     // don't send this block
@@ -78,11 +90,18 @@ public:
         return p;
     }
 
+    // the resampler's correction toward lag 0, in samples per `rate` samples:
+    // positive stretches (more sound: it's behind), negative shrinks
+    int servo_delta() const {
+        const int64_t most = rate_ / 200;  // 0.5%
+        return static_cast<int>(std::clamp<int64_t>(lag_ / 10, -most, most));
+    }
+
     int64_t lag_samples() const { return lag_; }
     double lag_ms() const { return lag_ * 1000.0 / rate_; }
     uint64_t gaps() const { return gaps_; }
     uint64_t drops() const { return drops_; }
-    void reset() { *this = AudioClock(rate_, slack_); }
+    void reset() { *this = AudioClock(rate_, static_cast<int>(slack_)); }
 
 private:
     int rate_;
@@ -96,97 +115,341 @@ private:
 
 /* Keyframe requests (a receiver's PLI or FIR, a new viewer): one keyframe per
  * interval at most. a receiver asks again while the first answer is still on
- * the way; every ask answered would be a keyframe storm on a lossy link */
+ * the way; every ask answered would be a keyframe storm on a lossy link. An
+ * ask inside the window isn't lost: it's kept and answered when the window
+ * opens (poll). Any keyframe that goes out (a bitrate change's, HLS's) starts
+ * the window and answers what was waiting (on_key). */
 class KeyframeGate {
 public:
     explicit KeyframeGate(double min_interval_s = 0.3) : min_interval_(min_interval_s) {}
 
-    // a request at now_s: true when it should make a keyframe
+    // a request at now_s: true when it should make a keyframe now; else it waits
     bool request(double now_s) {
         requests_++;
-        if (granted_ > 0 && now_s - last_ < min_interval_) return false;
-        last_ = now_s;
-        granted_++;
+        if (keyed_ && now_s - last_ < min_interval_) {
+            pending_ = true;
+            return false;
+        }
+        grant(now_s);
         return true;
     }
 
+    // a waiting request whose window has opened: true once, when it should key now
+    bool poll(double now_s) {
+        if (!pending_ || (keyed_ && now_s - last_ < min_interval_)) return false;
+        grant(now_s);
+        return true;
+    }
+
+    // a keyframe went out (for any reason)
+    void on_key(double now_s) {
+        keyed_ = true;
+        last_ = now_s;
+        pending_ = false;
+    }
+
+    bool pending() const { return pending_; }
     uint64_t requests() const { return requests_; }
     uint64_t granted() const { return granted_; }
 
 private:
+    void grant(double now_s) {
+        on_key(now_s);
+        granted_++;
+    }
+
     double min_interval_;
     double last_ = 0.0;
+    bool keyed_ = false;
+    bool pending_ = false;
     uint64_t requests_ = 0;
     uint64_t granted_ = 0;
 };
 
-/* The bitrate under what the receiver reports (loss, round trip), once a
- * second over the data channel. Down at once when packets are lost or the
- * round trip climbs (a queue is building); up 10% at a time after a few clean
- * seconds; never above the configured bitrate (the ceiling) or below a floor */
+/* The bitrate under what the receiver reports once a second over the data
+ * channel: the share of packets lost (after NACK) and the round trip.
+ *
+ *   hold   2-10% loss, or a round trip up once: no cut, no climb (wifi's
+ *          everyday loss is repaired by NACK and isn't the bitrate's fault)
+ *   cut    x(1 - loss/2) on >10% loss in one report or >5% two in a row;
+ *          on a round trip past max(1.5x base, base + 30 ms) two reports
+ *          running and still rising (a queue building), or four running (a
+ *          queue standing full: a link sent exactly what it carries), to
+ *          0.85x of what the receiver got (its received kbps: the link's
+ *          real size), at most 0.85x the target
+ *   climb  after 2 clean reports: x1.5 a second back to 85% of last_good (the
+ *          rate before this episode's first cut), +8% a second to last_good,
+ *          then +8% per 2 s probing past it to the ceiling. with no last_good
+ *          (a cold start) x1.25 a second. a cut within 5 s of getting back to
+ *          last_good means it wasn't good: last_good comes down 15%; a cut
+ *          after climbing (still short of last_good) makes the rate that
+ *          failed the new last_good
+ *
+ * never above the configured bitrate (the ceiling) or below 300 kbps */
 class RateController {
 public:
+    static constexpr int kFloorKbps = 300;
+
     explicit RateController(int ceiling_kbps = 8000) { set_ceiling(ceiling_kbps); }
 
     void set_ceiling(int ceiling_kbps) {
-        ceiling_ = std::max(500, ceiling_kbps);
-        floor_ = std::max(500, ceiling_ / 8);
+        ceiling_ = std::max(kFloorKbps, ceiling_kbps);
+        floor_ = std::min(kFloorKbps, ceiling_);
         target_ = ceiling_;
+        last_good_ = 0;
+        in_episode_ = false;
         clean_ = 0;
     }
 
-    // a receiver report: the share of packets lost since the last one (%), and
-    // the round trip (ms; 0 unknown). returns the new target, or 0 if unchanged
-    int on_report(double loss_pct, double rtt_ms, double now_s) {
+    // start below the ceiling with nothing known (a cold climb from here)
+    void start_at(int kbps) {
+        target_ = std::clamp(kbps, floor_, ceiling_);
+        last_good_ = 0;
+        in_episode_ = false;
+    }
+
+    // a receiver report: packets lost since the last one (%), the round trip
+    // (ms; 0 unknown), and the video it received (kbps; 0 unknown). returns
+    // the new target, or 0 if unchanged
+    int on_report(double loss_pct, double rtt_ms, double now_s, double recv_kbps = 0.0) {
+        bool high = false, rtt_trigger = false;
         if (rtt_ms > 0) {
             rtts_.push_back(rtt_ms);
             if (rtts_.size() > 30) rtts_.pop_front();
+            double base = *std::min_element(rtts_.begin(), rtts_.end());
+            high = rtt_ms > std::max(base * 1.5, base + 30.0);
+            high_run_ = high ? high_run_ + 1 : 0;
+            rtt_trigger = (high && prev_high_ && rtt_ms > prev_rtt_) || high_run_ >= 4;
+            prev_high_ = high;
+            prev_rtt_ = rtt_ms;
         }
-        double base = rtts_.empty() ? 0.0 : *std::min_element(rtts_.begin(), rtts_.end());
-        // a round trip well past its own best: a queue is building on the way
-        bool queueing = rtt_ms > 0 && base > 0 && rtt_ms > std::max(base * 2.0, base + 60.0);
-        double cut = 1.0;
-        if (loss_pct >= 10.0) cut = 0.6;
-        else if (loss_pct >= 4.0) cut = 0.8;
-        else if (loss_pct >= 2.0 || queueing) cut = 0.9;
+        bool loss_trigger = loss_pct > 10.0 || (loss_pct > 5.0 && prev_loss_ > 5.0);
+        prev_loss_ = loss_pct;
 
-        if (cut < 1.0) {
+        if (loss_trigger || rtt_trigger) {
             clean_ = 0;
-            if (now_s - last_cut_ < 1.0 && cuts_ > 0) return 0;  // the last cut hasn't shown yet
-            int next = std::max(floor_, static_cast<int>(target_ * cut));
+            if (cuts_ > 0 && now_s - last_cut_ < 0.9) return 0;  // the last cut hasn't shown yet
+            double factor = 1.0;
+            if (loss_trigger) factor = 1.0 - 0.5 * std::min(loss_pct, 100.0) / 100.0;
+            if (rtt_trigger) factor = std::min(factor, 0.85);
+            int next = std::max(floor_, static_cast<int>(target_ * factor));
+            // the link's real size: what got through
+            if (rtt_trigger && recv_kbps > 0) next = std::max(floor_, std::min(next, static_cast<int>(recv_kbps * 0.85)));
+            if (rtt_trigger) high_run_ = 0;
+            if (in_episode_ && raised_in_episode_) {
+                // climbed back and failed again: the rate that just failed is
+                // the most this link takes for now
+                last_good_ = std::max(floor_, std::min(last_good_, target_));
+                raised_in_episode_ = false;
+            }
+            if (!in_episode_) {
+                in_episode_ = true;
+                raised_in_episode_ = false;
+                if (last_good_ > 0 && now_s - reached_good_at_ < 5.0) {
+                    last_good_ = std::max(floor_, static_cast<int>(last_good_ * 0.85));
+                } else {
+                    last_good_ = target_;
+                }
+            }
+            last_cut_ = now_s;
             if (next == target_) return 0;
             target_ = next;
-            last_cut_ = now_s;
             cuts_++;
             return target_;
         }
-        if (loss_pct < 1.0) clean_++;
-        else clean_ = 0;
-        if (target_ >= ceiling_ || clean_ < 3 || now_s - last_raise_ < 3.0 || now_s - last_cut_ < 3.0) return 0;
-        int next = std::min(ceiling_, std::max(target_ + 250, static_cast<int>(target_ * 1.1)));
+        if (loss_pct >= 2.0 || high) {  // hold
+            clean_ = 0;
+            return 0;
+        }
+        clean_++;
+        if (clean_ < 2 || target_ >= ceiling_ || now_s - last_raise_ < 0.9) return 0;
+        int next = target_;
+        if (last_good_ > 0 && target_ < static_cast<int>(last_good_ * 0.85)) {
+            next = std::min(static_cast<int>(last_good_ * 0.85), static_cast<int>(target_ * 1.5));
+        } else if (last_good_ > 0 && target_ < last_good_) {
+            next = std::min(last_good_, static_cast<int>(target_ * 1.08) + 1);
+        } else if (last_good_ > 0 &&
+                   (in_episode_ || now_s - reached_good_at_ < 5.0 || target_ < last_good_ * 5 / 4)) {
+            if (now_s - last_raise_ < 1.9) return 0;  // past what worked: probe slowly
+            next = static_cast<int>(target_ * 1.08) + 1;
+        } else {
+            // nothing known, or 5 s and a quarter past what worked with no
+            // cut: what worked was a thin link that has gone (a long squeeze
+            // set it low)
+            next = static_cast<int>(target_ * 1.25) + 1;
+        }
+        next = std::min(ceiling_, next);
+        if (next <= target_) return 0;
+        if (in_episode_ && last_good_ > 0 && next >= last_good_) {
+            in_episode_ = false;
+            reached_good_at_ = now_s;
+        }
         target_ = next;
         last_raise_ = now_s;
         raises_++;
-        clean_ = 0;
+        raised_in_episode_ = in_episode_;
         return target_;
     }
 
     int target() const { return target_; }
     int ceiling() const { return ceiling_; }
     int floor() const { return floor_; }
+    int last_good() const { return last_good_; }
     uint64_t cuts() const { return cuts_; }
     uint64_t raises() const { return raises_; }
 
 private:
     int ceiling_ = 8000;
-    int floor_ = 1000;
+    int floor_ = kFloorKbps;
     int target_ = 8000;
+    int last_good_ = 0;
+    bool in_episode_ = false;
+    bool raised_in_episode_ = false;
+    double reached_good_at_ = -100.0;
     int clean_ = 0;
+    double prev_loss_ = 0.0;
+    bool prev_high_ = false;
+    int high_run_ = 0;
+    double prev_rtt_ = 0.0;
     double last_cut_ = -100.0;
     double last_raise_ = -100.0;
     uint64_t cuts_ = 0;
     uint64_t raises_ = 0;
     std::deque<double> rtts_;
+};
+
+/* The bitrate the encoder gets, from the controller's target: one of the
+ * ceiling's ~25% steps (ceiling x 0.8^k), and at most one change per
+ * `min_interval` (NVENC turns every bitrate change into an IDR: FFmpeg's
+ * reconfig resets the encoder). Down: the step at or under the target. Up:
+ * the nearest step, so a target 1% under the ceiling isn't held a step low. */
+class BitratePlan {
+public:
+    BitratePlan(int ceiling_kbps, int floor_kbps, double min_interval_s)
+        : ceiling_(ceiling_kbps), floor_(std::min(floor_kbps, ceiling_kbps)), min_interval_(min_interval_s),
+          applied_(ceiling_kbps) {}
+
+    int step_for(int target, int current) const {
+        if (target >= ceiling_) return ceiling_;
+        double below = ceiling_, above = ceiling_;
+        for (double l = ceiling_; l >= floor_; l *= 0.8) {
+            above = below;
+            below = l;
+            if (l <= target) break;
+        }
+        if (below > target) {  // under the last step
+            above = below;
+            below = floor_;
+        }
+        int down = std::max(floor_, static_cast<int>(std::lround(below)));
+        if (target < current) return down;
+        int up = static_cast<int>(std::lround(above));
+        // nearest on a log scale, never under what's running
+        int pick = std::log(static_cast<double>(up) / target) < std::log(static_cast<double>(target) / down) ? up : down;
+        return std::max(pick, current);
+    }
+
+    // the new encoder bitrate, or 0 for no change now
+    int update(int target, double now_s) {
+        int want = step_for(target, applied_);
+        if (want == applied_ || now_s - last_change_ < min_interval_) return 0;
+        applied_ = want;
+        last_change_ = now_s;
+        return applied_;
+    }
+
+    int applied() const { return applied_; }
+
+private:
+    int ceiling_;
+    int floor_;
+    double min_interval_;
+    int applied_;
+    double last_change_ = -100.0;
+};
+
+/* A thinner picture for a thin link: below `low` kbps for 3 s the stream
+ * drops a step in height (an 8 kbps-per-line picture goes to blocks; fewer
+ * lines at the same bitrate stay sharp); below `low2` for 3 s more it drops
+ * to half height at half the frame rate (a busy game at 300 kbps overshoots
+ * any 60 fps picture). at or above the step's `high` for 5 s it goes back one
+ * step. returns the level: 0 full, 1 reduced, 2 half height + half rate */
+class QualityStep {
+public:
+    explicit QualityStep(int low_kbps = 1500, int high_kbps = 2500, int low2_kbps = 700, int high2_kbps = 1200)
+        : low_(low_kbps), high_(high_kbps), low2_(low2_kbps), high2_(high2_kbps) {}
+
+    int update(int kbps, double now_s) {
+        int down = level_ == 0 ? low_ : low2_;
+        int up = level_ == 2 ? high2_ : high_;
+        if (level_ < 2 && kbps < down) {
+            if (since_ < 0 || rising_) since_ = now_s;
+            rising_ = false;
+            if (now_s - since_ >= 3.0) {
+                ++level_;
+                since_ = -1;
+            }
+        } else if (level_ > 0 && kbps >= up) {
+            if (since_ < 0 || !rising_) since_ = now_s;
+            rising_ = true;
+            if (now_s - since_ >= 5.0) {
+                --level_;
+                since_ = -1;
+            }
+        } else {
+            since_ = -1;
+        }
+        return level_;
+    }
+
+    int level() const { return level_; }
+
+private:
+    int low_;
+    int high_;
+    int low2_;
+    int high2_;
+    bool rising_ = false;
+    int level_ = 0;
+    double since_ = -1;
+};
+
+/* One writer, any number of readers on any thread (a threaded core polls
+ * input from its own): the reader retries until it copied a value no write
+ * overlapped, so a frame never reads half of one input and half the next */
+template <typename T>
+class SeqLock {
+    static_assert(std::is_trivially_copyable<T>::value, "SeqLock holds plain data");
+    static constexpr size_t kWords = (sizeof(T) + 7) / 8;
+
+public:
+    void store(const T &value) {
+        uint64_t buf[kWords] = {};
+        std::memcpy(buf, &value, sizeof(T));
+        const uint32_t s = seq_.load(std::memory_order_relaxed);
+        seq_.store(s + 1, std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_release);
+        for (size_t i = 0; i < kWords; ++i) words_[i].store(buf[i], std::memory_order_relaxed);
+        seq_.store(s + 2, std::memory_order_release);
+    }
+
+    T load() const {
+        uint64_t buf[kWords];
+        uint32_t s1 = 0, s2 = 0;
+        do {
+            s1 = seq_.load(std::memory_order_acquire);
+            for (size_t i = 0; i < kWords; ++i) buf[i] = words_[i].load(std::memory_order_relaxed);
+            std::atomic_thread_fence(std::memory_order_acquire);
+            s2 = seq_.load(std::memory_order_relaxed);
+        } while ((s1 & 1u) || s1 != s2);
+        T value;
+        std::memcpy(&value, buf, sizeof(T));
+        return value;
+    }
+
+private:
+    std::atomic<uint32_t> seq_{0};
+    std::array<std::atomic<uint64_t>, kWords> words_{};
 };
 
 }  // namespace soulsync

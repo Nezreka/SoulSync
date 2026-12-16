@@ -71,13 +71,13 @@ describe('the receiver report', () => {
         { packetsLost: 5, packetsReceived: 95 },
       ),
     ).toBe(0);
-    // NACK repaired every loss: the asks still count
+    // NACK repaired every loss: nothing lost, whatever the NACK count
     expect(
       intervalLossPct(
-        { packetsLost: 0, packetsReceived: 100, nackCount: 2 },
-        { packetsLost: 0, packetsReceived: 200, nackCount: 7 },
+        { packetsLost: 0, packetsReceived: 100, nackCount: 2 } as never,
+        { packetsLost: 0, packetsReceived: 200, nackCount: 7 } as never,
       ),
-    ).toBe(4.8);
+    ).toBe(0);
   });
 
   it('buffer delay over the interval', () => {

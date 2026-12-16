@@ -73,6 +73,19 @@ describe('the play HUD shows both sides', () => {
     expect(text).toContain('Sending 6.0 of 8.0 Mbps · 2 keyframes (intra refresh)');
   });
 
+  it('says when the encoder keeps a fixed bitrate', () => {
+    const { container } = render(
+      <GameHudLines
+        telemetry={{
+          ...browser,
+          host: { ...host, bitrate_kbps: 8000, bitrate_ceiling_kbps: 8000, bitrate_fixed: true },
+        }}
+        fallback={{}}
+      />,
+    );
+    expect(container.textContent ?? '').toContain('Sending 8.0 Mbps (fixed)');
+  });
+
   it('shows the browser side alone before the host answers', () => {
     const { container } = render(<GameHudLines telemetry={null} fallback={{ rtt_ms: 4 }} />);
     expect(container.textContent).toContain('RTT 4 ms');

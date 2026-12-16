@@ -47,7 +47,7 @@ export function GameHudLines({
               {host.bitrate_ceiling_kbps && host.bitrate_kbps < host.bitrate_ceiling_kbps
                 ? ` of ${(host.bitrate_ceiling_kbps / 1000).toFixed(1)}`
                 : ''}{' '}
-              Mbps · {host.keyframes_sent ?? 0} keyframes
+              Mbps{host.bitrate_fixed ? ' (fixed)' : ''} · {host.keyframes_sent ?? 0} keyframes
               {host.intra_refresh ? ' (intra refresh)' : ''}
             </span>
           ) : null}

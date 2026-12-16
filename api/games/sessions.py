@@ -707,11 +707,13 @@ def register_routes(bp):
             return err
         sdp = str(body.get("sdp") or "")
         sdp_type = str(body.get("type") or "offer")
+        # the Android app asks for its sound in a stream of its own (no lip sync)
+        audio_sync = body.get("audio_sync") is not False
         if not sdp:
             return jsonify({"error": "sdp is required"}), 400
         try:
             res = get_games_library().sessions.negotiate_webrtc_offer(
-                session_id, sdp=sdp, sdp_type=sdp_type
+                session_id, sdp=sdp, sdp_type=sdp_type, audio_sync=audio_sync
             )
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 404

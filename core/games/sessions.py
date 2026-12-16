@@ -44,6 +44,13 @@ from utils.logging_config import get_logger
 
 logger = get_logger("games_sessions")
 
+
+def _log_text(value: Any, limit: int = 80) -> str:
+    """a string for the log: one line, printable, short (a host or client could send anything)"""
+    text = "" if value is None else str(value)
+    text = "".join(ch if ch.isprintable() else "?" for ch in text)
+    return text[:limit]
+
 # Handoff states (§8).
 HANDOFF_HOST_DRIVING = "HOST_DRIVING"
 HANDOFF_HELP_OPEN = "HELP_OPEN"
@@ -684,7 +691,7 @@ class GamesSessionManager:
         }
 
     def negotiate_webrtc_offer(
-        self, session_id: str, *, sdp: str, sdp_type: str = "offer"
+        self, session_id: str, *, sdp: str, sdp_type: str = "offer", audio_sync: bool = True
     ) -> dict[str, Any]:
         sess = self.get_session(session_id)
         if sess is None:
@@ -693,7 +700,7 @@ class GamesSessionManager:
         if host is None:
             raise ValueError("session is not running")
         return host.negotiate_webrtc_offer(
-            sdp, sdp_type, ice_servers=self.settings.ice_servers()
+            sdp, sdp_type, ice_servers=self.settings.ice_servers(), audio_sync=audio_sync
         )
 
     def add_webrtc_ice(
@@ -1298,17 +1305,55 @@ class GamesSessionManager:
             # intra refresh), and the gaps it left so the sound never lagged
             "bitrate_kbps": rate.get("target_kbps"),
             "bitrate_ceiling_kbps": rate.get("ceiling_kbps"),
+            # AMF / QSV: the encoder can't change bitrate while open
+            "bitrate_fixed": rate.get("fixed"),
             "keyframes_sent": st.get("keyframes_sent"),
             "keyframe_kb": st.get("keyframe_kb"),
             "intra_refresh": st.get("intra_refresh"),
             "audio_gaps": audio.get("gaps"),
         }
 
+    # what a player may report, each held to a sane range: anything else is
+    # dropped, so a client can't grow the row or put text in the log
+    TELEMETRY_FIELDS: dict[str, tuple[float, float]] = {
+        "rtt_ms": (0, 60_000),
+        "decode_ms": (0, 10_000),
+        "jitter_ms": (0, 60_000),
+        "packet_loss_pct": (0, 100),
+        "fps": (0, 1000),
+        "bitrate_kbps": (0, 1_000_000),
+        "frames_dropped": (0, 1e12),
+        "freeze_count": (0, 1e9),
+        "input_latency_ms": (0, 60_000),
+        "input_latency_p90_ms": (0, 60_000),
+        "audio_buffer_ms": (0, 60_000),
+        "video_buffer_ms": (0, 60_000),
+    }
+
+    @classmethod
+    def clean_telemetry(cls, telemetry: Any) -> dict[str, float]:
+        if not isinstance(telemetry, dict):
+            return {}
+        out: dict[str, float] = {}
+        for key, (lo, hi) in cls.TELEMETRY_FIELDS.items():
+            value = telemetry.get(key)
+            # a bool is an int to python: not a number here
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            if value != value or value in (float("inf"), float("-inf")):
+                continue
+            value = min(hi, max(lo, value))
+            out[key] = int(value) if isinstance(value, int) else round(float(value), 2)
+        return out
+
     def update_telemetry(self, session_id: str, telemetry: dict[str, Any]) -> dict[str, Any]:
         sess = self.get_session(session_id)
         if sess is None:
             raise ValueError("session not found")
-        merged = {**sess["telemetry"], **telemetry}
+        telemetry = self.clean_telemetry(telemetry)
+        stored = sess["telemetry"] if isinstance(sess["telemetry"], dict) else {}
+        # only the known fields carry over too (a row written before the allowlist)
+        merged = {**self.clean_telemetry(stored), **telemetry}
         # the host's side, beside the browser's: the HUD shows both, and the
         # log has them every few seconds for a game someone says runs slow
         host = self.host_stats(session_id)
@@ -1323,7 +1368,9 @@ class GamesSessionManager:
                     "rtt %s ms, loss %s%%, freezes %s, press to screen %s ms, sound buffered %s ms",
                     session_id[:8], host.get("emu_fps"), host.get("target_fps"), host.get("sent_fps"),
                     host.get("frames_skipped"), host.get("frame_ms"), host.get("readback_ms"),
-                    host.get("encode_ms"), host.get("renderer"), host.get("encoder"), host.get("bitrate_kbps"),
+                    # the host's own words, but kept to one short line in the log
+                    host.get("encode_ms"), _log_text(host.get("renderer")), _log_text(host.get("encoder")),
+                    host.get("bitrate_kbps"),
                     telemetry.get("fps"), telemetry.get("decode_ms"), telemetry.get("bitrate_kbps"),
                     telemetry.get("rtt_ms"), telemetry.get("packet_loss_pct"), telemetry.get("freeze_count"),
                     telemetry.get("input_latency_ms"), telemetry.get("audio_buffer_ms"),

@@ -46,6 +46,7 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -257,6 +258,102 @@ public:
 private:
     uint32_t rng_ = 0x9e3779b9u;
 };
+
+// test hook only: a link after the NACK responder (its loss NACK repairs, as
+// wifi's), with an optional bandwidth (a 400 kbps mobile link): packets wait
+// their turn on the wire and are dropped past `queue_ms_max` of queue. the
+// held ones go out from a worker thread at their time
+class LinkEmulator final : public rtc::MediaHandler {
+public:
+    std::atomic<int> loss_pct{0};
+    std::atomic<int> rate_kbps{0};
+    std::atomic<int> queue_ms_max{300};
+
+    ~LinkEmulator() override {
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            stop_ = true;
+        }
+        cv_.notify_all();
+        if (worker_.joinable()) worker_.join();
+    }
+
+    void outgoing(rtc::message_vector &messages, const rtc::message_callback &send) override {
+        const int pct = loss_pct.load();
+        const int kbps = rate_kbps.load();
+        std::lock_guard<std::mutex> lk(mu_);
+        if (pct <= 0 && kbps <= 0 && q_.empty()) return;
+        auto now = std::chrono::steady_clock::now();
+        rtc::message_vector keep;
+        for (auto &m : messages) {
+            if (m->type == rtc::Message::Control) {
+                keep.push_back(m);
+                continue;
+            }
+            rng_ = rng_ * 1664525u + 1013904223u;
+            if (pct > 0 && static_cast<int>((rng_ >> 8) % 100u) < pct) continue;
+            if (kbps <= 0 && q_.empty()) {
+                keep.push_back(m);
+                continue;
+            }
+            auto start = std::max(now, free_at_);
+            if (start - now > std::chrono::milliseconds(queue_ms_max.load())) {
+                dropped_++;
+                continue;
+            }
+            auto tx = std::chrono::microseconds(kbps > 0 ? static_cast<int64_t>(m->size()) * 8 * 1000 / kbps : 0);
+            free_at_ = start + tx;
+            q_.push_back({free_at_, m, send});
+        }
+        messages.swap(keep);
+        if (!q_.empty() && !worker_.joinable()) worker_ = std::thread([this]() { run(); });
+        cv_.notify_one();
+    }
+
+    // how long a packet sent now would wait on the link (ms)
+    double queue_ms() const {
+        std::lock_guard<std::mutex> lk(mu_);
+        auto wait = free_at_ - std::chrono::steady_clock::now();
+        return std::max(0.0, std::chrono::duration<double, std::milli>(wait).count());
+    }
+    uint64_t dropped() const { return dropped_.load(); }
+
+private:
+    struct Held {
+        std::chrono::steady_clock::time_point at;
+        rtc::message_ptr message;
+        rtc::message_callback send;
+    };
+
+    void run() {
+        std::unique_lock<std::mutex> lk(mu_);
+        while (!stop_) {
+            if (q_.empty()) {
+                cv_.wait(lk);
+                continue;
+            }
+            auto at = q_.front().at;
+            if (std::chrono::steady_clock::now() < at) {
+                cv_.wait_until(lk, at);
+                continue;
+            }
+            Held h = std::move(q_.front());
+            q_.pop_front();
+            lk.unlock();
+            if (h.send) h.send(h.message);
+            lk.lock();
+        }
+    }
+
+    mutable std::mutex mu_;
+    std::condition_variable cv_;
+    std::deque<Held> q_;
+    std::thread worker_;
+    bool stop_ = false;
+    std::chrono::steady_clock::time_point free_at_{};
+    std::atomic<uint64_t> dropped_{0};
+    uint32_t rng_ = 0x2545f491u;
+};
 #endif
 
 class WebRtcBridge {
@@ -265,7 +362,7 @@ public:
                                             const std::array<int16_t, 4> &axes,
                                             uint64_t seq, uint64_t epoch)>;
     // a receiver report off the data channel ({"type":"net",...})
-    using NetHandler = std::function<void(double loss_pct, double rtt_ms)>;
+    using NetHandler = std::function<void(double loss_pct, double rtt_ms, double recv_kbps)>;
 
     void set_input_handler(InputHandler fn) {
         std::lock_guard<std::mutex> lk(mu_);
@@ -289,6 +386,27 @@ public:
         (void)pct;
 #endif
     }
+    // test hook: the link after the NACK responder (repairable loss, a bandwidth)
+    void set_test_link(int loss_pct, int rate_kbps) {
+#ifdef SOULSYNC_WITH_WEBRTC
+        test_link_loss_.store(std::clamp(loss_pct, 0, 100));
+        test_link_kbps_.store(std::max(0, rate_kbps));
+        std::lock_guard<std::mutex> lk(mu_);
+        if (link_) link_->loss_pct.store(test_link_loss_.load());
+        if (shaper_) shaper_->rate_kbps.store(test_link_kbps_.load());
+#else
+        (void)loss_pct; (void)rate_kbps;
+#endif
+    }
+    // test hook: the emulated link's queue, which a real link's round trip would show
+    double test_link_queue_ms() const {
+#ifdef SOULSYNC_WITH_WEBRTC
+        std::lock_guard<std::mutex> lk(mu_);
+        return shaper_ ? shaper_->queue_ms() : 0.0;
+#else
+        return 0.0;
+#endif
+    }
 
     bool is_available() const {
 #ifdef SOULSYNC_WITH_WEBRTC
@@ -298,14 +416,18 @@ public:
 #endif
     }
 
+    // audio_sync false: the sound in a stream of its own (its own msid), so a
+    // receiver never holds the picture back to line the sound up (the Android
+    // app: its audio layer reports a fixed 75 ms guess to WebRTC's sync)
     json handle_offer(const std::string &sdp, const std::string &type,
-                      const json &ice_servers) {
+                      const json &ice_servers, bool audio_sync = true) {
 #ifndef SOULSYNC_WITH_WEBRTC
-        (void)sdp; (void)type; (void)ice_servers;
+        (void)sdp; (void)type; (void)ice_servers; (void)audio_sync;
         return {{"ok", false}, {"error", "built without libdatachannel WebRTC support"}};
 #else
         std::unique_lock<std::mutex> lk(mu_);
         close_locked();
+        audio_stream_id_ = audio_sync ? std::string(kStreamId) : std::string(kStreamId) + "-audio";
 
         rtc::Configuration cfg;
         if (ice_servers.is_array()) {
@@ -365,7 +487,9 @@ public:
                             std::lock_guard<std::mutex> hlk(mu_);
                             nh = net_handler_;
                         }
-                        if (nh) nh(parsed.value("loss_pct", 0.0), parsed.value("rtt_ms", 0.0));
+                        if (nh)
+                            nh(parsed.value("loss_pct", 0.0), parsed.value("rtt_ms", 0.0),
+                               parsed.value("recv_kbps", 0.0));
                         return;
                     }
                     int slot = parsed.value("slot", 1);
@@ -437,10 +561,20 @@ public:
                     loss->drop_pct.store(test_drop_pct_.load());
                     h264_pkt->addToChain(loss);
                 }
+                // test hook: a bandwidth with a queue, before the NACK responder: a
+                // packet dropped off a full queue is gone (on a real link its
+                // retransmission would wait behind the same traffic)
+                std::shared_ptr<LinkEmulator> shaper;
+                if (test_hooks()) {
+                    shaper = std::make_shared<LinkEmulator>();
+                    shaper->rate_kbps.store(test_link_kbps_.load());
+                    h264_pkt->addToChain(shaper);
+                }
                 h264_pkt->addToChain(std::make_shared<rtc::RtcpNackResponder>());
                 // a receiver that lost what it can't recover asks for a keyframe
                 // (PLI / FIR): with intra refresh there's no periodic IDR to wait for
-                h264_pkt->addToChain(std::make_shared<rtc::PliHandler>([this]() {
+                std::shared_ptr<LinkEmulator> link;
+                auto pli = std::make_shared<rtc::PliHandler>([this]() {
                     pli_received_++;
                     std::function<void()> kf;
                     {
@@ -448,7 +582,13 @@ public:
                         kf = keyframe_handler_;
                     }
                     if (kf) kf();
-                }));
+                });
+                h264_pkt->addToChain(pli);
+                if (test_hooks()) {
+                    link = std::make_shared<LinkEmulator>();
+                    link->loss_pct.store(test_link_loss_.load());
+                    h264_pkt->addToChain(link);
+                }
                 track->setMediaHandler(h264_pkt);
                 // a new viewer starts on a keyframe, not the next refresh wave
                 track->onOpen([this]() {
@@ -469,6 +609,8 @@ public:
                 video_rtp_cfg_ = cfg;
                 video_sr_ = sr;
                 loss_ = loss;
+                link_ = link;
+                shaper_ = shaper;
                 playout_delay_ext_ = cfg->playoutDelayId != 0;
             } else if (desc.type() == "audio") {
                 int pt = 111;
@@ -480,7 +622,7 @@ public:
                     }
                 }
                 constexpr uint32_t kAudioSsrc = 4202;
-                desc.addSSRC(kAudioSsrc, std::string(kStreamCname), std::string(kStreamId), "audio");
+                desc.addSSRC(kAudioSsrc, std::string(kStreamCname), audio_stream_id_, "audio");
                 track->setDescription(desc);
                 auto cfg = std::make_shared<rtc::RtpPacketizationConfig>(
                     kAudioSsrc, kStreamCname, static_cast<uint8_t>(pt),
@@ -669,6 +811,8 @@ private:
         video_sr_.reset();
         audio_sr_.reset();
         loss_.reset();
+        link_.reset();
+        shaper_.reset();
         playout_delay_ext_ = false;
 #endif
     }
@@ -683,11 +827,16 @@ private:
     std::atomic<uint64_t> pli_received_{0};
     std::atomic<uint64_t> frame_acks_{0};
     std::atomic<int> test_drop_pct_{0};
+    std::atomic<int> test_link_loss_{0};
+    std::atomic<int> test_link_kbps_{0};
     bool playout_delay_ext_ = false;
+    std::string audio_stream_id_ = kStreamId;
 #ifdef SOULSYNC_WITH_WEBRTC
     std::shared_ptr<rtc::RtcpSrReporter> video_sr_;
     std::shared_ptr<rtc::RtcpSrReporter> audio_sr_;
     std::shared_ptr<LossInjector> loss_;
+    std::shared_ptr<LinkEmulator> link_;
+    std::shared_ptr<LinkEmulator> shaper_;
     std::chrono::steady_clock::time_point opened_at_{};
     std::chrono::steady_clock::time_point last_video_sr_{};
     std::chrono::steady_clock::time_point last_audio_sr_{};
@@ -724,7 +873,7 @@ public:
 #endif
         double aspect = display_aspect_ > 0.1 ? display_aspect_
                                                : static_cast<double>(src_w) / std::max(1u, src_h);
-        int h = profile_.scale_height & ~1;
+        int h = stream_height_locked() & ~1;
         int w = static_cast<int>(std::lround(h * aspect)) & ~1;
         return {static_cast<unsigned>(std::max(64, w)), static_cast<unsigned>(std::max(64, h))};
     }
@@ -749,7 +898,9 @@ public:
 
     // the next frame a keyframe: a receiver's PLI / FIR, a new viewer. at most
     // one per 300 ms (a receiver repeats its ask while the answer is on the way);
-    // `always` skips the limit (a spectator's first segment needs one)
+    // an ask inside that waits and is answered when it opens (encode_video
+    // polls), and any keyframe out answers it. `always` skips the limit (a
+    // spectator's first segment needs one)
     void request_keyframe(bool always = false) {
         {
             std::lock_guard<std::mutex> lk(key_mu_);
@@ -763,9 +914,18 @@ public:
         return key_gate_.requests();
     }
 
-    // the bitrate the rate controller wants (kbps); the encoder takes it on its next frame
+    // the bitrate the rate controller wants (kbps); the encoder takes it in
+    // steps (BitratePlan) on a coming frame, if it can change bitrate at all
     void set_target_bitrate(int kbps) { target_kbps_.store(kbps); }
     int bitrate_kbps() const { return applied_kbps_.load(); }
+    // AMF can't change bitrate on an open encoder, and QSV's change drains and
+    // resets it mid-stream (untested here): those keep the configured one
+    bool bitrate_fixed() const { return !bitrate_dynamic_.load(); }
+    int quality_level() const { return quality_level_.load(); }
+
+    // how far the emulation loop is behind its schedule (s), catching up: the
+    // sound is placed at the frame's scheduled time, not the wall clock
+    void set_owed_seconds(double owed) { owed_s_.store(std::max(0.0, owed)); }
 
     void set_hls_audio_enabled(bool enabled) {
         std::lock_guard<std::mutex> lk(mu_);
@@ -878,8 +1038,23 @@ private:
         }
 
         auto t0 = std::chrono::steady_clock::now();
+        const double now_s = std::chrono::duration<double>(t0.time_since_epoch()).count();
         smooth_ = smooth;
+        // a link too thin for the stream's height: a step down in height (a new
+        // encoder, which starts on a keyframe), and back up when it recovers.
+        // not while a spectator's HLS is cut (its segments are one size)
+        {
+            int level = quality_.update(applied_kbps_.load(), now_s);
+            if (level != quality_level_.load() && !hls_aac_enabled_.load()) {
+                quality_level_.store(level);
+                close_video_encoder_locked();
+            }
+        }
         if (!ensure_video_encoder_locked(width, height)) return;
+        // half rate at the lowest step: every other frame, by the frame's own time
+        if (quality_level_.load() >= 2 && last_pts_90k_ >= 0 &&
+            static_cast<int64_t>(std::llround(at * 90000.0)) - last_pts_90k_ < 90000 / stream_fps_locked() - 750)
+            return;
 
         av_frame_make_writable(yuv_frame_);
         if (enc_pix_fmt_ == src_fmt && static_cast<int>(width) == out_w_ && static_cast<int>(height) == out_h_ &&
@@ -910,21 +1085,28 @@ private:
         // a core's duplicate frames (a 30 fps game) never reached it, so the
         // picture's clock ran at half speed against the sound's, and a game
         // below full speed ran both clocks slow against real time
+        // the encoder's time base is the same 1/90000: the frame's own time, so
+        // HLS (which takes the encoder's timestamps) can't creep off the wall
+        // clock (a 1/fps count collided on a 60.0988 Hz core and was bumped +1,
+        // 1.6 ms a second). the encoder's rate control keeps `framerate`
         int64_t pts_90k = static_cast<int64_t>(std::llround(at * 90000.0));
         if (pts_90k <= last_pts_90k_) pts_90k = last_pts_90k_ + 1;
         last_pts_90k_ = pts_90k;
-        // the encoder's own count, in its 1/fps time base, on the same clock
-        int64_t enc_pts = static_cast<int64_t>(std::llround(at * std::max(1, profile_.stream_fps)));
-        if (enc_pts <= frame_index_ - 1) enc_pts = frame_index_;
-        yuv_frame_->pts = enc_pts;
-        frame_index_ = enc_pts + 1;
+        yuv_frame_->pts = pts_90k;
         (void)index;
 
         // a keyframe when asked for (PLI, a new viewer), and every
         // idr_interval while a spectator's HLS is being cut (segments start on
         // one); with intra refresh there are none otherwise
         const int kbps = target_kbps_.load();
-        if (kbps > 0 && kbps != applied_kbps_.load()) apply_bitrate_locked(kbps);
+        if (kbps > 0 && bitrate_dynamic_.load() && plan_) {
+            int next = plan_->update(kbps, now_s);
+            if (next > 0) apply_bitrate_locked(next);  // NVENC: this frame is an IDR
+        }
+        {
+            std::lock_guard<std::mutex> klk(key_mu_);
+            if (key_gate_.poll(now_s)) force_key_.store(true);  // an ask that waited for its window
+        }
         bool key = force_key_.exchange(false);
         if (intra_refresh_ && hls_aac_enabled_.load() && at - last_key_at_ >= profile_.idr_interval_seconds) key = true;
         yuv_frame_->pict_type = key ? AV_PICTURE_TYPE_I : AV_PICTURE_TYPE_NONE;
@@ -943,6 +1125,10 @@ private:
             if (vpkt_->flags & AV_PKT_FLAG_KEY) {
                 keyframes_sent_++;
                 last_key_at_ = at;
+                // any keyframe (a bitrate change's, HLS's) answers a waiting
+                // PLI and starts the gate's window: no second IDR right behind it
+                std::lock_guard<std::mutex> klk(key_mu_);
+                key_gate_.on_key(now_s);
             }
             note_frame_size(vpkt_->size, (vpkt_->flags & AV_PKT_FLAG_KEY) != 0);
             // Consumer 1: WebRTC RTP H.264 track (Annex-B start codes)
@@ -977,7 +1163,7 @@ private:
                         remux->pts = av_rescale_q(rel_pts, vcodec_ctx_->time_base,
                                                   hls_vstream_->time_base);
                         remux->dts = remux->pts;
-                        remux->duration = av_rescale_q(1, vcodec_ctx_->time_base,
+                        remux->duration = av_rescale_q(1, AVRational{1, std::max(1, profile_.stream_fps)},
                                                        hls_vstream_->time_base);
                         av_interleaved_write_frame(hls_ctx_, remux);
                         av_packet_free(&remux);
@@ -1004,6 +1190,9 @@ public:
         // Apply ±0.5% DRC sample-rate skew via libswresample compensation (§6).
         int sample_delta = static_cast<int>(std::llround((drc_ratio - 1.0) * kAudioOutRate));
         sample_delta = std::clamp(sample_delta, -240, 240);
+        // and the audio clock's servo (+-0.5%): the sound steered onto the
+        // wall clock a little at a time, instead of a gap or a dropped block
+        sample_delta = std::clamp(sample_delta + audio_clock_.servo_delta(), -480, 480);
         if (sample_delta != last_swr_delta_) {
             swr_set_compensation(swr_ctx_, sample_delta, kAudioOutRate);
             last_swr_delta_ = sample_delta;
@@ -1022,7 +1211,10 @@ public:
         // fell behind real time or was paused, instead of every packet after
         // arriving later than its timestamp and the receiver's buffer growing
         // to hide it; dropped when a core makes sound faster than real time
-        auto place = audio_clock_.place(out_samples, media_seconds(std::chrono::steady_clock::now()));
+        // at the frame's scheduled time: while the loop catches up a late frame,
+        // the wall clock runs ahead of the sound by what it still owes
+        auto place = audio_clock_.place(out_samples,
+                                        media_seconds(std::chrono::steady_clock::now()) - owed_s_.load());
         if (place.drop) return;
         if (place.gap > 0 || opus_fifo_.empty()) {
             opus_fifo_.clear();  // a part-packet before a gap: under 10 ms, let go
@@ -1143,11 +1335,11 @@ private:
             // (a PS2's 640x448 is 4:3 on a TV, not 10:7)
             double aspect = display_aspect_ > 0.1 ? display_aspect_
                                                    : static_cast<double>(src_w) / std::max(1u, src_h);
-            out_h_ = profile_.scale_height & ~1;
+            out_h_ = stream_height_locked() & ~1;
             out_w_ = static_cast<int>(std::lround(out_h_ * aspect)) & ~1;
         } else {
             // Integer pixel-art upscale keeping aspect ratio, even dimensions for YUV420P.
-            int factor = std::max(1, profile_.scale_height / std::max(1, static_cast<int>(src_h)));
+            int factor = std::max(1, stream_height_locked() / std::max(1, static_cast<int>(src_h)));
             out_w_ = (static_cast<int>(src_w) * factor) & ~1;
             out_h_ = (static_cast<int>(src_h) * factor) & ~1;
         }
@@ -1170,7 +1362,7 @@ private:
         };
         const Attempt candidates[] = {{"h264_nvenc", true}, {"h264_nvenc", false}, {"h264_amf", false},
                                       {"h264_qsv", false},  {"libx264", true},     {"libx264", false}};
-        const int fps = std::max(1, profile_.stream_fps);
+        const int fps = stream_fps_locked();
         const int kbps = applied_kbps_.load() > 0 ? applied_kbps_.load() : profile_.bitrate_kbps;
         for (const auto &attempt : candidates) {
             const char *name = attempt.name;
@@ -1184,8 +1376,8 @@ private:
             // the YUV itself, on the GPU; everything else gets YUV 4:2:0
             bool rgb_in = smooth_ && std::strcmp(name, "h264_nvenc") == 0;
             ctx->pix_fmt = rgb_in ? AV_PIX_FMT_BGR0 : AV_PIX_FMT_YUV420P;
-            ctx->time_base = AVRational{1, std::max(1, profile_.stream_fps)};
-            ctx->framerate = AVRational{std::max(1, profile_.stream_fps), 1};
+            ctx->time_base = AVRational{1, 90000};  // pts are the frame's own time
+            ctx->framerate = AVRational{fps, 1};
             ctx->bit_rate = static_cast<int64_t>(kbps) * 1000LL;
             // a one-frame buffer: no frame (a keyframe included) much past
             // bitrate/fps. NVENC's default was 2 s of it: a keyframe 4x the
@@ -1235,6 +1427,11 @@ private:
                 profile_.encoder_name = name;
                 intra_refresh_ = attempt.intra_refresh;
                 applied_kbps_.store(kbps);
+                // NVENC and x264 take a new bitrate on the open encoder (NVENC
+                // with an IDR: one change per 2 s at most, in ~25% steps)
+                bool nvenc = std::strcmp(name, "h264_nvenc") == 0;
+                bitrate_dynamic_.store(nvenc || std::strcmp(name, "libx264") == 0);
+                if (!plan_) plan_.emplace(profile_.bitrate_kbps, RateController::kFloorKbps, nvenc ? 2.0 : 0.0);
                 break;
             }
             av_dict_free(&opts);
@@ -1254,8 +1451,29 @@ private:
         return true;
     }
 
-    // a new bitrate from the rate controller, on the open encoder: NVENC,
-    // x264 and QSV take it on the next frame (NVENC with an IDR); AMF keeps its own
+    // the stream's height now: a step down while the link is thin (QualityStep)
+    int stream_height_locked() const {
+        int level = quality_level_.load();
+        if (level == 0) return profile_.scale_height;
+        if (level == 1) return std::max(240, (profile_.scale_height * 2 / 3) & ~1);
+        return std::max(240, (profile_.scale_height / 2) & ~1);
+    }
+
+    // the encoder's frame rate now: half at the lowest quality step
+    int stream_fps_locked() const {
+        int fps = std::max(1, profile_.stream_fps);
+        return quality_level_.load() >= 2 ? std::max(1, fps / 2) : fps;
+    }
+
+    // the encoder closed, to open again at a new size on the next frame
+    void close_video_encoder_locked() {
+        if (vcodec_ctx_) avcodec_free_context(&vcodec_ctx_);
+        if (yuv_frame_) av_frame_free(&yuv_frame_);
+        if (vpkt_) av_packet_free(&vpkt_);
+    }
+
+    // a new bitrate from the rate controller, on the open encoder: NVENC and
+    // x264 take it on the next frame (NVENC with an IDR); AMF and QSV never get here
     void apply_bitrate_locked(int kbps) {
         applied_kbps_.store(kbps);
         if (!vcodec_ctx_) return;
@@ -1367,8 +1585,11 @@ private:
         if (hls_dir_.empty() || !vcodec_ctx_) return;
         std::error_code ec;
         fs::create_directories(hls_dir_, ec);
-        std::string playlist = (fs::path(hls_dir_) / "index.m3u8").string();
-        std::string seg_pattern = (fs::path(hls_dir_) / "seg_%05d.m4s").string();
+        // forward slashes: on Windows fs::path joins with a backslash, and the
+        // HLS muxer puts init.mp4 in the playlist's dirname by the last '/':
+        // the folder above, where the server never looks (a spectator got 404)
+        std::string playlist = (fs::path(hls_dir_) / "index.m3u8").generic_string();
+        std::string seg_pattern = (fs::path(hls_dir_) / "seg_%05d.m4s").generic_string();
 
         if (avformat_alloc_output_context2(&hls_ctx_, nullptr, "hls", playlist.c_str()) < 0 || !hls_ctx_) {
             return;
@@ -1454,7 +1675,6 @@ private:
     std::atomic<uint64_t> box_dropped_{0};
     std::atomic<bool> encoder_run_{false};
     std::thread encoder_thread_;
-    int64_t frame_index_ = 0;
     int64_t last_pts_90k_ = -1;
     double box_time_ = 0.0;
     std::array<uint64_t, 4> box_seqs_{};
@@ -1486,6 +1706,11 @@ private:
     KeyframeGate key_gate_{0.3};
     std::atomic<int> target_kbps_{0};
     std::atomic<int> applied_kbps_{0};
+    std::atomic<bool> bitrate_dynamic_{true};
+    std::optional<BitratePlan> plan_;
+    QualityStep quality_;
+    std::atomic<int> quality_level_{0};
+    std::atomic<double> owed_s_{0.0};
     std::atomic<uint64_t> keyframes_sent_{0};
     mutable std::mutex size_mu_;
     std::chrono::steady_clock::time_point size_window_{};
@@ -1511,16 +1736,25 @@ public:
             apply_input(slot, buttons, axes, seq, epoch);
         });
         webrtc_.set_keyframe_handler([this]() { media_.request_keyframe(); });
-        webrtc_.set_net_handler([this](double loss_pct, double rtt_ms) { on_net_report(loss_pct, rtt_ms); });
+        webrtc_.set_net_handler([this](double loss_pct, double rtt_ms, double recv_kbps) {
+            on_net_report(loss_pct, rtt_ms, recv_kbps);
+        });
     }
 
     // the client's once-a-second report: the bitrate follows it, under the ceiling
-    void on_net_report(double loss_pct, double rtt_ms) {
+    void on_net_report(double loss_pct, double rtt_ms, double recv_kbps = 0.0) {
         std::lock_guard<std::mutex> lk(rate_mu_);
         double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        if (WebRtcBridge::test_hooks()) {
+            // the emulated link's queue shows in a real link's round trip; and
+            // wifi's spikes: one report in six 150 ms up
+            // and a real path's own 20 ms (localhost's ICE round trip reads 0: unknown)
+            rtt_ms += 20.0 + webrtc_.test_link_queue_ms();
+            if (test_rtt_spikes_.load() && (++test_reports_ % 6) == 0) rtt_ms += 150.0;
+        }
         net_loss_pct_ = loss_pct;
         net_rtt_ms_ = rtt_ms;
-        int next = rate_.on_report(loss_pct, rtt_ms, now);
+        int next = rate_.on_report(loss_pct, rtt_ms, now, recv_kbps);
         if (next > 0) media_.set_target_bitrate(next);
     }
 
@@ -1543,7 +1777,14 @@ public:
         rate_.set_ceiling(encode_.bitrate_kbps);
     }
 
-    void set_test_network(int drop_pct) { webrtc_.set_test_drop_pct(drop_pct); }
+    // test hook: drop_pct is lost for good (before the NACK responder);
+    // link_loss_pct NACK repairs (wifi); link_kbps a bandwidth with a queue
+    // (a mobile link); rtt_spikes adds wifi's one-report round-trip spikes
+    void set_test_network(int drop_pct, int link_loss_pct, int link_kbps, bool rtt_spikes) {
+        webrtc_.set_test_drop_pct(drop_pct);
+        webrtc_.set_test_link(link_loss_pct, link_kbps);
+        test_rtt_spikes_.store(rtt_spikes);
+    }
 
     void set_option_overrides(const json &overrides) { options_.set_overrides(overrides); }
 
@@ -1762,8 +2003,8 @@ public:
     }
 
     json webrtc_offer_rpc(const std::string &sdp, const std::string &type,
-                          const json &ice_servers) {
-        return webrtc_.handle_offer(sdp, type, ice_servers);
+                          const json &ice_servers, bool audio_sync = true) {
+        return webrtc_.handle_offer(sdp, type, ice_servers, audio_sync);
     }
 
     json webrtc_ice_rpc(const std::string &candidate, const std::string &mid) {
@@ -1785,6 +2026,8 @@ public:
         {
             std::lock_guard<std::mutex> lk(rate_mu_);
             rate = {{"target_kbps", media_.bitrate_kbps()}, {"ceiling_kbps", rate_.ceiling()},
+                    {"controller_kbps", rate_.target()}, {"last_good_kbps", rate_.last_good()},
+                    {"fixed", media_.bitrate_fixed()}, {"quality_level", media_.quality_level()},
                     {"cuts", rate_.cuts()}, {"raises", rate_.raises()},
                     {"client_loss_pct", net_loss_pct_}, {"client_rtt_ms", net_rtt_ms_}};
         }
@@ -2050,7 +2293,12 @@ private:
             // the first viewer lets it go: the boot intro is theirs to see
             if (awaiting_viewer_.load() && webrtc_.connected()) awaiting_viewer_.store(false);
             bool holding = awaiting_viewer_.load() || paused_.load() || !emulate_;
-            if (!holding) step_one_frame();
+            if (!holding) {
+                // behind schedule (catching up a late frame): the sound goes at
+                // the frame's own time, so the catch-up never jumps or clicks
+                media_.set_owed_seconds(std::chrono::duration<double>(clock::now() - next_tick).count());
+                step_one_frame();
+            }
 
             next_tick += std::chrono::microseconds(frame_period_us_.load());
             auto now = clock::now();
@@ -2430,7 +2678,7 @@ private:
     // the clients time press-to-screen with)
     void snapshot_input() {
         std::lock_guard<std::mutex> lk(input_mu_);
-        frame_slots_ = slots_;
+        frame_input_.store(FrameInput{slots_});
         for (size_t i = 0; i < 4; ++i) frame_seqs_[i] = slots_[i].bound ? slots_[i].last_seq : 0;
     }
 
@@ -2440,8 +2688,10 @@ private:
 
     static int16_t s_input_state_cb(unsigned port, unsigned device, unsigned index, unsigned id) {
         auto *self = active_instance_;
-        if (!self || port >= 4 || self->tick_force_zero_input_) return 0;
-        const auto &st = self->frame_slots_[port];
+        if (!self || port >= 4 || self->tick_force_zero_input_.load(std::memory_order_relaxed)) return 0;
+        // a threaded core reads from its own thread: a whole snapshot, never half of one
+        const FrameInput snap = self->frame_input_.load();
+        const auto &st = snap.slots[port];
         if (!st.bound) return 0;
         if (device == RETRO_DEVICE_JOYPAD) {
             if (id == RETRO_DEVICE_ID_JOYPAD_MASK) return static_cast<int16_t>(st.buttons_mask & 0xFFFFu);
@@ -2518,17 +2768,23 @@ private:
     bool emulate_ = true;
     std::atomic<int64_t> frame_period_us_{16667};
     std::atomic<bool> pending_zero_frame_{false};
-    bool tick_force_zero_input_ = false;
+    std::atomic<bool> tick_force_zero_input_{false};
     bool suppress_av_ = false;
     std::vector<uint8_t> ra_buf_;
 
     std::array<SlotInputState, 4> slots_{};
-    std::array<SlotInputState, 4> frame_slots_{};  // the emulation thread's copy for this frame
+    // the emulation thread's copy for this frame, read from any thread
+    struct FrameInput {
+        std::array<SlotInputState, 4> slots{};
+    };
+    SeqLock<FrameInput> frame_input_;
     std::array<uint64_t, 4> frame_seqs_{};
     mutable std::mutex rate_mu_;
     RateController rate_{8000};
     double net_loss_pct_ = 0.0;
     double net_rtt_ms_ = 0.0;
+    std::atomic<bool> test_rtt_spikes_{false};
+    uint64_t test_reports_ = 0;
     DynamicRateControl drc_{};
     EncodeProfile encode_{};
     WebRtcBridge webrtc_;
@@ -2698,7 +2954,8 @@ int main(int argc, char **argv) {
             std::cout << session.stats_json().dump() << std::endl;
         } else if (cmd == "test_network" && soulsync::WebRtcBridge::test_hooks()) {
             // test hook only: a share of the video packets dropped, as a lossy network would
-            session.set_test_network(req.value("drop_pct", 0));
+            session.set_test_network(req.value("drop_pct", 0), req.value("link_loss_pct", 0),
+                                     req.value("link_kbps", 0), req.value("rtt_spikes", false));
             std::cout << json({{"ok", true}, {"drop_pct", req.value("drop_pct", 0)}}).dump() << std::endl;
         } else if (cmd == "swap_disc") {
             bool ok = session.swap_disc(req.value("disc_index", 0u));
@@ -2726,7 +2983,8 @@ int main(int argc, char **argv) {
         } else if (cmd == "webrtc_offer") {
             json ice = req.contains("ice_servers") ? req["ice_servers"] : json::array();
             std::cout << session.webrtc_offer_rpc(
-                req.value("sdp", ""), req.value("type", "offer"), ice).dump() << std::endl;
+                req.value("sdp", ""), req.value("type", "offer"), ice,
+                req.value("audio_sync", true)).dump() << std::endl;
         } else if (cmd == "webrtc_ice") {
             std::cout << session.webrtc_ice_rpc(
                 req.value("candidate", ""), req.value("mid", "")).dump() << std::endl;

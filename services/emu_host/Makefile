@@ -83,7 +83,7 @@ test: $(UNIT_TEST)
 	./$(UNIT_TEST)
 
 $(UNIT_TEST): tests/stream_control_test.cpp src/stream_control.hpp
-	$(CXX) -std=c++17 -O1 -Wall -Wextra -o $@ tests/stream_control_test.cpp
+	$(CXX) -std=c++17 -O1 -Wall -Wextra -pthread -o $@ tests/stream_control_test.cpp
 
 clean:
 	rm -f $(TARGET) $(TEST_CORE) $(UNIT_TEST)

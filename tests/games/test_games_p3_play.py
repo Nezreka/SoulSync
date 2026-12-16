@@ -305,6 +305,20 @@ def test_webrtc_signaling_and_hls_segment_serving(
     assert sim_offer.status_code == 503
     assert sim_offer.get_json()["simulated"] is True
 
+    # the Android app's sound in a stream of its own: the ask reaches the host
+    seen = {}
+    real = host.negotiate_webrtc_offer
+
+    def spy(sdp, sdp_type="offer", ice_servers=None, audio_sync=True):
+        seen["audio_sync"] = audio_sync
+        return real(sdp, sdp_type, ice_servers=ice_servers, audio_sync=audio_sync)
+
+    monkeypatch.setattr(host, "negotiate_webrtc_offer", spy)
+    client.post(f"/api/games/sessions/{sid}/webrtc/offer", json={"sdp": "v=0\r\n", "audio_sync": False})
+    assert seen["audio_sync"] is False
+    client.post(f"/api/games/sessions/{sid}/webrtc/offer", json={"sdp": "v=0\r\n"})
+    assert seen["audio_sync"] is True
+
     ice = client.post(
         f"/api/games/sessions/{sid}/webrtc/ice",
         json={"candidate": "candidate:1 1 UDP 1 127.0.0.1 9 typ host", "sdpMid": "0"},

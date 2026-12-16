@@ -1027,6 +1027,8 @@ export interface GameHostStats {
   /** the bitrate the host sends at now (it drops under loss), and its ceiling */
   bitrate_kbps?: number | null;
   bitrate_ceiling_kbps?: number | null;
+  /** an encoder that can't change bitrate while open (AMF, QSV): it stays at the ceiling */
+  bitrate_fixed?: boolean | null;
   /** keyframes sent (only when asked for, with intra refresh), and the last one's size */
   keyframes_sent?: number | null;
   keyframe_kb?: number | null;

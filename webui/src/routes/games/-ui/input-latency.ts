@@ -89,19 +89,16 @@ function trim(m: Map<number, unknown>) {
 
 /**
  * the share of packets lost between two inbound-rtp samples (%), for the
- * host's bitrate. a packet NACK brought back isn't counted lost, but asking
- * for it again is the same sign of a full link: the larger of the two counts
+ * host's bitrate: what NACK couldn't bring back. nackCount isn't loss (it
+ * counts NACK messages, each naming any number of packets, and a repaired
+ * packet cost the picture nothing): wifi's everyday loss mustn't cut the bitrate
  */
 export function intervalLossPct(
-  prev: { packetsLost?: number; packetsReceived?: number; nackCount?: number } | null,
-  cur: { packetsLost?: number; packetsReceived?: number; nackCount?: number },
+  prev: { packetsLost?: number; packetsReceived?: number } | null,
+  cur: { packetsLost?: number; packetsReceived?: number },
 ): number {
   if (!prev) return 0;
-  const lost = Math.max(
-    0,
-    (cur.packetsLost ?? 0) - (prev.packetsLost ?? 0),
-    (cur.nackCount ?? 0) - (prev.nackCount ?? 0),
-  );
+  const lost = Math.max(0, (cur.packetsLost ?? 0) - (prev.packetsLost ?? 0));
   const recv = Math.max(0, (cur.packetsReceived ?? 0) - (prev.packetsReceived ?? 0));
   return lost + recv > 0 ? Math.round((lost / (lost + recv)) * 1000) / 10 : 0;
 }
