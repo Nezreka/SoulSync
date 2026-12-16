@@ -110,7 +110,9 @@ export async function searchSlotMoveCandidates(
   );
   if (payload.success === false) throw new Error(payload.error || 'Search failed');
   return (payload.songs ?? []).filter(
-    (song) => (missingTrackId === undefined || Number(song.track_id) !== missingTrackId) && Boolean(song.file_path),
+    (song) =>
+      (missingTrackId === undefined || Number(song.track_id) !== missingTrackId) &&
+      Boolean(song.file_path),
   );
 }
 

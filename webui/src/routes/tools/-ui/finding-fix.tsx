@@ -17,8 +17,8 @@ import type { FindingPrompts } from './finding-prompts';
 
 import { findExactArtist, fixFinding, searchLibraryArtists } from '../-tools.api';
 import { findingFilePath, findingRowFixLabel } from '../-tools.core';
-import { previewSlotMove } from '../../library/-library-v2.slot-move';
 import { ReidentifyModal } from '../../artist-detail/-ui/reidentify-modal';
+import { previewSlotMove } from '../../library/-library-v2.slot-move';
 
 function toast(message: string, type = 'info') {
   window.showToast?.(message, type);
@@ -256,10 +256,16 @@ export function useFindingFix({
             title: 'Move Song',
             message: [
               `Move “${preview.source.title}” from “${preview.source.album_title}” to “${preview.target.album_title}”?`,
-              preview.path.new ? `Destination file path — ${preview.path.new}` : preview.path.reason,
-              preview.tags.changes.length ? `${preview.tags.changes.length} tag changes are planned.` : '',
-              preview.source_album_left_empty ? 'The emptied source release may leave the library.' : '',
-            ].filter(Boolean).join('\n\n'),
+              preview.path.new ? `Destination: ${preview.path.new}` : preview.path.reason,
+              preview.tags.changes.length
+                ? `${preview.tags.changes.length} tag changes are planned.`
+                : '',
+              preview.source_album_left_empty
+                ? 'The emptied source release may leave the library.'
+                : '',
+            ]
+              .filter(Boolean)
+              .join('\n\n'),
             confirmText: 'Move Song',
             destructive: true,
           });
