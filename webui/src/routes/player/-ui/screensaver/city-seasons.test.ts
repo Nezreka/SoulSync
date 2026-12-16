@@ -54,10 +54,13 @@ it('keeps the large town sheets out of regular sessions', () => {
       expect(playbackImages(scene)).not.toContain(f);
       const city = original.id === 'city';
       expect(playbackImages(scene, 'christmas').includes(f)).toBe(
-        city && ['northline.png', 'snowbank.png', 'parade.png', 'revelers.png'].includes(f),
+        city &&
+          ['northline.png', 'snowbank.png', 'snowline.png', 'parade.png', 'revelers.png'].includes(
+            f,
+          ),
       );
       expect(playbackImages(scene, 'halloween').includes(f)).toBe(
-        city && !['northline.png', 'snowbank.png'].includes(f),
+        city && !['northline.png', 'snowbank.png', 'snowline.png'].includes(f),
       );
     }
   }

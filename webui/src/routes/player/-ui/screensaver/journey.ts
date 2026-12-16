@@ -395,18 +395,25 @@ export class Journey {
       }
     }
     c.globalAlpha = 1;
-    for (let j = 0; j < 3; j++) {
-      const speed = 3 + j * 4;
-      const p = [-70, 980];
-      for (let u = -mod(t * speed, 24) - 24; u < w + 48; u += 24) {
-        const a = u + t * speed;
-        p.push(
-          u,
-          625 + j * 80 + Math.sin(a / 254 + j) * 77 + Math.sin(a / 77) * 29 + Math.sin(a / 18) * 7,
-        );
+    // Never project a second, faster hillside through the painted forest.
+    const ridge = this.art.get('ridge.png');
+    if (!ridge)
+      for (let j = 0; j < 3; j++) {
+        const speed = 3 + j * 4;
+        const p = [-70, 980];
+        for (let u = -mod(t * speed, 24) - 24; u < w + 48; u += 24) {
+          const a = u + t * speed;
+          p.push(
+            u,
+            625 +
+              j * 80 +
+              Math.sin(a / 254 + j) * 77 +
+              Math.sin(a / 77) * 29 +
+              Math.sin(a / 18) * 7,
+          );
+        }
+        this.path(['#60517b', '#443761', '#2b2848'][j], 0, ...p, w + 70, 980);
       }
-      this.path(['#60517b', '#443761', '#2b2848'][j], 0, ...p, w + 70, 980);
-    }
 
     const first = Math.floor(scroll / spacing),
       last = Math.floor((scroll + w) / spacing);
@@ -414,8 +421,7 @@ export class Journey {
     for (let j = 0; j < 2; j++) {
       const speed = j ? 8 : 4,
         span = j ? 1860 : 2340;
-      c.globalAlpha = j ? 0.56 : 0.35;
-      const ridge = this.art.get('ridge.png');
+      c.globalAlpha = j ? 1 : 0.88;
       if (!ridge) continue;
       for (let n = Math.floor((t * speed) / span); n * span - t * speed < w; n++) {
         const x = n * span - t * speed;
@@ -1350,6 +1356,37 @@ export class Journey {
     this.oval(8, -48, 10, 4, dark);
     c.restore();
   }
+  private winterSlope?: HTMLCanvasElement;
+  snowline(left: number, width: number, reverse: boolean) {
+    const img = this.art.get('snowline.png');
+    if (!img) return;
+    if (!this.winterSlope) {
+      const tile = document.createElement('canvas');
+      tile.width = img.width;
+      tile.height = 654;
+      const ctx = tile.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(img, 0, 0);
+      ctx.globalCompositeOperation = 'destination-in';
+      const taper = ctx.createLinearGradient(0, 0, tile.width, 0);
+      for (const [at, alpha] of [
+        [0, 0],
+        [0.047, 1],
+        [0.91, 1],
+        [1, 0],
+      ] as const)
+        taper.addColorStop(at, 'rgba(0,0,0,' + alpha + ')');
+      ctx.fillStyle = taper;
+      ctx.fillRect(0, 0, tile.width, tile.height);
+      this.winterSlope = tile;
+    }
+    const height = (width * this.winterSlope.height) / this.winterSlope.width;
+    this.c.save();
+    this.c.translate(left + (reverse ? width : 0), 954);
+    if (reverse) this.c.scale(-1, 1);
+    this.c.drawImage(this.winterSlope, 0, -height, width, height);
+    this.c.restore();
+  }
   private meadowEdge?: HTMLCanvasElement;
   private featherMeadow(img: HTMLImageElement) {
     if (this.meadowEdge) return this.meadowEdge;
@@ -1557,7 +1594,9 @@ export class Journey {
       c.save();
       c.translate(portal, track);
       c.scale(side, 1);
-      c.drawImage(tunnel, 245, 610, 1290, 360, 30, -2, 650, 218);
+      // The portal extends beyond the viaduct clip. Carry solid rock down
+      // to the verge under the full overhang, including the outer toe.
+      c.drawImage(tunnel, 245, 722, 1080, 248, 30, -2, 650, 225);
       c.save();
       c.beginPath();
       c.rect(0, -344, 680, 420);

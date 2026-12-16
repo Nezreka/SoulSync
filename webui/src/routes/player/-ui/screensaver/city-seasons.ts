@@ -378,15 +378,15 @@ function northline(j: Journey, x: number, w: number, t: number, mid: number) {
   c.restore();
   j.cutout('snowbank', [0, 367, 766, 309], 2160, 922, 844);
   for (const u of [1904, 2415]) j.glow(u, 693, 47, '#ffbf7080');
-  j.cutout('snowbank', fence, -1060, 960, 620);
+
   j.cutout('snowbank', fence, 5180, 960, 645);
-  j.cutout('landings', plan.landings[1], -1900, 963, 938);
+  j.snowline(-2480, 1870, false);
+  j.snowline(5210, 1210, true);
   j.cutout('landings', plan.landings[2], 6170, 960, 960);
   c.restore();
 }
 
 const winterStops: [number, number, number[]][] = [
-  [-1530, 813, [780, 681, 756, 300]],
   [-265, 740, [0, 700, 765, 279]],
   [550, 1010, [0, 0, 745, 351]],
   [3735, 970, [790, 0, 746, 351]],
@@ -410,7 +410,7 @@ export function holidayWoods(j: Journey, x: number, w: number) {
 }
 
 export function holidayTown(j: Journey, x: number, w: number, h: HolidayId, t: number) {
-  if (x > w + 2450 || x + 6480 < -220) return;
+  if (x > w + 2600 || x + 6480 < -330) return;
   const c = j.c,
     id = themes.indexOf(h);
   const center = x + 2160 - w / 2;
@@ -538,7 +538,7 @@ export function holidayTown(j: Journey, x: number, w: number, h: HolidayId, t: n
 }
 
 export function winterFlurries(j: Journey, x: number, w: number, t: number) {
-  const strength = Math.min(1, Math.max(0, (4290 + w / 2 - Math.abs(x + 2160 - w / 2)) / 1250));
+  const strength = Math.min(1, Math.max(0, (4130 + w / 2 - Math.abs(x + 2160 - w / 2)) / 1950));
   if (!strength) return;
   const c = j.c;
   c.save();

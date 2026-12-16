@@ -3490,7 +3490,7 @@ export function playbackScene(sc: SceneDef): SceneDef {
     sprites: sc.sprites.filter((sp) => sp.holiday),
   };
 }
-const winterArt = ['northline.png', 'snowbank.png'];
+const winterArt = ['northline.png', 'snowbank.png', 'snowline.png'];
 const fairArt = ['festival-streets.png', 'festive-gates.png', 'markets.png'];
 const guests = ['parade.png', 'revelers.png'];
 export const holidayStreets = [...winterArt, ...fairArt, ...guests];
