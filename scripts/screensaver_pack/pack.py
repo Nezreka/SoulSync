@@ -461,6 +461,8 @@ def main(argv):
     meta = json.loads((bake / 'raw' / 'bake.json').read_text())
     plan = json.loads((checkout / 'webui/static/screensaver/journey.json').read_text())
     pack = {
+        # the layout the apps read; they show their update note on another
+        'format': rp.PACK_FORMAT,
         'version': version,
         'tile': meta['tile'],
         'tiles': meta['tiles'],
