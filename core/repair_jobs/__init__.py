@@ -52,6 +52,7 @@ JOB_DATA_BASIS: dict[str, str] = {
     'album_catalogue_backfill': 'lib2',
     'album_completeness': 'lib2',
     'album_edition_review': 'lib2',
+    'misfiled_song_repair': 'lib2',
     'native_duplicate_detector': 'lib2',
     'audio_corruption_detector': 'lib2',
     'monitoring_list_reconcile': 'lib2',
@@ -134,6 +135,7 @@ JOB_LIBRARY_V2_EFFECTS: dict[str, frozenset[str]] = {
     'monitored_discography_refresh': frozenset({'discography', 'wanted'}),
     'album_catalogue_backfill': frozenset({'metadata', 'artwork', 'discography', 'wanted'}),
     'album_edition_review': frozenset({'observe', 'metadata', 'wanted'}),
+    'misfiled_song_repair': frozenset({'observe', 'metadata', 'tags', 'path', 'wanted'}),
     'album_completeness': frozenset({'metadata', 'artwork', 'discography', 'wanted'}),
     'native_duplicate_detector': frozenset({'observe', 'metadata', 'delete', 'wanted'}),
     'audio_corruption_detector': frozenset({'observe', 'delete', 'wanted'}),
@@ -191,6 +193,7 @@ JOB_LOCK_SCOPE: dict[str, str] = {
     # is there as it is, it does not stop the album being completed
     'album_completeness': 'none',
     'album_edition_review': 'match',
+    'misfiled_song_repair': 'match',
     # the files' original release date tags, through Re-tag
     'album_release_year_repair': 'tags',
     'album_tag_consistency': 'tags',
@@ -375,6 +378,7 @@ def get_all_jobs() -> dict[str, type[RepairJob]]:
 _JOB_MODULES = [
     'core.repair_jobs.native_duplicate_detector',
     'core.repair_jobs.album_edition_review',
+    'core.repair_jobs.misfiled_song_repair',
     'core.repair_jobs.track_number_repair',
     'core.repair_jobs.cache_evictor',
     'core.repair_jobs.orphan_file_detector',
