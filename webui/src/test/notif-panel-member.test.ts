@@ -159,6 +159,8 @@ describe('running now', () => {
           _notifState: { jobsOpen: true },
           _NOTIF_JOBS_SHOWN: 3,
           _musicActiveHTML: () => '<div>mine</div>',
+          _activityActiveHTML: () => '',
+          _activityWaitingHTML: () => '',
           _overlayActiveHTML: () => '<div>overlays</div>',
           _colSyncActiveHTML: () => '<div>collections</div>',
           _colArtActiveHTML: () => '<div>artwork</div>',
@@ -180,6 +182,7 @@ describe('running now', () => {
   it('a member asks the server for their own jobs only', () => {
     const asked: string[] = [];
     const seeders = [
+      '_seedActivityJobs',
       '_seedMusicAutomationTask',
       '_seedMusicDownloadTask',
       '_seedLastfmImportTask',
@@ -200,8 +203,10 @@ describe('running now', () => {
       return [...asked];
     };
     expect(run(true)).toEqual(expect.arrayContaining(seeders));
+    // the Activity list (#2769) is asked by both: the server scopes it
     expect(run(false).sort()).toEqual(
       [
+        '_seedActivityJobs',
         '_seedLastfmImportTask',
         '_seedListenbrainzImportTask',
         '_seedMusicAutomationTask',

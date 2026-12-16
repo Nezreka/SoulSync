@@ -48,6 +48,11 @@ _CHANGE_SYNC_MAX_ATTEMPTS = 3
 #: A claim older than this is treated as abandoned (process died mid-fix).
 _FIX_CLAIM_TIMEOUT_MINUTES = 30
 
+# repair_job_runs kept per job: the newest RUN_HISTORY_KEEP runs, and every
+# run from the last RUN_HISTORY_DAYS days
+RUN_HISTORY_KEEP = 100
+RUN_HISTORY_DAYS = 30
+
 # Consecutive transient LRCLib failures after which a background bulk
 # fix stops early instead of grinding through a whole lyrics backlog
 # against a service that is refusing (#1879; mirrors the Lyrics Filler
@@ -9273,6 +9278,17 @@ class RepairWorker:
                     WHERE id = ?
                 """, (duration, result.scanned, result.findings_created,
                       result.auto_fixed, result.errors, status, run_id))
+            # the table grew forever. keep each job's newest 100 runs and
+            # every run from the last 30 days; the scheduler reads only the
+            # latest run of a job, which is always kept
+            cursor.execute("""
+                DELETE FROM repair_job_runs
+                WHERE job_id = ?
+                  AND started_at < datetime('now', ?)
+                  AND id NOT IN (
+                    SELECT id FROM repair_job_runs WHERE job_id = ?
+                    ORDER BY id DESC LIMIT ?)
+            """, (job_id, f"-{RUN_HISTORY_DAYS} days", job_id, RUN_HISTORY_KEEP))
             conn.commit()
         except Exception as e:
             logger.debug("Error recording job finish: %s", e)

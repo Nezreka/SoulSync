@@ -268,6 +268,21 @@ def _sweep(prefix: str, keep_seconds: float, but: Optional[str] = None) -> None:
 _lock = threading.Lock()
 _export: Dict[str, Any] = {}
 
+#: told once a download is done being prepared (ready, failed or cancelled),
+#: with its status: the Activity view keeps it in its history (#2769). set at
+#: startup; it must return at once (the activity recorder queues the write)
+on_export_finished: Optional[Callable[[Dict[str, Any]], None]] = None
+
+
+def _tell_finished(st: Optional[Dict[str, Any]]) -> None:
+    hook = on_export_finished
+    if hook is None or not st:
+        return
+    try:
+        hook({**st, "finished": time.time()})
+    except Exception:  # noqa: BLE001 - history is a nicety, the download is not
+        logger.debug("backup download finish hook failed", exc_info=True)
+
 
 def _public_export() -> Optional[Dict[str, Any]]:
     if not _export:
@@ -395,15 +410,19 @@ def _prepare(job_id: str, folder: str, dbs: List[Tuple[str, str]], include_key: 
                            key=key if include_key else None, key_fingerprint=key_fingerprint(key),
                            encrypted_settings=len(tokens), key_needed=bool(tokens) and not (include_key and key),
                            size=sum(os.path.getsize(f["src"]) for f in files))
+            ready = _public_export()
+        _tell_finished(ready)
     except _Cancelled:
         # its own copies go, then it is gone: a new backup or download can start
         with _lock:
             mine = _export.get("id") == job_id
+            before = _public_export() if mine else None
         _remove_tree(folder)
         if mine:
             with _lock:
                 if _export.get("id") == job_id:
                     _export.clear()
+            _tell_finished({**before, "state": "cancelled"} if before else None)
         logger.info("backup download cancelled while it was being prepared")
     except BundleError as e:
         _fail_export(job_id, str(e))
@@ -429,9 +448,12 @@ def _fail_export(job_id: str, message: str) -> None:
         folder = _export.get("dir")
     if folder:
         _remove_tree(folder)
+    failed = None
     with _lock:
         if _export.get("id") == job_id:
             _export.update(state="failed", error=message, files=[], dir=None)
+            failed = _public_export()
+    _tell_finished(failed)
 
 
 class _Pipe:

@@ -337,13 +337,15 @@ Stats and bands update in real time over WebSocket — no page refresh needed. F
             body: `
 ## The bell
 
-The bell sits bottom right on every page. The red count is notes you have not seen; the small count under it is downloads in flight; a ring turns round it while a long job runs.
+The bell sits bottom right on every page. The red count is notes you have not seen; the small count under it is downloads in flight; a ring turns round it while a long job runs, and pointing at it says how many are running.
 
 ## The panel
 
 - **Health** — a pill in the header counts what is down, what is a warning and what is fine. Click it for **System health**: one row per check, the worst first, with the facts of a healthy check as small labels. The **storage checks** really write, flush, read back, rename and delete a small hidden file in each music folder, and time it, so a network share that accepts writes but can't rename, or a slow or sleeping mount, shows up. They also say whether finished downloads move into the library instantly (one drive) or get copied (two drives: slower, and room for both while it runs).
 - **Filters** — **All**, **Problems**, **Warnings**, **Done** and **Info**, each with how many it holds. A kind with nothing in it is not offered.
-- **Running now** — a row for every long job (scans, automations, sync, imports, overlays) with its progress and a link to its page. Three show; the rest fold under "and N more running".
+- **Running now** — a row for every long job (scans, automations, sync, imports, overlays, games indexing and catalog syncs, the backup download) with its progress and a link to its page. Three show; the rest fold under "and N more running". **See all** opens Activity.
+- **Needs you** — a job that is paused, or was stopped by a restart, with how long it ran. It waits for you to resume or cancel it in Activity; the bell does not ring for it.
+- **Activity** — the list button in the header opens Activity (below). Its label says how many jobs are running.
 - **New** — notes that arrived since you last closed the panel, marked with a dot. They stay new until you close it, then move under **Earlier today**, **Yesterday** or **Older**.
 - **A note** — a file path is cut to the file's name in the sentence, with the whole path on its own line and **Copy path**. Three or more notes in a row that say the same thing about different things fold into one with "and N more like this". Point at a note to dismiss it.
 - **Footer** — downloads in flight (click for the download manager), uptime and memory.
@@ -355,6 +357,18 @@ The bell sits bottom right on every page. The red count is notes you have not se
 The panel is everyone's, but what the server is doing is the admin's. A member's panel holds their own notes, their own downloads, their own automations and their listening imports. Health, the footer (downloads across the server, uptime, memory), library scans, repair jobs, the wishlist run and the video jobs are not there, and the server refuses those feeds to a member too.
 
 The dashboards follow the same line. A member's hero shows the size of their own library, and under it a **Browse library** button when they may open the Library page (and **Repair** when an admin gave them Tools). The media server's name and state, when it was last scanned, the database's size, the disk the video library takes, the scans, **Review downloads**, **Poster manager** and the alerts band (a server down, a Spotify ban) are the admin's. So is the **Spotify Rate Limited** window and the toasts around it: a member's searches fall back on their own, there is nothing for them to do about it.
+
+## Activity
+
+One place for every long job SoulSync runs, whichever page started it: indexing a games collection, syncing game catalogs, automations, library maintenance, downloads, library scans, the library upgrade, the video jobs (collection sync, artwork, cleanup, bulk edits, poster overlays) and the backup download. Open it from the bell: the list button in the header, or **See all** under Running now.
+
+- **Running** — each job with what it is (its type), its collection or library, its state (running, queued, stopping), what it is doing now, when it started, how long it has run and how far along it is when it can say. **Open** goes to its page. Paused jobs and jobs stopped by a restart sit under **Needs you**, with how long they ran.
+- **Recent** — what finished, failed or was cancelled in the last 7 days, with its summary (what it found, what went wrong). An automation shows its last run. Pick a kind of job to see only those. The server's own scheduled automations (like Clean Completed Downloads, every few minutes) are left out until an admin turns on **Show system**.
+- **Pause, Resume, Cancel** — only on a job that can take them right now (a games index pauses at the next file and resumes from where it stopped; library maintenance, overlays and the backup download cancel), and only for whoever may change it. Cancel asks first.
+
+Leaving a page, refreshing or opening another tab never loses a job or starts it again: Activity reads each job from the part of SoulSync that runs it. A refresh with Activity open opens it again. A games index cut off by a restart waits there, stopped by a restart, until you resume or cancel it.
+
+A member sees their own jobs (their automations, their downloads); the server's jobs and their controls are the admin's.
 
 ## Toasts
 

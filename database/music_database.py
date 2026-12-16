@@ -2067,6 +2067,10 @@ class MusicDatabase:
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_arh_automation_id ON automation_run_history(automation_id)")
             # the automations page's Activity view reads a window of days
             cursor.execute("CREATE INDEX IF NOT EXISTS idx_arh_started_at ON automation_run_history(started_at)")
+            # the Activity view (#2769) reads each automation's latest run:
+            # one seek per automation, newest first
+            cursor.execute("CREATE INDEX IF NOT EXISTS idx_arh_automation_started "
+                           "ON automation_run_history(automation_id, started_at)")
 
             # every outgoing note, kept until it lands (core/notify/outbox.py)
             from core.notify.outbox import ensure_schema as _ensure_outbox_schema
@@ -10045,6 +10049,10 @@ class MusicDatabase:
                     "ALTER TABLE repair_findings ADD COLUMN fix_claimed_at TIMESTAMP")
                 logger.info("Added fix_claimed_at column to repair_findings")
 
+            # the run history (Tools, and the Activity view, #2769) reads
+            # newest first across every job
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_rjr_started ON repair_job_runs (started_at)")
             cursor.execute("PRAGMA table_info(repair_job_runs)")
             run_cols = {c[1] for c in cursor.fetchall()}
             if 'error_text' not in run_cols:

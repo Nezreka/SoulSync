@@ -1,0 +1,210 @@
+/* the Activity drawer's job rows (#2769). the frame is the Server Activity
+   drawer's (drawer.module.css); tokens only, as the css budget wants. */
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-a08);
+  border-radius: var(--radius-lg);
+  background: var(--elev-a03);
+}
+
+.row[data-state='failed'] {
+  border-color: rgba(var(--danger-rgb), 0.28);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.type {
+  color: var(--fg-a45);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.state {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--fg-a70);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.state i {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-circle);
+  background: var(--elev-a30);
+}
+
+.state[data-state='running'] i,
+.state[data-state='cancelling'] i {
+  background: var(--success);
+  box-shadow: 0 0 0 3px rgba(var(--success-rgb), 0.16);
+}
+
+.state[data-state='paused'] i,
+.state[data-state='interrupted'] i,
+.state[data-state='queued'] i {
+  background: var(--warning);
+}
+
+.state[data-state='failed'] i {
+  background: var(--danger);
+}
+
+.title {
+  color: var(--sa-text);
+  font-size: 14.5px;
+  font-weight: 650;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.scope {
+  color: var(--fg-a45);
+  font-weight: 500;
+}
+
+.phase,
+.facts {
+  color: var(--fg-a45);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.phase {
+  color: var(--fg-a70);
+}
+
+.summary {
+  color: var(--fg-a70);
+  font-size: 12.5px;
+}
+
+.error {
+  color: var(--danger-light);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
+.bar {
+  position: relative;
+  height: 5px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: var(--elev-a08);
+}
+
+.bar span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: inherit;
+  background: rgba(var(--accent-rgb), 0.9);
+  transition: width var(--dur-slow) var(--ease-standard);
+}
+
+.bar[data-indeterminate] span {
+  width: 30%;
+  animation: sweep 1.6s var(--ease-standard) infinite;
+}
+
+@keyframes sweep {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(340%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar[data-indeterminate] span {
+    animation: none;
+  }
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.chip {
+  all: unset;
+  padding: 5px 11px;
+  border: 1px solid var(--line-a09);
+  border-radius: var(--radius-pill);
+  color: var(--fg-a70);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.chip:hover {
+  background: var(--elev-a05);
+}
+
+.chip[aria-pressed='true'] {
+  border-color: rgba(var(--accent-rgb), 0.5);
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--sa-text);
+}
+
+.chip:focus-visible {
+  outline: 2px solid rgba(var(--accent-rgb), 0.85);
+  outline-offset: 2px;
+}
+
+.notice {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(var(--danger-rgb), 0.28);
+  border-radius: var(--radius-md);
+  background: rgba(var(--danger-rgb), 0.1);
+  color: var(--danger-light);
+  font-size: 12.5px;
+}
+
+/* "Needs you": the paused and interrupted jobs, under the running ones */
+.waiting {
+  margin-top: 18px;
+}
+
+.waiting:first-child {
+  margin-top: 0;
+}
+
+.section {
+  margin: 0 0 10px;
+  color: var(--fg-a70);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}

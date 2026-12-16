@@ -703,6 +703,17 @@ declare global {
       wantsLive: () => boolean;
       push: (payload: unknown) => void;
     };
+    /** the Activity drawer, running jobs and recent history (features/activity, #2769) */
+    SoulSyncJobs?: {
+      open: (tab?: string) => void;
+      close: () => void;
+      toggle: () => void;
+      isOpen: () => boolean;
+    };
+    /** the bell's side of the Activity view (static/downloads.js): it hears every count */
+    SoulSyncJobsBell?: {
+      saw: (payload: { running?: number; active?: unknown[] }) => void;
+    };
     SoulSyncActivitySocket?: {
       isConnected: () => boolean;
       subscribe: () => void;
