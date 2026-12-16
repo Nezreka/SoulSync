@@ -55,9 +55,14 @@ it('keeps the large town sheets out of regular sessions', () => {
       const city = original.id === 'city';
       expect(playbackImages(scene, 'christmas').includes(f)).toBe(
         city &&
-          ['northline.png', 'snowbank.png', 'snowline.png', 'parade.png', 'revelers.png'].includes(
-            f,
-          ),
+          [
+            'northline.png',
+            'snowbank.png',
+            'snowline.png',
+            'parade.png',
+            'revelers.png',
+            'trimmings.png',
+          ].includes(f),
       );
       expect(playbackImages(scene, 'halloween').includes(f)).toBe(
         city && !['northline.png', 'snowbank.png', 'snowline.png'].includes(f),
@@ -77,6 +82,7 @@ it('renders all four squares and clips the extra snowfall to the winter district
     { get: (target, key) => Reflect.get(target, key) ?? noop },
   ) as unknown as CanvasRenderingContext2D;
   const j = new Journey(ctx, new Map(), 4);
+  expect(plan.art).toContain('verges.png');
   const art = new Set<string>();
   j.cutout = (name) => {
     art.add(name);
@@ -85,6 +91,7 @@ it('renders all four squares and clips the extra snowfall to the winter district
     art.clear();
     holidayTown(j, -1200, 1920, h, 753);
     expect(art.has('markets')).toBe(h !== 'christmas');
+    expect(art.has('verges')).toBe(h !== 'christmas');
     expect(art.has('northline')).toBe(h === 'christmas');
     expect(art.has('snowbank')).toBe(h === 'christmas');
     expect(art.has('revelers')).toBe(true);

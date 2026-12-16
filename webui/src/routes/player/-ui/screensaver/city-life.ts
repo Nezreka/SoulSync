@@ -223,7 +223,8 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       }
       break;
     case 2: // Creek and fruit stand below the first orchard.
-      j.cutout('landings', plan.landings[1], 1414, 960, 1680);
+      j.cutout('landings', plan.landings[1], 1510, 960, 1480);
+      j.cutout('verges', [625, 710, 629, 486], 806, 952, 505);
       j.cutout('greenways', plan.greenways[1], 650, 950, 1550);
       ripple(825, 925, 95);
       j.cutout('waysides', plan.waysides[1], 1548, 948, 1030);
@@ -243,7 +244,8 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       smoke(1748, 493);
       break;
     case 3: // Passengers wait as the yard signal changes.
-      j.cutout('greenways', plan.greenways[1], 1060, 940, 2460);
+      j.cutout('greenways', plan.greenways[1], 1060, 955, 2460);
+      j.cutout('verges', [625, 710, 629, 486], 1095, 952, 698);
       j.cutout('landings', plan.landings[2], 1620, 949, 1240);
       j.cutout('waysides', plan.waysides[2], 569, 950, 1180);
       j.cutout('promenade', plan.promenade[3], -30, 951, 376);
@@ -255,7 +257,8 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       ripple(2050, 926, 102);
       break;
     case 4: // Wharf at the end of the freight line.
-      j.cutout('greenways', plan.greenways[1], 562, 938, 1450);
+      j.cutout('greenways', plan.greenways[1], 562, 954, 1450);
+      j.cutout('verges', [625, 710, 629, 486], 124, 951, 501);
       j.cutout('waysides', plan.waysides[3], 442, 948, 936);
       j.cutout('landings', plan.landings[3], 1500, 947, 1280);
       j.cutout('promenade', plan.promenade[4], 921, 950, 177);

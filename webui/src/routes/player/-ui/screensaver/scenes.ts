@@ -3492,7 +3492,7 @@ export function playbackScene(sc: SceneDef): SceneDef {
 }
 const winterArt = ['northline.png', 'snowbank.png', 'snowline.png'];
 const fairArt = ['festival-streets.png', 'festive-gates.png', 'markets.png'];
-const guests = ['parade.png', 'revelers.png'];
+const guests = ['parade.png', 'revelers.png', 'trimmings.png'];
 export const holidayStreets = [...winterArt, ...fairArt, ...guests];
 type Season = import('./holidays').HolidayId | null;
 export function seasonalArt(h: Season) {

@@ -488,14 +488,27 @@ export function holidayTown(j: Journey, x: number, w: number, h: HolidayId, t: n
       }
     }
   }
-  j.cutout('landings', plan.landings[1], -1390, 965, 1840);
+  // Let the meadow run past the district boundary before the first gate.
+  const grove = [
+    [0, 159, 618, 430],
+    [626, 161, 628, 428],
+    [0, 710, 620, 486],
+  ][id - 1];
+  j.cutout('greenways', plan.greenways[1], -1510, 952, 2220);
+  c.save();
+  c.translate(-1885, 0);
+  c.scale(-1, 1);
+  j.cutout('verges', grove, 0, 952, 746);
+  c.restore();
   j.cutout('greenways', plan.greenways[0], -473, 959, 1250);
   const row = [0, 311, 618, 943][id],
     gateHeight = [290, 286, 304, 293][id];
   j.cutout('festive-gates', [0, row, 621, gateHeight], -1100, 957, 895);
-  j.cutout('landings', plan.landings[2], 5960, 958, 1230);
+  j.cutout('greenways', plan.greenways[1], 5060, 955, 1760);
+  j.cutout('verges', [625, 710, 629, 486], 5540, 953, 686);
+  j.cutout('landings', plan.landings[2], 6020, 958, 1170);
   if (id !== 2) j.cutout('festive-gates', [628, row, 626, gateHeight], 4915, 958, 895);
-  else j.cutout('greenways', plan.greenways[0], 4980, 961, 1280);
+  else j.cutout('verges', grove, 4890, 950, 853);
   const y = [0, 257, 507, 749][id],
     height = [244, 235, 230, 261][id];
   for (const [u, col, size] of [
@@ -509,7 +522,7 @@ export function holidayTown(j: Journey, x: number, w: number, h: HolidayId, t: n
     j.cutout('markets', [col * 768, y, 768, height], u, 922, size);
     j.glow(u, 873, 85, accents[id] + '4b');
   }
-  for (const u of [-1750, 872, 3410, 4490]) {
+  for (const u of [872, 3410, 4490]) {
     j.cutout('seasons', [id * 314, 618, 314, 318], u, 951, 102);
   }
   if (id === 1) {

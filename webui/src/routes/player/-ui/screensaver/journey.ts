@@ -23,6 +23,7 @@ import {
   trim,
 } from './city-seasons';
 import { expedition } from './expeditions';
+import { SeasonalPaint, festiveRail } from './seasonal-paint';
 type Paint = string | CanvasGradient;
 const ink = '#100d29',
   gold = '#ffd58e',
@@ -250,6 +251,7 @@ export class Journey {
     readonly art: Map<string, HTMLImageElement>,
     readonly seed: number,
   ) {}
+  private seasonal = new SeasonalPaint();
   time = 0;
   holiday: HolidayId | null = null;
   title = '';
@@ -428,6 +430,22 @@ export class Journey {
         c.save();
         c.translate(x + (n % 2 ? span : 0), 953);
         if (n % 2) c.scale(-1, 1);
+        // The bottom sixth of ridge.png is transparent. Continue the
+        // forest floor to the curb without changing the mountain skyline.
+        if (j === 1) {
+          const height = (span * ridge.height) / ridge.width;
+          c.drawImage(
+            ridge,
+            32,
+            ridge.height * 0.75,
+            ridge.width - 64,
+            ridge.height * 0.075,
+            0,
+            -height * 0.25,
+            span + 0.5,
+            height * 0.25,
+          );
+        }
         c.drawImage(
           ridge,
           32,
@@ -963,7 +981,17 @@ export class Journey {
     if (!img) return;
     const [sx, sy, sw, sh] = rect;
     const h = (width * sh) / sw;
-    this.c.drawImage(img, sx, sy, sw, sh, x - width / 2, y - h, width, h);
+    this.c.drawImage(
+      this.seasonal.image(name, img, this.holiday, this.art.get('trimmings.png')),
+      sx,
+      sy,
+      sw,
+      sh,
+      x - width / 2,
+      y - h,
+      width,
+      h,
+    );
   }
   private waterfront(edge: number, w: number) {
     const image = this.art.get('quay.png');
@@ -1284,6 +1312,11 @@ export class Journey {
         this.box(x + i - 5, 904, 14, 3, '#847182');
       } else this.box(x + i + 15, 918, 1.8, 21, '#201932');
     }
+    const garland = this.holiday && this.art.get('trimmings.png');
+    if (garland && this.holiday)
+      for (let i = 600; i + 120 <= block - 580; i += 120) {
+        if (x + i >= -135 && x + i < w) festiveRail(this.c, this.holiday, garland, x + i);
+      }
     for (const start of [x + 780, x + 2460]) {
       const arch = (i: number) => 898 - 392 * Math.sin((Math.PI * i) / 36);
       const watch =
@@ -1626,7 +1659,13 @@ export class Journey {
     const img = this.art.get(name + '.png');
     if (!img) return false;
     const h = (width * img.height) / img.width;
-    this.c.drawImage(img, x, bottom - h, width, h);
+    this.c.drawImage(
+      this.seasonal.image(name, img, this.holiday, this.art.get('trimmings.png')),
+      x,
+      bottom - h,
+      width,
+      h,
+    );
     return true;
   }
 
