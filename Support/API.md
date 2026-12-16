@@ -629,7 +629,7 @@ Person invites are the same as Settings > People > Invites: `GET/POST /api/profi
 
 The Roku app and the Shield's native screensaver draw the web player's Soul City themselves, from a *pack* of art baked from the web's own renderer (`scripts/screensaver_pack`). A paired device fetches it with its token (`@device_playback`); the urls pass the login, launch PIN and profile gates and never change between versions:
 
-- `GET /static/screensaver/roku/city.json`: the index. `{version, tile, tiles, seed, frozen, plan, events, layers: [{i, layer, variant, file, x, y, w, h}], sprites: {key: {file, w, h, ...}}, audio}`. `file` paths are relative to a scale folder.
+- `GET /static/screensaver/roku/city.json`: the index. `{format, version, tile, tiles, seed, frozen, plan, events, layers: [{i, layer, variant, file, x, y, w, h}], sprites: {key: {file, w, h, ...}}, audio}`. `file` paths are relative to a scale folder.
 - `GET /static/screensaver/roku/pack.json`: the manifest. `{version, files: {path: {sha256, size}}}`, every file but itself.
 - `GET /static/screensaver/roku/fhd/<file>` and `/hd/<file>`: the art at 1:1 (1080p) and 2/3 (720p, and low-memory sticks): `tiles/world-night-NN.png`, `tiles/water-{night,day}-NN.png`, `sprites/<key>.png`.
 - `GET /static/screensaver/roku/audio/city-pad.wav`: the city's mood, a 36 s loop.
@@ -637,6 +637,8 @@ The Roku app and the Shield's native screensaver draw the web player's Soul City
 `city.json` and `pack.json` are sent `max-age=0`; the art under them `max-age=3600`. `version` is a hash of everything the pack is made from (the renderer, its art, the bake), so it changes only when the city does.
 
 The Docker image has the pack built in. A server installed from source has none: the first request for any of these files answers `503` `{status: "downloading", error}` with `Retry-After: 30`, and starts a background download of the pack CI built for this server's own source (GitHub release `roku-city-<version>`: `soulsync-roku-city.zip` and its manifest `soulsync-roku-city.json`, which adds the zip's sha256). Every file is checked against its sha256 before the pack is swapped into `<data folder>/screensaver-roku` (the folder the music database is in); nothing is installed on a mismatch. A failed download answers `503` `{status: "failed", error}` in words and is tried again 10 minutes later. When the server is updated and the city changed, the old pack keeps being served (`X-Soul-City-Pack: updating`) while the new one comes down. An older server without the route answers `404`.
+
+`format` (an integer, now `1`) is the layout of `city.json`. An app that reads another format says which side to update (an older pack: the server; a newer one: the app) instead of drawing it. A pack in `webui/static/screensaver/roku` (the Docker image's, or one baked by hand) is served only while its `version` is the server's own; after an update that changed the city it keeps being served (`updating`) while the matching pack downloads. The download streams to a file in the data folder, never memory. Leftovers of an install cut off by a restart are swept after an hour, and a swap that fails puts the previous pack back.
 
 ### Music apps: the Subsonic / OpenSubsonic API (`/rest`)
 
