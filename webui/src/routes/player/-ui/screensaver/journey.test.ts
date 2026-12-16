@@ -15,6 +15,7 @@ import {
   Journey,
   vehicle,
   trafficGroup,
+  trailerLength,
   routeVehicle,
   roomLife,
   lampPower,
@@ -121,7 +122,9 @@ it('varies spacing while leaving room even for consecutive trucks', () => {
     ).flat();
     const gaps = positions.slice(1).map((x, i) => x - positions[i]);
     expect(Math.min(...gaps)).toBeGreaterThan(
-      lane.width * Math.max(...Object.values(plan.sizes).flat()),
+      (lane.width *
+        (plan.sizes.locals[9] + trailerLength + Math.max(...Object.values(plan.sizes).flat()))) /
+        2,
     );
     expect(Math.max(...gaps)).toBeGreaterThan(lane.spacing * 1.6);
   }
@@ -500,4 +503,14 @@ it('rolls optional street props once per site, away from the route boundaries', 
     }
   }
   expect(kinds.size).toBe(6);
+});
+
+it('rotates residents at each stop on subsequent laps', () => {
+  for (let i = 0; i < plan.route.length; i++)
+    for (const transition of [false, true]) {
+      const cast = [0, 1, 2].map(
+        (lap) => streetCast(i + lap * plan.route.length, transition, 9).id,
+      );
+      expect(new Set(cast).size).toBe(3);
+    }
 });

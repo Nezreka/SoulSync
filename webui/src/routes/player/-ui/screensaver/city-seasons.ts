@@ -284,11 +284,7 @@ function mill(j: Journey, mid: number, t: number) {
     [1377, 211],
     [1534, 231],
   ]) {
-    for (let n = 0; n < 20; n++) {
-      const p = mod(t * 0.12 + n / 20 + x * 0.3, 1);
-      c.globalAlpha = 0.45 * (1 - p) ** 1.6;
-      j.glow(x + p * (70 + 23 * Math.sin(8 * p + t + x)), y - p * 155, 11 + 42 * p, '#e5def4e5');
-    }
+    j.chimney(x, y, x, 1.3);
   }
   c.globalAlpha = 1;
   j.cutout('northline', [0, 195, 2172, 290], 1086, 485, 2172);
@@ -409,6 +405,8 @@ function northline(j: Journey, x: number, w: number, t: number, mid: number) {
     const scale = size / rect[2];
     c.translate(u - size / 2, 935 - scale * rect[3]);
     c.scale(scale, scale);
+    if (rect[0] === 0) j.chimney(257, 13, 257, 1.5);
+    else j.chimney(240, 51, 240, 1.5);
     const outline = rect[0] === 0 ? bakery : postOffice;
     c.beginPath();
     for (const [a, b] of outline) c.lineTo(a - rect[0], b);

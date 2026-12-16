@@ -191,6 +191,7 @@ export function routeVehicle(
   const index = row * 2 + mod(batch + seed + Number(dir < 0), 2);
   return { sheet, index, rect: plan[sheet][index], scale: plan.sizes[sheet][index] };
 }
+export const trailerLength = 1.38;
 // Reserve truck clearance first, then scatter the remaining space between
 // four drivers. The same clearance holds across adjacent group boundaries.
 export function trafficGroup(
@@ -200,7 +201,9 @@ export function trafficGroup(
   t: number,
 ) {
   const key = group * 4 + seed + Math.sign(lane.speed) * 103;
-  const clearance = lane.width * 1.9;
+  // One tractor per viewport. Reserve half a rig, half the longest
+  // coach and 28px of opposing suspension drift.
+  const clearance = lane.width * 2.62;
   const slack = 4 * (lane.spacing - clearance);
   const offsets = [0, 1, 2, 3].map((i) => hash(key + i) * slack).sort((a, b) => a - b);
   return offsets.map(
@@ -321,29 +324,91 @@ export class Journey {
     this.glow(x, y, 14, hue + '58');
     this.oval(x, y, 2.4, 2.4, hue);
   }
-  person(x: number, y: number, i: number) {
-    const walk = this.time * (3.1 + hash(i) * 0.4) + i;
-    const step = 8 * Math.sin(walk);
-    y -= 1.4 * Math.abs(Math.cos(walk));
-    this.oval(x, y - 39, 5, 6, ink);
-    const coat = ['#63354b', '#29304b', '#364857', '#7f513f'][mod(i, 4)];
-    this.oval(x, y + 1, 12, 2, '#17133059');
-    for (const d of [-1, 1]) {
-      const lift = Math.max(0, d * Math.cos(walk));
-      this.path(
-        ink,
-        4,
-        x,
-        y - 17,
-        x + d * step * 0.54 + 3 * lift,
-        y - 9,
-        x + d * step,
-        y - 3 * lift,
+  // Sample the wind at emission time so curls travel up the plume.
+  chimney(x: number, y: number, key: number, size = 1) {
+    const c = this.c;
+    const phase = key * 2.79;
+    const wind = this.windSign * (this.weather === 'wind' ? 126 : 39);
+    c.save();
+    const alpha = c.globalAlpha;
+    for (let n = 0; n < 19; n++) {
+      const age = mod(this.time * 0.163 + n / 19 + hash(key), 1);
+      const emitted = this.time - age / 0.163;
+      const radius = size * (6 + 27 * age);
+      const drift =
+        age * (wind + 19 * Math.sin(emitted * 0.83 + phase) + 10 * Math.sin(emitted * 2.2 + phase));
+      c.globalAlpha = alpha * (1 - age) ** 1.65 * (0.5 + 0.09 * Math.sin(emitted * 3 + phase));
+      this.glow(
+        x + drift * size,
+        y - size * age * (117 + 9 * Math.cos(emitted + phase)),
+        radius,
+        '#ebe3f2df',
       );
     }
-    this.path(coat, 11, x, y - 33, x + 1, y - 16);
-    this.path(ink, 3, x, y - 31, x - step * 0.45, y - 24, x - step * 0.82 + 3, y - 19);
-    this.path('#ffca906e', 1.4, x - 4, y - 34, x + 4, y - 34);
+    c.restore();
+  }
+  person(x: number, y: number, i: number, speed = 25) {
+    const c = this.c;
+    c.save();
+    c.translate(x, y);
+    const size = 0.91 + 0.25 * hash(i + 73);
+    c.scale(size, size);
+    c.lineCap = 'round';
+    c.lineJoin = 'round';
+    const walk = (this.time * speed) / (size * 6.6) + i;
+    const step = 7.2 * Math.sin(walk);
+    const hip = -18 - 1.6 * Math.cos(walk) ** 2;
+    x = 0;
+    y = hip + 18;
+    const coat = [
+      '#883f50',
+      '#394878',
+      '#326263',
+      '#93563d',
+      '#be8141',
+      '#534069',
+      '#43543f',
+      '#9a7362',
+    ][Math.floor(hash(i + 13) * 8)];
+    const skin = ['#d89870', '#ffe1b2', '#986347', '#c48665'][Math.floor(hash(i + 17) * 4)];
+    const hair = ['#241a25', '#57352e', '#ae693e', '#ad9988'][Math.floor(hash(i + 3) * 4)];
+    const pants = hash(i + 59) < 0.45 ? '#343951' : '#282136';
+    this.oval(0, 1, 12, 2, '#17133059');
+    for (const d of [-1, 1]) {
+      const lift = Math.max(0, d * Math.cos(walk));
+      const ankle = d * step;
+      const foot = -2 - 4 * lift;
+      this.path(
+        d < 0 ? ink : pants,
+        4.2,
+        0,
+        hip,
+        ankle * 0.47 + 3.2 * lift,
+        -10 - lift,
+        ankle,
+        foot,
+      );
+      this.path('#241829', 3, ankle - 1, foot, ankle + 3.5, foot + lift);
+      this.path('#bc947e', 0.9, ankle, foot + 1, ankle + 4, foot + 1 + lift);
+    }
+    this.path(ink, 3.8, 2, y - 31, step * 0.45, y - 25, step + 3, y - 20);
+    const hem = hip + (hash(i + 31) > 0.6 ? 5 : 1);
+    this.path(coat, 0, -4, y - 33, 3, y - 35, 6, y - 27, 6, hem, -7, hem, -5, y - 26);
+    this.path('#fbd29380', 1, 3, y - 33, 5, y - 26, 5, hem - 1);
+    this.oval(1, y - 39, 4.5, 5.7, skin);
+    this.path(skin, 0, 5, y - 41, 7, y - 38, 4, y - 37);
+    this.oval(0, y - 42, 5.1, 3.6, hair);
+    this.oval(-2, y - 39, 3, 4, hair);
+    if (hash(i + 40) > 0.6) this.oval(-5, y - 37, 3, 5, hair);
+    this.oval(4, y - 40, 0.65, 0.72, ink);
+    if (hash(i + 7) > 0.6) {
+      this.path('#382736', 6, -5, y - 29, -6, y - 21);
+      this.path('#ac6e50', 3, -6, y - 28, -7, y - 22);
+    }
+    const wrist = 3 - step * 0.87;
+    this.path('#1d192960', 5, -1, y - 30, -step * 0.46, y - 24, wrist, y - 19);
+    this.path(coat, 3.6, -1, y - 31, -step * 0.46, y - 25, wrist, y - 20);
+    this.oval(wrist, y - 18, 1.8, 2, skin);
     if (this.holiday === 'christmas' || this.weather === 'snow') {
       const yarn = ['#bd4140', '#57978e', '#bd803e', '#653d7e'][mod(i, 4)];
       this.oval(x - 1, y - 43, 5.6, 4.3, yarn);
@@ -381,6 +446,7 @@ export class Journey {
       c.stroke();
       this.path('#ffd4af99', 1, x - 13, y - 54, x - 5, y - 57, x + 2, y - 58);
     }
+    c.restore();
   }
   city(
     w: number,
@@ -461,7 +527,7 @@ export class Journey {
     for (let j = 0; j < 2; j++) {
       const speed = j ? 8 : 4,
         span = j ? 1860 : 2340;
-      c.globalAlpha = j ? 1 : 0.88;
+      c.globalAlpha = 1;
       if (!ridge) continue;
       for (let n = Math.floor((t * speed) / span); n * span - t * speed < w; n++) {
         const x = n * span - t * speed;
@@ -809,6 +875,22 @@ export class Journey {
     if (painting(this, name, x + width / 2, bottom > 960 ? 951 : bottom - 40, width)) return true;
     const img = this.art.get(name + '.png');
     if (!img || !this.stamp(name, x, bottom, width)) return false;
+    const pot = (
+      {
+        homes: [127, 36],
+        estate: [63, 56],
+        porches: [46, 31],
+        barn: [370, 59],
+        orchard: [309, 23],
+      } as Record<string, number[]>
+    )[name];
+    if (pot)
+      this.chimney(
+        x + (width * pot[0]) / 440,
+        bottom - width * (img.height / img.width - pot[1] / 440),
+        pot[0],
+        width / 1440,
+      );
     if (name === 'palace')
       marquee(this, 'palace', x, bottom - (width * img.height) / img.width, width / 2172);
     const c = this.c;
@@ -1598,8 +1680,8 @@ export class Journey {
       const taper = ctx.createLinearGradient(0, 0, tile.width, 0);
       for (const [at, alpha] of [
         [0, 0],
-        [0.047, 1],
-        [0.91, 1],
+        [0.045, 1],
+        [0.96, 1],
         [1, 0],
       ] as const)
         taper.addColorStop(at, 'rgba(0,0,0,' + alpha + ')');
@@ -1614,7 +1696,7 @@ export class Journey {
     this.c.drawImage(this.winterSlope, 0, -height, width, height);
     this.c.restore();
   }
-  // Only cache the narrow outer fades. Reflect the middle section, leaving
+  // Only cache the narrow outer slopes. Reflect the middle section, leaving
   // matching source edges at both joins (right/right, then left/left).
   private meadowEdges = new WeakMap<HTMLImageElement, HTMLCanvasElement>();
   private meadow(img: HTMLImageElement, x: number, w: number) {
@@ -1631,40 +1713,45 @@ export class Journey {
       edges.height = height;
       const ctx = edges.getContext('2d');
       if (ctx) {
+        // Follow the outermost firs. Blend only the low grass along
+        // the edge of the bank, keeping the trees at full opacity.
         for (const side of [0, 1]) {
-          ctx.drawImage(
-            img,
-            8 + side * (sw - strip),
-            0,
-            strip,
-            img.height,
-            side * fade,
-            0,
-            fade,
-            height,
-          );
+          ctx.save();
+          ctx.translate(side * 2 * fade, 0);
+          if (side) ctx.scale(-1, 1);
+          ctx.beginPath();
+          ctx.moveTo(0, height);
+          ctx.lineTo(0, 205);
+          for (const [u, v] of [
+            [9, 176],
+            [4, 177],
+            [20, 151],
+            [15, 153],
+            [30, 127],
+            [26, 128],
+            [48, 83],
+            [48, 0],
+          ])
+            ctx.lineTo(u, v);
+          ctx.lineTo(fade, 0);
+          ctx.lineTo(fade, height);
+          ctx.closePath();
+          ctx.clip();
+          if (side) {
+            ctx.translate(fade, 0);
+            ctx.scale(-1, 1);
+          }
+          ctx.drawImage(img, 8 + side * (sw - strip), 0, strip, img.height, 0, 0, fade, height);
+          ctx.restore();
         }
-        // Combine the lateral tree fade and solid foreground once per painting.
-        const mask = document.createElement('canvas');
-        mask.width = edges.width;
-        mask.height = height;
-        const m = mask.getContext('2d')!;
-        const g = m.createLinearGradient(0, 0, 2 * fade, 0);
-        g.addColorStop(0, 'transparent');
-        g.addColorStop(0.12, 'transparent');
-        g.addColorStop(0.47, 'black');
-        g.addColorStop(0.53, 'black');
-        g.addColorStop(0.88, 'transparent');
-        g.addColorStop(1, 'transparent');
-        m.fillStyle = g;
-        m.fillRect(0, 0, mask.width, height);
-        const ground = m.createLinearGradient(0, 160, 0, 330);
-        ground.addColorStop(0, 'transparent');
-        ground.addColorStop(1, 'black');
-        m.fillStyle = ground;
-        m.fillRect(0, 0, mask.width, height);
         ctx.globalCompositeOperation = 'destination-in';
-        ctx.drawImage(mask, 0, 0);
+        const edge = ctx.createLinearGradient(0, 0, 2 * fade, 0);
+        edge.addColorStop(0, 'transparent');
+        edge.addColorStop(0.083, 'black');
+        edge.addColorStop(0.917, 'black');
+        edge.addColorStop(1, 'transparent');
+        ctx.fillStyle = edge;
+        ctx.fillRect(0, 0, 2 * fade, height);
         this.meadowEdges.set(img, edges);
       } else edges = undefined;
     }
@@ -1807,17 +1894,7 @@ export class Journey {
     const cabin = x + 1640 + Math.max(-200, Math.min(200, (seconds - 42) * 6));
     this.stamp('cove', cabin - 192, track + 6, 1030);
     this.glow(cabin, track - 194, 31, '#ffb66155');
-    for (let j = 0; j < 10; j++) {
-      const age = mod(this.time + j * 0.8, 8);
-      c.globalAlpha = 0.35 * (1 - age / 8);
-      this.glow(
-        cabin + 19 + this.windSign * age * 7,
-        track - 221 - age * 12,
-        8 + age * 2,
-        '#ebd8eda0',
-      );
-    }
-    c.globalAlpha = 1;
+    this.chimney(cabin + 19, track - 221, 12, 0.78);
     // The ridge art ends at deck level. Cover the entire opening behind
     // each arch with the same riverbank, including the gaps between piers.
     const gorge = this.art.get('gorge.png');
@@ -2098,6 +2175,49 @@ export class Journey {
     c.restore();
   }
   private drivers = new Map<string, ReturnType<typeof routeVehicle>>();
+  private trailer(width: number, height: number, extension: number, dir: number) {
+    const c = this.c;
+    c.save();
+    c.translate(width * 0.16, 0);
+    const length = extension + width * 0.34,
+      top = -height * 0.98;
+    this.box(0, top, length, height * 0.66, ink);
+    this.box(
+      2,
+      top + 2,
+      length - 4,
+      height * 0.66 - 4,
+      this.wash(top, top + height * 0.66, '#e5c8a9', '#958997', '#756b7e'),
+    );
+    for (let u = 8; u < length - 4; u += 9) {
+      this.box(u, top + 3, 1, height * 0.66 - 7, '#3e35454d');
+      this.box(u + 1, top + 3, 1, height * 0.66 - 7, '#ffefd535');
+    }
+    this.box(2, -height * 0.4, length - 4, 4, '#813342');
+    c.save();
+    c.translate(length / 2, 0);
+    c.scale(-dir, 1);
+    this.label(
+      'S O U L   •   F R E I G H T',
+      0,
+      -height * 0.59,
+      height * 0.14,
+      length * 0.8,
+      '#342736',
+    );
+    c.restore();
+    this.box(length - 87, -height * 0.33, 84, 10, '#211c30');
+    for (const u of [length - 61, length - 27]) {
+      const r = height * 0.16;
+      this.oval(u, -r, r, r, '#161424');
+      this.oval(u, -r, r * 0.73, r * 0.73, '#595465');
+      this.oval(u, -r, r * 0.54, r * 0.54, '#28253a');
+      this.oval(u, -r, r * 0.37, r * 0.37, '#b2a59d');
+    }
+    for (let u = 6; u < length; u += 36) this.box(u, top + 3, 5, 2, '#ffe0a0');
+    this.box(length - 5, -height * 0.43, 4, 9, '#ff7258');
+    c.restore();
+  }
   traffic(w: number, t: number) {
     // Keep both lanes reserved until a vehicle has completely cleared the frame.
     const present = new Set<string>();
@@ -2143,19 +2263,22 @@ export class Journey {
           if (!fleet) continue;
           const bounds = artCar?.rect ?? rect;
           const [sx, sy, sw, sh] = bounds;
+          const towing = sheet === 'locals' && index === 9 && !artCar;
+          const extension = towing ? lane.width * trailerLength : 0;
           const width = lane.width * scale,
             height = (width * sh) / sw;
           const y = 1080 - lane.groundOffset;
           c.save();
           c.translate(x, y);
           c.scale(-dir, 1);
-          this.oval(0, -2, width * 0.5, 6, '#09061699');
+          this.oval(0, -2, (width + extension) * 0.5, 6, '#09061699');
+          c.translate(-extension / 2, 0);
           c.save();
           const wet = this.weather === 'rain';
           c.globalAlpha *= 1 - 0.87 * this.daylight;
           c.scale(1, wet ? 0.15 : 0.075);
           this.glow(-width * 0.68, 0, width * 0.61, wet ? '#ffdf9899' : '#ffdc9649');
-          if (wet) this.glow(width * 0.51, 0, width * 0.38, '#ff436599');
+          if (wet) this.glow(width * 0.51 + extension, 0, width * 0.38, '#ff436599');
           c.restore();
           if (sheet === 'visitors' && index === 6) {
             c.translate(0, -10 - 4 * Math.sin(t * 2));
@@ -2181,6 +2304,7 @@ export class Journey {
           }
           c.drawImage(fleet, sx, sy, sw, sh, -width / 2, -height, width, height);
           if (notch) c.restore();
+          if (towing) this.trailer(width, height, extension, dir);
           if (artCar) sparkle(this, artCar.lights, -width / 2, -height, width, height, bounds);
           const lamp =
             sheet === 'locals'
@@ -2199,9 +2323,9 @@ export class Journey {
           this.path(beam, 0, hx, hy - 2, hx - reach, hy * 0.67, hx - reach, 1, hx, hy + 3);
           this.glow(hx, hy, 33, '#ffeab899');
           this.oval(hx, hy, 3, 3, '#fff5d3');
-          this.glow(width * 0.46, -20, 21, '#ff414691');
+          this.glow(width * 0.46 + extension, -20, 21, '#ff414691');
           c.restore();
-          const location = x + t * plan.speed;
+          const location = x + (dir * extension) / 2 + t * plan.speed;
           const pole = Math.floor((location - 22) / 360);
           for (const k of [pole, pole + 1]) {
             const lamp = streetLamp(k, this.holiday);
@@ -2274,13 +2398,14 @@ export class Journey {
         if (this.weather === 'rain')
           this.wetReflection(x + 175, ['#ff639c', '#74ccff', '#ffb451'][mod(k, 3)]);
         const extent = mod(k, 18) === 3 ? 112 : 210;
-        const walk = mod(this.time * 22 + k * 75, 2 * extent);
+        const pace = 21 + hash(k + this.seed) * 13;
+        const walk = mod(this.time * pace + k * 75, 2 * extent);
         const offset = walk < extent ? walk : 2 * extent - walk;
         this.c.save();
         this.c.translate(x + 39 + offset, 0);
         if (walk >= extent) this.c.scale(-1, 1);
-        this.person(0, 962, k);
-        if (k % 2) this.person(walk >= extent ? -24 : 24, 964, k + 4);
+        this.person(0, 962, k + this.seed, pace);
+        if (hash(k + 22) > 0.66) this.person(-24, 964, k + this.seed + 4, pace);
         this.c.restore();
         const prop = ['sp-hotdog', 'sp-hydrant', 'sp-mailbox', 'sp-newsstand'][mod(k, 4)];
         if (k % 3 === 0) this.stamp(prop, x + 148, 965, [74, 21, 28, 68][mod(k, 4)]);

@@ -127,6 +127,25 @@ export function painting(j: Journey, name: string, center: number, bottom: numbe
     c.drawImage(img, sx, sy, sw, sh, left, top, width, h);
     c.restore();
   } else j.c.drawImage(img, sx, sy, sw, sh, left, top, width, h);
+  // Chimney caps differ between seasonal paintings.
+  const winter = j.holiday === 'christmas';
+  const pot =
+    name === 'homes'
+      ? winter
+        ? [0.205, 0.235]
+        : [0.286, 0.1]
+      : name === 'barn'
+        ? winter
+          ? [0.845, 0.23]
+          : [0.84, 0.35]
+        : name === 'porches'
+          ? [0.105, 0.05]
+          : name === 'estate'
+            ? [0.48, 0.4]
+            : name === 'orchard'
+              ? [0.7, 0.05]
+              : null;
+  if (pot) j.chimney(left + width * pot[0], top + h * pot[1], name.charCodeAt(0), width / 1440);
   const key = id + name;
   const rooms = atlas.rooms[key as keyof typeof atlas.rooms];
   if (rooms) {

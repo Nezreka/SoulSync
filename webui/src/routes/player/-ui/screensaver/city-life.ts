@@ -173,20 +173,16 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       );
     }
   };
-  const smoke = (u: number, y: number) => {
-    c.save();
-    for (let n = 0; n < 14; n++) {
-      const a = mod(n / 14 + t * 0.09, 1);
-      c.globalAlpha = 0.35 * (1 - a);
-      j.glow(u + 40 * a + 6 * Math.sin(7 * a), y - 94 * a, 6 + 22 * a, '#cdccdfc0');
-    }
-    c.restore();
-  };
+  const smoke = (u: number, y: number) => j.chimney(u, y, id + 15, 0.8);
   const walkers = (u: number, seed: number) => {
     const span = mod(t * 21 + seed * 8, 830);
     const pos = u + Math.min(span, 830 - span);
-    j.person(pos, 958, seed);
-    j.person(pos + 23, 957, seed + 4);
+    c.save();
+    c.translate(pos, 0);
+    if (span > 415) c.scale(-1, 1);
+    j.person(0, 958, seed, 21);
+    j.person(-23, 957, seed + 4, 21);
+    c.restore();
   };
   // The artwork has transparent margins. Run the bank under every cutout.
   j.path(
@@ -208,7 +204,7 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
     case 0: // Brownstones give way to porches around the village bandstand.
       j.cutout('terraces', plan.terraces[0], 1080, 946, 2250);
       for (const u of [363, 854, 1105, 1612, 2026]) light(u, 850);
-      if (!snowy('terraces')) smoke(622, 604);
+      if (!snowy('terraces')) smoke(638, 611);
       j.cutout('greenways', plan.greenways[0], 1210, 950, 1050);
       j.cutout('promenade', plan.promenade[0], 746, 951, 127);
       light(731, 887, 22);
@@ -251,13 +247,13 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
         for (let n = 0; n < 5; n++)
           light(1548 + side * (212 + n * 35), 798 + 12 * Math.sin(0.8 * n), 16);
       if (snowy('waysides')) smoke(1450, 676);
-      else smoke(1748, 493);
       break;
     case 3: // Passengers wait as the yard signal changes.
       j.cutout('greenways', plan.greenways[1], 1060 + drift, 955, 2460);
       j.cutout('verges', [625, 710, 629, 486], 1095, 952, 698);
       j.cutout('landings', plan.landings[2], 1620, 949, 1240);
       j.cutout('waysides', plan.waysides[2], 569, 950, 1180);
+      if (!snowy('waysides')) smoke(460, 626);
       j.cutout('promenade', plan.promenade[3], -30, 951, 376);
       light(31, 802, 34);
       walkers(228, i);
@@ -285,8 +281,8 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       }
       ripple(472, 923, 663);
       ripple(1540, 925, 862);
-      if (snowy('waysides')) smoke(337, 651);
-      else smoke(294, 646);
+      if (snowy('waysides')) smoke(337, 660);
+      else smoke(335, 663);
       light(1668, 674);
       // The little red crane takes up the slack and lifts a crate from the pier.
       c.save();
@@ -355,14 +351,24 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
 // world coordinates so it never respawns while the camera passes a seam.
 export function streetCast(i: number, transition: boolean, seed: number) {
   const district = mod(i, plan.route.length);
-  const id = district * 2 + Number(transition);
+  const site = district * 2 + Number(transition);
   const lap = Math.floor(i / plan.route.length);
   const positions = [1348, 1690, 939, 1160, 2050, 1615, 2680, 505, 1680, 1100, 2380, 936];
-  const variation = encounter(id + lap * 17, seed);
+  // Rotate compatible visitors without duplicating one in adjacent sections.
+  const pool = [
+    [0, 1, 5, 11],
+    [2, 6, 3],
+    [4, 7, 8, 9, 10],
+  ].find((ids) => ids.includes(site))!;
+  const id =
+    pool[
+      mod(pool.indexOf(site) + lap + Math.floor(encounter(31, seed) * pool.length), pool.length)
+    ];
+  const variation = encounter(site + lap * 17, seed);
   const offset = (variation - 0.5) * (transition ? 78 : 102);
   return {
     id,
-    offset: positions[id] + offset + (transition ? plan.block - plan.buffer : 0),
+    offset: positions[site] + offset + (transition ? plan.block - plan.buffer : 0),
     width: [62, 57, 56, 68, 62, 64, 60, 48, 45, 74, 52, 65][id],
   };
 }
@@ -376,6 +382,7 @@ export function neighbors(j: Journey, w: number, t: number, wet: boolean) {
       if (slot === null || (j.holiday && transition && slot % 6 === 3)) continue;
       const { id, offset, width } = streetCast(slot, transition, j.seed);
       if (wet && ![4, 7, 8, 9].includes(id)) continue;
+      if (id === 6 && encounter(slot + 141, j.seed) > 0.45) continue;
       const u = i * plan.block + offset - scroll;
       if (u < -100 || u > w + 100) continue;
       const y = 958;
