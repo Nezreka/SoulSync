@@ -635,8 +635,12 @@ export function holidayTown(j: Journey, x: number, w: number, h: HolidayId, t: n
   if (id === 1 || id === 2) {
     c.save();
     for (let n = 0; n < 80; n++) {
-      const p = mod(t * 0.087 + n * 0.618, 1);
-      const u = mod(n * 327.2 + t * 39, w + 120) - 60 + 35 * Math.sin(9 * p + n);
+      const leaf = particles[n];
+      const p = mod(t * 0.087 * leaf.fall + leaf.top, 1);
+      const u =
+        mod(leaf.left * (w + 120) + t * (39 + leaf.drift), w + 120) -
+        60 +
+        35 * Math.sin(9 * p + leaf.phase);
       c.globalAlpha = strength * Math.sin(Math.PI * p);
       c.save();
       c.translate(u, 449 + 499 * p);
@@ -648,15 +652,34 @@ export function holidayTown(j: Journey, x: number, w: number, h: HolidayId, t: n
   }
 }
 
+// Independent samples prevent diagonal bands at particular camera times.
+// Build once so seeking reproduces the same weather without per-frame allocation.
+function scatter() {
+  let state = 0x4a729f31;
+  const next = () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296;
+  return Array.from({ length: 370 }, () => ({
+    left: next(),
+    top: next(),
+    depth: 0.27 + 0.73 * next(),
+    fall: 0.76 + 0.48 * next(),
+    phase: next() * Math.PI * 2,
+    frequency: 0.38 + next() * 0.58,
+    drift: next() * 18 - 9,
+  }));
+}
+const particles = scatter();
 export function winterFlurries(j: Journey, x: number, w: number, t: number) {
   const strength = Math.min(1, Math.max(0, (4130 + w / 2 - Math.abs(x + 2160 - w / 2)) / 1950));
   if (!strength) return;
   const c = j.c;
   c.save();
-  for (let n = 0; n < 370; n++) {
-    const z = 0.27 + 0.73 * mod(n * 0.618, 1);
-    const y = mod(n * 137.1 + t * 105 * z, 1100) - 10;
-    const u = mod(n * 379.2 + t * (21 * z - 36) + 32 * Math.sin(n + t * 0.75), w + 20) - 10;
+  const gust = 24 * Math.sin(t * 0.23) + 9 * Math.sin(t * 0.49);
+  for (const flake of particles) {
+    const z = flake.depth;
+    const y = mod(flake.top * 1100 + t * (24 + 68 * z) * flake.fall, 1100) - 10;
+    const sway = Math.sin(t * flake.frequency + flake.phase);
+    const u =
+      mod(flake.left * (w + 20) + t * (flake.drift - 32 * z) + z * (gust + 19 * sway), w + 20) - 10;
     c.globalAlpha = strength * (0.24 + 0.64 * z);
     j.oval(u, y, 3.4 * z, 3.4 * z, '#f5faff');
   }

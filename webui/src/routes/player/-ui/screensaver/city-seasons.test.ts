@@ -143,3 +143,25 @@ it('keeps winter firs moving behind the shops and the shops behind the curb', ()
     }
   }
 });
+
+it('spreads flurries across the workshop view even after seeking', () => {
+  const points: number[][] = [];
+  const j = {
+    c: { save() {}, restore() {} },
+    oval(x: number, y: number) {
+      points.push([x, y]);
+    },
+  } as unknown as Journey;
+  const capture = (t: number) => {
+    points.length = 0;
+    winterFlurries(j, -1200, 1920, t);
+    return points.slice();
+  };
+  const frame = capture(737);
+  const cells = new Set(
+    frame.map(([x, y]) => Math.floor((x + 10) / 194) + 10 * Math.floor((y + 10) / 137.5)),
+  );
+  expect(cells.size).toBeGreaterThan(70);
+  capture(750);
+  expect(capture(737)).toEqual(frame);
+});
