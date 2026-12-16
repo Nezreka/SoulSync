@@ -1372,7 +1372,7 @@ async function _wishlistBatchTracks(batchId) {
         if (!response.ok) return null;
         const data = await response.json();
         const tasks = Array.isArray(data.tasks) ? data.tasks : [];
-        if (!tasks.length) return null;
+        if (!tasks.length) return await _wishlistBatchRows(data.wishlist_rows);
         const tracks = [];
         tasks.forEach(task => {
             const i = Number(task.track_index);
@@ -1393,6 +1393,37 @@ async function _wishlistBatchTracks(batchId) {
         console.warn('wishlist batch tracks unavailable', e);
         return null;
     }
+}
+
+/**
+ * A batch with no tasks yet (queued, analysing, an album bundle downloading)
+ * shows its own wishlist rows, each at its run index. The fallback below
+ * loaded the whole wishlist instead and called it this batch: one hearted
+ * song read as its album, every row "On Wishlist" (#2782). null when the
+ * server names no rows for it.
+ */
+async function _wishlistBatchRows(rows) {
+    // no rows said (an older server, a batch of no run, an empty list) reads the wishlist as before
+    if (!Array.isArray(rows) || !rows.length) return null;
+    const wanted = new Map();
+    rows.forEach(row => {
+        const i = Number(row && row.index);
+        if (row && row.key && Number.isInteger(i) && i >= 0) wanted.set(String(row.key), i);
+    });
+    const tracks = [];
+    if (wanted.size) {
+        const response = await fetch('/api/wishlist/tracks');
+        if (!response.ok) return null;
+        const data = await response.json();
+        (data.tracks || []).forEach(track => {
+            const key = String(track.spotify_track_id || track.id || '');
+            if (wanted.has(key)) tracks[wanted.get(key)] = track;
+        });
+    }
+    for (let i = 0; i < tracks.length; i++) {
+        if (!tracks[i]) tracks[i] = { name: '…', artists: [] };
+    }
+    return tracks;
 }
 
 async function openDownloadMissingWishlistModal(category = null, selectedTrackIds = null, batchId = null) {

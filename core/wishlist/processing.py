@@ -159,8 +159,14 @@ def make_wishlist_batch_row(
     album_context: Optional[Dict[str, Any]] = None,
     artist_context: Optional[Dict[str, Any]] = None,
     extra_fields: Optional[Dict[str, Any]] = None,
+    tracks: Optional[list] = None,
 ) -> Dict[str, Any]:
     """Single source of truth for a wishlist ``download_batches`` row.
+
+    ``tracks`` are the wishlist rows this batch downloads. The row keeps only
+    their keys and indexes (``wishlist_rows``), so the download window can show
+    this batch's songs before its tasks exist instead of the whole wishlist
+    (#2782).
 
     The auto and manual wishlist flows used to build this ~20-field dict in four
     separate places, which let their batch shapes silently drift apart. They now
@@ -193,9 +199,27 @@ def make_wishlist_batch_row(
         'artist_context': artist_context,
         'wishlist_run_id': run_id,
     }
+    if tracks is not None:
+        row['wishlist_rows'] = wishlist_batch_rows(tracks)
     if extra_fields:
         row.update(extra_fields)
     return row
+
+
+def wishlist_batch_rows(tracks: list) -> list:
+    """The wishlist rows a batch holds, as ``{"key", "index"}``: the key is
+    the row's ``spotify_track_id`` (what ``/api/wishlist/tracks`` returns), the
+    index is the row's place in the run, the ``track_index`` its tasks get."""
+    rows = []
+    for i, track in enumerate(tracks or []):
+        if not isinstance(track, dict):
+            continue
+        key = track.get('spotify_track_id') or track.get('id')
+        if not key:
+            continue
+        index = track.get('_original_index', i)
+        rows.append({'key': str(key), 'index': index if isinstance(index, int) else i})
+    return rows
 
 
 def _run_wishlist_cycle(
@@ -312,6 +336,7 @@ def _run_wishlist_cycle(
                     album_context=group.album_context,
                     artist_context=group.artist_context,
                     extra_fields=extra_fields,
+                    tracks=group.tracks,
                 )
             if auto_initiated:
                 logger.info(
@@ -422,6 +447,7 @@ def _run_wishlist_cycle(
                         phase='queued',
                         run_id=run_id,
                         extra_fields=batch_extra,
+                        tracks=batch_tracks,
                     )
                 submitted.append(batch_id)
                 residual_total += batch_count
