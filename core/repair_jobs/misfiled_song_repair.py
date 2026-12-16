@@ -8,8 +8,14 @@ from core.repair_jobs import register_job
 from core.repair_jobs.base import JobResult, RepairJob
 
 
-def candidates(conn):
-    rows = conn.execute("""
+def candidates(conn, source_id=None):
+    """Unambiguous (source, target) moves in the shared library.
+
+    The whole-library read is one pass over every file's tags: run it outside
+    any write transaction. ``source_id`` narrows it to one track's files (an
+    index seek), short enough to recheck under the write lock."""
+    one = "AND f.track_id = :source" if source_id is not None else ""
+    rows = conn.execute(f"""
         WITH tagged AS (
             SELECT f.track_id,
                    CASE WHEN json_valid(f.tags_json) THEN json_extract(
@@ -18,6 +24,7 @@ def candidates(conn):
               FROM lib2_track_files f
              WHERE f.owner_profile_id IS NULL AND f.file_state = 'active'
                AND f.import_status = 'imported' AND f.path <> ''
+               {one}
         )
         SELECT DISTINCT s.id AS source_id, t.id AS target_id, t.title,
                old.title AS source_album, destination.title AS target_album
@@ -44,7 +51,7 @@ def candidates(conn):
                 WHERE occupied.track_id = t.id AND occupied.path <> ''
                   AND COALESCE(occupied.file_state, 'active') NOT IN ('deleted', 'missing_confirmed'))
          ORDER BY s.id, t.id
-    """).fetchall()
+    """, {"source": source_id}).fetchall()
     sources = Counter(row['source_id'] for row in rows)
     targets = Counter(row['target_id'] for row in rows)
     return [dict(row) for row in rows
@@ -96,17 +103,29 @@ class MisfiledSongRepairJob(RepairJob):
         return result
 
 
-def apply_suggestion(db, config_manager, entity_type, entity_id, details):
+def apply_suggestion(db, config_manager, entity_type, entity_id, details, **move_kwargs):
     if not details.get('_explicit_single_fix'):
         return {'success': False, 'error': 'Approve this move on the individual finding'}
     if entity_type != 'track' or entity_id != f"lib2:{details.get('source_id')}":
         return {'success': False, 'error': 'Finding does not match the source track'}
     pair = (details.get('source_id'), details.get('target_id'))
-    def validate(conn):
+    gone = {'success': False, 'error': 'This move is no longer supported by the library'}
+    # read first: the whole-library check (one target per source and one
+    # source per target) runs with no lock held. under BEGIN IMMEDIATE it
+    # held every download, scan and wishlist write for the length of a pass
+    # over all the files' tags
+    with closing(db._get_connection()) as conn:
         if not any((row['source_id'], row['target_id']) == pair for row in candidates(conn)):
+            return gone
+
+    def validate(conn):
+        # then the short write transaction: this one source still points at
+        # this target and the slot is still empty
+        if not any((row['source_id'], row['target_id']) == pair
+                   for row in candidates(conn, source_id=pair[0])):
             raise SlotMoveError('This move is no longer supported by the library', 409)
     try:
         return apply_slot_move(db, *pair, config_manager=config_manager,
-                               validate_suggestion=validate)
+                               validate_suggestion=validate, **move_kwargs)
     except SlotMoveError as exc:
         return {'success': False, 'error': str(exc)}
