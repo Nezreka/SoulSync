@@ -466,6 +466,18 @@ class GamesSaveManager:
             raise ValueError("backup file missing on disk")
         return self.write_sram(int(row["profile_id"]), int(row["game_id"]), path.read_bytes())
 
+    def last_played_at(self, profile_id: int) -> str | None:
+        """the newest save or save state of this profile (the player home
+        moves Continue playing up when it's recent), None when it has none"""
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT MAX(t) FROM ("
+                "SELECT MAX(updated_at) AS t FROM game_saves WHERE profile_id = ? "
+                "UNION ALL SELECT MAX(created_at) FROM game_save_states WHERE profile_id = ?)",
+                (int(profile_id), int(profile_id)),
+            ).fetchone()
+        return row[0] if row and row[0] else None
+
     def continue_playing_games(self, profile_id: int, *, limit: int = 12) -> list[dict[str, Any]]:
         """Games with server-side saves or parked/resume states for Continue Playing shelf."""
         with self.db.connect() as conn:
