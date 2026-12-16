@@ -229,8 +229,20 @@ Findings opens with one health score and sorts every kind of finding by what fix
 | Section | What's in it |
 |---------|--------------|
 | **Safe to fix** | Fixes that only write tags and data. **Fix all safe** runs them in the background. |
-| **Needs your call** | Fixes that move, delete or replace files, or start downloads. Each asks first. |
+| **Needs your call** | Fixes that move, delete or replace files, start downloads, or decide something only you should (merging artists, picking an edition). Each asks first. |
 | **Review only** | Things worth a look that have no automatic fix. |
+
+**Fix automatically.** Open a kind of finding and its row has a **Fix automatically** switch. It decides what **Fix all safe** and the **Run Maintenance Job** automation's *apply fixes when the scan ends* take:
+
+| Kind of fix | Fix automatically |
+|-------------|-------------------|
+| Writes library data or tags (cover art, lyrics, ReplayGain, genres, IDs, re-tag) | On, you can switch it off |
+| Moves or rewrites files (Path Mismatch, Track Number Mismatch, Unknown Artist, Shows 0:00, Missing Lossy Copy) | Off, you can switch it on. A lossy copy made this way never deletes the original, even with delete original on |
+| Starts downloads (Incomplete Albums, missing releases, quality upgrades) | Off, you can switch it on. Turn on Quality Below Cutoff and Quality Upgrade Review to upgrade everything below cutoff after each scan |
+| Your call (artist merges, editions, file tags against the library, compilation songs) | Always waits for you |
+| Removes files | Always waits for you |
+
+A row says **fixes itself** when you switched on a download or file type, and **waits for you** when you switched off a safe one. With any download or file type switched on, the button reads **Fix all chosen** and its question names them. A Combined Artists split that fixes itself updates the tags but never queues Reorganize. Some jobs also act on their own when their dry run is off (Library Reorganize, Track Number Repair and others); that is the job's own setting.
 
 The section holding the worst finding comes first. Each row is one kind of finding, with its own fix-all (and dismiss-all when you point at the row) and a few covers from the albums it is about. Click a row to open that kind alone; **All findings** takes you back.
 
