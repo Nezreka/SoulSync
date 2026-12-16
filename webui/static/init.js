@@ -2144,6 +2144,8 @@ const SHARED_VIDEO_VIEWS = {
     // /automations?media=video is the video side's automations. admins only,
     // like the sidebar entry: it runs and switches off jobs for everyone
     automations: { media: ['video'], videoPage: 'video-automations', adminOnly: true },
+    // /chat?media=video is the one chat page, opened from the video side
+    chat: { media: ['video'], videoPage: 'video-chat' },
 };
 
 function isPageAccessAllowed(pageId, search) {
@@ -5338,9 +5340,8 @@ async function loadPageData(pageId) {
             case 'automations':
                 await loadAutomations();
                 break;
-            case 'chat':
-                if (window.ChatPage) window.ChatPage.open();
-                break;
+            // 'chat' is a React route now: chat.js draws no page and has no
+            // open() any more (it keeps the badges, toasts and builders).
             case 'help':
                 initializeDocsPage();
                 break;

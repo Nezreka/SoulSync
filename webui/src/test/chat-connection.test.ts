@@ -14,38 +14,7 @@ it('turns a failed network request into a recoverable send result without retryi
   expect(result.body.error).toContain('not confirmed');
   expect(fetcher).toHaveBeenCalledOnce();
 });
-it('restores a failed draft without overwriting text typed while the request was pending', async () => {
-  const input = document.createElement('textarea');
-  input.value = 'original message';
-  const state = { canSend: true, view: 'pm', pmUser: 'peer' };
-  let finish!: (value: unknown) => void;
-  const pending = new Promise((resolve) => {
-    finish = resolve;
-  });
-  const post = vi.fn(() => pending);
-  const send = new Function(
-    'q',
-    'state',
-    'postJSON',
-    '_arcOn',
-    'showToast',
-    'renderComposer',
-    `${extractFunction('send', source)};return send;`,
-  )(
-    () => input,
-    state,
-    post,
-    () => false,
-    vi.fn(),
-    vi.fn(),
-  );
-  send();
-  expect(input.value).toBe('');
-  input.value = 'new words';
-  finish({ ok: false, body: { code: 'slskd_disconnected', error: 'Reconnect in slskd' } });
-  await pending;
-  await Promise.resolve();
-  expect(input.value).toBe('original message\nnew words');
-  expect(state.canSend).toBe(false);
-  expect(post).toHaveBeenCalledOnce();
-});
+// (the second check here held chat.js's send(), which put a failed draft back
+// in the box: it left with chat.js's page code. the React page keeps a failed
+// send on screen as a failed line with "send again" instead, pinned in
+// src/routes/chat/-ui/chat-page.test.tsx "a failed send stays on screen")

@@ -1,5 +1,5 @@
 import { createMemoryHistory } from '@tanstack/react-router';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { HttpResponse, http } from 'msw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -63,6 +63,7 @@ function stub() {
         },
       }),
     ),
+    http.get('/api/games/downloads/blocklist', () => HttpResponse.json({ releases: [] })),
   );
 }
 
@@ -296,5 +297,228 @@ describe('the unified downloads page', () => {
     expect(document.querySelector('[data-gdl-job="3"] [data-slot="badge"]')?.textContent).toBe(
       'Failed',
     );
+  });
+
+  it('says plainly when a game download is stuck, and offers try another and keep waiting', async () => {
+    const hits: string[] = [];
+    const row = (id: number, name: string, stall: unknown, status = 'downloading') => ({
+      id,
+      wishlist_id: id,
+      game_id: id,
+      game_name: name,
+      system: 'snes',
+      system_name: 'Super Nintendo',
+      source: 'torrent',
+      release_title: `${name} SNES`,
+      indexer_name: 'Tracker',
+      size_bytes: 65536,
+      is_set_pack: false,
+      is_upgrade: false,
+      upgrade_reason: null,
+      status,
+      progress: 0,
+      speed_bps: 0,
+      eta_seconds: null,
+      error: status === 'failed' ? 'No seeds or peers for 46 min' : null,
+      verification_status: 'pending',
+      verification_detail: null,
+      filed_filename: null,
+      seeding_status: 'none',
+      stall,
+      attempt: 3,
+      blocklisted: status === 'failed',
+      created_at: '2026-12-12T10:00:00Z',
+      completed_at: null,
+      updated_at: '2026-12-12T10:00:00Z',
+    });
+    server.use(
+      http.get('/api/games/downloads', () =>
+        HttpResponse.json({
+          downloads: [
+            row(21, 'Stuck Quest', {
+              kind: 'no_peers',
+              text: 'No peers for 32 min, trying another release in 13 min',
+              attempt: 1,
+              snoozed: false,
+              can_snooze: true,
+            }),
+            row(22, 'Queued Kart', {
+              kind: 'queued',
+              text: "Waiting in the download client's queue",
+              attempt: 1,
+              snoozed: false,
+              can_snooze: false,
+            }),
+            row(
+              23,
+              'Gone Saga',
+              {
+                kind: 'gave_up',
+                text: 'Stalled, tried 3 releases',
+                attempt: 3,
+                snoozed: false,
+                can_snooze: false,
+              },
+              'failed',
+            ),
+          ],
+          jobs: [],
+          counts: {
+            total: 3,
+            active: 2,
+            queued: 0,
+            downloading: 2,
+            extracting: 0,
+            verifying: 0,
+            completed: 0,
+            failed: 1,
+            hash_failed: 0,
+            set_extractions: 0,
+            verifications_passed: 0,
+            verifications_failed: 0,
+          },
+        }),
+      ),
+      http.post('/api/games/downloads/:id/retry', async ({ params, request }) => {
+        const body = (await request.json()) as { delete_files?: boolean };
+        hits.push(`retry ${String(params.id)}${body.delete_files ? ' delete' : ''}`);
+        return HttpResponse.json({ outcome: 'retrying', reason: 'skipped', download: null });
+      }),
+      http.post('/api/games/downloads/:id/allow-again', ({ params }) => {
+        hits.push(`allow ${String(params.id)}`);
+        return HttpResponse.json({ allowed: true });
+      }),
+      http.post('/api/games/downloads/:id/keep-waiting', ({ params }) => {
+        hits.push(`keep ${String(params.id)}`);
+        return HttpResponse.json({ download: null });
+      }),
+    );
+    // the SoulSync confirm: no the first time, then yes
+    const answers = [false, true, true];
+    const asked: { message?: string; destructive?: boolean }[] = [];
+    window.showConfirmDialog = (opts) => {
+      asked.push(opts ?? {});
+      return Promise.resolve(answers.shift() ?? false);
+    };
+    renderRoute('/active-downloads?media=games');
+    expect(
+      await screen.findByText('No peers for 32 min, trying another release in 13 min'),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Waiting in the download client's queue")).toBeInTheDocument();
+    expect(
+      screen.getByText('Stalled, tried 3 releases · No seeds or peers for 46 min'),
+    ).toBeInTheDocument();
+    // only the stuck one gets the button on its row (the queued one is the client's call)
+    const stuckRow = document.querySelector('[data-gdl-row="21"]') as HTMLElement;
+    const queuedRow = document.querySelector('[data-gdl-row="22"]') as HTMLElement;
+    expect(queuedRow.textContent).not.toContain('Try another');
+    const tryAnother = () =>
+      Array.from(stuckRow.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Try another'),
+      ) as HTMLButtonElement;
+    // asked first, and nothing happens on no
+    await act(async () => {
+      tryAnother().click();
+    });
+    await waitFor(() => expect(asked).toHaveLength(1));
+    expect(asked[0].message).toContain('What it has downloaded stays on disk');
+    expect(asked[0].destructive).toBe(false);
+    expect(hits).toEqual([]);
+    // yes: dropped, its files kept
+    await act(async () => {
+      tryAnother().click();
+    });
+    await waitFor(() => expect(hits).toContain('retry 21'));
+    // the queued one only has it in its menu, behind the confirm, here with delete
+    await act(async () => {
+      fireEvent.click(queuedRow.querySelector('.dlc-more') as HTMLElement);
+    });
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole('menuitem', { name: 'Try another release and delete this one' }),
+      );
+    });
+    await waitFor(() => expect(hits).toContain('retry 22 delete'));
+    expect(asked[2].destructive).toBe(true);
+    // a release given up on can be allowed again
+    await act(async () => {
+      fireEvent.click(
+        (document.querySelector('[data-gdl-row="23"]') as HTMLElement).querySelector(
+          '.dlc-more',
+        ) as HTMLElement,
+      );
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Allow this release again' }));
+    });
+    await waitFor(() => expect(hits).toContain('allow 23'));
+    // the drawer has keep waiting
+    await act(async () => {
+      stuckRow.click();
+    });
+    await act(async () => {
+      screen.getByRole('button', { name: 'Keep waiting' }).click();
+    });
+    await waitFor(() => expect(hits).toContain('keep 21'));
+    Reflect.deleteProperty(window, 'showConfirmDialog');
+    // a long walk through the page: 11 s alone, so give it room under load
+  }, 30_000);
+
+  it('lists blocked releases after clear failed, with allow again and allow all', async () => {
+    const hits: string[] = [];
+    const blocked = (id: number, gameId: number, name: string, skipped = false) => ({
+      id,
+      game_id: gameId,
+      game_name: name,
+      release_title: `${name} r${id}`,
+      source: 'torrent',
+      reason: 'No seeds or peers for 46 min',
+      skipped_by_user: skipped,
+      created_at: '2026-12-12T10:00:00Z',
+    });
+    server.use(
+      http.get('/api/games/downloads/blocklist', () =>
+        HttpResponse.json({
+          releases: [
+            blocked(31, 7, 'Stuck Quest'),
+            blocked(30, 7, 'Stuck Quest', true),
+            blocked(29, 8, 'Lone Kart'),
+          ],
+        }),
+      ),
+      http.post('/api/games/downloads/:id/allow-again', ({ params }) => {
+        hits.push(`allow ${String(params.id)}`);
+        return HttpResponse.json({ allowed: true });
+      }),
+      http.post('/api/games/downloads/blocklist/clear', async ({ request }) => {
+        const body = (await request.json()) as { game_id?: number };
+        hits.push(`clear ${String(body.game_id)}`);
+        return HttpResponse.json({ cleared: 2 });
+      }),
+    );
+    renderRoute('/active-downloads?media=games');
+    const tab = await screen.findByRole('tab', { name: /Blocked releases/ });
+    await act(async () => {
+      tab.click();
+    });
+    expect(await screen.findByText('Stuck Quest r31')).toBeInTheDocument();
+    expect(screen.getByText('Stuck Quest · You skipped it')).toBeInTheDocument();
+    expect(screen.getByText('Lone Kart · No seeds or peers for 46 min')).toBeInTheDocument();
+    const rowOf = (id: number) =>
+      document.querySelector(`[data-blocked-id="${id}"]`) as HTMLElement;
+    const button = (id: number, label: string) =>
+      Array.from(rowOf(id).querySelectorAll('button')).find((b) =>
+        b.textContent?.startsWith(label),
+      ) as HTMLButtonElement | undefined;
+    // one game's releases share an allow all; a game with one release doesn't need it
+    expect(button(29, 'Allow all')).toBeUndefined();
+    await act(async () => {
+      button(29, 'Allow again')?.click();
+    });
+    await waitFor(() => expect(hits).toContain('allow 29'));
+    await act(async () => {
+      button(31, 'Allow all 2')?.click();
+    });
+    await waitFor(() => expect(hits).toContain('clear 7'));
   });
 });

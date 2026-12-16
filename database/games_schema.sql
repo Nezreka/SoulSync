@@ -205,7 +205,25 @@ CREATE TABLE IF NOT EXISTS game_downloads (
     updated_at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     -- 1: cleared from the Downloads list. a release that failed the check
     -- stays as a cleared row, so it's never grabbed again
-    cleared             INTEGER NOT NULL DEFAULT 0
+    cleared             INTEGER NOT NULL DEFAULT 0,
+    -- the stall clock, in wall-clock epoch seconds (core/games/stall.py):
+    -- when the last good stretch began and how far along it was then, since
+    -- when it's been stuck and why, and a "keep waiting" until
+    progress_at         REAL,
+    progress_mark       REAL,
+    stuck_since         REAL,
+    stuck_kind          TEXT,
+    stall_snoozed_until REAL,
+    -- 1: given up on as stalled. like a failed check, never grabbed again
+    blocklisted         INTEGER NOT NULL DEFAULT 0,
+    -- which try of one search this is
+    attempt             INTEGER NOT NULL DEFAULT 1,
+    -- the last look (a longer gap is downtime, not stuck time) and what the
+    -- clock measures ('bytes' for a torrent, 'pct' for the rest)
+    last_checked_at     REAL,
+    clock_unit          TEXT,
+    -- 1: you skipped it ("Try another release"): blocklisted, not a stall
+    skipped_by_user     INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_game_downloads_status ON game_downloads (status);
@@ -392,3 +410,52 @@ CREATE TABLE IF NOT EXISTS game_scan_cache (
     payload  TEXT NOT NULL,
     PRIMARY KEY (path, system)
 );
+
+-- where each metadata field / art kind of a game came from and whether it's
+-- locked (#2778 #2780). field: a game_metadata column, or 'art:<kind>'.
+-- source: user / gamelist / romm / igdb / screenscraper / libretro. locks are
+-- enforced by triggers (core/games/field_state.py install_lock_triggers)
+CREATE TABLE IF NOT EXISTS game_field_state (
+    game_id    INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    field      TEXT NOT NULL,
+    source     TEXT,
+    locked     INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    -- when a gaps-only scrape last asked for this empty field and the
+    -- sources had nothing: not asked again for a while (#2778)
+    tried_at   TEXT,
+    PRIMARY KEY (game_id, field)
+) WITHOUT ROWID;
+
+-- artwork, videos and manuals referenced where they already sit (#2779): a
+-- configured media root (game_settings media_roots) plus a path inside it,
+-- or '@managed' for a copy in soulsync's own media folder. game_art rows
+-- point here with local_path 'ref:<key>'. removing a game never touches
+-- the file. status: ok / missing (root readable, file gone) / offline
+-- (root not reachable: the reference is kept for when it's back)
+CREATE TABLE IF NOT EXISTS game_media_refs (
+    key        TEXT PRIMARY KEY,
+    root       TEXT NOT NULL,
+    rel_path   TEXT NOT NULL,
+    kind       TEXT NOT NULL,
+    status     TEXT NOT NULL DEFAULT 'ok',
+    size       INTEGER,
+    checked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_game_media_refs_status ON game_media_refs (status);
+
+-- what a metadata migration already brought in (#2776 #2777 #2781): one row
+-- per source record (a gamelist entry by system + path, a RomM rom by id),
+-- so a rerun updates the same game instead of adding anything twice
+CREATE TABLE IF NOT EXISTS game_import_links (
+    source      TEXT NOT NULL,
+    source_key  TEXT NOT NULL,
+    game_id     INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+    fields      TEXT,
+    imported_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (source, source_key)
+) WITHOUT ROWID;
+
+CREATE INDEX IF NOT EXISTS idx_game_import_links_game ON game_import_links (game_id);
+CREATE INDEX IF NOT EXISTS idx_game_art_local_path ON game_art (local_path);

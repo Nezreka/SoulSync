@@ -34,7 +34,6 @@ import {
   unblockEntry,
 } from './blocklist';
 import { installBuildCheck } from './build-check';
-import { patchChatMessages } from './chat-morph';
 import { refreshDiscoverInboxBadge, startDiscoverInboxBadge } from './discover-inbox-badge';
 import { installFeatures } from './features';
 import { initGuestSignIn } from './guest-signin';
@@ -161,8 +160,6 @@ export const SHELL_WINDOW_EXPORTS = {
   _mlmSaveMatch,
   _mlmDeleteMatch,
   // server-activity.js (ported aug 26): self-assigns window.ServerActivity
-  // chat.js renderMessages patches the list instead of rebuilding it (sept 24)
-  patchChatMessages,
   // the Discover inbox badge (sept 26)
   refreshDiscoverInboxBadge,
   // the sidebar weather line + particle scene (oct 6)

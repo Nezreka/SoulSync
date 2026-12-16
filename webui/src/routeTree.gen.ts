@@ -32,6 +32,7 @@ import { Route as ImportRouteRouteImport } from './routes/import/route'
 import { Route as GamesRouteRouteImport } from './routes/games/route'
 import { Route as DiscoverRouteRouteImport } from './routes/discover/route'
 import { Route as DashboardRouteRouteImport } from './routes/dashboard/route'
+import { Route as ChatRouteRouteImport } from './routes/chat/route'
 import { Route as ChartsRouteRouteImport } from './routes/charts/route'
 import { Route as CalendarRouteRouteImport } from './routes/calendar/route'
 import { Route as AutomationsRouteRouteImport } from './routes/automations/route'
@@ -64,6 +65,7 @@ import { Route as GamesToolsRouteImport } from './routes/games/tools'
 import { Route as GamesSettingsRouteImport } from './routes/games/settings'
 import { Route as GamesSearchRouteImport } from './routes/games/search'
 import { Route as GamesRequestsRouteImport } from './routes/games/requests'
+import { Route as GamesMetadataRouteImport } from './routes/games/metadata'
 import { Route as GamesIssuesRouteImport } from './routes/games/issues'
 import { Route as GamesImportRouteImport } from './routes/games/import'
 import { Route as AudiobooksWishlistRouteImport } from './routes/audiobooks/wishlist'
@@ -228,6 +230,11 @@ const DashboardRouteRoute = DashboardRouteRouteImport.update({
   path: '/dashboard',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ChatRouteRoute = ChatRouteRouteImport.update({
+  id: '/chat',
+  path: '/chat',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ChartsRouteRoute = ChartsRouteRouteImport.update({
   id: '/charts',
   path: '/charts',
@@ -386,6 +393,11 @@ const GamesSearchRoute = GamesSearchRouteImport.update({
 const GamesRequestsRoute = GamesRequestsRouteImport.update({
   id: '/requests',
   path: '/requests',
+  getParentRoute: () => GamesRouteRoute,
+} as any)
+const GamesMetadataRoute = GamesMetadataRouteImport.update({
+  id: '/metadata',
+  path: '/metadata',
   getParentRoute: () => GamesRouteRoute,
 } as any)
 const GamesIssuesRoute = GamesIssuesRouteImport.update({
@@ -643,6 +655,7 @@ export interface FileRoutesByFullPath {
   '/automations': typeof AutomationsRouteRoute
   '/calendar': typeof CalendarRouteRoute
   '/charts': typeof ChartsRouteRoute
+  '/chat': typeof ChatRouteRoute
   '/dashboard': typeof DashboardRouteRoute
   '/discover': typeof DiscoverRouteRoute
   '/games': typeof GamesRouteRouteWithChildren
@@ -671,6 +684,7 @@ export interface FileRoutesByFullPath {
   '/audiobooks/wishlist': typeof AudiobooksWishlistRoute
   '/games/import': typeof GamesImportRoute
   '/games/issues': typeof GamesIssuesRoute
+  '/games/metadata': typeof GamesMetadataRoute
   '/games/requests': typeof GamesRequestsRoute
   '/games/search': typeof GamesSearchRoute
   '/games/settings': typeof GamesSettingsRoute
@@ -747,6 +761,7 @@ export interface FileRoutesByTo {
   '/automations': typeof AutomationsRouteRoute
   '/calendar': typeof CalendarRouteRoute
   '/charts': typeof ChartsRouteRoute
+  '/chat': typeof ChatRouteRoute
   '/dashboard': typeof DashboardRouteRoute
   '/discover': typeof DiscoverRouteRoute
   '/issues': typeof IssuesRouteRoute
@@ -771,6 +786,7 @@ export interface FileRoutesByTo {
   '/audiobooks/wishlist': typeof AudiobooksWishlistRoute
   '/games/import': typeof GamesImportRoute
   '/games/issues': typeof GamesIssuesRoute
+  '/games/metadata': typeof GamesMetadataRoute
   '/games/requests': typeof GamesRequestsRoute
   '/games/search': typeof GamesSearchRoute
   '/games/settings': typeof GamesSettingsRoute
@@ -849,6 +865,7 @@ export interface FileRoutesById {
   '/automations': typeof AutomationsRouteRoute
   '/calendar': typeof CalendarRouteRoute
   '/charts': typeof ChartsRouteRoute
+  '/chat': typeof ChatRouteRoute
   '/dashboard': typeof DashboardRouteRoute
   '/discover': typeof DiscoverRouteRoute
   '/games': typeof GamesRouteRouteWithChildren
@@ -877,6 +894,7 @@ export interface FileRoutesById {
   '/audiobooks/wishlist': typeof AudiobooksWishlistRoute
   '/games/import': typeof GamesImportRoute
   '/games/issues': typeof GamesIssuesRoute
+  '/games/metadata': typeof GamesMetadataRoute
   '/games/requests': typeof GamesRequestsRoute
   '/games/search': typeof GamesSearchRoute
   '/games/settings': typeof GamesSettingsRoute
@@ -956,6 +974,7 @@ export interface FileRouteTypes {
     | '/automations'
     | '/calendar'
     | '/charts'
+    | '/chat'
     | '/dashboard'
     | '/discover'
     | '/games'
@@ -984,6 +1003,7 @@ export interface FileRouteTypes {
     | '/audiobooks/wishlist'
     | '/games/import'
     | '/games/issues'
+    | '/games/metadata'
     | '/games/requests'
     | '/games/search'
     | '/games/settings'
@@ -1060,6 +1080,7 @@ export interface FileRouteTypes {
     | '/automations'
     | '/calendar'
     | '/charts'
+    | '/chat'
     | '/dashboard'
     | '/discover'
     | '/issues'
@@ -1084,6 +1105,7 @@ export interface FileRouteTypes {
     | '/audiobooks/wishlist'
     | '/games/import'
     | '/games/issues'
+    | '/games/metadata'
     | '/games/requests'
     | '/games/search'
     | '/games/settings'
@@ -1161,6 +1183,7 @@ export interface FileRouteTypes {
     | '/automations'
     | '/calendar'
     | '/charts'
+    | '/chat'
     | '/dashboard'
     | '/discover'
     | '/games'
@@ -1189,6 +1212,7 @@ export interface FileRouteTypes {
     | '/audiobooks/wishlist'
     | '/games/import'
     | '/games/issues'
+    | '/games/metadata'
     | '/games/requests'
     | '/games/search'
     | '/games/settings'
@@ -1267,6 +1291,7 @@ export interface RootRouteChildren {
   AutomationsRouteRoute: typeof AutomationsRouteRoute
   CalendarRouteRoute: typeof CalendarRouteRoute
   ChartsRouteRoute: typeof ChartsRouteRoute
+  ChatRouteRoute: typeof ChatRouteRoute
   DashboardRouteRoute: typeof DashboardRouteRoute
   DiscoverRouteRoute: typeof DiscoverRouteRoute
   GamesRouteRoute: typeof GamesRouteRouteWithChildren
@@ -1455,6 +1480,13 @@ declare module '@tanstack/react-router' {
       path: '/dashboard'
       fullPath: '/dashboard'
       preLoaderRoute: typeof DashboardRouteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/chat': {
+      id: '/chat'
+      path: '/chat'
+      fullPath: '/chat'
+      preLoaderRoute: typeof ChatRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/charts': {
@@ -1679,6 +1711,13 @@ declare module '@tanstack/react-router' {
       path: '/requests'
       fullPath: '/games/requests'
       preLoaderRoute: typeof GamesRequestsRouteImport
+      parentRoute: typeof GamesRouteRoute
+    }
+    '/games/metadata': {
+      id: '/games/metadata'
+      path: '/metadata'
+      fullPath: '/games/metadata'
+      preLoaderRoute: typeof GamesMetadataRouteImport
       parentRoute: typeof GamesRouteRoute
     }
     '/games/issues': {
@@ -2045,6 +2084,7 @@ const AudiobooksRouteRouteWithChildren = AudiobooksRouteRoute._addFileChildren(
 interface GamesRouteRouteChildren {
   GamesImportRoute: typeof GamesImportRoute
   GamesIssuesRoute: typeof GamesIssuesRoute
+  GamesMetadataRoute: typeof GamesMetadataRoute
   GamesRequestsRoute: typeof GamesRequestsRoute
   GamesSearchRoute: typeof GamesSearchRoute
   GamesSettingsRoute: typeof GamesSettingsRoute
@@ -2064,6 +2104,7 @@ interface GamesRouteRouteChildren {
 const GamesRouteRouteChildren: GamesRouteRouteChildren = {
   GamesImportRoute: GamesImportRoute,
   GamesIssuesRoute: GamesIssuesRoute,
+  GamesMetadataRoute: GamesMetadataRoute,
   GamesRequestsRoute: GamesRequestsRoute,
   GamesSearchRoute: GamesSearchRoute,
   GamesSettingsRoute: GamesSettingsRoute,
@@ -2222,6 +2263,7 @@ const rootRouteChildren: RootRouteChildren = {
   AutomationsRouteRoute: AutomationsRouteRoute,
   CalendarRouteRoute: CalendarRouteRoute,
   ChartsRouteRoute: ChartsRouteRoute,
+  ChatRouteRoute: ChatRouteRoute,
   DashboardRouteRoute: DashboardRouteRoute,
   DiscoverRouteRoute: DiscoverRouteRoute,
   GamesRouteRoute: GamesRouteRouteWithChildren,

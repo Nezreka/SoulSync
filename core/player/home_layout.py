@@ -235,6 +235,47 @@ def default_layout(libs: Optional[List[Dict[str, Any]]] = None,
                      libs, cols)
 
 
+# a profile that played a game this recently sees Continue playing right under
+# Continue watching on the default layout; past it the row keeps its own spot
+GAMES_RECENT_DAYS = 14
+
+
+def _played_at(value: Any) -> Optional[float]:
+    """a save's timestamp ('2026-12-15T10:00:00Z' or sqlite's
+    '2026-12-15 10:00:00', both utc) as epoch seconds, None when unreadable"""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    from datetime import datetime, timezone
+    try:
+        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
+
+def promote_recent_games(layout: Dict[str, Any], last_played: Any,
+                         now: Optional[float] = None) -> Dict[str, Any]:
+    """the default layout with Continue playing moved right under Continue
+    watching when the profile played within GAMES_RECENT_DAYS. only for the
+    default: a layout someone saved keeps their order. a copy, never the input."""
+    ts = _played_at(last_played)
+    if ts is None:
+        return layout
+    if (now if now is not None else time.time()) - ts > GAMES_RECENT_DAYS * 86400:
+        return layout
+    rows = list(layout.get("rows") or [])
+    games = next((r for r in rows if r.get("id") == "continue-games"), None)
+    anchor = next((i for i, r in enumerate(rows) if r.get("id") == "continue"), None)
+    if games is None or anchor is None or not games.get("on"):
+        return layout
+    rows.remove(games)
+    anchor = next(i for i, r in enumerate(rows) if r.get("id") == "continue")
+    rows.insert(anchor + 1, games)
+    return {**layout, "rows": rows}
+
+
 def _with_collection_rows(rows: List[Dict[str, Any]], seen: set,
                           cols: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
     """the home collections a layout doesn't have yet, on, after the last

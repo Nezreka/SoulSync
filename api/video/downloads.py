@@ -186,6 +186,39 @@ def _annotate_libraries(db, rows) -> None:
         logger.debug("download library names failed", exc_info=True)
 
 
+def _hardlink_download_dirs() -> list:
+    """the folders torrents land in, as SoulSync sees them: the local side
+    of each download path mapping (#2763). Best effort"""
+    out = []
+    try:
+        from core.acquisition.path_health import MAPPINGS_KEY, NEUTRAL_MAPPINGS_KEY
+        from core.settings import config_manager
+        for key in (NEUTRAL_MAPPINGS_KEY, MAPPINGS_KEY):
+            raw = config_manager.get(key, None) or []
+            for m in (raw if isinstance(raw, (list, tuple)) else [raw]):
+                if isinstance(m, dict) and m.get("to"):
+                    out.append(str(m["to"]))
+    except Exception:   # noqa: BLE001 - the check still runs on what it has
+        logger.debug("reading the path mappings for the hardlink check failed", exc_info=True)
+    return out
+
+
+def _hardlink_library_dirs(db) -> list:
+    """every video library folder a torrent can land in: the main ones, the
+    4K ones, the additional ones and each custom library (#2763)"""
+    out = [db.get_setting(k) for k in ("movies_path", "tv_path", "anime_path")]
+    try:
+        from core.video.library_roots import (ADDITIONAL_KEYS, additional_paths,
+                                              custom_library_paths, four_k_path)
+        out += [four_k_path(db, kind) for kind in ("movie", "episode")]
+        for key in ADDITIONAL_KEYS:
+            out += list(additional_paths(db, key))
+        out += list(custom_library_paths(db))
+    except Exception:   # noqa: BLE001 - the main folders still get checked
+        logger.debug("listing the video libraries for the hardlink check failed", exc_info=True)
+    return out
+
+
 def _target_for(db, kind, body) -> str:
     """The library folder a download of this title is filed in: a library
     picked for the title by hand, else the anime folder by the show's routing
@@ -1828,6 +1861,38 @@ def register_routes(bp):
         from core.video.organization import save
         body = request.get_json(silent=True) or {}
         return jsonify(save(get_video_db(), body))
+
+    @bp.route("/organization/hardlinks", methods=["GET"])
+    def video_organization_hardlinks():
+        """what the last torrent import did: hardlinked, or copied and why (#2763)"""
+        from . import get_video_db
+        from core.video.hardlinks import last_result
+        return jsonify({"success": True, "last": last_result(get_video_db())})
+
+    @bp.route("/organization/hardlinks/check", methods=["POST"])
+    def video_organization_hardlinks_check():
+        """make a real hardlink from each download folder into each library
+        folder and report it (#2763). Body: {download_dir?} adds a folder to
+        test, as SoulSync sees it"""
+        from . import get_video_db
+        from core.video import hardlinks
+        db = get_video_db()
+        body = request.get_json(silent=True) or {}
+        downloads = [body.get("download_dir")] if body.get("download_dir") else []
+        last = hardlinks.last_result(db) or {}
+        downloads.append(last.get("download_dir"))
+        downloads.extend(_hardlink_download_dirs())
+        pairs = hardlinks.pairs_to_check(downloads, _hardlink_library_dirs(db))
+        if not pairs:
+            return jsonify({"success": False, "results": [],
+                            "error": "No download folder to test yet. Type the folder your torrent "
+                                     "client saves to (as SoulSync sees it), or import a torrent first."})
+        results = [hardlinks.check(d, lib) for d, lib in pairs]
+        ok = all(r["ok"] for r in results)
+        if ok:
+            # every folder links: the copied-not-linked warning clears
+            hardlinks.remember_check(db, results[0])
+        return jsonify({"success": True, "ok": ok, "results": results})
 
     @bp.route("/downloads/evaluate", methods=["POST"])
     def video_quality_evaluate():

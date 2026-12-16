@@ -1190,6 +1190,22 @@ def _home_libraries():
     return _visible_libraries(sees_movies, sees_shows)
 
 
+def _games_last_played(pid: int):
+    """when this profile last played a game (its newest save), None when
+    games was never set up here or the lookup fails: the home page never
+    waits on it, and never makes the games database to ask"""
+    try:
+        from pathlib import Path
+
+        from database.games_database import default_path
+        if not Path(default_path()).exists():
+            return None
+        from api.games import get_games_library
+        return get_games_library().saves.last_played_at(int(pid))
+    except Exception:  # noqa: BLE001
+        return None
+
+
 @bp.route("/api/player/home-layout", methods=["GET"])
 @device_playback
 @self_only
@@ -1206,8 +1222,10 @@ def get_home_layout():
         device = home_layout.device(request.args.get("device"))
         libs = _home_libraries()
         cols = _home_collections()
-        return jsonify({"success": True, **home_layout.get(player_db(), pid, device, libs, cols),
-                        "catalog": home_layout.catalog(libs, cols)})
+        got = home_layout.get(player_db(), pid, device, libs, cols)
+        if got["scope"] is None:  # the default: a saved layout keeps its order
+            got["layout"] = home_layout.promote_recent_games(got["layout"], _games_last_played(pid))
+        return jsonify({"success": True, **got, "catalog": home_layout.catalog(libs, cols)})
     except home_layout.LayoutError as e:
         return _bad(e)
     except Exception:  # noqa: BLE001

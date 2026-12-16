@@ -10,107 +10,70 @@ import { describe, expect, it } from 'vitest';
  * control that silently did nothing when clicked. The bug is always the same
  * shape and always invisible to a syntax check, so this is the cheap test that
  * would have caught all three.
+ *
+ * The share side is the React chat page's since the handover (chat.js's
+ * picker and _sendOverlayShare left with its page code): the picker is
+ * chat-tools.tsx's OverlayPicker, the send is useChat's sendOverlay. What a
+ * click does is pinned in -ui/chat-tools.test.tsx; this holds the shape.
  */
 
-const JS = readFileSync(resolve(process.cwd(), 'static/chat.js'), 'utf8');
+const read = (p: string) => readFileSync(resolve(process.cwd(), p), 'utf8');
+const TOOLS = read('src/routes/chat/-ui/chat-tools.tsx');
+const USE_CHAT = read('src/routes/chat/-use-chat.ts');
+const API = read('src/routes/chat/-chat.api.ts');
+const CSS = read('static/style.css');
 
-const BLOCK = JS.slice(
-  JS.indexOf('function _ovToast'),
-  // the section title after it; matched on its stable start so rewording the
-  // rest can't send the slice to end of file (a -1 here tested all of chat.js)
-  JS.indexOf('// ── shared file card'),
+const PICKER = TOOLS.slice(TOOLS.indexOf('export function OverlayPicker'));
+const SEND = USE_CHAT.slice(
+  USE_CHAT.indexOf('const sendOverlay = useCallback('),
+  USE_CHAT.indexOf('const retry = useCallback('),
 );
 
-describe('the helpers it leans on are defined in chat.js', () => {
-  it('slices the block it means to', () => {
-    const start = JS.indexOf('function _ovToast');
-    expect(start).toBeGreaterThan(-1);
-    expect(JS.indexOf('// ── shared file card')).toBeGreaterThan(start);
+describe('the pieces it leans on exist', () => {
+  it('slices the code it means to', () => {
+    expect(PICKER.length).toBeGreaterThan(200);
+    expect(SEND).toContain('async (name: string, definition: unknown)');
   });
 
-  it.each(['postJSON', '_tagRoomPayload', 'toggleAttachPanel', '_ovToast'])('%s', (name) => {
-    expect(JS.includes(`function ${name}(`), `${name} is not defined in chat.js`).toBe(true);
+  it.each(['overlayTemplates:', 'overlayTemplate:'])('the media api has %s', (name) => {
+    expect(API).toContain(name);
   });
 });
-
-/** The block with comment lines stripped. Several of the comments explain WHY a
- *  name was wrong, so they legitimately mention the very strings the checks
- *  below ban — a bare includes() would flag the explanation, not a call. */
-const CODE = BLOCK.split('\n')
-  .filter((l) => !l.trim().startsWith('//'))
-  .join('\n');
 
 describe('and it invents nothing', () => {
   it.each(['sendRoomMessage(', '_lastMessages', 'openVideoDetail(', 'loadRoom('])(
     'does not call %s',
     (invented) => {
-      expect(CODE.includes(invented), `${invented} does not exist`).toBe(false);
+      expect(PICKER.includes(invented) || SEND.includes(invented)).toBe(false);
     },
   );
 
-  it('reaches the room endpoint the rest of the composer uses', () => {
-    expect(BLOCK).toContain("postJSON('/api/chat/room/message'");
-    expect(BLOCK).toContain('_tagRoomPayload(');
+  it('reaches the room endpoint through the payload builder every send uses', () => {
+    expect(SEND).toContain('buildRoomPayload({');
+    expect(SEND).toContain('api.send(payload)');
   });
 
-  it('refreshes the way the composer does, not via a function that does not exist', () => {
-    // loadRoom() was invented; only loadRooms() exists and it reloads the room
-    // LIST. Clearing lastStamp is what actually forces the next poll to render.
-    expect(BLOCK).toContain('state.lastStamp = null');
-  });
-
-  it('guards showToast the way the other call sites do', () => {
-    // chat.js can load without downloads.js, which defines it — 45 places
-    // check first. The local helper is the one place allowed to call directly.
-    const direct = BLOCK.split('\n').filter(
-      (l) => /[^_.]showToast\(/.test(l) && !l.includes('typeof showToast'),
-    );
-    expect(direct).toEqual([]);
-    expect(JS).toContain("if (typeof showToast === 'function') showToast(msg, kind);");
+  it('refreshes the way the composer does', () => {
+    expect(SEND).toContain('void refresh();');
   });
 });
 
 /**
- * the picker is a modal, not a prompt().
- *
- * first cut asked you to type a number into window.prompt. you can't see what
- * you're picking that way, and on a page with a design system it just looks
- * broken. three things silently kill a data-attribute modal: markup that stops
- * matching the selectors, css nobody wrote, and cards that show names instead
- * of previews. one test each.
+ * the picker is a modal, not a prompt(). three things silently kill a
+ * modal: markup that stops matching the styles, css nobody wrote, and cards
+ * that show names instead of previews. one test each.
  */
-const HTML = readFileSync(resolve(process.cwd(), '../webui/index.html'), 'utf8');
-const CSS = readFileSync(resolve(process.cwd(), 'static/style.css'), 'utf8');
-
-const PICKER = JS.slice(
-  JS.indexOf('function _pickOverlayToShare'),
-  JS.indexOf('function _shareOverlayById'),
-);
-
 describe('the overlay picker is a real modal', () => {
   it('does not ask through prompt() or alert()', () => {
-    const code = PICKER.split('\n')
-      .filter((l) => !l.trim().startsWith('//'))
-      .join('\n');
-    expect(code).not.toMatch(/\bprompt\(/);
-    expect(code).not.toMatch(/\balert\(/);
+    expect(PICKER).not.toMatch(/\bprompt\(/);
+    expect(PICKER).not.toMatch(/\balert\(/);
   });
 
-  it.each(['data-chat-ovl-modal', 'data-chat-ovl-grid', 'data-chat-ovl-close'])(
-    'index.html carries %s for the JS to find',
-    (hook) => {
-      // the attribute has to end there. a bare includes() also matches
-      // data-chat-ovl-gridXX, which querySelector would never find.
-      const attrRe = new RegExp(`${hook}(?=[\\s=>])`);
-      expect(attrRe.test(HTML), `${hook} is missing from index.html`).toBe(true);
-    },
-  );
-
-  it('sits inside the same overlay/modal shell as the other chat dialogs', () => {
-    const at = HTML.indexOf('data-chat-ovl-modal');
-    const shell = HTML.slice(at - 200, at + 600);
-    expect(shell).toContain('chat-settings-overlay');
-    expect(shell).toContain('chat-settings-modal');
+  it('is a dialog in the same shell as the other chat dialogs', () => {
+    expect(PICKER).toContain('className="chat-settings-overlay"');
+    expect(PICKER).toContain('className="chat-settings-modal chat-ovl-modal"');
+    expect(PICKER).toContain('role="dialog"');
+    expect(PICKER).toContain('className="chat-ovl-grid"');
   });
 
   it.each([
@@ -131,7 +94,6 @@ describe('the overlay picker is a real modal', () => {
   });
 
   it('shows a rendered example of each template, not just its name', () => {
-    // the whole point of the modal
     expect(PICKER).toContain('/api/video/overlays/templates/');
     expect(PICKER).toContain('/thumb');
     expect(PICKER).toContain('<img');
@@ -143,15 +105,15 @@ describe('the overlay picker is a real modal', () => {
   });
 
   it('survives a thumb that fails to render', () => {
-    // route 404s when pillow can't render. a broken image icon reads as a
+    // the route 404s when pillow can't render; a broken image icon reads as a
     // broken template
-    expect(PICKER).toContain('onerror=');
+    expect(PICKER).toContain('onError=');
+    expect(PICKER).toContain('is-noshot');
     expect(CSS).toContain('.chat-ovl-shot.is-noshot::after');
   });
 
   it('reads the fields the templates endpoint really returns', () => {
-    // layer_count and kind come from list_overlay_templates. invent a field
-    // here and every card says "0 layers" forever
+    // layer_count and kind come from list_overlay_templates
     expect(PICKER).toContain('t.layer_count');
     expect(PICKER).toContain('d.templates');
   });
@@ -161,18 +123,8 @@ describe('the overlay picker is a real modal', () => {
     expect(PICKER).toMatch(/no overlay templates yet/i);
   });
 
-  it('escapes names into the grid', () => {
-    // names are user text going into innerHTML
-    expect(PICKER).toContain('esc(t.name');
-    expect(PICKER).toContain('attr(t.id)');
-  });
-
   it('closes on Escape and unbinds the listener again', () => {
-    const closer = JS.slice(
-      JS.indexOf('function _closeOverlayPicker'),
-      JS.indexOf('function _shareOverlayById'),
-    );
-    expect(closer).toContain("removeEventListener('keydown'");
-    expect(JS).toContain("ev.key === 'Escape'");
+    expect(PICKER).toContain("e.key === 'Escape'");
+    expect(PICKER).toContain("removeEventListener('keydown'");
   });
 });

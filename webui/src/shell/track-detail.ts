@@ -7,8 +7,9 @@
  * actions for the row's state (Accept/Search for quarantined, Search for
  * failed). Backed by /api/downloads/task/<id>/detail.
  *
- * showToast / showConfirmDialog / showCandidatesModal come from downloads.js
- * (still classic) - reached through window at call time.
+ * showToast / showConfirmDialog come from downloads.js (still classic);
+ * Search opens the one Interactive Search (window.openDownloadTaskInspector,
+ * set by app/main.tsx, #2751) - both reached through window at call time.
  */
 
 import type { CandidateDecision } from '../features/downloads/decisions';
@@ -26,7 +27,6 @@ declare global {
         cancelText?: string;
       }) => Promise<boolean>)
     | undefined;
-  var showCandidatesModal: (taskId: string) => void;
   /* eslint-enable no-var */
 }
 
@@ -428,33 +428,29 @@ function _tdRenderActions(d: TrackDetailPayload, taskId: string, kind: string): 
     return b;
   };
 
+  // #2751: one Interactive Search for the song, the same window every other
+  // page opens: every source, the pipeline's verdict on each hit, a retype or
+  // a pasted link; a pick retries this task inside its batch.
+  const search = () => {
+    closeTrackDetail();
+    if (!taskId) return;
+    if (!window.openDownloadTaskInspector) {
+      window.showToast?.('Interactive Search is still loading. Try again in a moment.', 'error');
+      return;
+    }
+    window.openDownloadTaskInspector(taskId, { name: d.title, artist: d.artist, album: d.album });
+  };
+  // a member can't retry a task (403): no action rather than a refusal
+  const maySearch = window.canSearchDownloadTask?.() ?? true;
   if (kind === 'quarantined') {
     add(
       '✓ Accept & Import',
       'td-action-primary',
       (e) => void _tdAccept(e.currentTarget as HTMLButtonElement, d.quarantine_entry_id, taskId),
     );
-    add('🔍 Search for a different result', 'td-action-secondary', () => {
-      closeTrackDetail();
-      if (taskId) showCandidatesModal(taskId);
-    });
-  } else if (kind === 'failed' || kind === 'not_found') {
-    // The candidate inspector: every source searched for this track, with why
-    // each hit would or wouldn't be taken. Lives in the React app.
-    if (window.openDownloadTaskInspector) {
-      add('🧭 Interactive Search', 'td-action-secondary', () => {
-        closeTrackDetail();
-        window.openDownloadTaskInspector?.(taskId, {
-          name: d.title,
-          artist: d.artist,
-          album: d.album,
-        });
-      });
-    }
-    add('🔍 Search for a different result', 'td-action-secondary', () => {
-      closeTrackDetail();
-      if (taskId) showCandidatesModal(taskId);
-    });
+    if (maySearch) add('🔍 Interactive Search', 'td-action-secondary', search);
+  } else if ((kind === 'failed' || kind === 'not_found') && maySearch) {
+    add('🔍 Interactive Search', 'td-action-secondary', search);
   }
   // completed / in_progress: no destructive actions - the player + info is it.
 }

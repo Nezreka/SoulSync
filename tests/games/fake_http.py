@@ -20,6 +20,11 @@ class FakeResponse:
     ):
         self.status_code = status_code
         self._json_data = json_data
+        if not content and json_data is not None and not isinstance(json_data, Exception):
+            import json
+
+            # a streamed read sees the same body .json() returns
+            content = json.dumps(json_data).encode()
         self.content = content
         self.headers = headers or {}
         self.closed = False

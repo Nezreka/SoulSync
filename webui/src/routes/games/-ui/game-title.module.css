@@ -1326,3 +1326,19 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* the admin's metadata & locks panel (#2780), closed until asked for */
+.metaDetails {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.metaDetails > summary {
+  cursor: pointer;
+  list-style-position: inside;
+}
+
+.metaDetails[open] > summary {
+  margin-bottom: 14px;
+}

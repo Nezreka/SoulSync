@@ -2683,3 +2683,43 @@
   line-height: 1.45;
   text-align: center;
 }
+
+/* ── Search language filter ─────────────────────────────────────────────── */
+
+.languageFilter {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 16px;
+}
+
+.languageRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.languageLabel {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-a50);
+}
+
+.languageMore {
+  font: inherit;
+  font-size: 13px;
+  color: var(--fg-a70);
+  padding: 5px 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--elev-a10);
+  background: var(--elev-a05);
+}
+
+.languageNote {
+  margin: 0;
+  font-size: 12px;
+  color: var(--fg-a50);
+}

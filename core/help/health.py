@@ -605,7 +605,7 @@ _VIDEO_ROOT_KEYS = ("movies_path", "tv_path", "youtube_path")
 def _video_fix(cid: str) -> list:
     if cid.endswith("_space") or cid.endswith("_path") or cid.startswith(("library_", "movies", "tv")):
         return [fix_settings("Open Library folders", "library", "video")]
-    if cid == "recycle_path":
+    if cid in ("recycle_path", "hardlinks"):
         return [fix_settings("Open Library settings", "library", "video")]
     if cid == "repair_errors":
         return [fix_page("Open Tools", "/tools", "video")]
@@ -629,6 +629,8 @@ def _video_title(check: dict) -> str:
     detail = str(check.get("detail") or "")
     if "unreachable" in detail:
         return f"{label} folder is unreachable"
+    if cid == "hardlinks":
+        return "Torrents are copied, not hardlinked"
     return f"{label} needs a look"
 
 

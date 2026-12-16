@@ -34,6 +34,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 # Every module in the subsystem.
 _ALL_MODULES = (
     "core/audiobook_client.py",
+    "core/audiobook_language.py",
     "core/audiobook_database.py",
     "core/audiobook_download_monitor.py",
     "core/audiobook_events.py",
@@ -50,7 +51,7 @@ _ALL_MODULES = (
 )
 
 # The ones that must never touch an indexer or a download client at all.
-_CATALOGUE_MODULES = ("core/audiobook_client.py",)
+_CATALOGUE_MODULES = ("core/audiobook_client.py", "core/audiobook_language.py")
 
 # Music-side state. Reaching any of this is how an isolated feature stops being
 # isolated, and it is what actually broke podcasts.

@@ -8746,6 +8746,17 @@
       "asked": false,
       "showsEndpoint": "/api/video/organization"
     },
+    "#vo-hardlinks-folder": {
+      "sel": "#vo-hardlinks-folder",
+      "kind": "text",
+      "sides": ["music", "video"],
+      "scenario": "music",
+      "from": "",
+      "to": "guard-probe",
+      "saves": null,
+      "asked": "guard-probe",
+      "noSave": "Check hardlinks (#2763): the folder to test, read only when Check hardlinks is pressed; nothing is saved"
+    },
     "#vo-verify": {
       "sel": "#vo-verify",
       "kind": "checkbox",
@@ -17315,7 +17326,13 @@
     "#stg-library-import-video \"More about this setting\"": {
       "label": "More about this setting",
       "anchor": "stg-library-import-video",
-      "count": 4,
+      "count": 5,
+      "sides": ["music", "video"],
+      "scenario": "music"
+    },
+    "#vo-hardlinks-check": {
+      "id": "vo-hardlinks-check",
+      "count": 1,
       "sides": ["music", "video"],
       "scenario": "music"
     },

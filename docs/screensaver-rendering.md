@@ -8,6 +8,10 @@ The player serves the art and scene descriptions under `/static/screensaver/`. R
 
 ## City
 
+Each block pairs a district with its own transition scene. Draw the main district over the first `block - buffer` units (4,320 or two minutes), then the corresponding entry in `transitions` over the next `buffer` units (2,160 or one minute). The six pairs take 18 minutes. Keep the railway and bridge geometry local to the main district. Retain adjacent scenery for 190 units of overlap. See `city-life.ts` for placement and encounter timing.
+
+The first six City finds use `curios`, and the next six use `keepsakes` starting at rectangle 3. The rectangles in `county`, `lamps`, `greenways`, `waysides`, `terraces`, `landings` and `cameos` use the same pixel coordinates as `fleet`.
+
 Scale uniform scene units by display height divided by 1080. Use elapsed animation seconds and pause the clock while hidden. The world moves left by `speed * elapsed` units. District number `i` starts at `i * block`. Use the index modulo the route length to select its name. Allow a negative index for the previous district.
 
 For each matching strip, draw `asset + ".png"` with its lower left corner at `((i * block - speed * elapsed) * parallax + left, bottom)`. Preserve the image's aspect ratio at the specified width. Cull by the strip bounds, since a distant strip can remain visible past a district boundary. Draw the coast over the skyline, then the street and traffic. Each fleet entry is a source rectangle in fleet.png measured in pixels as [left, top, width, height]. Vehicles face left. Mirror for a positive lane speed and anchor tires at `1080 - groundOffset`.

@@ -529,6 +529,8 @@ class QBittorrentAdapter:
             # pausedUP / stoppedUP map to completed, still stopped all the same
             paused=str(item.get('state') or '').startswith(('paused', 'stopped')),
             moving=str(item.get('state') or '') == 'moving',
+            added_on=float(item['added_on']) if isinstance(item.get('added_on'), (int, float))
+            and item['added_on'] > 0 else None,
         )
 
     async def remove(self, torrent_id: str, delete_files: bool = False) -> bool:
