@@ -409,37 +409,6 @@ _HOME_OVERFETCH = 3
 _LANGUAGE_SCAN_PAGES = 3
 
 
-def _search_language_window(client, query, search_type, marketplace, page, sort):
-    """Every result in this page's window of catalogue pages, de-duplicated.
-
-    Page N of a filtered search is catalogue pages (N-1)*3+1 .. N*3 at the
-    largest size Audible serves. Stops at the first short page: the catalogue
-    has run out. Apple only answers on the first page, exactly as unfiltered.
-    """
-    first = (page - 1) * _LANGUAGE_SCAN_PAGES + 1
-    pool: List[AudiobookItem] = []
-    seen: set = set()
-    source = "audible"
-    for number in range(first, first + _LANGUAGE_SCAN_PAGES):
-        if number == first:
-            batch, source = client.search_with_fallback(
-                query, search_type=search_type, limit=_MAX_LIMIT,
-                marketplace=marketplace, page=number, sort=sort,
-            )
-        else:
-            batch = client.search(
-                query, search_type=search_type, limit=_MAX_LIMIT,
-                marketplace=marketplace, page=number, sort=sort,
-            )
-        for item in batch:
-            if item.asin not in seen:
-                seen.add(item.asin)
-                pool.append(item)
-        if source != "audible" or len(batch) < _MAX_LIMIT:
-            break
-    return pool, source
-
-
 def create_audiobooks_blueprint() -> Blueprint:
     bp = Blueprint("audiobooks_api", __name__, url_prefix="/api/audiobooks")
 
@@ -459,15 +428,17 @@ def create_audiobooks_blueprint() -> Blueprint:
         ``language`` (optional) keeps only books in that language, by each
         book's own catalogue language. Any spelling works: "de", "deu",
         "german", "Deutsch". A storefront mixes translations into its results,
-        so a filtered search reads deeper than one page to find enough of them.
-        Every response carries ``languages``, the languages present with counts,
-        which is what the page's Language control lists.
+        so a filtered search reads a window of three full catalogue pages to
+        find enough of them. ``facets=1`` reads the same window without a
+        language, so the ``languages`` counts are the same whichever language
+        is chosen; the results are then the first ``limit`` of it.
         """
         query = (request.args.get("q") or "").strip()
         language = language_key(request.args.get("language"))
         if not query:
             return jsonify({"success": True, "query": "", "results": [], "source": "audible",
-                            "language": language, "languages": []})
+                            "language": language, "languages": [],
+                            "complete": True, "has_more": False})
 
         search_type = (request.args.get("type") or "keywords").strip().lower()
         if search_type not in SEARCH_TYPES:
@@ -475,10 +446,19 @@ def create_audiobooks_blueprint() -> Blueprint:
 
         client = get_audiobook_client()
         marketplace = _marketplace()
-        if language:
-            pool, source = _search_language_window(
-                client, query, search_type, marketplace, _page(), _sort(),
+        windowed = bool(language) or (request.args.get("facets") or "").strip().lower() in ("1", "true")
+        complete, has_more = True, None
+        if windowed:
+            window = client.search_window(
+                query,
+                search_type=search_type,
+                marketplace=marketplace,
+                first_page=(_page() - 1) * _LANGUAGE_SCAN_PAGES + 1,
+                pages=_LANGUAGE_SCAN_PAGES,
+                sort=_sort(),
             )
+            pool, source = window.items, window.source
+            complete, has_more = window.complete, window.has_more
         else:
             pool, source = client.search_with_fallback(
                 query,
@@ -492,9 +472,12 @@ def create_audiobooks_blueprint() -> Blueprint:
         # page. Its results come back whole and the response says the filter
         # did not apply.
         applies = source == "audible"
-        items = pool
         if language and applies:
             items = [item for item in pool if language_matches(item.language, language)]
+        elif windowed and not language:
+            items = pool[:_limit(20)]
+        else:
+            items = pool
         results = _items(items)
         for payload in results:
             payload["language_key"] = language_key(payload.get("language"))
@@ -510,6 +493,11 @@ def create_audiobooks_blueprint() -> Blueprint:
             "languages": language_facets(
                 (item.language for item in pool) if applies else (), selected=language or None,
             ),
+            # False when a catalogue page the window needed did not answer:
+            # an empty filtered page then means "could not read it all", not
+            # "nothing in this language"
+            "complete": complete,
+            "has_more": has_more,
             "storefront": marketplace,
             "storefront_language": language_key(marketplace_language(marketplace)),
             "language_storefronts": marketplaces_for_language(language) if language else [],

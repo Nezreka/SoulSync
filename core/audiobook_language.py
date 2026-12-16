@@ -38,7 +38,7 @@ _LABELS: Dict[str, str] = {
     "ru": "Russian", "sk": "Slovak", "sl": "Slovenian", "sr": "Serbian",
     "sv": "Swedish", "sw": "Swahili", "ta": "Tamil", "te": "Telugu",
     "th": "Thai", "tl": "Filipino", "tr": "Turkish", "uk": "Ukrainian",
-    "ur": "Urdu", "vi": "Vietnamese", "zh": "Chinese",
+    "ur": "Urdu", "vi": "Vietnamese", "yue": "Cantonese", "zh": "Chinese",
     "zh-cn": "Simplified Chinese", "zh-tw": "Traditional Chinese",
 }
 
@@ -61,6 +61,10 @@ _ISO3: Dict[str, str] = {
     "vie": "vi", "zho": "zh", "chi": "zh",
 }
 
+# Two-letter codes that are a variant of a language listed under another
+# code: Bokmål and Nynorsk are both Norwegian on every storefront.
+_ISO2_ALIASES: Dict[str, str] = {"nb": "no", "nn": "no"}
+
 # Names, english and native, -> key. Audible's own values are the english
 # lowercase names with underscores ("brazilian_portuguese", "mandarin_chinese"),
 # which the slugging below turns into the same spelling as these.
@@ -70,7 +74,8 @@ _NAMES: Dict[str, str] = {
     "welsh": "cy", "danish": "da", "dansk": "da",
     "german": "de", "deutsch": "de", "greek": "el",
     "english": "en", "spanish": "es", "espanol": "es", "castellano": "es",
-    "castilian": "es", "estonian": "et", "basque": "eu", "euskara": "eu",
+    "castilian": "es", "castilian_spanish": "es", "latin_american_spanish": "es",
+    "estonian": "et", "basque": "eu", "euskara": "eu",
     "persian": "fa", "farsi": "fa", "finnish": "fi", "suomi": "fi",
     "french": "fr", "francais": "fr", "irish": "ga", "galician": "gl",
     "galego": "gl", "gujarati": "gu", "hebrew": "he", "hindi": "hi",
@@ -81,8 +86,10 @@ _NAMES: Dict[str, str] = {
     "latvian": "lv", "malayalam": "ml", "marathi": "mr", "malay": "ms",
     "dutch": "nl", "nederlands": "nl", "flemish": "nl",
     "norwegian": "no", "norsk": "no", "norwegian_bokmal": "no",
+    "bokmal": "no", "nynorsk": "no", "norwegian_nynorsk": "no",
     "punjabi": "pa", "polish": "pl", "polski": "pl",
-    "portuguese": "pt", "portugues": "pt",
+    "portuguese": "pt", "portugues": "pt", "european_portuguese": "pt",
+    "portuguese_portugal": "pt",
     "brazilian_portuguese": "pt-br", "portuguese_brazil": "pt-br",
     "portuguese_brazilian": "pt-br", "brazilian": "pt-br",
     "romanian": "ro", "romana": "ro", "russian": "ru",
@@ -91,19 +98,22 @@ _NAMES: Dict[str, str] = {
     "thai": "th", "filipino": "tl", "tagalog": "tl", "turkish": "tr",
     "turkce": "tr", "ukrainian": "uk", "urdu": "ur", "vietnamese": "vi",
     "chinese": "zh", "mandarin": "zh", "mandarin_chinese": "zh",
-    "cantonese": "zh", "simplified_chinese": "zh-cn", "chinese_simplified": "zh-cn",
+    # cantonese is its own spoken language: a Cantonese reading is not a
+    # Mandarin one, so it does not fold into zh
+    "cantonese": "yue", "cantonese_chinese": "yue", "simplified_chinese": "zh-cn", "chinese_simplified": "zh-cn",
     "traditional_chinese": "zh-tw", "chinese_traditional": "zh-tw",
 }
 
 # Values that say "no language" rather than naming one.
 _UNKNOWN = frozenset({"", "und", "unknown", "none", "null", "n_a", "na", "zxx", "mul"})
 
-# A tag like "pt-BR" or "en_GB". Only pt and zh keep their region: those are
-# the ones the catalogue sells as separate editions. Any other region folds
-# into the bare language, so "en-GB" and "english" land on one entry.
-_TAG = re.compile(r"^([a-z]{2,3})[-_]([a-z]{2,4})$")
+# A tag like "pt-BR", "en_GB" or "es-419" (a UN M.49 region). Only pt and zh
+# keep their region: those are the ones the catalogue sells as separate
+# editions. Any other region folds into the bare language, so "en-GB" and
+# "english" land on one entry. zh-HK is Hong Kong, which reads Cantonese.
+_TAG = re.compile(r"^([a-z]{2,3})[-_]([a-z]{2,4}|[0-9]{3})$")
 _KEEP_REGION = {("pt", "br"): "pt-br", ("zh", "cn"): "zh-cn", ("zh", "hans"): "zh-cn",
-                ("zh", "tw"): "zh-tw", ("zh", "hk"): "zh-tw", ("zh", "hant"): "zh-tw"}
+                ("zh", "tw"): "zh-tw", ("zh", "hant"): "zh-tw", ("zh", "hk"): "yue"}
 
 # Accented letters, folded so "Español" and "espanol" are one name.
 _FOLD = str.maketrans("áàâäãåçéèêëíìîïñóòôöõúùûüýœæ", "aaaaaaceeeeiiiinooooouuuuyoa")
@@ -132,6 +142,8 @@ def language_key(value: Any) -> str:
     slug = _slug(value)
     if slug in _UNKNOWN:
         return ""
+    if slug in _ISO2_ALIASES:
+        return _ISO2_ALIASES[slug]
     if slug in _LABELS:
         return slug
     if slug in _ISO3:
@@ -166,17 +178,21 @@ def language_matches(value: Any, wanted: str) -> bool:
 def language_facets(values: Iterable[Any], selected: Optional[str] = None) -> List[Dict[str, Any]]:
     """The languages present in a result set, most common first, with counts.
 
-    ``selected`` is always listed, at a count of zero when nothing matched, so
-    a remembered choice the current results do not contain can still be seen
-    and cleared. Books with no language are left out: they are not a language.
+    ``selected`` is always listed, counted by the filter's own rule, so its
+    count is the number of books choosing it keeps: Portuguese counts the
+    Brazilian Portuguese books too. A remembered choice the results do not
+    contain shows at zero, so it can still be seen and cleared. Books with no
+    language are left out: they are not a language.
     """
     counts: Dict[str, int] = {}
+    keys: List[str] = []
     for value in values:
         key = language_key(value)
         if key:
+            keys.append(key)
             counts[key] = counts.get(key, 0) + 1
-    if selected and selected not in counts:
-        counts[selected] = 0
+    if selected:
+        counts[selected] = sum(1 for key in keys if language_matches(key, selected))
     ordered: List[Tuple[str, int]] = sorted(
         counts.items(), key=lambda pair: (-pair[1], language_label(pair[0]).lower()),
     )

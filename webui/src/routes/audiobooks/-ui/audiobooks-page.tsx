@@ -86,6 +86,7 @@ export function AudiobooksBrowsePage() {
   const [languageApplies, setLanguageApplies] = useState(true);
   const [storefront, setStorefront] = useState('');
   const [languageStorefronts, setLanguageStorefronts] = useState<string[]>([]);
+  const [complete, setComplete] = useState(true);
 
   // Keep the input in step when the URL changes underneath it (Back, a shared
   // link, clearing a search) without stomping on what the user is typing.
@@ -123,6 +124,7 @@ export function AudiobooksBrowsePage() {
       setLanguageApplies(found.languageApplies);
       setStorefront(found.storefront);
       setLanguageStorefronts(found.languageStorefronts);
+      setComplete(found.complete);
       setSearching(false);
     })();
     return () => {
@@ -316,6 +318,7 @@ export function AudiobooksBrowsePage() {
               applies={languageApplies}
               storefront={storefront}
               languageStorefronts={languageStorefronts}
+              complete={complete}
               onChange={changeLanguage}
             />
           )}
@@ -335,6 +338,18 @@ export function AudiobooksBrowsePage() {
 
           {searching ? (
             <SkeletonGrid />
+          ) : shown.length === 0 && !complete ? (
+            <EmptyState
+              className={styles.emptyState}
+              title="Couldn’t read the whole catalogue"
+              description="Audible didn’t answer every page of this search, so there may be books it couldn’t show. Try again in a minute."
+            >
+              {language && (
+                <button type="button" className="pgf-btn" onClick={() => changeLanguage('')}>
+                  Show every language
+                </button>
+              )}
+            </EmptyState>
           ) : shown.length === 0 && language && languageApplies ? (
             <EmptyState
               className={styles.emptyState}

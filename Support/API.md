@@ -770,17 +770,20 @@ All under `/seerr/api/v1`: `status`, `auth/me`, `user`, `discover/trending`, `di
 
 ## Audiobook search language
 
-`GET /api/audiobooks/search?q=&type=&language=` searches the Audible catalogue (Apple when Audible has nothing). `language` is optional and takes any spelling of a language: an iso code (`de`, `deu`, `ger`, `pt-BR`), an english name (`german`, `brazilian_portuguese`, Audible's own values) or a native one (`Deutsch`, `Español`). It keeps only books whose own catalogue language matches; a regional edition counts as its language (`pt` takes Brazilian Portuguese, `pt-br` does not take European Portuguese). With a language, each `page` reads up to three catalogue pages of 50 (page 2 reads catalogue pages 4 to 6) and returns every match found in them, so `limit` does not apply.
+`GET /api/audiobooks/search?q=&type=&language=` searches the Audible catalogue (Apple when Audible has nothing). `language` is optional and takes any spelling of a language: an iso code (`de`, `deu`, `ger`, `pt-BR`), an english name (`german`, `brazilian_portuguese`, Audible's own values) or a native one (`Deutsch`, `Español`). It keeps only books whose own catalogue language matches; a regional edition counts as its language (`pt` takes Brazilian Portuguese, `pt-br` does not take European Portuguese). Variants fold together (`nb`, `nn` and `nynorsk` are `no`; `es-419` and `castilian_spanish` are `es`; `european_portuguese` is `pt`), and Cantonese (`cantonese`, `zh-HK`) is its own `yue`, never Chinese.
+
+With a language, or with `facets=1`, each `page` reads a window of up to three catalogue pages of 50 (page 2 reads catalogue pages 4 to 6). The first page is asked like any search (another English store when this one won't answer, then Apple); once it comes back full, the rest of the window is read in parallel from the store that answered it, never another one, and stops where Audible's `total_results` or a short page says the catalogue ends. With a language every match in the window is returned, so `limit` does not apply. With `facets=1` and no language the results are the first `limit` of the window, and `languages` counts the whole window, so the counts are the same ones a language search would show.
 
 Every answer carries:
 
 - `language`: the key the filter used (`de`, `pt-br`, or a slug for an unmapped language), `""` for none.
-- `languages`: `[{key, label, count}]`, the languages in everything read, most common first. A chosen language the results lack is listed at `count: 0`. Books with no language are left out.
+- `languages`: `[{key, label, count}]`, the languages in everything read, most common first. The chosen language is counted the way the filter matches (Portuguese counts Brazilian Portuguese books too), and listed at `count: 0` when the results lack it. Books with no language are left out.
+- `complete`: `false` when a catalogue page the window needed didn't answer, so an empty answer means "couldn't read it all", not "nothing in this language". `has_more`: the catalogue goes on past this window (`null` without a window).
 - `language_applies`: `false` when Apple answered. Apple reports no language, so its results come back unfiltered.
 - `storefront`, `storefront_language`: the store searched and its language key.
 - `language_storefronts`: the stores that sell the chosen language (`["de"]` for German). Audible's catalogue API has no language parameter, so a language another store sells is found by switching `audiobooks.marketplace`.
 
-Each result has `language_key` beside `language`. Apple results have `language: ""` (it was the store's country before).
+Each result has `language_key` beside `language`. Apple results have `language: ""` (it was the store's country before); a one-time clean-up clears those stored country values from wishlist rows and from library books matched to an Apple result.
 
 ---
 

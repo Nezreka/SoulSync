@@ -15,8 +15,10 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
 }));
 
+const profile = vi.hoisted(() => ({ id: 7 }));
+
 vi.mock('@/platform/shell/bridge', () => ({
-  getShellProfileContext: () => ({ profileId: 7 }),
+  getShellProfileContext: () => ({ profileId: profile.id }),
 }));
 
 vi.mock('@/platform/shell/my-permissions', () => ({
@@ -84,6 +86,7 @@ const MIXED: AudiobookSearchResult = {
   languageApplies: true,
   storefront: 'us',
   languageStorefronts: [],
+  complete: true,
 };
 
 const search = vi.mocked(searchAudiobooks);
@@ -97,6 +100,7 @@ function languageGroup() {
 }
 
 beforeEach(() => {
+  profile.id = 7;
   window.localStorage.clear();
   search.mockReset();
   search.mockResolvedValue(MIXED);
@@ -193,6 +197,60 @@ describe('audiobook search language filter', () => {
     render(<AudiobooksBrowsePage />);
     await waitFor(() => expect(titles()).toEqual(['Apple Book']));
     expect(screen.getByText(/language filter is off/)).toBeInTheDocument();
+  });
+});
+
+describe('audiobook search language filter, server side', () => {
+  it('shows what the server kept for the language it was asked for', async () => {
+    // a server that filters: the deeper read finds a German book the Any
+    // search never returned, and the page shows it
+    search.mockImplementation(async (_q, _type, _limit, language = '') =>
+      language === 'de'
+        ? {
+            ...MIXED,
+            results: [book('G1', 'Der Astronaut', 'de'), book('G9', 'Tief im Katalog', 'de')],
+            languages: [
+              { key: 'en', label: 'English', count: 9 },
+              { key: 'de', label: 'German', count: 2 },
+            ],
+          }
+        : MIXED,
+    );
+    render(<AudiobooksBrowsePage />);
+    await waitFor(() => expect(titles()).toHaveLength(4));
+    fireEvent.click(languageGroup().getByRole('button', { name: /German/ }));
+    await waitFor(() => expect(titles()).toEqual(['Der Astronaut', 'Tief im Katalog']));
+  });
+
+  it('says the catalogue was only partly read instead of nothing in this language', async () => {
+    search.mockResolvedValue({ ...MIXED, results: [], complete: false });
+    window.localStorage.setItem(
+      'soulsync.audiobooks.searchLanguage.v1',
+      JSON.stringify({ 'profile:7': 'fr' }),
+    );
+    render(<AudiobooksBrowsePage />);
+    expect(await screen.findByText('Couldn’t read the whole catalogue')).toBeInTheDocument();
+    expect(screen.queryByText('Nothing in this language')).not.toBeInTheDocument();
+  });
+
+  it('keeps a separate saved language for each profile', async () => {
+    const first = render(<AudiobooksBrowsePage />);
+    await waitFor(() => expect(titles()).toHaveLength(4));
+    fireEvent.click(languageGroup().getByRole('button', { name: /German/ }));
+    await waitFor(() => expect(recallLanguage()).toBe('de'));
+    first.unmount();
+
+    profile.id = 8;
+    expect(recallLanguage()).toBe('');
+    const second = render(<AudiobooksBrowsePage />);
+    await waitFor(() => expect(titles()).toHaveLength(4));
+    expect(search).toHaveBeenLastCalledWith('hail mary', 'keywords', 40, '');
+    fireEvent.click(languageGroup().getByRole('button', { name: /Spanish/ }));
+    await waitFor(() => expect(recallLanguage()).toBe('es'));
+    second.unmount();
+
+    profile.id = 7;
+    expect(recallLanguage()).toBe('de');
   });
 });
 

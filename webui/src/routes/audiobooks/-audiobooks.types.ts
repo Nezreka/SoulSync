@@ -111,6 +111,8 @@ export interface AudiobookSearchResult {
   storefront: string;
   /** Storefronts that sell the chosen language; empty with no language. */
   languageStorefronts: string[];
+  /** False when a catalogue page the search needed did not answer. */
+  complete: boolean;
 }
 
 /** What the sample player bar is currently holding. */

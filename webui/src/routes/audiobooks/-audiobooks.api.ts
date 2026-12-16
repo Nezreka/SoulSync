@@ -72,6 +72,7 @@ interface SearchResponse extends ListResponse {
   language_applies?: boolean;
   storefront?: string;
   language_storefronts?: string[];
+  complete?: boolean;
 }
 
 interface DetailResponse {
@@ -111,11 +112,18 @@ export async function searchAudiobooks(
     languageApplies: true,
     storefront: '',
     languageStorefronts: [],
+    complete: true,
   };
   if (!trimmed) return empty;
 
-  const searchParams: Record<string, string | number> = { q: trimmed, type: searchType, limit };
-  // only sent when chosen: a language search reads deeper into the catalogue
+  // facets: the server reads the same three catalogue pages with or without
+  // a language, so the counts beside each language hold still when one is chosen
+  const searchParams: Record<string, string | number> = {
+    q: trimmed,
+    type: searchType,
+    limit,
+    facets: 1,
+  };
   if (language) searchParams.language = language;
   try {
     const data = await readJson<SearchResponse>(
@@ -130,10 +138,11 @@ export async function searchAudiobooks(
       languageStorefronts: Array.isArray(data?.language_storefronts)
         ? data.language_storefronts
         : [],
+      complete: data?.complete !== false,
     };
   } catch (err) {
     console.error('Failed to search audiobooks:', err);
-    return empty;
+    return { ...empty, complete: false };
   }
 }
 

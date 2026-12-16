@@ -14,6 +14,8 @@ interface AudiobookLanguageFilterProps {
   storefront: string;
   /** Storefronts that sell the chosen language. */
   languageStorefronts: string[];
+  /** False when part of the catalogue did not answer. */
+  complete?: boolean;
   onChange: (key: string) => void;
 }
 
@@ -30,6 +32,7 @@ export function AudiobookLanguageFilter({
   applies,
   storefront,
   languageStorefronts,
+  complete = true,
   onChange,
 }: AudiobookLanguageFilterProps) {
   const present = new Set(languages.map((facet) => facet.key));
@@ -98,6 +101,11 @@ export function AudiobookLanguageFilter({
           ? 'Matches each book’s own language in the Audible catalogue. Release searches already look for the book’s language.'
           : 'These results came from Apple, which reports no language, so the language filter is off for this search.'}
       </p>
+      {applies && !complete && (
+        <p className={styles.languageNote}>
+          Audible didn’t answer every page of this search, so the counts may be short.
+        </p>
+      )}
       {otherStore && (
         <p className={styles.languageNote}>
           Most {selectedName} audiobooks are sold on {STOREFRONT_NAMES[otherStore] ?? otherStore}.

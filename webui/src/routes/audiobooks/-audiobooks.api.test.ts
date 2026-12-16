@@ -7,6 +7,7 @@ import {
   followWatchlist,
   grabRelease,
   runWishlistPass,
+  searchAudiobooks,
   searchWishlistBook,
   unfollowAuthor,
 } from './-audiobooks.api';
@@ -140,5 +141,35 @@ describe('audiobook watchlist roles', () => {
     expect(followRole({ role: 'narrator' })).toBe('narrator');
     expect(followRole({ role: 'publisher' })).toBe('author');
     expect(followRole({})).toBe('author');
+  });
+});
+
+describe('audiobook search language', () => {
+  it('asks for facets always and the language only when one is chosen', async () => {
+    const seen: string[] = [];
+    server.use(
+      http.get('/api/audiobooks/search', ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        seen.push(`${params.get('facets')}|${params.get('language') ?? '-'}`);
+        return HttpResponse.json({
+          success: true,
+          results: [],
+          source: 'audible',
+          languages: [{ key: 'de', label: 'German', count: 2 }],
+          language_applies: true,
+          storefront: 'us',
+          language_storefronts: ['de'],
+          complete: false,
+        });
+      }),
+    );
+
+    const found = await searchAudiobooks('hail', 'keywords', 40, 'de');
+    await searchAudiobooks('hail', 'keywords', 40);
+
+    expect(seen).toEqual(['1|de', '1|-']);
+    expect(found.complete).toBe(false);
+    expect(found.languageStorefronts).toEqual(['de']);
+    expect(found.languages[0]).toEqual({ key: 'de', label: 'German', count: 2 });
   });
 });

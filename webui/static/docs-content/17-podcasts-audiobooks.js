@@ -373,10 +373,10 @@ Apple-sourced results carry an Apple collection id rather than an ASIN, so they 
 
 ### Language
 
-Under the result header, **Language** lists **Any** plus every language the results hold, each with its count (**German 12**). Picking one keeps only books in that language, by each book's own language in the Audible catalogue rather than the store's, and searches deeper (up to 150 catalogue results per page) so books in another language further down the list are found. **More languages…** offers the languages Audible sells in when the current results hold none of them. Language names follow your browser's language.
+Under the result header, **Language** lists **Any** plus every language the results hold, each with its count (**German 12**). Picking one keeps only books in that language, by each book's own language in the Audible catalogue rather than the store's. Every search reads up to 150 catalogue results (three pages, the later two at once), so books in another language further down the list are found and the counts stay the same when you pick one. Portuguese includes Brazilian Portuguese; Cantonese is listed apart from Chinese. **More languages…** offers the languages Audible sells in when the current results hold none of them. Language names follow your browser's language.
 
 - The choice is remembered per profile (per browser when signed out) and applies to the next search; **Any** clears it.
-- When nothing is left, the page says **"Nothing in this language"** with a **Show every language** button.
+- When nothing is left, the page says **"Nothing in this language"** with a **Show every language** button. If Audible didn't answer every page, it says **"Couldn't read the whole catalogue"** instead, since books may be missing rather than absent.
 - Each Audible store sells mostly in its own language. Choosing a language another store sells (German on the US store) shows a note naming that store; change it under **Settings → Downloads → Sources → Audible marketplace**. Audible's catalogue API has no language parameter, so SoulSync does not switch stores on its own: book ids differ between stores.
 - The filter only applies to catalogue results. Apple results report no language, so they show unfiltered with a note. Release searches (indexers and Soulseek) already look for the book's own language when they rank releases.
 
@@ -744,7 +744,7 @@ Base path: \`/api/audiobooks\`.
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| GET | \`/search\` | Audible search with Apple fallback (\`q\`, \`type\` = keywords/title/author/narrator, limit, marketplace, page, sort, \`language\`; reports which source answered and the \`languages\` present with counts) |
+| GET | \`/search\` | Audible search with Apple fallback (\`q\`, \`type\` = keywords/title/author/narrator, limit, marketplace, page, sort, \`language\`; \`facets=1\`; reports which source answered, the \`languages\` present with counts, and \`complete\`) |
 | GET | \`/book/<asin>\` | Full metadata for one ASIN (owned-flagged) |
 | GET | \`/similar/<asin>\` | Audible's own recommendations |
 | GET | \`/series\` | Series in reading order (\`name\`, optional \`asin\` for exact match) |
