@@ -1577,8 +1577,24 @@ class GamesLibrary:
             "counts": counts,
         }
 
-    def retry_download(self, download_id: int) -> dict:
-        return self.acquisition.retry_from_next_source(download_id)
+    def retry_download(self, download_id: int, *, delete_files: bool = False) -> dict:
+        # an active one is stopped and blocklisted first ("Try another release
+        # now"); its data is kept unless delete_files
+        return self.acquisition.try_another_release(download_id, delete_files=delete_files)
+
+    def allow_release_again(self, download_id: int) -> bool:
+        return self.acquisition.allow_release_again(download_id)
+
+    def clear_game_blocklist(self, game_id: int) -> int:
+        return self.acquisition.clear_game_blocklist(game_id)
+
+    def blocked_releases(self, game_id: int | None = None) -> list[dict]:
+        return self.db.blocked_releases(game_id)
+
+    def keep_waiting(self, download_id: int, hours: float | None = None) -> dict | None:
+        if hours is None:
+            return self.acquisition.keep_waiting(download_id)
+        return self.acquisition.keep_waiting(download_id, hours)
 
     def cancel_download(self, download_id: int) -> dict | None:
         return self.acquisition.cancel_download(download_id)

@@ -64,7 +64,15 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 # v16: game_field_state + its lock triggers, game_media_refs, game_import_links
 #      (metadata migration, source priority, field locks, media in place,
 #      #2776-#2781).
-SCHEMA_VERSION = 16
+# v17: game_downloads stall clock (progress_at, progress_mark,
+#      stuck_since, stuck_kind, stall_snoozed_until), blocklisted (a release
+#      given up on as stalled is never grabbed again for that game),
+#      attempt (which try of one search this is), last_checked_at + clock_unit
+#      (downtime isn't stuck time; percent and byte clocks never mix),
+#      skipped_by_user (a "Try another release" skip, not a stall), and
+#      game_wishlist.stall_floor_id (the attempt cap counts a wish's stalled
+#      releases since it last waited for a new one).
+SCHEMA_VERSION = 17
 
 _init_lock = threading.Lock()
 _initialized_paths: set[str] = set()
@@ -211,6 +219,40 @@ class GamesDatabase:
         if "cleared" not in dl_cols:
             conn.execute(
                 "ALTER TABLE game_downloads ADD COLUMN cleared INTEGER NOT NULL DEFAULT 0"
+            )
+        # the stall clock lives on the row, in wall-clock time: a restart
+        # used to start it again, so a dead torrent waited forever
+        if "progress_at" not in dl_cols:
+            # the first start with the stall clock: an hour before anything is
+            # given up on, so an upgrade never sweeps away downloads at once
+            import time as _time
+
+            conn.execute(
+                "INSERT INTO game_settings (key, value) VALUES ('stall_grace_until', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (str(_time.time() + 3600),),
+            )
+        for col, ddl in (
+            ("progress_at", "REAL"),
+            ("progress_mark", "REAL"),
+            ("stuck_since", "REAL"),
+            ("stuck_kind", "TEXT"),
+            ("stall_snoozed_until", "REAL"),
+            ("blocklisted", "INTEGER NOT NULL DEFAULT 0"),
+            ("attempt", "INTEGER NOT NULL DEFAULT 1"),
+            ("last_checked_at", "REAL"),
+            ("clock_unit", "TEXT"),
+            ("skipped_by_user", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if col not in dl_cols:
+                conn.execute(f"ALTER TABLE game_downloads ADD COLUMN {col} {ddl}")
+        wish_cols = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(game_wishlist)").fetchall()
+        }
+        if "stall_floor_id" not in wish_cols:
+            conn.execute(
+                "ALTER TABLE game_wishlist ADD COLUMN stall_floor_id INTEGER NOT NULL DEFAULT 0"
             )
         game_cols = {
             row["name"]
@@ -1136,13 +1178,14 @@ class GamesDatabase:
         return self.get_download(download_id)
 
     def failed_refs_for_game(self, game_id: int) -> set[str]:
-        """candidates that downloaded and then failed verification for this game:
-        never grabbed again for it (they'd fail the same way, forever). older
-        rows without a ref_key are matched by user and file for Soulseek"""
+        """candidates that downloaded and then failed verification for this game,
+        or stalled and were given up on: never grabbed again for it (they'd
+        fail the same way, forever). older rows without a ref_key are matched
+        by user and file for Soulseek"""
         with self.connect() as conn:
             rows = conn.execute(
                 "SELECT ref_key, source, username, filename FROM game_downloads "
-                "WHERE game_id = ? AND status = 'hash_failed'",
+                "WHERE game_id = ? AND (status = 'hash_failed' OR blocklisted = 1)",
                 (int(game_id),),
             ).fetchall()
         out: set[str] = set()
@@ -1152,6 +1195,99 @@ class GamesDatabase:
             elif r["source"] == "soulseek" and r["username"] and r["filename"]:
                 out.add(f"soulseek:{r['username']}:{r['filename']}")
         return out
+
+    # ── stuck downloads (core/games/stall.py) ───────────────────────────
+    def update_active_download(self, download_id: int, fields: dict) -> bool:
+        """update a download only while it's still queued or downloading: the
+        monitor's write never brings back one a route just failed (it came
+        back 'downloading' and was grabbed twice)"""
+        writable = {k: v for k, v in fields.items() if k in _DOWNLOAD_COLUMNS}
+        if not writable:
+            return False
+        assignments = ", ".join(f"{col} = ?" for col in writable)
+        with self.connect() as conn:
+            cur = conn.execute(
+                f"UPDATE game_downloads SET {assignments}, updated_at = CURRENT_TIMESTAMP "
+                "WHERE id = ? AND status IN ('queued', 'downloading')",
+                (*writable.values(), int(download_id)),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def claim_failed(self, download_id: int, fields: dict) -> bool:
+        """fail an active download, once: False when something else already
+        did (the monitor and Try another release at the same moment)"""
+        return self.update_active_download(download_id, {**fields, "status": "failed"})
+
+    def client_ref_in_use(self, client_ref: str, exclude_id: int) -> bool:
+        """another games download (not a failed one) holds the same torrent: a
+        shared set, or the same release grabbed for two wishes"""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM game_downloads WHERE client_ref = ? COLLATE NOCASE AND id != ? "
+                "AND status NOT IN ('failed', 'hash_failed', 'cancelled') LIMIT 1",
+                (str(client_ref), int(exclude_id)),
+            ).fetchone()
+        return row is not None
+
+    def stalled_attempts_for_wish(self, wishlist_id: int) -> int:
+        """releases given up on as stalled for a wish since it last waited for
+        a new one (your own "Try another release" skips don't count)"""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n FROM game_downloads d JOIN game_wishlist w "
+                "ON w.id = d.wishlist_id WHERE d.wishlist_id = ? AND d.blocklisted = 1 "
+                "AND d.skipped_by_user = 0 AND d.id > w.stall_floor_id",
+                (int(wishlist_id),),
+            ).fetchone()
+        return int(row["n"]) if row else 0
+
+    def reset_wish_stall_count(self, wishlist_id: int) -> None:
+        """the wish waits for a new release: its count starts again"""
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE game_wishlist SET stall_floor_id = "
+                "(SELECT COALESCE(MAX(id), 0) FROM game_downloads) WHERE id = ?",
+                (int(wishlist_id),),
+            )
+            conn.commit()
+
+    def blocked_releases(self, game_id: int | None = None) -> list[dict]:
+        """releases blocklisted as stalled or skipped, cleared from the list
+        or not: what "Allow again" works on. newest first"""
+        sql = (
+            "SELECT d.id, d.game_id, g.name AS game_name, d.release_title, d.source, "
+            "d.error, d.skipped_by_user, d.created_at FROM game_downloads d "
+            "LEFT JOIN games g ON g.id = d.game_id WHERE d.blocklisted = 1"
+        )
+        args: tuple = ()
+        if game_id is not None:
+            sql += " AND d.game_id = ?"
+            args = (int(game_id),)
+        with self.connect() as conn:
+            rows = conn.execute(sql + " ORDER BY d.id DESC", args).fetchall()
+        return [dict(r) for r in rows]
+
+    def unblock_download(self, download_id: int) -> bool:
+        """allow a release given up on as stalled to be grabbed again"""
+        with self.connect() as conn:
+            cur = conn.execute(
+                "UPDATE game_downloads SET blocklisted = 0 WHERE id = ? AND blocklisted = 1",
+                (int(download_id),),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+
+    def clear_game_blocklist(self, game_id: int) -> int:
+        """allow every release given up on as stalled for a game again (a
+        failed checksum stays refused: that file is wrong)"""
+        with self.connect() as conn:
+            cur = conn.execute(
+                "UPDATE game_downloads SET blocklisted = 0 WHERE game_id = ? AND blocklisted = 1",
+                (int(game_id),),
+            )
+            conn.commit()
+            return int(cur.rowcount)
 
     def get_download(self, download_id: int) -> dict | None:
         with self.connect() as conn:
@@ -1226,17 +1362,19 @@ class GamesDatabase:
         return row is not None
 
     def delete_download(self, download_id: int) -> bool:
-        """take a download off the list. one that failed the check is only
-        cleared (kept hidden): it's what stops that release being grabbed again"""
+        """take a download off the list. one that failed the check, or was
+        given up on as stalled, is only cleared (kept hidden): it's what stops
+        that release being grabbed again"""
         with self.connect() as conn:
             cur = conn.execute(
-                "UPDATE game_downloads SET cleared = 1 WHERE id = ? AND status = 'hash_failed' "
-                "AND cleared = 0",
+                "UPDATE game_downloads SET cleared = 1 WHERE id = ? "
+                "AND (status = 'hash_failed' OR blocklisted = 1) AND cleared = 0",
                 (int(download_id),),
             )
             if not cur.rowcount:
                 cur = conn.execute(
-                    "DELETE FROM game_downloads WHERE id = ? AND status != 'hash_failed'",
+                    "DELETE FROM game_downloads WHERE id = ? AND status != 'hash_failed' "
+                    "AND blocklisted = 0",
                     (int(download_id),),
                 )
             conn.commit()
@@ -1246,10 +1384,12 @@ class GamesDatabase:
         """Clear failed downloads from the list (a failed check is kept, hidden)."""
         with self.connect() as conn:
             kept = conn.execute(
-                "UPDATE game_downloads SET cleared = 1 WHERE status = 'hash_failed' AND cleared = 0"
+                "UPDATE game_downloads SET cleared = 1 "
+                "WHERE (status = 'hash_failed' OR (blocklisted = 1 AND status IN ('failed', 'cancelled'))) "
+                "AND cleared = 0"
             ).rowcount
             gone = conn.execute(
-                "DELETE FROM game_downloads WHERE status IN ('failed', 'cancelled')"
+                "DELETE FROM game_downloads WHERE status IN ('failed', 'cancelled') AND blocklisted = 0"
             ).rowcount
             conn.commit()
             return int(kept) + int(gone)
@@ -1736,6 +1876,8 @@ _DOWNLOAD_COLUMNS = frozenset({
     "error", "candidate_pool_json", "tried_refs_json", "ref_key",
     "verification_status", "verification_detail", "dest_path",
     "seeding_status", "adopted", "completed_at",
+    "progress_at", "progress_mark", "stuck_since", "stuck_kind", "stall_snoozed_until",
+    "blocklisted", "attempt", "last_checked_at", "clock_unit", "skipped_by_user",
 })
 
 _WISHLIST_SELECT_SQL = (

@@ -52,6 +52,12 @@ KEY_SEED_OVERRIDES = "seed_overrides"
 # a collection's own folder names -> console codes ("" skips a folder) (#2740)
 KEY_PLATFORM_FOLDER_MAP = "platform_folder_map"
 KEY_AUTO_CLEAR_EXTRACTED_SETS = "auto_clear_extracted_sets"
+# a stuck torrent: how long before the next release is tried (core/games/stall.py)
+KEY_STALL_METADATA_MINUTES = "stall_metadata_minutes"
+KEY_STALL_DEAD_MINUTES = "stall_dead_minutes"
+KEY_STALL_MIN_KBPS = "stall_min_kbps"
+KEY_STALL_MAX_ETA_DAYS = "stall_max_eta_days"
+KEY_STALL_MAX_ATTEMPTS = "stall_max_attempts"
 
 # P3/P4 play, cores, saves, concurrency & optional user-supplied TURN (§6, §12).
 KEY_CORES_FOLDER = "cores_folder"
@@ -80,6 +86,26 @@ VALID_STREAM_RESOLUTIONS = (720, 1080, 1440)
 STREAM_BITRATE_KBPS = {720: 8000, 1080: 15000, 1440: 25000}
 VALID_ACQUISITION_SOURCES = ("torrent", "usenet", "soulseek")
 VALID_DISC_FORMATS = ("chd", "iso")
+
+# field -> (default, low, high, integer). 0 turns a minutes rule, the speed
+# floor, the ETA cap or the attempt cap off
+_STALL_FIELDS = {
+    "stall_metadata_minutes": (20, 0, 24 * 60, True),
+    "stall_dead_minutes": (45, 0, 7 * 24 * 60, True),
+    "stall_min_kbps": (1.0, 0.0, 100_000.0, False),
+    "stall_max_eta_days": (0.0, 0.0, 365.0, False),
+    "stall_max_attempts": (5, 0, 50, True),
+}
+
+
+def _stall_number(field: str, raw):
+    default, low, high, integer = _STALL_FIELDS[field]
+    try:
+        value = float(raw) if raw is not None and str(raw).strip() != "" else float(default)
+    except (TypeError, ValueError):
+        value = float(default)
+    value = max(float(low), min(float(high), value))
+    return int(value) if integer else value
 
 # The credential fields: values are stored EXACTLY as typed — leading
 # or trailing whitespace can be part of a password, so a save never
@@ -122,6 +148,11 @@ _API_FIELDS = {
     "seed_overrides": KEY_SEED_OVERRIDES,
     "platform_folder_map": KEY_PLATFORM_FOLDER_MAP,
     "auto_clear_extracted_sets": KEY_AUTO_CLEAR_EXTRACTED_SETS,
+    "stall_metadata_minutes": KEY_STALL_METADATA_MINUTES,
+    "stall_dead_minutes": KEY_STALL_DEAD_MINUTES,
+    "stall_min_kbps": KEY_STALL_MIN_KBPS,
+    "stall_max_eta_days": KEY_STALL_MAX_ETA_DAYS,
+    "stall_max_attempts": KEY_STALL_MAX_ATTEMPTS,
     "cores_folder": KEY_CORES_FOLDER,
     "saves_folder": KEY_SAVES_FOLDER,
     "max_concurrent_sessions": KEY_MAX_CONCURRENT_SESSIONS,
@@ -437,6 +468,25 @@ class GamesSettings:
             return True
         return raw.strip().lower() not in ("0", "false", "no", "off")
 
+    def _stall(self, field: str):
+        return _stall_number(field, self._get(_API_FIELDS[field]))
+
+    def stall_settings(self) -> dict:
+        """the stuck-torrent rules, as the settings page shows them"""
+        return {field: self._stall(field) for field in _STALL_FIELDS}
+
+    def stall_rules(self):
+        from core.games.stall import StallRules
+
+        v = self.stall_settings()
+        return StallRules(
+            no_metadata_min=v["stall_metadata_minutes"],
+            dead_min=v["stall_dead_minutes"],
+            min_kbps=v["stall_min_kbps"],
+            max_eta_days=v["stall_max_eta_days"],
+            max_attempts=v["stall_max_attempts"],
+        )
+
     def seeding_config(self) -> dict:
         """Shape expected by ``core.downloads.seed_rules``."""
         return {
@@ -460,6 +510,7 @@ class GamesSettings:
             "seed_time_goal_hours": self.seed_time_goal_hours,
             "seed_remove_data": self.seed_remove_data,
             "auto_clear_extracted_sets": self.auto_clear_extracted_sets,
+            **self.stall_settings(),
         }
 
     def credential_flags(self) -> dict:
@@ -527,6 +578,8 @@ def _normalize_setting_value(field: str, raw) -> str:
             return "true" if raw else "false"
         s = str(raw or "").strip().lower()
         return "false" if s in ("0", "false", "no", "off") else "true"
+    if field in _STALL_FIELDS:
+        return str(_stall_number(field, raw))
     if field == "stream_resolution":
         try:
             value = int(float(raw))

@@ -205,7 +205,25 @@ CREATE TABLE IF NOT EXISTS game_downloads (
     updated_at          TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     -- 1: cleared from the Downloads list. a release that failed the check
     -- stays as a cleared row, so it's never grabbed again
-    cleared             INTEGER NOT NULL DEFAULT 0
+    cleared             INTEGER NOT NULL DEFAULT 0,
+    -- the stall clock, in wall-clock epoch seconds (core/games/stall.py):
+    -- when the last good stretch began and how far along it was then, since
+    -- when it's been stuck and why, and a "keep waiting" until
+    progress_at         REAL,
+    progress_mark       REAL,
+    stuck_since         REAL,
+    stuck_kind          TEXT,
+    stall_snoozed_until REAL,
+    -- 1: given up on as stalled. like a failed check, never grabbed again
+    blocklisted         INTEGER NOT NULL DEFAULT 0,
+    -- which try of one search this is
+    attempt             INTEGER NOT NULL DEFAULT 1,
+    -- the last look (a longer gap is downtime, not stuck time) and what the
+    -- clock measures ('bytes' for a torrent, 'pct' for the rest)
+    last_checked_at     REAL,
+    clock_unit          TEXT,
+    -- 1: you skipped it ("Try another release"): blocklisted, not a stall
+    skipped_by_user     INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_game_downloads_status ON game_downloads (status);

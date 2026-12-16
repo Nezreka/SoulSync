@@ -125,6 +125,10 @@ class TorrentStatus:
     # path). content_path / save_path still name the old place until it is
     # done, so nothing should be read from them yet (#2176).
     moving: bool = False
+    # when the client added it, epoch seconds. None when the client doesn't
+    # say (aria2). the games stall clock starts from it for a download that
+    # was already stuck before the clock was stored
+    added_on: Optional[float] = None
 
 
 def top_name(path) -> str:
