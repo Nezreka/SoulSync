@@ -1260,6 +1260,46 @@ def max_tracks_per_cycle() -> int:
         return _DEFAULT_MAX_TRACKS_PER_CYCLE
 
 
+# how many turns in a row a category holding nothing but retries gives up to
+# the other one, which still has never-tried tracks; on the next turn it plays
+RETRY_ONLY_TURNS_DEFERRED = 3
+_deferred_turns: Dict[str, int] = {}
+
+
+def _never_tried(track) -> bool:
+    try:
+        return int(track.get('retry_count') or 0) == 0
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+def pick_wishlist_turn(stored_cycle: str, due_tracks: list, *,
+                       deferred: Optional[Dict[str, int]] = None,
+                       limit: int = RETRY_ONLY_TURNS_DEFERRED,
+                       category_filter=filter_wishlist_tracks_by_category) -> str:
+    """the category an automatic cycle plays: the stored turn, unless every
+    due track in it has failed before while the other category still holds
+    never-tried ones; then the other category plays instead, at most
+    ``limit`` turns in a row, so the retries still come round.
+
+    the turns alternate albums/singles whatever is in them: with thousands
+    of never-tried album tracks queued and only failed singles left, every
+    singles turn was a batch of retries that took 2-4 hours to fail again
+    while the albums waited (dec 16: 3 hours, 3 downloads)."""
+    if stored_cycle not in ('albums', 'singles'):
+        return stored_cycle
+    deferred = _deferred_turns if deferred is None else deferred
+    other = 'singles' if stored_cycle == 'albums' else 'albums'
+    this_tracks, _ = category_filter(due_tracks, stored_cycle)
+    if this_tracks and not any(_never_tried(t) for t in this_tracks):
+        other_tracks, _ = category_filter(due_tracks, other)
+        if any(_never_tried(t) for t in other_tracks) and deferred.get(stored_cycle, 0) < limit:
+            deferred[stored_cycle] = deferred.get(stored_cycle, 0) + 1
+            return other
+    deferred[stored_cycle] = 0
+    return stored_cycle
+
+
 def cap_cycle_tracks(tracks: list, cap: int) -> list:
     """the ``cap`` least-tried tracks (ties keep their order); all of them
     when ``cap`` is 0 or they fit"""
@@ -2188,6 +2228,15 @@ def process_wishlist_automatically(
                 current_cycle = 'playlist' if scoped else (fixed_category or get_wishlist_cycle(
                     lambda: music_database
                 ))
+                if not scoped and not fixed_category and _backoff:
+                    _turn = pick_wishlist_turn(current_cycle, wishlist_tracks)
+                    if _turn != current_cycle:
+                        logger.info(
+                            f"[Auto-Wishlist] {current_cycle} turn holds only retries while "
+                            f"{_turn} has never-tried tracks: playing {_turn} this cycle "
+                            f"({_deferred_turns.get(current_cycle, 0)}/{RETRY_ONLY_TURNS_DEFERRED} "
+                            f"turns deferred)")
+                        current_cycle = _turn
                 filtered_tracks = wishlist_tracks
                 if not scoped:
                     filtered_tracks, _ = filter_wishlist_tracks_by_category(
