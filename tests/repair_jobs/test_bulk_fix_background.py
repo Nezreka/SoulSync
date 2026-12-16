@@ -83,9 +83,9 @@ def test_start_returns_immediately_and_only_one_runs(tmp_path):
     gate = threading.Event()
     original = w.fix_finding
 
-    def slow_fix(fid, fix_action=None):
+    def slow_fix(fid, fix_action=None, **kw):
         gate.wait(timeout=5)
-        return original(fid, fix_action=fix_action)
+        return original(fid, fix_action=fix_action, **kw)
 
     w.fix_finding = slow_fix
     t0 = time.monotonic()
@@ -113,8 +113,8 @@ def test_stop_halts_mid_run(tmp_path):
     fixed_before_stop = threading.Event()
     original = w.fix_finding
 
-    def stopping_fix(fid, fix_action=None):
-        result = original(fid, fix_action=fix_action)
+    def stopping_fix(fid, fix_action=None, **kw):
+        result = original(fid, fix_action=fix_action, **kw)
         if not fixed_before_stop.is_set():
             fixed_before_stop.set()
             w.stop_bulk_fix()                   # ask to stop after the first fix
