@@ -398,6 +398,7 @@ class VideoRepairWorker:
                 "fixable": can_fix,
                 "destructive": bool(meta.get("destructive")),
                 "acquires": bool(meta.get("acquires")),
+                "needs_decision": bool(meta.get("needs_decision")),
                 # #2789: the music shape. video has no per-type switch: what
                 # fix all safe runs is the safe set
                 "safe": can_fix and is_safe_type(slug),

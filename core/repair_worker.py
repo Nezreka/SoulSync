@@ -4019,7 +4019,8 @@ class RepairWorker:
             return None
         return {'success': False, 'locked': True, 'error': LOCKED_FIX_MESSAGE.format(what=held[0])}
 
-    def fix_finding(self, finding_id: int, fix_action: str = None, explicit: bool = False) -> dict:
+    def fix_finding(self, finding_id: int, fix_action: str = None, explicit: bool = False,
+                    unattended: bool = False) -> dict:
         """Execute the appropriate fix action for a finding, then mark it resolved.
 
         Args:
@@ -4033,6 +4034,10 @@ class RepairWorker:
                 compilation or soundtrack, so any caller that forgets
                 the flag — a new bulk loop, an automation — gets the
                 gated behavior, never the explicit one.
+            unattended: the run fixes by itself (Fix all safe, the
+                automation's "apply fixes when the scan ends", #2789). a
+                fixer that could delete or move as a side effect skips that
+                leg: what fixes itself never deletes.
         """
         # Refresh transfer folder from config before each fix — same logic as _run_next_job
         if self._config_manager:
@@ -4092,6 +4097,7 @@ class RepairWorker:
             # in the stored finding, so a finding row cannot carry an
             # explicit request from one run into a later bulk run.
             details['_explicit_single_fix'] = bool(explicit)
+            details['_unattended'] = bool(unattended) and not explicit
 
             # review 4 R4-C-4: an expired-download finding filed before G08-3
             # says 'track' with a download-history id; read as a track, the
@@ -4752,6 +4758,10 @@ class RepairWorker:
         from core.library2.native_enrich import heal_combined_artist, split_confirmed
 
         wanted = split_projection(self._config_manager)
+        if details.get('_unattended'):
+            # #2789: a split that fixes by itself only heals the catalogue and
+            # asks Re-tag; it never queues Reorganize, which could move files
+            wanted = {**wanted, 'reorganize': False}
         try:
             with closing(self.db._get_connection()) as conn:
                 artist_id = self._comma_split_artist(conn, entity_id, details, combined)
@@ -8325,6 +8335,12 @@ class RepairWorker:
             bitrate = self._config_manager.get('lossy_copy.bitrate', '320')
             delete_original = bool(
                 self._config_manager.get('lossy_copy.delete_original', False))
+        # #2789: a run that fixes by itself never deletes. it converts and
+        # keeps the original; the delete waits for a fix someone asks for
+        kept_for_unattended = bool(delete_original and isinstance(details, dict)
+                                   and details.get('_unattended'))
+        if kept_for_unattended:
+            delete_original = False
         # Opus max per-channel bitrate is 256kbps — cap to avoid encoding failures
         if codec == 'opus' and int(bitrate) > 256:
             bitrate = '256'
@@ -8503,7 +8519,9 @@ class RepairWorker:
                     logger.debug("Blasphemy mode error: %s", e)
 
             return {'success': True, 'action': 'converted',
-                    'message': f'Created {quality_label} copy',
+                    'message': (f'Created {quality_label} copy; the original was kept, '
+                                'a fix that runs by itself never deletes'
+                                if kept_for_unattended else f'Created {quality_label} copy'),
                     'output_path': out_path,
                     **_lossy_provenance(source_replaced=False)}
 
@@ -8854,7 +8872,8 @@ class RepairWorker:
                     state['done'] += 1
                     continue
                 try:
-                    result = self.fix_finding(fid, fix_action=fix_action)
+                    result = self.fix_finding(fid, fix_action=fix_action,
+                                              unattended=bool(state.get('safe_only')))
                 except Exception as e:  # fix_finding shouldn't raise, but never kill the run
                     result = {'success': False, 'error': str(e)}
                 state['done'] += 1

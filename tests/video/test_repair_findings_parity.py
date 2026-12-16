@@ -233,9 +233,11 @@ def test_safe_types_never_touch_files_or_start_downloads():
     from core.video.repair.catalog import VIDEO_FINDING_TYPE_META, is_safe_type
     safe = {t for t in VIDEO_FINDING_TYPE_META if is_safe_type(t)}
     for t in ("watched_cleanup", "naming_mismatch", "quality_upgrade", "broken_file",
-              "missing_episodes", "incomplete_collection"):
+              "missing_episodes", "incomplete_collection",
+              # #2789: subtitles are downloaded files, a match is a person's call
+              "missing_subtitles", "wrong_match"):
         assert t not in safe
-    assert {"metadata_gap", "stale_wishlist", "missing_subtitles", "youtube_ghost"} <= safe
+    assert {"metadata_gap", "stale_wishlist", "youtube_ghost"} <= safe
 
 
 def test_jobs_carry_their_family_and_file_writing_flag(client):

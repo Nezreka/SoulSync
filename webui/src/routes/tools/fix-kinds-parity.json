@@ -786,11 +786,11 @@
       "type": "missing_subtitles",
       "fixable": true,
       "destructive": false,
-      "acquires": false,
+      "acquires": true,
       "moves_files": false,
       "writes_tags": false,
       "needs_decision": false,
-      "safe": true
+      "safe": false
     },
     {
       "side": "video",
@@ -866,8 +866,8 @@
       "acquires": false,
       "moves_files": false,
       "writes_tags": false,
-      "needs_decision": false,
-      "safe": true
+      "needs_decision": true,
+      "safe": false
     },
     {
       "side": "video",

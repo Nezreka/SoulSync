@@ -114,12 +114,14 @@ def test_a_saved_map_can_never_switch_on_a_decision_or_a_deletion():
     assert clean_auto_fix_choices(None) == {} and clean_auto_fix_choices([1]) == {}
 
 
-def test_video_keeps_its_safe_set():
-    # the shared rule changes nothing on the video side
+def test_video_safe_set():
+    # the shared rule; subtitles are downloaded files and a match is a
+    # person's call, so fix all safe leaves both since #2789
     assert {t for t in VIDEO_FINDING_TYPE_META if is_safe_type(t)} == {
         t for t, m in VIDEO_FINDING_TYPE_META.items()
-        if not m.get('destructive') and not m.get('acquires')}
+        if not (m.get('destructive') or m.get('acquires') or m.get('needs_decision'))}
     assert not is_safe_type('missing_episodes') and is_safe_type('metadata_gap')
+    assert not is_safe_type('missing_subtitles') and not is_safe_type('wrong_match')
 
 
 # ── the worker ───────────────────────────────────────────────────────────────
@@ -321,6 +323,91 @@ def test_the_route_refuses_a_locked_type_and_a_bad_body(client):
     assert http.post('/api/repair/auto-fix', json={'finding_type': 'missing_lyrics',
                                                    'auto_fix': 'yes'}).status_code == 400
     assert 'artist_merge_doubt' not in w.auto_fix_types()
+
+
+# ── what fixes itself never deletes or moves (review of #2789) ───────────────
+
+def _lossy_worker(tmp_path, monkeypatch, removed):
+    import shutil as _shutil
+    import subprocess as _subprocess
+    from types import SimpleNamespace
+
+    from core.repair_worker import RepairWorker
+    w = RepairWorker(database=SimpleNamespace())
+    values = {'lossy_copy.codec': 'mp3', 'lossy_copy.bitrate': '320',
+              'lossy_copy.delete_original': True, 'soulseek.download_path': ''}
+    w._config_manager = SimpleNamespace(get=lambda k, d=None: values.get(k, d))
+    w.transfer_folder = str(tmp_path)
+    monkeypatch.setattr('core.quality.selection.load_profile_by_id', lambda _pid: None)
+    monkeypatch.setattr(_shutil, 'which', lambda _: '/fake/ffmpeg')
+    monkeypatch.setattr('core.imports.file_ops.probe_audio_quality', lambda _p: None)
+    monkeypatch.setattr('core.metadata.lossy_tags.carry_tags_to_lossy_copy', lambda *a, **k: None)
+    monkeypatch.setattr('mutagen.File', lambda _p: object())
+
+    def run(cmd, **kw):
+        Path(cmd[-1]).write_bytes(b'mp3')
+        return SimpleNamespace(returncode=0, stderr='', stdout='')
+    monkeypatch.setattr(_subprocess, 'run', run)
+    w._record_lossy_replacement = lambda *a, **k: None
+
+    def remove(path, details, reason=''):
+        removed.append(path)
+        Path(path).unlink()
+        return {'success': True}
+    w._remove_native_repair_file = remove
+    return w
+
+
+def test_a_lossy_copy_that_fixes_itself_keeps_the_original(tmp_path, monkeypatch):
+    removed = []
+    flac = tmp_path / 'song.flac'
+    flac.write_bytes(b'flac')
+    w = _lossy_worker(tmp_path, monkeypatch, removed)
+    res = w._fix_missing_lossy_copy('track', '1', str(flac), {'_unattended': True})
+    assert res['success'] and res['action'] == 'converted'
+    assert flac.exists() and removed == []
+    assert 'original was kept' in res['message']
+
+
+def test_a_lossy_copy_someone_asked_for_still_honours_delete_original(tmp_path, monkeypatch):
+    removed = []
+    flac = tmp_path / 'song.flac'
+    flac.write_bytes(b'flac')
+    w = _lossy_worker(tmp_path, monkeypatch, removed)
+    res = w._fix_missing_lossy_copy('track', '1', str(flac), {'_explicit_single_fix': True})
+    assert res['action'] == 'converted_and_deleted'
+    assert removed == [str(flac)] and not flac.exists()
+
+
+def test_fix_all_safe_runs_unattended_and_a_plain_fix_all_does_not():
+    seen = []
+    w = _worker(_Config())
+    w.fix_finding = lambda fid, fix_action=None, unattended=False: (
+        seen.append(unattended) or {'success': True})
+    for safe in (True, False):
+        w._bulk_fix_state = {'running': True, 'total': 1, 'done': 0, 'fixed': 0, 'failed': 0,
+                             'skipped': 0, 'partial': 0, 'other_artist_skipped': 0,
+                             'needs_you': {}, 'stopped': False, 'safe_only': safe,
+                             'errors': [], 'error': None, 'note': None, 'per_type': {}}
+        w._run_bulk_fix([1])
+    assert seen == [True, False]
+
+
+def test_a_split_that_fixes_itself_never_queues_reorganize(monkeypatch):
+    import core.library2.native_enrich as native_enrich
+    monkeypatch.setattr(native_enrich, 'split_confirmed', lambda *a: True)
+    monkeypatch.setattr(native_enrich, 'heal_combined_artist',
+                        lambda *a, **k: {'track_ids': [1], 'component_ids': [2, 3]})
+    asked = []
+    w = _worker(_Config())
+    w._comma_split_breaks_a_name = lambda *a: None
+    w._comma_split_artist = lambda *a: 5
+    w.request_projection = lambda ids, **kw: asked.append(kw) or {}
+    details = {'split_artists': ['A', 'B'], 'combined_name': 'A, B', 'library_v2_native': True}
+    assert w._fix_comma_artist_split('artist', 'lib2:5', None, {**details, '_unattended': True})['success']
+    assert w._fix_comma_artist_split('artist', 'lib2:5', None, dict(details))['success']
+    assert [kw['reorganize'] for kw in asked] == [False, True]
+    assert all(kw['retag'] for kw in asked)
 
 
 if __name__ == '__main__':

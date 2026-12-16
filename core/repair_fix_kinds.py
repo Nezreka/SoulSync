@@ -66,7 +66,7 @@ MUSIC_FIX_NATURE: Dict[str, str] = {
     'bpm_backfill': TAGS,
     'album_tag_inconsistency': TAGS,
     'album_release_year_mismatch': TAGS,
-    'library_retag': TAGS,                # a bulk run only fills blanks
+    'library_retag': TAGS,                # a tag-scan finding only fills blanks in bulk; a Re-tag job's stored diff overwrites what differs
     # files: something on disk moves or is rewritten
     'path_mismatch': FILES,               # moves the file to the template path
     'track_number_mismatch': FILES,       # renames through Reorganize when "Reorganize files" is on (default)

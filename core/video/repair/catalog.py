@@ -13,9 +13,10 @@ this table doesn't describe.
   verb         the button. says what will HAPPEN, not "Fix"
   blurb        one line on why you'd care, shown under the label
   destructive  approving moves, renames or deletes a file on disk
-  acquires     approving starts downloads (a grab, or rows on the wishlist).
-               nothing is lost, but a movie is gigabytes, so the one-click
-               "fix all safe" leaves these alone too
+  acquires     approving starts downloads (a grab, rows on the wishlist,
+               subtitle files). nothing is lost, but a movie is gigabytes, so
+               the one-click "fix all safe" leaves these alone too
+  needs_decision  a person's call (which title a file is); never one-click
   confirm      what the fix-all confirmation says when the generic line is wrong
 """
 
@@ -53,7 +54,9 @@ VIDEO_FINDING_TYPE_META = {
         "blurb": "Movies missing a summary, genres, art or a TMDB match.",
     },
     "wrong_match": {
-        "label": "Wrong Matches", "verb": "Fix Match",
+        # #2789: which title a file is, is a person's call; fix all safe and
+        # the automation leave it
+        "label": "Wrong Matches", "verb": "Fix Match", "needs_decision": True,
         "blurb": "Titles matched to another film or show with the same name.",
         "confirm": "Each one is re-pointed to the title found for it, or left unmatched "
                    "when none was sure.",
@@ -107,7 +110,8 @@ VIDEO_FINDING_TYPE_META = {
                    "from Discover; undo that from Discover's ignored list.",
     },
     "missing_subtitles": {
-        "label": "Missing Subtitles", "verb": "Queue Subtitles",
+        # #2789: fetches subtitle files from a provider, so it acquires
+        "label": "Missing Subtitles", "verb": "Queue Subtitles", "acquires": True,
         "blurb": "Videos with no subtitles in your languages.",
         "confirm": "They're queued for the subtitle worker, which fetches them within "
                    "your daily quota.",

@@ -70443,6 +70443,10 @@ body.src-modal-open { overflow: hidden; }
     color: var(--warning);
 }
 #tools-page .repair-inbox-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex: none; }
+/* #2789: the switch's own state is news, not a risk: neutral, while moves
+   files and your call keep the warning colour above */
+#tools-page .repair-inbox-risk.auto,
+#tools-page .repair-inbox-risk.held { background: var(--elev-a08); color: var(--text-2); }
 /* #2789: the opened type's Fix automatically switch, beside its buttons */
 #tools-page .repair-inbox-autofix { width: auto; margin-right: 12px; }
 /* one width for the action column in the list, so the counts line up */
