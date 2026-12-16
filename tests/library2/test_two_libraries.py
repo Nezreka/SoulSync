@@ -9,6 +9,7 @@ lists, where a download lands and what a job touches.
 
 from __future__ import annotations
 
+import json
 import os
 from types import SimpleNamespace
 
@@ -689,3 +690,51 @@ class TestJobsWorkInOneLibrary:
             with library_scope.library_scope(two.kim):
                 paths = {r["file_path"] for r in _track_rows(conn, ids) if r["file_path"]}
         assert paths and all(p.startswith(two.kim_root) for p in paths)
+
+
+# ── "Fix all" runs on a thread of its own ────────────────────────────────────
+
+@pytest.mark.parametrize("pick", ["kim", "all"])
+def test_fix_all_writes_the_files_of_the_library_it_was_started_in(lib, monkeypatch, pick):
+    """The run is picked from the library on screen, but a thread start drops
+    the scope. Its fixes then looked in the shared library, found none of Kim's
+    files there, and retired every finding as stale."""
+    from mutagen.flac import FLAC
+
+    from core.repair_worker import RepairWorker
+
+    path = os.path.join(lib.kim_root, "A", "B", "01.flac")
+    os.makedirs(os.path.dirname(path))
+    with open(path, "wb") as handle:
+        handle.write(b"fLaC\x80\x00\x00\x22\x00\x10\x00\x10" + b"\x00" * 6
+                     + b"\x0a\xc4\x42\xf0" + b"\x00" * 20)
+    _, _, track_id = _album_with_file(lib.db, artist="A", album="B", title="One", path=path, key="fa")
+    config = SimpleNamespace(
+        get=lambda key, default=None: {"soulseek.transfer_path": lib.shared,
+                                       "library.music_paths": [lib.kim_root]}.get(key, default),
+        get_active_media_server=lambda: "plex")
+    monkeypatch.setattr("core.metadata.common.get_config_manager", lambda: config)
+    with lib.db._get_connection() as conn:
+        file_id = conn.execute("SELECT id FROM lib2_track_files WHERE path=?", (path,)).fetchone()[0]
+        finding = conn.execute(
+            "INSERT INTO repair_findings(job_id, finding_type, severity, status, entity_type, entity_id,"
+            " file_path, title, details_json) VALUES('library_retag', 'library_retag', 'info', 'pending',"
+            " 'track', ?, ?, 'Tags out of date', ?)",
+            (f"lib2:{track_id}", path, json.dumps({
+                "retag_options": {"cover_art": "skip", "lyrics": "skip"}, "file_ids": [file_id],
+                "diff": [{"field": "title", "file_key": "title", "file_value": "",
+                          "db_value": "One", "changed": True}]}))).lastrowid
+        conn.commit()
+
+    worker = RepairWorker(database=lib.db)
+    worker._config_manager = config
+    with library_scope.library_scope(lib.kim if pick == "kim" else None):
+        assert worker.start_bulk_fix(job_id="library_retag")["started"] is True
+    worker._bulk_fix_thread.join(timeout=30)
+
+    status = worker.get_bulk_fix_status()
+    assert (status["fixed"], status["failed"]) == (1, 0), status["errors"]
+    assert FLAC(path)["title"] == ["One"]
+    with lib.db._get_connection() as conn:
+        assert conn.execute("SELECT user_action FROM repair_findings WHERE id=?",
+                            (finding,)).fetchone()[0] != "obsolete"
