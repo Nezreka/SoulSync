@@ -61,14 +61,14 @@ endif
 TARGET := soulsync-emu-host$(EXE)
 TEST_CORE := test_core/libtest_retro$(CORE_EXT)
 
-.PHONY: all clean test-core info
+.PHONY: all clean test-core test info
 
 all: $(TARGET)
 
 info:
 	@echo "WINDOWS=$(WINDOWS) HAS_FFMPEG=$(HAS_FFMPEG) HAS_WEBRTC=$(HAS_WEBRTC) HAS_GL=$(HAS_GL) TARGET=$(TARGET)"
 
-$(TARGET): src/main.cpp src/hw_gl.hpp src/core_options.hpp include/libretro_host.h include/libretro.h
+$(TARGET): src/main.cpp src/hw_gl.hpp src/core_options.hpp src/stream_control.hpp include/libretro_host.h include/libretro.h
 	$(CXX) $(CXXFLAGS) -o $@ src/main.cpp $(LDFLAGS)
 
 test-core: $(TEST_CORE)
@@ -76,5 +76,14 @@ test-core: $(TEST_CORE)
 $(TEST_CORE): test_core/test_core.c include/libretro_min.h
 	$(CC) -O2 -fPIC -shared -Iinclude -o $@ test_core/test_core.c -lm
 
+# the stream's decisions (audio clock, keyframe gate, rate control), no FFmpeg needed
+UNIT_TEST := tests/stream_control_test$(EXE)
+
+test: $(UNIT_TEST)
+	./$(UNIT_TEST)
+
+$(UNIT_TEST): tests/stream_control_test.cpp src/stream_control.hpp
+	$(CXX) -std=c++17 -O1 -Wall -Wextra -o $@ tests/stream_control_test.cpp
+
 clean:
-	rm -f $(TARGET) $(TEST_CORE)
+	rm -f $(TARGET) $(TEST_CORE) $(UNIT_TEST)

@@ -1272,6 +1272,8 @@ class GamesSessionManager:
         prev = self._stats_samples.get(session_id)
         self._stats_samples[session_id] = (now, int(st.get("frames_emulated") or 0),
                                            int(st.get("frames_encoded") or 0))
+        rate = st.get("rate") if isinstance(st.get("rate"), dict) else {}
+        audio = st.get("audio_clock") if isinstance(st.get("audio_clock"), dict) else {}
         emu_fps = sent_fps = None
         if prev and now - prev[0] > 0.2:
             span = now - prev[0]
@@ -1291,6 +1293,15 @@ class GamesSessionManager:
             "paused": st.get("paused"),
             "waiting_for_viewer": st.get("waiting_for_viewer"),
             "webrtc_connected": st.get("webrtc_connected"),
+            # the stream's own answers: the bitrate it sends at (it drops under
+            # loss, never past the ceiling), keyframes (only when asked for, with
+            # intra refresh), and the gaps it left so the sound never lagged
+            "bitrate_kbps": rate.get("target_kbps"),
+            "bitrate_ceiling_kbps": rate.get("ceiling_kbps"),
+            "keyframes_sent": st.get("keyframes_sent"),
+            "keyframe_kb": st.get("keyframe_kb"),
+            "intra_refresh": st.get("intra_refresh"),
+            "audio_gaps": audio.get("gaps"),
         }
 
     def update_telemetry(self, session_id: str, telemetry: dict[str, Any]) -> dict[str, Any]:
@@ -1308,13 +1319,14 @@ class GamesSessionManager:
                 self._stats_logged[session_id] = time.monotonic()
                 logger.info(
                     "game session %s: emulating %s of %s fps, sending %s fps (skipped %s), frame %s ms "
-                    "(readback %s, encode %s) on %s / %s; browser got %s fps, decode %s ms, %s kbps, "
-                    "rtt %s ms, loss %s%%, freezes %s",
+                    "(readback %s, encode %s) on %s / %s at %s kbps; browser got %s fps, decode %s ms, %s kbps, "
+                    "rtt %s ms, loss %s%%, freezes %s, press to screen %s ms, sound buffered %s ms",
                     session_id[:8], host.get("emu_fps"), host.get("target_fps"), host.get("sent_fps"),
                     host.get("frames_skipped"), host.get("frame_ms"), host.get("readback_ms"),
-                    host.get("encode_ms"), host.get("renderer"), host.get("encoder"),
+                    host.get("encode_ms"), host.get("renderer"), host.get("encoder"), host.get("bitrate_kbps"),
                     telemetry.get("fps"), telemetry.get("decode_ms"), telemetry.get("bitrate_kbps"),
                     telemetry.get("rtt_ms"), telemetry.get("packet_loss_pct"), telemetry.get("freeze_count"),
+                    telemetry.get("input_latency_ms"), telemetry.get("audio_buffer_ms"),
                 )
         with self.db.connect() as conn:
             conn.execute(
