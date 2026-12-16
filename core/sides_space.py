@@ -193,12 +193,18 @@ def _backup(db_path: str) -> str:
 
 
 def _remove_db(db_path: str, *, before: Optional[Callable[[], None]] = None,
-               after: Optional[Callable[[], None]] = None) -> Dict[str, Any]:
+               after: Optional[Callable[[], None]] = None,
+               still_off: Optional[Callable[[], bool]] = None) -> Dict[str, Any]:
     files = _db_files(db_path)
     if not files:
         return {"bytes": 0, "backup": None}
     size = sum(_size(p) for p in files)
     backup = _backup(db_path)
+    # the backup can take minutes: the side is asked again right before the
+    # delete, and a side turned back on keeps its database
+    if still_off is not None and not still_off():
+        raise RuntimeError("It was turned back on, so the database stays (the backup was "
+                           f"made: {os.path.basename(backup)}).")
     if before is not None:
         before()
     # a connection nobody uses any more can still be waiting for the cycle
@@ -253,23 +259,62 @@ def _games_db_reset() -> None:
 
 
 def _audiobook_db_close() -> None:
-    """its connections are per thread: close this one and drop the shared
-    handle. the file isn't made again: no file is how the audiobook side
-    knows it was never used, so its monitor stays asleep."""
+    """its connections are per thread: close every thread's (review L2), not
+    only this one's, and drop the shared handle. the file isn't made again:
+    no file is how the audiobook side knows it was never used, so its monitor
+    stays asleep."""
     from core import audiobook_database
     with audiobook_database._db_lock:
         db = audiobook_database._default_db
         if db is not None:
             try:
-                db.close()
+                db.close_all()
             finally:
                 audiobook_database._default_db = None
 
 
+_BUSY = "Free up space or a restore is already running. Try again when it finishes."
+
+
+def _fresh(side_is_off: Callable[[str], bool], side: str) -> bool:
+    """the switch read now, not from the few seconds' cache"""
+    from core import sides
+    sides.forget()
+    return bool(side_is_off(side))
+
+
+class _Held:
+    def __init__(self, sides):
+        self.sides = sides
+
+    def release(self) -> None:
+        self.sides.maintenance_job.clear()
+        self.sides.maintenance.release()
+
+
+def _held() -> _Held:
+    """the sides' maintenance lock (core.sides.maintenance), or refuse"""
+    from core import sides
+    if not sides.maintenance.acquire(timeout=5):
+        raise PermissionError(_BUSY)
+    sides.maintenance_job.set()
+    return _Held(sides)
+
+
 def free_up(side: str, items: List[str], *, side_is_off: Callable[[str], bool]) -> Dict[str, Any]:
     """remove what the admin ticked. the side must be off (nothing of it
-    running, nothing writing). returns {freed_bytes, removed, backups, errors}."""
-    if not side_is_off(side):
+    running, nothing writing). returns {freed_bytes, removed, backups, errors}.
+    holds the sides' maintenance lock the whole time, so no worker of the side
+    starts while its files go."""
+    lock = _held()
+    try:
+        return _free_up(side, items, side_is_off=side_is_off)
+    finally:
+        lock.release()
+
+
+def _free_up(side: str, items: List[str], *, side_is_off: Callable[[str], bool]) -> Dict[str, Any]:
+    if not _fresh(side_is_off, side):
         raise PermissionError("Turn the side off first: hide it for everyone and pause its background jobs.")
     wanted = set(items or [])
     known = {i["id"] for i in plan(side)["items"]}
@@ -284,26 +329,31 @@ def free_up(side: str, items: List[str], *, side_is_off: Callable[[str], bool]) 
         if backup:
             out["backups"].append(backup)
 
+    def still_off() -> bool:
+        return _fresh(side_is_off, side)
+
     for item_id in [i for i in ("chapter_pictures", "preview_thumbnails", "database") if i in wanted]:
         try:
+            if not still_off():
+                raise RuntimeError("It was turned back on, so it stays.")
             if side == "video" and item_id == "chapter_pictures":
                 root = _chapter_root()
                 done(item_id, _remove_tree(root) if root.exists() else 0)
             elif side == "video" and item_id == "preview_thumbnails":
                 done(item_id, sum(_remove_tree(p) for p in _thumb_sets(_thumb_root())))
             elif side == "video" and item_id == "database":
-                r = _remove_db(_video_db_path(), after=_video_db_reset)
+                r = _remove_db(_video_db_path(), after=_video_db_reset, still_off=still_off)
                 done(item_id, r["bytes"], r["backup"])
             elif side == "games" and item_id == "database":
                 freed = 0
-                r = _remove_db(_games_db_path(), after=_games_db_reset)
+                r = _remove_db(_games_db_path(), after=_games_db_reset, still_off=still_off)
                 freed += r["bytes"]
                 art = _games_art_root()
                 if art.exists():
                     freed += _remove_tree(art)
                 done(item_id, freed, r["backup"])
             elif side == "audiobooks" and item_id == "database":
-                r = _remove_db(_audiobook_db_path(), before=_audiobook_db_close)
+                r = _remove_db(_audiobook_db_path(), before=_audiobook_db_close, still_off=still_off)
                 done(item_id, r["bytes"], r["backup"])
         except Exception as e:  # noqa: BLE001 - said in the result, the rest still runs
             logger.error("free up space: %s %s failed: %s", side, item_id, e)
@@ -344,10 +394,19 @@ def restore(side: str, name: str, *, side_is_off: Callable[[str], bool]) -> Dict
     """put a kept backup back as the side's database, now, no restart. only
     while the side is off: nothing of it runs, so nothing holds the file.
     what's there now is set aside (``<db>.pre-restore_<stamp>``), never
-    deleted, and comes back if the swap fails. the backup stays kept."""
+    deleted, and comes back if the swap fails. the backup stays kept. holds
+    the sides' maintenance lock, so the side can't start mid swap."""
     if side not in _RESTORE_DB:
         raise ValueError(f"{side} has no database to restore here")
-    if not side_is_off(side):
+    lock = _held()
+    try:
+        return _restore(side, name, side_is_off=side_is_off)
+    finally:
+        lock.release()
+
+
+def _restore(side: str, name: str, *, side_is_off: Callable[[str], bool]) -> Dict[str, Any]:
+    if not _fresh(side_is_off, side):
         raise PermissionError("Turn the side off first, then restore, then turn it back on.")
     wanted = os.path.basename(str(name or ""))
     if wanted not in {b["name"] for b in kept_backups(side)}:
@@ -357,6 +416,8 @@ def restore(side: str, name: str, *, side_is_off: Callable[[str], bool]) -> Dict
     src = find_backup(db_path, wanted)
     if not src or not backup_is_healthy(src):
         raise RuntimeError("That backup failed its integrity check, so nothing was changed.")
+    if not _fresh(side_is_off, side):
+        raise PermissionError("It was turned back on, so nothing was changed.")
     if side == "audiobooks":
         _audiobook_db_close()
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")

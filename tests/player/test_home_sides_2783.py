@@ -166,3 +166,34 @@ def test_the_video_catalog_sees_no_titles_while_video_is_off(layout_client, monk
     _switch("games")
     c.get("/api/player/video-catalog")
     assert asked == [(True, True, False), (False, False, False), (True, True, False)]
+
+
+def test_saving_one_screens_home_for_every_screen_keeps_that_screens_off_rows(layout_client, monkeypatch):  # noqa: F811
+    """review L5: the tv has its own home (recent movies switched off); the
+    shared one has them on. with video off the tv saves its home for every
+    screen: the hidden video rows come from the tv's home, the one on screen"""
+    import api.player as player_api
+    c = layout_client["client"]
+    monkeypatch.setattr(player_api, "_games_last_played", lambda pid: None)
+    _as(c, 3)
+    shared = _get(c)["layout"]
+    assert next(r for r in shared["rows"] if r["id"] == "recent-movies")["on"] is True
+    assert c.put("/api/player/home-layout", json={"device": "*", "layout": shared}).status_code == 200
+    tv = c.get("/api/player/home-layout?device=tv-shield-1").get_json()["layout"]
+    next(r for r in tv["rows"] if r["id"] == "recent-movies")["on"] = False
+    movies = next(r for r in tv["rows"] if r["id"] == "recent-movies")
+    tv["rows"].remove(movies)
+    tv["rows"].insert(0, movies)
+    assert c.put("/api/player/home-layout", json={"device": "tv-shield-1", "layout": tv}).status_code == 200
+
+    _switch("video")
+    shown = c.get("/api/player/home-layout?device=tv-shield-1").get_json()["layout"]
+    assert "recent-movies" not in _ids(shown)
+    put = c.put("/api/player/home-layout", json={"device": "*", "from_device": "tv-shield-1", "layout": shown})
+    assert put.status_code == 200
+
+    _switch()
+    back = c.get("/api/player/home-layout?device=tv-shield-1").get_json()
+    assert back["scope"] == "all"     # the tv follows the shared home now
+    row = next(r for r in back["layout"]["rows"] if r["id"] == "recent-movies")
+    assert row["on"] is False and _ids(back["layout"])[0] == "recent-movies"

@@ -246,9 +246,10 @@ export function FeaturePicker() {
                       </label>
                       {/* a side is install-wide (#1909, #2783): once nobody uses
                         it an admin can turn it off for the server, and then
-                        nothing of it runs or loads */}
-                      {!on && bg ? (
-                        bg.everyone_hid ? (
+                        nothing of it runs or loads. once off, only this switch
+                        turns it back on, so it stays here while it's off */}
+                      {bg && (!on || bg.off) ? (
+                        bg.everyone_hid || bg.off ? (
                           <>
                             <label className={styles.subRow}>
                               <span className={styles.subText} id={`${labelId}-bg`}>
@@ -256,8 +257,7 @@ export function FeaturePicker() {
                                 <span className={styles.rowDesc}>
                                   Nothing of it runs: no downloads, scans, watchers or background
                                   jobs. Hidden for everyone who signs in (the guest follows the
-                                  admins). Turning it back on for anyone starts it again, no
-                                  restart.
+                                  admins). Only this switch turns it back on, no restart.
                                 </span>
                               </span>
                               <Switch

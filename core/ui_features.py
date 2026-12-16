@@ -675,6 +675,9 @@ def set_paused(db, feature: str, paused: bool) -> List[str]:
     db.set_metadata(_PAUSED_KEY, json.dumps(clean))
     if load_paused(db) != clean:
         raise RuntimeError("couldn't save the background pause")
+    if not paused:
+        # the admin's switch is the one thing that turns a side back on
+        _set_latched(db, feature, False)
     # the side's workers start or stop now, no restart (#2783)
     try:
         from core import sides
@@ -684,13 +687,51 @@ def set_paused(db, feature: str, paused: bool) -> List[str]:
     return clean
 
 
+# the sides that went off for the server (#2783). a side goes off when an
+# admin paused it and every profile hid it; from then on only the admin's
+# switch turns it back on. a member showing it again in their own picker
+# changes their view, never the server (their links say it's turned off).
+_LATCH_KEY = "sides_off_for_server"
+
+
+def _latched(db) -> List[str]:
+    try:
+        raw = db.get_metadata(_LATCH_KEY)
+        got = set(json.loads(raw)) if raw else set()
+    except Exception:  # noqa: BLE001 - unreadable: the pause and the hides decide
+        return []
+    return [f for f in BACKGROUND_FEATURES if f in got]
+
+
+def _set_latched(db, feature: str, on: bool) -> None:
+    now = set(_latched(db))
+    if (feature in now) == on:
+        return
+    if on:
+        now.add(feature)
+    else:
+        now.discard(feature)
+    try:
+        db.set_metadata(_LATCH_KEY, json.dumps([f for f in BACKGROUND_FEATURES if f in now]))
+    except Exception:  # noqa: BLE001 - the next check tries again
+        logger.debug("side latch not saved", exc_info=True)
+
+
 def background_paused(db, feature: Optional[str]) -> bool:
     """the engine's question: skip this part's jobs right now? the admin asked
-    AND nobody uses it. a profile switching it back on resumes it with no
-    second step."""
+    AND nobody uses it. before it went off, a profile switching it back on
+    resumes it with no second step; once it's off for the server (#2783) only
+    the admin's switch does."""
     if feature not in BACKGROUND_FEATURES:
         return False
-    return feature in load_paused(db) and everyone_hid(db, feature)
+    if feature not in load_paused(db):
+        return False
+    if feature in _latched(db):
+        return True
+    if everyone_hid(db, feature):
+        _set_latched(db, feature, True)
+        return True
+    return False
 
 
 def side_off(db, side: str) -> bool:
@@ -758,7 +799,7 @@ def background_state(db) -> Dict[str, Dict[str, bool]]:
     out = {}
     for f in BACKGROUND_FEATURES:
         hid = everyone_hid(db, f)
-        out[f] = {"paused": f in paused, "everyone_hid": hid, "off": f in paused and hid}
+        out[f] = {"paused": f in paused, "everyone_hid": hid, "off": side_off(db, f)}
     return out
 
 

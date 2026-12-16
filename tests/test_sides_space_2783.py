@@ -260,3 +260,159 @@ def test_audiobooks_restore_brings_the_file_back(tmp_path, monkeypatch):
     assert out["set_aside"] is None
     with closing(sqlite3.connect(str(path))) as conn, conn:
         assert conn.execute("SELECT title FROM books").fetchall() == [("Dune",)]
+
+
+# ── review M1: a turn-on during a slow backup ─────────────────────────────────
+
+def test_a_turn_on_during_the_backup_waits_and_the_database_stays(video_side, monkeypatch):
+    """the backup can take minutes. the side turned back on meanwhile: its
+    workers wait for free up space to finish, and the database isn't deleted"""
+    import threading
+    import time
+
+    from core import sides
+
+    sides._reset_for_tests()
+    state = {"off": True}
+    sides.set_check(lambda side: side == "video" and state["off"])
+    started = []
+    sides.register("video", "fake monitor", lambda: started.append(time.monotonic()))
+    sides.apply()   # off: nothing starts
+    assert started == []
+
+    in_backup, release = threading.Event(), threading.Event()
+    real_backup = sides_space._backup
+
+    def slow_backup(path):
+        in_backup.set()
+        assert release.wait(10)
+        return real_backup(path)
+
+    monkeypatch.setattr(sides_space, "_backup", slow_backup)
+    out = {}
+    t = threading.Thread(target=lambda: out.update(
+        sides_space.free_up("video", ["database"], side_is_off=sides.is_off)))
+    t.start()
+    assert in_backup.wait(10)
+    # an admin turns it back on mid backup
+    state["off"] = False
+    turn_on = threading.Thread(target=lambda: sides.changed(wait=True))
+    turn_on.start()
+    time.sleep(0.3)
+    assert started == [], "a worker started while the database was being freed"
+    assert turn_on.is_alive()
+    done_at = time.monotonic()
+    release.set()
+    t.join(10)
+    turn_on.join(10)
+    try:
+        assert started and started[0] >= done_at
+        assert out["removed"] == [] and "turned back on" in out["errors"][0]["error"]
+        with closing(sqlite3.connect(str(video_side["db"]))) as conn, conn:
+            assert conn.execute("SELECT COUNT(*) FROM movies").fetchone()[0] == 1
+    finally:
+        sides._reset_for_tests()
+
+
+def test_free_up_and_restore_refuse_while_another_one_runs(video_side):
+    from core import sides
+    assert sides.maintenance.acquire(timeout=1)
+    try:
+        sides_space_timeout = sides_space._held
+        with pytest.raises(PermissionError):
+            sides_space_timeout()
+    finally:
+        sides.maintenance.release()
+    assert not sides.maintenance_running()
+
+
+# ── review L2: a restore closes every thread's audiobook connection ─────────
+
+def test_audiobooks_restore_reaches_a_thread_that_had_the_old_file_open(tmp_path, monkeypatch):
+    """the audiobook db keeps a connection per thread. a worker thread that
+    had the file open must not keep writing to the one set aside (linux) or
+    block the swap (windows): after the restore it reads the restored file"""
+    import queue
+    import threading
+
+    path = tmp_path / "audiobooks.db"
+    monkeypatch.setenv("AUDIOBOOK_DATABASE_PATH", str(path))
+    from core import audiobook_database
+    monkeypatch.setattr(audiobook_database, "_default_db", None)
+    db = audiobook_database.get_audiobook_db()
+
+    jobs: "queue.Queue" = queue.Queue()
+    answers: "queue.Queue" = queue.Queue()
+
+    def worker():
+        while True:
+            fn = jobs.get()
+            if fn is None:
+                return
+            try:
+                answers.put(fn())
+            except Exception as e:  # noqa: BLE001
+                answers.put(e)
+
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+
+    def on_worker(fn):
+        jobs.put(fn)
+        got = answers.get(timeout=10)
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+    # a long-lived holder (a monitor, a poller) keeps the object it got
+    held = {}
+
+    def write(value):
+        held["db"] = audiobook_database.get_audiobook_db()
+        conn = held["db"]._connect()
+        conn.execute("CREATE TABLE IF NOT EXISTS marks (x TEXT)")
+        conn.execute("INSERT INTO marks VALUES (?)", (value,))
+        conn.commit()
+
+    def read():
+        conn = held["db"]._connect()
+        return [r[0] for r in conn.execute("SELECT x FROM marks").fetchall()]
+
+    try:
+        on_worker(lambda: write("before"))
+        r = sides_space.free_up("audiobooks", ["database"], side_is_off=lambda s: True)
+        assert r["errors"] == [], r
+        assert not path.exists()
+        # the worker opens the (new, empty) file again and writes to it
+        on_worker(lambda: write("stray"))
+        name = sides_space.kept_backups("audiobooks")[0]["name"]
+        sides_space.restore("audiobooks", name, side_is_off=lambda s: True)
+        # the worker's next read is the restored file, not what it had open
+        assert on_worker(read) == ["before"]
+        with closing(sqlite3.connect(str(path))) as conn, conn:
+            assert [r[0] for r in conn.execute("SELECT x FROM marks")] == ["before"]
+        assert db is not None
+    finally:
+        jobs.put(None)
+        t.join(5)
+        current = audiobook_database._default_db
+        if current is not None:
+            current.close_all()
+
+
+def test_a_restore_turned_on_mid_check_changes_nothing(games_side):
+    """review M1: the side is asked again right before the swap; turned back
+    on by then, the database it has stays"""
+    sides_space.free_up("games", ["database"], side_is_off=lambda s: True)
+    name = sides_space.kept_backups("games")[0]["name"]
+    asked = []
+
+    def off_then_on(side):
+        asked.append(side)
+        return len(asked) == 1     # off when it starts, on by the swap
+
+    with pytest.raises(PermissionError):
+        sides_space.restore("games", name, side_is_off=off_then_on)
+    assert len(asked) == 2
+    with closing(sqlite3.connect(str(games_side))) as conn, conn:
+        assert conn.execute("SELECT COUNT(*) FROM game_settings WHERE key='saves_folder'").fetchone()[0] == 0

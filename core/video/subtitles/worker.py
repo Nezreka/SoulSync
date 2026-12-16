@@ -989,6 +989,8 @@ def ensure_started(db_provider) -> None:
     with _lock:
         if _started:
             return
+        if _thread is not None and _thread.is_alive():
+            return   # the last loop is still finishing its pass (review L1)
         _started = True
         _stop_event = threading.Event()
         _thread = threading.Thread(target=_run, args=(db_provider, _stop_event),
@@ -1002,9 +1004,14 @@ def stop(timeout: float = 5.0) -> bool:
     with _lock:
         t = _thread
         _stop_event.set()
-        _started, _thread = False, None
+        _started = False
     if t is not None and t.is_alive() and t is not threading.current_thread():
         t.join(timeout)
+    # a loop still finishing its pass stays the running one (review L1): a
+    # quick off and on must not start a second loop beside it
+    with _lock:
+        if _thread is t and (t is None or not t.is_alive()):
+            _thread = None
     return t is None or not t.is_alive()
 
 

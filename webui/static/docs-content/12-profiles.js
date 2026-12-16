@@ -573,7 +573,7 @@ SoulSync stays one app, and a side you don't use doesn't load at all. Once **eve
 
 Nothing breaks: a link or bookmark into it (\`/video-library\`, \`/games\`, a player page) opens a short page that says it's turned off, with a **Turn it back on** button for admins, and counts on the dashboard and the apps' shelves just come back empty. Its rows leave everyone's home in the web player, the apps and Roku, its tools leave the MCP list, and player setup skips its steps. Anything that would start work on it (a scan, a grab, a setting saved) answers that the side is off. Health says so once instead of checking its folders. Turn it back on and its home rows come back where each person had them, on or off as they were, even if they rearranged home in between.
 
-Show it again for anyone, or switch **Turn it off for the whole server** back off, and it starts within seconds, no restart. Setup turns off what you didn't pick it for: answer music only and the video side stays still. Apps can ask which sides run at \`GET /api/sides\`.
+Switch **Turn it off for the whole server** back off and it starts within seconds, no restart. That switch is the only way back: someone showing it again in their own picker only changes what they see, and its pages tell them it's turned off. Setup turns off what you didn't pick it for: answer music only and the video side stays still. Apps can ask which sides run at \`GET /api/sides\`.
 
 ## Free up space
 

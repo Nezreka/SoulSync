@@ -1703,16 +1703,14 @@ def _side_off_refuses_work():
         return None
     # setup run again saves each side's settings before it finishes; the
     # side it was told to use comes on when it does
-    if config_manager.get('setup.in_progress', False):
+    if _setup_running():
         return None
     shut = _sides.closed(request.method, request.path)
     if shut is not None:
         return jsonify(shut[0]), shut[1]
     if request.method in ('GET', 'HEAD'):
         side = _sides.side_for_path(request.path)
-        # the audiobook routes are a settings page's, loaded with music
         if (side is None or request.url_rule is None
-                or request.path.startswith('/api/audiobook-routes')
                 or not _sides.is_off(side)):
             return None
         from core import side_routes
@@ -5362,9 +5360,15 @@ def handle_settings():
                 # saves got 401 profile_required. only this one key, only
                 # before setup is completed; /api/setup/complete clears it
                 _setup_in = new_settings.get('setup')
-                if isinstance(_setup_in, dict) and _setup_in.get('in_progress') is True \
-                        and not config_manager.get('setup.completed', False):
-                    config_manager.set('setup.in_progress', True)
+                if isinstance(_setup_in, dict) and _setup_in.get('in_progress') is True:
+                    if not config_manager.get('setup.completed', False):
+                        config_manager.set('setup.in_progress', True)
+                    else:
+                        # setup run again by an admin (?setup=1): its saves for
+                        # a side that's off get through until it finishes, or
+                        # for an hour if it never does (#2783)
+                        config_manager.set('setup.in_progress', True)
+                        config_manager.set('setup.rerun_at', time.time())
 
                 for service in ['spotify', 'plex', 'jellyfin', 'navidrome', 'music_assistant', 'soulseek', 'download_source', 'settings', 'database', 'metadata_enhancement', 'file_organization', 'playlist_sync', 'tidal', 'tidal_download', 'qobuz', 'hifi', 'hifi_download', 'soundcloud_download', 'deezer_download', 'amazon_download', 'lidarr_download', 'prowlarr', 'flaresolverr', 'lrclib', 'torrent_client', 'usenet_client', 'listenbrainz', 'acoustid', 'lastfm', 'genius', 'pollinations', 'fanart', 'import', 'lossy_copy', 'album_downloads', 'listening_stats', 'holiday_music', 'ui_appearance', 'youtube', 'content_filter', 'itunes', 'm3u_export', 'musicbrainz', 'deezer', 'audiodb', 'metadata', 'hydrabase', 'security', 'discogs', 'concerts', 'library', 'discover', 'wishlist', 'genre_whitelist', 'post_processing', 'loudness', 'playlists', 'podcasts', 'audiobooks', 'experimental', 'image_cache', 'beatport', 'lidarr_compat', 'seerr_compat', 'readmeabook', 'mcp', 'server_activity']:
                     if service in new_settings:
@@ -5802,6 +5806,24 @@ def rebuild_playlist_materialization_endpoint():
         logger.error(f"[Playlist Materialize] Rebuild endpoint failed: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
 
+SETUP_RERUN_S = 3600
+
+
+def _setup_running() -> bool:
+    """the setup wizard is saving (#2783): a first run until it completes, a
+    run again on a finished install for an hour at most, so one left open
+    doesn't keep an off side's routes open"""
+    try:
+        if not config_manager.get('setup.in_progress', False):
+            return False
+        if not config_manager.get('setup.completed', False):
+            return True
+        started = float(config_manager.get('setup.rerun_at', 0) or 0)
+        return 0 <= time.time() - started < SETUP_RERUN_S
+    except Exception:  # noqa: BLE001 - unreadable: the side stays shut
+        return False
+
+
 def _setup_finished() -> bool:
     """first-run setup is done: its flag, or a download source the user set
     up (installs from before the wizard). unreadable counts as done, the
@@ -5833,6 +5855,7 @@ def setup_complete_endpoint():
     purposes = data.get('purposes')
     config_manager.set('setup.completed', True)
     config_manager.set('setup.in_progress', False)
+    config_manager.set('setup.rerun_at', 0)
     # what setup was told soulsync is for, the dashboard checklist reads it
     if isinstance(purposes, list):
         config_manager.set('setup.purposes', [str(p) for p in purposes][:10])
@@ -26946,7 +26969,7 @@ app.register_blueprint(_bp_sp())
 # isn't imported until it's turned on, live, no restart (#2783,
 # core/side_routes.py)
 from core import side_routes as _side_routes
-_side_routes.set_bypass(lambda: bool(config_manager.get('setup.in_progress', False)))
+_side_routes.set_bypass(lambda: _setup_running())
 for _side in ("video", "games", "podcasts", "audiobooks"):
     logger.info("side %s: %s", _side,
                 _side_routes.register_side(app, _side, off=_sides.is_off(_side)))

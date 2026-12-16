@@ -1267,9 +1267,11 @@ def put_home_layout():
         db = player_db()
         off = _off_sides()
         libs, cols = _home_rows_about(off)
-        saved = home_layout.put(db, pid, body.get("layout"), device, libs, cols, off=off)
-        if device == home_layout.ALL and body.get("from_device"):
-            home_layout.reset(db, pid, home_layout.device(body.get("from_device")))
+        source = home_layout.device(body.get("from_device")) if body.get("from_device") else None
+        saved = home_layout.put(db, pid, body.get("layout"), device, libs, cols, off=off,
+                                from_device=source)
+        if device == home_layout.ALL and source:
+            home_layout.reset(db, pid, source)
         return jsonify({"success": True, "layout": home_layout.without_sides(saved, off),
                         "scope": "all" if device == home_layout.ALL else "device"})
     except home_layout.LayoutError as e:

@@ -57,11 +57,39 @@ def test_the_switches_turn_the_side_off_for_the_server(db, video_off):
     assert state == {'paused': True, 'everyone_hid': True, 'off': True}
 
 
-def test_one_profile_showing_it_again_turns_it_back_on(db, video_off):
+def test_showing_it_again_in_a_picker_only_changes_that_view(db, video_off):
+    """review M1: a member un-hiding video in their own picker turned the
+    server side back on, mid free up space too. only the admin's switch does"""
+    for p in video_off:
+        c = _client(p['id'])
+        assert c.post('/api/profiles/me/features', json={'off': []}).get_json()['success']
+        sides.forget()
+        assert sides.is_off('video'), p
+        assert 'video' not in uf.load_off(db, p['id'], p)
+    assert uf.background_state(db)['video']['off'] is True
+    # the admin's switch turns it back on, at once
     c = _client(1)
-    assert c.post('/api/profiles/me/features', json={'off': []}).get_json()['success']
+    r = c.post('/api/profiles/me/features/background', json={'feature': 'video', 'paused': False})
+    assert r.status_code == 200
     sides.forget()
     assert not sides.is_off('video')
+
+
+def test_turning_it_back_on_waits_out_free_up_space(db, video_off):
+    """review M1: unpausing while free up space or a restore runs is refused"""
+    sides.maintenance_job.set()
+    try:
+        r = _client(1).post('/api/profiles/me/features/background',
+                            json={'feature': 'video', 'paused': False})
+        assert r.status_code == 409 and r.get_json()['busy'] is True
+        sides.forget()
+        assert sides.is_off('video')
+        # pausing is never refused
+        assert _client(1).post('/api/profiles/me/features/background',
+                               json={'feature': 'games', 'paused': True}).status_code == 200
+        uf.set_paused(db, 'games', False)
+    finally:
+        sides.maintenance_job.clear()
 
 
 def test_work_gets_a_409_and_reads_still_answer(db, video_off):
@@ -113,13 +141,38 @@ def test_reads_answer_turned_off_even_when_the_code_was_loaded(db, video_off):
 
 
 def test_setup_run_again_can_still_save_the_video_side(db, video_off):
-    web_server.config_manager.set('setup.in_progress', True)
+    """review M2: setup run again on a finished install, through the real
+    saves: the wizard's settings save opens the gate, its video saves get
+    through, completing closes it. no flag set by hand."""
+    cm = web_server.config_manager
+    was = cm.get('setup.completed', False)
+    cm.set('setup.completed', True)
+    c = _client(1)
     try:
-        assert _client(1).post('/api/video/scan', json={}).status_code != 409
+        assert c.post('/api/video/scan', json={}).status_code == 409
+        # the wizard's first save (onboarding/plan.ts buildSettingsPatch)
+        r = c.post('/api/settings', json={'setup': {'in_progress': True}})
+        assert r.status_code == 200, r.get_json()
+        assert c.post('/api/video/scan', json={}).status_code != 409
         # and read it: setup's pages load the side's settings before it's on
-        assert 'side_off' not in (_client(1).get('/api/video/wishlist/counts').get_json() or {})
+        assert 'side_off' not in (c.get('/api/video/wishlist/counts').get_json() or {})
+        # a run left open closes on its own after an hour
+        cm.set('setup.rerun_at', web_server.time.time() - web_server.SETUP_RERUN_S - 5)
+        assert c.post('/api/video/scan', json={}).status_code == 409
+        c.post('/api/settings', json={'setup': {'in_progress': True}})
+        assert c.post('/api/video/scan', json={}).status_code != 409
+        # finishing closes it at once
+        assert c.post('/api/setup/complete', json={}).status_code == 200
+        assert c.post('/api/video/scan', json={}).status_code == 409
+        # a member can't open it: settings are admin only
+        member = next((p for p in video_off if not p.get('is_admin')), None)
+        if member:
+            _client(member['id']).post('/api/settings', json={'setup': {'in_progress': True}})
+            assert c.post('/api/video/scan', json={}).status_code == 409
     finally:
-        web_server.config_manager.set('setup.in_progress', False)
+        cm.set('setup.in_progress', False)
+        cm.set('setup.rerun_at', 0)
+        cm.set('setup.completed', was)
 
 
 def test_the_apps_can_ask_which_sides_run(db, video_off):
@@ -214,3 +267,11 @@ def test_turning_video_on_live_runs_its_turn_on_jobs(db, video_off, monkeypatch)
     sides.apply()
     assert ('secrets', fake_db) in calls and ('seed', fake_db) in calls
     assert chores.running
+
+
+def test_the_tv_and_phone_apps_can_read_which_sides_run():
+    """a device token reaches only routes marked for devices: the roku and
+    android apps read /api/sides to hide an off side's tabs"""
+    from core.connect.device_access import PLAYBACK, device_access
+    view = web_server.app.view_functions['sides_api.sides_state']
+    assert device_access(view) == PLAYBACK

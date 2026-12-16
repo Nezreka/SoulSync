@@ -204,6 +204,8 @@ def ensure_started(db_provider: Callable) -> None:
     with _start_lock:
         if _started:
             return
+        if _thread is not None and _thread.is_alive():
+            return   # the last loop is still finishing its pass (review L1)
         _started = True
         stop_event = _stop_event = threading.Event()
     watch = _watch = VideoFolderWatch(db_provider)
@@ -232,11 +234,16 @@ def stop(timeout: float = 10.0) -> bool:
     with _start_lock:
         t, w = _thread, _watch
         _stop_event.set()
-        _started, _thread, _watch = False, None, None
+        _started, _watch = False, None
     if t is not None and t.is_alive() and t is not threading.current_thread():
         t.join(timeout)
     if w is not None:
         w.stop()   # idempotent: the loop stopped it already
+    # a loop still finishing its pass stays the running one (review L1): a
+    # quick off and on must not start a second loop beside it
+    with _start_lock:
+        if _thread is t and (t is None or not t.is_alive()):
+            _thread = None
     return t is None or not t.is_alive()
 
 

@@ -475,14 +475,17 @@ def _saved(db: Any, profile_id: int, device_id: str) -> Optional[Dict[str, Any]]
 
 def put(db: Any, profile_id: int, layout: Any, device_id: str = ALL,
         libs: Optional[List[Dict[str, Any]]] = None,
-        cols: Optional[List[Dict[str, Any]]] = None, off: Any = ()) -> Dict[str, Any]:
+        cols: Optional[List[Dict[str, Any]]] = None, off: Any = (),
+        from_device: Optional[str] = None) -> Dict[str, Any]:
     """save for one screen, or for all of them (which also clears this
     screen's own, so it follows the shared one from now on). ``off`` is the
-    sides off right now: their rows keep what they had (#2783)."""
+    sides off right now: their rows keep what they had (#2783), as the layout
+    being edited had them: ``from_device``'s own when it saves for every screen."""
     cleaned = clean(layout, libs, cols)
     off = frozenset(off or ())
     if off:
-        before = _saved(db, profile_id, device_id) or {
+        looked_at = from_device if device_id == ALL and from_device and from_device != ALL else device_id
+        before = _saved(db, profile_id, looked_at) or {
             "rows": [{"id": r[0], "style": r[4], "on": r[5]} for r in ROWS]}
         cleaned = _keep_off_rows(cleaned, before, off)
     ensure_schema(db)

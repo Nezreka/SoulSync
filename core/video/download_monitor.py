@@ -3094,8 +3094,10 @@ def ensure_started(db_provider, *, wake: bool = True) -> None:
         return
     with _lock:
         _db_provider = db_provider
-        already_started = _started
-        if not _started:
+        # the last loop still finishing its pass after a stop (review L1)
+        lingering = not _started and _thread is not None and _thread.is_alive()
+        already_started = _started or lingering
+        if not already_started:
             _started = True
             _stop_event = threading.Event()
             _thread = threading.Thread(target=_run, args=(db_provider, _stop_event), daemon=True,
@@ -3133,7 +3135,7 @@ def stop(timeout: float = 5.0) -> bool:
     with _lock:
         t, ev = _thread, _stop_event
         ev.set()
-        _started, _thread = False, None
+        _started = False
     _wake_event.set()
     for name in ("core.video.subtitles.worker", "core.video.subtitles.ai.queue"):
         try:
@@ -3143,6 +3145,11 @@ def stop(timeout: float = 5.0) -> bool:
             logger.debug("%s didn't stop", name, exc_info=True)
     if t is not None and t.is_alive() and t is not threading.current_thread():
         t.join(timeout)
+    # a loop still finishing its pass stays the running one (review L1): a
+    # quick off and on must not start a second loop beside it
+    with _lock:
+        if _thread is t and (t is None or not t.is_alive()):
+            _thread = None
     return t is None or not t.is_alive()
 
 

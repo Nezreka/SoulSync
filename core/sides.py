@@ -185,12 +185,23 @@ def workers(side: Optional[str] = None) -> List[Worker]:
 
 _apply_lock = threading.Lock()
 
+# free up space and restore hold this while they back up and swap a side's
+# files (core.sides_space). apply() takes it too, so nothing of a side can
+# start while its database goes: a turn-on waits until they're done
+maintenance = threading.Lock()
+# set while free up space or a restore holds it (not while apply() does)
+maintenance_job = threading.Event()
+
+
+def maintenance_running() -> bool:
+    return maintenance_job.is_set()
+
 
 def apply() -> Dict[str, Dict[str, Any]]:
     """bring the workers in line with the switches: start what an on side
     is missing, stop everything of an off side. returns what it did."""
     did: Dict[str, Dict[str, Any]] = {}
-    with _apply_lock:
+    with maintenance, _apply_lock:
         for side in SIDES:
             off = is_off(side)
             started, stopped = [], []
@@ -291,7 +302,6 @@ _ROUTE_PREFIXES = (
     ("/seerr/api", "video"),
     ("/api/games", "games"),
     ("/api/audiobooks", "audiobooks"),
-    ("/api/audiobook-routes", "audiobooks"),
     ("/api/podcasts", "podcasts"),
 )
 _READ_METHODS = frozenset(("GET", "HEAD", "OPTIONS"))

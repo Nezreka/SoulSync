@@ -175,7 +175,10 @@ def test_work_sent_to_an_off_side_gets_a_409_body_and_reads_pass():
     assert body["side_off"] == "video" and body["success"] is False
     assert "Movies & TV is off" in body["error"]
     assert sides.refuse("GET", "/api/video/library") is None
-    assert sides.refuse("DELETE", "/api/audiobook-routes/x")["side_off"] == "audiobooks"
+    # review M3: which music artists file as audiobooks lives in the music
+    # database and is a music artist page's switch: never refused
+    assert sides.refuse("DELETE", "/api/audiobook-routes/x") is None
+    assert sides.refuse("POST", "/api/audiobook-routes") is None
     assert sides.refuse("POST", "/api/audiobooks/grab")["side_off"] == "audiobooks"
     # games is on; and a lookalike path belongs to no side
     assert sides.refuse("POST", "/api/games/scan") is None

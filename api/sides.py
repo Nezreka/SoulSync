@@ -14,6 +14,7 @@ from __future__ import annotations
 from flask import Blueprint, jsonify, request
 
 from core import sides
+from core.connect.device_access import device_playback
 from core.permissions import public
 from core.profile_context import admin_only, is_admin_request
 from utils.logging_config import get_logger
@@ -36,6 +37,7 @@ def create_blueprint() -> Blueprint:
 
     @bp.route("/api/sides", methods=["GET"])
     @public
+    @device_playback   # the tv and phone apps read it to hide an off side's tabs
     def sides_state():
         """{music: {on: true}, video: {on, label}, ...}. admins also get each
         side's workers, so they can see nothing runs."""

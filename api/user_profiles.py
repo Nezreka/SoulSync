@@ -1894,6 +1894,12 @@ def set_feature_background():
     feature = data.get('feature')
     if feature not in ui_features.BACKGROUND_FEATURES:
         return jsonify({'success': False, 'error': 'That part has no background pause'}), 400
+    # free up space or a restore is swapping this side's files (#2783): a
+    # turn-on now would start its workers on a database that's going
+    from core import sides
+    if not data.get('paused') and sides.maintenance_running():
+        return jsonify({'success': False, 'busy': True,
+                        'error': 'Free up space or a restore is running. Try again when it finishes.'}), 409
     try:
         db = get_database()
         ui_features.set_paused(db, feature, bool(data.get('paused')))

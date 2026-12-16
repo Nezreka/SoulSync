@@ -428,6 +428,32 @@ describe('pausing what nobody uses (admins)', () => {
     expect(screen.queryByRole('button', { name: 'Free up space' })).toBeNull();
   });
 
+  it('#2783 review M1: off for the server, the switch stays even with the part shown again', async () => {
+    const posts: unknown[] = [];
+    server.use(
+      http.get('*/api/profiles/me/features', () =>
+        HttpResponse.json({
+          ...payload([]),
+          background: { podcasts: { paused: true, everyone_hid: false, off: true } },
+        }),
+      ),
+      http.post('*/api/profiles/me/features/background', async ({ request }) => {
+        posts.push(await request.json());
+        return HttpResponse.json({
+          success: true,
+          background: { podcasts: { paused: false, everyone_hid: false, off: false } },
+        });
+      }),
+    );
+    await openPicker();
+    const back = await screen.findByRole('switch', { name: /Turn it off for the whole server/ });
+    expect(back).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByText(/Only this switch turns it back on/)).toBeTruthy();
+    expect(screen.queryByText(/Other profiles still use podcasts/)).toBeNull();
+    fireEvent.click(back);
+    await waitFor(() => expect(posts).toEqual([{ feature: 'podcasts', paused: false }]));
+  });
+
   it('says why not when someone else still uses it', async () => {
     adminServer(false);
     await openPicker();
