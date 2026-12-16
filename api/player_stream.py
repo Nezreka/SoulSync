@@ -193,6 +193,66 @@ def _mark_ts_segments():
     g.ts_segments = True
 
 
+def _hevc_encoder():
+    """(converts to HEVC, keeps 10-bit HDR, the encoder's backend) on this
+    server: the GPU in use, tested once (core/player/hwaccel.hevc_support)"""
+    from core.player import hwaccel
+    from core.player import transcode as T
+    ffmpeg = T.ffmpeg_path()
+    if not ffmpeg:
+        return False, False, None
+    try:
+        enc = hwaccel.enc_for(T.encoder(ffmpeg))
+        works, ten = hwaccel.hevc_support(ffmpeg, enc)
+    except Exception:  # noqa: BLE001 - can't tell: H.264, as always
+        logger.debug("couldn't check the encoder for HEVC", exc_info=True)
+        return False, False, None
+    return works, ten, enc.key
+
+
+def _truthy(value) -> bool:
+    return str(value or "").lower() in ("1", "true", "yes")
+
+
+def _requested_out():
+    """what a converted picture becomes for this request: ('hevc', shows
+    hdr) or None (H.264). playable decides it from what the device says it
+    decodes (its hardware ``codecs``) and puts it in the converter's address
+    as ``vout=hevc`` (and ``hdr=1``), so the converter and its HLS segments
+    make what playable promised. an address without vout is H.264, as it
+    always was"""
+    from flask import has_request_context
+    if not has_request_context():
+        return None
+    said = getattr(g, "video_out", None)
+    if said is not None:
+        return said if said[0] == "hevc" else None
+    if request.args.get("vout") == "hevc":
+        return ("hevc", _truthy(request.args.get("hdr")))
+    return None
+
+
+def _playable_out():
+    """playable's own decision: HEVC for a device whose decoders take it"""
+    from core.player import auto_quality as AQ
+    caps = AQ.Caps.from_args(request.args)
+    return ("hevc", caps.hdr) if "hevc" in caps.codecs else ("h264", False)
+
+
+def _out_query(p) -> str:
+    """the converter address's share of the plan: HEVC asked for (and HDR
+    shown), so the converter makes what this answer promised"""
+    if p is None or getattr(p, "out_codec", "h264") != "hevc":
+        return ""
+    out = _requested_out()
+    return "&vout=hevc" + ("&hdr=1" if out and out[1] else "")
+
+
+def _pace_key(enc_key, codec, hdr, height):
+    from core.player import pace
+    return pace.key(enc_key, codec, hdr, height)
+
+
 def _plan_for(source, quality: str, audio: int = 0, burn=None, delay_ms: int = 0, copyable=None):
     """the plan for this source. a picked audio track other than the first,
     or a subtitle to burn in, reads the file's tracks for the right codec.
@@ -226,9 +286,22 @@ def _plan_for(source, quality: str, audio: int = 0, burn=None, delay_ms: int = 0
     vcodec = info.get("video_codec")
     copy_candidate = (_norm(vcodec) in copyable[0]) if copyable else stream_verdicts(vcodec, None)["video"] == "yes"
     facts = _video_facts(source) if copy_candidate and burn is None else {}
+    # HEVC out: the device asked for it (through playable) and plays it,
+    # and this server's encoder makes it. 4K unless this kind of 4K source
+    # was too slow to convert here lately (core/player/pace)
+    hevc = ten = False
+    uhd, key = True, None
+    out = _requested_out()
+    if out is not None and (copyable is None or "hevc" in copyable[0]):
+        hevc, ten, enc_key = _hevc_encoder()
+        if hevc:
+            from core.player import pace
+            key = _pace_key(enc_key, vcodec, info.get("dynamic_range"), info.get("height"))
+            uhd = not pace.too_slow(key)
     return T.plan(vcodec, audio_codec, quality=quality,
                   hdr=info.get("dynamic_range"), height=info.get("height"), audio=audio, burn=burn,
-                  delay_ms=delay_ms, codec_facts=facts, copyable=copyable)
+                  delay_ms=delay_ms, codec_facts=facts, copyable=copyable,
+                  hevc=hevc, ten_bit=ten, show_hdr=bool(out and out[1]), uhd=uhd, pace_key=key)
 
 
 def _int_arg(name):
@@ -262,6 +335,9 @@ def playable(item_type, item_id):
     # same title, so the links below use the row it plays through
     choice = None
     play_id = item_id
+    if item_type in VIDEO_TYPES:
+        # what a conversion makes for this device: HEVC when it decodes it
+        g.video_out = _playable_out()
     try:
         if quality == "auto" and item_type in VIDEO_TYPES:
             # may this profile play it at all, first: nothing about a title
@@ -500,13 +576,28 @@ def _auto_choice(item_type, item_id, part):
                      "dynamic_range": src.private.get("dynamic_range"),
                      "size_bytes": f.get("size_bytes"),
                      "runtime_seconds": f.get("runtime_seconds") or src.duration}]
-    choice = AQ.choose(versions, caps)
+    too_slow = None
+    if "hevc" in caps.codecs:
+        # a conversion for it is HEVC (up to 4K, HDR kept) when this server makes HEVC
+        hevc, ten, enc_key = _hevc_encoder()
+        caps.hevc_out, caps.ten_bit_out = hevc, ten
+        if hevc:
+            from core.player import pace
+
+            def too_slow(v):
+                return pace.too_slow(_pace_key(enc_key, v.get("video_codec"), v.get("dynamic_range"),
+                                               v.get("height")))
+    choice = AQ.choose(versions, caps, too_slow=too_slow)
     if not (choice.converts and choice.big_conversion):
         return choice, None
     rule = AQ.policy()
     said = request.args.get("confirm4k")
-    # never is never: the person's yes doesn't override the admin
+    # never is never: the person's yes doesn't override the admin. ask only
+    # asks when the conversion loses something (smaller, or its HDR gone):
+    # 4K converted to 4K HEVC with its HDR kept needs no question
     if rule == "allow" or (said == "convert" and rule != "never"):
+        return choice, None
+    if rule == "ask" and not choice.loses_quality:
         return choice, None
     can_try = AQ._norm(choice.version.get("video_codec")) in caps.codecs
     if said == "original" and can_try:
@@ -517,13 +608,22 @@ def _auto_choice(item_type, item_id, part):
     copy = _copy_offer(item_type, choice.version)
     if copy:
         options.append("get_copy")
+    smaller = (choice.out_height or 0) + 40 < (choice.version.get("height") or 0)
+    label = choice.quality if smaller or choice.quality != "original" else f"{choice.out_height or 2160}p"
+    if rule == "never":
+        message = "This server doesn't convert 4K video."
+    elif smaller:
+        message = (f"This is a 4K file and {choice.why}. Converting it to {label} works the "
+                   "server hard while you watch.")
+    else:
+        message = (f"This is a 4K HDR file and {choice.why}. Converting it keeps 4K but not HDR, and "
+                   "works the server hard while you watch.")
     return None, {
-        "reason": choice.why, "quality": choice.quality, "height": choice.version.get("height"),
+        "reason": choice.why, "quality": label, "height": choice.version.get("height"),
         "item_id": choice.version.get("item_id"),
         "options": options, "copy": copy, "never": rule == "never",
-        "message": ("This server doesn't convert 4K video." if rule == "never" else
-                    f"This is a 4K file and {choice.why}. Converting it to {choice.quality} works the "
-                    "server hard while you watch."),
+        "codec": choice.codec, "hdr": choice.hdr,
+        "message": message,
     }
 
 
@@ -614,7 +714,7 @@ def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, bu
             out["transcode_unavailable"] = "SoulSync can't find ffmpeg, so it can't convert this file."
         return
     file_part = source.extra.get("file_id") if part in (None, "") else part
-    url = _transcode_url(item_type, item_id, file_part, p.quality) + _declared_query(plays)
+    url = _transcode_url(item_type, item_id, file_part, p.quality) + _declared_query(plays) + _out_query(p)
     if audio:
         url += f"&audio={int(audio)}"
     if burn is not None:
@@ -623,7 +723,8 @@ def _offer_transcode(out, source, item_type, item_id, part, quality, audio=0, bu
         url += f"&delay={p.delay_ms}"
     # the converter's address for this file, to switch audio track or burn in
     # a subtitle later (the player adds &audio= / &burn= / &t=)
-    out["transcode_url"] = _transcode_url(item_type, item_id, file_part, "original") + _declared_query(plays)
+    out["transcode_url"] = (_transcode_url(item_type, item_id, file_part, "original") + _declared_query(plays)
+                            + _out_query(p))
     # only a file a browser can't play, or a smaller quality asked for, is
     # converted. a 'maybe' plays as it is, with the converted stream named as
     # the fallback the player switches to if the browser can't after all
@@ -1392,6 +1493,12 @@ def _converting_status(**more):
     out = hwaccel.status(T.ffmpeg_path())
     out["in_use"] = getattr(T._slots, "in_use", None)
     try:
+        from core.player import pace
+        # each kind of 4K source timed converting at 4K, and how fast
+        out["pace"] = pace.remembered()
+    except Exception:  # noqa: BLE001 - the rest of the settings still show
+        logger.debug("conversion pace unreadable", exc_info=True)
+    try:
         out["song_cache"] = SC.usage()
     except Exception:  # noqa: BLE001 - the rest of the settings still show
         logger.debug("song cache usage unreadable", exc_info=True)
@@ -1447,6 +1554,8 @@ def converting_test():
         return jsonify({"success": False, "error": "no_ffmpeg",
                         "message": "SoulSync can't find ffmpeg, so it can't convert anything."}), 503
     hwaccel.forget()
+    from core.player import pace
+    pace.forget()  # every kind of 4K source gets another go at 4K
     enc = hwaccel.detect(ffmpeg)
     try:
         result = hwaccel.full_test(ffmpeg, enc)

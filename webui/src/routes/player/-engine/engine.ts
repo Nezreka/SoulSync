@@ -70,11 +70,16 @@ export interface Verdict {
 /** what the server says about how to play an item (GET /api/player/playable/...) */
 /** what the server converts for this browser (core/player/transcode.py) */
 export interface TranscodeInfo {
-  video: 'copy' | 'h264';
+  /** hevc for a screen that plays it (up to 4K, HDR kept), else h264 */
+  video: 'copy' | 'h264' | 'hevc';
   audio: 'copy' | 'aac';
   reasons: string[];
   quality?: string;
   tonemap?: boolean;
+  /** the converted picture keeps its HDR (10-bit HEVC) */
+  hdr?: boolean;
+  /** the picture's height as it comes out */
+  height?: number | null;
   /** the encoder doing the video ('NVIDIA GPU', 'CPU'); null when the video is copied */
   encoder?: string | null;
 }

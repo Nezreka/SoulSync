@@ -20,11 +20,13 @@ VIDEO_ID_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012345
 # the only place its codecs are read (without them every youtube file was a "maybe",
 # and a roku direct-played opus audio it can't decode: picture, no sound)
 _PROBE_CACHE: dict[tuple, dict] = {}
+_HDR_TRANSFERS = {"smpte2084": "HDR10", "arib-std-b67": "HLG"}
 
 
 def _probe(path: str) -> dict:
-    """{'duration', 'video_codec', 'audio_codec', 'height'}, each None when
-    unknown. cached by path, size and mtime"""
+    """{'duration', 'video_codec', 'audio_codec', 'height', 'dynamic_range'},
+    each None when unknown (dynamic_range: 'HDR10' or 'HLG' for youtube's
+    HDR uploads). cached by path, size and mtime"""
     import os
     try:
         st = os.stat(path)
@@ -33,7 +35,8 @@ def _probe(path: str) -> dict:
         key = (path, None, None)
     if key in _PROBE_CACHE:
         return _PROBE_CACHE[key]
-    facts: dict = {"duration": None, "video_codec": None, "audio_codec": None, "height": None}
+    facts: dict = {"duration": None, "video_codec": None, "audio_codec": None, "height": None,
+                   "dynamic_range": None}
     try:
         import json
         import subprocess
@@ -42,7 +45,7 @@ def _probe(path: str) -> dict:
         ffprobe = T.ffprobe_for(ffmpeg) if ffmpeg else "ffprobe"
         out = subprocess.run(
             [ffprobe, "-v", "error", "-show_entries",
-             "format=duration:stream=codec_type,codec_name,height", "-of", "json", path],
+             "format=duration:stream=codec_type,codec_name,height,color_transfer", "-of", "json", path],
             capture_output=True, text=True, errors="replace", timeout=8,
         )
         if out.returncode == 0 and out.stdout:
@@ -55,6 +58,9 @@ def _probe(path: str) -> dict:
                 if kind == "video" and facts["video_codec"] is None and st_.get("codec_name") not in (None, "mjpeg", "png"):
                     facts["video_codec"] = st_.get("codec_name")
                     facts["height"] = st_.get("height")
+                    # an HDR upload: converted for an SDR screen it's tone mapped,
+                    # for an HDR one it stays HDR
+                    facts["dynamic_range"] = _HDR_TRANSFERS.get(st_.get("color_transfer") or "")
                 elif kind == "audio" and facts["audio_codec"] is None:
                     facts["audio_codec"] = st_.get("codec_name")
     except Exception as exc:  # noqa: BLE001 - unknown stays None: the verdict says maybe
@@ -109,7 +115,7 @@ def locate(item_id: str) -> Source:
     if not duration:
         duration = facts["duration"]
     private = {"video_codec": facts["video_codec"], "audio_codec": facts["audio_codec"],
-               "height": facts["height"]}
+               "height": facts["height"], "dynamic_range": facts.get("dynamic_range")}
     verdict = direct_play_verdict(local, facts["video_codec"], facts["audio_codec"])
     return Source("file", mime_for(local), path=local, duration=duration, verdict=verdict,
                   private=private)

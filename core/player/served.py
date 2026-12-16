@@ -26,7 +26,7 @@ def note(profile_id: Any, item_type: str, item_id: Any, *, plan: Any = None,
         how: Dict[str, Any] = {"transcode": None}
     else:
         how = {"transcode": {
-            "video": "copy" if getattr(plan, "copy_video", False) else "h264",
+            "video": "copy" if getattr(plan, "copy_video", False) else getattr(plan, "out_codec", "h264"),
             "audio": "copy" if getattr(plan, "copy_audio", False) else "aac",
             "quality": quality or "original",
             "reasons": list(getattr(plan, "reasons", None) or [])[:6],

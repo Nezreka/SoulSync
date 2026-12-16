@@ -26,3 +26,16 @@ def _no_remembered_channel_facts():
     relay.forget_facts()
     yield
     relay.forget_facts()
+
+
+@pytest.fixture(autouse=True)
+def _no_real_hevc_probe(monkeypatch):
+    """whether this machine's GPU makes HEVC is never asked in a test (a dev
+    box with an NVIDIA card would turn the H.264 conversions tests expect
+    into HEVC ones), and no 4K pace is remembered between tests or saved.
+    tests about HEVC say so themselves"""
+    from api import player_stream as PS
+    from core.player import pace
+    monkeypatch.setattr(PS, "_hevc_encoder", lambda: (False, False, None))
+    monkeypatch.setattr(pace, "_memory", {})
+    monkeypatch.setattr(pace, "_save", lambda data: None)

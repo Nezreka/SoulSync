@@ -231,11 +231,11 @@ A file it can't reach (a NAS that's switched off) isn't counted as failed: it's 
 **Auto** is the default video quality. The player tells the server what it can do (its screen, the formats it plays, whether it shows HDR) and the speed it measured to the server, and the server picks:
 
 1. **A copy that plays as it is**, with no converting at all: the tallest one that fits the screen and the connection, even another library's copy of the same film. A 1080p screen that can play the 4K file plays it and scales it down itself.
-2. **Otherwise the least converting**: the smallest copy that is still big enough, converted to 1080p, 720p or 480p to suit the screen and the connection.
+2. **Otherwise the least converting**: the smallest copy that is still big enough, converted to 1080p, 720p or 480p to suit the screen and the connection. A device that plays HEVC (a Shield, most TVs, a Roku that says so) gets HEVC when the server's GPU makes it, and then 4K too: a 4K file stays 4K on a 4K screen with a connection that carries about 27 Mbps, with its HDR kept on an HDR screen.
 
 The speed is measured with a 2 MB download from the server, at most every ten minutes, so it covers your server's upload as well as the device's download. If playback keeps stalling, Auto steps down a rung at the same spot (1080p, 720p, then 480p) and stays there for ten minutes. It converts the file that was playing rather than switching to another copy, so a copy on a sleeping drive never makes you wait half a minute.
 
-**Converting 4K**: when the only way to play something is converting a 4K file, the player asks first: convert it, play the original (when the device might manage it), or ask for a smaller copy in another movie library so next time nothing needs converting. Tick **Remember for this device** to stop being asked. Admins choose Ask first, Just convert or Never in Settings, Server, Converting. Never means never: a fixed 1080p, 720p or 480p on a 4K file is refused too.
+**Converting 4K**: when the only way to play something is converting a 4K file, and converting it loses something (it comes out smaller, or loses its HDR), the player asks first. A 4K file converted to 4K HEVC with its HDR kept loses nothing, so nothing is asked. The question offers: convert it, play the original (when the device might manage it), or ask for a smaller copy in another movie library so next time nothing needs converting. Tick **Remember for this device** to stop being asked. Admins choose Ask first, Just convert or Never in Settings, Server, Converting. Never means never: a fixed 1080p, 720p or 480p on a 4K file is refused too.
 
 The answer holds for the whole movie: a step-down after stalling never asks again. After **Play the original**, a step-down converts it at the lower rung instead, or stops stepping when the server doesn't convert 4K. A 4K file's first step down is 1080p.
 
@@ -443,6 +443,8 @@ In the player's **Settings**, under **Converting**:
 - **GPU**: **Auto** uses the first GPU that passes a real test encode. Pick one to use only that one, or **Off** for the CPU.
 - **Conversions at once**: players and casts together. Past it, a screen is told the server is busy.
 - **Test GPU** finds the GPU again and runs a real 1080p clip through it: decoded, scaled and encoded on the card. Anything marked off gets another go.
+
+**HEVC and 4K**: a device that plays HEVC gets HEVC, not H.264: about half the size for the same picture, up to 4K, and HDR10 or HLG kept as HDR on an HDR screen (NVIDIA, AMD and Apple GPUs; Intel and VA-API tone map HDR as before). The server checks the GPU makes HEVC with a real test encode first; the CPU always makes H.264 at 1080p at most. A 4K conversion is timed as it starts: if the server can't make it as fast as it plays (a 4K AV1 file the GPU can't decode leans on the CPU), it steps down to 1080p and remembers that kind of file for two weeks, so the next one starts at 1080p instead of stuttering first. **Test GPU** forgets that and tries 4K again.
 
 Only what has to change is converted. A picture a screen plays is copied, so an H.264 file with AC3 sound only has its sound converted. The picture is converted when the codec doesn't play, for 10-bit H.264 (anime encodes), when a smaller quality is picked, and when a copied picture is over the quality's bitrate (1080p 8 Mbps, 720p 4 Mbps, 480p 1.5 Mbps).
 
