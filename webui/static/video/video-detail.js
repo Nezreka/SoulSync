@@ -1523,20 +1523,20 @@
             '.vlf-path{display:flex;gap:8px;margin:12px 18px 0;}' +
             '.vlf-path .vht-search{margin:0;flex:1;min-width:0;font-family:ui-monospace,monospace;font-size:12px;}' +
             '.vlf-path button,.vlf-opts button{padding:8px 12px;font-size:13px;border-radius:10px;cursor:pointer;' +
-            'border:1px solid var(--border-color,currentColor);background:none;color:inherit;}' +
+            'border:1px solid var(--line-a10,currentColor);background:none;color:inherit;}' +
             '.vlf-list{overflow-y:auto;max-height:34vh;padding:8px 12px 0;}' +
             '.vlf-row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:7px 8px;border:0;' +
             'border-radius:8px;background:none;color:inherit;cursor:pointer;font-size:13px;}' +
-            '.vlf-row:hover{background:var(--bg-tertiary,transparent);}' +
+            '.vlf-row:hover{background:var(--surface-2,transparent);}' +
             '.vlf-row--sel{outline:1px solid var(--accent-color,currentColor);}' +
             '.vlf-ico{width:18px;text-align:center;opacity:.6;flex:none;}' +
             '.vlf-name{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}' +
             '.vlf-size{opacity:.5;font-size:12px;flex:none;}' +
             '.vlf-opts{display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:10px 18px 0;font-size:13px;}' +
             '.vlf-opts input[type=number]{width:64px;padding:6px 8px;color:inherit;background:none;' +
-            'border:1px solid var(--border-color,currentColor);border-radius:8px;}' +
+            'border:1px solid var(--line-a10,currentColor);border-radius:8px;}' +
             '.vlf-opts select{max-width:100%;padding:6px 8px;color:inherit;background:var(--bg-secondary,none);' +
-            'border:1px solid var(--border-color,currentColor);border-radius:8px;}' +
+            'border:1px solid var(--line-a10,currentColor);border-radius:8px;}' +
             '.vlf-opts label{display:flex;gap:6px;align-items:center;}';
         var st = document.createElement('style');
         st.textContent = css;
