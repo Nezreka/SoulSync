@@ -133,6 +133,51 @@ def is_library_row(rid: str) -> bool:
     return rid == MEMORIES or bool(LIB_ROW.match(rid or ""))
 
 
+# whose rows are whose (#2783): a side that's off for the server has no rows
+# on anyone's home, and gets them back where they were when it comes back on.
+# music, live tv and discovery rows belong to no side and always stay.
+_SIDE_ROWS = {
+    "video": frozenset(("continue", "recent-movies", "new-episodes", "youtube", "premieres",
+                        "top-movies", "top-shows", "collections", "because", "seasonal",
+                        "recent-shows", "genre-picks", "top-rated", "rediscover")),
+    "audiobooks": frozenset(("audiobooks",)),
+    "podcasts": frozenset(("podcasts",)),
+    "games": frozenset(("continue-games", "live-games", "recent-games")),
+}
+
+
+def row_side(rid: str) -> Optional[str]:
+    """the side a row belongs to, None for music and the shared rows"""
+    rid = str(rid or "")
+    if is_library_row(rid) or is_collection_row(rid) or GENRE_ROW.match(rid):
+        return "video"
+    for side, ids in _SIDE_ROWS.items():
+        if rid in ids:
+            return side
+    return None
+
+
+def without_sides(layout: Dict[str, Any], off: Any) -> Dict[str, Any]:
+    """a layout (or a catalog) without the rows of the sides that are off; a copy"""
+    off = frozenset(off or ())
+    if not off:
+        return layout
+    return {**layout, "rows": [r for r in layout.get("rows") or [] if row_side(r.get("id")) not in off]}
+
+
+def _keep_off_rows(sent: Dict[str, Any], before: Optional[Dict[str, Any]], off: frozenset) -> Dict[str, Any]:
+    """a layout a client saved while some sides were off: the client never saw
+    their rows, so they come from the layout it was looking at, each back at
+    its old place with its old switch and style, not added at the end off"""
+    rows = [r for r in sent["rows"] if row_side(r["id"]) not in off]
+    old = before.get("rows") if isinstance(before, dict) and isinstance(before.get("rows"), list) else []
+    for i, r in enumerate(old):
+        if isinstance(r, dict) and row_side(r.get("id")) in off and not any(x["id"] == r.get("id") for x in rows):
+            rows.insert(min(i, len(rows)), {"id": str(r.get("id")), "style": r.get("style") or "standard",
+                                            "on": r.get("on") is not False})
+    return {**sent, "rows": rows}
+
+
 def is_collection_row(rid: str) -> bool:
     return bool(COLLECTION_ROW.match(rid or ""))
 
@@ -408,12 +453,41 @@ def get(db: Any, profile_id: int, device_id: str = ALL,
     return {"layout": default_layout(libs, cols), "scope": None}
 
 
+def _saved(db: Any, profile_id: int, device_id: str) -> Optional[Dict[str, Any]]:
+    """the layout this screen draws from, as stored (not cleaned against
+    today's libraries): its own, else the profile's shared one, else None"""
+    ensure_schema(db)
+    with db._get_connection() as conn:
+        rows = conn.execute(
+            f"SELECT device_id, layout_json FROM {TABLE} WHERE profile_id = ? AND device_id IN (?, ?)",
+            (int(profile_id), device_id, ALL)).fetchall()
+    found = {r[0]: r[1] for r in rows}
+    for key in ([device_id] if device_id != ALL else []) + [ALL]:
+        if key in found:
+            try:
+                got = json.loads(found[key])
+            except (TypeError, ValueError):
+                continue
+            if isinstance(got, dict):
+                return got
+    return None
+
+
 def put(db: Any, profile_id: int, layout: Any, device_id: str = ALL,
         libs: Optional[List[Dict[str, Any]]] = None,
-        cols: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+        cols: Optional[List[Dict[str, Any]]] = None, off: Any = (),
+        from_device: Optional[str] = None) -> Dict[str, Any]:
     """save for one screen, or for all of them (which also clears this
-    screen's own, so it follows the shared one from now on)"""
+    screen's own, so it follows the shared one from now on). ``off`` is the
+    sides off right now: their rows keep what they had (#2783), as the layout
+    being edited had them: ``from_device``'s own when it saves for every screen."""
     cleaned = clean(layout, libs, cols)
+    off = frozenset(off or ())
+    if off:
+        looked_at = from_device if device_id == ALL and from_device and from_device != ALL else device_id
+        before = _saved(db, profile_id, looked_at) or {
+            "rows": [{"id": r[0], "style": r[4], "on": r[5]} for r in ROWS]}
+        cleaned = _keep_off_rows(cleaned, before, off)
     ensure_schema(db)
     with db._get_connection() as conn:
         conn.execute(

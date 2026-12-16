@@ -10,7 +10,9 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, Iterable, List, Optional
 
-from core.video import title_status
+from core.sides import lazy_module
+
+title_status = lazy_module("core.video.title_status")   # on first use (#2783)
 
 # seerr's enums (server/constants/media.ts, server/lib/permissions.ts)
 STATUS_UNKNOWN = 1

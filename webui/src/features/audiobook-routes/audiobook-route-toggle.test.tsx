@@ -80,6 +80,26 @@ describe('AudiobookRouteToggle', () => {
     Reflect.deleteProperty(window, 'showConfirmDialog');
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    delete window.SOULSYNC_SIDES_OFF;
+  });
+
+  it('audiobooks off for the server (#2783): hidden for an artist that is not routed', async () => {
+    window.SOULSYNC_SIDES_OFF = ['audiobooks'];
+    stubServer(false);
+    renderToggle();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('audiobooks off: a routed artist can still be filed as music again', async () => {
+    window.SOULSYNC_SIDES_OFF = ['audiobooks'];
+    const requests = stubServer(true);
+    renderToggle();
+    const button = await screen.findByRole('button', { name: /audiobook/i });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    window.showConfirmDialog = vi.fn(async () => false);
+    fireEvent.click(button);
+    await waitFor(() => expect(requests.some((r) => r.startsWith('DELETE'))).toBe(true));
   });
 
   it('shows the current state once the server has answered', async () => {

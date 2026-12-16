@@ -105,6 +105,7 @@ async function mount() {
 const next = () => fireEvent.click(screen.getByRole('button', { name: /^Next/ }));
 
 afterEach(() => {
+  delete window.SOULSYNC_SIDES_OFF;
   state.payload = null;
   state.saved = null;
   state.sources = NO_SOURCES;
@@ -541,5 +542,56 @@ describe('the folder hint knows the step it is on', () => {
     expect(hasGames()).toBe(true);
     fireEvent.click(screen.getByLabelText('Show Games in the player sidebar'));
     expect(hasGames()).toBe(false);
+  });
+});
+
+describe('#2783 a side off for the whole server skips its steps', () => {
+  const rail = () =>
+    [...screen.getByRole('navigation', { name: 'Setup steps' }).querySelectorAll('button')].map(
+      (b) => b.textContent?.replace(/^[0-9✓]+/, ''),
+    );
+
+  it('all sides on: every step, as before', async () => {
+    const { shownSteps } = await import('./player-setup');
+    expect(shownSteps([])).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  it('video and games off: no movies, tv, home videos or games steps', async () => {
+    window.SOULSYNC_SIDES_OFF = ['video', 'games'];
+    state.payload = admin(false);
+    await mount();
+    await waitFor(() => expect(screen.getByText('Let’s set up your player')).toBeTruthy());
+    expect(rail()).toEqual(['Welcome', 'Extras', 'Who sees what', 'Sidebar', 'Done']);
+    expect(screen.getByText('Step 1 of 5')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Next/ }).textContent).toBe('Next: Extras');
+    next();
+    expect(screen.getByText('Step 2 of 5')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByText('Step 1 of 5')).toBeTruthy();
+  });
+
+  it('only games off: the video steps stay, games goes', async () => {
+    window.SOULSYNC_SIDES_OFF = ['games'];
+    state.payload = admin(false);
+    await mount();
+    await waitFor(() => expect(screen.getByText('Let’s set up your player')).toBeTruthy());
+    expect(rail()).toEqual([
+      'Welcome',
+      'Movies',
+      'TV',
+      'Home videos',
+      'Extras',
+      'Who sees what',
+      'Sidebar',
+      'Done',
+    ]);
+  });
+
+  it('a step asked for that is skipped lands on the next one that shows', async () => {
+    const { landStep, shownSteps } = await import('./player-setup');
+    const shown = shownSteps(['video']);
+    expect(landStep(shown, 1)).toBe(4);
+    expect(landStep(shown, 0)).toBe(0);
+    expect(landStep(shownSteps(['video', 'games']), 2)).toBe(5);
   });
 });

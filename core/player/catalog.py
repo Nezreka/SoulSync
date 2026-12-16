@@ -21,7 +21,9 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from core.video import display_titles
+from core.sides import lazy_module
+
+display_titles = lazy_module("core.video.display_titles")   # on first use (#2783)
 
 EPISODE_SAMPLE = 10
 RECENT_EPISODES = 50

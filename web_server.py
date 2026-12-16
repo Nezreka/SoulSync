@@ -715,9 +715,13 @@ def _inject_boot_profile():
     nobody's picked yet, and the page then waits for init.js."""
     from core.security.session_profile import boot_profile
     from core.permissions import can as _can
+    from core import sides
     return {'boot_profile': boot_profile(getattr(g, 'profile_id', None),
                                          lambda pid: get_database().get_profile(pid),
-                                         can=lambda perm: _can(None, perm))}
+                                         can=lambda perm: _can(None, perm)),
+            # the sides off for the whole server (#2783), so a deep link into
+            # one lands on its turned-off page from the first frame
+            'sides_off': sides.off_sides()}
 
 # --- Flask Session Setup (for multi-profile support) ---
 import secrets as _secrets
@@ -804,61 +808,108 @@ MEMBER_SOCKET_ROOM = 'role:member'
 # name on every room message and toasting the refusal (#2191)
 CHAT_SOCKET_ROOM = 'perm:chat'
 set_activity_toast_emitter(_emit_activity_toast)
-# Live overlay-apply progress → 'overlay:progress' socket events (bell + panel).
-from core.video.overlays.service import set_overlay_progress_emitter as _set_overlay_emit
-_set_overlay_emit(socketio.emit)
-# Live collection-cleanup progress → 'collections:cleanup' socket events (studio).
-from core.video.collections.server_cleanup import set_cleanup_progress_emitter as _set_cleanup_emit
-_set_cleanup_emit(socketio.emit)
-# Live collection-sync progress → 'collections:sync' socket events (bell + studio).
-from core.video.collections.sync_job import set_sync_progress_emitter as _set_colsync_emit
-_set_colsync_emit(socketio.emit)
-# Live artwork-refresh progress → 'collections:artwork' socket events (bell + studio).
-from core.video.collections.poster_gen import set_artwork_progress_emitter as _set_colart_emit
-_set_colart_emit(socketio.emit)
-# Live bulk-metadata progress → 'video:bulk' socket events (bell + library bar).
-from core.video.bulk_ops import set_bulk_progress_emitter as _set_bulk_emit
-_set_bulk_emit(socketio.emit)
-# #2523: video's background work stops when nobody uses the video side and an
-# admin paused it (the #1909 switch podcasts and audiobooks already had). the
-# video jobs below and the video server lookup ask this before any work.
-# core/video can't read the music db, so the check is handed in here.
+# #2783: a side nobody uses doesn't load at all. it's off for the server when
+# every profile hid it and an admin paused its jobs (the #1909 card in
+# Settings > Appearance); then none of its workers start and its modules are
+# never imported. each worker registers with core.sides, which starts it now
+# when its side is on and starts or stops it live when a switch flips.
+from core import sides as _sides
+from core import ui_features as _ui_features
+_sides.set_check(lambda side: _ui_features.side_off(get_database(), side))
+# #2523: the video jobs below and the video server lookup still ask this
+# before any work (a job started by hand while the side was on)
 try:
     from core.video import background_gate as _video_gate
-    from core import ui_features as _ui_features
-    _video_gate.set_check(lambda: _ui_features.background_paused(get_database(), "video"))
+    _video_gate.set_check(lambda: _sides.is_off("video"))
 except Exception:   # noqa: BLE001 - video then runs as it always did
     logger.exception("the video background pause couldn't be wired")
 # a setup that said music only, from before this existed: pause video once,
-# unless video is in use or an admin still shows it (core.ui_features)
+# unless video is in use or an admin still shows it (core.ui_features). an
+# install that already paused it never opens the video database for this
 try:
-    from api.video import get_video_db as _gvdb
-    _ui_features.pause_from_setup(get_database(), config_manager.get('setup.purposes'),
-                                  video_in_use=_video_gate.video_in_use(_gvdb()))
+    if "video" not in _ui_features.load_paused(get_database()):
+        from api.video import get_video_db as _gvdb
+        _ui_features.pause_from_setup(get_database(), config_manager.get('setup.purposes'),
+                                      video_in_use=_video_gate.video_in_use(_gvdb()))
 except Exception:   # noqa: BLE001 - nothing paused: video runs as it always did
     logger.warning("the music-only video pause wasn't checked", exc_info=True)
-# Video Library Maintenance (jobs & findings): live 'video:repair:progress'
-# socket events + the scheduler thread (force-runs work even when disabled).
-from core.video.repair.worker import get_video_repair_worker as _get_video_repair
-_get_video_repair().set_emitter(socketio.emit)
-_get_video_repair().start()
-# skip markers (intro / credits / recap): the background job that finds them
-# (core/video/markers/job.py). it waits for scans, syncs and anyone watching
-try:
-    from core.video.markers.job import get_job as _get_marker_job
-    _get_marker_job().start()
-except Exception:   # noqa: BLE001 - no markers is still a working server
-    logger.exception("the skip marker job didn't start")
-# video preview thumbnails (the pictures above the seek bar), library by
-# library, stepping aside for streams (core/video/preview_thumbs_job.py)
-try:
-    from core.video.preview_thumbs_job import get_job as _get_thumbs_job
-    _get_thumbs_job().start()
-except Exception:   # noqa: BLE001 - no previews is still a working server
-    logger.exception("the preview thumbnail job didn't start")
-# ai subtitles: live 'video:subtitles:ai' job progress (player, title page, settings)
-from core.video.subtitles.ai.queue import set_emitter as _set_ai_subs_emit
-_set_ai_subs_emit(socketio.emit)
+
+
+def _wire_video_emitters():
+    """the video side's live progress pushes (bell, panels, studio, player)"""
+    # overlay apply -> 'overlay:progress'
+    from core.video.overlays.service import set_overlay_progress_emitter
+    set_overlay_progress_emitter(socketio.emit)
+    # collection cleanup -> 'collections:cleanup'
+    from core.video.collections.server_cleanup import set_cleanup_progress_emitter
+    set_cleanup_progress_emitter(socketio.emit)
+    # collection sync -> 'collections:sync'
+    from core.video.collections.sync_job import set_sync_progress_emitter
+    set_sync_progress_emitter(socketio.emit)
+    # artwork refresh -> 'collections:artwork'
+    from core.video.collections.poster_gen import set_artwork_progress_emitter
+    set_artwork_progress_emitter(socketio.emit)
+    # bulk metadata -> 'video:bulk'
+    from core.video.bulk_ops import set_bulk_progress_emitter
+    set_bulk_progress_emitter(socketio.emit)
+    # ai subtitles -> 'video:subtitles:ai'
+    from core.video.subtitles.ai.queue import set_emitter
+    set_emitter(socketio.emit)
+
+
+def _video_repair():
+    from core.video.repair.worker import get_video_repair_worker
+    return get_video_repair_worker()
+
+
+def _start_video_repair():
+    # Video Library Maintenance (jobs & findings): live 'video:repair:progress'
+    # socket events + the scheduler thread (force-runs work even when disabled)
+    w = _video_repair()
+    w.set_emitter(socketio.emit)
+    w.start()
+
+
+def _marker_job():
+    # skip markers (intro / credits / recap): the background job that finds
+    # them (core/video/markers/job.py). it waits for scans, syncs and viewers
+    from core.video.markers.job import get_job
+    return get_job()
+
+
+def _thumbs_job():
+    # video preview thumbnails (the pictures above the seek bar), library by
+    # library, stepping aside for streams (core/video/preview_thumbs_job.py)
+    from core.video.preview_thumbs_job import get_job
+    return get_job()
+
+
+def _video_turn_on_chores():
+    """what a start does for the video side and a side turned on live would
+    otherwise wait a restart for (#2783): its notification secrets encrypted,
+    its repair jobs' automations seeded. both are idempotent"""
+    try:
+        from core.video.notifications import migrate_connections
+        from api.video import get_video_db
+        migrate_connections(get_video_db())
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Could not encrypt video connection secrets: %s", e)
+    _seed_repair_job_automations()
+
+
+# at boot the start does both itself (the outbox start and the automation
+# handlers); this one runs each time the side comes on after that
+_video_chores = _sides.register("video", "video turn-on chores", _video_turn_on_chores, start_now=False)
+_video_chores.running = not _sides.is_off("video")
+_sides.register("video", "video live progress", _wire_video_emitters)
+_sides.register("video", "video repair worker", _start_video_repair, lambda: _video_repair().stop(),
+                alive=lambda: _video_repair().running, module="core.video.repair.worker")
+_sides.register("video", "skip markers", lambda: _marker_job().start(), lambda: _marker_job().stop(),
+                alive=lambda: bool(_marker_job()._thread and _marker_job()._thread.is_alive()),
+                module="core.video.markers.job")
+_sides.register("video", "preview thumbnails", lambda: _thumbs_job().start(), lambda: _thumbs_job().stop(),
+                alive=lambda: bool(_thumbs_job()._thread and _thumbs_job()._thread.is_alive()),
+                module="core.video.preview_thumbs_job")
 
 # Plex PIN auth requests stored in memory for polling
 _plex_pin_requests = {}
@@ -1647,6 +1698,36 @@ def _guest_plays_only():
     return None
 
 
+@app.before_request
+def _side_off_refuses_work():
+    """a side that's off for the server (#2783) keeps its routes but answers
+    "turned off": the reads the dashboard and the apps share give their usual
+    shape, empty; other reads 404 and work 409, never starting anything. the
+    same whether its code was loaded at boot or not. after the sign-in
+    gates, so a stranger learns nothing."""
+    if request.method == 'OPTIONS':
+        return None
+    # setup run again saves each side's settings before it finishes; the
+    # side it was told to use comes on when it does
+    if _setup_running():
+        return None
+    shut = _sides.closed(request.method, request.path)
+    if shut is not None:
+        return jsonify(shut[0]), shut[1]
+    if request.method in ('GET', 'HEAD'):
+        side = _sides.side_for_path(request.path)
+        if (side is None or request.url_rule is None
+                or not _sides.is_off(side)):
+            return None
+        from core import side_routes
+        body, status = side_routes.off_answer(side, request.url_rule.rule, request.method)
+        return jsonify(body), status
+    refused = _sides.refuse(request.method, request.path)
+    if refused is None:
+        return None
+    return jsonify(refused), 409
+
+
 def _path_for_log(full_path):
     """a request path as it may be logged: the signed stream token in
     ?ct= is a credential (docs/roku-stream-urls.md), so its value is
@@ -2414,6 +2495,34 @@ playlist_pipeline_progress_states = {}
 playlist_pipeline_progress_lock = threading.Lock()
 
 
+def _seed_repair_job_automations():
+    """one system automation per repair job (#1289 item 12), music and video.
+    an off video side isn't opened for this (#2783): its rows are seeded when
+    it's turned on (the video side's turn-on chores below)"""
+    if automation_engine is None:
+        return
+    try:
+        from core.automation.migrate_repair_jobs import (
+            ensure_repair_job_automations, register_job_toggle_sink)
+        register_job_toggle_sink(
+            'video_run_repair_job',
+            lambda job_id, enabled: _video_repair().set_job_config(job_id, enabled=enabled))
+        try:
+            _video_db = None
+            if not _sides.is_off("video"):
+                from api.video import get_video_db
+                _video_db = get_video_db()
+        except Exception:
+            _video_db = None
+        _mig = ensure_repair_job_automations(
+            automation_engine, get_database(), config_manager,
+            video_db=_video_db)
+        if _mig.get("created"):
+            logger.info("Seeded %d repair-job automations", _mig["created"])
+    except Exception:
+        logger.exception("Could not seed repair-job automations")
+
+
 def _register_automation_handlers():
     """Register real SoulSync action handlers with the automation engine.
 
@@ -2572,26 +2681,7 @@ def _register_automation_handlers():
     # automation engine (not the worker's staleness queue) drives scheduling.
     # Idempotent — existing rows are never clobbered.
     if automation_engine is not None:
-        try:
-            from core.automation.migrate_repair_jobs import (
-                ensure_repair_job_automations, register_job_toggle_sink)
-            from core.video.repair.worker import get_video_repair_worker
-            register_job_toggle_sink(
-                'video_run_repair_job',
-                lambda job_id, enabled: get_video_repair_worker().set_job_config(
-                    job_id, enabled=enabled))
-            try:
-                from api.video import get_video_db
-                _video_db = get_video_db()
-            except Exception:
-                _video_db = None
-            _mig = ensure_repair_job_automations(
-                automation_engine, get_database(), config_manager,
-                video_db=_video_db)
-            if _mig.get("created"):
-                logger.info("Seeded %d repair-job automations", _mig["created"])
-        except Exception:
-            logger.exception("Could not seed repair-job automations")
+        _seed_repair_job_automations()
     else:
         logger.warning(
             "Automation engine not initialized; repair-job scheduling is disabled. "
@@ -2614,7 +2704,11 @@ def _register_automation_handlers():
     # the engine — notify still works if automations are off.
     try:
         from core.video.download_events import register_event_forwarder as _reg_fw
-        from core.video.notifications import handle_event as _notify_handle
+
+        def _notify_handle(etype, data=None):
+            # the notifications module only loads when a video event fires (#2783)
+            from core.video.notifications import handle_event
+            return handle_event(etype, data)
         _reg_fw(_notify_handle)
     except Exception:
         logger.exception("Could not wire video events -> notifications")
@@ -5301,9 +5395,15 @@ def handle_settings():
                 # saves got 401 profile_required. only this one key, only
                 # before setup is completed; /api/setup/complete clears it
                 _setup_in = new_settings.get('setup')
-                if isinstance(_setup_in, dict) and _setup_in.get('in_progress') is True \
-                        and not config_manager.get('setup.completed', False):
-                    config_manager.set('setup.in_progress', True)
+                if isinstance(_setup_in, dict) and _setup_in.get('in_progress') is True:
+                    if not config_manager.get('setup.completed', False):
+                        config_manager.set('setup.in_progress', True)
+                    else:
+                        # setup run again by an admin (?setup=1): its saves for
+                        # a side that's off get through until it finishes, or
+                        # for an hour if it never does (#2783)
+                        config_manager.set('setup.in_progress', True)
+                        config_manager.set('setup.rerun_at', time.time())
 
                 for service in ['spotify', 'plex', 'jellyfin', 'navidrome', 'music_assistant', 'soulseek', 'download_source', 'settings', 'database', 'metadata_enhancement', 'file_organization', 'playlist_sync', 'tidal', 'tidal_download', 'qobuz', 'hifi', 'hifi_download', 'soundcloud_download', 'deezer_download', 'amazon_download', 'lidarr_download', 'prowlarr', 'flaresolverr', 'lrclib', 'torrent_client', 'usenet_client', 'listenbrainz', 'acoustid', 'lastfm', 'genius', 'pollinations', 'fanart', 'import', 'lossy_copy', 'album_downloads', 'listening_stats', 'holiday_music', 'ui_appearance', 'youtube', 'content_filter', 'itunes', 'm3u_export', 'musicbrainz', 'deezer', 'audiodb', 'metadata', 'hydrabase', 'security', 'discogs', 'concerts', 'library', 'discover', 'wishlist', 'genre_whitelist', 'post_processing', 'loudness', 'playlists', 'podcasts', 'audiobooks', 'experimental', 'image_cache', 'beatport', 'lidarr_compat', 'seerr_compat', 'readmeabook', 'mcp', 'server_activity']:
                     if service in new_settings:
@@ -5741,6 +5841,24 @@ def rebuild_playlist_materialization_endpoint():
         logger.error(f"[Playlist Materialize] Rebuild endpoint failed: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
 
+SETUP_RERUN_S = 3600
+
+
+def _setup_running() -> bool:
+    """the setup wizard is saving (#2783): a first run until it completes, a
+    run again on a finished install for an hour at most, so one left open
+    doesn't keep an off side's routes open"""
+    try:
+        if not config_manager.get('setup.in_progress', False):
+            return False
+        if not config_manager.get('setup.completed', False):
+            return True
+        started = float(config_manager.get('setup.rerun_at', 0) or 0)
+        return 0 <= time.time() - started < SETUP_RERUN_S
+    except Exception:  # noqa: BLE001 - unreadable: the side stays shut
+        return False
+
+
 def _setup_finished() -> bool:
     """first-run setup is done: its flag, or a download source the user set
     up (installs from before the wizard). unreadable counts as done, the
@@ -5772,6 +5890,7 @@ def setup_complete_endpoint():
     purposes = data.get('purposes')
     config_manager.set('setup.completed', True)
     config_manager.set('setup.in_progress', False)
+    config_manager.set('setup.rerun_at', 0)
     # what setup was told soulsync is for, the dashboard checklist reads it
     if isinstance(purposes, list):
         config_manager.set('setup.purposes', [str(p) for p in purposes][:10])
@@ -5788,6 +5907,8 @@ def setup_complete_endpoint():
                                          video_in_use=video_in_use(get_video_db()))
         except Exception as e:  # noqa: BLE001 - setup still finishes, the picker can fix it
             logger.warning("setup: couldn't save visible features: %s", e)
+        # what setup turned off stops now, what it turned on starts (#2783)
+        _sides.changed()
     return jsonify({"success": True})
 
 @app.route('/api/test-connection', methods=['POST'])
@@ -26913,22 +27034,16 @@ _cfg_sp(
 )
 app.register_blueprint(_bp_sp())
 
-# Video side API (isolated: reads database/video_library.db only, never music)
-from api.video import create_video_blueprint as _create_video_blueprint
-app.register_blueprint(_create_video_blueprint(), url_prefix='/api/video')
-
-# Games side API (isolated: reads database/games_library.db only, never music/video)
-from api.games import create_games_blueprint as _create_games_blueprint
-app.register_blueprint(_create_games_blueprint(), url_prefix='/api/games')
-
-# Podcasts API (isolated: public discovery, RSS parsing, episode downloads)
-from api.podcasts import create_podcasts_blueprint as _create_podcasts_blueprint
-app.register_blueprint(_create_podcasts_blueprint())
-
-# Audiobooks API (isolated: its own database file, its own download category,
-# never touches the music worker pool, wishlist or batches)
-from api.audiobooks import create_audiobooks_blueprint as _create_audiobooks_blueprint
-app.register_blueprint(_create_audiobooks_blueprint())
+# the side apis: video (/api/video, its own database), games (/api/games),
+# podcasts and audiobooks. a side that's on registers its real blueprint; one
+# that's off gets its routes as light proxies from a manifest and its code
+# isn't imported until it's turned on, live, no restart (#2783,
+# core/side_routes.py)
+from core import side_routes as _side_routes
+_side_routes.set_bypass(lambda: _setup_running())
+for _side in ("video", "games", "podcasts", "audiobooks"):
+    logger.info("side %s: %s", _side,
+                _side_routes.register_side(app, _side, off=_sides.is_off(_side)))
 
 # Sidebar weather (api/sidebar_weather.py): opt-in Open-Meteo fetch with a
 # 30-min lazy cache. Blank weather.location = feature off.
@@ -26956,6 +27071,10 @@ from api.remote_access import configure as _cfg_ra, create_blueprint as _bp_ra
 _cfg_ra(get_database=get_database, config_manager=config_manager,
         require_login_enabled=_require_login_enabled)
 app.register_blueprint(_bp_ra())
+
+# which sides this server runs, and freeing the space of one that's off (#2783)
+from api.sides import create_blueprint as _bp_sides
+app.register_blueprint(_bp_sides())
 
 # music apps (api/subsonic.py): the Subsonic / OpenSubsonic api at /rest,
 # on the same paired device tokens
@@ -26985,62 +27104,143 @@ app.register_blueprint(_bp_subsonic())
 # way music and video drain theirs — so it can be paused, rescheduled or run by hand
 # from the Automations page instead of being a thread nobody can see.
 
+# #2783: each side's monitors and watchers register with core.sides: started
+# here when their side is on, never when it's off (not even imported), and
+# started or stopped live when it's switched.
+
 # Follow grabbed audiobooks to completion and file them into the library. Without this
 # a grab is fire-and-forget: the download client fetches something the app never
 # notices finishing.
-try:
-    from core.audiobook_download_monitor import ensure_started as _ensure_audiobook_downloads
-    _ensure_audiobook_downloads()
-except Exception as _ab_monitor_err:  # noqa: BLE001
-    logger.warning(f"Audiobook download monitor did not start: {_ab_monitor_err}")
+def _audiobook_monitor():
+    from core.audiobook_download_monitor import get_monitor
+    return get_monitor()
+
+
+def _start_audiobook_monitor():
+    from core.audiobook_download_monitor import ensure_started
+    ensure_started()
+
+
+_sides.register("audiobooks", "audiobook download monitor", _start_audiobook_monitor,
+                lambda: _audiobook_monitor().stop(), alive=lambda: _audiobook_monitor().running,
+                module="core.audiobook_download_monitor")
+
 
 # Resume video downloads at boot: without this the monitor only starts on a grab or
 # when the Downloads page opens, so in-flight downloads (and orphaned 'searching' rows)
 # after a restart would sit untracked until the user happened to visit the page.
-try:
-    from core.video.download_monitor import ensure_started as _ensure_video_download_monitor
-    from api.video import get_video_db as _get_video_db
-    _ensure_video_download_monitor(_get_video_db)
-except Exception:
-    logger.warning("could not start the video download monitor at boot", exc_info=True)
+# it brings the subtitle wanted loop and the ai subtitle queue along, and its
+# stop stops them too
+def _start_video_download_monitor():
+    from core.video.download_monitor import ensure_started
+    from api.video import get_video_db
+    ensure_started(get_video_db)
+
+
+def _video_download_monitor_stop():
+    from core.video.download_monitor import stop
+    stop()
+
+
+def _video_download_monitor_alive():
+    from core.video.download_monitor import is_running
+    return is_running()
+
+
+_sides.register("video", "video download monitor", _start_video_download_monitor,
+                _video_download_monitor_stop, alive=_video_download_monitor_alive,
+                module="core.video.download_monitor")
+
 
 # Resume games downloads at boot (mirrors video download monitor).
-try:
-    from core.games.download_monitor import ensure_started as _ensure_games_download_monitor
-    _ensure_games_download_monitor(wake=False)
-except Exception:
-    logger.warning("could not start the games download monitor at boot", exc_info=True)
+def _start_games_download_monitor():
+    from core.games.download_monitor import ensure_started
+    ensure_started(wake=False)
+
+
+def _games_download_monitor_stop():
+    from core.games.download_monitor import stop
+    stop()
+
+
+def _games_download_monitor_alive():
+    from core.games.download_monitor import is_running
+    return is_running()
+
+
+_sides.register("games", "games download monitor", _start_games_download_monitor,
+                _games_download_monitor_stop, alive=_games_download_monitor_alive,
+                module="core.games.download_monitor")
+
 
 # the video import folder's automatic pass (#2129). it checks its own setting
 # every pass, so it costs a sleep when the folder isn't set up.
-try:
-    from core.video.import_folder import ensure_started as _ensure_video_import_folder
-    from api.video import get_video_db as _get_video_db_for_import
-    _ensure_video_import_folder(_get_video_db_for_import)
-except Exception:
-    logger.warning("could not start the video import folder worker", exc_info=True)
+def _start_video_import_folder():
+    from core.video.import_folder import ensure_started
+    from api.video import get_video_db
+    ensure_started(get_video_db)
+
+
+def _video_import_folder_stop():
+    from core.video.import_folder import stop
+    stop()
+
+
+def _video_import_folder_alive():
+    from core.video.import_folder import is_running
+    return is_running()
+
+
+_sides.register("video", "video import folder", _start_video_import_folder,
+                _video_import_folder_stop, alive=_video_import_folder_alive,
+                module="core.video.import_folder")
+
 
 # the video folders, watched (core/video/folder_watch.py): with soulsync's own
 # folder scan as the library, a file dropped in shows up within a minute. it
 # watches nothing while plex or jellyfin is the video source.
-try:
-    from core.video.folder_watch import ensure_started as _ensure_video_folder_watch
-    from api.video import get_video_db as _get_video_db_for_watch
-    _ensure_video_folder_watch(_get_video_db_for_watch)
-except Exception:
-    logger.warning("could not start the video folder watch", exc_info=True)
+def _start_video_folder_watch():
+    from core.video.folder_watch import ensure_started
+    from api.video import get_video_db
+    ensure_started(get_video_db)
+
+
+def _video_folder_watch_stop():
+    from core.video.folder_watch import stop
+    stop()
+
+
+def _video_folder_watch_alive():
+    from core.video.folder_watch import is_running
+    return is_running()
+
+
+_sides.register("video", "video folder watch", _start_video_folder_watch,
+                _video_folder_watch_stop, alive=_video_folder_watch_alive,
+                module="core.video.folder_watch")
+
 
 # chapter pictures (core/player/chapter_thumbs.py): a picture per chapter for
 # movies and episodes whose files have chapters, made in the background at
 # the lowest priority. it waits while a scan runs or anyone is watching.
 # never under pytest: a test importing the app must not run ffmpeg over a library
 if 'pytest' not in _sys.modules and os.environ.get('SOULSYNC_NO_LIBRARY_BACKGROUND', '0') != '1':
-    try:
-        from core.player.chapter_thumbs import ensure_started as _ensure_chapter_thumbs
-        from api.video import get_video_db as _get_video_db_for_chapters
-        _ensure_chapter_thumbs(_get_video_db_for_chapters)
-    except Exception:
-        logger.warning("could not start the chapter thumbnail worker", exc_info=True)
+    def _start_chapter_thumbs():
+        from core.player.chapter_thumbs import ensure_started
+        from api.video import get_video_db
+        ensure_started(get_video_db)
+
+    def _chapter_thumbs_stop():
+        from core.player.chapter_thumbs import stop
+        stop()
+
+    def _chapter_thumbs_alive():
+        from core.player.chapter_thumbs import get_worker
+        w = get_worker()
+        return bool(w is not None and w.running)
+
+    _sides.register("video", "chapter pictures", _start_chapter_thumbs, _chapter_thumbs_stop,
+                    alive=_chapter_thumbs_alive, module="core.player.chapter_thumbs")
 
 # Library Manager v2 — the UI-facing API mounted on /api/library/v2/*.
 # NOT opt-in: the cutover happened, lib2_* is the maintained catalogue, and
@@ -27659,7 +27859,25 @@ def _emit_enrichment_status_loop():
             except Exception as e:
                 logger.debug(f"Error emitting {name} status: {e}")
 
-def _emit_video_enrichment_status_loop():
+# each run of the push gets its own stop, so a quick off-on never leaves the
+# old loop running beside the new one (#2783)
+_video_enrichment_status_run = {'stop': None}
+
+
+def _start_video_enrichment_status_loop():
+    if _video_enrichment_status_run['stop'] is not None:
+        return
+    stop = _video_enrichment_status_run['stop'] = threading.Event()
+    socketio.start_background_task(_emit_video_enrichment_status_loop, stop)
+
+
+def _stop_video_enrichment_status_loop():
+    stop, _video_enrichment_status_run['stop'] = _video_enrichment_status_run['stop'], None
+    if stop is not None:
+        stop.set()
+
+
+def _emit_video_enrichment_status_loop(stop_event=None):
     """Push the VIDEO enrichment worker statuses over the socket every 2s, exactly
     like the music enrichment loop — so the video dashboard listens instead of
     polling /api/video/enrichment/<svc>/status (that browser polling was flooding
@@ -27670,7 +27888,8 @@ def _emit_video_enrichment_status_loop():
     # the beat stays at 2s; the COUNT(*)s behind each worker's numbers do not
     # (twelve workers x four counts per kind every tick was 39% of a core)
     stats_cache = WorkerStatsCache()
-    while not globals().get('IS_SHUTTING_DOWN', False):
+    stop_event = stop_event or threading.Event()
+    while not globals().get('IS_SHUTTING_DOWN', False) and not stop_event.is_set():
         socketio.sleep(2)
         if not _has_connected_clients():
             continue
@@ -28455,16 +28674,30 @@ def start_runtime_services():
             logger.warning("[Startup] Lidarr imports sweep failed to start: %s", _lidarr_sweep_err)
         # seerr in front (#2324, #2516): a round every 20 minutes says what
         # an event missed and repeats an "available" seerr undid
+        # its requests are movies and shows: the video side's (#2783)
         try:
-            from api.seerr_compat import start_status_loop as _seerr_status_loop
-            _seerr_status_loop()
+            from api import seerr_compat as _seerr_compat
+            _sides.register("video", "seerr status loop", _seerr_compat.start_status_loop,
+                            _seerr_compat.stop_status_loop, alive=_seerr_compat.status_loop_running)
         except Exception as _seerr_loop_err:
             logger.warning("seerr status loop failed to start: %s", _seerr_loop_err)
         # readmeabook's audiobook requests (#2592): the poller reads its
         # settings every round, so it is started off and switched on later
+        # audiobook requests, so it's the audiobook side's: off, it never
+        # starts (#2783)
         try:
             from api.readmeabook import start_poller as _rmab_poller
-            _rmab_poller()
+
+            def _rmab_stop():
+                from core.readmeabook.sync import stop
+                stop()
+
+            def _rmab_alive():
+                from core.readmeabook.sync import is_running
+                return is_running()
+
+            _sides.register("audiobooks", "readmeabook poller", _rmab_poller, _rmab_stop, alive=_rmab_alive,
+                            module="core.readmeabook.sync")
         except Exception as _rmab_err:
             logger.warning("readmeabook poller failed to start: %s", _rmab_err)
 
@@ -28587,6 +28820,10 @@ def start_runtime_services():
                 get_outbox().start()
             except Exception as e:
                 logger.error(f"Notification outbox failed to start: {e}")
+            # the video side's own connections (#2783: not opened while it's off;
+            # this runs again on the next start after it's back on)
+            if _sides.is_off("video"):
+                return
             try:
                 from core.video.notifications import migrate_connections
                 from api.video import get_video_db
@@ -28654,7 +28891,10 @@ def start_runtime_services():
         socketio.start_background_task(_emit_enrichment_status_loop)
         # Phase 3 (video): push video enrichment status so the video dashboard
         # listens instead of polling (matches music; no access-log flood).
-        socketio.start_background_task(_emit_video_enrichment_status_loop)
+        # the video side's, so off it never starts (#2783)
+        _sides.register("video", "video enrichment status push", _start_video_enrichment_status_loop,
+                        _stop_video_enrichment_status_loop,
+                        alive=lambda: _video_enrichment_status_run['stop'] is not None)
         # Phase 4: Tool progress pollers
         socketio.start_background_task(_emit_tool_progress_loop)
         # Phase 5: Sync/discovery progress + scans
@@ -28685,14 +28925,24 @@ def start_runtime_services():
         # the player's collections shelf: resolve what's never been resolved (or
         # went stale while the server was off) behind everything else, so the
         # first home after a restart already has every collection
-        try:
-            from core.player import collections as _player_collections
-            from api.video import get_video_db as _get_video_db
-            _coll_warm = threading.Timer(60.0, lambda: _player_collections.refresh_in_background(_get_video_db()))
-            _coll_warm.daemon = True
-            _coll_warm.start()
-        except Exception as _coll_err:
-            logger.error("Player collections warm-up not started: %s", _coll_err)
+        # (video collections: nothing to warm while the video side is off, #2783)
+        if _sides.is_on("video"):
+            try:
+                def _warm_collections():
+                    if _sides.is_off("video"):
+                        return
+                    from core.player import collections as _player_collections
+                    from api.video import get_video_db as _get_video_db
+                    _player_collections.refresh_in_background(_get_video_db())
+                _coll_warm = threading.Timer(60.0, _warm_collections)
+                _coll_warm.daemon = True
+                _coll_warm.start()
+            except Exception as _coll_err:
+                logger.error("Player collections warm-up not started: %s", _coll_err)
+
+        # #2783: a side switched on or off somewhere no switch announces (a
+        # profile deleted, a template edited) is picked up within a minute
+        _sides.start_reconciler()
 
         # the built-in Guest profile (core/guest.py), made once: on unless
         # signing in is required

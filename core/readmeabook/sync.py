@@ -744,21 +744,30 @@ def handled(db, limit: int = 50) -> list:
 
 _started = False
 _start_lock = threading.Lock()
+_thread: Optional[threading.Thread] = None
+_stop_event = threading.Event()
 
 
 def start(db_provider: Callable, config) -> None:
     """the poller, once per process. it reads the settings every round, so
     switching it on or changing the interval needs no restart"""
-    global _started
+    global _started, _thread, _stop_event
+    from core import sides
+    if sides.is_off("audiobooks"):   # its requests are audiobooks (#2783)
+        return
     with _start_lock:
         if _started:
             return
+        if _thread is not None and _thread.is_alive():
+            return   # the last loop is still finishing its pass (review L1)
         _started = True
+        stop_event = _stop_event = threading.Event()
 
     def loop():
-        while True:
+        while not stop_event.is_set():
             cfg = settings(config)
-            time.sleep(cfg["interval"])
+            if stop_event.wait(cfg["interval"]):
+                return
             if not settings(config)["enabled"]:
                 continue
             try:
@@ -766,4 +775,27 @@ def start(db_provider: Callable, config) -> None:
             except Exception:  # noqa: BLE001 - one bad round never stops the poller
                 logger.exception("ReadMeABook poll failed")
 
-    threading.Thread(target=loop, name="readmeabook-poller", daemon=True).start()
+    _thread = threading.Thread(target=loop, name="readmeabook-poller", daemon=True)
+    _thread.start()
+
+
+def stop(timeout: float = 5.0) -> bool:
+    """stop the poller (#2783: audiobooks went off). True when it's gone."""
+    global _started, _thread
+    with _start_lock:
+        t = _thread
+        _stop_event.set()
+        _started = False
+    if t is not None and t.is_alive() and t is not threading.current_thread():
+        t.join(timeout)
+    # a loop still finishing its pass stays the running one (review L1): a
+    # quick off and on must not start a second loop beside it
+    with _start_lock:
+        if _thread is t and (t is None or not t.is_alive()):
+            _thread = None
+    return t is None or not t.is_alive()
+
+
+def is_running() -> bool:
+    t = _thread
+    return bool(t is not None and t.is_alive())

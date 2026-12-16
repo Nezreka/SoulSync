@@ -109,10 +109,19 @@ class VideoRepairWorker:
                                         daemon=True)
         self._thread.start()
 
-    def stop(self) -> None:
+    def stop(self, timeout: float = 5.0) -> None:
         self._stop_event.set()
         self._cancel_current.set()
         self._wake.set()
+        # wait for it (#2783: the video side going off must really stop it,
+        # and a start right after must not find the old thread still alive)
+        t = self._thread
+        if t is not None and t.is_alive() and t is not threading.current_thread():
+            t.join(timeout)
+
+    @property
+    def running(self) -> bool:
+        return bool(self._thread and self._thread.is_alive())
 
     def pause(self) -> None:
         self._paused = True

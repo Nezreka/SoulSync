@@ -15,7 +15,9 @@ from core.analysis import automix, music_analysis, sonic
 from core.connect.device_access import device_playback
 from core.permissions import requires_any
 from core.profile_context import admin_only
-from core.video import trickplay
+from core.sides import lazy_module
+
+trickplay = lazy_module("core.video.trickplay")   # on first use (#2783)
 from utils.logging_config import get_logger
 
 logger = get_logger("api.media_analysis")

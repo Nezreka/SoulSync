@@ -29,11 +29,13 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from core.automation.deps import AutomationDeps
 from core.owner_gate import OwnerGate, quality_kw
-from core.video.discovery_gaps import filmography_gaps
+from core.sides import lazy_module
 # Reuse the people scan's generic date helpers (forward-only cutoff + release check + the
 # 1-year look-ahead horizon) so the two scans share one definition of the wishlist window.
 from core.automation.handlers.video_scan_watchlist_people import (
     person_cutoff, is_released, within_look_ahead)
+
+_gaps = lazy_module("core.video.discovery_gaps")   # when it runs (#2783)
 
 
 # A big studio's back catalog is full of obscure shorts/specials with a handful of votes;
@@ -77,7 +79,7 @@ def select_studio_movie_gaps(films: List[Dict[str, Any]], owned_ids: Iterable,
     ignored = _int_set(ignored_ids)
     settle = _settle_cutoff(today, settle_days) if vote_floor else None
     out: List[Dict[str, Any]] = []
-    for g in filmography_gaps(owned_ids, films or [], kinds=("movie",)):
+    for g in _gaps.filmography_gaps(owned_ids, films or [], kinds=("movie",)):
         tid = int(g['tmdb_id'])
         if tid in ignored:
             continue

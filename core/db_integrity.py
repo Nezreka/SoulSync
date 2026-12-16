@@ -92,7 +92,7 @@ _BACKUP_NAME = re.compile(r"\.backup_\d{8}_\d{6}$")
 # sha-256), so the rotation trusts it instead of reading the whole file again
 # over a network share (#2599). ``.partial``: a copy to the backup folder
 # that didn't finish, swept with the rest when its backup never appeared
-_SIDECARS = ("-wal", "-shm", ".meta.json", ".verified", ".partial")
+_SIDECARS = ("-wal", "-shm", ".meta.json", ".verified", ".partial", ".keep.json")
 _VERIFIED = ".verified"
 _PARTIAL = ".partial"
 _STAGING = ".staging"
@@ -195,6 +195,35 @@ def list_backups(db_path: str, config=None) -> list:
     return [found[n] for n in sorted(found)]
 
 
+_KEEP = ".keep.json"
+
+
+def pin_backup(path: str, reason: str, **extra) -> dict:
+    """mark a backup kept: rotation never removes it (#2783: the one made
+    before Free up space removes a database is the only way back to it). a
+    ``<backup>.keep.json`` beside it says why and when; deleting the backup
+    by hand still deletes it."""
+    import json
+    from datetime import datetime
+    info = {"reason": reason, "pinned_at": datetime.now().isoformat(timespec="seconds"), **extra}
+    with open(path + _KEEP, "w", encoding="utf-8") as fh:
+        json.dump(info, fh)
+    return info
+
+
+def backup_pin(path: str) -> Optional[dict]:
+    """why this backup is kept, or None when rotation may remove it"""
+    import json
+    try:
+        with open(path + _KEEP, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else {"reason": "kept"}
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return {"reason": "kept"}   # a marker we can't read still keeps it
+
+
 def remove_backup(path: str) -> None:
     """delete a backup and everything that belongs to it"""
     for target in (path, *(path + s for s in _SIDECARS)):
@@ -252,7 +281,9 @@ def rotate_backups(db_path: str, max_keep: int, *, verified: Optional[str] = Non
     ``verified``: a backup the caller has just checked (``safe_backup`` with
     ``verify_result``), taken as healthy without a second ``quick_check``."""
     removed = []
-    for path in prune_backups(list_backups(db_path), max_keep, health_check=backup_is_healthy,
+    # a kept backup (pin_backup) is never rotated out, nor counted
+    rolling = [p for p in list_backups(db_path) if backup_pin(p) is None]
+    for path in prune_backups(rolling, max_keep, health_check=backup_is_healthy,
                               verified=verified):
         remove_backup(path)
         removed.append(path)

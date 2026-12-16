@@ -46,8 +46,11 @@ export interface FeaturesPayload {
   admin_set?: boolean;
   /** admin view only: the member's own pick, null when they never made one */
   own_off?: string[] | null;
-  /** admins only: podcasts / audiobooks jobs, paused and hidden-by-everyone */
-  background?: Record<string, { paused: boolean; everyone_hid: boolean }>;
+  /** admins only, per side (podcasts, audiobooks, video, games): paused by
+   *  an admin, hidden by everyone, and so off for the server (#2783) */
+  background?: Record<string, { paused: boolean; everyone_hid: boolean; off?: boolean }>;
+  /** the sides off for the whole server, for everyone (#2783) */
+  sides_off?: string[];
   features: FeatureDef[];
   groups: { id: string; label: string }[];
   presets: { id: string; label: string; desc: string; off: string[] }[];

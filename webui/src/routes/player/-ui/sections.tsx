@@ -7,6 +7,7 @@
 
 import type { ReactNode } from 'react';
 
+import { useSidesOff } from '@/platform/features';
 import { useHasAccess, useMyPermissions } from '@/platform/shell/my-permissions';
 
 import {
@@ -39,11 +40,14 @@ export interface SectionAccess {
 
 export function useSections(): SectionAccess {
   const music = useHasAccess('music');
-  const movies = useHasAccess('movies');
-  const tv = useHasAccess('tv');
-  const podcasts = useHasAccess('podcasts');
-  const audiobooks = useHasAccess('books');
-  const games = useHasAccess('games');
+  // a side off for the whole server (#2783) leaves the nav, admins' too
+  const off = useSidesOff();
+  const videoOn = !off.includes('video');
+  const movies = useHasAccess('movies') && videoOn;
+  const tv = useHasAccess('tv') && videoOn;
+  const podcasts = useHasAccess('podcasts') && !off.includes('podcasts');
+  const audiobooks = useHasAccess('books') && !off.includes('audiobooks');
+  const games = useHasAccess('games') && !off.includes('games');
   const { isAdmin } = useMyPermissions();
   return { music, movies, tv, video: movies || tv, podcasts, audiobooks, games, isAdmin };
 }

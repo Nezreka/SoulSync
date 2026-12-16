@@ -268,6 +268,60 @@
         slot.appendChild(note);
     }
 
+    // the video side off for the whole server (#2783): the live answer once
+    // the features load, else what the page was served with
+    function sideOffForServer(side) {
+        var list = null;
+        try {
+            var f = window.SoulSyncFeatures && window.SoulSyncFeatures.get && window.SoulSyncFeatures.get();
+            list = f && f.payload && f.payload.sides_off;
+        } catch (e) { /* not loaded yet */ }
+        if (!list) list = window.SOULSYNC_SIDES_OFF || [];
+        return list.indexOf(side) > -1;
+    }
+    function videoSideOff() { return sideOffForServer('video'); }
+
+    // a link or bookmark into the video side while it's off lands here, never
+    // on a blank page or an error. built from static text only.
+    function showSideOff() {
+        document.body.setAttribute('data-video-page', 'video-off');
+        var host = document.getElementById('video-page-host');
+        if (!host) return;
+        var subpages = host.querySelectorAll('.video-subpage');
+        for (var i = 0; i < subpages.length; i++) subpages[i].hidden = true;
+        var slot = document.getElementById('video-placeholder-slot');
+        if (!slot) return;
+        slot.hidden = false;
+        slot.textContent = '';
+        var box = document.createElement('div');
+        box.className = 'video-side-off';
+        box.setAttribute('role', 'status');
+        box.setAttribute('data-testid', 'side-turned-off');
+        var h2 = document.createElement('h2');
+        h2.className = 'header-title';
+        var span = document.createElement('span');
+        span.textContent = 'Movies & TV is turned off on this server';
+        h2.appendChild(span);
+        var cp = knownProfile();
+        var admin = !!(cp && (cp.is_admin || cp.id === 1));
+        var note = document.createElement('p');
+        note.className = 'video-placeholder-note';
+        note.textContent = admin
+            ? 'It was turned off for everyone. Turn it back on and everything comes back as it was.'
+            : 'An admin turned it off for everyone. Everything comes back as it was when it\u2019s turned on again.';
+        box.appendChild(h2);
+        box.appendChild(note);
+        if (admin && typeof window.openFeaturePicker === 'function') {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'btn btn--primary';
+            btn.textContent = 'Turn it back on';
+            btn.addEventListener('click', function () { window.openFeaturePicker(); });
+            box.appendChild(btn);
+        }
+        slot.appendChild(box);
+    }
+
     // Per-page scroll memory: leaving a page remembers where you were, coming
     // back restores it (browse deep into the library grid → open a movie → Back
     // lands on the same row). Detail pages always REopen at the top — the same
@@ -619,6 +673,11 @@
         return (clean === '/active-downloads' || clean === '/settings' || clean === '/automations') && media === 'games';
     }
 
+    // /video or a video page, detail or shared link (#2783)
+    function isVideoSidePath() {
+        var path = (window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname).replace(/\/+$/, '');
+        return path === '/video' || !!parseDetailPath(path) || !!parsePagePath(path);
+    }
     function isGamesPath() {
         var path = (window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname);
         return isGamesUrl(path, window.location.search);
@@ -718,6 +777,7 @@
         // Music-only profile: there is no video page to fall back to — punt the
         // whole navigation back to the music side instead.
         if (!sideAllowed('video')) { switchSide('music', { force: true }); return; }
+        if (videoSideOff()) { setActiveNav(pageId); showSideOff(); return; }
         if (!videoPageAllowed(pageId)) { pageId = landingPage(); mode = 'replace'; }
         // The music + video downloads pages are unified into the React
         // /active-downloads page — the old video shell subpage is gone, so
@@ -791,6 +851,10 @@
         applySide(side);
         // the profile-apply force switch runs on /player too: flip the chrome, stay put
         if (onPlayerNow()) return;
+        // a link into a side that's off for the server stays put under the
+        // music sidebar: the page there says it's turned off (#2783)
+        if (side === 'music' && isGamesPath() && sideOffForServer('games')) return;
+        if (side === 'music' && videoSideOff() && isVideoSidePath()) return;
         if (side === 'music' && isGamesPath()) {
             // Leaving the games section for music: games pages are React, so
             // route home through the shell router — a bare replaceState would
