@@ -100,7 +100,8 @@ jobs:
           if ! gh release view "$VERSION_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             echo "no release $VERSION_TAG yet: attach the pack (roku-city-$v) by hand once it exists"; exit 0
           fi
-          mkdir -p pack && gh release download "roku-city-$v" --repo "$GITHUB_REPOSITORY" -D pack \
+          mkdir -p pack
+          gh release download "roku-city-$v" --repo "$GITHUB_REPOSITORY" -D pack \
             -p soulsync-roku-city.zip -p soulsync-roku-city.json || { echo "no pack release roku-city-$v yet"; exit 0; }
           gh release upload "$VERSION_TAG" pack/soulsync-roku-city.zip pack/soulsync-roku-city.json \
             --repo "$GITHUB_REPOSITORY" --clobber

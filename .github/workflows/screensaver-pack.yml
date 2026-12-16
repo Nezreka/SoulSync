@@ -137,51 +137,21 @@ jobs:
       group: screensaver-pack-publish-${{ needs.version.outputs.tag }}
       cancel-in-progress: false
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
       - uses: actions/download-artifact@v4
         with:
           name: ${{ needs.version.outputs.tag }}
-          path: release
+          path: _release
 
-      # idempotent: a missing release is made as a draft, filled, checked and
-      # only then published; a draft left by a cut-off run, or a published one
-      # missing a file, is filled and checked the same way. a re-run on a
-      # complete release changes nothing
+      # safe to repeat, and a rate limit fails the job instead of drafting the
+      # same tag twice (scripts/screensaver_pack/publish_release.sh says how;
+      # tests/test_screensaver_publish_release.py drives it with a fake gh)
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.version.outputs.tag }}
           V: ${{ needs.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          R=(--repo "$GITHUB_REPOSITORY")
-          cd release
-          state=$(gh release view "$TAG" "${R[@]}" --json isDraft --jq 'if .isDraft then "draft" else "published" end' 2>/dev/null || echo missing)
-          echo "release $TAG: $state"
-          if [ "$state" = missing ]; then
-            sum=$(sha256sum soulsync-roku-city.zip | cut -d' ' -f1)
-            gh release create "$TAG" "${R[@]}" --draft --prerelease --target "$GITHUB_SHA" \
-              --title "Soul City pack $V" \
-              --notes "Soul City's art for the TV apps (Roku, Shield), pack version $V, built from commit $GITHUB_SHA. A SoulSync server installed from source downloads it the first time an app asks; Docker images have it built in. soulsync-roku-city.json is its manifest: every file's sha256 and the zip's ($sum)."
-            state=draft
-          fi
-          have=$(gh release view "$TAG" "${R[@]}" --json assets --jq '[.assets[].name] | join(" ")')
-          case " $have " in
-            *" soulsync-roku-city.zip "*" soulsync-roku-city.json "*|*" soulsync-roku-city.json "*" soulsync-roku-city.zip "*) ;;
-            *) gh release upload "$TAG" "${R[@]}" --clobber soulsync-roku-city.zip soulsync-roku-city.json ;;
-          esac
-          # check what's on the release, not what was sent: the json names
-          # this version and the zip matches the json's sha256
-          mkdir -p ../check
-          gh release download "$TAG" "${R[@]}" -D ../check --clobber -p soulsync-roku-city.zip -p soulsync-roku-city.json
-          python3 - "$V" ../check <<'PY'
-          import hashlib, json, sys
-          v, d = sys.argv[1], sys.argv[2]
-          man = json.load(open(f"{d}/soulsync-roku-city.json"))
-          h = hashlib.sha256(open(f"{d}/soulsync-roku-city.zip", "rb").read()).hexdigest()
-          assert man["version"] == v, f"release json is for {man['version']}, not {v}"
-          assert man["zip"]["sha256"] == h, "release zip doesn't match its json"
-          print("release checks out:", v, h)
-          PY
-          if [ "$state" = draft ]; then
-            gh release edit "$TAG" "${R[@]}" --draft=false --prerelease
-          fi
+        run: bash scripts/screensaver_pack/publish_release.sh "$TAG" "$V" _release
