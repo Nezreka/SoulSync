@@ -29,7 +29,9 @@ concurrency:
 
 jobs:
   pack:
-    runs-on: ubuntu-latest
+    # playwright 1.59 has no chromium for ubuntu-latest (26.04); keep a
+    # release it supports, in step with @playwright/test in webui/package.json
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v6
