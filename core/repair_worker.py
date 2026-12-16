@@ -8908,8 +8908,11 @@ class RepairWorker:
                 # ("312 cover art, 40 lyrics") instead of one opaque number.
                 'per_type': {},
             }
+            # the library the ids were picked from: a thread starts without it
+            # and would look for every file in the shared one
+            from core.library_scope import carrying_scope
             self._bulk_fix_thread = threading.Thread(
-                target=self._run_bulk_fix, args=(list(ids), fix_action),
+                target=carrying_scope(self._run_bulk_fix), args=(list(ids), fix_action),
                 daemon=True, name='repair-bulk-fix')
             self._bulk_fix_thread.start()
             logger.info("Background bulk fix started: %d finding(s)%s",
