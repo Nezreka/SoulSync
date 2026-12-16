@@ -1574,11 +1574,15 @@ Each collection's card shows art from one of four **sources**, picked in the edi
 - **Follow server**: the poster your server shows for the collection, a custom or Kometa poster included. When you change it on the server, the card follows on the next sync. On Plex, a collection with no poster chosen shows Plex's own member composite.
 - **Automatic**: a poster chosen on the server when there is one, else the SoulSync collage.
 - **Generated**: the SoulSync collage (or the real franchise, studio or director art, the *Auto artwork* button). Rendering one in the editor switches the source to Generated.
-- **Custom**: a poster URL you set by hand. Typing one switches the source to Custom, and syncs and refreshes keep it.
+- **Custom**: a poster URL you set by hand (*Custom poster URL*). Typing one switches the source to Custom, and syncs and refreshes keep it. It's kept in its own slot, apart from the collage, so switching between Custom and Generated loses neither.
 
 **Default** is Follow server for collections you **adopted** from the server, Generated for collections SoulSync made, and Custom when a poster URL was set by hand. The default for adopted collections can be changed in *More*, *Artwork from server*. The editor shows which source is active and what the card is showing.
 
-The source only decides what SoulSync shows. Choosing one **never uploads anything to the server**: an adopted collection's poster on Plex or Jellyfin is never touched. Only collections SoulSync made push their Generated or Custom poster to the server on sync, as before.
+The source only decides what SoulSync shows. Choosing one **never uploads anything to the server**: an adopted collection's poster on Plex or Jellyfin is never touched. Only collections SoulSync made push their Generated or Custom poster to the server on sync, as before, and Generated only ever pushes the collage, never a hand-set URL.
+
+An adopted collection keeps the server's own presentation too. Adopting reads its sort order and summary from the server, and a sync only sends the sort, summary, pin or mode you changed in SoulSync afterwards. An adopted collection you don't edit is never written to.
+
+The nightly sync's poster pass shares the lock with *Artwork from server*: while a manual refresh runs, the sync skips its pass, and its progress shows the same way.
 
 **Artwork from server** (*More*, *Artwork from server*) reads the current poster of every collection linked to your server, in one go: all collections or the ones you selected, movies, shows or both, and optionally only the ones with missing artwork or a generated collage. *Preview* shows what would update, what's unchanged and what's skipped and why, without downloading anything. *Refresh artwork* then runs in the background with live progress, and lists every collection that was updated, skipped or failed, with the reason and a *Retry failed* button. Posters set by hand are left alone unless you tick *Also replace posters set by hand*. If the server can't be reached or a download fails, the last good poster is kept. Nothing is written to the server, and members and rules are never touched. A collection's editor has a *From server* button for just that one.
 

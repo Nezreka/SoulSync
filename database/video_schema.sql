@@ -988,6 +988,8 @@ CREATE TABLE IF NOT EXISTS collection_definitions (
     server_art_composite INTEGER,                     -- 1 = plex's member composite, not a chosen poster
     server_art_at    TEXT,                            -- last checked against the server
     server_art_error TEXT,                            -- last fetch error (the cached image is kept)
+    custom_poster_url TEXT,                           -- a poster url set by hand (Custom); poster_url holds only the generated route
+    adopt_meta       TEXT,                            -- adopted: the server's sort/mode/summary/pinned as last known (JSON)
     created_at       TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at       TEXT NOT NULL DEFAULT (datetime('now'))
 );

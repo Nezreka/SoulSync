@@ -253,4 +253,4 @@ def test_duplicate_keeps_window_and_mode_and_drops_borrowed_art(db):
 def test_duplicate_keeps_a_hand_set_poster(db):
     cid = db.create_collection_definition("Mine", poster_url="https://img/x.jpg")
     copy = db.get_collection_definition(db.duplicate_collection_definition(cid))
-    assert copy["poster_url"] == "https://img/x.jpg"
+    assert copy["custom_poster_url"] == "https://img/x.jpg"   # a hand-set url is the custom poster

@@ -549,6 +549,13 @@ _COLUMN_MIGRATIONS = [
     ("collection_definitions", "server_art_composite", "INTEGER"),
     ("collection_definitions", "server_art_at", "TEXT"),
     ("collection_definitions", "server_art_error", "TEXT"),
+    # a poster url set by hand (Custom), kept apart from poster_url, which now
+    # only ever holds soulsync's own generated route: switching sources is
+    # lossless (_split_custom_posters moves the old hand-set urls over)
+    ("collection_definitions", "custom_poster_url", "TEXT"),
+    # an adopted collection's server-side presentation as last known
+    # (sort/mode/summary/pinned, JSON): a sync pushes only what the user changed
+    ("collection_definitions", "adopt_meta", "TEXT"),
     # Watch state from the server (drives 'watched' smart-collection rules)
     ("movies", "play_count", "INTEGER"),
     ("movies", "last_viewed_at", "TEXT"),
@@ -1112,6 +1119,7 @@ class VideoDatabase:
             conn.executescript(schema)
             self._loosen_video_segments(conn)
             self._ensure_columns(conn)
+            self._split_custom_posters(conn)
             self._ensure_indexes(conn)
             self._seed_named_links_from_scalar(conn)
             self._seed_builtin_libraries(conn)
@@ -1275,6 +1283,20 @@ class VideoDatabase:
         """Create indexes that depend on migration-added columns (after columns exist)."""
         for stmt in cls._POST_INDEXES:
             conn.execute(stmt)
+
+    @staticmethod
+    def _split_custom_posters(conn) -> None:
+        """A hand-set collection poster used to live in poster_url beside the
+        generated route; it moves to custom_poster_url (idempotent: only rows
+        whose poster_url isn't our route, and whose custom slot is empty)."""
+        try:
+            conn.execute(
+                "UPDATE collection_definitions SET custom_poster_url = poster_url, poster_url = NULL "
+                "WHERE poster_url IS NOT NULL AND TRIM(poster_url) != '' "
+                "AND poster_url NOT LIKE '/api/video/collections/%' "
+                "AND (custom_poster_url IS NULL OR TRIM(custom_poster_url) = '')")
+        except sqlite3.OperationalError:
+            logger.debug("collection custom poster split skipped", exc_info=True)
 
     @staticmethod
     def _ensure_columns(conn) -> None:
@@ -8121,7 +8143,7 @@ class VideoDatabase:
                 "sync_mode, pinned, wishlist_missing, enabled, window_start, window_end, "
                 "collection_mode, show_on_home, show_in_guide, art_source, server_art_url, "
                 "server_art_key, server_art_composite, server_art_at, server_art_error, "
-                "created_at, updated_at"
+                "custom_poster_url, created_at, updated_at"
                 + (", definition " if with_definition else " ") +
                 "FROM collection_definitions ORDER BY updated_at DESC, id DESC").fetchall()
             out = []
@@ -8162,23 +8184,29 @@ class VideoDatabase:
                                      wishlist_missing=False, enabled=True,
                                      window_start=None, window_end=None,
                                      collection_mode=None, show_on_home=None,
-                                     show_in_guide=None) -> int | None:
+                                     show_in_guide=None, custom_poster_url=None) -> int | None:
         """Insert a collection definition; returns its id. `definition` may be a
-        dict or a JSON string (dicts are serialized)."""
+        dict or a JSON string (dicts are serialized). A poster_url that isn't
+        soulsync's generated route is a hand-set poster: it lands in
+        custom_poster_url."""
         name = (name or "").strip() or "Untitled collection"
+        poster_url, hand = self._split_poster(poster_url)
+        custom_poster_url = (str(custom_poster_url).strip() or None) if custom_poster_url else hand
         raw = json.dumps(definition) if isinstance(definition, (dict, list)) else (definition or "{}")
         conn = self._get_connection()
         try:
             cur = conn.execute(
                 "INSERT INTO collection_definitions (name, kind, media_type, definition, "
                 "poster_url, summary, sort_order, sync_mode, pinned, wishlist_missing, enabled, "
-                "window_start, window_end, collection_mode, show_on_home, show_in_guide) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "window_start, window_end, collection_mode, show_on_home, show_in_guide, "
+                "custom_poster_url) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (name, kind, media_type, raw, poster_url, summary, sort_order, sync_mode,
                  1 if pinned else 0, 1 if wishlist_missing else 0, 1 if enabled else 0,
                  (window_start or "").strip() or None, (window_end or "").strip() or None,
                  (collection_mode or "").strip() or None,
-                 self._placement_value(show_on_home), self._placement_value(show_in_guide)))
+                 self._placement_value(show_on_home), self._placement_value(show_in_guide),
+                 custom_poster_url))
             conn.commit()
             return cur.lastrowid
         except sqlite3.Error:
@@ -8195,12 +8223,22 @@ class VideoDatabase:
         allowed = {"name", "kind", "media_type", "definition", "poster_url", "summary",
                    "sort_order", "sync_mode", "pinned", "wishlist_missing", "enabled",
                    "window_start", "window_end", "collection_mode",
-                   "show_on_home", "show_in_guide", "art_source"}
+                   "show_on_home", "show_in_guide", "art_source", "custom_poster_url"}
+        fields = dict(fields)
+        if fields.get("poster_url"):
+            gen, hand = self._split_poster(fields["poster_url"])
+            if hand:                     # a hand-set url is the custom poster
+                fields.pop("poster_url")
+                fields.setdefault("custom_poster_url", hand)
         sets, params = [], []
         placement_only = True
         for k, v in fields.items():
             if k not in allowed or v is None:
                 continue
+            if k == "custom_poster_url":
+                sets.append("custom_poster_url=?")
+                params.append(str(v).strip() or None)
+                continue          # the art, not the members: updated_at stays
             if k in self._COLLECTION_PLACEMENT_COLS:
                 sets.append(f"{k}=?")
                 params.append(self._placement_value(v))
@@ -8235,6 +8273,30 @@ class VideoDatabase:
             return cur.rowcount > 0
         except sqlite3.Error:
             logger.exception("update_collection_definition failed for %s", definition_id)
+            return False
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _split_poster(url):
+        """(generated route or None, hand-set url or None) for a poster url."""
+        from core.video.collections.poster_gen import is_generated_ref
+        u = str(url or "").strip()
+        if not u:
+            return None, None
+        return (u, None) if is_generated_ref(u) else (None, u)
+
+    def set_collection_adopt_meta(self, definition_id: int, meta) -> bool:
+        """An adopted collection's server-side presentation as last known
+        (JSON). Leaves updated_at alone."""
+        conn = self._get_connection()
+        try:
+            cur = conn.execute("UPDATE collection_definitions SET adopt_meta=? WHERE id=?",
+                               (json.dumps(meta) if meta is not None else None, int(definition_id)))
+            conn.commit()
+            return cur.rowcount > 0
+        except sqlite3.Error:
+            logger.exception("set_collection_adopt_meta failed for %s", definition_id)
             return False
         finally:
             conn.close()
@@ -8313,7 +8375,8 @@ class VideoDatabase:
             wishlist_missing=bool(src.get("wishlist_missing")), enabled=bool(src.get("enabled")),
             window_start=src.get("window_start"), window_end=src.get("window_end"),
             collection_mode=src.get("collection_mode"),
-            show_on_home=src.get("show_on_home"), show_in_guide=src.get("show_in_guide"))
+            show_on_home=src.get("show_on_home"), show_in_guide=src.get("show_in_guide"),
+            custom_poster_url=src.get("custom_poster_url"))
 
     def resolve_smart_members(self, media_type: str, definition: dict) -> list:
         """Owned library items matching a smart definition's rules. Raises
@@ -8688,6 +8751,7 @@ class VideoDatabase:
                 "d.summary, d.pinned, d.enabled, d.window_start, d.window_end, d.updated_at, "
                 "d.sort_order, d.show_on_home, d.show_in_guide, "
                 "d.art_source, d.server_art_url, d.server_art_composite, d.server_art_at, "
+                "d.custom_poster_url, "
                 "m.member_ids, m.missing, m.def_updated_at, m.library_sig, m.error, "
                 "m.resolved_at "
                 "FROM collection_definitions d "

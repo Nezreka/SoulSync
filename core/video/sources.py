@@ -1290,9 +1290,22 @@ class PlexVideoSource:
         """The image at a collection's thumb key (read only, never a write)."""
         if not key:
             return None
-        r = self._server._session.get(self._server.url(str(key), includeToken=True),
+        # the token rides in a header, never the url: a failed request's
+        # message carries the url, and that message is stored and shown
+        r = self._server._session.get(self._server.url(str(key)),
+                                      headers=self._server._headers(),
                                       timeout=(PLEX_CONNECT_TIMEOUT, 30))
         return r.content if r.status_code == 200 and r.content else None
+
+    _PLEX_SORT = {"0": "release", "1": "alpha", "2": "custom"}
+
+    def collection_meta(self, collection_id) -> dict:
+        """The collection's sort and summary as Plex has them now (read only),
+        so an adopted collection starts from the server's values."""
+        col = self._server.fetchItem(int(collection_id))
+        sort = getattr(col, "collectionSort", None)
+        return {"sort_order": self._PLEX_SORT.get(str(sort)) if sort is not None else None,
+                "summary": getattr(col, "summary", None) or None}
 
     def is_scanning(self, media_type="all") -> bool:
         """True if any SELECTED video section (scoped by media_type) is currently
@@ -2008,9 +2021,16 @@ class JellyfinVideoSource:
         if not base or not key:
             return None
         tag = str(key).split(":", 1)[1] if ":" in str(key) else None
+        # auth rides in the headers (_jf), never an api_key query param
         r = requests.get(base + f"/Items/{collection_id}/Images/Primary", headers=headers,
                          params={"tag": tag} if tag else None, timeout=30)
         return r.content if r.status_code == 200 and r.content else None
+
+    def collection_meta(self, collection_id) -> dict:
+        """The BoxSet's display order and overview now (read only)."""
+        item = self._req(f"/Users/{self.uid}/Items/{collection_id}") or {}
+        order = {"PremiereDate": "release", "SortName": "alpha"}.get(item.get("DisplayOrder") or "")
+        return {"sort_order": order, "summary": item.get("Overview") or None}
 
     def is_scanning(self, media_type="all") -> bool:
         """True if Jellyfin's library-scan scheduled task is running. Jellyfin's

@@ -1397,7 +1397,7 @@
         ed = { id: null, name: '', kind: 'smart', media_type: 'movie',
                definition: { match: 'all', rules: [] },
                summary: '', sort_order: 'release', sync_mode: 'sync',
-               pinned: false, wishlist_missing: false, enabled: true, poster_url: '',
+               pinned: false, wishlist_missing: false, enabled: true, poster_url: '', custom_poster_url: '',
                window_start: '', window_end: '', collection_mode: '',
                show_on_home: 'default', show_in_guide: 'default',
                home_default: null, guide_default: null, art_source: 'default',
@@ -1424,6 +1424,7 @@
                 sync_mode: c.sync_mode || 'sync', pinned: !!c.pinned,
                 wishlist_missing: !!c.wishlist_missing, enabled: c.enabled == null ? true : !!c.enabled,
                 poster_url: c.poster_url || '',
+                custom_poster_url: c.custom_poster_url || '',
                 window_start: c.window_start || '', window_end: c.window_end || '',
                 collection_mode: c.collection_mode || '',
                 show_on_home: placementPick(c.show_on_home), show_in_guide: placementPick(c.show_in_guide),
@@ -1543,6 +1544,7 @@
                 (ed.id && ed.linked ? '<button type="button" class="vce-btn vce-btn--ghost" data-act="srvart" title="Read this collection\'s current poster from the server (nothing is written to the server)">' +
                     I.server + 'From server</button>' : '') + '</div>' +
             '<p class="vce-note vce-srvart-active" data-art-active>' + artActiveLine() + '</p>' +
+            (ed.art_adopted ? '<p class="vce-note vce-srvart-active">Adopted from your server: SoulSync never changes this collection\'s poster on the server, whatever source you pick here. Sort, summary and pin go to the server only if you change them here.</p>' : '') +
             '<div class="vce-poster-row">' +
                 '<div class="vce-poster-thumb" data-poster' + (poster ? ' style="background-image:url(\'' + esc(poster) + '\')"' : '') + '>' +
                     (poster ? '' : '<div class="vce-card-mono">' + esc((ed.name || '?').slice(0, 2)) + '</div>') +
@@ -1554,8 +1556,8 @@
                         '<button type="button" class="vce-btn vce-btn--ghost" data-act="genposter-collage"' + (ed.id ? '' : ' disabled title="Save first"') + '>Collage</button>' +
                     '</div>' +
                     '<p class="vce-note" style="margin-top:8px">Auto uses the real TMDB art when this collection has some (franchise title art, a director\'s portrait) and collages your members otherwise. Either one switches the source to Generated.</p>' +
-                    '<label class="vce-flabel">or poster URL</label>' +
-                    '<input class="vce-input" data-f="poster_url" value="' + esc(ed.poster_url) + '" placeholder="https://…">' +
+                    '<label class="vce-flabel">Custom poster URL</label>' +
+                    '<input class="vce-input" data-f="custom_poster_url" value="' + esc(ed.custom_poster_url) + '" placeholder="https://…">' +
                 '</div>' +
             '</div>' +
             '<label class="vce-flabel">Summary</label>' +
@@ -1640,12 +1642,12 @@
                 }
                 if (f === 'kind') { renderBuilder(); schedulePreview(); }
                 if (f === 'sort_order') refreshOrderPanel();
-                if (f === 'poster_url' && inp.value.trim() && ed.art_source !== 'custom') {
+                if (f === 'custom_poster_url' && inp.value.trim() && ed.art_source !== 'custom') {
                     ed.art_source = 'custom';            // a url typed by hand is a custom poster
                     var asel = page.querySelector('[data-f="art_source"]');
                     if (asel) asel.value = 'custom';
                 }
-                if (f === 'art_source' || f === 'poster_url') {
+                if (f === 'art_source' || f === 'custom_poster_url') {
                     var line = page.querySelector('[data-art-active]');
                     if (line) line.innerHTML = artActiveLine() + ' · <i>save to apply</i>';
                 }
@@ -1685,8 +1687,6 @@
                         if (line2) line2.innerHTML = artActiveLine();
                         var thumb = overlay.querySelector('[data-poster]');
                         if (thumb) { thumb.style.backgroundImage = 'url("' + d.poster_url + '")'; thumb.innerHTML = ''; }
-                        var urlInp = overlay.querySelector('[data-f="poster_url"]');
-                        if (urlInp) urlInp.value = d.poster_url;
                         toast('Poster updated');
                     } else { toast((d && d.error) || 'Poster generation failed', true); }
                 }).finally(function () { btn.disabled = false; btn.innerHTML = idleHTML; });
@@ -2303,7 +2303,7 @@
             name: ed.name || 'Untitled collection', kind: ed.kind, media_type: ed.media_type,
             definition: ed.definition, summary: ed.summary, sort_order: ed.sort_order,
             sync_mode: ed.sync_mode, pinned: !!ed.pinned, wishlist_missing: !!ed.wishlist_missing,
-            enabled: !!ed.enabled, poster_url: ed.poster_url,
+            enabled: !!ed.enabled, custom_poster_url: ed.custom_poster_url || '',
             window_start: ed.window_start || '', window_end: ed.window_end || '',
             collection_mode: ed.collection_mode || '',
             show_on_home: placementOut(ed.show_on_home), show_in_guide: placementOut(ed.show_in_guide),

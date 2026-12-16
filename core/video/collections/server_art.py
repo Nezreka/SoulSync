@@ -34,7 +34,9 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import threading
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -73,12 +75,37 @@ def is_adopted(row: Dict[str, Any]) -> bool:
     return bool(((row or {}).get("definition") or {}).get("keep_server_art"))
 
 
+_SECRET_PARAM = re.compile(r"(?i)\b(x-plex-token|api_key|apikey|access_token|token)=[^&\s'\"]+")
+
+
+def scrub(text) -> Optional[str]:
+    """An error string with any server token in a url query blanked, so a
+    failed download's message is safe to store, return and show."""
+    if text is None:
+        return None
+    return _SECRET_PARAM.sub(lambda m: m.group(1) + "=***", str(text))
+
+
+def _generated(row) -> Optional[str]:
+    """The collection's generated route (poster_url only ever holds ours now;
+    a stray hand-set value there is ignored)."""
+    pu = (row or {}).get("poster_url")
+    return pu if is_generated_ref(pu) else None
+
+
+def _custom(row) -> Optional[str]:
+    v = (row or {}).get("custom_poster_url")
+    if v and str(v).strip():
+        return str(v).strip()
+    pu = (row or {}).get("poster_url")     # a legacy row the split hasn't reached
+    return pu if pu and not is_generated_ref(pu) else None
+
+
 def effective_source(row: Dict[str, Any], default: Optional[str] = None) -> str:
     s = (row or {}).get("art_source")
     if s in SOURCES:
         return s
-    pu = (row or {}).get("poster_url")
-    if pu and not is_generated_ref(pu):
+    if _custom(row):
         return "custom"                  # a url set by hand is the user's choice
     if is_adopted(row):
         return default if default in DEFAULTS else "follow"
@@ -92,11 +119,10 @@ def _server_real(row) -> bool:
 def display_poster(row: Dict[str, Any], default: Optional[str] = None) -> Optional[str]:
     """The url a card shows, or None (the card shows its monogram)."""
     src = effective_source(row, default)
-    own = row.get("poster_url") or None
     server = row.get("server_art_url") or None
-    generated = own if is_generated_ref(own) else None
+    generated = _generated(row)
     if src == "custom":
-        return own
+        return _custom(row)
     if src == "generated":
         return generated
     if src == "auto":
@@ -125,12 +151,20 @@ def pushes_art(row: Dict[str, Any]) -> bool:
     return effective_source(row) in ("generated", "custom")
 
 
+def pushed_poster(row: Dict[str, Any]) -> Optional[str]:
+    """The poster a sync uploads: the custom url for Custom, the generated
+    route for Generated (never a hand url under Generated), else None."""
+    if not pushes_art(row):
+        return None
+    return _custom(row) if effective_source(row) == "custom" else _generated(row)
+
+
 def needs_generated(row: Dict[str, Any], default: Optional[str] = None) -> bool:
     """Whether default-on art should render a collage for this collection: a
     Generated one without a poster yet, or a follow/auto one whose server was
     checked and had nothing to show. Never before the server was asked (an
     adopted collection's first look must be its own poster, #2790)."""
-    if row.get("poster_url"):
+    if _generated(row):
         return False
     src = effective_source(row, default)
     if src == "generated":
@@ -150,6 +184,9 @@ def enrich(row: Dict[str, Any], default: Optional[str] = None) -> Dict[str, Any]
     row["art_adopted"] = is_adopted(row)
     row["display_poster"] = display_poster(row, default)
     row["display_kind"] = display_kind(row, default)
+    row["custom_poster_url"] = _custom(row)
+    if row.get("server_art_error"):
+        row["server_art_error"] = scrub(row["server_art_error"])
     return row
 
 
@@ -187,10 +224,22 @@ def image_mimetype(data: bytes) -> Optional[str]:
 def _store(definition_id, data: bytes, root: Optional[Path]) -> str:
     path = server_art_path(definition_id, root)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_bytes(data)
-    os.replace(tmp, path)
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")   # never shared by two writers
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
     return server_art_route(definition_id, data)
+
+
+def forget(definition_id, root: Optional[Path] = None) -> None:
+    """A deleted collection's cached server poster goes too."""
+    try:
+        server_art_path(definition_id, root).unlink(missing_ok=True)
+    except OSError:
+        logger.debug("removing the server poster of %s failed", definition_id, exc_info=True)
 
 
 # ── plan: what a refresh would do, from one cheap listing ────────────────────
@@ -231,11 +280,21 @@ def plan(db, source, *, ids=None, filter: str = "all", media_type: Optional[str]
 
     linked = _linked(db, source)
     index, index_error = None, None
-    try:
-        index = source.collection_art_index()
-    except Exception as e:   # noqa: BLE001 - unreachable: every item keeps its art
-        index_error = str(e) or e.__class__.__name__
-        logger.warning("collection art: the server listing failed: %s", index_error)
+
+    def wanted(r):
+        src = effective_source(r, default)
+        if only_following and src not in ("follow", "auto"):
+            return False
+        return (int(r["id"]) in linked and src != "generated"
+                and (src != "custom" or include_custom))
+
+    # the listing reads every library section: only when something needs it
+    if any(wanted(r) for r in rows):
+        try:
+            index = source.collection_art_index()
+        except Exception as e:   # noqa: BLE001 - unreachable: every item keeps its art
+            index_error = scrub(str(e) or e.__class__.__name__)
+            logger.warning("collection art: the server listing failed: %s", index_error)
 
     items = []
     for r in rows:
@@ -285,7 +344,7 @@ def _fetch(source, it) -> tuple:
     try:
         data = source.fetch_collection_art(it["server_id"], it["key"])
     except Exception as e:   # noqa: BLE001 - one bad download never stops the batch
-        return None, f"download failed: {e}"
+        return None, scrub(f"download failed: {e}")
     if not data:
         return None, "download failed: the server sent nothing"
     if not image_mimetype(data):
@@ -347,23 +406,34 @@ def apply_plan(db, source, items, *, on_item: Optional[Callable] = None,
                 settle(it, "updated", "cached from the server")
             except Exception as e:   # noqa: BLE001 - a disk error keeps the old art
                 logger.exception("storing server art failed for %s", it["id"])
-                db.note_collection_server_art_error(it["id"], f"could not save: {e}")
-                settle(it, "failed", f"could not save: {e}")
+                db.note_collection_server_art_error(it["id"], scrub(f"could not save: {e}"))
+                settle(it, "failed", scrub(f"could not save: {e}"))
     return counts
 
 
 def refresh_following(db, source, *, ids=None, root: Optional[Path] = None) -> Dict[str, int]:
-    """The sync's quiet pass: re-cache the poster of every follow/auto
-    collection whose server poster moved. One listing, downloads only for
-    what changed. Never raises; an unreachable server keeps every poster."""
+    """The sync's pass: re-cache the poster of every follow/auto collection
+    whose server poster moved. One listing, downloads only for what changed.
+    Runs as the refresh job (same lock, same live progress, so a first pass
+    over hundreds of adopted collections shows up), and is skipped while a
+    manual refresh runs. Never raises; an unreachable server keeps every poster."""
+    empty = {"updated": 0, "unchanged": 0, "skipped": 0, "failed": 0}
     if source is None or not hasattr(source, "collection_art_index"):
-        return {"updated": 0, "unchanged": 0, "skipped": 0, "failed": 0}
+        return empty
+    if not _channel.acquire():
+        logger.info("collection art: a refresh is running, the sync's pass is skipped")
+        return empty
     try:
-        p = plan(db, source, ids=ids, only_following=True, root=root)
-        return apply_plan(db, source, p["items"], root=root)
-    except Exception:   # noqa: BLE001 - art never fails a sync
+        _OPTIONS.clear()
+        _OPTIONS.update({"only_following": True})
+        r = run_refresh(db, source, ids=ids, only_following=True, root=root)
+        return {k: r.get(k, 0) for k in empty}
+    except Exception as e:   # noqa: BLE001 - art never fails a sync
         logger.exception("collection server-art pass failed")
-        return {"updated": 0, "unchanged": 0, "skipped": 0, "failed": 0}
+        _JOB.update(phase="error", error=scrub(str(e)))
+        return empty
+    finally:
+        _channel.release()
 
 
 # ── the refresh job (#2791) ───────────────────────────────────────────────────
@@ -383,8 +453,10 @@ def status(*, with_results: bool = False) -> dict:
     s = _channel.status()
     s["options"] = dict(_OPTIONS)
     if with_results or s.get("phase") in ("done", "error"):
-        s["results"] = [{k: it.get(k) for k in ("id", "name", "media_type", "outcome", "reason")}
-                        for it in _RESULTS]
+        s["results"] = [{"id": it.get("id"), "name": it.get("name"),
+                         "media_type": it.get("media_type"), "outcome": it.get("outcome"),
+                         "reason": scrub(it.get("reason"))} for it in _RESULTS]
+    s["error"] = scrub(s.get("error"))
     return s
 
 
@@ -439,7 +511,7 @@ def run_refresh(db, source, *, root: Optional[Path] = None, **opts) -> dict:
         _channel.emit()
 
     counts = apply_plan(db, source, items, on_item=on_item, root=root)
-    _JOB.update(phase="done", error=p.get("error"))
+    _JOB.update(phase="done", error=scrub(p.get("error")))
     return {"ok": True, **counts}
 
 
@@ -448,7 +520,7 @@ def _run(db, source, root, opts) -> None:
         run_refresh(db, source, root=root, **opts)
     except Exception as e:   # noqa: BLE001 - the thread must never die silently
         logger.exception("collection server-art refresh crashed")
-        _JOB.update(phase="error", error=str(e))
+        _JOB.update(phase="error", error=scrub(str(e)))
     finally:
         _channel.release()
 
@@ -456,5 +528,5 @@ def _run(db, source, root, opts) -> None:
 __all__ = ["SOURCES", "DEFAULTS", "get_default", "set_default", "effective_source",
            "display_poster", "display_kind", "pushes_art", "needs_generated", "enrich",
            "is_adopted", "read_server_art", "server_art_path", "image_mimetype", "plan",
-           "apply_plan", "refresh_following", "preview", "start_refresh", "run_refresh",
+           "apply_plan", "refresh_following", "scrub", "forget", "pushed_poster", "preview", "start_refresh", "run_refresh",
            "status", "set_server_art_progress_emitter"]

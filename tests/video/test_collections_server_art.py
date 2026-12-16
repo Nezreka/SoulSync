@@ -186,8 +186,7 @@ def test_sync_never_uploads_art_for_an_adopted_collection(db, root, monkeypatch)
     gen = []
     r = _sync(db, src, did, poster_generator=lambda d, o: gen.append(d["id"]) or None)
     assert r["ok"]
-    meta = [w for w in src.writes if w[0] == "meta"]
-    assert meta and meta[0][2]["poster_url"] is None and meta[0][2]["poster_bytes"] is None
+    assert [w for w in src.writes if w[0] == "meta"] == []          # no art, no meta at all
     assert gen == []
 
 
@@ -325,7 +324,7 @@ def test_custom_posters_are_protected_unless_asked(db, root):
     server_art.apply_plan(db, src, p["items"], root=root)
     row = _row(db, did)
     assert row["art_source"] == "follow" and server_art.display_kind(row) == "server"
-    assert row["poster_url"] == "https://example.invalid/mine.jpg"      # kept for a switch back
+    assert row["custom_poster_url"] == "https://example.invalid/mine.jpg"   # kept for a switch back
 
 
 def test_skip_reasons_and_filters(db, root):
@@ -532,3 +531,220 @@ def test_api_list_preview_poster_and_default(db, monkeypatch):
     assert c.put("/api/video/collections/artwork/default", json={"default": "auto"}).get_json()["ok"]
     assert server_art.get_default(db) == "auto"
     assert src.writes == []
+
+
+# ── review fixes ──────────────────────────────────────────────────────────────
+def test_plex_download_sends_the_token_in_a_header_not_the_url():
+    from types import SimpleNamespace as NS
+
+    from core.video.sources import PlexVideoSource
+    calls = []
+
+    class Session:
+        def get(self, url, headers=None, timeout=None):
+            calls.append((url, headers))
+            raise ConnectionError(f"HTTPConnectionPool: Max retries exceeded with url: {url}")
+
+    srv = NS(_session=Session(), _token="SECRETTOKEN",
+             url=lambda key, includeToken=False: "http://plex:32400" + key
+             + ("?X-Plex-Token=SECRETTOKEN" if includeToken else ""),
+             _headers=lambda: {"X-Plex-Token": "SECRETTOKEN"})
+    with pytest.raises(ConnectionError) as e:
+        PlexVideoSource(srv).fetch_collection_art("1", "/library/metadata/1/thumb/2")
+    assert "SECRETTOKEN" not in str(e.value)
+    assert calls[0][1] == {"X-Plex-Token": "SECRETTOKEN"}
+
+
+def test_tokens_never_reach_the_stored_or_returned_error(db, root, monkeypatch):
+    src = FakePlex()
+    src.art["k1"] = ("/library/metadata/k1/thumb/1", False, JPEG_A)
+    did, = _adopt(db, src, ("k1", "Studio"))
+
+    def leaky(sid, key):
+        raise ConnectionError("Max retries exceeded with url: /thumb?X-Plex-Token=SECRETTOKEN&a=1 "
+                              "and /Items/1?api_key=JFKEY")
+    src.fetch_collection_art = leaky
+    items = server_art.plan(db, src, root=root)["items"]
+    server_art.apply_plan(db, src, items, root=root)
+    stored = db.get_collection_definition(did)["server_art_error"]
+    assert "SECRETTOKEN" not in stored and "JFKEY" not in stored and "X-Plex-Token=***" in stored
+    assert "SECRETTOKEN" not in items[0]["reason"]
+
+    # a row stored before the fix is scrubbed on the way out too
+    db.note_collection_server_art_error(did, "url?X-Plex-Token=OLDSECRET")
+    monkeypatch.setattr("core.video.collections.sync.get_collection_source", lambda: src)
+    c = _client(db)
+    assert b"OLDSECRET" not in c.get("/api/video/collections").data
+    assert b"OLDSECRET" not in c.get(f"/api/video/collections/{did}").data
+    server_art._RESULTS[:] = [{"id": did, "reason": "x?token=RESSECRET", "outcome": "failed"}]
+    assert "RESSECRET" not in str(server_art.status(with_results=True))
+    assert server_art.scrub("a?api_key=k&X-Plex-Token=t") == "a?api_key=***&X-Plex-Token=***"
+
+
+def test_existing_hand_set_posters_move_to_the_custom_slot(db):
+    did = db.create_collection_definition("Legacy")
+    gen = db.create_collection_definition("Gen")
+    conn = db._get_connection()
+    conn.execute("UPDATE collection_definitions SET poster_url='https://example.invalid/l.jpg' WHERE id=?",
+                 (did,))
+    conn.execute("UPDATE collection_definitions SET poster_url=? WHERE id=?",
+                 (f"/api/video/collections/{gen}/poster?v=1", gen))
+    VideoDatabase._split_custom_posters(conn)
+    VideoDatabase._split_custom_posters(conn)                    # idempotent
+    conn.commit()
+    conn.close()
+    legacy = db.get_collection_definition(did)
+    assert legacy["custom_poster_url"] == "https://example.invalid/l.jpg" and legacy["poster_url"] is None
+    assert db.get_collection_definition(gen)["poster_url"] == f"/api/video/collections/{gen}/poster?v=1"
+
+
+def test_switching_sources_is_lossless_and_generated_never_pushes_a_hand_url(db, monkeypatch):
+    from core.video.collections.sync import sync_collection
+    monkeypatch.setattr("core.video.collections.sync.read_poster", lambda d: b"collage")
+    _seed_movies(db)
+    did = db.create_collection_definition("Mine", kind="list", media_type="movie",
+                                          definition={"source": "static", "tmdb_ids": [601]},
+                                          poster_url="https://example.invalid/mine.jpg")
+    row = _row(db, did)
+    assert row["custom_poster_url"] == "https://example.invalid/mine.jpg" and not row["poster_url"]
+    assert server_art.effective_source(row) == "custom"
+
+    db.update_collection_definition(did, art_source="generated")
+    row = _row(db, did)
+    assert server_art.needs_generated(row) is True               # a hand url is no collage
+    assert server_art.pushed_poster(row) is None                 # and never pushed as one
+    stray = {"id": did, "art_source": "generated", "poster_url": "https://example.invalid/stray.jpg"}
+    assert server_art.needs_generated(stray) is True             # a stray hand url in the route slot too
+    gen = []
+
+    def generator(d, owned):
+        url = f"/api/video/collections/{did}/poster?v=abc"
+        db.update_collection_definition(did, poster_url=url)
+        gen.append(url)
+        return url
+    src = FakePlex()
+    sync_collection(db, db.get_collection_definition(did), source=src, force=True,
+                    poster_generator=generator)
+    meta = [w for w in src.writes if w[0] == "meta"][0][2]
+    assert gen and meta["poster_bytes"] == b"collage" and meta["poster_url"] is None
+    assert server_art.display_kind(_row(db, did)) == "generated"
+
+    db.update_collection_definition(did, art_source="custom")    # back: the url is still there
+    row = _row(db, did)
+    assert server_art.display_poster(row) == "https://example.invalid/mine.jpg"
+    assert server_art.pushed_poster(row) == "https://example.invalid/mine.jpg"
+    db.update_collection_definition(did, art_source="generated")
+    assert server_art.display_kind(_row(db, did)) == "generated"    # the collage is still there too
+
+
+def test_no_server_listing_when_nothing_follows(db, root):
+    src = FakePlex()
+    calls = []
+    real = src.collection_art_index
+    src.collection_art_index = lambda: calls.append(1) or real()
+    made = db.create_collection_definition("Made here")
+    db.record_collection_sync(made, server_source="plex", server_id="k9", members_sig="x",
+                              member_count=1)
+    server_art.refresh_following(db, src, root=root)
+    server_art.plan(db, src, root=root)
+    assert calls == []
+    did, = _adopt(db, src, ("k1", "Adopted"))
+    src.art["k1"] = ("/library/metadata/k1/thumb/1", False, JPEG_A)
+    server_art.refresh_following(db, src, root=root)
+    assert calls == [1]
+
+
+def test_the_sync_pass_shares_the_job_lock_and_reports_progress(db, root):
+    src = FakePlex()
+    src.art["k1"] = ("/library/metadata/k1/thumb/1", False, JPEG_A)
+    did, = _adopt(db, src, ("k1", "Adopted"))
+    assert server_art._channel.acquire()                          # a manual refresh is running
+    try:
+        assert server_art.refresh_following(db, src, root=root)["updated"] == 0
+        assert db.get_collection_definition(did)["server_art_url"] is None
+    finally:
+        server_art._channel.release()
+    events = []
+    server_art.set_server_art_progress_emitter(lambda name, payload: events.append(payload))
+    try:
+        assert server_art.refresh_following(db, src, root=root)["updated"] == 1
+    finally:
+        server_art.set_server_art_progress_emitter(None)
+    assert events and events[-1]["phase"] == "done" and events[-1]["running"] is False
+    assert not server_art._channel.job["running"]
+    assert [p.name for p in root.iterdir() if p.name.endswith(".tmp")] == []
+
+
+def test_deleting_a_collection_removes_its_cached_art(db, monkeypatch):
+    src = FakePlex()
+    src.art["k1"] = ("/library/metadata/k1/thumb/1", False, JPEG_A)
+    did, = _adopt(db, src, ("k1", "Adopted"))
+    server_art.apply_plan(db, src, server_art.plan(db, src)["items"])
+    gen = poster_gen.poster_path(did)
+    gen.write_bytes(JPEG_B)
+    assert server_art.server_art_path(did).is_file()
+    assert _client(db).delete(f"/api/video/collections/{did}").get_json()["ok"]
+    assert not server_art.server_art_path(did).exists() and not gen.exists()
+
+
+class CountingServer(FakePlex):
+    """A server that reports its presentation and counts every write."""
+    def __init__(self, meta=None):
+        super().__init__()
+        self.meta = meta or {}
+        self.reorders = []
+
+    def collection_meta(self, sid):
+        return dict(self.meta)
+
+    def collection_reorder(self, cid, ids):
+        self.reorders.append(cid)
+        return {"ok": True}
+
+
+def test_an_untouched_adopted_collection_never_writes_to_the_server(db):
+    from core.video.collections.sync import sync_collection
+    src = CountingServer({"sort_order": "alpha", "summary": "Kometa's words"})
+    src.art["k1"] = ("/library/metadata/k1/thumb/1", False, JPEG_A)
+    did, = _adopt(db, src, ("k1", "Studio"))
+    row = db.get_collection_definition(did)
+    assert row["sort_order"] == "alpha" and row["summary"] == "Kometa's words"   # the server's values
+
+    for _ in range(2):
+        sync_collection(db, db.get_collection_definition(did), source=src, force=True)
+    # a signature change (an old collage landing in poster_url) re-syncs: still nothing
+    db.update_collection_definition(did, poster_url=f"/api/video/collections/{did}/poster?v=1")
+    sync_collection(db, db.get_collection_definition(did), source=src)
+    assert [w for w in src.writes if w[0] in ("meta", "create", "remove", "delete")] == []
+    assert src.reorders == []
+
+    # the user changes the sort in soulsync: that field, and only it, goes over once
+    db.update_collection_definition(did, sort_order="release")
+    sync_collection(db, db.get_collection_definition(did), source=src, force=True)
+    metas = [w[2] for w in src.writes if w[0] == "meta"]
+    assert len(metas) == 1 and metas[0]["sort"] == "release"
+    assert metas[0]["summary"] is None and metas[0]["pinned"] is None and metas[0]["mode"] is None
+    assert metas[0]["poster_url"] is None and metas[0]["poster_bytes"] is None
+    sync_collection(db, db.get_collection_definition(did), source=src, force=True)
+    assert len([w for w in src.writes if w[0] == "meta"]) == 1
+
+
+def test_an_adopted_collection_from_before_the_baseline_pushes_nothing(db):
+    from core.video.collections.sync import sync_collection
+    src = CountingServer()
+    did, = _adopt(db, src, ("k1", "Old"))
+    db.set_collection_adopt_meta(did, None)                      # adopted by an older build
+    db.update_collection_definition(did, pinned=True)            # whatever it holds now
+    sync_collection(db, db.get_collection_definition(did), source=src, force=True)
+    assert [w for w in src.writes if w[0] == "meta"] == []
+    assert db.get_collection_definition(did)["adopt_meta"]       # recorded now
+
+
+def test_an_adopted_custom_order_is_never_pushed_back_unless_edited(db):
+    """A server collection in custom order: SoulSync keeps it, never re-sends it."""
+    from core.video.collections.sync import sync_collection
+    src = CountingServer({"sort_order": "custom"})
+    did, = _adopt(db, src, ("k1", "Hand ordered"))
+    assert db.get_collection_definition(did)["sort_order"] == "custom"
+    sync_collection(db, db.get_collection_definition(did), source=src, force=True)
+    assert src.reorders == [] and [w for w in src.writes if w[0] == "meta"] == []

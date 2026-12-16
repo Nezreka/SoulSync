@@ -38,7 +38,8 @@ logger = get_logger("video_api.collections")
 
 _UPDATABLE = ("name", "kind", "media_type", "definition", "poster_url", "summary",
               "sort_order", "sync_mode", "pinned", "wishlist_missing", "enabled",
-              "window_start", "window_end", "collection_mode", "art_source")
+              "window_start", "window_end", "collection_mode", "art_source",
+              "custom_poster_url")
 
 # where a collection's art comes from (core/video/collections/server_art.py);
 # "default" clears the override
@@ -131,14 +132,15 @@ def register_routes(bp):
                 window_end=_clean_md(d.get("window_end")),
                 collection_mode=(d.get("collection_mode") if d.get("collection_mode") in _MODES else None),
                 show_on_home=_placement_in(d, "show_on_home"),
-                show_in_guide=_placement_in(d, "show_in_guide"))
+                show_in_guide=_placement_in(d, "show_in_guide"),
+                custom_poster_url=d.get("custom_poster_url") or None)
             if cid is None:
                 return jsonify({"ok": False, "error": "Could not create collection"}), 500
             if d.get("art_source") in _ART_SOURCES and d.get("art_source") != "default":
                 get_video_db().update_collection_definition(cid, art_source=d["art_source"])
             # Art is default-on: a poster-less collection gets its collage
             # rendered off-request (regenerate any time from the editor).
-            if not d.get("poster_url"):
+            if not d.get("poster_url") and not d.get("custom_poster_url"):
                 _generate_posters_async([cid])
             return jsonify({"ok": True, "id": cid})
         except Exception:
@@ -188,7 +190,17 @@ def register_routes(bp):
         from core.video.collections.sync import forget_fed
         db.delete_collection_sync(cid)
         forget_fed(db, cid)
-        return jsonify({"ok": db.delete_collection_definition(cid)})
+        ok = db.delete_collection_definition(cid)
+        if ok:
+            # its cached art goes with it: the generated poster and the
+            # server poster (an id can be reused by the next collection)
+            from core.video.collections import poster_gen, server_art
+            try:
+                poster_gen.poster_path(cid).unlink(missing_ok=True)
+            except OSError:
+                logger.debug("removing the generated poster of %s failed", cid, exc_info=True)
+            server_art.forget(cid)
+        return jsonify({"ok": ok})
 
     @bp.route("/collections/<int:cid>/duplicate", methods=["POST"])
     def collections_duplicate(cid):
@@ -198,7 +210,8 @@ def register_routes(bp):
         if nid is None:
             return jsonify({"ok": False, "error": "Could not duplicate"}), 500
         copy = db.get_collection_definition(nid) or {}
-        if not copy.get("poster_url"):     # a hand-set url stays, generated art re-renders
+        if not copy.get("poster_url") and not copy.get("custom_poster_url"):
+            # a hand-set url stays, generated art re-renders
             _generate_posters_async([nid])
         return jsonify({"ok": True, "id": nid})
 
