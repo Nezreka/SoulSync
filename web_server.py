@@ -874,13 +874,32 @@ def _thumbs_job():
     return get_job()
 
 
+def _video_turn_on_chores():
+    """what a start does for the video side and a side turned on live would
+    otherwise wait a restart for (#2783): its notification secrets encrypted,
+    its repair jobs' automations seeded. both are idempotent"""
+    try:
+        from core.video.notifications import migrate_connections
+        from api.video import get_video_db
+        migrate_connections(get_video_db())
+    except Exception as e:  # noqa: BLE001
+        logger.warning("Could not encrypt video connection secrets: %s", e)
+    _seed_repair_job_automations()
+
+
+# at boot the start does both itself (the outbox start and the automation
+# handlers); this one runs each time the side comes on after that
+_video_chores = _sides.register("video", "video turn-on chores", _video_turn_on_chores, start_now=False)
+_video_chores.running = not _sides.is_off("video")
 _sides.register("video", "video live progress", _wire_video_emitters)
 _sides.register("video", "video repair worker", _start_video_repair, lambda: _video_repair().stop(),
-                alive=lambda: _video_repair().running)
+                alive=lambda: _video_repair().running, module="core.video.repair.worker")
 _sides.register("video", "skip markers", lambda: _marker_job().start(), lambda: _marker_job().stop(),
-                alive=lambda: bool(_marker_job()._thread and _marker_job()._thread.is_alive()))
+                alive=lambda: bool(_marker_job()._thread and _marker_job()._thread.is_alive()),
+                module="core.video.markers.job")
 _sides.register("video", "preview thumbnails", lambda: _thumbs_job().start(), lambda: _thumbs_job().stop(),
-                alive=lambda: bool(_thumbs_job()._thread and _thumbs_job()._thread.is_alive()))
+                alive=lambda: bool(_thumbs_job()._thread and _thumbs_job()._thread.is_alive()),
+                module="core.video.preview_thumbs_job")
 
 # Plex PIN auth requests stored in memory for polling
 _plex_pin_requests = {}
@@ -2454,6 +2473,34 @@ playlist_pipeline_progress_states = {}
 playlist_pipeline_progress_lock = threading.Lock()
 
 
+def _seed_repair_job_automations():
+    """one system automation per repair job (#1289 item 12), music and video.
+    an off video side isn't opened for this (#2783): its rows are seeded when
+    it's turned on (the video side's turn-on chores below)"""
+    if automation_engine is None:
+        return
+    try:
+        from core.automation.migrate_repair_jobs import (
+            ensure_repair_job_automations, register_job_toggle_sink)
+        register_job_toggle_sink(
+            'video_run_repair_job',
+            lambda job_id, enabled: _video_repair().set_job_config(job_id, enabled=enabled))
+        try:
+            _video_db = None
+            if not _sides.is_off("video"):
+                from api.video import get_video_db
+                _video_db = get_video_db()
+        except Exception:
+            _video_db = None
+        _mig = ensure_repair_job_automations(
+            automation_engine, get_database(), config_manager,
+            video_db=_video_db)
+        if _mig.get("created"):
+            logger.info("Seeded %d repair-job automations", _mig["created"])
+    except Exception:
+        logger.exception("Could not seed repair-job automations")
+
+
 def _register_automation_handlers():
     """Register real SoulSync action handlers with the automation engine.
 
@@ -2612,28 +2659,7 @@ def _register_automation_handlers():
     # automation engine (not the worker's staleness queue) drives scheduling.
     # Idempotent — existing rows are never clobbered.
     if automation_engine is not None:
-        try:
-            from core.automation.migrate_repair_jobs import (
-                ensure_repair_job_automations, register_job_toggle_sink)
-            from core.video.repair.worker import get_video_repair_worker
-            register_job_toggle_sink(
-                'video_run_repair_job',
-                lambda job_id, enabled: get_video_repair_worker().set_job_config(
-                    job_id, enabled=enabled))
-            # an off video side isn't opened for this (#2783); its rows
-            # are seeded on the first start after it's back on
-            try:
-                from api.video import get_video_db
-                _video_db = None if _sides.is_off("video") else get_video_db()
-            except Exception:
-                _video_db = None
-            _mig = ensure_repair_job_automations(
-                automation_engine, get_database(), config_manager,
-                video_db=_video_db)
-            if _mig.get("created"):
-                logger.info("Seeded %d repair-job automations", _mig["created"])
-        except Exception:
-            logger.exception("Could not seed repair-job automations")
+        _seed_repair_job_automations()
     else:
         logger.warning(
             "Automation engine not initialized; repair-job scheduling is disabled. "
@@ -2656,7 +2682,11 @@ def _register_automation_handlers():
     # the engine — notify still works if automations are off.
     try:
         from core.video.download_events import register_event_forwarder as _reg_fw
-        from core.video.notifications import handle_event as _notify_handle
+
+        def _notify_handle(etype, data=None):
+            # the notifications module only loads when a video event fires (#2783)
+            from core.video.notifications import handle_event
+            return handle_event(etype, data)
         _reg_fw(_notify_handle)
     except Exception:
         logger.exception("Could not wire video events -> notifications")
@@ -26749,22 +26779,15 @@ _cfg_sp(
 )
 app.register_blueprint(_bp_sp())
 
-# Video side API (isolated: reads database/video_library.db only, never music)
-from api.video import create_video_blueprint as _create_video_blueprint
-app.register_blueprint(_create_video_blueprint(), url_prefix='/api/video')
-
-# Games side API (isolated: reads database/games_library.db only, never music/video)
-from api.games import create_games_blueprint as _create_games_blueprint
-app.register_blueprint(_create_games_blueprint(), url_prefix='/api/games')
-
-# Podcasts API (isolated: public discovery, RSS parsing, episode downloads)
-from api.podcasts import create_podcasts_blueprint as _create_podcasts_blueprint
-app.register_blueprint(_create_podcasts_blueprint())
-
-# Audiobooks API (isolated: its own database file, its own download category,
-# never touches the music worker pool, wishlist or batches)
-from api.audiobooks import create_audiobooks_blueprint as _create_audiobooks_blueprint
-app.register_blueprint(_create_audiobooks_blueprint())
+# the side apis: video (/api/video, its own database), games (/api/games),
+# podcasts and audiobooks. a side that's on registers its real blueprint; one
+# that's off gets its routes as light proxies from a manifest and its code
+# isn't imported until it's turned on, live, no restart (#2783,
+# core/side_routes.py)
+from core import side_routes as _side_routes
+for _side in ("video", "games", "podcasts", "audiobooks"):
+    logger.info("side %s: %s", _side,
+                _side_routes.register_side(app, _side, off=_sides.is_off(_side)))
 
 # Sidebar weather (api/sidebar_weather.py): opt-in Open-Meteo fetch with a
 # 30-min lazy cache. Blank weather.location = feature off.
@@ -26843,7 +26866,8 @@ def _start_audiobook_monitor():
 
 
 _sides.register("audiobooks", "audiobook download monitor", _start_audiobook_monitor,
-                lambda: _audiobook_monitor().stop(), alive=lambda: _audiobook_monitor().running)
+                lambda: _audiobook_monitor().stop(), alive=lambda: _audiobook_monitor().running,
+                module="core.audiobook_download_monitor")
 
 
 # Resume video downloads at boot: without this the monitor only starts on a grab or
@@ -26868,7 +26892,8 @@ def _video_download_monitor_alive():
 
 
 _sides.register("video", "video download monitor", _start_video_download_monitor,
-                _video_download_monitor_stop, alive=_video_download_monitor_alive)
+                _video_download_monitor_stop, alive=_video_download_monitor_alive,
+                module="core.video.download_monitor")
 
 
 # Resume games downloads at boot (mirrors video download monitor).
@@ -26888,7 +26913,8 @@ def _games_download_monitor_alive():
 
 
 _sides.register("games", "games download monitor", _start_games_download_monitor,
-                _games_download_monitor_stop, alive=_games_download_monitor_alive)
+                _games_download_monitor_stop, alive=_games_download_monitor_alive,
+                module="core.games.download_monitor")
 
 
 # the video import folder's automatic pass (#2129). it checks its own setting
@@ -26910,7 +26936,8 @@ def _video_import_folder_alive():
 
 
 _sides.register("video", "video import folder", _start_video_import_folder,
-                _video_import_folder_stop, alive=_video_import_folder_alive)
+                _video_import_folder_stop, alive=_video_import_folder_alive,
+                module="core.video.import_folder")
 
 
 # the video folders, watched (core/video/folder_watch.py): with soulsync's own
@@ -26933,7 +26960,8 @@ def _video_folder_watch_alive():
 
 
 _sides.register("video", "video folder watch", _start_video_folder_watch,
-                _video_folder_watch_stop, alive=_video_folder_watch_alive)
+                _video_folder_watch_stop, alive=_video_folder_watch_alive,
+                module="core.video.folder_watch")
 
 
 # chapter pictures (core/player/chapter_thumbs.py): a picture per chapter for
@@ -26956,7 +26984,7 @@ if 'pytest' not in _sys.modules and os.environ.get('SOULSYNC_NO_LIBRARY_BACKGROU
         return bool(w is not None and w.running)
 
     _sides.register("video", "chapter pictures", _start_chapter_thumbs, _chapter_thumbs_stop,
-                    alive=_chapter_thumbs_alive)
+                    alive=_chapter_thumbs_alive, module="core.player.chapter_thumbs")
 
 # Library Manager v2 — the UI-facing API mounted on /api/library/v2/*.
 # NOT opt-in: the cutover happened, lib2_* is the maintained catalogue, and
@@ -28412,7 +28440,8 @@ def start_runtime_services():
                 from core.readmeabook.sync import is_running
                 return is_running()
 
-            _sides.register("audiobooks", "readmeabook poller", _rmab_poller, _rmab_stop, alive=_rmab_alive)
+            _sides.register("audiobooks", "readmeabook poller", _rmab_poller, _rmab_stop, alive=_rmab_alive,
+                            module="core.readmeabook.sync")
         except Exception as _rmab_err:
             logger.warning("readmeabook poller failed to start: %s", _rmab_err)
 

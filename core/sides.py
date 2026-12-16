@@ -103,6 +103,9 @@ class Worker:
     # asks the worker itself whether it runs; without it the last start or
     # stop is taken at its word
     alive: Optional[Callable[[], bool]] = None
+    # the module the worker lives in: not imported means not running, and
+    # asking must not import it (an off side stays unloaded, #2783)
+    module: Optional[str] = None
     running: bool = False
     error: str = ""
     extra: Dict[str, Any] = field(default_factory=dict)
@@ -115,6 +118,11 @@ _applied: Dict[str, bool] = {}     # side -> was off at the last apply
 def _is_running(w: Worker) -> bool:
     if w.alive is None:
         return w.running
+    if w.module is not None:
+        import sys
+        if w.module not in sys.modules:
+            w.running = False
+            return False
     try:
         w.running = bool(w.alive())
     except Exception:  # noqa: BLE001 - can't tell: keep what we knew
@@ -152,13 +160,13 @@ def _stop(w: Worker) -> None:
 
 def register(side: str, name: str, start: Callable[[], Any],
              stop: Optional[Callable[[], Any]] = None, *, alive: Optional[Callable[[], bool]] = None,
-             start_now: bool = True) -> Worker:
+             module: Optional[str] = None, start_now: bool = True) -> Worker:
     """a worker of ``side``. ``start_now`` starts it at once when the side is
     on (the boot path); off, it waits for the side to come on. ``start`` does
     its own imports, so an off side never loads them."""
     if side not in SIDES:
         raise ValueError(f"{side} isn't a side that can be off")
-    w = Worker(side, name, start, stop, alive)
+    w = Worker(side, name, start, stop, alive, module)
     with _lock:
         _workers[:] = [x for x in _workers if x.name != name]
         _workers.append(w)
@@ -310,6 +318,20 @@ def refuse(method: str, path: str) -> Optional[Dict[str, Any]]:
     }
 
 
+class lazy_module:
+    """a module that is imported on first use, not when this line runs: a
+    side's module named at the top of a shared file (an automation handler,
+    an api the music side registers) stays unloaded while that side is off
+    (#2783)."""
+
+    def __init__(self, name: str):
+        self.__dict__["_name"] = name
+
+    def __getattr__(self, attr: str):
+        import importlib
+        return getattr(importlib.import_module(self.__dict__["_name"]), attr)
+
+
 def _reset_for_tests() -> None:
     global _reconciler
     stop_reconciler()
@@ -323,4 +345,4 @@ def _reset_for_tests() -> None:
 
 __all__ = ["SIDES", "LABELS", "set_check", "forget", "is_off", "is_on", "off_sides", "register",
            "workers", "apply", "changed", "start_reconciler", "stop_reconciler", "stop_all", "state",
-           "side_for_path", "refuse"]
+           "side_for_path", "refuse", "lazy_module"]

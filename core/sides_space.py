@@ -133,7 +133,7 @@ def plan(side: str) -> Dict[str, Any]:
         files = _db_files(_video_db_path())
         items.append(_item("database", "Video library database",
                            "Your video library, skip markers, video settings, wishlist and requests. "
-                           "A backup is made first; restore it from Movies & TV settings > Backups.",
+                           "A backup is made first and kept for good; restore it from Backups on the video Tools page.",
                            sum(_size(p) for p in files), "database", default=False, exists=bool(files)))
     elif side == "games":
         files = _db_files(_games_db_path())
@@ -168,11 +168,14 @@ def _remove_tree(path: Path) -> int:
     return size
 
 
+FREE_UP_REASON = "before Free up space"
+
+
 def _backup(db_path: str) -> str:
-    """a verified backup in the backups folder, or raise. never deletes
-    anything else: no rotation here, so this one can't push out an older one
-    and nothing older pushes this one out before it's made."""
-    from core.db_integrity import backup_lock, new_backup_path, room_for, safe_backup
+    """a verified backup in the backups folder, kept for good, or raise. never
+    deletes anything else: no rotation here, and the backup is pinned so no
+    scheduled rotation removes it later (core.db_integrity.pin_backup)."""
+    from core.db_integrity import backup_lock, new_backup_path, pin_backup, room_for, safe_backup
     dest = new_backup_path(db_path, datetime.now().strftime("%Y%m%d_%H%M%S"))
     short = room_for(dest, os.path.getsize(db_path))
     if short:
@@ -185,6 +188,7 @@ def _backup(db_path: str) -> str:
         backup_lock.release()
     if not os.path.exists(dest) or os.path.getsize(dest) <= 0:
         raise RuntimeError("the backup wasn't written")
+    pin_backup(dest, FREE_UP_REASON, database=os.path.basename(db_path))
     return dest
 
 
@@ -197,10 +201,26 @@ def _remove_db(db_path: str, *, before: Optional[Callable[[], None]] = None,
     backup = _backup(db_path)
     if before is not None:
         before()
+    # a connection nobody uses any more can still be waiting for the cycle
+    # collector, and on windows an open handle refuses the delete: collect
+    # first, and give a virus scanner's quick look a moment
+    import gc
+    import time
+    gc.collect()
     removed = 0
     try:
         for p in files:
-            p.unlink()
+            for attempt in range(5):
+                try:
+                    p.unlink()
+                    break
+                except FileNotFoundError:
+                    break
+                except PermissionError:
+                    if attempt == 4:
+                        raise
+                    gc.collect()
+                    time.sleep(0.2)
             removed += 1
     except OSError as e:
         raise RuntimeError(
@@ -291,4 +311,86 @@ def free_up(side: str, items: List[str], *, side_is_off: Callable[[str], bool]) 
     return out
 
 
-__all__ = ["plan", "free_up"]
+# ── getting a removed database back ──────────────────────────────────────────
+
+# the sides whose database a restore here swaps in. video has its own staged
+# restore on its Backups page (core/video/backup_restore.py)
+_RESTORE_DB = {"games": _games_db_path, "audiobooks": _audiobook_db_path}
+
+
+def kept_backups(side: str) -> List[Dict[str, Any]]:
+    """the backups Free up space made of this side's database, newest first"""
+    if side not in _RESTORE_DB:
+        return []
+    from core.db_integrity import backup_pin, list_backups
+    out = []
+    for path in list_backups(_RESTORE_DB[side]()):
+        pin = backup_pin(path)
+        if not pin or pin.get("reason") != FREE_UP_REASON:
+            continue
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        made = datetime.fromtimestamp(st.st_mtime)
+        out.append({"name": os.path.basename(path), "size_bytes": st.st_size,
+                    "created_at": made.isoformat(timespec="seconds"),
+                    "label": f"{FREE_UP_REASON}, {made:%b} {made.day} {made.year}"})
+    out.sort(key=lambda b: b["name"], reverse=True)
+    return out
+
+
+def restore(side: str, name: str, *, side_is_off: Callable[[str], bool]) -> Dict[str, Any]:
+    """put a kept backup back as the side's database, now, no restart. only
+    while the side is off: nothing of it runs, so nothing holds the file.
+    what's there now is set aside (``<db>.pre-restore_<stamp>``), never
+    deleted, and comes back if the swap fails. the backup stays kept."""
+    if side not in _RESTORE_DB:
+        raise ValueError(f"{side} has no database to restore here")
+    if not side_is_off(side):
+        raise PermissionError("Turn the side off first, then restore, then turn it back on.")
+    wanted = os.path.basename(str(name or ""))
+    if wanted not in {b["name"] for b in kept_backups(side)}:
+        raise ValueError("No such backup from Free up space.")
+    from core.db_integrity import backup_is_healthy, find_backup
+    db_path = _RESTORE_DB[side]()
+    src = find_backup(db_path, wanted)
+    if not src or not backup_is_healthy(src):
+        raise RuntimeError("That backup failed its integrity check, so nothing was changed.")
+    if side == "audiobooks":
+        _audiobook_db_close()
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    aside = f"{db_path}.pre-restore_{stamp}"
+    moved: List[str] = []
+    tmp = db_path + ".restoring"
+    try:
+        import gc
+        gc.collect()
+        for suffix in ("", "-wal", "-shm"):
+            if os.path.exists(db_path + suffix):
+                os.replace(db_path + suffix, aside + suffix)
+                moved.append(suffix)
+        shutil.copy2(src, tmp)
+        os.replace(tmp, db_path)
+    except Exception as e:
+        for suffix in moved:
+            try:
+                os.replace(aside + suffix, db_path + suffix)
+            except OSError:
+                logger.error("restore: couldn't put %s%s back from %s", db_path, suffix, aside)
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise RuntimeError(f"The restore didn't finish, the database is as it was. ({e})") from e
+    if side == "games":
+        _games_db_reset()   # opens it and runs any newer schema steps
+    try:
+        from core.backup_companions import _prune_pre_restore
+        _prune_pre_restore(db_path)
+    except Exception:  # noqa: BLE001 - an extra set-aside copy is harmless
+        logger.debug("pre-restore prune failed", exc_info=True)
+    logger.warning("restored %s from %s (the one before is %s)", db_path, wanted,
+                   os.path.basename(aside) if moved else "none")
+    return {"restored": wanted, "set_aside": os.path.basename(aside) if moved else None}
+
+
+__all__ = ["plan", "free_up", "kept_backups", "restore", "FREE_UP_REASON"]

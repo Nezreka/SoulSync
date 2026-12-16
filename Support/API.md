@@ -2707,7 +2707,11 @@ and answers with the same shape as `GET`. Admins also get `background`: for `pod
 
 #### Free up space: `GET` / `POST /api/sides/<side>/space` (admin only)
 
-`GET` lists what a side takes up: `items` (`id`, `label`, `detail`, `bytes`, `kind` `cache` or `database`, and `default`, never true for a database), `total_bytes`, `note`, and whether the side is `off`. `POST {"items": ["chapter_pictures", "database"]}` removes them, only while the side is off (`409` otherwise). A database is backed up first (verified, in the backup folder) and stays if the backup fails. Answers `freed_bytes`, `removed`, `backups` (file names) and `errors`. Media files are never touched. Items: video `chapter_pictures`, `preview_thumbnails` (only the ones in SoulSync's own folder), `database`; games `database` (with its box art); audiobooks `database`; podcasts none.
+`GET` lists what a side takes up: `items` (`id`, `label`, `detail`, `bytes`, `kind` `cache` or `database`, and `default`, never true for a database), `total_bytes`, `note`, and whether the side is `off`. `POST {"items": ["chapter_pictures", "database"]}` removes them, only while the side is off (`409` otherwise). A database is backed up first (verified, in the backup folder) and stays if the backup fails. Answers `freed_bytes`, `removed`, `backups` (file names) and `errors`. Media files are never touched. Each such backup is pinned (a `<backup>.keep.json` beside it): rotation never removes it, and the video backups list (`GET /api/video/backups`) marks it `pinned` with a `label` like `before Free up space, Dec 15 2026`.
+
+`GET /api/sides/<side>/backups` (admin) lists the kept backups of the games or audiobooks database (`name`, `label`, `size_bytes`, `created_at`). `POST /api/sides/<side>/backups/restore {"name": "..."}` swaps one in right away, only while the side is off (`409` otherwise); the current file is set aside as `<db>.pre-restore_<stamp>`, never deleted.
+
+While a side is off its api answers from a stand-in and its code isn't loaded: a few shared reads (the video downloads list, job statuses, issue and request counts, wishlist and watchlist counts, automation blocks) give the usual shape, empty, with `side_off`; other reads get `404` and anything else `409`. Items: video `chapter_pictures`, `preview_thumbnails` (only the ones in SoulSync's own folder), `database`; games `database` (with its box art); audiobooks `database`; podcasts none.
 
 ---
 

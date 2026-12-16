@@ -263,7 +263,6 @@ def ensure_repair_job_automations(engine, database, config_manager,
     worker toggles so scheduled jobs honor the Tools master switches.
     """
     from core.repair_jobs import get_all_jobs as get_music_jobs
-    from core.video.repair import get_all_jobs as get_video_jobs
 
     created, skipped = 0, 0
 
@@ -296,8 +295,13 @@ def ensure_repair_job_automations(engine, database, config_manager,
     # (jobs dict, config prefix, action type, is_video)
     sources = [
         (get_music_jobs(), "repair.jobs", "run_repair_job", False),
-        (get_video_jobs(), "video_repair.jobs", "video_run_repair_job", True),
     ]
+    # the video jobs only with the video database to read them from: a video
+    # side that's off (#2783) isn't loaded for this, and its rows are seeded
+    # when it's turned on, from its own settings
+    if video_db is not None:
+        from core.video.repair import get_all_jobs as get_video_jobs
+        sources.append((get_video_jobs(), "video_repair.jobs", "video_run_repair_job", True))
 
     try:
         _retire_renamed_job_rows(engine, database, profile_id, sources[0][0])

@@ -1141,7 +1141,11 @@ class AutomationEngine:
                         return
                 except (ValueError, TypeError):
                     pass
-            # Check the stamp age via the video DB
+            # Check the stamp age via the video DB (never opened for a
+            # video side that's off, #2783: its automations don't run)
+            from core import sides
+            if sides.is_off("video"):
+                return
             try:
                 from api.video import get_video_db
                 freshness = get_video_db().calendar_schedule_freshness()

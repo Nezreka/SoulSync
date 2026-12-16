@@ -572,7 +572,11 @@ export function VideoBackupsCard() {
           list.backups.map((backup) => (
             <div className="vbk-row" key={backup.name}>
               <span className="vbk-name">
-                {(backup.created_at || '').replace('T', ' ')} · {backupSizeLabel(backup.size_bytes)}
+                {backup.pinned && backup.label
+                  ? `${backup.label[0].toUpperCase()}${backup.label.slice(1)}`
+                  : (backup.created_at || '').replace('T', ' ')}{' '}
+                · {backupSizeLabel(backup.size_bytes)}
+                {backup.pinned ? ' · kept' : ''}
               </span>
               <a
                 className="vbk-btn"

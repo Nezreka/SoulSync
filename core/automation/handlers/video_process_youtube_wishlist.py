@@ -25,7 +25,9 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, Iterable, List, Optional
 
 from core.automation.deps import AutomationDeps
-from core.video.wishlist_backoff import retry_delay_hours
+from core.sides import lazy_module
+
+_backoff = lazy_module("core.video.wishlist_backoff")   # when it runs (#2783)
 from utils.logging_config import get_logger
 
 logger = get_logger("automation.video_process_youtube_wishlist")
@@ -72,7 +74,7 @@ def _retry_verdict(state: Optional[Dict[str, Any]], max_fail: int, policy: str =
         return "waiting"
     if strikes < max_fail:
         return "go"
-    wait = retry_delay_hours(strikes)
+    wait = _backoff.retry_delay_hours(strikes)
     since = state.get("hours_since_last")
     if since is None or float(since) >= wait:
         return "go"

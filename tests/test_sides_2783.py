@@ -333,3 +333,22 @@ def test_the_video_gate_follows_the_side():
         assert not background_gate.paused()
     finally:
         background_gate.set_check(saved)
+
+
+def test_asking_if_a_worker_runs_never_imports_its_module():
+    """an off side's worker module isn't loaded: asking whether it runs must
+    not load it either (a games monitor got imported by the reconcile)"""
+    import sys
+    asked = []
+
+    def alive():
+        asked.append(1)
+        import importlib
+        importlib.import_module("json")   # stands in for the worker's module
+        return True
+    _off("games")
+    sides.register("games", "g", lambda: None, lambda: None, alive=alive,
+                   module="core.games.not_a_module_2783")
+    assert "core.games.not_a_module_2783" not in sys.modules
+    sides.apply()
+    assert asked == [] and sides.state()["games"]["workers"][0]["running"] is False

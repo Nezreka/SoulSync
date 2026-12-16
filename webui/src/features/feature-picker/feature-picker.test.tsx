@@ -370,6 +370,57 @@ describe('pausing what nobody uses (admins)', () => {
     }
   });
 
+  it('puts back a kept games backup from the card (#2783)', async () => {
+    const restores: unknown[] = [];
+    server.use(
+      http.get('*/api/profiles/me/features', () =>
+        HttpResponse.json({
+          ...payload(['podcasts']),
+          background: { podcasts: { paused: true, everyone_hid: true, off: true } },
+        }),
+      ),
+      http.get('*/api/sides/podcasts/backups', () =>
+        HttpResponse.json({ success: true, backups: [] }),
+      ),
+    );
+    await openPicker();
+    await screen.findByRole('button', { name: 'Free up space' });
+    // podcasts restore nothing here: no list, no button
+    expect(screen.queryByRole('button', { name: 'Restore' })).toBeNull();
+    server.use(
+      http.get('*/api/sides/games/backups', () =>
+        HttpResponse.json({
+          success: true,
+          backups: [
+            {
+              name: 'games_library.db.backup_20261215_120000',
+              label: 'before Free up space, Dec 15 2026',
+              size_bytes: 2048,
+              created_at: '2026-12-15T12:00:00',
+            },
+          ],
+        }),
+      ),
+      http.post('*/api/sides/games/backups/restore', async ({ request }) => {
+        restores.push(await request.json());
+        return HttpResponse.json({ success: true, restored: 'x' });
+      }),
+    );
+    (window as { showConfirmDialog?: unknown }).showConfirmDialog = async () => true;
+    try {
+      const { KeptBackups } = await import('./free-up-space');
+      render(<KeptBackups side="games" label="Games" />);
+      await screen.findByText(/Before Free up space, Dec 15 2026/);
+      fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+      await waitFor(() =>
+        expect(restores).toEqual([{ name: 'games_library.db.backup_20261215_120000' }]),
+      );
+      await screen.findByText(/Restored. Turn Games back on/);
+    } finally {
+      delete (window as { showConfirmDialog?: unknown }).showConfirmDialog;
+    }
+  });
+
   it('no free up space while the side still runs', async () => {
     adminServer(true);
     await openPicker();

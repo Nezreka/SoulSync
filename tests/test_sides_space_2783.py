@@ -5,6 +5,7 @@ soulsync didn't make stay, and that it refuses while the side is on."""
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -22,7 +23,7 @@ def video_side(tmp_path, monkeypatch):
     monkeypatch.setenv("SOULSYNC_IMAGE_CACHE_DIR", str(cache))
     from database.video_database import VideoDatabase
     VideoDatabase(str(db_path))
-    with sqlite3.connect(str(db_path)) as conn:
+    with closing(sqlite3.connect(str(db_path))) as conn, conn:
         conn.execute("INSERT INTO movies (title) VALUES ('Heat')")
         conn.execute("INSERT INTO video_settings (key, value) VALUES ('movies_path', '/media/movies')")
     chapters = cache / "chapters" / "ab" / "abcdef"
@@ -77,7 +78,7 @@ def test_caches_go_and_media_and_strangers_files_stay(video_side):
     assert (video_side["media"] / "Heat (1995).mkv").stat().st_size == 1000
     assert (video_side["media"] / "Heat (1995).trickplay" / "320 - 10x10" / "0.jpg").exists()
     # the database wasn't asked for
-    with sqlite3.connect(str(video_side["db"])) as conn:
+    with closing(sqlite3.connect(str(video_side["db"]))) as conn, conn:
         assert conn.execute("SELECT COUNT(*) FROM movies").fetchone()[0] == 1
 
 
@@ -87,12 +88,12 @@ def test_the_database_goes_only_after_a_backup_and_comes_back_empty(video_side):
     backup = video_side["db"].parent / r["backups"][0]
     assert backup.exists()
     # the backup holds what was there, and it's in the list the Backups page restores from
-    with sqlite3.connect(str(backup)) as conn:
+    with closing(sqlite3.connect(str(backup))) as conn, conn:
         assert conn.execute("SELECT title FROM movies").fetchall() == [("Heat",)]
     from core.video.backup_restore import list_backups
     assert r["backups"][0] in [b["name"] for b in list_backups()]
     # an empty library in its place: reads get nothing, not an error
-    with sqlite3.connect(str(video_side["db"])) as conn:
+    with closing(sqlite3.connect(str(video_side["db"]))) as conn, conn:
         assert conn.execute("SELECT COUNT(*) FROM movies").fetchone()[0] == 0
         assert conn.execute("SELECT COUNT(*) FROM video_settings WHERE key = 'movies_path'").fetchone()[0] == 0
     assert (video_side["media"] / "Heat (1995).mkv").exists()
@@ -104,7 +105,7 @@ def test_a_failed_backup_keeps_the_database(video_side, monkeypatch):
     monkeypatch.setattr("core.db_integrity.safe_backup", broken)
     r = sides_space.free_up("video", ["database"], side_is_off=lambda s: True)
     assert r["removed"] == [] and "disk full" in r["errors"][0]["error"]
-    with sqlite3.connect(str(video_side["db"])) as conn:
+    with closing(sqlite3.connect(str(video_side["db"]))) as conn, conn:
         assert conn.execute("SELECT COUNT(*) FROM movies").fetchone()[0] == 1
 
 
@@ -113,7 +114,7 @@ def test_audiobooks_database_goes_after_a_backup_and_isnt_made_again(tmp_path, m
     monkeypatch.setenv("AUDIOBOOK_DATABASE_PATH", str(path))
     from core import audiobook_database
     monkeypatch.setattr(audiobook_database, "_default_db", None)
-    with sqlite3.connect(str(path)) as conn:
+    with closing(sqlite3.connect(str(path))) as conn, conn:
         conn.execute("CREATE TABLE books (title TEXT)")
         conn.execute("INSERT INTO books VALUES ('Dune')")
     r = sides_space.free_up("audiobooks", ["database"], side_is_off=lambda s: True)
@@ -141,10 +142,121 @@ def test_games_database_and_art_go_and_saves_stay(tmp_path, monkeypatch):
     assert not art.exists()
     assert (saves / "zelda.srm").exists()
     assert path.exists()   # an empty one, so the games pages read nothing
-    with sqlite3.connect(str(path)) as conn:
+    with closing(sqlite3.connect(str(path))) as conn, conn:
         assert conn.execute("SELECT COUNT(*) FROM games").fetchone()[0] == 0
 
 
 def test_music_has_no_space_to_free():
     with pytest.raises(ValueError):
         sides_space.plan("music")
+
+
+# ── the backup is kept for good, and comes back with one button ──────────────
+
+def _make_backups(db_path, n, stamp_base=20260101):
+    """n ordinary rolling backups of db_path, oldest first"""
+    import shutil
+    out = []
+    for i in range(n):
+        dest = f"{db_path}.backup_{stamp_base + i}_120000"
+        shutil.copy2(str(db_path), dest)
+        out.append(dest)
+    return out
+
+
+def test_rotation_never_removes_the_backup_free_up_made(video_side):
+    from core.db_integrity import backup_pin, list_backups, rotate_backups
+    r = sides_space.free_up("video", ["database"], side_is_off=lambda s: True)
+    kept = str(video_side["db"].parent / r["backups"][0])
+    assert backup_pin(kept)["reason"] == "before Free up space"
+    # months of scheduled backups later: newer ones, rotated to keep 2
+    _make_backups(video_side["db"], 6, stamp_base=20990101)
+    rotate_backups(str(video_side["db"]), 2)
+    left = list_backups(str(video_side["db"]))
+    assert kept in left
+    # it isn't counted either: the newest two rolling ones are still there
+    assert len([p for p in left if backup_pin(p) is None]) == 2
+    # the video Backups page shows it for what it is
+    from core.video.backup_restore import list_backups as page
+    row = next(b for b in page() if b["name"] == r["backups"][0])
+    assert row["pinned"] is True and row["label"].startswith("before Free up space, ")
+
+
+def test_a_hand_deleted_kept_backup_takes_its_marker_along(video_side):
+    from core.db_integrity import remove_backup
+    r = sides_space.free_up("video", ["database"], side_is_off=lambda s: True)
+    kept = str(video_side["db"].parent / r["backups"][0])
+    remove_backup(kept)
+    import os
+    assert not os.path.exists(kept + ".keep.json")
+
+
+@pytest.fixture
+def games_side(tmp_path, monkeypatch):
+    path = tmp_path / "games_library.db"
+    monkeypatch.setenv("GAMES_DATABASE_PATH", str(path))
+    monkeypatch.setenv("GAMES_ART_CACHE_DIR", str(tmp_path / "art"))
+    from database.games_database import GamesDatabase
+    GamesDatabase(str(path))
+    with closing(sqlite3.connect(str(path))) as conn, conn:
+        conn.execute("INSERT INTO game_settings (key, value) VALUES ('saves_folder', '/saves')")
+    return path
+
+
+def test_games_restore_puts_the_backup_back_with_no_restart(games_side):
+    r = sides_space.free_up("games", ["database"], side_is_off=lambda s: True)
+    with closing(sqlite3.connect(str(games_side))) as conn, conn:
+        assert conn.execute("SELECT COUNT(*) FROM game_settings WHERE key='saves_folder'").fetchone()[0] == 0
+    kept = sides_space.kept_backups("games")
+    assert [b["name"] for b in kept] == r["backups"]
+    assert kept[0]["label"].startswith("before Free up space, ")
+    out = sides_space.restore("games", kept[0]["name"], side_is_off=lambda s: True)
+    assert out["restored"] == kept[0]["name"] and out["set_aside"]
+    with closing(sqlite3.connect(str(games_side))) as conn, conn:
+        assert conn.execute("SELECT value FROM game_settings WHERE key='saves_folder'").fetchone()[0] == "/saves"
+    # the empty one it replaced is set aside, and the backup is still kept
+    assert (games_side.parent / out["set_aside"]).exists()
+    assert [b["name"] for b in sides_space.kept_backups("games")] == r["backups"]
+
+
+def test_restore_refuses_while_on_and_unknown_names(games_side):
+    sides_space.free_up("games", ["database"], side_is_off=lambda s: True)
+    name = sides_space.kept_backups("games")[0]["name"]
+    with pytest.raises(PermissionError):
+        sides_space.restore("games", name, side_is_off=lambda s: False)
+    with pytest.raises(ValueError):
+        sides_space.restore("games", "../../music_library.db", side_is_off=lambda s: True)
+    with pytest.raises(ValueError):
+        sides_space.restore("video", name, side_is_off=lambda s: True)
+
+
+def test_a_failed_swap_leaves_the_database_as_it_was(games_side, monkeypatch):
+    sides_space.free_up("games", ["database"], side_is_off=lambda s: True)
+    name = sides_space.kept_backups("games")[0]["name"]
+    with closing(sqlite3.connect(str(games_side))) as conn, conn:
+        conn.execute("INSERT INTO game_settings (key, value) VALUES ('marker', 'now')")
+
+    def broken(src, dst):
+        raise OSError("disk full")
+    monkeypatch.setattr(sides_space.shutil, "copy2", broken)
+    with pytest.raises(RuntimeError):
+        sides_space.restore("games", name, side_is_off=lambda s: True)
+    with closing(sqlite3.connect(str(games_side))) as conn, conn:
+        assert conn.execute("SELECT value FROM game_settings WHERE key='marker'").fetchone()[0] == "now"
+
+
+def test_audiobooks_restore_brings_the_file_back(tmp_path, monkeypatch):
+    path = tmp_path / "audiobooks.db"
+    monkeypatch.setenv("AUDIOBOOK_DATABASE_PATH", str(path))
+    from core import audiobook_database
+    monkeypatch.setattr(audiobook_database, "_default_db", None)
+    with closing(sqlite3.connect(str(path))) as conn, conn:
+        conn.execute("CREATE TABLE books (title TEXT)")
+        conn.execute("INSERT INTO books VALUES ('Dune')")
+    sides_space.free_up("audiobooks", ["database"], side_is_off=lambda s: True)
+    assert not path.exists()
+    name = sides_space.kept_backups("audiobooks")[0]["name"]
+    out = sides_space.restore("audiobooks", name, side_is_off=lambda s: True)
+    assert out["set_aside"] is None
+    with closing(sqlite3.connect(str(path))) as conn, conn:
+        assert conn.execute("SELECT title FROM books").fetchall() == [("Dune",)]

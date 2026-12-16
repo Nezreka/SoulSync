@@ -6,7 +6,7 @@
  * SoulSync confirm before anything goes.
  */
 
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import styles from './feature-picker.module.css';
 
@@ -37,6 +37,12 @@ type ConfirmFn = (opts: {
   destructive?: boolean;
 }) => Promise<boolean>;
 
+/** a, b and c */
+export function listWords(words: string[]): string {
+  if (words.length < 2) return words.join('');
+  return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+}
+
 export function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
   const units = ['KB', 'MB', 'GB', 'TB'];
@@ -53,6 +59,101 @@ async function ask(opts: Parameters<ConfirmFn>[0]): Promise<boolean> {
   const confirm = (window as { showConfirmDialog?: ConfirmFn }).showConfirmDialog;
   if (typeof confirm === 'function') return confirm(opts);
   return window.confirm(`${opts.title}\n\n${opts.message}`);
+}
+
+type KeptBackup = { name: string; label: string; size_bytes: number; created_at: string };
+
+/** the sides whose kept backup this card can put back (video restores from
+ *  its own Backups page) */
+const RESTORES_HERE = ['games', 'audiobooks'];
+
+/** the backups Free up space kept of this side's database, each with a
+ *  Restore: the side is off, so nothing holds the file and it swaps now */
+export function KeptBackups({ side, label }: { side: string; label: string }) {
+  const [backups, setBackups] = useState<KeptBackup[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/sides/${side}/backups`, {
+        headers: { Accept: 'application/json' },
+      });
+      const body = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        backups?: KeptBackup[];
+      } | null;
+      setBackups(res.ok && body?.success ? (body.backups ?? []) : []);
+    } catch {
+      setBackups([]);
+    }
+  }, [side]);
+
+  useEffect(() => {
+    if (RESTORES_HERE.includes(side)) void load();
+  }, [side, load]);
+
+  const restore = async (b: KeptBackup) => {
+    const ok = await ask({
+      title: `Restore ${label}?`,
+      message:
+        `This puts back the database from ${b.label}. What's there now is set aside, not deleted. ` +
+        'Turn the side back on afterwards.',
+      confirmText: 'Restore',
+      cancelText: 'Cancel',
+    });
+    if (!ok) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const res = await fetch(`/api/sides/${side}/backups/restore`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ name: b.name }),
+      });
+      const body = (await res.json().catch(() => null)) as {
+        success?: boolean;
+        error?: string;
+      } | null;
+      setMessage(
+        res.ok && body?.success
+          ? `Restored. Turn ${label} back on to use it.`
+          : (body?.error ?? "That didn't work. Try again in a moment."),
+      );
+    } catch {
+      setMessage("That didn't work. Check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!backups?.length && !message) return null;
+  return (
+    <div className={styles.space} role="group" aria-label={`Kept backups of ${label}`}>
+      {(backups ?? []).map((b) => (
+        <div key={b.name} className={styles.spaceItem}>
+          <span className={styles.subText}>
+            {b.label[0].toUpperCase() + b.label.slice(1)}{' '}
+            <span className={styles.spaceSize}>{formatBytes(b.size_bytes)}</span>
+            <span className={styles.rowDesc}>Kept for good, never rotated out.</span>
+          </span>
+          <button
+            type="button"
+            className={styles.reset}
+            onClick={() => void restore(b)}
+            disabled={busy}
+          >
+            Restore
+          </button>
+        </div>
+      ))}
+      {message ? (
+        <span className={styles.rowDesc} role="status">
+          {message}
+        </span>
+      ) : null}
+    </div>
+  );
 }
 
 export function FreeUpSpace({ side, label }: { side: string; label: string }) {
@@ -90,8 +191,10 @@ export function FreeUpSpace({ side, label }: { side: string; label: string }) {
     const ok = await ask({
       title: `Free up ${formatBytes(total)} from ${label}?`,
       message:
-        `This removes ${items.map((i) => i.label.toLowerCase()).join(', ')}. ` +
-        (db ? 'A backup of the database is made first, and nothing is removed if it fails. ' : '') +
+        `This removes ${listWords(items.map((i) => i.label.toLowerCase()))}. ` +
+        (db
+          ? 'A backup of the database is made first and kept for good, and nothing is removed if it fails. '
+          : '') +
         'Your own files are never touched. Turning it back on starts it fresh: rescan to get the library back' +
         (db ? ', or restore the backup.' : '.'),
       confirmText: 'Free up space',
@@ -127,16 +230,25 @@ export function FreeUpSpace({ side, label }: { side: string; label: string }) {
 
   if (!plan) {
     return (
-      <div className={styles.space}>
-        <button type="button" className={styles.reset} onClick={() => void load()} disabled={busy}>
-          Free up space
-        </button>
-        {message ? (
-          <span className={styles.rowDesc} role="status">
-            {message}
-          </span>
-        ) : null}
-      </div>
+      <>
+        <div className={styles.space}>
+          <button
+            type="button"
+            className={styles.reset}
+            onClick={() => void load()}
+            disabled={busy}
+          >
+            Free up space
+          </button>
+          {message ? (
+            <span className={styles.rowDesc} role="status">
+              {message}
+            </span>
+          ) : null}
+        </div>
+        {/* a freed database's backup shows here once there is one */}
+        <KeptBackups key={message} side={side} label={label} />
+      </>
     );
   }
 

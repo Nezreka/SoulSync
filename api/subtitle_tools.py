@@ -7,7 +7,12 @@ from flask import Blueprint, jsonify, request
 from core.connect.device_access import device_playback
 from core.permissions import requires_any
 from core.profile_context import admin_only
-from core.video.subtitles import autosync, sync_preview, translate
+from core.sides import lazy_module
+
+# the video side's, loaded on the first call (#2783)
+autosync = lazy_module("core.video.subtitles.autosync")
+sync_preview = lazy_module("core.video.subtitles.sync_preview")
+translate = lazy_module("core.video.subtitles.translate")
 
 bp = Blueprint("subtitle_tools_api", __name__)
 VIEWER_SECTIONS = ("movies.access", "tv.access")

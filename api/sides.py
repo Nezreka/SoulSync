@@ -93,6 +93,42 @@ def create_blueprint() -> Blueprint:
             logger.debug("audit failed", exc_info=True)
         return jsonify({"success": not result["errors"], **result})
 
+    @bp.route("/api/sides/<side>/backups", methods=["GET"])
+    @admin_only
+    def side_kept_backups(side):
+        """the backups Free up space kept of this side's database"""
+        bad = _side_or_404(side)
+        if bad:
+            return bad
+        from core import sides_space
+        return jsonify({"success": True, "off": sides.is_off(side),
+                        "backups": sides_space.kept_backups(side)})
+
+    @bp.route("/api/sides/<side>/backups/restore", methods=["POST"])
+    @admin_only
+    def side_restore_backup(side):
+        """{name}: put that backup back, now, while the side is off"""
+        bad = _side_or_404(side)
+        if bad:
+            return bad
+        name = (request.get_json(silent=True) or {}).get("name")
+        sides.forget()
+        from core import sides_space
+        try:
+            result = sides_space.restore(side, name, side_is_off=sides.is_off)
+        except PermissionError as e:
+            return jsonify({"success": False, "error": str(e)}), 409
+        except ValueError as e:
+            return jsonify({"success": False, "error": str(e)}), 400
+        except Exception as e:  # noqa: BLE001
+            logger.error("restore for %s failed: %s", side, e)
+            return jsonify({"success": False, "error": str(e)}), 500
+        try:
+            _audit("side_backup_restored", f"{side}: {result['restored']}")
+        except Exception:  # noqa: BLE001
+            logger.debug("audit failed", exc_info=True)
+        return jsonify({"success": True, **result})
+
     return bp
 
 
