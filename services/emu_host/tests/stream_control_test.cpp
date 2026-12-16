@@ -199,30 +199,62 @@ static void rate_round_trip_needs_two_rising_reports() {
     CHECK(q.target() == 6800);
 }
 
-// a 400 kbps mobile link: the queue stands full at ~300 ms, flat, and the
-// receiver gets ~380 kbps. cut to what got through, down in a few seconds
+// a 6 Mbps link under an 8 Mbps stream: the queue stands full at ~300 ms,
+// flat, and the receiver gets ~5.9 Mbps (most of what was sent). cut to
+// what got through, in a few seconds
 static void rate_standing_queue_cuts_to_what_got_through() {
     RateController r(8000);
     double now = 0;
     for (int i = 0; i < 3; ++i) r.on_report(0.0, 5, now += 1);
     int reports = 0;
-    while (r.target() > 400 && reports < 20) {
-        r.on_report(0.0, 300, now += 1, 380);
+    while (r.target() > 6000 && reports < 20) {
+        r.on_report(0.0, 300, now += 1, 5900);
         reports++;
     }
-    CHECK(r.target() <= 400);
+    CHECK(r.target() <= 5100);
     CHECK(reports <= 5);
-    CHECK(r.target() >= 300);
     // and it settles at the link (a probe a few % over, found in 4 reports)
     // instead of climbing back toward 8 Mbps each time
     int far_over = 0;
     for (int i = 0; i < 120; ++i) {
-        bool full = r.target() > 400;
-        if (r.target() > 460) far_over++;
-        r.on_report(0.0, full ? 300 : 5, now += 1, full ? 380 : r.target());
+        bool full = r.target() > 6000;
+        if (r.target() > 6900) far_over++;
+        r.on_report(0.0, full ? 300 : 5, now += 1, full ? 5900 : r.target());
     }
     CHECK(far_over <= 4);
-    CHECK(r.last_good() < 1000);
+    CHECK(r.last_good() < 8000);
+}
+
+// wifi to LTE: the round trip is higher for good and the receiver is still
+// ramping up (far less arriving than sent). a new path, not a queue: the
+// base starts again there, no slide to the floor
+static void rate_new_path_rebases_instead_of_cutting() {
+    RateController r(8000);
+    double now = 0;
+    for (int i = 0; i < 5; ++i) r.on_report(0.0, 20, now += 1, 8000);
+    for (int i = 0; i < 12; ++i) r.on_report(0.0, 90, now += 1, i < 6 ? 1000 : 7900);
+    CHECK(r.target() == 8000);
+    CHECK(r.cuts() == 0);
+    // the new base holds: 90 is normal now, 160 rising twice is a queue
+    CHECK(r.on_report(0.0, 140, now += 1, 7900) == 0);
+    CHECK(r.on_report(0.0, 160, now += 1, 7900) == 6800);
+}
+
+// a new peer forgets the old one's link: its round trips and last_good
+static void rate_reset_link_forgets_the_last_peer() {
+    RateController r(8000);
+    double now = 0;
+    for (int i = 0; i < 5; ++i) r.on_report(0.0, 5, now += 1, 8000);
+    while (r.target() > 2000) r.on_report(50.0, 5, now += 1, 8000);
+    CHECK(r.last_good() == 8000);
+    r.reset_link();
+    CHECK(r.last_good() == 0);
+    // 100 ms is this peer's normal: no queue against the old 5 ms base
+    for (int i = 0; i < 6; ++i) r.on_report(0.0, 100, now += 1, r.target());
+    CHECK(r.cuts() == 4 || r.cuts() == 5 || r.cuts() == 6);  // the loss cuts above, none since
+    int cuts = static_cast<int>(r.cuts());
+    for (int i = 0; i < 6; ++i) r.on_report(0.0, 100, now += 1, r.target());
+    CHECK(static_cast<int>(r.cuts()) == cuts);
 }
 
 // a long thin link sets last_good low; when the link comes back the probe
@@ -233,7 +265,7 @@ static void rate_thin_link_gone_climbs_back() {
     for (int i = 0; i < 3; ++i) r.on_report(0.0, 5, now += 1);
     for (int i = 0; i < 40; ++i) {
         bool full = r.target() > 400;
-        r.on_report(0.0, full ? 300 : 5, now += 1, full ? 380 : r.target());
+        r.on_report(full ? 30.0 : 0.0, full ? 300 : 5, now += 1, full ? 380 : r.target());
     }
     CHECK(r.last_good() < 1000);
     double back = now;
@@ -273,9 +305,11 @@ static void bitrate_plan_steps_and_waits() {
     CHECK(p.step_for(6500, 6400) == 6400);
     CHECK(p.step_for(250, 8000) == 300);
     CHECK(p.update(7000, 0.0) == 6400);
-    CHECK(p.update(3000, 1.0) == 0);  // one change per 2 s
-    CHECK(p.update(3000, 2.1) == 2621);
-    CHECK(p.update(2700, 4.5) == 0);  // the same step: no change (no IDR)
+    CHECK(p.update(3000, 0.3) == 0);     // a cut: 0.5 s after the last cut at most
+    CHECK(p.update(3000, 0.6) == 2621);  // not the 2 s a raise waits
+    CHECK(p.update(8000, 1.5) == 0);     // a raise: one change per 2 s
+    CHECK(p.update(8000, 2.7) == 8000);
+    CHECK(p.update(8000, 4.5) == 0);  // the same step: no change (no IDR)
     BitratePlan x(8000, 300, 0.0);    // x264: no IDR, no wait
     CHECK(x.update(5000, 0.0) == 4096);
     CHECK(x.update(3000, 0.1) == 2621);
@@ -356,6 +390,8 @@ int main() {
     rate_holds_through_light_loss();
     rate_round_trip_needs_two_rising_reports();
     rate_standing_queue_cuts_to_what_got_through();
+    rate_new_path_rebases_instead_of_cutting();
+    rate_reset_link_forgets_the_last_peer();
     rate_thin_link_gone_climbs_back();
     rate_floor_is_300_and_cold_climb();
     rate_last_good_comes_down_when_it_fails_again();

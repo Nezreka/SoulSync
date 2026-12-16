@@ -136,6 +136,8 @@ namespace fs = std::filesystem;
 namespace soulsync {
 
 static constexpr int kAudioOutRate = 48000;
+// the longest hole HLS's sound fills with silence; past it the playlist starts again
+static constexpr int kHlsMaxSilenceSeconds = 10;
 static constexpr int kOpusFrameSamples = 480;  // 10 ms @ 48 kHz (§6)
 
 struct SlotInputState {
@@ -377,6 +379,11 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         keyframe_handler_ = std::move(fn);
     }
+    // a new peer's video track opened: what the host knew of the last link is stale
+    void set_open_handler(std::function<void()> fn) {
+        std::lock_guard<std::mutex> lk(mu_);
+        open_handler_ = std::move(fn);
+    }
     void set_test_drop_pct(int pct) {
 #ifdef SOULSYNC_WITH_WEBRTC
         test_drop_pct_.store(std::clamp(pct, 0, 100));
@@ -597,11 +604,13 @@ public:
                         opened_at_ = std::chrono::steady_clock::now();
                         last_video_sr_ = last_audio_sr_ = {};
                     }
-                    std::function<void()> kf;
+                    std::function<void()> kf, opened;
                     {
                         std::lock_guard<std::mutex> hlk(mu_);
                         kf = keyframe_handler_;
+                        opened = open_handler_;
                     }
+                    if (opened) opened();
                     if (kf) kf();
                 });
                 std::lock_guard<std::mutex> tlk(mu_);
@@ -821,6 +830,7 @@ private:
     InputHandler input_handler_;
     NetHandler net_handler_;
     std::function<void()> keyframe_handler_;
+    std::function<void()> open_handler_;
     std::atomic<uint64_t> rtp_video_packets_{0};
     std::atomic<uint64_t> rtp_audio_packets_{0};
     std::atomic<uint64_t> sender_reports_{0};
@@ -1046,8 +1056,12 @@ private:
         {
             int level = quality_.update(applied_kbps_.load(), now_s);
             if (level != quality_level_.load() && !hls_aac_enabled_.load()) {
+                const int old_h = stream_height_locked() & ~1, old_fps = stream_fps_locked();
                 quality_level_.store(level);
-                close_video_encoder_locked();
+                // a new encoder only when the picture changes (a 360-line
+                // stream's steps can clamp to the same height)
+                if ((stream_height_locked() & ~1) != old_h || stream_fps_locked() != old_fps)
+                    close_video_encoder_locked();
             }
         }
         if (!ensure_video_encoder_locked(width, height)) return;
@@ -1148,10 +1162,17 @@ private:
             std::lock_guard<std::mutex> hls_lk(mu_);
             if (hls_aac_enabled_.load() && !hls_dir_.empty()) {
                 if (!hls_ctx_ && (vpkt_->flags & AV_PKT_FLAG_KEY)) {
+                    // a new AAC encoder with each playlist: the last one still
+                    // holds a frame stamped on the old timeline (after a
+                    // restart its late packet sat 3.5 s off the new picture)
+                    if (aac_ctx_) avcodec_free_context(&aac_ctx_);
+                    if (aac_frame_) av_frame_free(&aac_frame_);
                     init_hls_muxer_locked(vpkt_->data, vpkt_->size);
                     hls_vpts_base_ = vpkt_->pts;
-                    // the sound's timeline from here: the same wall clock as the picture's
-                    aac_base_ = audio_next_pos_;
+                    // the sound's timeline from here: the same instant as the
+                    // picture's first frame, on the clock both are stamped on
+                    // (silence pads up to the first real sound)
+                    aac_base_ = av_rescale_q(hls_vpts_base_, vcodec_ctx_->time_base, AVRational{1, kAudioOutRate});
                     aac_pts_ = 0;
                     aac_fifo_.clear();
                 }
@@ -1220,10 +1241,6 @@ public:
             opus_fifo_.clear();  // a part-packet before a gap: under 10 ms, let go
             opus_pts_48k_ = place.position;
         }
-        if (place.gap > 0 || aac_fifo_.empty()) {
-            aac_fifo_.clear();
-            aac_pts_ = place.position - aac_base_;
-        }
         audio_next_pos_ = place.position + out_samples;
 
         // Append to Opus 10 ms queue (480 samples * 2 channels)
@@ -1245,7 +1262,31 @@ public:
 
         // Lazy Opus->AAC audio transcode ONLY while >=1 HLS watcher is attached (§6).
         if (hls_aac_enabled_.load() && aac_ctx_ && hls_ctx_ && hls_astream_) {
-            aac_fifo_.insert(aac_fifo_.end(), resampled.begin(),
+            // HLS's sound has no holes: fMP4 lays samples end to end, so a
+            // jump in the timestamps (a stall's gap) came out as the sound
+            // running that far behind the picture from then on (7.2 s after
+            // a long stall). a gap is filled with silence instead; past 10 s
+            // the playlist starts again (a new init.mp4, a discontinuity)
+            const int64_t want = place.position - aac_base_;
+            const int64_t have = aac_pts_ + static_cast<int64_t>(aac_fifo_.size() / 2);
+            const int64_t hole = want - have;
+            int64_t skip = 0;
+            if (hole > static_cast<int64_t>(kAudioOutRate) * kHlsMaxSilenceSeconds) {
+                std::cerr << "[emu_host] hls: a " << hole * 1000 / kAudioOutRate
+                          << " ms hole in the sound, the playlist starts again" << std::endl;
+                close_hls_muxer_locked();
+                hls_reopen_ = true;
+                hls_restarts_++;
+                force_key_.store(true);  // the new playlist starts on a keyframe
+                return;
+            }
+            if (hole > 0) {
+                aac_fifo_.insert(aac_fifo_.end(), static_cast<size_t>(hole) * 2, int16_t{0});
+                hls_silence_samples_ += static_cast<uint64_t>(hole);
+            } else if (hole < 0) {
+                skip = std::min<int64_t>(-hole, out_samples);  // already covered (before the first frame)
+            }
+            aac_fifo_.insert(aac_fifo_.end(), resampled.begin() + static_cast<size_t>(skip) * 2,
                              resampled.begin() + static_cast<size_t>(out_samples) * 2);
             const size_t frame_sz = static_cast<size_t>(aac_ctx_->frame_size);
             while (aac_fifo_.size() >= frame_sz * 2) {
@@ -1320,6 +1361,15 @@ public:
     uint64_t opus_frames_encoded() const { return opus_frames_encoded_.load(); }
     uint64_t aac_frames_encoded() const { return aac_frames_encoded_.load(); }
     uint64_t hls_packets_written() const { return hls_packets_written_.load(); }
+    // silence HLS's sound got in place of a stall's gap (ms), and playlist restarts
+    double hls_silence_ms() const {
+        std::lock_guard<std::mutex> lk(mu_);
+        return hls_silence_samples_ * 1000.0 / kAudioOutRate;
+    }
+    uint64_t hls_restarts() const {
+        std::lock_guard<std::mutex> lk(mu_);
+        return hls_restarts_;
+    }
     std::string hls_dir() const {
         std::lock_guard<std::mutex> lk(mu_);
         return hls_dir_;
@@ -1628,7 +1678,13 @@ private:
         av_dict_set(&opts, "hls_segment_type", "fmp4", 0);
         av_dict_set(&opts, "hls_fmp4_init_filename", "init.mp4", 0);
         av_dict_set(&opts, "hls_segment_filename", seg_pattern.c_str(), 0);
-        av_dict_set(&opts, "hls_flags", "delete_segments+independent_segments+temp_file", 0);
+        // started again after a long stall: the same playlist goes on, with a
+        // discontinuity (the old segments' clock doesn't run into the new one's)
+        av_dict_set(&opts, "hls_flags",
+                    hls_reopen_ ? "delete_segments+independent_segments+temp_file+append_list+discont_start"
+                                : "delete_segments+independent_segments+temp_file",
+                    0);
+        hls_reopen_ = false;
 
         if (avformat_write_header(hls_ctx_, &opts) < 0) {
             av_dict_free(&opts);
@@ -1681,6 +1737,9 @@ private:
     std::array<uint64_t, 4> acked_seq_{};
     int64_t audio_next_pos_ = 0;
     int64_t aac_base_ = 0;
+    bool hls_reopen_ = false;
+    uint64_t hls_silence_samples_ = 0;
+    uint64_t hls_restarts_ = 0;
     int64_t hls_vpts_base_ = 0;
     int64_t opus_pts_48k_ = 0;
     int64_t aac_pts_ = 0;
@@ -1739,10 +1798,19 @@ public:
         webrtc_.set_net_handler([this](double loss_pct, double rtt_ms, double recv_kbps) {
             on_net_report(loss_pct, rtt_ms, recv_kbps);
         });
+        webrtc_.set_open_handler([this]() {
+            std::lock_guard<std::mutex> lk(rate_mu_);
+            rate_.reset_link();
+        });
     }
 
     // the client's once-a-second report: the bitrate follows it, under the ceiling
     void on_net_report(double loss_pct, double rtt_ms, double recv_kbps = 0.0) {
+        // a client's numbers: anything not a finite number is unknown (0)
+        auto finite_or_0 = [](double v) { return std::isfinite(v) ? v : 0.0; };
+        loss_pct = std::clamp(finite_or_0(loss_pct), 0.0, 100.0);
+        rtt_ms = std::clamp(finite_or_0(rtt_ms), 0.0, 60000.0);
+        recv_kbps = std::clamp(finite_or_0(recv_kbps), 0.0, 100000.0);
         std::lock_guard<std::mutex> lk(rate_mu_);
         double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
         if (WebRtcBridge::test_hooks()) {
@@ -1754,7 +1822,7 @@ public:
         }
         net_loss_pct_ = loss_pct;
         net_rtt_ms_ = rtt_ms;
-        int next = rate_.on_report(loss_pct, rtt_ms, now, recv_kbps);
+        int next = rate_.on_report(loss_pct, rtt_ms, now, recv_kbps, media_.bitrate_kbps());
         if (next > 0) media_.set_target_bitrate(next);
     }
 
@@ -1785,6 +1853,8 @@ public:
         webrtc_.set_test_link(link_loss_pct, link_kbps);
         test_rtt_spikes_.store(rtt_spikes);
     }
+
+    void set_test_stall(int ms) { test_stall_ms_.store(ms); }
 
     void set_option_overrides(const json &overrides) { options_.set_overrides(overrides); }
 
@@ -2072,6 +2142,7 @@ public:
             {"opus_frames", media_.opus_frames_encoded()},
             {"aac_frames", media_.aac_frames_encoded()},
             {"hls_packets", media_.hls_packets_written()},
+            {"hls_silence_ms", media_.hls_silence_ms()}, {"hls_restarts", media_.hls_restarts()},
             {"webrtc_available", webrtc_.is_available()},
             {"webrtc_connected", webrtc_.connected()},
             {"rtp_video_packets", webrtc_.rtp_video_packets()},
@@ -2293,6 +2364,8 @@ private:
             // the first viewer lets it go: the boot intro is theirs to see
             if (awaiting_viewer_.load() && webrtc_.connected()) awaiting_viewer_.store(false);
             bool holding = awaiting_viewer_.load() || paused_.load() || !emulate_;
+            if (int stall = test_stall_ms_.exchange(0); stall > 0)
+                std::this_thread::sleep_for(std::chrono::milliseconds(stall));
             if (!holding) {
                 // behind schedule (catching up a late frame): the sound goes at
                 // the frame's own time, so the catch-up never jumps or clicks
@@ -2784,6 +2857,7 @@ private:
     double net_loss_pct_ = 0.0;
     double net_rtt_ms_ = 0.0;
     std::atomic<bool> test_rtt_spikes_{false};
+    std::atomic<int> test_stall_ms_{0};
     uint64_t test_reports_ = 0;
     DynamicRateControl drc_{};
     EncodeProfile encode_{};
@@ -2957,6 +3031,11 @@ int main(int argc, char **argv) {
             session.set_test_network(req.value("drop_pct", 0), req.value("link_loss_pct", 0),
                                      req.value("link_kbps", 0), req.value("rtt_spikes", false));
             std::cout << json({{"ok", true}, {"drop_pct", req.value("drop_pct", 0)}}).dump() << std::endl;
+        } else if (cmd == "test_stall" && soulsync::WebRtcBridge::test_hooks()) {
+            // test hook only: the emulation thread stops this long (a save, a
+            // disc read, a machine that stalled)
+            session.set_test_stall(std::clamp(req.value("ms", 0), 0, 60000));
+            std::cout << json({{"ok", true}}).dump() << std::endl;
         } else if (cmd == "swap_disc") {
             bool ok = session.swap_disc(req.value("disc_index", 0u));
             std::cout << json({{"ok", ok}, {"active_disc_index", req.value("disc_index", 0u)}}).dump() << std::endl;

@@ -294,8 +294,18 @@ step as any other source. Games-specific steps:
   what worked by a quarter for 5 s, climbs x1.25 a second instead of 8%
   a step), floor 300 kbps; below 1.5 Mbps for 3 s the stream drops to two
   thirds of its height, below 700 kbps for 3 s more to half height at
-  half the frame rate, and steps back up as the link recovers. The encoder gets
-  the target in ~25% steps, at most one change per 2 s on NVENC.
+  half the frame rate, and steps back up as the link recovers. A standing
+  queue only cuts when the receiver got 70% of what was sent; a high flat
+  round trip with far less arriving is a new path (wifi to LTE) and the
+  round trip's base starts again. A new peer starts with nothing learnt from
+  the last. The encoder gets the target in ~25% steps: a raise at most once
+  per 2 s on NVENC, a cut at most once per 0.5 s.
+- **HLS sound has no holes (Dec 16)**: fMP4 lays samples end to end, so a
+  stall's jump in the sound's timestamps left it that far behind the
+  picture (7.2 s seen). The AAC track starts at the first frame's instant
+  (silence up to the first sound), a stall's gap is filled with silence,
+  and past 10 s the playlist starts again (a new init.mp4 after a
+  discontinuity, a new AAC encoder).
   - **Follow-up, option (a): bitrate changes without an IDR on NVENC.**
     FFmpeg's `reconfig_encoder` (nvenc.c, around lines 2864-2866) sets
     `resetEncoder` and `forceIDR` on every bitrate change, so each change
