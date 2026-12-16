@@ -310,6 +310,13 @@ def playable(item_type, item_id):
     if item_type in VIDEO_TYPES:
         _offer_transcode(out, source, item_type, item_id, part, quality,
                          _int_arg("audio") or 0, _int_arg("burn"), _int_arg("delay") or 0, plays=plays)
+        # the badges every player shows with its controls: resolution, hdr,
+        # sound, and direct or converted (core/player/quality_badges)
+        try:
+            from core.player.quality_badges import block as _quality_block
+            out["quality"] = _quality_block(source, out, _int_arg("audio") or 0)
+        except Exception:  # noqa: BLE001 - no badges: it plays regardless
+            logger.debug("quality badges failed", exc_info=True)
     elif item_type == "track" and out["mode"] == "stream":
         _offer_song_conversion(out, source)
     # how loud it is, so the player can level it (null: not known yet)

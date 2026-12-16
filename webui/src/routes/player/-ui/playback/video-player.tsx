@@ -17,7 +17,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { PlayerState } from '../../-engine/engine';
 
-import { converting } from '../../-engine/describe';
 import { current, nextIndex } from '../../-engine/queue';
 import { clock } from '../../-engine/timeline';
 import { NextIcon, PauseIcon, PlayIcon } from '../icons';
@@ -55,6 +54,7 @@ import {
   setActiveWatchPartyId,
 } from './party-reactions';
 import s from './playback.module.css';
+import { QualityBadgeRow } from './quality-badges';
 import { ResumeChip, StartOverButton } from './resume';
 import { SeekBar } from './seek-bar';
 import { SkipButton } from './skip-button';
@@ -272,14 +272,7 @@ function FullPlayer({ state, onLeave }: { state: PlayerState; onLeave: () => voi
           <span className={s.fullTitle}>{item.title}</span>
           {item.subtitle ? <span className={s.fullSub}>{item.subtitle}</span> : null}
         </div>
-        {state.transcode ? (
-          <span className={s.convertBadge} title={converting(state)}>
-            Converted
-            {state.transcode.quality && state.transcode.quality !== 'original'
-              ? ` · ${state.transcode.quality}`
-              : ''}
-          </span>
-        ) : null}
+        <QualityBadgeRow state={state} />
         <ReportIssueButton
           entityType={item.type}
           entityId={item.id}

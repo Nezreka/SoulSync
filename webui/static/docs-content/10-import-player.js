@@ -240,6 +240,8 @@ The speed is measured with a 2 MB download from the server, at most every ten mi
 The answer holds for the whole movie: a step-down after stalling never asks again. After **Play the original**, a step-down converts it at the lower rung instead, or stops stepping when the server doesn't convert 4K. A 4K file's first step down is 1080p.
 
 Pick **Original** or a fixed quality in the player's quality menu to turn Auto off on that device.
+
+**Quality badges**: while the controls are up, the top right corner says what's playing: the picture (**4K**, **1080p**, **720p**...), its HDR (**Dolby Vision**, **HDR10+**, **HDR10**, **HLG**), the sound (**Atmos**, then **TrueHD 7.1**, **DTS-HD MA 5.1**, **AAC Stereo**...), and **Direct** when the file plays as it is or **Converted** with what you get (**Converted · 1080p**, **Converted · H.264 · SDR**). They fade with the controls. A fact the library doesn't know is left out rather than guessed, so a YouTube video or a home video may show only some of them. The same badges show in the web player, the Android app (TV and phone) and on Roku.
 `
         },
         {
