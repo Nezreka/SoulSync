@@ -280,6 +280,71 @@ describe('the Songs view', () => {
     expect(screen.queryByText('Delete…')).toBeNull();
     expect(screen.getAllByLabelText('Add You Proof to a playlist').length).toBe(2);
   });
+
+  it('clicking the artist name navigates directly to the artist in the library', async () => {
+    songs = [song({ id: 1, title: 'You Proof', artist_id: 7, artist_name: 'Morgan Wallen' })];
+    songTotal = 1;
+    const { router } = renderPage('/library?section=songs&q=you%20proof');
+    const artistLink = await screen.findByRole('link', { name: 'Morgan Wallen' });
+    fireEvent.click(artistLink);
+    await waitFor(() => {
+      expect(router.state.location.search.artist).toBe(7);
+      expect(router.state.location.search.album).toBeUndefined();
+    });
+  });
+
+  it('renders wishlisted and enriched unowned search hits without play/delete and opens their album on click', async () => {
+    const playTrackList = vi.fn(async () => ({}));
+    window.playTrackList = playTrackList as never;
+    songs = [
+      song({
+        id: 10,
+        title: 'Before I Die',
+        artist_id: 9,
+        artist_name: 'ShadowStep',
+        album_id: 42,
+        album_title: 'Wanted Single',
+        file_path: '',
+        file_ids: [],
+        format: '',
+        bitrate: null,
+        copies: 0,
+        wishlisted: true,
+      }),
+      song({
+        id: 11,
+        title: 'Missing Album Track',
+        artist_id: 9,
+        artist_name: 'ShadowStep',
+        album_id: 43,
+        album_title: 'Enriched LP',
+        file_path: '',
+        file_ids: [],
+        format: '',
+        bitrate: null,
+        copies: 0,
+        wishlisted: false,
+      }),
+    ];
+    songTotal = 2;
+    const { router } = renderPage('/library?section=songs&q=shadow');
+    await screen.findByText('Before I Die');
+    expect(screen.getByText('Wishlisted')).toBeTruthy();
+    expect(screen.getByText('Not downloaded')).toBeTruthy();
+    expect(screen.queryByLabelText('Select Before I Die')).toBeNull();
+    expect(screen.getByLabelText('Play Before I Die')).toBeDisabled();
+
+    // More menu has Open album / Open artist, never Delete…
+    fireEvent.click(screen.getByLabelText('More for Before I Die'));
+    expect(await screen.findByText('Open album')).toBeTruthy();
+    expect(screen.queryByText('Delete…')).toBeNull();
+
+    // Clicking the unowned row opens its album instead of trying to play a missing file
+    fireEvent.click(row(10));
+    expect(playTrackList).not.toHaveBeenCalled();
+    await waitFor(() => expect(router.state.location.search.album).toBe(42));
+    delete window.playTrackList;
+  });
 });
 
 describe('a library search finds songs from any view', () => {

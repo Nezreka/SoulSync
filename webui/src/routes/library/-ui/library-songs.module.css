@@ -121,17 +121,20 @@
   color: var(--fg-a25);
 }
 
+.artist,
 .album {
   color: var(--fg-a70);
   text-decoration: none;
 }
 
+.artist:hover,
 .album:hover {
   color: var(--text-1);
   text-decoration: underline;
 }
 
-.quality {
+.quality,
+.status {
   padding: 2px 8px;
   border-radius: var(--radius-xs);
   background: var(--elev-a05);
@@ -140,6 +143,15 @@
   font-weight: 650;
   letter-spacing: 0.02em;
   white-space: nowrap;
+}
+
+.statusWishlisted {
+  background: rgba(var(--accent-rgb), 0.14);
+  color: var(--accent-ink);
+}
+
+.row[data-unowned] .art {
+  opacity: 0.72;
 }
 
 .time {
@@ -225,6 +237,7 @@
   }
 
   .quality,
+  .status,
   .time {
     display: none;
   }

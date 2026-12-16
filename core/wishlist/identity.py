@@ -70,8 +70,48 @@ def wishlist_key_from_payload(payload: Any, *,
                             config_get=config_get)
 
 
+def bare_wishlist_track_id(row_key: Any) -> str:
+    """The bare provider track id of a stored wishlist row key.
+
+    ``"dz2::alb9"`` -> ``"dz2"``; ``"dz2"`` -> ``"dz2"``; a single-colon
+    namespace id like ``"sc_exact:42::alb1"`` keeps its prefix (``"sc_exact:42"``).
+    """
+    text = str(row_key or "").strip()
+    if not text:
+        return ""
+    return text.split(_SEPARATOR, 1)[0]
+
+
+def wishlist_bare_id_sql(column: str = "spotify_track_id") -> str:
+    """SQLite expression extracting the bare provider track id from a stored
+    ``wishlist_tracks.spotify_track_id`` column."""
+    return (
+        f"CASE WHEN instr({column}, '{_SEPARATOR}') > 0 "
+        f"THEN substr({column}, 1, instr({column}, '{_SEPARATOR}') - 1) "
+        f"ELSE {column} END"
+    )
+
+
+def wishlist_key_matches_sql(column: str, value_expr: str) -> str:
+    """SQLite predicate: stored ``column`` holds ``value_expr`` either bare or
+    as a release-scoped ``<value_expr>::<album>`` key.
+
+    Uses ASCII range bounds (``::`` .. ``:;``) rather than ``LIKE`` so SQLite
+    can use the index on ``column`` and track ids containing ``%`` or ``_``
+    never act as wildcards.
+    """
+    return (
+        f"({column} = {value_expr} "
+        f"OR ({column} >= ({value_expr} || '{_SEPARATOR}') "
+        f"AND {column} < ({value_expr} || ':;')))"
+    )
+
+
 __all__ = [
     "allow_duplicate_wishlist_rows",
+    "bare_wishlist_track_id",
+    "wishlist_bare_id_sql",
     "wishlist_key_from_payload",
+    "wishlist_key_matches_sql",
     "wishlist_row_key",
 ]

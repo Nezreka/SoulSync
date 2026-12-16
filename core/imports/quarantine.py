@@ -640,7 +640,14 @@ def get_quarantine_entry_stream_info(
     return file_path, extension
 
 
-def _move_with_retry(src: str, dst: str, attempts: int = 4, delay: float = 0.4) -> bool:
+def _move_with_retry(
+    src: str,
+    dst: str,
+    attempts: int = 4,
+    delay: float = 0.4,
+    *,
+    error_out: Optional[List[str]] = None,
+) -> bool:
     """Move a file, retrying briefly on transient OS locks.
 
     On Windows a still-open read handle (e.g. the in-app quarantine preview
@@ -659,7 +666,82 @@ def _move_with_retry(src: str, dst: str, attempts: int = 4, delay: float = 0.4) 
             if i < attempts - 1:
                 time.sleep(delay)
     logger.error("move failed after %d attempts: %s -> %s: %s", attempts, src, dst, last_exc)
+    if error_out is not None and last_exc is not None:
+        error_out.append(str(last_exc))
     return False
+
+
+def approve_quarantine_entry_detailed(
+    quarantine_dir: str,
+    entry_id: str,
+    restore_dir: str,
+) -> Tuple[Optional[Tuple[str, Dict[str, Any], str]], Optional[str], int]:
+    """Like :func:`approve_quarantine_entry`, plus the failure reason and HTTP status.
+
+    Returns ``(result, error_message, status_code)`` where ``result`` is
+    ``(restored_file_path, context, trigger)`` on success (``error_message`` is
+    ``None``, ``status_code`` is ``200``), or ``result is None`` with the
+    specific cause so the API does not report a missing file or failed move as
+    a legacy thin sidecar.
+    """
+    file_path, sidecar_path = _resolve_entry_paths(quarantine_dir, entry_id)
+    if not file_path or not sidecar_path:
+        logger.warning("approve: entry %s missing file or sidecar", entry_id)
+        return (
+            None,
+            "Quarantined file or metadata sidecar not found (it may have already been processed or deleted).",
+            404,
+        )
+
+    try:
+        with open(sidecar_path, encoding="utf-8") as f:
+            sidecar = json.load(f)
+    except Exception as exc:
+        logger.error("approve: sidecar read failed for %s: %s", entry_id, exc)
+        return None, f"Could not read quarantine metadata sidecar: {exc}", 500
+
+    context = sidecar.get("context")
+    if not isinstance(context, dict):
+        logger.info("approve: entry %s has thin sidecar (no context) — caller should recover-to-staging", entry_id)
+        return (
+            None,
+            "Cannot one-click approve — entry has thin sidecar (no embedded context). Use 'Recover to Staging' instead.",
+            400,
+        )
+
+    trigger = str(sidecar.get("trigger", "unknown"))
+
+    original_name = sidecar.get("original_filename") or _restore_filename(os.path.basename(file_path))
+    os.makedirs(restore_dir, exist_ok=True)
+    restored_path = os.path.join(restore_dir, original_name)
+    restored_path = _ensure_unique_path(restored_path)
+
+    move_errors: List[str] = []
+    if not _move_with_retry(file_path, restored_path, error_out=move_errors):
+        logger.error("approve: failed to restore %s -> %s (file may still be in use)",
+                     file_path, restored_path)
+        detail = move_errors[-1] if move_errors else "file may still be in use"
+        return None, f"Could not restore quarantined file to {restore_dir} ({detail}).", 500
+
+    try:
+        os.remove(sidecar_path)
+    except OSError as exc:
+        logger.warning("approve: failed to remove sidecar %s: %s", sidecar_path, exc)
+
+    # NOTE approve does NOT unblock the source, on purpose.
+    #
+    # it's tempting: the user looked at the file and said import it, so calling
+    # it bad afterwards feels wrong. but work through both outcomes. if the
+    # re-import lands, the track is in the library and nobody searches for it
+    # again, so the block never costs anything. if it doesn't land, the track is
+    # still wanted, and the block is the only thing making the next search pick
+    # a DIFFERENT source instead of the same broken file.
+    #
+    # that second case is the bug TheHomeGuy reported, he approved the same
+    # songs about five times. unblocking here would leave it exactly as it was.
+    # the block is one specific (uploader, file), not the uploader, so nothing
+    # else that person shares is affected.
+    return (restored_path, context, trigger), None, 200
 
 
 def approve_quarantine_entry(
@@ -683,54 +765,10 @@ def approve_quarantine_entry(
           — caller should fall back to `recover_to_staging` instead)
         - the file move fails
     """
-    file_path, sidecar_path = _resolve_entry_paths(quarantine_dir, entry_id)
-    if not file_path or not sidecar_path:
-        logger.warning("approve: entry %s missing file or sidecar", entry_id)
-        return None
-
-    try:
-        with open(sidecar_path, encoding="utf-8") as f:
-            sidecar = json.load(f)
-    except Exception as exc:
-        logger.error("approve: sidecar read failed for %s: %s", entry_id, exc)
-        return None
-
-    context = sidecar.get("context")
-    if not isinstance(context, dict):
-        logger.info("approve: entry %s has thin sidecar (no context) — caller should recover-to-staging", entry_id)
-        return None
-
-    trigger = str(sidecar.get("trigger", "unknown"))
-
-    original_name = sidecar.get("original_filename") or _restore_filename(os.path.basename(file_path))
-    os.makedirs(restore_dir, exist_ok=True)
-    restored_path = os.path.join(restore_dir, original_name)
-    restored_path = _ensure_unique_path(restored_path)
-
-    if not _move_with_retry(file_path, restored_path):
-        logger.error("approve: failed to restore %s -> %s (file may still be in use)",
-                     file_path, restored_path)
-        return None
-
-    try:
-        os.remove(sidecar_path)
-    except OSError as exc:
-        logger.warning("approve: failed to remove sidecar %s: %s", sidecar_path, exc)
-
-    # NOTE approve does NOT unblock the source, on purpose.
-    #
-    # it's tempting: the user looked at the file and said import it, so calling
-    # it bad afterwards feels wrong. but work through both outcomes. if the
-    # re-import lands, the track is in the library and nobody searches for it
-    # again, so the block never costs anything. if it doesn't land, the track is
-    # still wanted, and the block is the only thing making the next search pick
-    # a DIFFERENT source instead of the same broken file.
-    #
-    # that second case is the bug TheHomeGuy reported, he approved the same
-    # songs about five times. unblocking here would leave it exactly as it was.
-    # the block is one specific (uploader, file), not the uploader, so nothing
-    # else that person shares is affected.
-    return restored_path, context, trigger
+    result, _error, _status = approve_quarantine_entry_detailed(
+        quarantine_dir, entry_id, restore_dir
+    )
+    return result
 
 
 def recover_to_staging(

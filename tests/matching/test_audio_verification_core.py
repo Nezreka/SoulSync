@@ -125,3 +125,55 @@ def test_empty_expected_artist_does_not_fail():
     out = evaluate("Some Track", "", [_rec("Some Track", "Whoever")],
                    fingerprint_score=0.95)
     assert out.decision == Decision.PASS
+
+
+@pytest.mark.parametrize("title,expected_artist,acoustid_artist", [
+    ("On & On", "Cartoon", "Jéja, Cartoon & Daniel Levi"),
+    ("You", "Regard", "Regard, Troye Sivan & Tate McRae"),
+    ("i'm so tired...", "Lauv", "Lauv & Troye Sivan"),
+    ("Heartbreak Anthem", "Galantis", "Galantis, David Guetta & Little Mix"),
+    # Hostile: band containing '&' inside a larger collab credit stays intact
+    ("Thing Called Love", "Above & Beyond", "Above & Beyond, Mat Zo, Richard Bedford & Justine Suissa"),
+])
+def test_multi_artist_credit_passes_without_aliases(title, expected_artist, acoustid_artist):
+    # Multi-artist credit splitting must run even when no aliases exist and
+    # must not pay for a MusicBrainz alias lookup when the credit already matches.
+    alias_calls = []
+    out = evaluate(
+        title, expected_artist,
+        [_rec(title, acoustid_artist)],
+        fingerprint_score=0.95,
+        aliases_provider=lambda: alias_calls.append(1) or [],
+    )
+    assert out.decision == Decision.PASS
+    assert out.artist_sim == 1.0
+    assert alias_calls == []
+
+
+def test_multi_artist_credit_does_not_pass_wrong_artist_or_wrong_version():
+    # Hostile: multi-artist credit that does NOT contain expected artist still fails.
+    wrong_artist = evaluate(
+        "Suited", "Shekhinah",
+        [_rec("Suited", "Pepe Ahlqvist & The Rolling Tumbleweed")],
+        fingerprint_score=0.95,
+    )
+    assert wrong_artist.decision == Decision.FAIL
+
+    # Version gate still rejects instrumental/live mismatches on collabs.
+    wrong_version = evaluate(
+        "On & On", "Cartoon",
+        [_rec("On & On (Instrumental)", "Jéja, Cartoon & Daniel Levi")],
+        fingerprint_score=0.95,
+    )
+    assert wrong_version.decision == Decision.FAIL
+
+
+def test_multi_artist_credit_combines_with_cross_script_aliases():
+    out = evaluate(
+        "YAMANAIAME", "Hiroyuki Sawano",
+        [_rec("YAMANAIAME", "澤野弘之, Aimer")],
+        fingerprint_score=0.95,
+        aliases_provider=lambda: ["澤野弘之"],
+    )
+    assert out.decision == Decision.PASS
+    assert out.artist_sim == 1.0

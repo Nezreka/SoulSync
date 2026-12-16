@@ -822,11 +822,27 @@ def _unfiltered_song_count(conn, base: str, params: Dict[str, Any]) -> int:
     return total
 
 
+def _song_catalogue_membership(conn) -> str:
+    """Tracks searchable in the library: every track on a library release
+    (``_album_membership``: owned, monitored, or carrying a wanted track), plus
+    any individually monitored track visible in this scope."""
+    album_mem = _album_membership(conn)
+    track_mon = monitored_sql("track", "t")
+    visible = scope_visibility_sql("track", "t")
+    extra = f"({track_mon} = 1 AND {visible})" if visible else f"{track_mon} = 1"
+    return f"(({album_mem}) OR {extra})"
+
+
 def list_songs(conn, *, search: str = "", letter: str = "all", sort: str = "title",
                dupes: bool = False, quality: str = "", page: int = 1, limit: int = 75,
-               profile_id: int = 1) -> Dict[str, Any]:
+               profile_id: int = 1, owned_only: bool = False) -> Dict[str, Any]:
     """The library's songs (upstream #1906): every catalogue track with a live
     file in the caller's library, searchable by title and artist.
+
+    When searching (``search`` non-empty and no file-only filter active and
+    ``owned_only`` is False), results also include wishlisted/monitored tracks
+    and enriched tracks on releases already in the library, ranked behind owned
+    matches within the same title/artist match tier.
 
     A search orders by match (exact title, title prefix, title, then artist)
     whatever the sort. ``dupes`` keeps songs with more than one copy;
@@ -834,7 +850,10 @@ def list_songs(conn, *, search: str = "", letter: str = "all", sort: str = "titl
     Wanted "Cutoff Unmet" verdict, this fork's "could be better")."""
     page = max(1, int(page))
     limit = max(1, min(int(limit), 500))
-    where = [f"EXISTS (SELECT 1 {_song_files_sql('t')})"]
+    q = str(search or "").strip()
+    include_unowned = bool(q) and not dupes and not quality and not owned_only
+    where = [_song_catalogue_membership(conn) if include_unowned
+             else f"EXISTS (SELECT 1 {_song_files_sql('t')})"]
     params: Dict[str, Any] = {}
     if letter and letter != "all":
         from database.music_database import _library_stripped_sql
@@ -859,7 +878,6 @@ def list_songs(conn, *, search: str = "", letter: str = "all", sort: str = "titl
             for row in _cutoff_unmet_cached(conn, search="", profile_id=profile_id)}))
         where.append("t.id IN (SELECT value FROM json_each(:unmet))")
     order = _SONG_SORTS.get(sort, _SONG_SORTS["title"]).replace("{title}", _alpha_key("t.title"))
-    q = str(search or "").strip()
     if q:
         # both sides folded the way upstream's *_norm columns are, so "sand"
         # finds "Sánd" and "SÁND" finds "Sand"
@@ -898,10 +916,11 @@ def list_songs(conn, *, search: str = "", letter: str = "all", sort: str = "titl
                              f" OR {_fold_sql('ar.name')} LIKE :like ESCAPE '\\')")
         # the hits carry their folded title (``ft``), read by the ranking
         # below instead of folding every hit again per ORDER BY term
-        order = ("CASE WHEN t.ft = :q THEN 0 WHEN t.ft LIKE :prefix ESCAPE '\\' THEN 1"
-                 " WHEN t.ft LIKE :like ESCAPE '\\' THEN 2 ELSE 3 END,"
-                 " (CASE WHEN t.ft LIKE :like ESCAPE '\\' THEN t.ak END) COLLATE NOCASE,"
-                 " t.album_id, t.disc_number, t.track_number, t.id")
+        owned_tie = " t.owned DESC," if include_unowned else ""
+        order = (f"CASE WHEN t.ft = :q THEN 0 WHEN t.ft LIKE :prefix ESCAPE '\\' THEN 1"
+                 f" WHEN t.ft LIKE :like ESCAPE '\\' THEN 2 ELSE 3 END,{owned_tie}"
+                 f" (CASE WHEN t.ft LIKE :like ESCAPE '\\' THEN t.ak END) COLLATE NOCASE,"
+                 f" t.album_id, t.disc_number, t.track_number, t.id")
     base = f"{_SONG_FROM} WHERE {' AND '.join(where)}"
     filtered = bool(q) or (letter not in ("", "all")) or dupes or bool(quality)
     if filtered:
@@ -909,8 +928,10 @@ def list_songs(conn, *, search: str = "", letter: str = "all", sort: str = "titl
             f"SELECT COUNT(*) FROM (SELECT 1 {base} LIMIT {SONGS_COUNT_CAP + 1})", params).fetchone()[0]
     else:
         total = _unfiltered_song_count(conn, base, params)
+    owned_col = (f", CASE WHEN EXISTS (SELECT 1 {_song_files_sql('t')}) THEN 1 ELSE 0 END AS owned"
+                 if include_unowned else "")
     page_sql = (f"WITH hits AS MATERIALIZED (SELECT t.id, t.album_id, t.disc_number, t.track_number,"
-                f" {_fold_sql('t.title')} AS ft, {_alpha_key('t.title')} AS ak {base})"
+                f" {_fold_sql('t.title')} AS ft, {_alpha_key('t.title')} AS ak{owned_col} {base})"
                 f" SELECT t.id FROM hits t" if q else f"SELECT t.id {base}")
     indexed = (not q and sort in _INDEXED_SONG_SORTS and total
                and song_sort_indexes_ready(conn))
@@ -1066,17 +1087,21 @@ def song_rows(conn, track_ids: List[int], *, per_file: bool = False) -> List[Dic
     comparison), its id ``<track>:<file>``; otherwise the track's best file."""
     if not track_ids:
         return []
-    from .sql_util import scoped_primary_file_join
+    from .sql_util import intent_profile_id, scoped_primary_file_join
     files_join = (f"JOIN lib2_track_files f ON f.id IN (SELECT owned_f.id {_song_files_sql('t')})"
                   if per_file else f"LEFT JOIN lib2_track_files f ON {scoped_primary_file_join('t', 'f')}")
+    track_monitored = monitored_sql("track", "t")
     rows = conn.execute(
         f"""SELECT t.id, t.title, t.track_number, t.disc_number, t.duration, t.play_count,
                    t.track_artist, t.album_id, al.title AS album_title, al.image_url, al.year,
                    COALESCE(ar.canonical_artist_id, ar.id) AS artist_id, ar.name AS artist_name,
                    f.id AS file_id, f.path, f.bitrate, f.sample_rate, f.bit_depth, f.size,
                    (SELECT json_group_array(owned_f.id) {_song_files_sql('t')}) AS file_ids,
-                   {_song_copies_sql()} AS copies
+                   {_song_copies_sql()} AS copies,
+                   COALESCE(w.wanted, {track_monitored}) AS is_wanted
               {_SONG_FROM} {files_join}
+              LEFT JOIN lib2_wanted_tracks w
+                     ON w.track_id = t.id AND w.profile_id = {intent_profile_id()}
              WHERE t.id IN (SELECT value FROM json_each(:ids))""",
         {"ids": json.dumps([int(i) for i in track_ids])}).fetchall()
     order = {int(tid): n for n, tid in enumerate(track_ids)}
@@ -1102,7 +1127,8 @@ def song_rows(conn, track_ids: List[int], *, per_file: bool = False) -> List[Dic
             "sample_rate": r["sample_rate"], "bit_depth": r["bit_depth"],
             "format": ext if 1 < len(ext) <= 5 else "", "file_path": path,
             "play_count": r["play_count"] or 0, "file_size": r["size"],
-            "copies": max(1, int(r["copies"] or 0)),
+            "copies": max(1, int(r["copies"] or 0)) if path else 0,
+            "wishlisted": bool(not path and r["is_wanted"]),
         })
     return songs
 
