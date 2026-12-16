@@ -85,13 +85,23 @@ function newCid(): string {
   return `c${Date.now().toString(36)}${cidSeq}`;
 }
 
-/** the DM chat.js's messageUser asked for, taken once */
-export function takePendingPm(): string {
-  const g = globalThis as { __ssChatOpenPm?: unknown };
-  const user = typeof g.__ssChatOpenPm === 'string' ? g.__ssChatOpenPm : '';
-  delete g.__ssChatOpenPm;
-  return user;
+/** where chat.js asked the page to open (message-this-user, a toast's Open), taken once */
+export function takePendingOpen(): { room?: string; pm?: string } | null {
+  const g = globalThis as { __ssChatOpen?: { room?: unknown; pm?: unknown } };
+  const t = g.__ssChatOpen;
+  delete g.__ssChatOpen;
+  if (!t || typeof t !== 'object') return null;
+  if (typeof t.pm === 'string' && t.pm) return { pm: t.pm };
+  if (typeof t.room === 'string' && t.room) return { room: t.room };
+  return null;
 }
+
+type ChatJs = {
+  setRoom?: (room: string | null, canSend: boolean, viewing: boolean) => void;
+  markRoomSeen?: () => void;
+  takePendingShare?: () => { room?: string; from: string; p: Partial<ShareOfferPayload> } | null;
+};
+const chatJs = () => (globalThis as { ChatPage?: ChatJs }).ChatPage;
 
 /** rooms we've said hello in this session (chat.js state.beaconed) */
 const beaconed = new Set<string>();
@@ -156,29 +166,69 @@ export function useChat(opts: UseChatOptions = {}) {
     if (user) dispatch({ type: 'openPm', user });
   }, []);
 
-  // now-playing presence (chat.js __ssNowPlaying, which the media player
-  // calls on every track) goes to the room this page has open, and keeps
-  // following you around the app after you leave it, as it always did
+  // tell chat.js the room this page last had open, whether we can send there
+  // and whether it's the view now (not a DM): now-playing presence follows a
+  // room you were in and stops in a DM, mention toasts stay quiet only for the
+  // room on screen, and the room's bus keeps being answered after you leave.
+  // a room view also clears the room's share of the nav badge
+  const busRoom = useRef('');
+  const busCanSend = useRef(false);
+  useEffect(() => {
+    if (!view) return;
+    if (room) {
+      busRoom.current = room;
+      busCanSend.current = state.canSend;
+    }
+    chatJs()?.setRoom?.(busRoom.current || null, busCanSend.current, !!room);
+    if (room) chatJs()?.markRoomSeen?.();
+  }, [view, room, state.canSend]);
+
+  // a share offered to us while the page was away (chat.js kept it): shown
+  // once we're in its room
+  const pendingShare = useRef<ReturnType<NonNullable<ChatJs['takePendingShare']>> | undefined>(
+    undefined,
+  );
   useEffect(() => {
     if (!room) return;
-    (
-      globalThis as { ChatPage?: { setRoom?: (r: string, canSend: boolean) => void } }
-    ).ChatPage?.setRoom?.(room, state.canSend);
-  }, [room, state.canSend]);
+    if (pendingShare.current === undefined)
+      pendingShare.current = chatJs()?.takePendingShare?.() ?? null;
+    const ps = pendingShare.current;
+    if (ps && (!ps.room || ps.room === room)) {
+      pendingShare.current = null;
+      setIncomingShare({ from: ps.from, p: ps.p });
+    }
+  }, [room]);
 
-  // "message this user" from anywhere in the app (chat.js messageUser): the
-  // name waits on window.__ssChatOpenPm. Boot takes it, so it wins over the
-  // home room; once booted, ss:chat-open-pm opens it in place.
+  // "message this user", a toast's Open (chat.js openChat): the target waits
+  // on window.__ssChatOpen. Boot takes it, so it wins over the home room;
+  // once booted, ss:chat-open opens it in place
   const booted = useRef(false);
+  const openTarget = useCallback(
+    (t: { room?: string; pm?: string } | null | undefined) => {
+      if (t?.pm) openPm(t.pm);
+      else if (t?.room) openRoom(t.room);
+    },
+    [openPm, openRoom],
+  );
   useEffect(() => {
     const onOpen = () => {
-      if (!booted.current) return;
-      const user = takePendingPm();
-      if (user) openPm(user);
+      if (booted.current) openTarget(takePendingOpen());
     };
-    window.addEventListener('ss:chat-open-pm', onOpen);
-    return () => window.removeEventListener('ss:chat-open-pm', onOpen);
-  }, [openPm]);
+    window.addEventListener('ss:chat-open', onOpen);
+    return () => window.removeEventListener('ss:chat-open', onOpen);
+  }, [openTarget]);
+
+  // /chat?room= and ?pm= (a link, a toast) open that room or DM, also when
+  // the page is already up: unless it's already what's on screen
+  const wantPm = opts.initial?.pm ?? '';
+  const wantRoom = opts.initial?.room ?? '';
+  useEffect(() => {
+    if (!booted.current) return;
+    const v = stateRef.current.view;
+    if (wantPm && !(v?.kind === 'pm' && v.user === wantPm)) openPm(wantPm);
+    else if (!wantPm && wantRoom && !(v?.kind === 'room' && v.room === wantRoom))
+      openRoom(wantRoom);
+  }, [wantPm, wantRoom, openPm, openRoom]);
 
   // boot: who we are, which rooms, then the first view
   useEffect(() => {
@@ -207,9 +257,10 @@ export function useChat(opts: UseChatOptions = {}) {
           /* the rail falls back to the home room */
         }
         if (!alive) return;
-        const pm = opts.initial?.pm || takePendingPm();
+        const pend = takePendingOpen();
+        const pm = pend ? pend.pm : opts.initial?.pm;
         if (pm) openPm(pm);
-        else openRoom(opts.initial?.room || status.room);
+        else openRoom((pend ? pend.room : opts.initial?.room) || status.room);
         booted.current = true;
       } catch (e) {
         if (alive)

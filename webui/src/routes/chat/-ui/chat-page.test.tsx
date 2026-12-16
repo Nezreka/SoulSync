@@ -380,11 +380,36 @@ describe('ChatView', () => {
     expect(await screen.findByText('hello')).toBeTruthy();
   });
 
+  it("draws the creator's reserved face only on its owner, never a forged claim", async () => {
+    const f = fakeApi();
+    f.setRoom({
+      messages: [
+        { ...msg('mallory', '2026-12-08T10:00:00', 'i am boulder'), rich: true, av: 100 },
+        { ...msg('BoulderBadgeDad', '2026-12-08T10:10:00', 'no you are not'), rich: true, av: 100 },
+      ],
+    });
+    renderChat(f);
+    await screen.findByText('no you are not');
+    const faces = [...document.querySelectorAll<HTMLImageElement>('img[src*="/avatar/100.png"]')];
+    const owners = faces.map(
+      (img) => img.closest('.chat-group')?.querySelector('.chat-msg-user')?.textContent,
+    );
+    expect(owners).toContain('BoulderBadgeDad');
+    expect(owners).not.toContain('mallory');
+  });
+
   it('shows the join gate when auto-join is off', async () => {
     const f = fakeApi();
     f.setRoom({ joined: false, messages: [] });
     renderChat(f);
     expect(await screen.findByText(/You're not in SoulSync/)).toBeTruthy();
+    // Join turns auto-join back on (chat.js's gate), and the room is fetched again
+    const before = f.raw.room.mock.calls.length;
+    f.setRoom({ joined: true, messages: [msg('amy', '2026-12-08T10:00:00', 'back in')] });
+    fireEvent.click(screen.getByRole('button', { name: 'Join room' }));
+    await waitFor(() => expect(f.raw.saveSettings).toHaveBeenCalledWith({ auto_join: true }));
+    expect(await screen.findByText('back in')).toBeTruthy();
+    expect(f.raw.room.mock.calls.length).toBeGreaterThan(before);
   });
 
   it('says plainly when chat has no Soulseek', async () => {

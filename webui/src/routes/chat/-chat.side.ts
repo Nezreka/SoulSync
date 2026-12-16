@@ -4,6 +4,8 @@
  * rides the wire: muting or closing is this browser's preference only.
  */
 
+import { avatarAllowed } from './-chat.settings';
+
 /** localStorage keys chat.js uses, so both pages agree */
 export const CHAN_MUTED_KEY = 'chat_chan_muted';
 export const HIDDEN_DMS_KEY = 'chat_hidden_dms';
@@ -80,6 +82,9 @@ export function avatarsFrom(
     if (n > 0) out[u] = n;
   }
   for (const m of msgs) if (m.username && m.av && m.av > 0) out[m.username] = m.av;
+  // a reserved face (the creator's) is drawn only on its owner: anyone else
+  // claiming it falls back to initials, as chat.js's _avatarMap did
+  for (const [u, n] of Object.entries(out)) if (!avatarAllowed(n, u)) delete out[u];
   return out;
 }
 

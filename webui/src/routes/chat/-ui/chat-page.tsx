@@ -152,17 +152,22 @@ const SOCIAL_NAV: readonly [SocialTab, string, string][] = [
 /**
  * The routed page. Its root carries #chat-page: chat.js's section left
  * index.html with the handover, and style.css scopes its chat layout rules
- * (the phone layout among them) to that id. Opening the page clears the
- * room's share of the nav badge, which chat.js keeps app-wide.
+ * (the phone layout among them) to that id. While it's up it handles its
+ * room's bus itself, so chat.js's off-page handler stands down (setPageUp).
+ * /chat?room= and ?pm= open that room or DM.
  */
-export function ChatPage(props: { search?: string }) {
+export function ChatPage(props: { search?: string; initial?: { room?: string; pm?: string } }) {
   useReactPageShell('chat', props.search);
   useEffect(() => {
-    (globalThis as { ChatPage?: { markRoomSeen?: () => void } }).ChatPage?.markRoomSeen?.();
+    const cj = (globalThis as { ChatPage?: { setPageUp?: (up: boolean) => void } }).ChatPage;
+    cj?.setPageUp?.(true);
+    return () => cj?.setPageUp?.(false);
   }, []);
+  const { room, pm } = props.initial ?? {};
+  const options = useMemo(() => ({ initial: { room, pm } }), [room, pm]);
   return (
     <div id="chat-page" className={styles.root}>
-      <ChatView />
+      <ChatView options={options} />
     </div>
   );
 }
@@ -220,6 +225,7 @@ export function ChatView(props: {
   const leaveParty = useRef<() => void>(() => undefined);
   leaveParty.current = watch.leave;
   const [watchPicker, setWatchPicker] = useState(false);
+  const [joining, setJoining] = useState(false);
   // chat.js's "Share an overlay": your Overlay Studio templates, as cards
   const [overlayPicker, setOverlayPicker] = useState(false);
   const closeOverlayPicker = useCallback(() => setOverlayPicker(false), []);
@@ -1610,9 +1616,23 @@ export function ChatView(props: {
               ) : state.joined === false ? (
                 <div className={styles.problem}>
                   <b>You're not in {room}</b>
-                  <span>
-                    Auto-join is off for this room. Turn it back on in the chat settings to join.
-                  </span>
+                  <span>Auto-join is off for this room.</span>
+                  {/* chat.js's gate: Join turns auto-join back on, and the next poll joins */}
+                  <button
+                    type="button"
+                    className="chat-join-btn"
+                    disabled={joining}
+                    onClick={() => {
+                      setJoining(true);
+                      void shareApi
+                        .saveSettings({ auto_join: true })
+                        .then(() => actions.refresh())
+                        .catch(() => toast('Could not join the room', 'error'))
+                        .finally(() => setJoining(false));
+                    }}
+                  >
+                    Join room
+                  </button>
                 </div>
               ) : (
                 <JukeboxAdd.Provider value={jukeboxAdd}>

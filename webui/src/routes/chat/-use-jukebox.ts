@@ -6,17 +6,14 @@
  * and, as the room's elected DJ, move the queue on and feed auto-DJ.
  *
  * the player follows the ROOM, not the panel: reading a DM keeps the music.
- * leaving the room (or the page) tunes out, so the listener count is honest.
+ * the player is the app's (-chat.jukebox-player.ts), so leaving the page keeps
+ * it playing; leaving the room or tuning out stops it.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ChatApi } from './-chat.api';
 import type { ChatProtocolEvent } from './-chat.types';
 
-import {
-  loadYouTubeIframeApi,
-  type YouTubePlayer,
-} from '../artist-detail/-artist-detail.youtube-api';
 import {
   EMPTY_JBX,
   elapsedOf,
@@ -31,15 +28,26 @@ import {
   type JbxTrack,
   type NowSeen,
 } from './-chat.jukebox';
+import {
+  attachSlot,
+  onPlayerChange,
+  playerAlive,
+  playerDuration,
+  playerLive,
+  playerState,
+  playingNow,
+  setAudioOnly,
+  setPageEnded,
+  setVolume,
+  syncPlayer,
+  startPlayer,
+  stopPlayer,
+  tunedRoom,
+} from './-chat.jukebox-player';
 import { chatProtocol } from './-chat.protocol';
 import { store } from './-use-chat';
 
-// the app's one YouTube loader (artist pages use it too): chains the global
-// ready callback, so chat.js waiting on it as well still gets its call
-type YtPlayer = YouTubePlayer;
-
 const YT_ENDED = 0;
-const YT_LIVE = new Set([1, 2, 3]); // playing, paused, buffering
 
 export interface JukeboxView {
   st: JbxState;
@@ -62,7 +70,7 @@ export function useJukebox(o: {
   users: readonly string[];
   selfName: string;
   canSend: boolean;
-  api: Pick<ChatApi, 'protocol' | 'jukeboxResolve' | 'jukeboxRadio'>;
+  api: Pick<ChatApi, 'protocol' | 'room' | 'jukeboxResolve' | 'jukeboxRadio'>;
   toast: (m: string, t?: 'success' | 'error' | 'info') => void;
   /** a bus event went out: fetch the room so its echo shows now */
   onSent?: () => void;
@@ -76,7 +84,6 @@ export function useJukebox(o: {
   onTuneInRef.current = o.onTuneIn;
   const cp = chatProtocol();
   const [open, setOpen] = useState(false);
-  const [tunedIn, setTunedIn] = useState(false);
   const [histOpen, setHistOpen] = useState(false);
   const [videoHidden, setVideoHidden] = useState(() => store.get('chat_jbx_audio') === '1');
   const [vol, setVolState] = useState(() => {
@@ -85,16 +92,15 @@ export function useJukebox(o: {
   });
   const [, setTick] = useState(0);
 
-  const host = useRef<HTMLDivElement | null>(null);
-  const player = useRef<YtPlayer | null>(null);
-  const alive = useRef(false);
-  const playingId = useRef<string | null>(null);
-  const playingNow = useRef<JbxTrack | null>(null);
+  // the player is the app's, not this page's (-chat.jukebox-player.ts): it
+  // keeps playing when you leave the page, and this panel borrows its screen
+  const [, setPlayerTick] = useState(0);
+  useEffect(() => onPlayerChange(() => setPlayerTick((n) => n + 1)), []);
+  const tunedIn = !!room && tunedRoom() === room;
   const seen = useRef<NowSeen | null>(null);
   const lastAdvanceAt = useRef(0);
   const starvedAt = useRef(0);
   const lastAutoAt = useRef(0);
-  const tunedRoom = useRef<string | null>(null);
 
   const st: JbxState = useMemo(
     () => (cp?.reduceJukebox ? cp.reduceJukebox([...events]) : EMPTY_JBX),
@@ -134,88 +140,27 @@ export function useJukebox(o: {
     if (!now) return null;
     if (now.d) return now.d;
     // a pasted link has no length on the bus: a live player knows it
-    if (alive.current && player.current && playingId.current === now.id) {
-      try {
-        const d = player.current.getDuration?.() ?? 0;
-        if (d > 0) return Math.floor(d);
-      } catch {
-        /* mid-teardown */
-      }
-    }
-    return null;
+    return playerDuration(now.id);
   }, []);
 
   // ── the player ───────────────────────────────────────────────────────
-  const teardown = useCallback(() => {
-    try {
-      player.current?.destroy();
-    } catch {
-      /* already gone */
-    }
-    player.current = null;
-    alive.current = false;
-    playingId.current = null;
-    playingNow.current = null;
-    if (host.current) host.current.replaceChildren();
-  }, []);
+  const deps = useMemo(
+    () => ({
+      protocol: (r: string, p: { k: string; [key: string]: unknown }) => api.protocol(r, p),
+      room: (r: string) => api.room(r),
+      self: selfName,
+    }),
+    [api, selfName],
+  );
 
   const tuneOut = useCallback(() => {
-    if (tunedRoom.current) {
-      const r = tunedRoom.current;
-      void api.protocol(r, { k: 'jbx.tune', on: 0 }).catch(() => undefined);
-    }
-    tunedRoom.current = null;
-    setTunedIn(false);
-    teardown();
-  }, [api, teardown]);
+    stopPlayer();
+  }, []);
 
   /** point the player at the room's track, at the live position */
-  const sync = useCallback(
-    (now: JbxTrack | null) => {
-      const Player = window.YT?.Player;
-      if (!tunedRoom.current || !now || !Player || !host.current) return;
-      seen.current = noteNow(seen.current, now, Date.now());
-      const offset = Math.max(0, elapsedOf(now, seen.current, Date.now()) ?? 0);
-      if (!player.current) {
-        const el = document.createElement('div');
-        host.current.replaceChildren(el);
-        playingId.current = now.id;
-        playingNow.current = now;
-        player.current = new Player(el, {
-          width: '100%',
-          height: '158',
-          videoId: now.id,
-          playerVars: { autoplay: 1, start: offset, rel: 0, playsinline: 1 },
-          events: {
-            onReady: () => {
-              alive.current = true;
-              try {
-                player.current?.setVolume?.(volRef.current);
-              } catch {
-                /* gone */
-              }
-              sync(nowRef.current);
-            },
-            onStateChange: (e) => {
-              if (e.data !== YT_ENDED) return;
-              // the track ran out: say "waiting" honestly, and the DJ moves on
-              playingNow.current = null;
-              if (isDjRef.current()) void advanceRef.current();
-            },
-          },
-        });
-      } else if (playingId.current !== now.id && alive.current) {
-        playingId.current = now.id;
-        playingNow.current = now;
-        try {
-          player.current.loadVideoById({ videoId: now.id, startSeconds: offset });
-        } catch {
-          tuneOut();
-        }
-      }
-    },
-    [tuneOut],
-  );
+  const sync = useCallback((now: JbxTrack | null) => {
+    if (tunedRoom()) syncPlayer(now);
+  }, []);
 
   // the latest values for callbacks the player keeps
   const volRef = useRef(vol);
@@ -235,17 +180,12 @@ export function useJukebox(o: {
   let ended = !!(now && duration && elapsed !== null && elapsed > duration + 5);
   // the bus's track can scroll out of the log, or a wrong length can say
   // "ended" over a song that's still going: our own playing player wins
-  if ((!now || ended) && alive.current && player.current && playingNow.current) {
-    try {
-      if (YT_LIVE.has(player.current.getPlayerState?.() ?? -1)) {
-        now = playingNow.current;
-        elapsed = elapsedOf(now, seen.current, Date.now());
-        duration = effDuration(now);
-        ended = false;
-      }
-    } catch {
-      /* mid-teardown */
-    }
+  const ours = tunedIn ? playingNow() : null;
+  if ((!now || ended) && ours && playerLive()) {
+    now = ours;
+    elapsed = elapsedOf(now, seen.current, Date.now());
+    duration = effDuration(now);
+    ended = false;
   }
   const nowRef = useRef<JbxTrack | null>(null);
   nowRef.current = now && !ended ? now : null;
@@ -305,14 +245,7 @@ export function useJukebox(o: {
     if (!inRoom || document.visibilityState === 'hidden') return;
     const s = stRef.current;
     seen.current = noteNow(seen.current, s.now, Date.now());
-    let playerEnded = false;
-    if (alive.current && player.current) {
-      try {
-        playerEnded = player.current.getPlayerState?.() === YT_ENDED;
-      } catch {
-        /* mid-teardown */
-      }
-    }
+    const playerEnded = tunedRoom() === room && playerAlive() && playerState() === YT_ENDED;
     const step = watchdogStep({
       st: s,
       elapsed: elapsedOf(s.now, seen.current, Date.now()),
@@ -320,14 +253,14 @@ export function useJukebox(o: {
       playerEnded,
       needed,
       isDj: isDj(),
-      hasListeners: !!tunedRoom.current || tuned > 0,
+      hasListeners: tunedRoom() === room || tuned > 0,
       starvedAt: starvedAt.current,
       nowMs: Date.now(),
     });
     starvedAt.current = step.starvedAt;
     if (step.autoQueue) void autoQueue();
     if (step.advance) void advance();
-  }, [inRoom, effDuration, needed, isDj, tuned, autoQueue, advance]);
+  }, [inRoom, room, effDuration, needed, isDj, tuned, autoQueue, advance]);
 
   // the watchdog runs whenever we're in the room, panel open or not (the DJ
   // must move the room even with it closed); the panel's clock ticks too
@@ -340,32 +273,37 @@ export function useJukebox(o: {
     return () => clearInterval(t);
   }, [inRoom, watchdog]);
 
-  // a new room, or leaving the page: tune out (and say so to the old room)
+  // a new room tunes out (and says so to the old room). leaving the page
+  // does not: the player is the app's and keeps playing, as chat.js's did
   useEffect(() => {
-    return () => {
-      if (tunedRoom.current) tuneOut();
-      seen.current = null;
-      starvedAt.current = 0;
-    };
+    const t = tunedRoom();
+    if (t && room && t !== room) tuneOut();
+    seen.current = null;
+    starvedAt.current = 0;
   }, [room, tuneOut]);
+
+  // audio only collapses the app's player (it never stops it)
+  useEffect(() => setAudioOnly(videoHidden), [videoHidden]);
+
+  // while the page is up it moves the queue when our track ends (it knows the
+  // DJ); off the page the player does it from the room's own answer
+  useEffect(() => {
+    setPageEnded(() => {
+      if (isDjRef.current()) void advanceRef.current();
+    });
+    return () => setPageEnded(null);
+  }, []);
 
   // ── what the panel does ──────────────────────────────────────────────
   const tuneIn = useCallback(() => {
-    if (!room || !stRef.current.now) return;
+    if (!room || !canSend || !stRef.current.now) return;
     onTuneInRef.current?.();
-    tunedRoom.current = room;
-    setTunedIn(true);
-    void send({ k: 'jbx.tune', on: 1 });
-    void loadYouTubeIframeApi().then((yt) => {
-      if (!yt) {
-        // youtube.com didn't answer: say so rather than sit silent
-        toast("YouTube didn't load, so the jukebox can't play here", 'error');
-        tuneOut();
-        return;
-      }
-      if (tunedRoom.current) sync(nowRef.current);
+    setVolume(volRef.current);
+    void startPlayer(room, deps, nowRef.current).then((ok) => {
+      // youtube.com didn't answer: say so rather than sit silent
+      if (!ok) toast("YouTube didn't load, so the jukebox can't play here", 'error');
     });
-  }, [room, send, sync, toast, tuneOut]);
+  }, [room, canSend, deps, toast]);
 
   const pick = useCallback(
     async (r: JbxResult | null | undefined) => {
@@ -384,13 +322,7 @@ export function useJukebox(o: {
     if (!(v >= 0 && v <= 100)) return;
     setVolState(v);
     store.set('chat_jbx_vol', String(v));
-    if (alive.current) {
-      try {
-        player.current?.setVolume?.(v);
-      } catch {
-        /* gone */
-      }
-    }
+    setVolume(v);
   }, []);
 
   const view: JukeboxView = {
@@ -411,11 +343,12 @@ export function useJukebox(o: {
     histOpen,
     videoHidden,
     vol,
-    host,
+    /** the panel's slot: the app's player is laid over it while it's shown */
+    host: attachSlot,
     toggle: () =>
       setOpen((v) => {
         // closing the panel tunes out, as chat.js does
-        if (v && tunedRoom.current) tuneOut();
+        if (v && tunedRoom() === room) tuneOut();
         return !v;
       }),
     setOpen,
@@ -439,7 +372,7 @@ export function useJukebox(o: {
     },
     /** /tune: in when something plays, out when we're in */
     tuneToggle: () => {
-      if (tunedRoom.current) tuneOut();
+      if (tunedRoom() === room) tuneOut();
       else if (stRef.current.now) {
         setOpen(true);
         tuneIn();

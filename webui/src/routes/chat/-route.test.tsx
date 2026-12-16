@@ -1,5 +1,5 @@
 import { createMemoryHistory } from '@tanstack/react-router';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppRouterProvider, createAppRouter } from '@/app/router';
@@ -59,10 +59,12 @@ function answer(url: string): unknown {
 type ChatPageGlobal = {
   ChatPage?: {
     markRoomSeen?: () => void;
-    setRoom?: (room: string, canSend: boolean) => void;
+    setRoom?: (room: string | null, canSend: boolean, viewing: boolean) => void;
     setSelfName?: (n: string) => void;
+    setPageUp?: (up: boolean) => void;
+    takePendingShare?: () => unknown;
   };
-  __ssChatOpenPm?: string;
+  __ssChatOpen?: { room?: string; pm?: string };
 };
 
 describe('chat route', () => {
@@ -84,7 +86,7 @@ describe('chat route', () => {
     vi.unstubAllGlobals();
     delete window.SoulSyncWebShellBridge;
     delete (globalThis as ChatPageGlobal).ChatPage;
-    delete (globalThis as ChatPageGlobal).__ssChatOpenPm;
+    delete (globalThis as ChatPageGlobal).__ssChatOpen;
   });
 
   it('is owned by React in the manifest', () => {
@@ -126,32 +128,74 @@ describe('chat route', () => {
     expect(markRoomSeen).toHaveBeenCalled();
   });
 
-  it('tells chat.js who we are and the room it has open (mentions, now-playing presence)', async () => {
+  it('tells chat.js who we are, the room it has open, and when that is no longer the view', async () => {
     const setRoom = vi.fn();
     const setSelfName = vi.fn();
-    (globalThis as ChatPageGlobal).ChatPage = { setRoom, setSelfName };
-    renderRoute();
+    const markRoomSeen = vi.fn();
+    const setPageUp = vi.fn();
+    (globalThis as ChatPageGlobal).ChatPage = { setRoom, setSelfName, markRoomSeen, setPageUp };
+    const { unmount } = renderRoute();
     await screen.findByText('hello room');
     expect(setSelfName).toHaveBeenCalledWith('me');
-    await waitFor(() => expect(setRoom).toHaveBeenCalledWith('SoulSync', true));
+    // while the page is up it handles its room's bus; chat.js stands down
+    expect(setPageUp).toHaveBeenLastCalledWith(true);
+    await waitFor(() => expect(setRoom).toHaveBeenLastCalledWith('SoulSync', true, true));
+    // a DM: the room stays the bus's, but it isn't the view (presence stops,
+    // a mention in the room still toasts, the room badge isn't cleared)
+    markRoomSeen.mockClear();
+    act(() => {
+      (globalThis as ChatPageGlobal).__ssChatOpen = { pm: 'zed' };
+      window.dispatchEvent(new CustomEvent('ss:chat-open'));
+    });
+    expect(await screen.findByText('psst')).toBeTruthy();
+    await waitFor(() => expect(setRoom).toHaveBeenLastCalledWith('SoulSync', true, false));
+    expect(markRoomSeen).not.toHaveBeenCalled();
+    unmount();
+    expect(setPageUp).toHaveBeenLastCalledWith(false);
   });
 
   it("opens the DM chat.js's message-this-user asked for, on boot", async () => {
-    (globalThis as ChatPageGlobal).__ssChatOpenPm = 'zed';
+    (globalThis as ChatPageGlobal).__ssChatOpen = { pm: 'zed' };
     renderRoute();
     expect(await screen.findByText('psst')).toBeTruthy();
     expect(screen.getByRole('textbox', { name: 'Message zed' })).toBeTruthy();
     // taken once: a later visit opens the room again
-    expect((globalThis as ChatPageGlobal).__ssChatOpenPm).toBeUndefined();
+    expect((globalThis as ChatPageGlobal).__ssChatOpen).toBeUndefined();
   });
 
   it('opens it in place when the page is already open', async () => {
     renderRoute();
     await screen.findByText('hello room');
     act(() => {
-      (globalThis as ChatPageGlobal).__ssChatOpenPm = 'zed';
-      window.dispatchEvent(new CustomEvent('ss:chat-open-pm', { detail: 'zed' }));
+      (globalThis as ChatPageGlobal).__ssChatOpen = { pm: 'zed' };
+      window.dispatchEvent(new CustomEvent('ss:chat-open'));
     });
     expect(await screen.findByText('psst')).toBeTruthy();
+  });
+
+  it('/chat?pm= opens that DM and /chat?room= that room (links, toasts)', async () => {
+    renderRoute(['/chat?pm=zed']);
+    expect(await screen.findByText('psst')).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: 'Message zed' })).toBeTruthy();
+    cleanup();
+    renderRoute(['/chat?room=Other']);
+    await screen.findByText('hello room');
+    const urls = (fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) =>
+      String(c[0] instanceof Request ? c[0].url : c[0]),
+    );
+    expect(urls.some((u) => /\/api\/chat\/room\?room=Other/.test(u))).toBe(true);
+  });
+
+  it('shows a share offered to us while the page was away, in its room', async () => {
+    const takePendingShare = vi.fn(() => ({
+      room: 'SoulSync',
+      from: 'amy',
+      p: { k: 'want.share', to: 'me', t: 'Agaetis byrjun', a: 'Sigur Rós', tr: ['a.flac|10'] },
+    }));
+    (globalThis as ChatPageGlobal).ChatPage = { takePendingShare };
+    renderRoute();
+    await screen.findByText('hello room');
+    expect(await screen.findByText(/Agaetis byrjun/)).toBeTruthy();
+    expect(takePendingShare).toHaveBeenCalledTimes(1);
   });
 });

@@ -9,11 +9,16 @@
 
     // what the app-wide parts know. the React page fills it in: who we are
     // (setSelfName, else a lazy /status on the first pushed message), the room
-    // it has open and whether we can send there (setRoom, for now-playing
-    // presence), and its bus log (setProtocolLog, for the wanted cards)
+    // it last had open, whether we can send there and whether that room is
+    // what it shows now (setRoom: presence, the room's bus off the page,
+    // mention toasts), whether it's up at all (setPageUp: while it is, it
+    // handles its room's bus itself), and its bus log (setProtocolLog, for
+    // the wanted cards)
     var state = {
         room: null,              // the room the chat page last had open
-        canSend: false,
+        canSend: false,          // ...and whether we may send there
+        viewing: false,          // the page's view is that room (not a DM)
+        pageUp: false,           // the React page is mounted
         selfName: '',            // our slskd username (@mention highlighting)
         protocolLog: [],         // the open room's bus events (wanted card badges)
     };
@@ -1831,9 +1836,10 @@
     }
 
     window.__ssNowPlaying = function (track) {
-        // the room the chat page last had open (setRoom): presence follows you
-        // around the app once you've been in a room, as it did before
-        if (!_npEnabled() || !state.canSend || !state.room) return;
+        // the room the chat page last showed (setRoom): presence follows you
+        // around the app once you've been in a room, as it did before, and
+        // stops while you're in a DM
+        if (!_npEnabled() || !state.canSend || !state.room || !state.viewing) return;
         var t = String((track && (track.title || track.name)) || '').slice(0, 120);
         var a = String((track && track.artist) || '').slice(0, 80);
         var sig = t + ' | ' + a;
@@ -2022,11 +2028,16 @@
     // calls through window.ChatPage). It binds nothing, polls nothing and
     // never touches the React root.
 
-    // the React chat page is on screen (either side): mention toasts and the
-    // room's share of the nav badge stay quiet while you are reading the room
+    // the React chat page is on screen (either side)
     function chatShowing() {
         var page = document.getElementById('chat-page');
         return !!(page && page.offsetParent !== null && !document.hidden);
+    }
+
+    // ...and showing that room, not a DM or another room: mention toasts and
+    // the room's share of the nav badge stay quiet only then
+    function roomOnScreen(room) {
+        return chatShowing() && state.pageUp && state.viewing && !!room && room === state.room;
     }
 
     // ── socket push (P3): nav badges + PM toasts, no page required ───────────
@@ -2050,7 +2061,14 @@
         if (_selfFetched || state.selfName) return;
         _selfFetched = true;
         getJSON('/api/chat/status').then(function (res) {
-            if (res.ok) state.selfName = String(res.body.username || '');
+            if (!res.ok) return;
+            state.selfName = String(res.body.username || '');
+            // the page never opened this session: the home room's bus still
+            // reaches us (share offers, challenges, an opponent's sync)
+            if (!state.room && res.body.room) {
+                state.room = String(res.body.room);
+                state.canSend = !!res.body.can_send;
+            }
         });
     }
 
@@ -2078,14 +2096,18 @@
         var mentioned = (d && d.messages || []).filter(function (m) {
             return mentionsMe(m.message);
         });
-        var showing = chatShowing();
-        if (mentioned.length && !showing && typeof showToast === 'function') {
+        var room = (d && d.room) || state.room || '';
+        // reading that very room right now: the page shows it, nothing to say.
+        // a DM, another room or another page all still hear about it
+        var reading = roomOnScreen(room);
+        if (mentioned.length && !reading && typeof showToast === 'function') {
             showToast('💬 ' + (mentioned[0].username || 'someone') +
-                ' mentioned you in # ' + ((d && d.room) || state.room || 'chat'), 'info');
+                ' mentioned you in # ' + (room || 'chat'), 'info', null,
+                room ? { action: { label: 'Open', run: function () { openChat({ room: room }); } } } : null);
         }
         // the React page merges the push itself (core.js re-sends it as
-        // ss:chat-room-message); while it is on screen the room is being read
-        if (showing) {
+        // ss:chat-room-message); while that room is on screen it's being read
+        if (reading) {
             if (unread.room) markRoomSeen();
             return;
         }
@@ -2105,9 +2127,11 @@
         // Only a RISING count toasts (server sets grew; reads clearing the flag
         // stay quiet) — showToast journals it into the bell + history for free.
         if (d && d.grew && typeof showToast === 'function') {
-            var who = (d.users || []).filter(Boolean).join(', ');
+            var users = (d.users || []).filter(Boolean);
+            var who = users.join(', ');
             showToast('New Soulseek message' + (who ? ' from ' + who : '') +
-                      ' — open Chat to reply', 'info');
+                      ' — open Chat to reply', 'info', null,
+                      users.length ? { action: { label: 'Reply', run: function () { openChat({ pm: users[0] }); } } } : null);
         }
         updateBadges();
     }
@@ -2121,14 +2145,30 @@
     // and ss:chat-open-pm when it is already open.
     function messageUser(username) {
         if (!username) return;
-        var who = String(username);
-        window.__ssChatOpenPm = who;
+        openChat({ pm: String(username) });
+    }
+
+    // open the chat page on a room or a DM, from anywhere (message-this-user,
+    // a toast's Open). the music side links straight to /chat?room= or
+    // ?pm=; the video side goes through its nav (it keeps the shell on the
+    // video side) and hands the target over the same way the page reads it
+    // when it's already up: window.__ssChatOpen and ss:chat-open
+    function openChat(target) {
+        if (!target || !(target.pm || target.room)) return;
+        var t = target.pm ? { pm: String(target.pm) } : { room: String(target.room) };
+        window.__ssChatOpen = t;
         var onVideo = document.body.getAttribute('data-side') === 'video';
-        var link = document.querySelector(onVideo
-            ? '.nav-button[data-video-page="video-chat"]'
-            : '.nav-button[data-page="chat"]');
-        if (link) link.click();
-        try { window.dispatchEvent(new CustomEvent('ss:chat-open-pm', { detail: who })); }
+        var router = window.SoulSyncWebRouter;
+        if (!onVideo && router && typeof router.navigateToHref === 'function') {
+            router.navigateToHref('/chat?' + (t.pm ? 'pm=' + encodeURIComponent(t.pm)
+                                                     : 'room=' + encodeURIComponent(t.room)));
+        } else {
+            var link = document.querySelector(onVideo
+                ? '.nav-button[data-video-page="video-chat"]'
+                : '.nav-button[data-page="chat"]');
+            if (link) link.click();
+        }
+        try { window.dispatchEvent(new CustomEvent('ss:chat-open', { detail: t })); }
         catch (e) { /* old browser: the page takes it when it boots */ }
     }
 
@@ -2141,19 +2181,273 @@
         messageUser(t.getAttribute('data-chat-msg-user'));
     }, true);
 
+    // ── the room's bus off the page ─────────────────────────────────────────
+    // core.js hands every room bus push here (chat:room_protocol). while the
+    // React page is up it handles its own room (setPageUp) and this stands
+    // down; off the page, what can't wait for you to come back still happens,
+    // as it did when chat.js's page sat hidden behind every other page:
+    //   - a direct share offer addressed to us pings, says so, and waits for
+    //     the page (takePendingShare), or is accepted at once when the
+    //     auto-accept setting says so
+    //   - "@x accepted your share", and "x challenged you" in the Arcade
+    //   - an opponent's sync gets its answer and a battleship shot at our
+    //     fleet gets ours, so their game doesn't stall while we're elsewhere
+    var _busSeen = {};
+    var _busSeenOrder = [];
+    var _arcAnswered = {};
+    var _arcChallenged = {};
+    var _bsAnswered = {};
+    var PENDING_SHARE_KEY = 'chat_pending_share';
+    var ARC_ANSWER_SPREAD = 6000;
+    var ARC_VARIANT_NAME = { chess: 'chess', connect4: 'Connect 4', battleship: 'Battleship',
+                             othello: 'Othello', gomoku: 'Gomoku' };
+
+    function _addressedToUs(p) {
+        return typeof p.to === 'string' && !!state.selfName &&
+            p.to.toLowerCase() === state.selfName.toLowerCase();
+    }
+
+    function onRoomProtocol(d) {
+        if (!_chatAllowed() || state.pageUp) return;
+        _ensureSelf();
+        if (!d || !state.room || d.room !== state.room || !state.selfName) return;
+        var fresh = [];
+        (d.events || []).forEach(function (e) {
+            if (!e || !e.p || typeof e.p.k !== 'string') return;
+            var key = (e.username || '') + '|' + (e.timestamp || '') + '|' + JSON.stringify(e.p);
+            if (_busSeen[key]) return;                  // a push can come twice
+            _busSeen[key] = 1;
+            _busSeenOrder.push(key);
+            if (_busSeenOrder.length > 500) delete _busSeen[_busSeenOrder.shift()];
+            fresh.push(e);
+        });
+        var room = d.room;
+        var games = false;
+        fresh.forEach(function (e) {
+            var p = e.p;
+            var from = String(e.username || '');
+            if (p.k.slice(0, 3) === 'gm.') games = true;
+            if (!from || from === state.selfName) return;
+            if (p.k === 'want.share' && _addressedToUs(p)) {
+                _offPageShareOffer(room, from, p);
+            } else if (p.k === 'want.accept' && _addressedToUs(p)) {
+                _ovToast('🎉 @' + from + ' accepted your share of "' + (p.t || 'wanted release') + '"!', 'success');
+            } else if (p.k === 'gm.new' && p.o === state.selfName) {
+                var gid = String(p.g || '');
+                if (!gid || _arcChallenged[gid]) return;
+                _arcChallenged[gid] = 1;
+                if (typeof showToast === 'function') {
+                    showToast('⚔ ' + from + ' challenged you to ' +
+                        (ARC_VARIANT_NAME[String(p.v || 'chess')] || 'chess') +
+                        ": it's waiting in the Arcade", 'info', null,
+                        { action: { label: 'Open', run: function () { openChat({ room: room }); } } });
+                }
+            }
+        });
+        if (games) _offPageGames(room, fresh);
+    }
+
+    // ── a share offered to us ───────────────────────────────────────────────
+    function _offPageShareOffer(room, from, p) {
+        _chatPing();
+        var auto = false;
+        try { auto = localStorage.getItem('chat_autoshare') === '1'; } catch (e) { /* private mode */ }
+        if (auto) {
+            _ovToast('⚡ Auto-accepting share for "' + (p.t || 'release') + '" from @' + from + '…', 'info');
+            _acceptShareOffPage(room, from, p);
+            return;
+        }
+        // the page shows it when it opens (takePendingShare)
+        try {
+            sessionStorage.setItem(PENDING_SHARE_KEY,
+                JSON.stringify({ room: room, from: from, p: p, at: Date.now() }));
+        } catch (e) { /* private mode: the toast still says so */ }
+        if (typeof showToast === 'function') {
+            showToast('⚡ @' + from + ' offered you "' + (p.t || 'a release') + '": open Chat to accept',
+                'info', null,
+                { action: { label: 'Open', run: function () { openChat({ room: room }); } } });
+        }
+    }
+
+    function _offerFiles(p) {
+        var files = (Array.isArray(p.tr) ? p.tr : []).map(function (s) {
+            var parts = String(s).split('|');
+            return { filename: parts[0], size: Number(parts[1]) || 0 };
+        }).filter(function (f) { return f.filename; });
+        return { files: files, complete: files.length > 0 && files.length >= (Number(p.cnt) || 0) };
+    }
+
+    function _acceptShareOffPage(room, from, p) {
+        var o = _offerFiles(p);
+        var listed = (!o.complete && p.dir)
+            ? getJSON('/api/chat/user/' + encodeURIComponent(from) + '/shares/files?dir=' +
+                      encodeURIComponent(p.dir)).then(function (res) {
+                  var all = ((res.ok && res.body && res.body.files) || []).map(function (f) {
+                      return { filename: f.filename, size: Number(f.size) || 0 };
+                  });
+                  return all.length ? all : o.files;
+              }).catch(function () { return o.files; })
+            : Promise.resolve(o.files);
+        return listed.then(function (files) {
+            if (!files.length) { _ovToast('That share offer named no files', 'error'); return false; }
+            return postJSON('/api/chat/user/' + encodeURIComponent(from) + '/download',
+                            { files: files }).then(function (res) {
+                if (!res.ok) {
+                    _ovToast((res.body && res.body.error) || 'Could not queue shared download', 'error');
+                    return false;
+                }
+                var n = (res.body && res.body.queued) || files.length;
+                _ovToast('📥 Queued ' + n + ' track' + (n === 1 ? '' : 's') + ' from @' + from +
+                         ', check Downloads!', 'success');
+                postJSON('/api/chat/room/protocol', { room: room, p: {
+                    k: 'want.accept', to: from,
+                    t: String(p.t || '').slice(0, 120), a: String(p.a || '').slice(0, 120) } });
+                return true;
+            });
+        });
+    }
+
+    function takePendingShare() {
+        var raw = null;
+        try {
+            raw = sessionStorage.getItem(PENDING_SHARE_KEY);
+            sessionStorage.removeItem(PENDING_SHARE_KEY);
+        } catch (e) { return null; }
+        if (!raw) return null;
+        try {
+            var o = JSON.parse(raw);
+            return o && o.from && o.p ? o : null;
+        } catch (e) { return null; }
+    }
+
+    // ── an opponent's game, while we're elsewhere ───────────────────────────
+    // the fold needs the room's whole bus (archived game carriers included),
+    // so a game event reads the room once and folds it, as the page does
+    function _roomGames(room) {
+        var CG = window.ChatGames;
+        if (!CG || !CG.reduceGames) return Promise.resolve(null);
+        return getJSON('/api/chat/room?room=' + encodeURIComponent(room)).then(function (res) {
+            if (!res.ok || !res.body) return null;
+            var log = res.body.protocol || [];
+            var st = CG.reduceGames(log.slice(), Date.now());
+            var CP = window.ChatProtocol;
+            var kills = (CP && CP.reduceGameKills) ? CP.reduceGameKills(log.slice()) : {};
+            Object.keys(kills || {}).forEach(function (id) { delete st.games[id]; });
+            return st;
+        }).catch(function () { return null; });
+    }
+
+    function _seatOf(g) {
+        if (!g || !state.selfName) return '';
+        return g.white === state.selfName ? 'w' : g.black === state.selfName ? 'b' : '';
+    }
+
+    function _answerDelay() {
+        var h = 0, s = state.selfName || '';
+        for (var i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
+        return Math.abs(h) % ARC_ANSWER_SPREAD;
+    }
+
+    function _syncNeedsAnswer(g, p) {
+        var CG = window.ChatGames;
+        if (!g || g.status !== 'live' || typeof p.n !== 'number') return false;
+        if (!(g.ply > p.n) && !p.r) return false;          // they aren't behind
+        var slot = g.answers && g.answers[g.fen];
+        return (slot ? Object.keys(slot.by).length : 0) < ((CG && CG.STATE_QUORUM) || 2);
+    }
+
+    function _gameMove(room, g, uci) {
+        var CG = window.ChatGames;
+        var next = CG && CG.previewMove ? CG.previewMove(g, uci, _seatOf(g)) : null;
+        if (!next) return null;                             // never an illegal move on the bus
+        return postJSON('/api/chat/room/protocol', { room: room, p: {
+            k: 'gm.move', g: g.id, v: g.variant, n: g.ply, m: uci, f: next.fen } });
+    }
+
+    // our truthful answer to the shot just fired at our fleet (-chat.battleship.ts answerFor)
+    function _bsAnswer(bs, seat, board) {
+        if (!bs || bs.pending !== seat) return null;
+        var shots = (bs.shots && bs.shots[seat === 'w' ? 'b' : 'w']) || [];
+        if (!shots.length) return null;
+        var idx = shots[shots.length - 1];
+        var res = 'miss';
+        var ship = board[idx];
+        if (ship && ship !== '.') {
+            var hit = 0, len = 0;
+            for (var i = 0; i < board.length; i++) {
+                if (board[i] !== ship) continue;
+                len++;
+                if (shots.indexOf(i) !== -1) hit++;
+            }
+            res = hit >= len ? 'sunk' : 'hit';
+        }
+        return { key: shots.length, res: res };
+    }
+
+    function _offPageGames(room, fresh) {
+        if (!state.canSend || !window.ChatGames) return;
+        _roomGames(room).then(function (st) {
+            if (!st || state.pageUp || room !== state.room) return;
+            // answer somebody's sync, each client at its own moment
+            fresh.forEach(function (e) {
+                var p = e.p;
+                if (p.k !== 'gm.sync' || e.username === state.selfName) return;
+                var g0 = st.games[String(p.g)];
+                if (!_syncNeedsAnswer(g0, p)) return;
+                var key = g0.id + '|' + e.username + '|' + p.n;
+                if (_arcAnswered[key]) return;
+                _arcAnswered[key] = 1;
+                setTimeout(function () {
+                    // re-read: others may have answered, or the game moved on
+                    _roomGames(room).then(function (later) {
+                        var g = later && later.games[String(p.g)];
+                        if (!g || state.pageUp || !_syncNeedsAnswer(g, p)) return;
+                        postJSON('/api/chat/room/protocol', { room: room, p: {
+                            k: 'gm.state', g: g.id, n: g.ply, f: g.fen } });
+                    });
+                }, _answerDelay());
+            });
+            // battleship: answer a shot at our fleet from the board only we hold,
+            // and reveal it once it's down
+            st.order.forEach(function (id) {
+                var g = st.games[id];
+                if (!g || g.variant !== 'battleship' || g.status !== 'live') return;
+                var seat = _seatOf(g);
+                if (!seat) return;
+                var bs = null, secret = null;
+                try { bs = JSON.parse(g.fen); } catch (err) { return; }
+                try { secret = JSON.parse(localStorage.getItem('chat_bs_' + g.id) || 'null'); }
+                catch (err) { secret = null; }
+                if (!secret || !secret.board) return;
+                var ans = _bsAnswer(bs, seat, secret.board);
+                var akey = ans ? g.id + '|' + ans.key : '';
+                if (ans && !_bsAnswered[akey] && _gameMove(room, g, 'r:' + ans.res)) _bsAnswered[akey] = 1;
+                if (bs.sunkAll && !(bs.reveal && bs.reveal[seat]) && secret.salt) {
+                    _gameMove(room, g, 'v:' + secret.salt + ':' + secret.board);
+                }
+            });
+        });
+    }
+
     window.ChatPage = {
         // app-wide (core.js routes the socket pushes here; any page can
         // message a user)
-        messageUser: messageUser, onRoomMessages: onRoomMessages, onUnread: onUnread,
+        messageUser: messageUser, openChat: openChat,
+        onRoomMessages: onRoomMessages, onUnread: onUnread, onRoomProtocol: onRoomProtocol,
         // the React chat page (webui/src/routes/chat) tells chat.js what only
         // a page knows: the room badge is read, who we are (renderRich marks an
         // @mention of us), and the room we're in (now-playing presence)
         markRoomSeen: markRoomSeen,
         setSelfName: function (n) { if (n) state.selfName = String(n); },
-        setRoom: function (room, canSend) {
+        setRoom: function (room, canSend, viewing) {
             state.room = room ? String(room) : null;
-            state.canSend = !!canSend;
+            state.canSend = !!(room && canSend);
+            state.viewing = !!(room && viewing);
         },
+        // while the page is up it handles its room's bus; off it, chat.js does
+        setPageUp: function (up) { state.pageUp = !!up; },
+        // a share offered to us while the page was away, for the page to show
+        takePendingShare: takePendingShare,
         // ...and draws its messages, cards and emoji with chat.js's own
         // renderers, so the escaping contract lives in one place
         // (tests/js/chat_render_harness.mjs)

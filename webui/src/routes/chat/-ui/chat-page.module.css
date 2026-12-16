@@ -265,6 +265,14 @@
   overflow-y: auto;
 }
 
+/* the player's slot in the panel: the app's player (outside the page) is
+   laid over it, so it holds the player's height itself (the panel is a
+   capped flex column and the slot clips, so it would shrink to nothing) */
+.jbxSlot {
+  height: 158px;
+  flex-shrink: 0;
+}
+
 /* the jukebox in the rail (200-240px wide): chat.js's row squeezed the
    title to a couple of letters and stacked the meta a word per line. the
    artwork goes full width over the title, and a queue row's vote and x

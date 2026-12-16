@@ -34,9 +34,15 @@ class TestUnreadWiring:
         # socket arrivals light the channel badges at once (the bug was that
         # only polls did): core.js re-sends the push as ss:chat-room-message
         # and the page merges it; chat.js only counts it for the nav badge
-        # while the page is away
+        # (and toasts a mention) unless that room's own view is on screen: a
+        # DM or another room still counts. behavior: src/test/
+        # chat-offpage-bus.test.ts "stay quiet only while that room itself is
+        # on screen" and "in a DM, or for another room, the mention still says so"
         body = _CHAT_JS.split("function onRoomMessages")[1][:3000]
-        assert "if (showing)" in body and "unread.room +=" in body
+        assert "var reading = roomOnScreen(room);" in body
+        assert "if (reading) {" in body and "unread.room +=" in body
+        assert ("return chatShowing() && state.pageUp && state.viewing && !!room"
+                " && room === state.room;") in _CHAT_JS
         assert "window.addEventListener('ss:chat-room-message'" in _USE_CHAT
 
     def test_active_channel_upkeep_advances_the_marker(self):

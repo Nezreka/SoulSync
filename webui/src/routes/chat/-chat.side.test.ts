@@ -45,4 +45,16 @@ describe('sidebar choices', () => {
       }),
     ).toEqual({ amy: 12, dan: 7 });
   });
+
+  it("the creator's reserved face is drawn only on its owner, never a forged claim", () => {
+    expect(
+      avatarsFrom(
+        [
+          { username: 'mallory', av: 100 },
+          { username: 'BoulderBadgeDad', av: 100 },
+        ],
+        { eve: 100 },
+      ),
+    ).toEqual({ BoulderBadgeDad: 100 });
+  });
 });

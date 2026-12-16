@@ -217,9 +217,11 @@ export function JukeboxPanel({
           </>
         )}
       </div>
+      {/* the slot the app's player is laid over (it lives outside the page so
+          it keeps playing when you leave; see -chat.jukebox-player.ts) */}
       <div
         ref={jb.host}
-        className={`chat-jbx-player${jb.videoHidden ? ' chat-jbx-player--audio' : ''}`}
+        className={`chat-jbx-player ${styles.jbxSlot}${jb.videoHidden ? ' chat-jbx-player--audio' : ''}`}
         hidden={!jb.tunedIn}
       />
       <div className="chat-jbx-queue">

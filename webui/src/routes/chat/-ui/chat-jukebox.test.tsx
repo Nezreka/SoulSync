@@ -1,9 +1,16 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ChatApi } from '../-chat.api';
 import type { ChatProtocolEvent } from '../-chat.types';
 
+import {
+  attachSlot,
+  resetJukeboxPlayer,
+  startPlayer,
+  syncPlayer,
+  tunedRoom,
+} from '../-chat.jukebox-player';
 import protocolSrc from '../../../../static/chat-protocol.js?raw';
 import { ChatView } from './chat-page';
 import { ChatText, JukeboxAdd } from './chat-text';
@@ -27,18 +34,23 @@ const ev = (username: string, p: ChatProtocolEvent['p'], ts: string): ChatProtoc
   p,
 });
 
-function renderAs(self: string, protocol: ChatProtocolEvent[], users = ['amy', 'bob', self]) {
+function renderAs(
+  self: string,
+  protocol: ChatProtocolEvent[],
+  users = ['amy', 'bob', self],
+  home = 'SoulSync',
+) {
   const api: Record<keyof ChatApi, FakeFn> = {
     status: vi.fn(async () => ({
       configured: true,
-      room: 'SoulSync',
+      room: home,
       can_send: true,
       is_admin: false,
       username: self,
     })),
     rooms: vi.fn(async () => ({ home: 'SoulSync', rooms: [] })),
     room: vi.fn(async () => ({
-      room: 'SoulSync',
+      room: home,
       joined: true,
       messages: [{ username: 'amy', timestamp: '2026-12-08T10:00:00', message: 'hi', rich: true }],
       users: users.map((username) => ({ username })),
@@ -100,6 +112,7 @@ describe('the room jukebox', () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => {
     vi.useRealTimers();
+    resetJukeboxPlayer();
     delete (window as { YT?: unknown }).YT;
   });
 
@@ -233,6 +246,149 @@ describe('the room jukebox', () => {
       expect(api.protocol).toHaveBeenCalledWith('SoulSync', { k: 'jbx.tune', on: 0 }),
     );
     expect(made[0]!.destroy).toHaveBeenCalled();
+  });
+
+  it('the player outlives the page: it keeps playing and follows the room, until the room changes', async () => {
+    const made: {
+      id: string;
+      destroy: ReturnType<typeof vi.fn>;
+      load: ReturnType<typeof vi.fn>;
+    }[] = [];
+    (window as { YT?: unknown }).YT = {
+      PlayerState: { ENDED: 0, PLAYING: 1, PAUSED: 2 },
+      Player: class {
+        destroy = vi.fn();
+        loadVideoById = vi.fn();
+        constructor(_el: HTMLElement, o: { videoId: string; events: { onReady: () => void } }) {
+          made.push({ id: o.videoId, destroy: this.destroy, load: this.loadVideoById });
+          setTimeout(() => o.events.onReady(), 0);
+        }
+        setVolume() {}
+        getDuration() {
+          return 268;
+        }
+        getPlayerState() {
+          return 1;
+        }
+      },
+    };
+    const api = renderAs('zed', playing());
+    const panel = await openPanel();
+    fireEvent.click(within(panel).getByRole('button', { name: '▶ Tune in' }));
+    await waitFor(() => expect(made).toHaveLength(1));
+    // the player isn't in the page: it sits in a host on the body
+    expect(document.getElementById('chat-jbx-host')?.querySelector('div')).toBeTruthy();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 5));
+    });
+
+    // leave the page: no tune-out, the player stays
+    cleanup();
+    expect(made[0]!.destroy).not.toHaveBeenCalled();
+    expect(api.protocol).not.toHaveBeenCalledWith('SoulSync', { k: 'jbx.tune', on: 0 });
+    expect(tunedRoom()).toBe('SoulSync');
+
+    // off the page the room moves on: the player follows its next track
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('ss:chat-room-protocol', {
+          detail: {
+            room: 'SoulSync',
+            events: [ev('bob', { k: 'jbx.now', id: B, ti: 'Björk - Hunter', d: 250 }, 'x')],
+          },
+        }),
+      );
+    });
+    expect(made[0]!.load).toHaveBeenCalledWith(expect.objectContaining({ videoId: B }));
+    // ...but not another room's
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('ss:chat-room-protocol', {
+          detail: { room: 'Elsewhere', events: [ev('x', { k: 'jbx.now', id: C, ti: 'c' }, 'y')] },
+        }),
+      );
+    });
+    expect(made[0]!.load).not.toHaveBeenCalledWith(expect.objectContaining({ videoId: C }));
+
+    // back on the page: still tuned in, so the panel offers Tune out
+    renderAs('zed', playing());
+    const again = await openPanel();
+    expect(within(again).getByRole('button', { name: 'Tune out' })).toBeTruthy();
+    cleanup();
+
+    // a page in another room: we leave SoulSync's party, and say so there
+    renderAs('zed', [], ['amy', 'zed'], 'Other');
+    await screen.findByText('hi');
+    await waitFor(() => expect(made[0]!.destroy).toHaveBeenCalled());
+    expect(tunedRoom()).toBeNull();
+    expect(api.protocol).toHaveBeenCalledWith('SoulSync', { k: 'jbx.tune', on: 0 });
+  });
+
+  it('a track change while the player boots is caught up once it is ready', async () => {
+    let ready: () => void = () => undefined;
+    const load = vi.fn();
+    (window as { YT?: unknown }).YT = {
+      PlayerState: { ENDED: 0, PLAYING: 1, PAUSED: 2 },
+      Player: class {
+        loadVideoById = load;
+        constructor(_el: HTMLElement, o: { events: { onReady: () => void } }) {
+          ready = o.events.onReady;
+        }
+        destroy() {}
+        setVolume() {}
+      },
+    };
+    const deps = {
+      protocol: vi.fn(async () => ({ ok: true })),
+      room: vi.fn(async () => ({})),
+      self: 'zed',
+    };
+    const at = Math.floor(Date.now() / 1000);
+    await startPlayer('SoulSync', deps, { id: A, ti: 'a', d: 268, by: 'bob', at });
+    syncPlayer({ id: B, ti: 'b', d: 250, by: 'bob', at });
+    expect(load).not.toHaveBeenCalled();
+    ready();
+    expect(load).toHaveBeenCalledWith(expect.objectContaining({ videoId: B }));
+  });
+
+  it('the player stays inside its scrolling card, clipped like the panel would clip it', async () => {
+    (window as { YT?: unknown }).YT = {
+      PlayerState: { ENDED: 0, PLAYING: 1, PAUSED: 2 },
+      Player: class {
+        destroy() {}
+        setVolume() {}
+      },
+    };
+    const rect = (top: number, left: number, w: number, h: number) =>
+      ({ top, left, width: w, height: h, bottom: top + h, right: left + w }) as DOMRect;
+    const card = document.createElement('div');
+    card.style.overflowY = 'auto';
+    card.getBoundingClientRect = () => rect(100, 10, 200, 300);
+    const slot = document.createElement('div');
+    card.append(slot);
+    document.body.append(card);
+    await startPlayer(
+      'SoulSync',
+      { protocol: vi.fn(async () => ({})), room: vi.fn(async () => ({})), self: 'zed' },
+      { id: A, ti: 'a', d: 268, by: 'bob', at: Math.floor(Date.now() / 1000) },
+    );
+    const host = () => document.getElementById('chat-jbx-host')!;
+    try {
+      // the slot runs 58px past the card's bottom: that part is cut off
+      slot.getBoundingClientRect = () => rect(300, 10, 200, 158);
+      attachSlot(slot);
+      expect(host().style.top).toBe('300px');
+      expect(host().style.clipPath).toBe('inset(0px 0px 58px 0px)');
+      expect(host().style.visibility).toBe('');
+      // scrolled out of the card entirely: hidden, still there and playing
+      slot.getBoundingClientRect = () => rect(500, 10, 200, 158);
+      attachSlot(slot);
+      expect(host().style.visibility).toBe('hidden');
+      expect(host().querySelector('div')).toBeTruthy();
+    } finally {
+      attachSlot(null);
+      card.remove();
+    }
   });
 
   it('/skip and /tune work from the composer', async () => {

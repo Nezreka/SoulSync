@@ -18,11 +18,27 @@ import { ChatPage } from './-ui/chat-page';
 
 export interface ChatSearch {
   media?: 'video';
+  /** open this room (a link, a toast) */
+  room?: string;
+  /** open a DM with this user */
+  pm?: string;
 }
 
+/** a Soulseek room or user name off the url: plain text, bounded */
+const name = (v: unknown): string | undefined => {
+  const s = typeof v === 'string' ? v.trim().slice(0, 120) : '';
+  return s || undefined;
+};
+
 export const Route = createFileRoute('/chat')({
-  validateSearch: (search: Record<string, unknown>): ChatSearch =>
-    search.media === 'video' ? { media: 'video' } : {},
+  validateSearch: (search: Record<string, unknown>): ChatSearch => {
+    const out: ChatSearch = search.media === 'video' ? { media: 'video' } : {};
+    const room = name(search.room);
+    const pm = name(search.pm);
+    if (pm) out.pm = pm;
+    else if (room) out.room = room;
+    return out;
+  },
   beforeLoad: ({ context, search }) => {
     guardPageAccess(
       context.shell.bridge,
@@ -34,6 +50,8 @@ export const Route = createFileRoute('/chat')({
 });
 
 function ChatRouteComponent() {
-  const { media } = Route.useSearch();
-  return <ChatPage search={media === 'video' ? '?media=video' : undefined} />;
+  const { media, room, pm } = Route.useSearch();
+  return (
+    <ChatPage search={media === 'video' ? '?media=video' : undefined} initial={{ room, pm }} />
+  );
 }

@@ -975,6 +975,9 @@ function initializeWebSocket() {
         _chatToReact('ss:chat-unread', d);
     });
     socket.on('chat:room_protocol', function (d) {
+        // chat.js answers the room's bus off the page (share offers, an
+        // opponent's game); the page, while it's up, from the window event
+        if (window.ChatPage && ChatPage.onRoomProtocol) ChatPage.onRoomProtocol(d);
         _chatToReact('ss:chat-room-protocol', d);
     });
 

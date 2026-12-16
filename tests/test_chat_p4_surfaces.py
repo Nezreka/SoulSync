@@ -23,6 +23,8 @@ _PAGE = (_UI / "chat-page.tsx").read_text(encoding="utf-8")
 _POLL = (_UI / "chat-poll.tsx").read_text(encoding="utf-8")
 _COMPOSER = (_UI / "chat-composer.tsx").read_text(encoding="utf-8")
 _JBX = (_UI.parent / "-use-jukebox.ts").read_text(encoding="utf-8")
+# the YouTube player is the app's, so it outlives the page
+_PLAYER = (_UI.parent / "-chat.jukebox-player.ts").read_text(encoding="utf-8")
 
 
 def test_reducers_exist_and_are_exported():
@@ -56,7 +58,7 @@ def test_topic_wiring():
 
 def test_tuned_presence_wiring():
     assert "cp?.reduceTuned?.([...state.protocol])" in _PAGE
-    assert "k: 'jbx.tune', on: 1" in _JBX and "k: 'jbx.tune', on: 0" in _JBX
+    assert "k: 'jbx.tune', on: 1" in _PLAYER and "k: 'jbx.tune', on: 0" in _PLAYER
     assert "chat-user-tuned" in _PAGE and ".chat-user-tuned" in _CSS
 
 def test_bus_surfaces_paint_together():
@@ -79,10 +81,13 @@ def test_p4_review_catches_pinned():
     the tuned map folds once per change, never once per member. (chat.js's
     third, a protocol event rebuilding the head mid-search, has no React
     twin: the head is drawn from state, not rebuilt over the input.)"""
-    tune_out = _JBX[_JBX.index("const tuneOut = useCallback("):]
-    tune_out = tune_out[:tune_out.index("}, [api, teardown]);")]
-    assert "const r = tunedRoom.current;" in tune_out
-    assert "api.protocol(r, { k: 'jbx.tune', on: 0 })" in tune_out
+    # behavior: -ui/chat-jukebox.test.tsx "the player outlives the page..."
+    # (a page in another room sends the tune-off to SoulSync, the old room)
+    tune_out = _PLAYER[_PLAYER.index("export function stopPlayer(): void {"):]
+    tune_out = tune_out[:tune_out.index("\n}\n")]
+    assert "const s = session;" in tune_out
+    assert "void s.deps.protocol(s.room, { k: 'jbx.tune', on: 0 })" in tune_out
+    assert "if (session && session.room !== room) stopPlayer();" in _PLAYER
     assert _PAGE.count("reduceTuned") == 1
     row = _PAGE[_PAGE.index("const userRow = "):]
     assert "reduceTuned" not in row[:row.index("\n  );\n")]

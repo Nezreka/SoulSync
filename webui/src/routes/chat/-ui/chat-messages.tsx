@@ -17,6 +17,7 @@ import {
   type ListItem,
 } from '../-chat.logic';
 import { hideKey } from '../-chat.protocol';
+import { avatarAllowed } from '../-chat.settings';
 import { handleCardClick, isFileMessage, messageCardHtml } from './chat-cards';
 import { LinkPreviews } from './chat-link-preview';
 import styles from './chat-page.module.css';
@@ -109,7 +110,8 @@ export function Avatar({
   av?: number;
   className?: string;
 }) {
-  if (av && av > 0) {
+  // a reserved face (the creator's) only on its owner: a forged one is initials
+  if (av && av > 0 && avatarAllowed(av, user)) {
     return (
       <span className={`chat-avatar chat-avatar--img ${className}`.trim()} aria-hidden="true">
         <img src={`/static/avatar/${av}.png`} alt="" loading="lazy" />

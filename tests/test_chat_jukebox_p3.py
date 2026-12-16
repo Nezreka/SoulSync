@@ -224,10 +224,15 @@ def test_frontend_jukebox_wiring():
 def test_switching_rooms_tunes_out():
     """Playing room A's track while looking at room B would be chaos — the
     room switch must destroy the player."""
+    # leaving the page keeps the app's player (-chat.jukebox-player.ts);
+    # another room's page stops it. behavior: -ui/chat-jukebox.test.tsx
+    # "the player outlives the page..."
     hook = _src("-use-jukebox.ts")
-    switch = hook[hook.index("// a new room, or leaving the page: tune out"):]
-    assert "if (tunedRoom.current) tuneOut();" in switch[:300]
-    assert "}, [room, tuneOut]);" in switch[:400]
+    switch = hook[hook.index("// a new room tunes out (and says so to the old room)"):]
+    assert "if (t && room && t !== room) tuneOut();" in switch[:400]
+    assert "}, [room, tuneOut]);" in switch[:500]
+    player = _src("-chat.jukebox-player.ts")
+    assert "if (session && session.room !== room) stopPlayer();" in player
 
 def test_review_catches_pinned():
     """P3 adversarial review — the four catches must stay fixed:
@@ -240,12 +245,16 @@ def test_review_catches_pinned():
     hook = _src("-use-jukebox.ts")
     # (1) the bus room is the last room, also while a DM is open
     assert "/** the room the bus is for (the last room, also while a DM is open) */" in hook
+    # the player itself is the app's (-chat.jukebox-player.ts)
+    player = _src("-chat.jukebox-player.ts")
+    sync = player[player.index("export function syncPlayer("):player.index("const lastAdvance = ")]
     # (2) between tracks: keep the player
-    sync = hook[hook.index("const sync = useCallback("):hook.index("// the latest values")]
-    assert "!now ||" in sync and "return;" in sync
-    assert "tuneOut();\n        }" in sync          # only a failed load tunes out
-    # (3) onReady catches a now-change during boot
-    assert "sync(nowRef.current);" in sync
+    assert "if (!s || !now || !Player) return;" in sync
+    assert "} catch {\n      stopPlayer();\n    }" in sync   # only a failed load tunes out
+    # (3) onReady catches a now-change during boot. behavior:
+    # -ui/chat-jukebox.test.tsx "a track change while the player boots..."
+    assert "s.latest = now;" in sync
+    assert "if (s.latest && s.latest.id !== s.playingId) syncPlayer(s.latest);" in sync
     # (4) roundtrip-proof guard
     assert "Date.now() - lastAdvanceAt.current < 15_000" in hook
 
@@ -258,11 +267,14 @@ def test_watchdog_polls_the_player_not_just_the_event():
     hook = _src("-use-jukebox.ts")
     wd = hook[hook.index("const watchdog = useCallback("):]
     wd = wd[:wd.index("}, [inRoom")]
-    assert "getPlayerState?.() === YT_ENDED" in wd
+    assert "playerState() === YT_ENDED" in wd
+    assert "return session?.player?.getPlayerState?.() ?? -1;" in _src("-chat.jukebox-player.ts")
     assert "playerEnded" in wd
     assert "effDuration: effDuration(s.now)" in wd
     eff = hook[hook.index("const effDuration = useCallback("):hook.index("// ── the player")]
-    assert "getDuration?.()" in eff
+    assert "return playerDuration(now.id);" in eff
+    player = _src("-chat.jukebox-player.ts")
+    assert "const d = session.player.getDuration?.() ?? 0;" in player
 
 def test_jukebox_level_up_wiring():
     """The polish pass: thumbnails, progress bar, skip votes, pull-your-own,
@@ -322,7 +334,7 @@ def test_radio_refill_requires_a_listener():
     finite queue stays unconditional; it just drains.)"""
     rules, hook = _src("-chat.jukebox.ts"), _src("-use-jukebox.ts")
     assert "st.radio && o.isDj && o.hasListeners" in rules
-    assert "hasListeners: !!tunedRoom.current || tuned > 0," in hook
+    assert "hasListeners: tunedRoom() === room || tuned > 0," in hook
 
 def test_search_projection_includes_views():
     """The resolve search results carry view_count so the modal cards can
@@ -350,13 +362,15 @@ def test_jukebox_display_honesty_fallback():
     """A playing track whose now-event scrolled out of the bounded protocol
     log (or was flagged 'ended' on a wrong duration) must not flip the panel
     to 'Nothing playing' — the live player's track keeps showing."""
-    hook = _src("-use-jukebox.ts")
-    assert "if ((!now || ended) && alive.current && player.current && playingNow.current) {" in hook
-    assert "YT_LIVE.has(player.current.getPlayerState?.() ?? -1)" in hook   # only while playing
+    hook, player = _src("-use-jukebox.ts"), _src("-chat.jukebox-player.ts")
+    assert "const ours = tunedIn ? playingNow() : null;" in hook
+    assert "if ((!now || ended) && ours && playerLive()) {" in hook
+    # only while playing
+    assert "return playerAlive() && YT_LIVE.has(playerState());" in player
     # the fallback source is set when the player is pointed at a track...
-    assert hook.count("playingNow.current = now;") >= 2
-    # ...and cleared on a genuine end + on tune-out
-    assert hook.count("playingNow.current = null;") >= 2
+    assert player.count("s.playingNow = now;") >= 2
+    # ...and cleared on a genuine end; tune-out drops the whole session
+    assert "s.playingNow = null;" in player and "session = null;" in player
 
 # ── the radio's local rung: the similar-artist graph ────────────────────────
 
