@@ -1300,6 +1300,22 @@ def pick_wishlist_turn(stored_cycle: str, due_tracks: list, *,
     return stored_cycle
 
 
+def turn_candidates(tracks: list, automation_id, release_filter=None) -> list:
+    """the tracks a scheduled run would really search: the release types it
+    skips (#2685) are left out, or a category of never-tried compilations the
+    run skips anyway took the turn from the retries and played nothing"""
+    if automation_id is None:
+        return tracks
+    try:
+        from core.settings import config_manager as _cfg
+        from core.wishlist import release_filter as _rf
+        kept, _ = _rf.split(tracks, _rf.rules_for(_cfg, release_filter))
+        return kept
+    except Exception as exc:  # noqa: BLE001 - the turn rule just sees every track
+        logger.debug("release filter for the wishlist turn skipped: %s", exc)
+        return tracks
+
+
 def cap_cycle_tracks(tracks: list, cap: int) -> list:
     """the ``cap`` least-tried tracks (ties keep their order); all of them
     when ``cap`` is 0 or they fit"""
@@ -2229,7 +2245,8 @@ def process_wishlist_automatically(
                     lambda: music_database
                 ))
                 if not scoped and not fixed_category and _backoff:
-                    _turn = pick_wishlist_turn(current_cycle, wishlist_tracks)
+                    _turn = pick_wishlist_turn(
+                        current_cycle, turn_candidates(wishlist_tracks, automation_id, release_filter))
                     if _turn != current_cycle:
                         logger.info(
                             f"[Auto-Wishlist] {current_cycle} turn holds only retries while "

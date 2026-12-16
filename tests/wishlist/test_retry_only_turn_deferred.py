@@ -48,4 +48,18 @@ def test_the_alternation_is_kept_when_there_is_something_new_or_nothing_new_anyw
 def test_only_the_scheduled_unscoped_cycle_uses_it():
     src = inspect.getsource(wp.process_wishlist_automatically)
     assert "if not scoped and not fixed_category and _backoff:" in src
-    assert "pick_wishlist_turn(current_cycle, wishlist_tracks)" in src
+    assert "pick_wishlist_turn(" in src
+    assert "turn_candidates(wishlist_tracks, automation_id, release_filter))" in src
+
+
+def test_release_types_the_run_skips_dont_count_as_never_tried(monkeypatch):
+    # fresh albums that are all compilations the run skips (#2685) would take
+    # the singles turn and then play nothing
+    from core.wishlist import release_filter as rf
+    monkeypatch.setattr(rf, 'rules_for', lambda cfg, override=None: {'skip': 'compilation'})
+    monkeypatch.setattr(rf, 'split', lambda tracks, rules: (
+        [t for t in tracks if not t.get('comp')], {'compilation': 1}))
+    tracks = [_t('singles', 2), {**_t('albums', 0), 'comp': True}]
+    # a run without an automation searches everything, as before
+    assert wp.turn_candidates(tracks, None) == tracks
+    assert _pick('singles', wp.turn_candidates(tracks, 'auto-1'), {}) == 'singles'
