@@ -25,6 +25,8 @@ OPTED_IN = {
     # the apps' screensaver web view (its static files: /static/dist and
     # /static/screensaver only, see test_the_screensaver_page_loads_whole)
     "screensaver_embed": A.PLAYBACK,
+    # soul city's pack for the tv apps (/static/screensaver/roku/<file>)
+    "screensaver_roku_pack": A.PLAYBACK,
     "devices.device_me": A.PICK,
     "devices.device_pick_list": A.PICK,
     "devices.device_pick_profile": A.PICK,

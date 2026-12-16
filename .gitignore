@@ -20,6 +20,13 @@ database/*.db-shm
 database/*.db-wal*
 database/*.db.backup_*
 database/*.histbak
+# soul city's pack for the tv apps: built by ci and the docker image, or
+# downloaded by a source install into the data folder; never committed
+# (core/screensaver/roku_pack.py)
+webui/static/screensaver/roku/
+database/screensaver-roku/
+database/screensaver-roku.old/
+database/.roku-pack-*/
 database/backups/
 database/api_call_history.json
 database/connect_cert_*.pem
