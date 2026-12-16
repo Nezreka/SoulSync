@@ -22,7 +22,12 @@ import type { ProgressRow } from '../../-player.types';
 
 import { nextIndex } from '../../-engine/queue';
 import { countdown, creditsUpNext, skipPrefs } from '../../-engine/skip';
-import { endReturnHref, fetchEpisodeContext, RETURN_AFTER_S } from '../../-lib/end-return';
+import {
+  endReturnHref,
+  fetchEpisodeContext,
+  RETURN_AFTER_S,
+  sameEndPage,
+} from '../../-lib/end-return';
 import { remoteImage } from '../../-lib/images';
 import { fraction } from '../../-lib/rails';
 import { continueQuery, playerSettingsQuery } from '../../-player.api';
@@ -174,8 +179,7 @@ function BackToPage({ state }: { state: PlayerState }) {
     if (holding || waiting || left > 0) return;
     getEngine().stop();
     if (!href) return; // no page: closing leaves you where you opened it
-    const here = router.state.location.pathname;
-    void router.navigate({ href, replace: href.split('?')[0] === here });
+    void router.navigate({ href, replace: sameEndPage(router.state.location.pathname, href) });
   }, [holding, waiting, left, href, router]);
   if (holding || !item) return null;
   const name = item.type === 'movie' ? item.title : (item.parentTitle ?? null);
@@ -314,7 +318,8 @@ export function EndScreen({ state }: { state: PlayerState }) {
   return (
     <div className={s.endScreen} role="dialog" aria-label="Finished">
       <p className={s.endTitle}>{state.item?.title}</p>
-      <BackToPage state={state} />
+      {/* the guide is a channel: it never goes back anywhere */}
+      {state.live ? null : <BackToPage state={state} />}
       <div className={s.endButtons}>
         <button
           type="button"

@@ -45,7 +45,7 @@ vi.mock('../../-player.api', () => ({
   continueQuery: () => ({ queryKey: ['er-continue'], queryFn: async () => [] }),
 }));
 
-import { endReturnHref, RETURN_AFTER_S } from '../../-lib/end-return';
+import { endReturnHref, RETURN_AFTER_S, sameEndPage } from '../../-lib/end-return';
 import { EndScreen } from './end-screen';
 
 const MOVIE: PlayItem = { type: 'movie', id: '7', title: 'Heat' };
@@ -123,6 +123,15 @@ describe('endReturnHref', () => {
   });
 });
 
+describe('sameEndPage', () => {
+  it('the page itself, or a page under it, is the same page', () => {
+    expect(sameEndPage('/player/tv/3', '/player/tv/3?season=2&episode=5')).toBe(true);
+    expect(sameEndPage('/player/tv/3/episode/41', '/player/tv/3?season=2')).toBe(true);
+    expect(sameEndPage('/player/tv/31', '/player/tv/3')).toBe(false);
+    expect(sameEndPage('/player', '/player/movies/7')).toBe(false);
+  });
+});
+
 describe('the end screen goes back', () => {
   it('a movie: counts down, closes the player, opens its page', async () => {
     render(ui(state(MOVIE)));
@@ -150,6 +159,24 @@ describe('the end screen goes back', () => {
       href: '/player/tv/3?season=2&episode=5',
       replace: true,
     });
+  });
+
+  it("played from one of the show's episode pages: replaces that too", async () => {
+    nav.pathname = '/player/tv/3/episode/41';
+    render(ui(state(EP)));
+    await tick(RETURN_AFTER_S);
+    expect(nav.navigate).toHaveBeenCalledWith({
+      href: '/player/tv/3?season=2&episode=5',
+      replace: true,
+    });
+  });
+
+  it('the guide running dry: no countdown, nothing closes or navigates', async () => {
+    render(ui(state(MOVIE, { live: true } as never)));
+    expect(screen.queryByRole('status')).toBeNull();
+    await tick(RETURN_AFTER_S + 2);
+    expect(engine.stop).not.toHaveBeenCalled();
+    expect(nav.navigate).not.toHaveBeenCalled();
   });
 
   it('a youtube video: its channel, on that video', async () => {

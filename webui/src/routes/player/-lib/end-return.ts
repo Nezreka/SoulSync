@@ -47,6 +47,16 @@ export function endReturnHref(
   return null;
 }
 
+/**
+ * is the page you're on already where it goes back to (the show, or one of
+ * its episodes' pages under it)? then it replaces that page, so Back goes
+ * where you were before, not to the same show twice
+ */
+export function sameEndPage(here: string, href: string): boolean {
+  const path = href.split('?')[0];
+  return here === path || here.startsWith(`${path}/`);
+}
+
 /** the show, season and number of an episode (the server knows; up-next rows don't carry them) */
 export async function fetchEpisodeContext(id: string): Promise<EpisodeContext | null> {
   try {
