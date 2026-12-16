@@ -193,15 +193,39 @@ def test_pairs_one_per_mount_pair(tmp_path, monkeypatch):
     assert pairs == [(str(dl), str(movies))]
 
 
-def test_same_file_tells_a_link_from_a_copy(tmp_path):
-    a = tmp_path / "a.mkv"
-    a.write_bytes(b"x" * 10)
-    b = tmp_path / "b.mkv"
-    os.link(a, b)
-    c = tmp_path / "c.mkv"
-    c.write_bytes(b"x" * 10)
-    assert hardlinks.same_file(str(a), str(b)) and hardlinks.link_count(str(a)) == 2
-    assert not hardlinks.same_file(str(a), str(c)) and hardlinks.link_count(str(c)) == 1
+def test_check_never_removes_a_file_it_didnt_make(tmp_path, monkeypatch):
+    dl, lib = tmp_path / "dl", tmp_path / "lib"
+    dl.mkdir()
+    lib.mkdir()
+    monkeypatch.setattr(hardlinks.secrets, "token_hex", lambda n: "fixed")
+    theirs = lib / (hardlinks.PROBE_PREFIX + "fixed")
+    theirs.write_bytes(b"not ours")
+    res = hardlinks.check(str(dl), str(lib))
+    assert res["ok"] is False                     # the link name was taken
+    assert theirs.read_bytes() == b"not ours"     # and the file there is kept
+    assert not list(dl.iterdir())                 # ours is gone
+
+
+def test_a_passing_check_clears_the_warning():
+    from core.video.health import _hardlink_check
+    db = _SettingsDB()
+    hardlinks.remember(db, hardlinks.note_result("/dl/a/x.mkv", "/lib/X/x.mkv", False, _exdev()))
+    assert _hardlink_check(db, {"torrent_hardlinks": True})["status"] == "warning"
+    hardlinks.remember_check(db, {"ok": False, "message": "no"})
+    assert _hardlink_check(db, {"torrent_hardlinks": True})["status"] == "warning"
+    hardlinks.remember_check(db, {"ok": True, "message": "Hardlinks work: /dl and /lib"})
+    assert _hardlink_check(db, {"torrent_hardlinks": True})["status"] == "ok"
+
+
+def test_a_failing_status_note_never_copies_over_a_made_link(monkeypatch):
+    def boom(*a, **k):
+        raise OSError("status store down")
+    monkeypatch.setattr(hardlinks, "note_result", boom)
+    fs = LinkFS()
+    patch = importer.run_import(_torrent(), "/dl/x/matrix.mkv", fs=fs)
+    assert patch["status"] == "completed"
+    assert fs.linked and not fs.copied
+    assert json.loads(patch["import_note"])["transfer"] == "hardlink"
 
 
 # ── health ───────────────────────────────────────────────────────────────────
@@ -240,6 +264,12 @@ def _client(monkeypatch, db):
     from api.video import downloads
     monkeypatch.setattr(video_api, "get_video_db", lambda: db)
     monkeypatch.setattr(downloads, "_hardlink_download_dirs", lambda: [])
+    # the fake db has no library tables: only the folders a test sets count
+    import core.video.library_roots as roots
+    monkeypatch.setattr(roots, "additional_paths", lambda d, key: [])
+    monkeypatch.setattr(roots, "four_k_path", lambda d, kind: "")
+    if roots.custom_library_paths.__module__ == roots.__name__:    # not set by the test
+        monkeypatch.setattr(roots, "custom_library_paths", lambda d, kind=None: [])
     app = Flask(__name__)
     from flask import Blueprint
     bp = Blueprint("vhl", __name__)
@@ -258,8 +288,54 @@ def test_check_route_tests_the_typed_folder(tmp_path, monkeypatch):
     r = c.post("/api/video/organization/hardlinks/check", json={"download_dir": str(dl)})
     body = r.get_json()
     assert body["success"] and body["ok"] and body["results"][0]["download_dir"] == str(dl)
-    r = c.get("/api/video/organization/hardlinks")
-    assert r.get_json() == {"success": True, "last": None}
+    # the passing check is now the last word
+    last = c.get("/api/video/organization/hardlinks").get_json()["last"]
+    assert last["ok"] is True and last["checked"] is True
+
+
+def test_check_route_tests_the_custom_libraries_too(tmp_path, monkeypatch):
+    from api.video import downloads
+    import core.video.library_roots as roots
+    dl, extra = tmp_path / "dl", tmp_path / "kids"
+    dl.mkdir()
+    extra.mkdir()
+    monkeypatch.setattr(roots, "custom_library_paths", lambda db, kind=None: [str(extra)])
+    monkeypatch.setattr(roots, "additional_paths", lambda db, key: [])
+    monkeypatch.setattr(roots, "four_k_path", lambda db, kind: "")
+    assert str(extra) in downloads._hardlink_library_dirs(_SettingsDB())
+    db = _SettingsDB()
+    c = _client(monkeypatch, db)
+    body = c.post("/api/video/organization/hardlinks/check",
+                  json={"download_dir": str(dl)}).get_json()
+    assert body["ok"] and body["results"][0]["library_dir"] == str(extra)
+    # a passing check is kept: the warning clears
+    assert json.loads(db.s[hardlinks.SETTING_KEY])["ok"] is True
+
+
+def test_a_member_is_refused_by_the_real_gate(tmp_path):
+    from flask import Flask
+    import api.video as videoapi
+    from database.video_database import VideoDatabase
+    videoapi._video_db = VideoDatabase(database_path=str(tmp_path / "video_library.db"))
+    try:
+        app = Flask(__name__)
+        app.register_blueprint(videoapi.create_video_blueprint(), url_prefix="/api/video")
+
+        @app.before_request
+        def _fake_profile():
+            from flask import g, request
+            g.profile_id = int(request.headers.get("X-Test-Profile", 1))
+            g.is_admin = g.profile_id == 1
+            g.can_download = True
+            g.profile_name = "T"
+        c = app.test_client()
+        member = {"X-Test-Profile": "2"}
+        assert c.get("/api/video/organization/hardlinks", headers=member).status_code == 403
+        assert c.post("/api/video/organization/hardlinks/check", json={},
+                      headers=member).status_code == 403
+        assert c.get("/api/video/organization/hardlinks").status_code == 200
+    finally:
+        videoapi._video_db = None
 
 
 def test_check_route_with_nothing_to_test(tmp_path, monkeypatch):

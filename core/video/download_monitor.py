@@ -640,15 +640,34 @@ def _make_pack_importer(db, organize):
         if not folder:
             return None
         want = want_season_of(dl)
-        if want is not None and not _pack_ctx(dl).get("picked_by_user") \
-                and _names_several_seasons(dl):
-            # 'South Park - S01 à S28 + Films + Bonus' grabbed from season 1's
-            # search: the pack holds every season, and each goes in (#2764).
-            # a season you picked in Needs a hand stays yours
-            want = None
-        out = map_pack(pack_file_list(folder), want_season=want, root=folder)
+        by_hand = bool(_pack_ctx(dl).get("picked_by_user"))
+        show = _pack_show_context(db, dl)
+        several = want is not None and not by_hand and _names_several_seasons(dl)
+        out = map_pack(pack_file_list(folder), want_season=None if several else want,
+                       root=folder, air_dates=show.get("air_dates") or None,
+                       absolute_map=show.get("absolute_map") or None)
         claimed, skipped = out["claimed"], out["skipped"]
         movies, extras = out.get("movies") or [], out.get("extras") or []
+        # 'South Park - S01 à S28 + Films + Bonus' grabbed from season 1's
+        # search: the other seasons go in only when you follow them (monitored
+        # or wished); the rest stay in the download, said on the row. specials
+        # likewise, unless you placed the pack by hand (#2764)
+        wanted = set(show.get("wanted_seasons") or ())
+        if want is not None and not by_hand:
+            keep = {want} | (wanted if several else set())
+            if 0 in wanted:
+                keep.add(0)
+            for key in [k for k in claimed if k[0] not in keep]:
+                info = claimed.pop(key)
+                skipped.append({"path": info["path"], "unplaced": True, "not_monitored": True,
+                                "why": "season %d isn't monitored or wished, left in the download"
+                                       % key[0]})
+        # a file named like the show ('Show (2019) - 12') is never a movie
+        show_key = _title_key(dl.get("title") or _pack_ctx(dl).get("title"))
+        for m in [m for m in movies if show_key and _title_key(m.get("title")) == show_key]:
+            movies.remove(m)
+            skipped.append({"path": m["path"], "why": "named like the show, but no episode "
+                            "number could be read", "unplaced": True})
         # #706/#708: on the music side a staged file that silently failed to match
         # produced "download it, stage it, never claim it, re-add to the wishlist" —
         # a loop nobody could diagnose from logs. Every skip says why, at INFO.
@@ -716,8 +735,14 @@ def _make_pack_importer(db, organize):
 
         # the movies and extras a show pack carries (#2764): each movie is
         # looked up and filed as a movie, each extra goes in the show's folder
-        placed_movies, needs_hand = [], []
+        placed_movies, needs_hand, lookups = [], [], 0
         for m in movies:
+            if m.get("year") and lookups >= MAX_PACK_MOVIE_LOOKUPS:
+                skipped.append({"path": m["path"], "unplaced": True,
+                                "why": "more movies than one pack looks up (%d); place it by hand"
+                                       % MAX_PACK_MOVIE_LOOKUPS})
+                continue
+            lookups += 1 if m.get("year") else 0
             res = _import_pack_movie(db, organize, dl, m)
             (placed_movies if res.get("placed") else needs_hand).append(res)
         placed_extras, not_placed = _place_pack_extras(
@@ -733,7 +758,7 @@ def _make_pack_importer(db, organize):
                      % "; ".join("%s (%s)" % (os.path.basename(n["file"]), n["why"])
                                  for n in needs_hand[:3])),
                     "import_note": _pack_note(imported, failed, placed_movies, needs_hand,
-                                              placed_extras, not_placed)}
+                                              placed_extras, not_placed, skipped)}
         logger.info("pack %s: imported %d of %d episode%s%s", dl.get("id"), len(imported),
                     len(claimed), "" if len(claimed) == 1 else "s",
                     "" if not failed else " (%d refused)" % len(failed))
@@ -748,7 +773,7 @@ def _make_pack_importer(db, organize):
                 "_pack_failed": len(failed),
                 # what went where, for the download row (#2764)
                 "import_note": _pack_note(imported, failed, placed_movies, needs_hand,
-                                          placed_extras, not_placed),
+                                          placed_extras, not_placed, skipped),
                 # video files the pack held but placed nowhere (no episode number,
                 # another season, a movie waiting on a hand, an extra with no
                 # home): Remove Completed must not delete those
@@ -756,6 +781,57 @@ def _make_pack_importer(db, organize):
                 + len(needs_hand) + len(not_placed)}
 
     return import_pack
+
+
+# TMDB lookups one pack may make for the movies it carries (#2764): each is a
+# network call on the monitor's tick
+MAX_PACK_MOVIE_LOOKUPS = 6
+
+
+def _title_key(title) -> str:
+    return re.sub(r"[^a-z0-9]+", "", str(title or "").lower())
+
+
+def _pack_show_context(db, dl) -> dict:
+    """what the library knows about a pack's show: {air_dates, absolute_map}
+    from its episode list (a daily show's files are named by date, an
+    anime's by absolute number) and {wanted_seasons}: the seasons you follow,
+    monitored in the library or with an episode on the wishlist. {} when the
+    show isn't known; never raises"""
+    out = {"air_dates": {}, "absolute_map": {}, "wanted_seasons": set()}
+    try:
+        _kind, tmdb_id, _s, _e, _ctx = _wishlist_ids(db, dl)
+        tmdb_id = _as_int(tmdb_id)
+        if not tmdb_id or not hasattr(db, "_get_connection"):
+            return out
+        conn = db._get_connection()
+        try:
+            shows = [r[0] for r in conn.execute(
+                "SELECT id FROM shows WHERE tmdb_id = ? ORDER BY id", (tmdb_id,)).fetchall()]
+            n = 0
+            if shows:
+                first = shows[0]
+                for s, e, air in conn.execute(
+                        "SELECT season_number, episode_number, air_date FROM episodes "
+                        "WHERE show_id = ? ORDER BY season_number, episode_number", (first,)):
+                    if air:
+                        out["air_dates"].setdefault(str(air)[:10], (s, e))
+                    if s and s > 0:
+                        n += 1
+                        out["absolute_map"][n] = (s, e)
+                marks = ",".join("?" * len(shows))
+                out["wanted_seasons"] |= {int(r[0]) for r in conn.execute(
+                    "SELECT se.season_number FROM seasons se JOIN shows sh ON sh.id = se.show_id "
+                    "WHERE sh.monitored = 1 AND se.monitored = 1 AND se.show_id IN (%s)" % marks,
+                    shows)}
+            out["wanted_seasons"] |= {int(r[0]) for r in conn.execute(
+                "SELECT DISTINCT season_number FROM video_wishlist WHERE kind = 'episode' "
+                "AND tmdb_id = ? AND season_number IS NOT NULL", (tmdb_id,))}
+        finally:
+            conn.close()
+    except Exception:   # noqa: BLE001 - without it the pack keeps to its own season
+        logger.debug("pack show context failed for %s", dl.get("id"), exc_info=True)
+    return out
 
 
 def _names_several_seasons(dl) -> bool:
@@ -807,6 +883,15 @@ def _hand_row(db, dl, m, why):
     own row, the file left where it is, so it can be placed as a movie"""
     base = os.path.basename(m["path"])
     try:
+        # once per file: a re-drive after a crash, or the pack placed again
+        # from Needs a hand, finds the row it already made
+        for row in (db.get_import_failed_video_downloads() or []):
+            if str(row.get("dest_path") or "") == str(m["path"]) \
+                    and str(row.get("kind") or "") == "movie":
+                return row.get("id")
+    except Exception:   # noqa: BLE001 - a read that fails makes the row, as before
+        logger.debug("pack: needs-a-hand lookup failed", exc_info=True)
+    try:
         child = db.add_video_download({
             "kind": "movie", "title": m.get("title") or base, "year": m.get("year"),
             "release_title": base, "filename": base, "source": dl.get("source"),
@@ -819,6 +904,23 @@ def _hand_row(db, dl, m, why):
         return child
     except Exception:   # noqa: BLE001 - the pack note still names the file
         logger.exception("pack: couldn't park %s for a hand", base)
+        return None
+
+
+# the show row's fields a pack's movie must not carry (#2764): the pack's id,
+# its tv quality profile, its library and its download-client job
+_SHOW_ONLY_KEYS = frozenset({"id", "quality_profile_id", "video_library_id", "client_ref",
+                             "client_id", "routing_key", "candidates", "tried_queries",
+                             "tried_files", "target_dir"})
+
+
+def _movie_profile_id(db):
+    """the quality profile a movie gets by default: the movie kind's default,
+    else None (the Default)"""
+    try:
+        from core.video.quality_profile import kind_default_id
+        return kind_default_id(db, "movie")
+    except Exception:   # noqa: BLE001
         return None
 
 
@@ -839,12 +941,16 @@ def _import_pack_movie(db, organize, dl, m):
         if hit:
             ctx = {"scope": "movie", "title": hit["title"], "year": hit["year"],
                    "from_pack": dl.get("id")}
-            mdl = {**dl, "kind": "movie", "title": hit["title"], "year": hit["year"],
-                   "media_id": str(hit["tmdb_id"]), "media_source": "tmdb",
-                   "release_title": base, "filename": base, "poster_url": None,
-                   "size_bytes": int(m.get("size_bytes") or 0), "video_library_id": None,
-                   "target_dir": _pack_movie_target(db, hit["tmdb_id"], hit["title"]),
-                   "search_ctx": json.dumps(ctx), "pack_episode": True}
+            # a movie of its own, not the show's row: the movie default
+            # quality profile, no tv library, no client job, no pack id
+            mdl = {k: v for k, v in dl.items() if k not in _SHOW_ONLY_KEYS}
+            mdl.update({"kind": "movie", "title": hit["title"], "year": hit["year"],
+                        "media_id": str(hit["tmdb_id"]), "media_source": "tmdb",
+                        "release_title": base, "filename": base, "poster_url": None,
+                        "size_bytes": int(m.get("size_bytes") or 0), "video_library_id": None,
+                        "quality_profile_id": _movie_profile_id(db),
+                        "target_dir": _pack_movie_target(db, hit["tmdb_id"], hit["title"]),
+                        "search_ctx": json.dumps(ctx), "pack_episode": True})
             try:
                 patch = organize(mdl, m["path"], _pre_persist_dest=False)
             except Exception:   # noqa: BLE001 - one movie must not sink the pack
@@ -867,7 +973,8 @@ def _import_pack_movie(db, organize, dl, m):
     return {**out, "placed": False, "why": why}
 
 
-_SEASON_DIR = re.compile(r"(?i)^(?:season|saison|staffel|temporada|stagione|specials)\b|^s\d{1,3}$")
+_SEASON_DIR = re.compile(
+    r"(?i)^(?:season|saison|staffel|temporada|stagione|series|specials)\b|^s\d{1,3}$")
 
 
 def _show_dir_of(episode_paths) -> str | None:
@@ -896,11 +1003,18 @@ def _place_pack_extras(dl, extras, patches, settings, fs):
         return placed, not_placed
     settings = settings or {}
     is_torrent = str(dl.get("source") or "").lower() == "torrent"
+    taken = set()
     for x in extras:
-        dest = os.path.join(show_dir, x["folder"], os.path.basename(x["path"]))
+        dest = _free_extra_name(os.path.join(show_dir, x["folder"], os.path.basename(x["path"])),
+                                x["path"], taken)
         try:
+            if dest is None:
+                not_placed.append({"file": x["path"], "why": "another extra by that name is "
+                                   "already in the show's folder"})
+                continue
+            taken.add(dest)
             if os.path.exists(dest):
-                placed.append({"file": x["path"], "dest": dest})
+                placed.append({"file": x["path"], "dest": dest})    # this one, placed before
                 continue
             fs.makedirs(os.path.dirname(dest))
             if is_torrent and settings.get("torrent_hardlinks", True) and hasattr(fs, "link"):
@@ -922,7 +1036,30 @@ def _place_pack_extras(dl, extras, patches, settings, fs):
     return placed, not_placed
 
 
-def _pack_note(imported, failed, movies, needs_hand, extras, not_placed) -> str:
+def _same_bytes(a, b) -> bool:
+    try:
+        if os.path.samefile(a, b):
+            return True
+        return os.path.getsize(a) == os.path.getsize(b)
+    except OSError:
+        return False
+
+
+def _free_extra_name(dest, src, taken):
+    """where an extra goes: its own name, or 'name (2)'... when another
+    extra (two seasons' 'Making of.mkv') has it. the same file placed by an
+    earlier run keeps its name. None when no free name is found"""
+    stem, ext = os.path.splitext(dest)
+    for n in range(1, 50):
+        cand = dest if n == 1 else "%s (%d)%s" % (stem, n, ext)
+        if cand in taken:
+            continue
+        if not os.path.exists(cand) or _same_bytes(src, cand):
+            return cand
+    return None
+
+
+def _pack_note(imported, failed, movies, needs_hand, extras, not_placed, skipped=()) -> str:
     """the pack row's note: what went where (#2764) and how (#2763)"""
     transfers = set()
     for _s, _e, p in imported:
@@ -939,7 +1076,10 @@ def _pack_note(imported, failed, movies, needs_hand, extras, not_placed) -> str:
                     "dest": m.get("dest")} for m in movies],
         "extras": extras,
         "needs_hand": [{"file": n["file"], "why": n.get("why")} for n in needs_hand],
-        "not_placed": not_placed}}
+        # video files left in the download on purpose: a season you don't
+        # follow, a run of unnumbered files, movies past the lookup cap
+        "not_placed": list(not_placed) + [{"file": k["path"], "why": k["why"]}
+                                          for k in (skipped or ()) if k.get("unplaced")]}}
     if len(transfers) == 1:
         note["transfer"] = transfers.pop()
         note["transfer_note"] = {"hardlink": "Hardlinked: the torrent and the library share each "

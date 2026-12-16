@@ -203,6 +203,22 @@ def _hardlink_download_dirs() -> list:
     return out
 
 
+def _hardlink_library_dirs(db) -> list:
+    """every video library folder a torrent can land in: the main ones, the
+    4K ones, the additional ones and each custom library (#2763)"""
+    out = [db.get_setting(k) for k in ("movies_path", "tv_path", "anime_path")]
+    try:
+        from core.video.library_roots import (ADDITIONAL_KEYS, additional_paths,
+                                              custom_library_paths, four_k_path)
+        out += [four_k_path(db, kind) for kind in ("movie", "episode")]
+        for key in ADDITIONAL_KEYS:
+            out += list(additional_paths(db, key))
+        out += list(custom_library_paths(db))
+    except Exception:   # noqa: BLE001 - the main folders still get checked
+        logger.debug("listing the video libraries for the hardlink check failed", exc_info=True)
+    return out
+
+
 def _target_for(db, kind, body) -> str:
     """The library folder a download of this title is filed in: a library
     picked for the title by hand, else the anime folder by the show's routing
@@ -1866,14 +1882,17 @@ def register_routes(bp):
         last = hardlinks.last_result(db) or {}
         downloads.append(last.get("download_dir"))
         downloads.extend(_hardlink_download_dirs())
-        libraries = [db.get_setting(k) for k in ("movies_path", "tv_path", "anime_path")]
-        pairs = hardlinks.pairs_to_check(downloads, libraries)
+        pairs = hardlinks.pairs_to_check(downloads, _hardlink_library_dirs(db))
         if not pairs:
             return jsonify({"success": False, "results": [],
                             "error": "No download folder to test yet. Type the folder your torrent "
                                      "client saves to (as SoulSync sees it), or import a torrent first."})
         results = [hardlinks.check(d, lib) for d, lib in pairs]
-        return jsonify({"success": True, "ok": all(r["ok"] for r in results), "results": results})
+        ok = all(r["ok"] for r in results)
+        if ok:
+            # every folder links: the copied-not-linked warning clears
+            hardlinks.remember_check(db, results[0])
+        return jsonify({"success": True, "ok": ok, "results": results})
 
     @bp.route("/downloads/evaluate", methods=["POST"])
     def video_quality_evaluate():

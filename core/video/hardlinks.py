@@ -15,7 +15,6 @@ This module keeps that from being silent:
   the outcome for the settings row and the health check;
 * ``check`` makes a real hardlink between two folders and says what happened,
   for the "Check hardlinks" button;
-* ``same_file`` / ``link_count`` tell two names for one file from two copies.
 
 Mount points are read from ``/proc/self/mountinfo`` (a bind mount of the same
 file system shares its ``st_dev``, so ``os.path.ismount`` can't see it), with
@@ -194,11 +193,14 @@ def check(download_dir: str, library_dir: str) -> dict:
     token = secrets.token_hex(6)
     a = os.path.join(download_dir, PROBE_PREFIX + token)
     b = os.path.join(library_dir, PROBE_PREFIX + token)
+    made = []           # only what this call created is removed after
     try:
         with open(a, "xb") as fh:
+            made.append(a)
             fh.write(b"soulsync hardlink check\n")
         try:
             os.link(a, b)
+            made.append(b)
             out["ok"] = os.path.samefile(a, b)
             if not out["ok"]:
                 out["error"] = "the second name isn't the same file"
@@ -211,7 +213,7 @@ def check(download_dir: str, library_dir: str) -> dict:
         out["error"] = str(exc) or exc.__class__.__name__
         out["message"] = "Couldn't write a test file in %s: %s" % (download_dir, out["error"])
     finally:
-        for p in (a, b):
+        for p in made:
             try:
                 os.remove(p)
             except OSError:
@@ -246,20 +248,20 @@ def pairs_to_check(download_dirs: List[str], library_dirs: List[str], limit: int
     return out
 
 
-def link_count(path: str) -> int:
-    """how many names the file has (1 = no other name), 0 when it's gone"""
-    try:
-        return int(os.stat(path).st_nlink)
-    except OSError:
-        return 0
-
-
-def same_file(a: str, b: str) -> bool:
-    """two names for one file (a hardlink), not two copies"""
-    try:
-        return os.path.samefile(a, b)
-    except OSError:
-        return False
+def remember_check(db, result: dict) -> None:
+    """a passing Check hardlinks is the newest word: the copied-not-linked
+    warning clears until a torrent import says otherwise"""
+    global _last
+    if not result or not result.get("ok"):
+        return
+    info = {"ok": True, "at": int(time.time()), "checked": True,
+            "download_dir": result.get("download_dir"), "library_dir": result.get("library_dir"),
+            "download_mount": result.get("download_mount"),
+            "library_mount": result.get("library_mount"), "error": None, "errno": None,
+            "message": result.get("message") or "Hardlinks work"}
+    with _lock:
+        _last = info
+    remember(db, info)
 
 
 def transfer_note(how: str, message: str = "") -> str:
@@ -275,4 +277,4 @@ def _reset_for_tests() -> None:
 
 
 __all__ = ["mount_points", "mount_of", "explain", "note_result", "remember", "last_result",
-           "check", "link_count", "same_file", "transfer_note", "SETTING_KEY"]
+           "check", "remember_check", "pairs_to_check", "transfer_note", "SETTING_KEY"]

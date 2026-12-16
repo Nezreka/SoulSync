@@ -210,8 +210,12 @@ def episode_keys_for(filename: Any, *, want_season: Any = None,
 
     # Anime: scene numbering is absolute with no season.
     if absolute_map:
-        for absolute, key in absolute_map.items():
-            if has_absolute_episode(base, absolute):
+        # only the numbers the name carries are worth asking about: a
+        # thousand-episode show times a thousand-file pack is a million
+        # checks otherwise
+        for absolute in sorted({int(x) for x in re.findall(r"\d{1,4}", base)}):
+            key = absolute_map.get(absolute)
+            if key is not None and has_absolute_episode(base, absolute):
                 return [key]
 
     # Season-pack bare E01 / E01E02 / E01-02 (only when season context is known,
@@ -246,16 +250,34 @@ _MOVIE_DIRS = frozenset({"film", "films", "movie", "movies", "filme", "peliculas
                          "películas", "les films"})
 
 
+_NOT_EXTRAS = frozenset({"sample", "samples", "proof", "screens"})
+
+
 def extra_folder(path: Any) -> Optional[str]:
     """The extras folder a pack file belongs in ('Featurettes', 'Other' ...),
-    or None when it isn't an extra (a sample, an episode, anything else)."""
-    junk = _is_junk(str(path or ""))
+    or None when it isn't an extra (a sample, an episode, anything else).
+    A sample anywhere in it ('Extras/Sample/x.mkv', 'Extras/x.sample.mkv')
+    is still a sample."""
+    p = str(path or "")
+    dirs = [d.strip().lower() for d in p.replace("\\", "/").split("/")[:-1]]
+    if any(d in _NOT_EXTRAS for d in dirs) or _name_is_junk(p) in _NOT_EXTRAS:
+        return None
+    junk = _is_junk(p)
     return _EXTRA_FOLDERS.get(junk) if junk else None
 
 
 def _in_movie_dir(path: str) -> bool:
     parts = str(path or "").replace("\\", "/").split("/")[:-1]
     return any(d.strip().lower() in _MOVIE_DIRS for d in parts)
+
+
+_BRACKETS = re.compile(r"\[[^\]]*\]")
+# ' - 01', ' - 1071', ' - 05v2' : an anime / absolute episode number, never a movie
+# (' - 2002' is a year: 'Spider-Man - 2002.mkv')
+_NUMBERED_TAIL = re.compile(r"\s-\s(?!(?:19|20)\d\d(?!\d))\d{1,4}(?:v\d)?(?=\s|$|\(|\[)")
+# a pack with more year-named files than this outside a Films folder is an
+# unnumbered episode run, not a few movies: those stay unplaced
+MAX_LOOSE_MOVIES = 3
 
 
 def movie_guess(path: Any) -> Optional[Dict[str, Any]]:
@@ -265,7 +287,10 @@ def movie_guess(path: Any) -> Optional[Dict[str, Any]]:
     daily episode ('Show.2024.03.05') is not a movie. None otherwise."""
     from core.video.release_parse import extract_title, parse_release
     base = os.path.basename(str(path or ""))
-    stem = os.path.splitext(base)[0]
+    # release-group and hash tags ('[SubsPlease] ', ' [ABCD1234]') aren't the title
+    stem = _BRACKETS.sub(" ", os.path.splitext(base)[0]).strip()
+    if _NUMBERED_TAIL.search(stem):
+        return None          # 'One Piece (1999) - 1071': an episode by its number
     parsed = parse_release(stem)
     if parsed.get("air_date") or parsed.get("episode") is not None:
         return None
@@ -391,6 +416,14 @@ def map_pack(files: Iterable[Any], *, want_season: Any = None, root: Any = None,
             skipped.append({"path": loser,
                             "why": "another file for S%02dE%02d was larger" % key})
 
+    loose = [m for m in movies if not m.get("in_movie_dir")]
+    if len(loose) > MAX_LOOSE_MOVIES:
+        # many year-named files with no number: episodes whose numbering we
+        # can't read, not movies. the old unplaced skip, no TMDB lookups
+        for m in loose:
+            skipped.append({"path": m["path"], "why": "no episode number in the filename",
+                            "unplaced": True})
+        movies = [m for m in movies if m.get("in_movie_dir")]
     return {"claimed": claimed, "skipped": skipped, "movies": movies, "extras": extras}
 
 

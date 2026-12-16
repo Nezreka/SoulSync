@@ -729,13 +729,19 @@ def run_import(dl: dict, src_path: str, *, fs: Any, prober: Callable | None = No
             # video in place: renames and moves keep the link. a link can't
             # cross mounts (two docker volumes on one disk too) or every share:
             # then it's a copy, and that is said where the user sees it (#2763)
+            link_error = None
             try:
                 fs.link(src_path, dest["path"])
                 linked = True
-                link_info = hardlinks.note_result(src_path, dest["path"], True)
             except OSError as e:
-                link_info = hardlinks.note_result(src_path, dest["path"], False, e)
+                link_error = e
                 fs.copy(src_path, dest["path"])
+            # after the link or the copy, never inside its try: a failure
+            # here must not turn a made link into a copy over it
+            try:
+                link_info = hardlinks.note_result(src_path, dest["path"], linked, link_error)
+            except Exception:   # noqa: BLE001 - a status line, never the import
+                logger.debug("video import: couldn't note the hardlink result", exc_info=True)
         else:
             fs.copy(src_path, dest["path"])
         if settings.get("carry_subtitles", True):
