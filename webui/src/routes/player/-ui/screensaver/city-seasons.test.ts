@@ -1,9 +1,9 @@
 import { it, expect } from 'vitest';
 
 import plan from '../../../../../static/screensaver/journey.json';
-import { moonPhase, section } from './city-seasons';
+import { holidayTown, winterFlurries, moonPhase, section } from './city-seasons';
 import { holidayFor } from './holidays';
-import { district, streetLamp, route } from './journey';
+import { Journey, district, streetLamp, route } from './journey';
 import { BUILTIN_SCENES, playbackImages, playbackScene, holidayStreets } from './scenes';
 
 // US Naval Observatory, primary lunar phases in UTC.
@@ -55,4 +55,35 @@ it('keeps the large town sheets out of regular sessions', () => {
       expect(playbackImages(scene, true).includes(f)).toBe(original.id === 'city');
     }
   }
+});
+
+it('renders all four squares and clips the extra snowfall to the winter district', () => {
+  const noop = () => {};
+  const ctx = new Proxy(
+    {
+      globalAlpha: 1,
+      createLinearGradient: () => ({ addColorStop: noop }),
+      createRadialGradient: () => ({ addColorStop: noop }),
+    },
+    { get: (target, key) => Reflect.get(target, key) ?? noop },
+  ) as unknown as CanvasRenderingContext2D;
+  const j = new Journey(ctx, new Map(), 4);
+  const art = new Set<string>();
+  j.cutout = (name) => {
+    art.add(name);
+  };
+  for (const h of ['christmas', 'halloween', 'thanksgiving', 'fireworks'] as const) {
+    art.clear();
+    holidayTown(j, -1200, 1920, h, 753);
+    expect(art.has('markets')).toBe(true);
+    expect(art.has('revelers')).toBe(true);
+  }
+  let flakes = 0;
+  j.oval = () => {
+    flakes++;
+  };
+  winterFlurries(j, 8000, 1920, 753);
+  expect(flakes).toBe(0);
+  winterFlurries(j, -1200, 1920, 753);
+  expect(flakes).toBeGreaterThan(0);
 });

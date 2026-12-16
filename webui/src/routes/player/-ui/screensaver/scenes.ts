@@ -3490,7 +3490,12 @@ export function playbackScene(sc: SceneDef): SceneDef {
     sprites: sc.sprites.filter((sp) => sp.holiday),
   };
 }
-export const holidayStreets = ['festival-streets.png', 'festive-gates.png'];
+export const holidayStreets = [
+  'festival-streets.png',
+  'festive-gates.png',
+  'markets.png',
+  'revelers.png',
+];
 export function playbackImages(sc: SceneDef, seasonal = false) {
   if (sc.id === 'voyage') return [...plan.voyage];
   return sc.id === 'city'

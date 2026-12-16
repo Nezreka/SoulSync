@@ -13,7 +13,7 @@ import {
   streak,
   watermill,
 } from './city-life';
-import { section, celestial, holidayTown, bird, trim } from './city-seasons';
+import { section, celestial, holidayTown, winterFlurries, bird, trim } from './city-seasons';
 import { expedition } from './expeditions';
 type Paint = string | CanvasGradient;
 const ink = '#100d29',
@@ -490,6 +490,10 @@ export class Journey {
     }
     streak(this, w, t);
     this.traffic(w, t);
+    if (h === 'christmas') {
+      for (let i = first - 1; i <= last + 1; i++)
+        if (section(i, h) === null) winterFlurries(this, i * spacing - scroll, w, t);
+    }
     c.restore();
   }
 
