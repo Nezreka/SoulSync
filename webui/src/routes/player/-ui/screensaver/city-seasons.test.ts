@@ -1,7 +1,7 @@
 import { it, expect } from 'vitest';
 
 import plan from '../../../../../static/screensaver/journey.json';
-import { holidayTown, winterFlurries, moonPhase, section } from './city-seasons';
+import { holidayDepth, holidayTown, winterFlurries, moonPhase, section } from './city-seasons';
 import { holidayFor } from './holidays';
 import { Journey, district, streetLamp, route } from './journey';
 import { BUILTIN_SCENES, playbackImages, playbackScene, holidayStreets } from './scenes';
@@ -86,4 +86,20 @@ it('renders all four squares and clips the extra snowfall to the winter district
   expect(flakes).toBe(0);
   winterFlurries(j, -1200, 1920, 753);
   expect(flakes).toBeGreaterThan(0);
+});
+
+it('keeps the woods behind the square and the stalls closer to the camera', () => {
+  for (const width of [1440, 1920, 2560]) {
+    const x = width / 2 - 2160;
+    const start = holidayDepth(x, width);
+    expect(start.woods).toBe(start.square);
+    for (const travel of [-2400, 180, 2400]) {
+      const end = holidayDepth(x - travel, width);
+      const trees = (start.woods - end.woods) / travel;
+      const square = (start.square - end.square) / travel;
+      expect(trees).toBeGreaterThan(0);
+      expect(trees).toBeLessThan(square);
+      expect(square).toBeLessThan(1);
+    }
+  }
 });

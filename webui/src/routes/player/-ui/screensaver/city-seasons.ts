@@ -290,13 +290,28 @@ function landmark(j: Journey, left: number, id: number, t: number) {
   c.restore();
 }
 
+export function holidayDepth(x: number, w: number) {
+  const offset = x + 2160 - w / 2;
+  return { woods: w / 2 + 0.61 * offset, square: w / 2 + 0.79 * offset };
+}
+
+// Project the woodland behind both the square and the adjoining districts.
+// The outer panels stay inside the approach so no tree pops in at a slot boundary.
+export function holidayWoods(j: Journey, x: number, w: number) {
+  const center = holidayDepth(x, w).woods;
+  for (const u of [center - 925, center + 925]) {
+    if (u < -1120 || u > w + 1120) continue;
+    j.cutout('greenways', plan.greenways[1], u, 955, 2240);
+  }
+}
+
 export function holidayTown(j: Journey, x: number, w: number, h: HolidayId, t: number) {
   if (x > w + 2450 || x + 6480 < -220) return;
   const c = j.c,
     id = themes.indexOf(h);
   const center = x + 2160 - w / 2;
   const strength = Math.min(1, Math.max(0, (4290 + w / 2 - Math.abs(center)) / 1024));
-  const mid = w / 2 + 0.67 * center;
+  const mid = holidayDepth(x, w).square;
   c.save();
   if (strength > 0) {
     c.save();
@@ -306,10 +321,6 @@ export function holidayTown(j: Journey, x: number, w: number, h: HolidayId, t: n
     c.restore();
   }
   c.translate(x, 0);
-  for (const u of [-1090, 1080, 3240, 5400]) {
-    if (x + u < -1300 || x + u > w + 1300) continue;
-    j.cutout('greenways', plan.greenways[1], u, 960, 2430);
-  }
   const plaza = mid - x;
   c.fillStyle = j.wash(
     800,
@@ -322,10 +333,10 @@ export function holidayTown(j: Journey, x: number, w: number, h: HolidayId, t: n
     ][id],
   );
   c.beginPath();
-  c.moveTo(-1350, 960);
-  c.quadraticCurveTo(220, 801, plaza - 1070, 804);
+  c.moveTo(plaza - 3150, 960);
+  c.quadraticCurveTo(plaza - 1940, 801, plaza - 1070, 804);
   c.lineTo(plaza + 1070, 804);
-  c.quadraticCurveTo(4100, 801, 5600, 960);
+  c.quadraticCurveTo(plaza + 1940, 801, plaza + 3150, 960);
   c.fill();
   landmark(j, plaza - 1152, id, t);
   for (let n = 0; n < 13; n++) {
@@ -334,7 +345,7 @@ export function holidayTown(j: Journey, x: number, w: number, h: HolidayId, t: n
     j.glow(u, 832, 79, accents[id] + '37');
   }
   for (let n = 0; n < 250; n++) {
-    const u = mod(n * 243.83, 3300) + 480;
+    const u = plaza + mod(n * 243.83, 3000) - 1500;
     if (x + u < 0 || x + u > w) continue;
     const p = mod(n * 0.618, 1);
     j.oval(u, 850 + p * 99, 2 + p * 8, 1, n % 2 ? '#fff2bb38' : '#30173e36');
@@ -342,7 +353,7 @@ export function holidayTown(j: Journey, x: number, w: number, h: HolidayId, t: n
   // Two low runs of festival lights leave a clear approach to the main doors.
   for (const side of [-1, 1]) {
     for (let span = 0; span < 4; span++) {
-      const start = 2160 + side * (190 + span * 201);
+      const start = plaza + side * (190 + span * 201);
       if (x + start < -230 || x + start > w + 230) continue;
       const end = start + side * 201;
       j.oval(start, 876, 19, 3, '#231d3952');
