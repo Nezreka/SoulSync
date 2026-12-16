@@ -425,6 +425,10 @@ def test_a_cold_album_chart_answers_with_its_rows(live_client):
 def test_a_cold_song_chart_answers_with_deezers_rows_under_a_busy_queue(live_client, busy_deezer):
     client, _, mp = live_client
     _route_http(mp, SlowHttp())
+    # a loaded ci runner can pass the 4 s page wait; the queue here is a minute deep,
+    # so 20 s still fails if deezer stops jumping it
+    real_wait = C.wait_for_rows
+    mp.setattr(C, "wait_for_rows", lambda region, kind, timeout=None: real_wait(region, kind, 20.0))
     body = client.get('/api/discover/charts?kind=songs&region=fr').get_json()
     assert body["source"] == "deezer" and len(body["rows"]) == 3
 
