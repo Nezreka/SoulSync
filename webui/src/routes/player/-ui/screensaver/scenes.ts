@@ -1,3 +1,4 @@
+import { appURL } from '@/platform/url-base';
 /**
  * what a screensaver scene is. a scene is data, not code: layers that
  * scroll at their own speeds over one shared ground line, sprites that
@@ -8,9 +9,8 @@
  * builtin copy below is the fallback when the fetch fails.
  */
 
-import { appURL } from '@/platform/url-base';
-
 import plan from '../../../../../static/screensaver/journey.json';
+import { paintings } from './festive';
 
 export interface SceneSky {
   from: string;
@@ -3490,9 +3490,22 @@ export function playbackScene(sc: SceneDef): SceneDef {
     sprites: sc.sprites.filter((sp) => sp.holiday),
   };
 }
-export function playbackImages(sc: SceneDef) {
+const winterArt = ['northline.png', 'snowbank.png', 'snowline.png'];
+const fairArt = ['festival-streets.png', 'festive-gates.png', 'markets.png'];
+const guests = ['parade.png', 'revelers.png', 'trimmings.png'];
+export const holidayStreets = [...winterArt, ...fairArt, ...guests];
+type Season = import('./holidays').HolidayId | null;
+export function seasonalArt(h: Season) {
+  return h ? [...guests, ...(h === 'christmas' ? winterArt : fairArt)] : [];
+}
+export function playbackImages(sc: SceneDef, h: Season = null) {
+  const selected = seasonalArt(h);
   if (sc.id === 'voyage') return [...plan.voyage];
   return sc.id === 'city'
-    ? [...plan.art, ...sceneImages(sc)]
+    ? [
+        ...paintings(h),
+        ...plan.art.filter((f) => selected.includes(f) || !holidayStreets.includes(f)),
+        ...sceneImages(sc),
+      ]
     : [...sceneImages(sc), ...(sc.id === 'sea' ? plan.sea : [])];
 }

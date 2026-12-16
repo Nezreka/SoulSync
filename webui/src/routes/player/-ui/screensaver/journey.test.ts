@@ -15,12 +15,15 @@ import {
   Journey,
   vehicle,
   trafficGroup,
+  trailerLength,
+  routeVehicle,
   roomLife,
   lampPower,
   breeze,
   solarHour,
 } from './journey';
 import { BUILTIN_SCENES, playbackImages, playbackScene } from './scenes';
+import { streetSecret } from './street-secrets';
 
 it('keeps the wooded slope grounded on both sides of both crossings', () => {
   expect(plan.art).toContain('headland.png');
@@ -119,7 +122,9 @@ it('varies spacing while leaving room even for consecutive trucks', () => {
     ).flat();
     const gaps = positions.slice(1).map((x, i) => x - positions[i]);
     expect(Math.min(...gaps)).toBeGreaterThan(
-      lane.width * Math.max(...Object.values(plan.sizes).flat()),
+      (lane.width *
+        (plan.sizes.locals[9] + trailerLength + Math.max(...Object.values(plan.sizes).flat()))) /
+        2,
     );
     expect(Math.max(...gaps)).toBeGreaterThan(lane.spacing * 1.6);
   }
@@ -366,4 +371,146 @@ it('keeps a city find planted on its surface as the camera moves', () => {
     expect(second.y).toBe(first.y);
     expect(second.y).toBeGreaterThan(880);
   }
+});
+
+it('gives every district and holiday a distinct pair of local vehicles', () => {
+  for (const holiday of ['christmas', 'halloween', 'thanksgiving', 'fireworks'] as const) {
+    const seen = new Set<number>(),
+      special = new Set<number>();
+    for (const lane of plan.lanes)
+      for (let i = -520; i < 520; i++) {
+        const car = routeVehicle(i, lane, 4, holiday);
+        if (car.sheet === 'locals') seen.add(car.index);
+        if (car.sheet === 'parade') special.add(car.index);
+      }
+    expect(seen.size).toBe(12);
+    const start = ['christmas', 'halloween', 'thanksgiving', 'fireworks'].indexOf(holiday) * 2;
+    expect(special).toEqual(new Set([start, start + 1]));
+  }
+});
+
+it('holds a unique model across both lanes until each driver clears the screen', () => {
+  const context = new Proxy(
+    {},
+    {
+      get: (_, key) =>
+        key === 'createRadialGradient' || key === 'createLinearGradient'
+          ? () => ({ addColorStop() {} })
+          : () => {},
+    },
+  ) as CanvasRenderingContext2D;
+  const sheets = ['locals', 'fleet', 'workday', 'commuters', 'visitors', 'parade'];
+  const j = new Journey(context, new Map(sheets.map((name) => [name + '.png', new Image()])), 4);
+  for (let t = 0; t < 1200; t += 0.5) {
+    j.traffic(1920, t);
+    const cars = Array.from(j['drivers'].values());
+    const models = cars.map(({ sheet, index }) =>
+      sheet === 'locals' && index === 0 ? 'fleet1' : sheet + index,
+    );
+    expect(models.length).toBeGreaterThan(3);
+    expect(new Set(models).size).toBe(models.length);
+  }
+});
+it('loads the repainted streets only for the selected holiday', () => {
+  const city = BUILTIN_SCENES.find((s) => s.id === 'city')!;
+  for (const [i, h] of (
+    ['christmas', 'halloween', 'thanksgiving', 'fireworks'] as const
+  ).entries()) {
+    const files = playbackImages(city, h).filter((f) => f.startsWith('fest-'));
+    expect(files).toContain('fest-town' + i + '.png');
+    expect(files).toContain('fest-more' + (i || '') + '.png');
+    expect(files.includes('fest-cars.png')).toBe(i === 0);
+    for (const file of files) expect(existsSync(resolve('static/screensaver', file))).toBe(true);
+  }
+  expect(playbackImages(city).some((f) => f.startsWith('fest-'))).toBe(false);
+});
+
+it('keeps the sky clear for holiday flyovers without replaying the prior district', () => {
+  const duration = plan.block / plan.speed;
+  for (let lap = 0; lap < 3; lap++) {
+    const start = (4 + lap * (plan.route.length + 1)) * duration;
+    for (let dt = 0; dt < duration; dt += 2)
+      expect(skyPass(start + dt, 'christmas').visible).toBe(false);
+    expect(skyPass(start + duration + 15, 'christmas')).toEqual(skyPass(4 * duration + 15));
+  }
+});
+it('matches the two interior pasture edges while fading only the outer banks', () => {
+  const calls: number[][] = [];
+  const scales: number[] = [];
+  const ctx = {
+    save() {},
+    restore() {},
+    translate() {},
+    scale(x: number) {
+      scales.push(x);
+    },
+    drawImage(_img: unknown, ...args: number[]) {
+      calls.push(args);
+    },
+  } as unknown as CanvasRenderingContext2D;
+  const world = new Journey(ctx, new Map(), 2);
+  const meadow = Object.assign(new Image(), { width: 2172, height: 724 });
+  world['meadowEdges'].set(meadow, document.createElement('canvas'));
+  world['meadow'](meadow, 0, 4320);
+  const [left, , middle, right] = calls;
+  expect(scales).toEqual([-1]);
+  expect(left[0] + left[2]).toBeCloseTo(middle[0] + middle[2]);
+  expect(middle[0]).toBeCloseTo(right[0]);
+  expect(left[0]).toBeGreaterThan(middle[0]);
+  expect(right[2]).toBeLessThan(middle[2]);
+});
+
+it('moves the far quay more slowly than the bridge over five seconds', () => {
+  const positions: number[] = [];
+  const c = {
+    save() {},
+    restore() {},
+    beginPath() {},
+    rect() {},
+    clip() {},
+    scale() {},
+    drawImage() {},
+    ellipse() {},
+    fill() {},
+    translate(x: number) {
+      positions.push(x);
+    },
+  } as unknown as CanvasRenderingContext2D;
+  const world = new Journey(c, new Map([['quay.png', new Image()]]), 4);
+  const at = (edge: number) => {
+    positions.length = 0;
+    world['waterfront'](edge, 1920);
+    return positions.find((x) => x > 700 && x < 1100)!;
+  };
+  expect(at(3120) - at(3120 - 5 * plan.speed)).toBeCloseTo(5 * plan.speed * 0.28);
+});
+it('rolls optional street props once per site, away from the route boundaries', () => {
+  const kinds = new Set<string>();
+  for (const [i, zone] of [...plan.route, 'holiday'].entries()) {
+    for (const approach of [false, true]) {
+      let count = 0;
+      for (let seed = 0; seed < 64; seed++) {
+        const item = streetSecret(zone, i, seed, approach, 'christmas');
+        expect(item).toEqual(streetSecret(zone, i, seed, approach, 'christmas'));
+        if (!item) continue;
+        count++;
+        kinds.add(item.kind);
+        expect(item.offset).toBeGreaterThan(approach ? plan.block - plan.buffer : 0);
+        expect(item.offset).toBeLessThan(approach ? plan.block : plan.block - plan.buffer);
+      }
+      expect(count).toBeGreaterThan(0);
+      expect(count).toBeLessThan(64);
+    }
+  }
+  expect(kinds.size).toBe(6);
+});
+
+it('rotates residents at each stop on subsequent laps', () => {
+  for (let i = 0; i < plan.route.length; i++)
+    for (const transition of [false, true]) {
+      const cast = [0, 1, 2].map(
+        (lap) => streetCast(i + lap * plan.route.length, transition, 9).id,
+      );
+      expect(new Set(cast).size).toBe(3);
+    }
 });
