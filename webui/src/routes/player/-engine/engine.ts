@@ -92,6 +92,21 @@ export interface ConvertedInfo {
   ready: boolean;
 }
 
+/**
+ * the badges the player shows with its controls (core/player/quality_badges.py):
+ * what the file is and how it plays. a fact the server doesn't know is left out
+ */
+export interface QualityBadges {
+  /** '4K', '1080p', '720p', 'SD' */
+  resolution?: string;
+  /** 'Dolby Vision', 'HDR10+', 'HDR10', 'HLG', 'HDR' */
+  hdr?: string;
+  audio?: { codec?: string; channels?: string; atmos?: boolean };
+  delivery: 'direct' | 'converted';
+  /** what the viewer gets of what changed: '1080p · SDR', 'AAC stereo' */
+  converted_to?: string;
+}
+
 export type Quality = 'auto' | 'original' | '1080p' | '720p' | '480p';
 /** auto: the server picks the copy and the quality for this screen and
  *  connection (core/player/auto_quality.py), the default */
@@ -122,6 +137,8 @@ export interface Playable {
   converted?: ConvertedInfo | null;
   /** audio quality facts for the quality chip and stats for nerds */
   audio?: AudioInfo | null;
+  /** a video's quality badges (resolution, hdr, sound, direct or converted) */
+  quality?: QualityBadges | null;
   /** where the bytes come from: 'disk', or the media server ('plex', 'jellyfin', 'navidrome') */
   via?: string;
   /** how long the server took to find the file (a sleeping drive shows here) */
@@ -322,6 +339,8 @@ export interface SourceInfo {
   converted?: ConvertedInfo | null;
   /** audio quality metadata for music tracks */
   audio?: AudioInfo | null;
+  /** a video's quality badges, as the server sent them */
+  quality?: QualityBadges | null;
 }
 
 export interface FileFacts {
@@ -1236,6 +1255,7 @@ export class PlayerEngine {
         mime: playable.mime ?? null,
         converted: playable.converted ?? null,
         audio: playable.audio ?? null,
+        quality: playable.quality ?? null,
       },
       transcode: playable.transcode ?? null,
     });
