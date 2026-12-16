@@ -87,13 +87,21 @@ function trim(m: Map<number, unknown>) {
   while (m.size > KEEP) m.delete(m.keys().next().value as number);
 }
 
-/** the share of packets lost between two inbound-rtp samples (%), for the host's bitrate */
+/**
+ * the share of packets lost between two inbound-rtp samples (%), for the
+ * host's bitrate. a packet NACK brought back isn't counted lost, but asking
+ * for it again is the same sign of a full link: the larger of the two counts
+ */
 export function intervalLossPct(
-  prev: { packetsLost?: number; packetsReceived?: number } | null,
-  cur: { packetsLost?: number; packetsReceived?: number },
+  prev: { packetsLost?: number; packetsReceived?: number; nackCount?: number } | null,
+  cur: { packetsLost?: number; packetsReceived?: number; nackCount?: number },
 ): number {
   if (!prev) return 0;
-  const lost = Math.max(0, (cur.packetsLost ?? 0) - (prev.packetsLost ?? 0));
+  const lost = Math.max(
+    0,
+    (cur.packetsLost ?? 0) - (prev.packetsLost ?? 0),
+    (cur.nackCount ?? 0) - (prev.nackCount ?? 0),
+  );
   const recv = Math.max(0, (cur.packetsReceived ?? 0) - (prev.packetsReceived ?? 0));
   return lost + recv > 0 ? Math.round((lost / (lost + recv)) * 1000) / 10 : 0;
 }

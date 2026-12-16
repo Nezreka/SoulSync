@@ -428,6 +428,15 @@ public:
                     rtc::NalUnit::Separator::StartSequence, cfg);
                 auto sr = std::make_shared<rtc::RtcpSrReporter>(cfg);
                 h264_pkt->addToChain(sr);
+                // test hook: before the NACK responder, so a dropped packet is
+                // gone for good (a burst NACK can't repair) and the receiver
+                // asks for a keyframe and reports the loss
+                std::shared_ptr<LossInjector> loss;
+                if (test_hooks()) {
+                    loss = std::make_shared<LossInjector>();
+                    loss->drop_pct.store(test_drop_pct_.load());
+                    h264_pkt->addToChain(loss);
+                }
                 h264_pkt->addToChain(std::make_shared<rtc::RtcpNackResponder>());
                 // a receiver that lost what it can't recover asks for a keyframe
                 // (PLI / FIR): with intra refresh there's no periodic IDR to wait for
@@ -440,12 +449,6 @@ public:
                     }
                     if (kf) kf();
                 }));
-                std::shared_ptr<LossInjector> loss;
-                if (test_hooks()) {
-                    loss = std::make_shared<LossInjector>();
-                    loss->drop_pct.store(test_drop_pct_.load());
-                    h264_pkt->addToChain(loss);
-                }
                 track->setMediaHandler(h264_pkt);
                 // a new viewer starts on a keyframe, not the next refresh wave
                 track->onOpen([this]() {
