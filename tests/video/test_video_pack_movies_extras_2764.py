@@ -127,10 +127,20 @@ def test_absolute_numbers_are_read_with_the_shows_list():
 
 # ── the importer ─────────────────────────────────────────────────────────────
 
+_VDB = {}
+
+
 class _DB:
+    """the download bookkeeping faked; the library (shows, seasons, episodes,
+    wishlist) is a real video db in tmp, so the pack's show context is real"""
+
     def __init__(self):
         self.added, self.updates, self.removed = [], [], []
         self.rows = {}
+        self._real = _VDB.get("db")
+
+    def _get_connection(self):
+        return self._real._get_connection()
 
     def add_video_download(self, rec):
         self.added.append(rec)
@@ -202,13 +212,34 @@ def lib(tmp_path, monkeypatch):
         if "bigger longer" in title.lower():
             return {"tmdb_id": 9473, "title": "South Park: Bigger, Longer & Uncut", "year": 1999}
         return None
-    show = {"air_dates": {}, "absolute_map": {}, "wanted_seasons": set()}
+    from database.video_database import VideoDatabase
+    _VDB["db"] = VideoDatabase(database_path=str(tmp_path / "video_library.db"))
     monkeypatch.setattr(dm, "_pack_movie_lookup", lookup)
     monkeypatch.setattr(dm, "_pack_movie_target", lambda db, tid, title: str(movies))
-    monkeypatch.setattr(dm, "_pack_show_context", lambda db, dl: show)
     monkeypatch.setattr(dm, "_movie_profile_id", lambda db: 9)
-    return {"organize": organize, "seen": seen, "looked": looked, "tv": tv, "movies": movies,
-            "show": show}
+    yield {"organize": organize, "seen": seen, "looked": looked, "tv": tv, "movies": movies}
+    _VDB.clear()
+
+
+def _seed(seasons, *, tmdb=2190, title="South Park", series_type=None, per_season=2,
+          wished=()):
+    """the show in the library: {season: monitored}, ``per_season`` episodes
+    each, and episode wishlist rows for the seasons in ``wished``"""
+    conn = _VDB["db"]._get_connection()
+    try:
+        conn.execute("INSERT INTO shows (id, title, tmdb_id, monitored, series_type) "
+                     "VALUES (1, ?, ?, 1, ?)", (title, tmdb, series_type))
+        for n, mon in sorted(seasons.items()):
+            conn.execute("INSERT INTO seasons (id, show_id, season_number, monitored) VALUES (?,1,?,?)",
+                         (100 + n, n, mon))
+            conn.executemany("INSERT INTO episodes (show_id, season_id, season_number, episode_number) "
+                             "VALUES (1, ?, ?, ?)", [(100 + n, n, e) for e in range(1, per_season + 1)])
+        for n in wished:
+            conn.execute("INSERT INTO video_wishlist (kind, tmdb_id, title, season_number, episode_number) "
+                         "VALUES ('episode', ?, ?, ?, 1)", (tmdb, title, n))
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def _eps(lib):
@@ -217,7 +248,7 @@ def _eps(lib):
 
 
 def test_every_piece_goes_to_its_place(tmp_path, lib):
-    lib["show"]["wanted_seasons"] = {0, 1, 2}
+    _seed({0: 1, 1: 1, 2: 1})
     root = _make(tmp_path, [
         "Saison 01/South Park S01E01.mkv",
         "Saison 02/South Park S02E01.mkv",
@@ -269,7 +300,7 @@ def test_a_pack_movie_is_its_own_movie_row(tmp_path, lib):
 
 
 def test_seasons_you_dont_follow_stay_in_the_download(tmp_path, lib):
-    lib["show"]["wanted_seasons"] = {1, 3}
+    _seed({1: 1, 2: 0, 3: 0}, wished=(3,))
     root = _make(tmp_path, ["South Park S01E01.mkv", "South Park S02E01.mkv",
                             "South Park S03E01.mkv", "South Park S00E01.mkv"])
     out = dm._make_pack_importer(_DB(), lib["organize"])(_pack_row(), root, None)
@@ -296,15 +327,18 @@ def test_specials_ride_along_when_placed_by_hand(tmp_path, lib):
 
 
 def test_an_anime_pack_is_numbered_by_the_shows_list(tmp_path, lib):
-    lib["show"]["absolute_map"] = {1071: (21, 1), 1072: (21, 2)}
-    lib["show"]["wanted_seasons"] = {21}
-    root = _make(tmp_path, ["One Piece (1999) - 1071 [1080p].mkv",
-                            "One Piece (1999) - 1072 [1080p].mkv"])
-    row = _pack_row(release="One Piece S21 1080p", season=21, title="One Piece",
-                    search_ctx=json.dumps({"scope": "season", "season": 21, "title": "One Piece"}))
+    # an anime show in the library: 3 seasons of 2, absolute 5 and 6 are S03
+    _seed({1: 1, 2: 1, 3: 1}, tmdb=37854, title="One Piece", series_type="anime")
+    root = _make(tmp_path, ["One Piece (1999) - 05 [1080p].mkv",
+                            "One Piece (1999) - 06 [1080p].mkv",
+                            # an SxxEyy file in the pack doesn't stop an anime's numbering
+                            "One Piece S02E01 Recap.mkv"])
+    row = _pack_row(release="One Piece S03 1080p", season=3, title="One Piece", media_id="37854",
+                    search_ctx=json.dumps({"scope": "season", "season": 3, "title": "One Piece"}))
     out = dm._make_pack_importer(_DB(), lib["organize"])(row, root, None)
-    assert _eps(lib) == [(21, 1), (21, 2)]
-    assert lib["looked"] == [] and out["_pack_unplaced"] == 0
+    assert _eps(lib) == [(3, 1), (3, 2)]
+    # the season 2 recap is another season: left, counted
+    assert lib["looked"] == [] and out["_pack_unplaced"] == 1
 
 
 def test_numbered_names_without_the_list_are_left_not_looked_up(tmp_path, lib):
@@ -377,7 +411,7 @@ def test_extras_with_no_show_folder_are_reported_not_lost(tmp_path, lib):
 
 
 def test_two_extras_with_one_name_both_go_in(tmp_path, lib):
-    lib["show"]["wanted_seasons"] = {1, 2}
+    _seed({1: 1, 2: 1})
     root = tmp_path / "pk"
     for d, data in (("Saison 01/Bonus", b"a" * 10), ("Saison 02/Bonus", b"b" * 20)):
         (root / d).mkdir(parents=True)
@@ -400,6 +434,46 @@ def test_a_season_picked_by_hand_is_kept(tmp_path, lib):
                                            "picked_by_user": True}))
     dm._make_pack_importer(_DB(), lib["organize"])(row, root, None)
     assert _eps(lib) == [(1, 1)]
+
+
+def test_a_small_number_in_a_movie_or_special_is_not_an_episode(tmp_path, lib):
+    """the show's list has 39 episodes: a movie named 'Show 2' and a
+    'Christmas Special 3' must not be read as absolute episodes 2 and 3, and
+    never take S01E02 from the file that names it"""
+    _seed({1: 1, 2: 1, 3: 1}, per_season=13)
+    root = tmp_path / "pk"
+    for name, size in (("Season 1/South Park S01E02.mkv", 4000),
+                       ("Films/South Park 2 (2003).mkv", 40000),
+                       ("South Park Christmas Special 3.mkv", 8000)):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_bytes(b"\0" * size)
+    db = _DB()
+    out = dm._make_pack_importer(db, lib["organize"])(_pack_row(), str(root), None)
+    shows = [d for d in lib["seen"] if d["kind"] == "show"]
+    assert [os.path.basename(d["filename"]) for d in shows] == ["South Park S01E02.mkv"]
+    assert _eps(lib) == [(1, 2)]
+    # the movie was looked up as a movie (no match: a hand), the special left
+    assert lib["looked"] == [("South Park 2", 2003)]
+    note = json.loads(out["import_note"])["pack"]
+    assert [os.path.basename(x["file"]) for x in note["not_placed"]] == \
+        ["South Park Christmas Special 3.mkv"]
+    assert out["_pack_unplaced"] == 2         # the special, and the movie waiting on a hand
+
+
+def test_a_list_read_claim_never_displaces_a_named_file():
+    # outside the importer too: whatever the sizes, the SxxEyy file keeps its slot
+    out = map_pack([{"path": "/p/Show S01E02.mkv", "size_bytes": 2000},
+                    {"path": "/p/Show Special 2.mkv", "size_bytes": 9999}],
+                   root="/p", absolute_map={2: (1, 2)})
+    assert out["claimed"][(1, 2)]["path"] == "/p/Show S01E02.mkv"
+    lost = [k for k in out["skipped"] if k["path"] == "/p/Show Special 2.mkv"]
+    assert lost and lost[0]["unplaced"] is True
+
+
+def test_no_absolute_numbers_in_a_films_folder():
+    out = map_pack([{"path": "/p/Films/Show 2 (2003).mkv", "size_bytes": 9999}],
+                   root="/p", absolute_map={2: (1, 2)})
+    assert out["claimed"] == {} and out["movies"][0]["title"] == "Show 2"
 
 
 def test_show_dir_reads_past_the_season_folder():
@@ -428,8 +502,19 @@ def test_show_context_reads_the_library(tmp_path):
         conn.commit()
     finally:
         conn.close()
-    ctx = dm._pack_show_context(db, _pack_row())
+    conn = db._get_connection()
+    try:
+        conn.execute("INSERT INTO video_wishlist (kind, tmdb_id, title, season_number, episode_number, "
+                     "status) VALUES ('episode', 2190, 'South Park', 6, 1, 'downloaded')")
+        conn.execute("INSERT INTO video_wishlist (kind, tmdb_id, title, season_number, episode_number, "
+                     "profile_id) VALUES ('episode', 2190, 'South Park', 7, 1, 2)")
+        conn.commit()
+    finally:
+        conn.close()
+    ctx = dm._pack_show_context(db, _pack_row(profile_id=1))
+    # a downloaded wish and another profile's wish don't count
     assert ctx["wanted_seasons"] == {1, 3, 5}
+    assert dm._pack_show_context(db, _pack_row(profile_id=2))["wanted_seasons"] == {1, 3, 7}
     assert ctx["absolute_map"] == {1: (1, 1), 2: (2, 1), 3: (3, 1)}
     assert ctx["air_dates"]["1992-08-13"] == (2, 1)
 

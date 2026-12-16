@@ -371,8 +371,13 @@ def map_pack(files: Iterable[Any], *, want_season: Any = None, root: Any = None,
             skipped.append({"path": str(path or ""), "why": why})
             continue
 
-        keys = episode_keys_for(path, want_season=want_season,
-                                air_dates=air_dates, absolute_map=absolute_map)
+        # the file's own numbering first; the show's date and absolute lists
+        # only for a file that has none, and never in a movie folder (#2764)
+        keys = episode_keys_for(path, want_season=want_season)
+        named = bool(keys)
+        if not keys and not _in_movie_dir(inside):
+            keys = episode_keys_for(path, want_season=want_season,
+                                    air_dates=air_dates, absolute_map=absolute_map)
         if not keys:
             guess = movie_guess(inside)
             if guess:
@@ -403,18 +408,29 @@ def map_pack(files: Iterable[Any], *, want_season: Any = None, root: Any = None,
         for key in keys:
             prev = claimed.get(key)
             if prev is None:
-                claimed[key] = {"path": str(path), "size_bytes": size}
+                claimed[key] = {"path": str(path), "size_bytes": size, "named": named}
                 continue
-            # Contested: keep the bigger file, and say what lost.
-            try:
-                bigger = int(size or 0) > int(prev.get("size_bytes") or 0)
-            except (TypeError, ValueError):
-                bigger = False
-            loser = str(path) if not bigger else str(prev["path"])
-            if bigger:
-                claimed[key] = {"path": str(path), "size_bytes": size}
-            skipped.append({"path": loser,
-                            "why": "another file for S%02dE%02d was larger" % key})
+            # Contested. a file that names its SxxEyy beats one read off the
+            # show's list, whatever their sizes; between equals the bigger
+            # wins. a loser read off the show's list may be anything (a movie,
+            # a special): kept, unplaced. two files that both name the episode
+            # are a copy and its duplicate: the smaller one is done with
+            if named != bool(prev.get("named")):
+                wins = named
+                why = "S%02dE%02d is named by another file" % key
+            else:
+                try:
+                    wins = int(size or 0) > int(prev.get("size_bytes") or 0)
+                except (TypeError, ValueError):
+                    wins = False
+                why = "another file for S%02dE%02d was larger" % key
+            loser = str(path) if not wins else str(prev["path"])
+            if wins:
+                claimed[key] = {"path": str(path), "size_bytes": size, "named": named}
+            skip = {"path": loser, "why": why}
+            if not (named and prev.get("named")):
+                skip["unplaced"] = True
+            skipped.append(skip)
 
     loose = [m for m in movies if not m.get("in_movie_dir")]
     if len(loose) > MAX_LOOSE_MOVIES:

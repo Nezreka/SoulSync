@@ -643,9 +643,14 @@ def _make_pack_importer(db, organize):
         by_hand = bool(_pack_ctx(dl).get("picked_by_user"))
         show = _pack_show_context(db, dl)
         several = want is not None and not by_hand and _names_several_seasons(dl)
-        out = map_pack(pack_file_list(folder), want_season=None if several else want,
+        files = pack_file_list(folder)
+        # absolute numbers are an anime's naming. a pack that names its
+        # episodes SxxEyy is read by those: a small number in a movie's or a
+        # special's name ('Show 2 (2003)') is not episode 2 (#2764)
+        use_absolute = show.get("anime") or not _any_sxxeyy(files)
+        out = map_pack(files, want_season=None if several else want,
                        root=folder, air_dates=show.get("air_dates") or None,
-                       absolute_map=show.get("absolute_map") or None)
+                       absolute_map=(show.get("absolute_map") or None) if use_absolute else None)
         claimed, skipped = out["claimed"], out["skipped"]
         movies, extras = out.get("movies") or [], out.get("extras") or []
         # 'South Park - S01 à S28 + Films + Bonus' grabbed from season 1's
@@ -798,7 +803,7 @@ def _pack_show_context(db, dl) -> dict:
     anime's by absolute number) and {wanted_seasons}: the seasons you follow,
     monitored in the library or with an episode on the wishlist. {} when the
     show isn't known; never raises"""
-    out = {"air_dates": {}, "absolute_map": {}, "wanted_seasons": set()}
+    out = {"air_dates": {}, "absolute_map": {}, "wanted_seasons": set(), "anime": False}
     try:
         _kind, tmdb_id, _s, _e, _ctx = _wishlist_ids(db, dl)
         tmdb_id = _as_int(tmdb_id)
@@ -806,14 +811,18 @@ def _pack_show_context(db, dl) -> dict:
             return out
         conn = db._get_connection()
         try:
-            shows = [r[0] for r in conn.execute(
-                "SELECT id FROM shows WHERE tmdb_id = ? ORDER BY id", (tmdb_id,)).fetchall()]
+            found = conn.execute("SELECT id, series_type FROM shows WHERE tmdb_id = ? ORDER BY id",
+                                 (tmdb_id,)).fetchall()
+            shows = [r[0] for r in found]
+            out["anime"] = any(str(r[1] or "").lower() == "anime" for r in found)
             n = 0
             if shows:
                 first = shows[0]
+                # counted the way db.episode_absolute_number counts
                 for s, e, air in conn.execute(
                         "SELECT season_number, episode_number, air_date FROM episodes "
-                        "WHERE show_id = ? ORDER BY season_number, episode_number", (first,)):
+                        "WHERE show_id = ? AND episode_number IS NOT NULL "
+                        "ORDER BY season_number, episode_number", (first,)):
                     if air:
                         out["air_dates"].setdefault(str(air)[:10], (s, e))
                     if s and s > 0:
@@ -824,14 +833,29 @@ def _pack_show_context(db, dl) -> dict:
                     "SELECT se.season_number FROM seasons se JOIN shows sh ON sh.id = se.show_id "
                     "WHERE sh.monitored = 1 AND se.monitored = 1 AND se.show_id IN (%s)" % marks,
                     shows)}
-            out["wanted_seasons"] |= {int(r[0]) for r in conn.execute(
-                "SELECT DISTINCT season_number FROM video_wishlist WHERE kind = 'episode' "
-                "AND tmdb_id = ? AND season_number IS NOT NULL", (tmdb_id,))}
+            # still wanted, by whoever started the grab
+            sql = ("SELECT DISTINCT season_number FROM video_wishlist WHERE kind = 'episode' "
+                   "AND tmdb_id = ? AND season_number IS NOT NULL AND status != 'downloaded'")
+            args = [tmdb_id]
+            if dl.get("profile_id") is not None:
+                sql += " AND profile_id = ?"
+                args.append(int(dl["profile_id"]))
+            out["wanted_seasons"] |= {int(r[0]) for r in conn.execute(sql, args)}
         finally:
             conn.close()
     except Exception:   # noqa: BLE001 - without it the pack keeps to its own season
         logger.debug("pack show context failed for %s", dl.get("id"), exc_info=True)
     return out
+
+
+def _any_sxxeyy(files) -> bool:
+    """does any file in the pack name its episode as SxxEyy (or 1x02)"""
+    from core.video.release_parse import parse_release
+    for f in files or []:
+        p = parse_release(os.path.basename(str((f or {}).get("path") or "")))
+        if p.get("season") is not None and p.get("episode") is not None:
+            return True
+    return False
 
 
 def _names_several_seasons(dl) -> bool:
