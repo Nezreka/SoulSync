@@ -23,6 +23,7 @@ import {
   trim,
 } from './city-seasons';
 import { expedition } from './expeditions';
+import { painting, sparkle, winterCar } from './festive';
 import { SeasonalPaint, festiveRail } from './seasonal-paint';
 type Paint = string | CanvasGradient;
 const ink = '#100d29',
@@ -77,8 +78,12 @@ export function roomLife(t: number, key: number) {
   const phase = mod(t + period * hash(key + 13), period);
   const bedtime = period * (0.52 + hash(key + 31) * 0.26);
   const light = ease(Math.min(phase, bedtime - phase) / 0.85);
-  const crossing = (phase - bedtime + 5) / 3.5;
-  return { light, crossing };
+  const duration = 2.4 + hash(key + 52) * 2.2;
+  const arrival = phase < bedtime / 2;
+  const crossing = arrival
+    ? 1 - (phase - 1.4 - hash(key + 5) * 4) / duration
+    : (phase - bedtime + duration + 1.2) / duration;
+  return { light, crossing, arrival };
 }
 
 export function lampPower(t: number, pole: number, seed: number) {
@@ -160,10 +165,12 @@ export function routeVehicle(
   const regular = vehicle(slot, dir, seed);
   const crossing = (960 - (slot + 0.5) * lane.spacing) / lane.speed;
   const position = 960 + crossing * plan.speed;
-  const districtIndex = Math.floor((position + plan.buffer / 2) / spacing);
+  const mix = ease((mod(position, spacing) - block) / plan.buffer);
+  const districtIndex =
+    Math.floor(position / spacing) + Number(hash(slot * 17 + seed + dir * 83) < mix);
   const zone = district(districtIndex, holiday);
   const parade = zone === 'holiday' && holiday !== null;
-  const interval = parade ? 3 : 4;
+  const interval = 3;
   const batch = Math.floor(slot / interval);
   const key = seed + dir * 103 + batch;
   // Stagger the local slots between lanes. Preserve the rare visitors.
@@ -462,9 +469,28 @@ export class Journey {
     }
     c.globalAlpha = 1;
     this.migration(w, t);
+    const calm = weather !== 'rain' && weather !== 'snow' && weather !== 'wind';
+    // A high-altitude flight catches the last daylight, beyond the nearer traffic.
+    const pass = mod(t + this.seed * 29, 173);
+    if (calm && pass < 55 && this.daylight < 0.85) {
+      const x = ((w + 260) * pass) / 55 - 215,
+        y = 165 - x * 0.054;
+      c.save();
+      c.translate(x, y);
+      c.rotate(-0.054);
+      c.scale(-1, 1);
+      const trail = c.createLinearGradient(10, 0, 200, 0);
+      trail.addColorStop(0, '#ffd8b66b');
+      trail.addColorStop(1, '#ffd8b600');
+      for (const dy of [-1, 1]) this.path(trail, 0, 10, dy, 200, dy * 3, 200, dy * 3 + 2);
+      this.cutout('parks', plan.skyTraffic[0], 0, 4, 26);
+      this.glow(-10, 0, 5, '#fff7cfba');
+      if (mod(t, 2.8) < 0.16) this.glow(6, -2, 4, '#ff4531dc');
+      c.restore();
+    }
     this.skyTraffic(w, t);
     banner(this, w, t);
-    const calm = weather !== 'rain' && weather !== 'snow' && weather !== 'wind';
+
     if (calm)
       for (let i = first - 1; i <= last + 1; i++) {
         const slot = section(i, h);
@@ -518,10 +544,10 @@ export class Journey {
       if (d === 'valley') this.farm(x, w, section(i, h) ?? i);
       if (d === 'downtown') {
         // The clear cornice between the vent pipes and the chimney.
-        lookout(this, x + 1290, 434, i);
-        if (encounter(i + 19, this.seed) < 0.6)
+        if (!h) lookout(this, x + 1290, 434, i);
+        if (!h && encounter(i + 19, this.seed) < 0.6)
           this.cutout('cameos', plan.cameos[0], x + 1491, 647, 67);
-        if (this.title && this.art.has('palace.png')) {
+        if (!h && this.title && this.art.has('palace.png')) {
           this.box(x + 777, 770, 360, 30, '#fff0c8');
           this.label(this.title, x + 957, 793, 23, 350, ink);
         }
@@ -616,17 +642,75 @@ export class Journey {
     this.label(report.condition, x + 42, y + 22, 19, 128, '#d4e5f2');
   }
 
+  windows(img: HTMLImageElement, name: string, rooms: number[][], key: number, ratio: number) {
+    const c = this.c,
+      t = this.time,
+      alpha = c.globalAlpha;
+    rooms.forEach(([u, v, w, h], i) => {
+      const { light, crossing, arrival } = roomLife(t, key + i * 71);
+      // Tint the glass only. The lit state reveals the actual painted room.
+      if (light < 1) {
+        c.globalAlpha = alpha * (1 - light);
+        this.darkPane(img, name + i, u, v, w, h, ratio);
+      }
+      c.globalAlpha = alpha * light;
+      if (name === 'towers' || name === 'orbit') {
+        this.box(u, v, w, h, '#ffdc947a');
+        return;
+      }
+      const tv = name === 'homes' && i === 6;
+      if (tv) this.glow(u + w / 2, v + h / 2, w, '#76caff55');
+      if (w < 10 || crossing <= 0 || crossing >= 1 || hash(key + i) < 0.4) return;
+      c.save();
+      c.beginPath();
+      c.rect(u, v, w, h);
+      c.clip();
+      const cx = u - h * 0.3 + (w + h * 0.6) * (i % 2 ? crossing : 1 - crossing);
+      const stride = crossing * (w / h + 0.6) * 8;
+      c.translate(cx, v + h * (0.27 + hash(key + i + 23) * 0.15 + 0.022 * Math.cos(2 * stride)));
+      c.scale(h * (i % 2 ? 1 : -1) * (arrival ? -1 : 1), h);
+      c.fillStyle = '#271e32';
+      c.globalAlpha *= 0.8;
+      // A single filled profile keeps head, shoulders and swinging arm at the same opacity.
+      const swing = 0.17 * Math.sin(stride);
+      c.beginPath();
+      c.moveTo(-0.18, 0.8);
+      c.lineTo(-0.16, 0.27);
+      c.quadraticCurveTo(-0.16, 0.14, -0.06, 0.105);
+      c.bezierCurveTo(-0.26, -0.22, 0.13, -0.21, 0.104, -0.02);
+      c.lineTo(0.14, 0.033);
+      c.lineTo(0.107, 0.043);
+      c.lineTo(0.094, 0.098);
+      c.lineTo(0.05, 0.106);
+      c.quadraticCurveTo(0.17, 0.15, 0.16, 0.33);
+      c.lineTo(0.17 + swing, 0.53);
+      c.lineTo(0.25 + swing, 0.69);
+      c.lineTo(0.17 + swing, 0.71);
+      c.lineTo(0.13, 0.49);
+      c.lineTo(0.17, 0.8);
+      c.fill();
+      c.restore();
+    });
+    c.globalAlpha = alpha;
+  }
   private panes = new Map<string, HTMLCanvasElement>();
 
   // Cap the highlights on a copy of the original art. Overscan covers arched
   // tops and the sill, while the darker ironwork and framing survive intact.
-  private darkPane(img: HTMLImageElement, id: string, u: number, v: number, w: number, h: number) {
-    const border = h <= 5 ? 0.5 : 2.6;
+  private darkPane(
+    img: HTMLImageElement,
+    id: string,
+    u: number,
+    v: number,
+    w: number,
+    h: number,
+    ratio: number,
+  ) {
+    const border = h <= 5 ? 0.5 : ratio === 1 ? 7 : 2.6;
     const width = w + 2 * border,
       height = h + 2 * border;
     let tile = this.panes.get(id);
     if (!tile) {
-      const ratio = img.width / plan.referenceWidth;
       tile = document.createElement('canvas');
       tile.width = Math.ceil(width * ratio);
       tile.height = Math.ceil(height * ratio);
@@ -643,15 +727,18 @@ export class Journey {
         tile.width,
         tile.height,
       );
-      ctx.globalCompositeOperation = 'multiply';
-      ctx.fillStyle = '#787ca8';
-      ctx.fillRect(0, 0, tile.width, tile.height);
-      ctx.globalCompositeOperation = 'darken';
-      const shade = ctx.createLinearGradient(0, 0, 0, tile.height);
-      shade.addColorStop(0, '#34364c');
-      shade.addColorStop(1, '#20263c');
-      ctx.fillStyle = shade;
-      ctx.fillRect(0, 0, tile.width, tile.height);
+      // Retain mullions, curtains and masonry. Only the warm spill from the room goes dark.
+      const pixels = ctx.getImageData(0, 0, tile.width, tile.height);
+      const d = pixels.data;
+      for (let n = 0; n < d.length; n += 4) {
+        const power = ease((d[n] - d[n + 2] - 2) / 38) * ease((d[n + 1] - 42) / 53);
+        const reflected = 0.13 * d[n + 1] + 9 * (1 - n / d.length);
+        d[n] = 16 + reflected;
+        d[n + 1] = 21 + reflected;
+        d[n + 2] = 42 + reflected;
+        d[n + 3] *= power;
+      }
+      ctx.putImageData(pixels, 0, 0);
       this.panes.set(id, tile);
     }
     this.c.drawImage(tile, u - border, v - border, width, height);
@@ -659,46 +746,20 @@ export class Journey {
 
   // Coordinates in the manifest are measured on each uncropped strip at 640px.
   private facade(name: string, x: number, bottom: number, width: number, slot: number, t: number) {
+    if (painting(this, name, x + width / 2, bottom > 960 ? 951 : bottom - 40, width)) return true;
     const img = this.art.get(name + '.png');
     if (!img || !this.stamp(name, x, bottom, width)) return false;
     const c = this.c;
     const scale = width / plan.referenceWidth;
     const height = (plan.referenceWidth * img.height) / img.width;
     const key = slot + this.seed * 37;
-    const alpha = c.globalAlpha;
     c.save();
     c.translate(x, bottom - height * scale);
     c.scale(scale, scale);
     const rooms = Object.hasOwn(plan.rooms, name)
       ? plan.rooms[name as keyof typeof plan.rooms]
       : [];
-    rooms.forEach(([u, v, w, h], i) => {
-      const { light, crossing } = roomLife(t, key + i * 71);
-      // Tint the glass only. The lit state reveals the actual painted room.
-      if (light < 1) {
-        c.globalAlpha = alpha * (1 - light);
-        this.darkPane(img, name + i, u, v, w, h);
-      }
-      c.globalAlpha = alpha * light;
-      if (name === 'towers' || name === 'orbit') {
-        this.box(u, v, w, h, '#ffdc947a');
-        return;
-      }
-      const tv = name === 'homes' && i === 6;
-      if (tv) this.glow(u + w / 2, v + h / 2, w, '#76caff55');
-      if (w < 10 || crossing <= 0 || crossing >= 1 || hash(key + i) < 0.4) return;
-      c.save();
-      c.beginPath();
-      c.rect(u, v, w, h);
-      c.clip();
-      const cx = u - h * 0.3 + (w + h * 0.6) * (i % 2 ? crossing : 1 - crossing);
-      const cy = v + h * (0.44 + 0.025 * Math.sin(crossing * 23));
-      this.oval(cx, cy, h * 0.115, h * 0.145, '#28172bb0');
-      this.oval(cx, cy + h * 0.52, h * 0.21, h * 0.43, '#28172bb0');
-      c.restore();
-    });
-    c.globalAlpha = alpha;
-
+    this.windows(img, name, rooms, key, img.width / plan.referenceWidth);
     // Evergreen swags follow the actual window frames, even when the
     // lights inside the room are switched off.
     if (this.holiday && name !== 'towers') {
@@ -735,7 +796,7 @@ export class Journey {
             u + (hash(id + 7) - 0.5) * 46 + p * wind.drift * this.windSign + 11 * Math.sin(a);
           const dy = v + (height - v - 38) * p + 4 * Math.sin(a * 1.4);
           c.save();
-          c.globalAlpha = alpha * ease(Math.min(p, 1 - p) * 7);
+          c.globalAlpha *= ease(Math.min(p, 1 - p) * 7);
           c.translate(dx, dy);
           c.rotate(a * 0.61);
           this.oval(0, 0, 2.6, 0.35 + wave(a), ['#cf9345', '#aaad58', '#dec071', '#76854c'][j % 4]);
@@ -765,7 +826,7 @@ export class Journey {
     c.save();
     c.translate(x, y);
     c.globalAlpha = 1;
-    const width = [118, 49, 184, 132][id];
+    const width = [118, 16, 184, 132][id];
     if (id === 0) {
       c.rotate(-0.035);
       const trail = c.createLinearGradient(26, 0, 288, 0);
@@ -802,11 +863,18 @@ export class Journey {
       wing(true);
       this.cutout('parks', [1244, 752, 518, 110], 0, 26, width);
       wing(false);
-    } else this.cutout('parks', rect, 0, (width * rect[3]) / rect[2] / 2, width);
+    } else if (
+      !(
+        (id === 0 || id === 2) &&
+        painting(this, id === 0 ? 'plane' : 'blimp', 0, id === 0 ? 21 : 36, width)
+      )
+    )
+      this.cutout('parks', rect, 0, (width * rect[3]) / rect[2] / 2, width);
     if (id === 0) {
       this.glow(-47, 6, 13, '#fff9ccca');
       if (mod(t, 2.3) < 0.16) this.glow(38, -12, 10, '#ff493fee');
     } else if (id === 1) {
+      c.scale(0.38, 0.38);
       c.globalAlpha *= Math.pow(wave(t * 0.95), 12);
       this.glow(11, -4, 29, '#efffffed');
       this.path('#ffffff', 1, -4, -4, 26, -4);
@@ -992,6 +1060,16 @@ export class Journey {
       width,
       h,
     );
+    if (name === 'northline')
+      sparkle(
+        this,
+        'northline' + (sy === 0 ? 0 : sy === 195 ? 1 : 2),
+        x - width / 2,
+        y - h,
+        width,
+        h,
+        rect,
+      );
   }
   private waterfront(edge: number, w: number) {
     const image = this.art.get('quay.png');
@@ -1159,7 +1237,8 @@ export class Journey {
     if (beacon) {
       const { depth, dx, y: v, targetX, targetY, opacity } = beaconSweep(t, this.seed);
       const b = a + dx;
-      const tower = () => this.stamp('light', a - 134, 712, 324);
+      const tower = () =>
+        painting(this, 'light', a + 13, 712, 215) || this.stamp('light', a - 134, 712, 324);
       if (depth >= 0) tower();
       c.save();
       c.globalAlpha = (1 - this.daylight * 0.85) * (0.71 + 0.29 * wave(depth * 1.5));
@@ -1205,7 +1284,8 @@ export class Journey {
         c.restore();
       }
     } else {
-      if (!this.stamp('harbor', a - 398, 738 + 2 * Math.sin(t * 0.53), 796)) {
+      const winterHull = painting(this, 'harbor', a, 726 + 2 * Math.sin(t * 0.53), 796);
+      if (!winterHull && !this.stamp('harbor', a - 398, 738 + 2 * Math.sin(t * 0.53), 796)) {
         this.path('#b598ad', 0, a - 262, 683, a + 225, 683, a + 207, 728, a - 219, 728);
         for (let j = 0; j < 5; j++) {
           this.box(a - 213 + j * 15, 668 - j * 17, 425 - j * 22, 16, '#302843');
@@ -1215,7 +1295,7 @@ export class Journey {
         for (let k = 0; k < 33; k++)
           this.bulb(a - 152 + k * 10, 560 + 31 * Math.sin((k * Math.PI) / 32), k);
       }
-      const hull = this.art.get('harbor.png');
+      const hull = this.art.get(winterHull ? 'fest-coast.png' : 'harbor.png');
       if (hull) {
         const line = 726 + 2 * Math.sin(t * 0.53);
         c.save();
@@ -1225,9 +1305,9 @@ export class Journey {
           c.drawImage(
             hull,
             0,
-            686 - 12 * i,
+            winterHull ? 320 - 5 * i : 686 - 12 * i,
             hull.width,
-            12,
+            winterHull ? 5 : 12,
             a - 398 + shift,
             line + 3 * i,
             796,
@@ -1448,10 +1528,21 @@ export class Journey {
           h = 300 + hash(i) * 195;
         if (u < -120 || u > w + 120) continue;
         c.globalAlpha = 1;
-        c.drawImage(mast, u - h / 8, 742 - h, h / 4, h);
-        c.globalAlpha = wave(this.time * 2.1 + i * 4);
-        this.glow(u, 742 - h * 0.988, 16, '#ff634dbb');
-        this.oval(u, 742 - h * 0.988, 2.6, 2.6, '#ff7959');
+        c.drawImage(
+          mast,
+          0,
+          mast.height * 0.022,
+          mast.width,
+          mast.height * 0.978,
+          u - h / 8,
+          742 - h * 0.978,
+          h / 4,
+          h * 0.978,
+        );
+        this.oval(u, 742 - h * 0.98, 2.5, 3, '#342233');
+        c.globalAlpha = ease((wave(this.time * 1.28 + i * 4) - 0.29) / 0.42);
+        this.glow(u, 742 - h * 0.98, 16, '#ff2213ed');
+        this.oval(u, 742 - h * 0.98, 2.6, 2.6, '#ff2818');
         c.globalAlpha = 1;
       }
     // Mirror the same edge texels where adjoining meadow panels meet.
@@ -1509,10 +1600,12 @@ export class Journey {
     c.clip();
     const hill = x + 2460 + Math.max(-620, Math.min(620, (seconds - 42) * 14));
     c.globalAlpha = 1;
-    this.cutout('railway', rail.castle, hill, track - 155, 1390);
+    if (!painting(this, 'castle', hill, track - 155, 1390))
+      this.cutout('railway', rail.castle, hill, track - 155, 1390);
     // Separate the distant ridge from the line with two wooded foothills.
     c.globalAlpha = 1;
-    this.cutout('parks', plan.parks[1], hill, track + 15, 1780);
+    if (!painting(this, 'forest', hill, track + 15, 1780))
+      this.cutout('parks', plan.parks[1], hill, track + 15, 1780);
     const cabin = x + 1640 + Math.max(-200, Math.min(200, (seconds - 42) * 6));
     this.stamp('cove', cabin - 192, track + 6, 1030);
     this.glow(cabin, track - 194, 31, '#ffb66155');
@@ -1601,7 +1694,8 @@ export class Journey {
       }
       c.globalAlpha = 1;
       this.box(head + 320, track - 14, coaches * 384, 5, ink);
-      this.cutout('railway', rail.engine, head + 178, track, 356);
+      if (!painting(this, 'engine', head + 178, track, 356))
+        this.cutout('railway', rail.engine, head + 178, track, 356);
       const angle = (-this.time * rail.speed) / 15;
       const pinX = head + 104 + 6 * Math.cos(angle),
         pinY = track - 17 + 6 * Math.sin(angle);
@@ -1613,7 +1707,8 @@ export class Journey {
       for (let i = 0; i < coaches; i++) {
         const center = head + 551 + i * 384;
         if (center < -195 || center > w + 195) continue;
-        this.cutout('railway', rail.coach, center, track, 380);
+        if (!painting(this, 'coach', center, track, 380))
+          this.cutout('railway', rail.coach, center, track, 380);
         this.glow(center + Math.sin(i * 41) * 103, track - 40, 51, '#ffb75145');
       }
     }
@@ -1724,7 +1819,14 @@ export class Journey {
     }
     c.restore();
   }
+  private drivers = new Map<string, ReturnType<typeof routeVehicle>>();
   traffic(w: number, t: number) {
+    // Keep both lanes reserved until a vehicle has completely cleared the frame.
+    const present = new Set<string>();
+    const model = (car: ReturnType<typeof routeVehicle>) =>
+      car.sheet === 'locals' && car.index === 0 ? 'fleet1' : car.sheet + car.index;
+    const taken = new Set(Array.from(this.drivers.values(), model));
+
     const c = this.c;
     for (const lane of plan.lanes) {
       const dir = Math.sign(lane.speed),
@@ -1739,13 +1841,30 @@ export class Journey {
         for (const [slot, x] of positions.entries()) {
           if (x < -300 || x > w + 300) continue;
           const i = group * 4 + slot;
-          const choice = routeVehicle(i, lane, this.seed, this.holiday);
-          const { sheet, index, rect, scale } = this.art.has(choice.sheet + '.png')
-            ? choice
-            : vehicle(i, dir, this.seed);
-          const fleet = this.art.get(sheet + '.png');
+          const key = this.holiday + ':' + dir + ':' + i;
+          present.add(key);
+          let car = this.drivers.get(key);
+          if (!car) {
+            for (let attempt = 0; attempt < 64; attempt++) {
+              const candidate =
+                attempt === 0
+                  ? routeVehicle(i, lane, this.seed, this.holiday)
+                  : vehicle(i + attempt, dir, this.seed);
+              if (!taken.has(model(candidate)) && this.art.has(candidate.sheet + '.png')) {
+                car = candidate;
+                this.drivers.set(key, car);
+                taken.add(model(car));
+                break;
+              }
+            }
+          }
+          if (!car) continue;
+          const { sheet, index, rect, scale } = car;
+          const artCar = winterCar(this, sheet, index);
+          const fleet = artCar?.img ?? this.art.get(sheet + '.png');
           if (!fleet) continue;
-          const [sx, sy, sw, sh] = rect;
+          const bounds = artCar?.rect ?? rect;
+          const [sx, sy, sw, sh] = bounds;
           const width = lane.width * scale,
             height = (width * sh) / sw;
           const y = 1080 - lane.groundOffset;
@@ -1765,7 +1884,7 @@ export class Journey {
           }
           // Several tall roofs nest between the tires of the preceding row.
           // Clip the unused margins in atlas coordinates, keeping the full wheels.
-          const notch = sheet === 'locals' ? localNotches[index] : undefined;
+          const notch = !artCar && sheet === 'locals' ? localNotches[index] : undefined;
           if (notch) {
             c.save();
 
@@ -1783,6 +1902,7 @@ export class Journey {
           }
           c.drawImage(fleet, sx, sy, sw, sh, -width / 2, -height, width, height);
           if (notch) c.restore();
+          if (artCar) sparkle(this, artCar.lights, -width / 2, -height, width, height, bounds);
           const lamp =
             sheet === 'locals'
               ? plan.localLights[index]
@@ -1809,6 +1929,7 @@ export class Journey {
         }
       }
     }
+    for (const key of this.drivers.keys()) if (!present.has(key)) this.drivers.delete(key);
   }
   private wetReflection(x: number, color: string) {
     const c = this.c;

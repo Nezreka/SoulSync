@@ -167,21 +167,6 @@ export class SeasonalPaint {
     if (!c) return base;
     const unit = base.width / 288;
     c.drawImage(base, 0, 0);
-    // Subtract a downward-shifted silhouette. Only upward-facing edges
-    // receive snow and it stays entirely inside the original alpha mask.
-    if (
-      holiday === 'christmas' &&
-      !['light', 'harbor', 'railway', 'terraces', 'waysides', 'landings'].includes(name)
-    ) {
-      c.globalCompositeOperation = 'destination-out';
-      c.drawImage(base, 0, Math.round(unit * 1.25));
-      c.globalCompositeOperation = 'source-in';
-      c.fillStyle = '#dfecffdf';
-      c.fillRect(0, 0, base.width, base.height);
-      c.globalCompositeOperation = 'destination-over';
-      c.drawImage(base, 0, 0);
-      c.globalCompositeOperation = 'source-over';
-    }
     c.scale(unit, unit);
     for (const [kind, x, y, w] of sheets[name]) {
       const [sx, sy, sw, sh] = atlas[holiday][kind === 'swag' ? 0 : kind === 'wreath' ? 1 : 2];

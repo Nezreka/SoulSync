@@ -384,3 +384,36 @@ it('gives every district and holiday a distinct pair of local vehicles', () => {
     expect(special).toEqual(new Set([start, start + 1]));
   }
 });
+
+it('holds a unique model across both lanes until each driver clears the screen', () => {
+  const context = new Proxy(
+    {},
+    {
+      get: (_, key) => (key === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {}),
+    },
+  ) as CanvasRenderingContext2D;
+  const sheets = ['locals', 'fleet', 'workday', 'commuters', 'visitors', 'parade'];
+  const j = new Journey(context, new Map(sheets.map((name) => [name + '.png', new Image()])), 4);
+  for (let t = 0; t < 1200; t += 0.5) {
+    j.traffic(1920, t);
+    const cars = Array.from(j['drivers'].values());
+    const models = cars.map(({ sheet, index }) =>
+      sheet === 'locals' && index === 0 ? 'fleet1' : sheet + index,
+    );
+    expect(models.length).toBeGreaterThan(3);
+    expect(new Set(models).size).toBe(models.length);
+  }
+});
+it('loads the repainted streets only for the selected holiday', () => {
+  const city = BUILTIN_SCENES.find((s) => s.id === 'city')!;
+  for (const [i, h] of (
+    ['christmas', 'halloween', 'thanksgiving', 'fireworks'] as const
+  ).entries()) {
+    const files = playbackImages(city, h).filter((f) => f.startsWith('fest-'));
+    expect(files).toContain('fest-town' + i + '.png');
+    expect(files).toContain('fest-more' + (i || '') + '.png');
+    expect(files.includes('fest-cars.png')).toBe(i === 0);
+    for (const file of files) expect(existsSync(resolve('static/screensaver', file))).toBe(true);
+  }
+  expect(playbackImages(city).some((f) => f.startsWith('fest-'))).toBe(false);
+});
