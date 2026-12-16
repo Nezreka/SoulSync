@@ -131,6 +131,8 @@ The sidebar media player is always visible when a track is loaded. It shows albu
 Click the sidebar player to open the **Now Playing modal** — a full-screen experience with large album art, ambient glow (dominant color from cover art), a frequency-driven audio visualizer, and expanded controls.
 
 ![Now Playing view with large album art and ambient glow](player-nowplaying.jpg)
+
+**When a video ends with nothing after it**, the player goes back to its page after 10 seconds: an episode to its show, on that season with the episode picked out; a movie to its page; a YouTube video to its channel, on that video. The end screen says where it's going ("Back to Lost in 7"). Press any key, click or tap in that time and it stays on the end screen, so **Watch again** and the stars are still there. A video with no page (a home video, a YouTube video with no channel) just closes and leaves you where you played it. Something queued, or the next episode with autoplay on, plays as before, and the Live Guide never stops. Back from the page goes where you were before you pressed play. It works the same in the web player, the Android phone and TV app, and on Roku.
 `
         },
         {
