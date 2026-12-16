@@ -461,7 +461,10 @@ export function LibrarySongList({
       const at = anchor === null ? -1 : songs.findIndex((s) => String(s.id) === anchor);
       if (shiftKey && at >= 0) {
         const [from, to] = at < index ? [at, index] : [index, at];
-        for (let i = from; i <= to; i += 1) next.add(String(songs[i].id));
+        // a range never takes an unowned search hit: no file, nothing to delete
+        for (let i = from; i <= to; i += 1) {
+          if (songs[i].file_path) next.add(String(songs[i].id));
+        }
       } else if (next.has(id)) {
         next.delete(id);
       } else {
@@ -472,7 +475,8 @@ export function LibrarySongList({
     setAnchor(String(songs[index].id));
   };
 
-  const allOnPageSelected = songs.length > 0 && songs.every((s) => selected.has(String(s.id)));
+  const owned = songs.filter((s) => s.file_path);
+  const allOnPageSelected = owned.length > 0 && owned.every((s) => selected.has(String(s.id)));
 
   const togglePage = () => {
     setKnownById((prev) => {
@@ -483,9 +487,9 @@ export function LibrarySongList({
     setSelected((prev) => {
       const next = new Set(prev);
       if (allOnPageSelected) {
-        for (const s of songs) next.delete(String(s.id));
+        for (const s of owned) next.delete(String(s.id));
       } else {
-        for (const s of songs) next.add(String(s.id));
+        for (const s of owned) next.add(String(s.id));
       }
       return next;
     });
