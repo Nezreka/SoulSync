@@ -2,6 +2,8 @@ import { Outlet } from '@tanstack/react-router';
 
 import { MediaPlayerBar } from '@/components/media-player-bar/media-player-bar';
 import { NotPartOfProfile } from '@/components/not-part-of-profile/not-part-of-profile';
+import { SideTurnedOff } from '@/components/not-part-of-profile/side-turned-off';
+import { useSideOff } from '@/platform/features';
 import { useHasAccess } from '@/platform/shell/my-permissions';
 import { useReactPageShell } from '@/platform/shell/route-controllers';
 
@@ -19,6 +21,8 @@ export function PodcastsLayout() {
   useReactPageShell('podcasts');
   const { activePlayback, handleTogglePlay, closePlayer, updateProgress } = usePodcastContext();
   const podcastsOn = useHasAccess('podcasts');
+  // off for the whole server (#2783): a calm page, never errors
+  const sideOff = useSideOff('podcasts');
 
   return (
     <div
@@ -43,7 +47,13 @@ export function PodcastsLayout() {
 
       <div className="pgf-page">
         {/* reached by a link after an admin turned podcasts off (#2166) */}
-        {podcastsOn ? <Outlet /> : <NotPartOfProfile media="podcasts" />}
+        {sideOff ? (
+          <SideTurnedOff side="podcasts" />
+        ) : podcastsOn ? (
+          <Outlet />
+        ) : (
+          <NotPartOfProfile media="podcasts" />
+        )}
       </div>
     </div>
   );

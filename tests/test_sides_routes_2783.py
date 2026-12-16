@@ -168,3 +168,49 @@ def test_every_side_worker_web_server_starts_is_registered():
                      'games download monitor', 'audiobook download monitor'):
         assert expected in names, expected
     assert all(w.side in sides.SIDES for w in sides.workers())
+
+
+def _record_chores(monkeypatch):
+    """the two jobs a video turn-on runs, recorded instead of run"""
+    import api.video
+    import core.automation.migrate_repair_jobs as mig
+    import core.video.notifications as notes
+    calls = []
+    fake_db = object()
+    monkeypatch.setattr(api.video, 'get_video_db', lambda: fake_db)
+    monkeypatch.setattr(notes, 'migrate_connections', lambda db: calls.append(('secrets', db)))
+    monkeypatch.setattr(mig, 'ensure_repair_job_automations',
+                        lambda engine, db, cfg, video_db=None: calls.append(('seed', video_db)) or {})
+    if web_server.automation_engine is None:
+        monkeypatch.setattr(web_server, 'automation_engine', object())
+    return calls, fake_db
+
+
+def test_the_video_turn_on_jobs_encrypt_secrets_and_seed_repair_automations(monkeypatch):
+    calls, fake_db = _record_chores(monkeypatch)
+    web_server._video_turn_on_chores()
+    assert calls == [('secrets', fake_db), ('seed', fake_db)]
+
+
+def test_a_failed_secret_migration_still_seeds(monkeypatch):
+    calls, fake_db = _record_chores(monkeypatch)
+    import core.video.notifications as notes
+
+    def boom(db):
+        raise RuntimeError('locked')
+    monkeypatch.setattr(notes, 'migrate_connections', boom)
+    web_server._video_turn_on_chores()
+    assert calls == [('seed', fake_db)]
+
+
+def test_turning_video_on_live_runs_its_turn_on_jobs(db, video_off, monkeypatch):
+    calls, fake_db = _record_chores(monkeypatch)
+    chores = next(w for w in sides.workers('video') if w.name == 'video turn-on chores')
+    assert not chores.running        # off: nothing ran
+    for p in video_off:
+        uf.reset(db, p['id'])
+    uf.set_paused(db, 'video', False)
+    sides.forget()
+    sides.apply()
+    assert ('secrets', fake_db) in calls and ('seed', fake_db) in calls
+    assert chores.running

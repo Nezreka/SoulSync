@@ -709,9 +709,13 @@ def _inject_boot_profile():
     nobody's picked yet, and the page then waits for init.js."""
     from core.security.session_profile import boot_profile
     from core.permissions import can as _can
+    from core import sides
     return {'boot_profile': boot_profile(getattr(g, 'profile_id', None),
                                          lambda pid: get_database().get_profile(pid),
-                                         can=lambda perm: _can(None, perm))}
+                                         can=lambda perm: _can(None, perm)),
+            # the sides off for the whole server (#2783), so a deep link into
+            # one lands on its turned-off page from the first frame
+            'sides_off': sides.off_sides()}
 
 # --- Flask Session Setup (for multi-profile support) ---
 import secrets as _secrets

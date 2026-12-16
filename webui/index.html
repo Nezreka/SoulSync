@@ -112,6 +112,8 @@
         // chrome paints the half-loaded page while it fetches, so the full nav
         // showed for a frame. it shows again only once a real profile has cut
         // it down.
+        // the sides off for the whole server (#2783)
+        window.SOULSYNC_SIDES_OFF = {{ (sides_off or []) | tojson }};
         window.SOULSYNC_BOOT_PROFILE = {{ boot_profile | tojson }};
         (function (p) {
             if (!p || !(p.is_admin || String(p.id) === '1')) document.documentElement.classList.add('nav-pending');
