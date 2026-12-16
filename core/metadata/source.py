@@ -797,12 +797,9 @@ def _process_musicbrainz_source(pp: dict, metadata: dict, cfg, runtime, track_ti
                           for _c in _rel_ac
                           for _n in (_c.get("name"), (_c.get("artist") or {}).get("name"))
                           if _n}
-            if _rel_artist and _rel_artist.casefold() != "various artists":
-                _leaked = (_cur_tr and _cur_aa.casefold() == _cur_tr.casefold()
-                           and _cur_tr.casefold() not in _rel_names
-                           and _rel_artist.casefold() != _cur_tr.casefold())
-                if not _cur_aa or _leaked:
-                    metadata["album_artist"] = _rel_artist
+            _fixed = release_album_artist(_cur_aa, _cur_tr, _rel_artist, _rel_names)
+            if _fixed:
+                metadata["album_artist"] = _fixed
         # #1510: ALBUMARTISTSORT names the sort names of the album artist(s)
         # the primary source settled on (album_artist, plus the full list when
         # the album context names more than one) — or is left out entirely
@@ -949,6 +946,31 @@ def drop_misfit_artist_id_tags(pp: dict, metadata: dict, context: Optional[dict]
                         tag, value, proof, credits[0])
         changed.append(tag)
     return changed
+
+
+def _deezer_upgrade_track_id(source: Any, source_ids: dict, track_info: Any,
+                             original_search: Any) -> tuple:
+    """the deezer track whose contributors can give a one-artist credit its
+    full list, and whether it came only from where the file was downloaded.
+
+    a deezer-sourced import's own track id; else a track dict that says its
+    provider is deezer (a search hit carries "provider", which the import's
+    source never read); else the deezer download the file came from. a single
+    song from search got "Lea Salonga" for a duet the album download would
+    have credited in full (#2785)"""
+    if str(source or "").strip().lower() == "deezer" and source_ids.get("track_id"):
+        return str(source_ids["track_id"]), False
+    for payload in (track_info, original_search):
+        if not isinstance(payload, dict):
+            continue
+        said = str(payload.get("provider") or payload.get("source") or payload.get("_source") or "")
+        if said.strip().lower() == "deezer" and str(payload.get("id") or "").strip().isdigit():
+            return str(payload["id"]).strip(), False
+    meta = original_search.get("_source_metadata") if isinstance(original_search, dict) else None
+    provenance = _deezer_provenance_id(meta)
+    if provenance:
+        return provenance, True
+    return "", False
 
 
 def _deezer_provenance_id(provenance) -> str:
@@ -2364,6 +2386,48 @@ def _album_artist_names(artists) -> list:
     return names if len(names) > 1 else []
 
 
+def release_album_artist(current: str, track_artist: str, release_artist: str,
+                         release_names: set) -> Optional[str]:
+    """#2259: the release's own credit as the album artist, when the album
+    artist is missing or is only the track's artist leaked into it (the
+    track's artist isn't one of the release's). None leaves it as it is.
+
+    a release credited to Various Artists is one too (#2785): a song from
+    the Aladdin soundtrack downloaded on its own kept "Lea Salonga" as the
+    album artist. that one follows the compilation setting, the switch that
+    files every other various-artists release"""
+    from core.imports.compilation import VARIOUS_ARTISTS, _detect_enabled, is_various_artists_name
+    current, track_artist = (current or "").strip(), (track_artist or "").strip()
+    release_artist = (release_artist or "").strip()
+    if not release_artist:
+        return None
+    various = is_various_artists_name(release_artist)
+    if various and not _detect_enabled():
+        return None
+    leaked = (track_artist and current.casefold() == track_artist.casefold()
+              and track_artist.casefold() not in release_names
+              and release_artist.casefold() != track_artist.casefold())
+    if current and not leaked:
+        return None
+    return VARIOUS_ARTISTS if various else release_artist
+
+
+def _album_is_not_the_artists(album_ctx: Any, artist_dict: Any) -> bool:
+    """the album is credited to Various Artists, or to no one this artist
+    could be: its genres are the release's, not the artist's"""
+    if not isinstance(album_ctx, dict) or not isinstance(artist_dict, dict):
+        return False
+    from core.imports.compilation import _album_credit_names, is_various_artists_credit
+    if is_various_artists_credit(album_ctx):
+        return True
+    credits = [n for n in _album_credit_names(album_ctx) if n]
+    name = str(artist_dict.get("name") or "").strip()
+    if not credits or not name:
+        return False
+    from core.library2.artist_id_names import could_be
+    return not any(could_be(name, c) for c in credits)
+
+
 def _source_album_genres(album_ctx, source: str, source_ids: dict) -> list:
     """the album's own genres: from the context when it has them, else from
     deezer's /album/{id} (cached, the download already looked it up). only
@@ -2966,15 +3030,23 @@ def extract_source_metadata(context: dict, artist: dict, album_info: dict) -> di
         # settings on. One extra API call per Deezer-sourced track,
         # only when the search response had a single artist (so it's
         # a no-op when search already returned multiple).
-        if (source == "deezer" and len(all_artists) == 1
-                and source_ids.get("track_id")):
+        dz_upgrade_id, dz_from_provenance = _deezer_upgrade_track_id(
+            source, source_ids, track_info, original_search)
+        if len(all_artists) == 1 and dz_upgrade_id:
             try:
                 from core.metadata import get_deezer_client
                 deezer = get_deezer_client()
                 if deezer:
-                    full = deezer.get_track_details(str(source_ids["track_id"]))
+                    full = deezer.get_track_details(str(dz_upgrade_id))
                     if full and isinstance(full.get("artists"), list) and len(full["artists"]) > 1:
                         upgraded = [a for a in full["artists"] if a]
+                        if upgraded and dz_from_provenance:
+                            # the deezer track the file came from, asked about a
+                            # song another source matched: only when it credits
+                            # that song's artist too
+                            from core.library2.artist_id_names import could_be
+                            if not any(could_be(a, all_artists[0]) for a in upgraded):
+                                upgraded = []
                         if upgraded:
                             logger.info(
                                 "Metadata: Deezer contributors upgrade — search returned "
@@ -2995,7 +3067,7 @@ def extract_source_metadata(context: dict, artist: dict, album_info: dict) -> di
                                     credits.append({"id": str(c["id"]), "name": str(c["name"])})
                             if len(credits) > 1 and contributor_names(raw, "") == [c["name"] for c in credits]:
                                 context["_source_track_credits"] = {
-                                    "source": "deezer", "track_id": str(source_ids["track_id"]),
+                                    "source": "deezer", "track_id": str(dz_upgrade_id),
                                     "artists": credits}
             except Exception as e:
                 logger.debug("Deezer contributors upgrade failed: %s", e)
@@ -3282,9 +3354,17 @@ def extract_source_metadata(context: dict, artist: dict, album_info: dict) -> di
     # m1 (#1567): when the batch album context is distrusted its genres are a
     # stranger's genres — skip the album_ctx fallback (the track keeps its
     # artist genres; per-track enrichment sources can still fill the gap).
-    genres = artist_dict.get("genres") or (
+    # a soundtrack or compilation is its own genre, not its singer's: "Lea
+    # Salonga" brought Pop and R&B to the Aladdin soundtrack's song (#2785).
+    # only the genres the album context already carries (the download's album
+    # lookup put them there): the artist's genres still save a deezer call
+    album_first = not batch_album_distrusted and _album_is_not_the_artists(album_ctx, artist_dict)
+    _ctx_album_genres = [g for g in (album_ctx.get("genres") or []) if isinstance(g, str) and g.strip()] \
+        if album_first and isinstance(album_ctx, dict) and isinstance(album_ctx.get("genres"), list) else []
+    genres = (_ctx_album_genres
+              or artist_dict.get("genres") or (
         [] if batch_album_distrusted else _source_album_genres(album_ctx, source, source_ids)
-    )
+    ))
     if genres:
         from core.genre_filter import filter_genres
 

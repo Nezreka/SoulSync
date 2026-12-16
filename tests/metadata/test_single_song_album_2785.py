@@ -1,0 +1,177 @@
+"""#2785: a single song downloaded from a soundtrack is tagged as part of
+that soundtrack, the way the album download tags it.
+
+Deezer track 13796242, "A Whole New World (Soundtrack Version)", is on
+"Aladdin (Original Motion Picture Soundtrack)", 21 tracks, credited to
+Various Artists. Downloaded on its own it was tagged ALBUMARTIST "Lea
+Salonga", ARTIST "Lea Salonga" (the duet's second singer missing), GENRE the
+singer's "Pop; Contemporary R&B", track 9/1.
+"""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from core.metadata import source as S
+from tests.credit_knowledge_fakes import knowledge
+
+TRACK = "13796242"
+ALBUM_ID = "1197498"
+ALBUM = "Aladdin (Original Motion Picture Soundtrack)"
+
+
+class Cfg:
+    def __init__(self, **values):
+        self.values = values
+
+    def get(self, key, default=None):
+        if key == "metadata_enhancement.embed_album_art":
+            return False
+        return self.values.get(key, default)
+
+
+def _real_album():
+    return {"id": ALBUM_ID, "name": ALBUM, "total_tracks": 21, "album_type": "compilation",
+            "release_date": "1992-11-10", "genres": ["Soundtrack"],
+            "artists": [{"name": "Various Artists", "id": "5080"}]}
+
+
+def _one_track_album():
+    """what the download modal builds from the song: a single by its singer"""
+    return {"id": ALBUM_ID, "name": ALBUM, "release_date": "1992-11-10", "total_tracks": 1,
+            "album_type": "single", "artists": [{"name": "Lea Salonga"}]}
+
+
+def _context(album_ctx, *, track_source="deezer", original_search=None):
+    return {
+        "artist": {"name": "Lea Salonga", "id": "from_sync_modal",
+                   "genres": ["Pop", "Contemporary R&B"]},
+        "album": album_ctx,
+        "track_info": {"name": "A Whole New World (Soundtrack Version)", "id": TRACK,
+                       "provider": track_source, "track_number": 9, "disc_number": 1,
+                       "artists": [{"name": "Lea Salonga"}], "album": {"id": ALBUM_ID, "name": ALBUM}},
+        "original_search_result": original_search or {
+            "title": "A Whole New World (Soundtrack Version)", "artist": "Lea Salonga",
+            "artists": [{"name": "Lea Salonga"}]},
+    }
+
+
+class _Deezer:
+    """deezer's /track/13796242: the duet, both singers credited"""
+
+    def __init__(self, artists=("Lea Salonga", "Brad Kane")):
+        self.artists = list(artists)
+        self.asked = []
+
+    def get_track_details(self, track_id):
+        self.asked.append(track_id)
+        return {"artists": self.artists,
+                "raw_data": {"contributors": [{"id": str(i + 1), "name": n}
+                                              for i, n in enumerate(self.artists)]}}
+
+    def get_album_metadata(self, *_a, **_k):
+        return _real_album()
+
+
+def _extract(context, deezer=None, **cfg):
+    import core.metadata as metadata_pkg
+    values = {"file_organization.collab_artist_mode": "first", **cfg}
+    with patch.object(S, "get_config_manager", return_value=Cfg(**values)), \
+            patch.object(S, "credit_knowledge",
+                         knowledge(is_artist=lambda n: False, is_act=lambda n: False)), \
+            patch.object(S, "library_names", lambda *a, **k: {}), \
+            patch.object(metadata_pkg, "get_deezer_client", lambda: deezer):
+        return S.extract_source_metadata(context, context["artist"],
+                                         {"is_album": True, "album_name": ALBUM,
+                                          "track_number": 9, "disc_number": 1})
+
+
+def _looked_up():
+    from core.downloads.track_metadata_backfill import backfill_album_context_from_source
+    album_ctx = _one_track_album()
+    assert backfill_album_context_from_source(album_ctx, "deezer", lambda *_a: _real_album(),
+                                              album_source="deezer")
+    return album_ctx
+
+
+# --- 1. the contributors upgrade -----------------------------------------------------
+
+def test_a_single_song_from_search_gets_its_full_credit():
+    # a search hit says its source under "provider", which the import's own
+    # source never read: no upgrade ran
+    deezer = _Deezer()
+    meta = _extract(_context(_one_track_album()), deezer)
+    assert deezer.asked == [TRACK]
+    assert meta["_artists_list"] == ["Lea Salonga", "Brad Kane"]
+
+
+def test_a_song_another_source_matched_asks_the_deezer_track_it_downloaded():
+    deezer = _Deezer()
+    search = {"title": "A Whole New World", "artist": "Lea Salonga",
+              "_source_metadata": {"source": "deezer", "track_id": TRACK, "artist_id": "1"}}
+    meta = _extract(_context(_one_track_album(), track_source="spotify", original_search=search), deezer)
+    assert meta["_artists_list"] == ["Lea Salonga", "Brad Kane"]
+
+
+def test_a_downloaded_track_crediting_someone_else_is_not_used():
+    deezer = _Deezer(("Peabo Bryson", "Regina Belle"))
+    search = {"title": "A Whole New World", "artist": "Peabo Bryson",
+              "_source_metadata": {"source": "deezer", "track_id": "999", "artist_id": "2"}}
+    meta = _extract(_context(_one_track_album(), track_source="spotify", original_search=search), deezer)
+    assert meta["_artists_list"] == ["Lea Salonga"]
+
+
+# --- 2. the album's genres reach GENRE --------------------------------------------------
+
+def test_the_soundtracks_genre_not_the_singers():
+    meta = _extract(_context(_looked_up()), _Deezer())
+    assert meta["genre"] == "Soundtrack"
+    assert meta["album_artist"] == "Various Artists"
+    assert meta["total_tracks"] == 21
+
+
+def test_an_artists_own_album_keeps_the_artists_genres():
+    own = {"id": "2", "name": "Her Album", "release_date": "2000-01-01", "total_tracks": 12,
+           "album_type": "album", "genres": ["Broadway"], "artists": [{"name": "Lea Salonga"}]}
+    meta = _extract(_context(own), _Deezer(("Lea Salonga",)))
+    assert meta["genre"] == "Pop, Contemporary R&B"
+
+
+def test_the_genre_is_written_to_the_file(tmp_path):
+    pytest.importorskip("mutagen")
+    import mutagen
+
+    import core.metadata.enrichment as enrichment
+    meta = _extract(_context(_looked_up()), _Deezer())
+    path = tmp_path / "09.flac"
+    shutil.copy(Path(__file__).resolve().parent.parent / "fixtures" / "audio" / "silence.flac", path)
+    with patch.object(enrichment, "get_config_manager", return_value=Cfg()), \
+            patch.object(enrichment, "extract_source_metadata", side_effect=lambda *a, **k: dict(meta)), \
+            patch.object(enrichment, "embed_source_ids", side_effect=lambda *a, **k: None), \
+            patch.object(enrichment, "verify_metadata_written", return_value=True), \
+            patch.object(enrichment, "embed_album_art_metadata", return_value=False):
+        assert enrichment.enhance_file_metadata(str(path), context={}, artist={"name": "Lea Salonga"},
+                                                album_info={})
+    audio = mutagen.File(str(path))
+    assert audio.get("genre") == ["Soundtrack"]
+    assert audio.get("albumartist") == ["Various Artists"]
+
+
+# --- 3. the #2259 release check and a Various Artists release ------------------------------
+
+def test_a_various_artists_release_fixes_a_leaked_album_artist():
+    with patch("core.imports.compilation._detect_enabled", lambda: True):
+        assert S.release_album_artist("Lea Salonga", "Lea Salonga", "Various Artists",
+                                      {"various artists"}) == "Various Artists"
+        # the album artist the source chose on purpose stays
+        assert S.release_album_artist("Alan Menken", "Lea Salonga", "Various Artists",
+                                      {"various artists"}) is None
+        # #2259's own case is unchanged
+        assert S.release_album_artist("DJ Evol", "DJ Evol", "12th Planet", {"12th planet"}) == "12th Planet"
+    with patch("core.imports.compilation._detect_enabled", lambda: False):
+        assert S.release_album_artist("Lea Salonga", "Lea Salonga", "Various Artists",
+                                      {"various artists"}) is None
