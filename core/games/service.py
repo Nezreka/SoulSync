@@ -1579,6 +1579,9 @@ class GamesLibrary:
     def clear_game_blocklist(self, game_id: int) -> int:
         return self.acquisition.clear_game_blocklist(game_id)
 
+    def blocked_releases(self, game_id: int | None = None) -> list[dict]:
+        return self.db.blocked_releases(game_id)
+
     def keep_waiting(self, download_id: int, hours: float | None = None) -> dict | None:
         if hours is None:
             return self.acquisition.keep_waiting(download_id)

@@ -444,7 +444,7 @@ class GamesAcquisition:
         self._clock: Callable[[], float] = time.time
         self._first_poll_at: float | None = None
         self._upgrade_grace_until: float | None = None
-        self._give_ups_left = stall.MAX_GIVE_UPS_PER_TICK
+        self._give_up_times: list[float] = []   # when the last give-ups happened
         self._shared_ref_fn = shared_ref_fn
         self._swept_interrupted_jobs = False
         self._path_resolver = path_resolver or default_path_resolver
@@ -1361,7 +1361,8 @@ class GamesAcquisition:
         """may this poll give up on one more stuck download: never in the
         first minutes after a start (the client is still finding its peers),
         never in the hour after the upgrade that added the clock, and at most
-        a few per poll"""
+        a few a minute (a brake: when a grace ends, a long list of stuck
+        downloads is worked through slowly, not cleared in seconds)"""
         now = self._clock()
         if self._first_poll_at is None:
             self._first_poll_at = now
@@ -1374,15 +1375,18 @@ class GamesAcquisition:
                 self._upgrade_grace_until = 0.0
         if now < self._upgrade_grace_until:
             return False
-        if self._give_ups_left <= 0:
+        self._give_up_times = [t for t in self._give_up_times if now - t < 60]
+        if len(self._give_up_times) >= stall.MAX_GIVE_UPS_PER_MINUTE:
             return False
-        self._give_ups_left -= 1
+        self._give_up_times.append(now)
         return True
 
-    def _judge_progress(self, dl: dict, pct: float, state: str, limit_min: float) -> str | None:
+    def _judge_progress(
+        self, dl: dict, pct: float, state: str, limit_min: float, *, held: str | None = None
+    ) -> str | None:
         """soulseek / usenet / a lost download: why it's given up on, or None.
         the clock is stored on the row"""
-        verdict = stall.judge_progress(dl, pct, state, limit_min, self._clock())
+        verdict = stall.judge_progress(dl, pct, state, limit_min, self._clock(), held=held)
         if verdict.give_up and self._may_give_up():
             return verdict.reason
         if verdict.patch:
@@ -1403,7 +1407,8 @@ class GamesAcquisition:
         adopted, shared, slow but real, or you chose to keep it), that release
         blocklisted for the game, and the next one tried. past the attempt cap
         the wish waits for a new release"""
-        if not self.db.claim_failed(dl["id"], {"error": reason, "blocklisted": 1}):
+        if not self.db.claim_failed(dl["id"], {"error": reason, "blocklisted": 1,
+                                               "skipped_by_user": 1 if by_user else 0}):
             # already handled (Try another release and the monitor at once)
             return {"outcome": "active", "download": self.db.get_download(dl["id"])}
         if dl["source"] != "torrent":
@@ -1418,7 +1423,7 @@ class GamesAcquisition:
                         "download": self.db.get_download(dl["id"])}
         logger.info("games download %s (%s) stalled: %s; trying the next release",
                     dl["id"], dl.get("release_title"), reason)
-        retry = self.retry_from_next_source(dl["id"], stalled_reason=reason)
+        retry = self.retry_from_next_source(dl["id"], stalled_reason=reason, by_user=by_user)
         return {
             "outcome": "retrying" if retry.get("outcome") == "grabbed" else "failed",
             "reason": reason,
@@ -1426,13 +1431,19 @@ class GamesAcquisition:
             "download": self.db.get_download(dl["id"]),
         }
 
-    def _wait_for_new_release(self, dl: dict, tried: int, reason: str) -> None:
-        """every release tried stalled: the wish goes back to the wishlist,
-        saying why, and the next scheduled search looks again (the stalled
-        ones are blocklisted, so only a new release is grabbed). the failed
-        trigger fires once for it"""
-        text = (f"Waiting for a new release: tried {tried} release{'s' if tried != 1 else ''}, "
-                f"each stalled (last: {reason})")
+    def _wait_for_new_release(self, dl: dict, tried: int, reason: str, *, by_user: bool = False) -> None:
+        """every release tried stalled (or you skipped the last one): the wish
+        goes back to the wishlist, saying why, and the next scheduled search
+        looks again (the given-up ones are blocklisted, so only a new release
+        is grabbed). the failed trigger fires once for it"""
+        if by_user:
+            text = ("Waiting for a new release: you skipped the last one and "
+                    "there's nothing else to try")
+            if tried:
+                text += f" ({tried} stalled before it)"
+        else:
+            text = (f"Waiting for a new release: tried {tried} release{'s' if tried != 1 else ''}, "
+                    f"each stalled (last: {reason})")
         if dl.get("wishlist_id") is not None:
             self.db.update_wishlist_item(dl["wishlist_id"], {
                 "status": "not_found", "last_searched_at": _utc_now_iso(), "last_result": text,
@@ -1562,7 +1573,7 @@ class GamesAcquisition:
         }
 
     def retry_from_next_source(
-        self, download_id: int, *, stalled_reason: str | None = None
+        self, download_id: int, *, stalled_reason: str | None = None, by_user: bool = False
     ) -> dict[str, Any]:
         """Retry a failed or hash-failed download from the next untried candidate."""
         dl = self.db.get_download(download_id)
@@ -1629,8 +1640,13 @@ class GamesAcquisition:
 
         if stalled_reason is not None:
             # every release left stalled: back to the wishlist until a new one
-            n = self._stall_attempts(dl)
-            self._wait_for_new_release(dl, n, stalled_reason)
+            if not by_user:
+                n = self._stall_attempts(dl)
+            elif dl.get("wishlist_id") is not None:
+                n = self.db.stalled_attempts_for_wish(int(dl["wishlist_id"]))
+            else:
+                n = 0
+            self._wait_for_new_release(dl, n, stalled_reason, by_user=by_user)
             return {"outcome": "exhausted", "reason": f"Waiting for a new release ({stalled_reason})"}
         # No remaining candidates — truthfully mark wishlist not_found.
         truth = (
@@ -1816,7 +1832,6 @@ class GamesAcquisition:
                 logger.exception("could not close interrupted download jobs")
         if self._first_poll_at is None:
             self._first_poll_at = self._clock()
-        self._give_ups_left = stall.MAX_GIVE_UPS_PER_TICK
         active = self.db.list_active_downloads()
         if not active:
             return {"polled": 0, "completed": 0, "failed": 0, "active": 0}
@@ -1890,7 +1905,12 @@ class GamesAcquisition:
                                                  keep_files=verdict.keep_files)
                 patch = verdict.patch
             else:
-                why = self._judge_progress(dl, pct, "downloading", stall.USENET_MIN)
+                # a job waiting in SAB's queue, or paused there, is held back by
+                # the client, not stuck: a long queue never burns releases
+                held = ("paused" if state == "paused"
+                        else "queued" if getattr(status, "waiting_in_queue", False) is True
+                        else None)
+                why = self._judge_progress(dl, pct, "downloading", stall.USENET_MIN, held=held)
                 if why:
                     return self._give_up_stalled(dl, why)
             # only while it's still active: a route may have just failed it

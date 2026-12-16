@@ -10,6 +10,7 @@ import { HTTPError } from 'ky';
 import { apiClient, readJson } from '@/app/api-client';
 
 import type {
+  GamesBlockedRelease,
   GamesBiosChecklist,
   GamesBiosUploadResult,
   GamesChatMessage,
@@ -491,6 +492,14 @@ export async function retryGamesDownload(
 /** a release given up on as stalled may be grabbed again */
 export async function allowGamesReleaseAgain(downloadId: number): Promise<{ allowed: boolean }> {
   return readJson(apiClient.post(`games/downloads/${downloadId}/allow-again`, { json: {} }));
+}
+
+/** releases blocklisted as stalled or skipped, still there after Clear failed */
+export async function fetchGamesBlockedReleases(
+  gameId?: number,
+): Promise<{ releases: GamesBlockedRelease[] }> {
+  const q = gameId ? `?game_id=${gameId}` : '';
+  return readJson(apiClient.get(`games/downloads/blocklist${q}`));
 }
 
 /** every release of a game given up on as stalled may be grabbed again */

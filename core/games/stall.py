@@ -58,8 +58,10 @@ STARTUP_GRACE_SECONDS = 600
 # the first start with the stall clock: an hour before anything is given up
 UPGRADE_GRACE_SECONDS = 3600
 
-# at most this many downloads are given up on in one poll
-MAX_GIVE_UPS_PER_TICK = 3
+# at most this many downloads are given up on in any one minute (the poll
+# runs every few seconds: a per-poll cap let the end of a grace clear the
+# whole list within seconds)
+MAX_GIVE_UPS_PER_MINUTE = 3
 
 SOULSEEK_QUEUED_MIN = 30   # waiting in a Soulseek peer's upload queue
 SOULSEEK_MIN = 15          # started, then nothing arrives
@@ -71,7 +73,9 @@ DEFAULT_SNOOZE_HOURS = 6
 # kinds that mean the client is holding it back: the clock holds still
 HELD_KINDS = frozenset({"queued", "paused"})
 # kinds that say nothing about the release's data: a slow but real download
-# keeps its files when it's given up on
+# keeps its files when it's given up on. any other kind keeps them too once a
+# byte has arrived (a rare release at 90% whose seeder is offline isn't dead):
+# only a release that never sent a byte loses its data
 KEEP_FILES_KINDS = frozenset({"slow", "too_long"})
 
 UNIT_BYTES = "bytes"   # the torrent rules measure bytes
@@ -248,7 +252,7 @@ def judge_torrent(row: dict, reading: Reading, rules: StallRules, now: float) ->
     give_up = stuck_for >= limit and not snoozed(row, now)
     reason = torrent_reason(kind, stuck_for, rules, avg) if give_up else None
     return Verdict(kind=kind, stuck_for=stuck_for, limit=limit, give_up=give_up,
-                   reason=reason, keep_files=kind in KEEP_FILES_KINDS, patch=patch)
+                   reason=reason, keep_files=kind in KEEP_FILES_KINDS or done > 0, patch=patch)
 
 
 def torrent_reason(kind: str, seconds: float, rules: StallRules, avg_bps: float = 0.0) -> str:
@@ -267,12 +271,18 @@ def torrent_reason(kind: str, seconds: float, rules: StallRules, avg_bps: float 
     return f"No progress for {m} min"
 
 
-def judge_progress(row: dict, pct: float, state: str, limit_min: float, now: float) -> Verdict:
+def judge_progress(row: dict, pct: float, state: str, limit_min: float, now: float,
+                   *, held: str | None = None) -> Verdict:
     """the old rule for Soulseek, usenet and a download the client lost: no
     0.1% move (or no change of state) for ``limit_min``. the clock is the
     row's, so a restart no longer starts it again; a row with no clock yet
-    starts it now (counted as a move)"""
+    starts it now (counted as a move). ``held`` ('queued' or 'paused'): the
+    client is holding it back (a long SAB queue), so the clock holds still"""
     row, patch, fresh = _prelude(row, now, UNIT_PCT)
+    if held:
+        patch.update(progress_at=now, progress_mark=pct, stuck_kind=held, stuck_since=None,
+                     clock_unit=UNIT_PCT)
+        return Verdict(kind=held, patch=patch)
     mark = row.get("progress_mark")
     if fresh or mark is None or abs(_num(mark) - pct) >= 0.1 or row.get("stuck_kind") != state:
         patch.update(progress_at=now, progress_mark=pct, stuck_kind=state, stuck_since=None,
@@ -370,6 +380,6 @@ def describe(row: dict, rules: StallRules, now: float, *, attempts: int | None =
 
 __all__ = ["StallRules", "Reading", "Verdict", "judge_torrent", "judge_progress", "describe",
            "torrent_reason", "snoozed", "ts", "SAMPLE_SECONDS", "GAP_SECONDS",
-           "STARTUP_GRACE_SECONDS", "UPGRADE_GRACE_SECONDS", "MAX_GIVE_UPS_PER_TICK",
+           "STARTUP_GRACE_SECONDS", "UPGRADE_GRACE_SECONDS", "MAX_GIVE_UPS_PER_MINUTE",
            "SOULSEEK_QUEUED_MIN", "SOULSEEK_MIN", "USENET_MIN", "GONE_MIN",
            "DEFAULT_SNOOZE_HOURS", "HELD_KINDS", "KEEP_FILES_KINDS", "UNIT_BYTES", "UNIT_PCT"]

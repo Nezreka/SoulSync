@@ -6,6 +6,8 @@
                                                      stopped and blocklisted first, its data
                                                      kept unless {"delete_files": true}; a
                                                      failed one retries from the next source
+  GET    /api/games/downloads/blocklist           -> blocked releases (stalled or skipped), cleared
+                                                     from the list or not (?game_id= for one game)
   POST   /api/games/downloads/<id>/allow-again    -> a release given up on may be grabbed again
   POST   /api/games/downloads/blocklist/clear     -> {"game_id"}: every stalled release of a game
   POST   /api/games/downloads/<id>/keep-waiting   -> don't give up on it as stalled for a while
@@ -219,6 +221,32 @@ def register_routes(bp):
         if library.db.get_download(download_id) is None:
             return jsonify({"error": "download not found"}), 404
         return jsonify({"allowed": library.allow_release_again(download_id)})
+
+    @bp.route("/downloads/blocklist", methods=["GET"])
+    @admin_only
+    def games_downloads_blocklist():
+        from . import get_games_library, setup_gate
+
+        library = get_games_library()
+        gate = setup_gate(library)
+        if gate is not None:
+            return gate
+        raw = request.args.get("game_id")
+        try:
+            game_id = int(raw) if raw not in (None, "") else None
+        except (TypeError, ValueError):
+            return jsonify({"error": "game_id must be a number"}), 400
+        rows = library.blocked_releases(game_id)
+        return jsonify({"releases": [{
+            "id": r["id"],
+            "game_id": r["game_id"],
+            "game_name": r.get("game_name") or "",
+            "release_title": r.get("release_title") or "",
+            "source": r.get("source") or "",
+            "reason": r.get("error") or "",
+            "skipped_by_user": bool(r.get("skipped_by_user")),
+            "created_at": r.get("created_at"),
+        } for r in rows]})
 
     @bp.route("/downloads/blocklist/clear", methods=["POST"])
     @admin_only

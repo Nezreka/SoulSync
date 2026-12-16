@@ -354,6 +354,19 @@ export interface GamesDownloadItem {
   updated_at: string;
 }
 
+/** a release blocklisted as stalled or skipped (GET downloads/blocklist) */
+export interface GamesBlockedRelease {
+  id: number;
+  game_id: number;
+  game_name: string;
+  release_title: string;
+  source: string;
+  reason: string;
+  /** you skipped it ("Try another release"), it didn't stall */
+  skipped_by_user: boolean;
+  created_at: string | null;
+}
+
 export interface GamesDownloadStall {
   /** no_metadata | no_peers | client_stalled | slow | too_long | peer_queue |
    * no_progress | queued | paused | gave_up */

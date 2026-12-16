@@ -15,6 +15,8 @@ from types import SimpleNamespace
 
 from core.games import stall
 from core.games.acquisition import GamesAcquisition
+# the real check, taken before tests/games/conftest.py stubs it for every test
+from core.games.acquisition import default_shared_ref_check as REAL_SHARED_CHECK
 from core.games.search import GameSearchCandidate
 from core.games.service import GamesLibrary
 
@@ -187,6 +189,159 @@ def test_probe_downtime_is_not_stuck_time():
     assert v.patch["progress_at"] == NOW - 300      # moved on by the 2 h gap
     rd = stall.Reading(bytes_done=int(1e9) + 6 * MB, size=8 * 10**9, seeders=10, peers=3)
     assert not stall.judge_torrent(row, rd, R, NOW).give_up
+
+
+def test_probe_a_dead_torrent_that_got_part_of_the_way_keeps_its_files():
+    row = {"progress_at": NOW - 3000, "progress_mark": 90 * MB, "clock_unit": "bytes",
+           "last_checked_at": NOW - 60, "stuck_since": NOW - 3000, "stuck_kind": "no_peers"}
+    gone = stall.Reading(bytes_done=90 * MB, size=100 * MB, seeders=0, peers=0)
+    v = stall.judge_torrent(row, gone, R, NOW)
+    assert v.give_up and v.kind == "no_peers" and v.keep_files
+    stalled = stall.Reading(bytes_done=90 * MB, size=100 * MB, seeders=0, peers=0, state="stalled")
+    assert stall.judge_torrent(row, stalled, R, NOW).keep_files
+    nothing = stall.Reading(bytes_done=0, size=100 * MB, seeders=0, peers=0)
+    v = stall.judge_torrent({**row, "progress_mark": 0}, nothing, R, NOW)
+    assert v.give_up and not v.keep_files
+
+
+def test_a_rare_release_at_90_percent_keeps_its_files(tmp_path, library):
+    """its only seeder went offline: given up on and the next tried, but 90%
+    of a rare release isn't thrown away"""
+    rig = Rig(library, tmp_path)
+    rig.wish()
+    rig.statuses["torrent:r1"] = _status(downloaded=90 * MB, progress=0.9, seeders=0, peers=0)
+    rig.tick()
+    rig.tick(56)                      # the 90% reads as a good stretch, then 45 min dead
+    assert rig.grabbed == ["torrent:r1", "torrent:r2"]
+    assert ("torrent:r1", False) in rig.removed
+    rig.statuses["torrent:r2"] = _status(downloaded=40 * MB, progress=0.4, seeders=0, peers=0,
+                                         state="stalled")
+    rig.tick(56)
+    assert ("torrent:r2", False) in rig.removed
+
+
+def _usenet_rig(rig, library, job):
+    acq = GamesAcquisition(
+        rig.db, library.settings,
+        usenet_status_fn=lambda ref, cid=None: SimpleNamespace(**job),
+        prowlarr_searcher=lambda q, s, sources=None: ([], []),
+        soulseek_searcher=lambda q, s: ([], []),
+    )
+    acq._clock = lambda: rig.now
+    dl = rig.db.create_download({"game_id": rig.game_id, "system_code": "snes", "source": "usenet",
+                                 "release_title": "u", "client_ref": "nzb1", "ref_key": "usenet:u",
+                                 "status": "downloading"})
+    return acq, dl["id"]
+
+
+def test_a_usenet_job_waiting_in_sabs_queue_is_held(tmp_path, library):
+    """a long SAB queue never burns releases into the blocklist"""
+    rig = Rig(library, tmp_path)
+    job = {"state": "queued", "progress": 0.0, "waiting_in_queue": True}
+    acq, dl_id = _usenet_rig(rig, library, job)
+
+    def hours(h):
+        for _ in range(int(h * 30)):
+            rig.now += 120
+            acq.poll_active_downloads()
+    hours(5)
+    row = rig.db.get_download(dl_id)
+    assert row["status"] == "downloading" and row["stuck_kind"] == "queued"
+    job.update(state="paused", waiting_in_queue=False)
+    hours(5)
+    row = rig.db.get_download(dl_id)
+    assert row["status"] == "downloading" and row["stuck_kind"] == "paused"
+    # its turn comes and nothing moves: now the 2 h rule runs, from then
+    job.update(state="downloading")
+    hours(1.9)
+    assert rig.db.get_download(dl_id)["status"] == "downloading"
+    hours(0.2)
+    assert rig.db.get_download(dl_id)["status"] == "failed"
+
+
+def test_your_own_skips_are_not_stalls(tmp_path, library):
+    rig = Rig(library, tmp_path)
+    library.settings.update({"stall_max_attempts": 2})
+    w, dl = rig.wish()
+    rig.acq.try_another_release(dl["id"])          # you skip r1
+    assert rig.db.stalled_attempts_for_wish(w["id"]) == 0
+    _dead(rig, "torrent:r2")
+    rig.tick()
+    rig.tick(46)                                   # r2 stalls: the first stall, not the cap
+    assert rig.db.stalled_attempts_for_wish(w["id"]) == 1
+    assert rig.active()["ref_key"] == "torrent:r3"
+    assert rig.row("torrent:r1")["skipped_by_user"] == 1
+
+
+def test_a_skip_that_leaves_nothing_says_so(tmp_path, library):
+    rig = Rig(library, tmp_path, n_cands=1)
+    w, dl = rig.wish()
+    res = rig.acq.try_another_release(dl["id"])
+    assert res["retry"]["outcome"] == "exhausted"
+    text = rig.db.get_wishlist_item(w["id"])["last_result"]
+    assert text == "Waiting for a new release: you skipped the last one and there's nothing else to try"
+    assert "stalled" not in text
+
+
+def test_blocked_releases_outlive_clear_failed(tmp_path, library):
+    rig = Rig(library, tmp_path)
+    _, dl = rig.wish()
+    rig.acq.try_another_release(dl["id"])
+    _dead(rig, "torrent:r2")
+    rig.tick()
+    rig.tick(46)
+    rig.db.clear_failed_downloads()
+    listed = rig.library.blocked_releases(rig.game_id)
+    assert [r["release_title"] for r in listed] == [f"{BETA} SNES r2", f"{BETA} SNES r1"]
+    assert [bool(r["skipped_by_user"]) for r in listed] == [False, True]
+    assert rig.library.blocked_releases(rig.game_id + 999) == []
+    assert rig.library.allow_release_again(listed[0]["id"]) is True
+    assert len(rig.library.blocked_releases()) == 1
+
+
+# ── the real shared-torrent check (conftest stubs it everywhere else) ────────
+def _fake_dbs(monkeypatch, tmp_path, *, video=(), music=(), music_error=False):
+    import sqlite3
+    import sys
+
+    vpath, mpath = tmp_path / "video.db", tmp_path / "music.db"
+    with sqlite3.connect(vpath) as c:
+        c.execute("CREATE TABLE video_downloads (client_ref TEXT)")
+        c.executemany("INSERT INTO video_downloads VALUES (?)", [(r,) for r in video])
+    with sqlite3.connect(mpath) as c:
+        c.execute("CREATE TABLE torrent_seed_grabs (torrent_hash TEXT)")
+        c.executemany("INSERT INTO torrent_seed_grabs VALUES (?)", [(r,) for r in music])
+
+    class VideoDatabase:
+        def connect(self):
+            return sqlite3.connect(vpath)
+
+    def get_database():
+        if music_error:
+            raise RuntimeError("music db is locked")
+        return SimpleNamespace(_get_connection=lambda: sqlite3.connect(mpath))
+
+    monkeypatch.setitem(sys.modules, "database.video_database",
+                        SimpleNamespace(VideoDatabase=VideoDatabase))
+    monkeypatch.setitem(sys.modules, "database.music_database",
+                        SimpleNamespace(get_database=get_database))
+
+
+def test_the_shared_check_finds_a_music_grab(tmp_path, monkeypatch):
+    _fake_dbs(monkeypatch, tmp_path, music=["ABCDEF"])
+    assert REAL_SHARED_CHECK("abcdef") is True
+    assert REAL_SHARED_CHECK("123456") is False
+
+
+def test_the_shared_check_finds_a_video_download(tmp_path, monkeypatch):
+    _fake_dbs(monkeypatch, tmp_path, video=["Cafe01"])
+    assert REAL_SHARED_CHECK("CAFE01") is True
+    assert REAL_SHARED_CHECK("") is False
+
+
+def test_the_shared_check_keeps_the_files_when_it_cant_tell(tmp_path, monkeypatch):
+    _fake_dbs(monkeypatch, tmp_path, music_error=True)
+    assert REAL_SHARED_CHECK("abcdef") is True
 
 
 # ── through the monitor ──────────────────────────────────────────────────────
@@ -490,7 +645,9 @@ def test_nothing_left_sends_the_wish_back(tmp_path, library):
     assert "No metadata" in wish["last_result"]
 
 
-def test_at_most_three_are_given_up_per_poll(tmp_path, library):
+def test_at_most_three_are_given_up_a_minute(tmp_path, library):
+    """the poll runs every 3 s: a per-poll cap let the end of a grace clear
+    the whole list within seconds"""
     rig = Rig(library, tmp_path)
     rig.restart()
     ids = []
@@ -506,6 +663,10 @@ def test_at_most_three_are_given_up_per_poll(tmp_path, library):
     assert all(rig.db.get_download(i)["status"] == "downloading" for i in ids)
     rig.now += 60
     rig.acq.poll_active_downloads()
+    assert sum(rig.db.get_download(i)["status"] == "failed" for i in ids) == 3
+    for _ in range(19):               # the next minute of 3 s polls: nothing more
+        rig.now += 3
+        rig.acq.poll_active_downloads()
     assert sum(rig.db.get_download(i)["status"] == "failed" for i in ids) == 3
     rig.now += 3
     rig.acq.poll_active_downloads()
@@ -756,6 +917,11 @@ def test_the_routes(tmp_path, library, monkeypatch):
         nxt = rig.active()
         c.post(f"/api/games/downloads/{nxt['id']}/retry", json={"delete_files": True})
         assert ("torrent:r2", True) in rig.removed
+        c.post("/api/games/downloads/clear-failed", json={})
+        blocked = c.get(f"/api/games/downloads/blocklist?game_id={rig.game_id}").get_json()
+        assert {r["id"] for r in blocked["releases"]} == {dl["id"], nxt["id"]}
+        assert all(r["skipped_by_user"] for r in blocked["releases"])
+        assert c.get("/api/games/downloads/blocklist?game_id=x").status_code == 400
         assert c.post(f"/api/games/downloads/{dl['id']}/allow-again").get_json()["allowed"] is True
         assert "torrent:r1" not in rig.db.failed_refs_for_game(rig.game_id)
         cleared = c.post("/api/games/downloads/blocklist/clear", json={"game_id": rig.game_id})

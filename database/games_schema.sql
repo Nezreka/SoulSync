@@ -221,7 +221,9 @@ CREATE TABLE IF NOT EXISTS game_downloads (
     -- the last look (a longer gap is downtime, not stuck time) and what the
     -- clock measures ('bytes' for a torrent, 'pct' for the rest)
     last_checked_at     REAL,
-    clock_unit          TEXT
+    clock_unit          TEXT,
+    -- 1: you skipped it ("Try another release"): blocklisted, not a stall
+    skipped_by_user     INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_game_downloads_status ON game_downloads (status);

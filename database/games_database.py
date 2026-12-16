@@ -66,7 +66,8 @@ _SCHEMA_FILE = Path(__file__).with_name("games_schema.sql")
 #      stuck_since, stuck_kind, stall_snoozed_until), blocklisted (a release
 #      given up on as stalled is never grabbed again for that game),
 #      attempt (which try of one search this is), last_checked_at + clock_unit
-#      (downtime isn't stuck time; percent and byte clocks never mix), and
+#      (downtime isn't stuck time; percent and byte clocks never mix),
+#      skipped_by_user (a "Try another release" skip, not a stall), and
 #      game_wishlist.stall_floor_id (the attempt cap counts a wish's stalled
 #      releases since it last waited for a new one).
 SCHEMA_VERSION = 16
@@ -239,6 +240,7 @@ class GamesDatabase:
             ("attempt", "INTEGER NOT NULL DEFAULT 1"),
             ("last_checked_at", "REAL"),
             ("clock_unit", "TEXT"),
+            ("skipped_by_user", "INTEGER NOT NULL DEFAULT 0"),
         ):
             if col not in dl_cols:
                 conn.execute(f"ALTER TABLE game_downloads ADD COLUMN {col} {ddl}")
@@ -1232,12 +1234,13 @@ class GamesDatabase:
         return row is not None
 
     def stalled_attempts_for_wish(self, wishlist_id: int) -> int:
-        """releases given up on for a wish since it last waited for a new one"""
+        """releases given up on as stalled for a wish since it last waited for
+        a new one (your own "Try another release" skips don't count)"""
         with self.connect() as conn:
             row = conn.execute(
                 "SELECT COUNT(*) AS n FROM game_downloads d JOIN game_wishlist w "
                 "ON w.id = d.wishlist_id WHERE d.wishlist_id = ? AND d.blocklisted = 1 "
-                "AND d.id > w.stall_floor_id",
+                "AND d.skipped_by_user = 0 AND d.id > w.stall_floor_id",
                 (int(wishlist_id),),
             ).fetchone()
         return int(row["n"]) if row else 0
@@ -1251,6 +1254,22 @@ class GamesDatabase:
                 (int(wishlist_id),),
             )
             conn.commit()
+
+    def blocked_releases(self, game_id: int | None = None) -> list[dict]:
+        """releases blocklisted as stalled or skipped, cleared from the list
+        or not: what "Allow again" works on. newest first"""
+        sql = (
+            "SELECT d.id, d.game_id, g.name AS game_name, d.release_title, d.source, "
+            "d.error, d.skipped_by_user, d.created_at FROM game_downloads d "
+            "LEFT JOIN games g ON g.id = d.game_id WHERE d.blocklisted = 1"
+        )
+        args: tuple = ()
+        if game_id is not None:
+            sql += " AND d.game_id = ?"
+            args = (int(game_id),)
+        with self.connect() as conn:
+            rows = conn.execute(sql + " ORDER BY d.id DESC", args).fetchall()
+        return [dict(r) for r in rows]
 
     def unblock_download(self, download_id: int) -> bool:
         """allow a release given up on as stalled to be grabbed again"""
@@ -1830,7 +1849,7 @@ _DOWNLOAD_COLUMNS = frozenset({
     "verification_status", "verification_detail", "dest_path",
     "seeding_status", "adopted", "completed_at",
     "progress_at", "progress_mark", "stuck_since", "stuck_kind", "stall_snoozed_until",
-    "blocklisted", "attempt", "last_checked_at", "clock_unit",
+    "blocklisted", "attempt", "last_checked_at", "clock_unit", "skipped_by_user",
 })
 
 _WISHLIST_SELECT_SQL = (

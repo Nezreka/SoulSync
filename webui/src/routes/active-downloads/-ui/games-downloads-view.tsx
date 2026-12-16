@@ -11,7 +11,11 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useMemo, useState } from 'react';
 
-import type { GamesDownloadItem, GamesDownloadJob } from '@/routes/games/-games.types';
+import type {
+  GamesBlockedRelease,
+  GamesDownloadItem,
+  GamesDownloadJob,
+} from '@/routes/games/-games.types';
 
 import { appURL } from '@/platform/url-base';
 import {
@@ -20,6 +24,7 @@ import {
   deleteGamesDownload,
   allowGamesReleaseAgain,
   clearGamesBlocklist,
+  fetchGamesBlockedReleases,
   fetchGamesDownloads,
   keepWaitingGamesDownload,
   pollGamesDownloads,
@@ -56,7 +61,59 @@ import {
   copyText,
 } from './dl-parts';
 
-type GdlView = 'downloads' | 'set_extractions' | 'hash_verification' | 'clients';
+type GdlView = 'downloads' | 'set_extractions' | 'hash_verification' | 'blocked' | 'clients';
+
+/** releases blocklisted for a game, grouped by game: each can be let back in,
+ * or all of a game's at once. still here after Clear failed */
+function BlockedReleases({
+  releases,
+  onAllow,
+  onAllowAll,
+}: {
+  releases: GamesBlockedRelease[];
+  onAllow: (id: number) => void;
+  onAllowAll: (gameId: number, name: string) => void;
+}) {
+  const groups = useMemo(() => {
+    const byGame = new Map<number, GamesBlockedRelease[]>();
+    for (const r of releases) {
+      const list = byGame.get(r.game_id) ?? [];
+      list.push(r);
+      byGame.set(r.game_id, list);
+    }
+    return [...byGame.values()];
+  }, [releases]);
+  return (
+    <div className="dlc-list" data-gdl-blocked>
+      {groups.map((group) => {
+        const name = group[0].game_name || 'Unknown game';
+        return group.map((r, i) => (
+          <div className="dlc-row dlc-row-failed" key={r.id} data-blocked-id={r.id}>
+            <div className="dlc-main">
+              <div className="dlc-title">{r.release_title || 'Unnamed release'}</div>
+              <div className="dlc-sub">
+                {name} · {r.skipped_by_user ? 'You skipped it' : r.reason || 'Stalled'}
+              </div>
+            </div>
+            <div className="dlc-meta">
+              <span className="dlc-tags">
+                <span className="dlc-tag dlc-tag-lang">{sourceLabel(r.source)}</span>
+              </span>
+            </div>
+            <div className="dlc-acts">
+              <DlButton onClick={() => onAllow(r.id)}>Allow again</DlButton>
+              {i === 0 && group.length > 1 ? (
+                <DlButton onClick={() => onAllowAll(r.game_id, name)}>
+                  Allow all {group.length}
+                </DlButton>
+              ) : null}
+            </div>
+          </div>
+        ));
+      })}
+    </div>
+  );
+}
 
 const ACTIVE_STATUSES = new Set(['queued', 'downloading', 'extracting', 'verifying']);
 const FAILED_STATUSES = new Set(['failed', 'cancelled']);
@@ -1027,6 +1084,13 @@ export function GamesDownloadsView() {
     },
   });
 
+  const blockedQuery = useQuery({
+    queryKey: ['games', 'downloads', 'blocklist'],
+    queryFn: () => fetchGamesBlockedReleases(),
+    enabled: !query.isError,
+  });
+  const blocked = blockedQuery.data?.releases ?? [];
+
   const keepWaitingMut = useMutation({
     mutationFn: (id: number) => keepWaitingGamesDownload(id),
     onSuccess: () => {
@@ -1096,11 +1160,12 @@ export function GamesDownloadsView() {
       label: 'Hash Verification',
       badge: counts?.verifications_failed || null,
     },
+    { value: 'blocked', label: 'Blocked releases', badge: blocked.length || null },
     { value: 'clients', label: 'Clients' },
   ];
 
   const chips: DlHeaderChip[] | null = useMemo(() => {
-    if (view === 'clients') return null;
+    if (view === 'clients' || view === 'blocked') return null;
     if (view === 'downloads') {
       return [
         { value: 'all', label: 'All', count: downloads.length },
@@ -1339,6 +1404,23 @@ export function GamesDownloadsView() {
                       />
                     ))}
                   </div>
+                )
+              ) : view === 'blocked' ? (
+                blocked.length === 0 ? (
+                  <div className="adl-empty vdpg-empty">
+                    <div className="vdpg-empty-ic">✅</div>
+                    <div className="vdpg-empty-t">No blocked releases</div>
+                    <div className="vdpg-empty-s">
+                      A release SoulSync gives up on as stuck, or one you skip, is listed here and
+                      never grabbed again until you allow it.
+                    </div>
+                  </div>
+                ) : (
+                  <BlockedReleases
+                    releases={blocked}
+                    onAllow={(id) => allowAgainMut.mutate(id)}
+                    onAllowAll={(gameId) => clearBlocklistMut.mutate(gameId)}
+                  />
                 )
               ) : view === 'set_extractions' ? (
                 filteredSetJobs.length === 0 ? (

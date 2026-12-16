@@ -63,6 +63,7 @@ function stub() {
         },
       }),
     ),
+    http.get('/api/games/downloads/blocklist', () => HttpResponse.json({ releases: [] })),
   );
 }
 
@@ -460,5 +461,64 @@ describe('the unified downloads page', () => {
     });
     await waitFor(() => expect(hits).toContain('keep 21'));
     Reflect.deleteProperty(window, 'showConfirmDialog');
+    // a long walk through the page: 11 s alone, so give it room under load
+  }, 30_000);
+
+  it('lists blocked releases after clear failed, with allow again and allow all', async () => {
+    const hits: string[] = [];
+    const blocked = (id: number, gameId: number, name: string, skipped = false) => ({
+      id,
+      game_id: gameId,
+      game_name: name,
+      release_title: `${name} r${id}`,
+      source: 'torrent',
+      reason: 'No seeds or peers for 46 min',
+      skipped_by_user: skipped,
+      created_at: '2026-12-12T10:00:00Z',
+    });
+    server.use(
+      http.get('/api/games/downloads/blocklist', () =>
+        HttpResponse.json({
+          releases: [
+            blocked(31, 7, 'Stuck Quest'),
+            blocked(30, 7, 'Stuck Quest', true),
+            blocked(29, 8, 'Lone Kart'),
+          ],
+        }),
+      ),
+      http.post('/api/games/downloads/:id/allow-again', ({ params }) => {
+        hits.push(`allow ${String(params.id)}`);
+        return HttpResponse.json({ allowed: true });
+      }),
+      http.post('/api/games/downloads/blocklist/clear', async ({ request }) => {
+        const body = (await request.json()) as { game_id?: number };
+        hits.push(`clear ${String(body.game_id)}`);
+        return HttpResponse.json({ cleared: 2 });
+      }),
+    );
+    renderRoute('/active-downloads?media=games');
+    const tab = await screen.findByRole('tab', { name: /Blocked releases/ });
+    await act(async () => {
+      tab.click();
+    });
+    expect(await screen.findByText('Stuck Quest r31')).toBeInTheDocument();
+    expect(screen.getByText('Stuck Quest · You skipped it')).toBeInTheDocument();
+    expect(screen.getByText('Lone Kart · No seeds or peers for 46 min')).toBeInTheDocument();
+    const rowOf = (id: number) =>
+      document.querySelector(`[data-blocked-id="${id}"]`) as HTMLElement;
+    const button = (id: number, label: string) =>
+      Array.from(rowOf(id).querySelectorAll('button')).find((b) =>
+        b.textContent?.startsWith(label),
+      ) as HTMLButtonElement | undefined;
+    // one game's releases share an allow all; a game with one release doesn't need it
+    expect(button(29, 'Allow all')).toBeUndefined();
+    await act(async () => {
+      button(29, 'Allow again')?.click();
+    });
+    await waitFor(() => expect(hits).toContain('allow 29'));
+    await act(async () => {
+      button(31, 'Allow all 2')?.click();
+    });
+    await waitFor(() => expect(hits).toContain('clear 7'));
   });
 });
