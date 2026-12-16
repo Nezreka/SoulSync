@@ -1,4 +1,5 @@
 import '@vitejs/plugin-react/preamble';
+import '@/i18n'; // initialize i18next before the first render
 import { createRoot } from 'react-dom/client';
 
 import { mountFeaturePickerHost } from '@/features/feature-picker/host';

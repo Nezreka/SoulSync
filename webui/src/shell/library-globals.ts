@@ -25,6 +25,8 @@
  * port into the shell, the declares migrate with them.
  */
 
+import { t } from '@/i18n';
+
 declare global {
   /* eslint-disable no-var */
   var PAGE_WILL_CHANGE_EVENT: string;
@@ -195,11 +197,13 @@ export function _updateSidebarLibraryBreadcrumb(): void {
   // Rewrite the Library nav button label between plain "Library" and a
   // "Library / <Artist>" breadcrumb: on the artist-detail pseudo-page, or on
   // the Library page while it shows an artist. Pure visual - touches no app
-  // state.
+  // state. The word itself comes from the catalog, so the Russian sidebar says
+  // "Библиотека / <Artist>".
   const btn = document.querySelector('[data-page="library"]');
   if (!btn) return;
   const textEl = btn.querySelector('.nav-text') as HTMLElement | null;
   if (!textEl) return;
+  const libraryLabel = t('nav.library.title', { defaultValue: 'Library' });
 
   const onArtistDetail = typeof currentPage === 'string' && currentPage === 'artist-detail';
   const onLibrary = typeof currentPage === 'string' && currentPage === 'library';
@@ -212,7 +216,7 @@ export function _updateSidebarLibraryBreadcrumb(): void {
   if (!artistName) {
     // Default state: plain "Library" label. Use textContent so we wipe
     // any previously-injected breadcrumb spans cleanly.
-    textEl.textContent = 'Library';
+    textEl.textContent = libraryLabel;
     textEl.removeAttribute('data-breadcrumb');
     return;
   }
@@ -229,7 +233,7 @@ export function _updateSidebarLibraryBreadcrumb(): void {
   textEl.textContent = '';
   const root = document.createElement('span');
   root.className = 'nav-text-root';
-  root.textContent = 'Library';
+  root.textContent = libraryLabel;
   const sep = document.createElement('span');
   sep.className = 'nav-text-sep';
   sep.textContent = ' / ';
