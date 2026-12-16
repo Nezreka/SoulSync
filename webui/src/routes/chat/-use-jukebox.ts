@@ -97,6 +97,12 @@ export function useJukebox(o: {
   const [, setPlayerTick] = useState(0);
   useEffect(() => onPlayerChange(() => setPlayerTick((n) => n + 1)), []);
   const tunedIn = !!room && tunedRoom() === room;
+  // back on the page while tuned in: the panel (the player and Tune out) shows
+  const shownTuned = useRef(false);
+  useEffect(() => {
+    if (tunedIn && !shownTuned.current) setOpen(true);
+    shownTuned.current = tunedIn;
+  }, [tunedIn]);
   const seen = useRef<NowSeen | null>(null);
   const lastAdvanceAt = useRef(0);
   const starvedAt = useRef(0);
@@ -285,14 +291,16 @@ export function useJukebox(o: {
   // audio only collapses the app's player (it never stops it)
   useEffect(() => setAudioOnly(videoHidden), [videoHidden]);
 
-  // while the page is up it moves the queue when our track ends (it knows the
-  // DJ); off the page the player does it from the room's own answer
+  // while the page shows the room it moves the queue when our track ends (it
+  // knows the DJ). on a DM its bus log isn't kept up, so there, as off the
+  // page, the player does it from the room's own answer
   useEffect(() => {
+    if (!inRoom) return;
     setPageEnded(() => {
       if (isDjRef.current()) void advanceRef.current();
     });
     return () => setPageEnded(null);
-  }, []);
+  }, [inRoom]);
 
   // ── what the panel does ──────────────────────────────────────────────
   const tuneIn = useCallback(() => {

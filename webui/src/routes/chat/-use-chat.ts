@@ -114,6 +114,8 @@ export interface UseChatOptions {
   api?: ChatApi;
   /** the room or DM to open first (?room= / ?pm=), else the home room */
   initial?: { room?: string; pm?: string };
+  /** the view changed: the route keeps ?room= / ?pm= in step with it */
+  onView?: (v: { room?: string; pm?: string }) => void;
   /** for tests: a fixed poll cadence (0 = no timer) */
   pollMs?: number;
 }
@@ -185,18 +187,16 @@ export function useChat(opts: UseChatOptions = {}) {
 
   // a share offered to us while the page was away (chat.js kept it): shown
   // once we're in its room
-  const pendingShare = useRef<ReturnType<NonNullable<ChatJs['takePendingShare']>> | undefined>(
-    undefined,
-  );
+  // once we're in its room. chat.js keeps one also while the page shows a DM
+  // (it has the room's bus then), so every room view looks again
+  const pendingShare = useRef<ReturnType<NonNullable<ChatJs['takePendingShare']>>>(null);
   useEffect(() => {
     if (!room) return;
-    if (pendingShare.current === undefined)
-      pendingShare.current = chatJs()?.takePendingShare?.() ?? null;
-    const ps = pendingShare.current;
-    if (ps && (!ps.room || ps.room === room)) {
-      pendingShare.current = null;
-      setIncomingShare({ from: ps.from, p: ps.p });
-    }
+    const ps = pendingShare.current ?? chatJs()?.takePendingShare?.() ?? null;
+    pendingShare.current = null;
+    if (!ps) return;
+    if (!ps.room || ps.room === room) setIncomingShare({ from: ps.from, p: ps.p });
+    else pendingShare.current = ps;
   }, [room]);
 
   // "message this user", a toast's Open (chat.js openChat): the target waits
@@ -217,6 +217,16 @@ export function useChat(opts: UseChatOptions = {}) {
     window.addEventListener('ss:chat-open', onOpen);
     return () => window.removeEventListener('ss:chat-open', onOpen);
   }, [openTarget]);
+
+  // the url follows the view (a reload or a shared link lands on it again);
+  // the effect below sees it's already on screen and opens nothing
+  const pmUser = view?.kind === 'pm' ? view.user : '';
+  const onViewRef = useRef(opts.onView);
+  onViewRef.current = opts.onView;
+  useEffect(() => {
+    if (pmUser) onViewRef.current?.({ pm: pmUser });
+    else if (room) onViewRef.current?.({ room });
+  }, [pmUser, room]);
 
   // /chat?room= and ?pm= (a link, a toast) open that room or DM, also when
   // the page is already up: unless it's already what's on screen

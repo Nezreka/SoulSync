@@ -26,6 +26,7 @@ type ChatJs = {
 let toast: ReturnType<typeof vi.fn>;
 let posts: { url: string; body: Record<string, unknown> }[];
 let roomLog: unknown;
+let refuse = 0;
 let cj: ChatJs;
 
 beforeAll(() => {
@@ -40,15 +41,22 @@ beforeEach(() => {
   toast = vi.fn();
   (window as unknown as { showToast: unknown }).showToast = toast;
   posts = [];
+  refuse = 0;
   roomLog = { protocol: [] };
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
       if (init?.method === 'POST') {
         posts.push({ url, body: JSON.parse(init.body ?? '{}') as Record<string, unknown> });
+        if (refuse > 0) {
+          refuse--;
+          return new Response(JSON.stringify({ error: 'busy' }), { status: 503 });
+        }
         return new Response(JSON.stringify({ ok: true, queued: 1 }), { status: 200 });
       }
       if (url.startsWith('/api/chat/room?')) return new Response(JSON.stringify(roomLog));
+      if (url === '/api/chat/status')
+        return new Response(JSON.stringify({ username: 'me', room: 'SoulSync', can_send: true }));
       return new Response('{}');
     }),
   );
@@ -129,6 +137,48 @@ describe('a share offered to us, off the page', () => {
     expect(toast).not.toHaveBeenCalled();
     expect(cj.takePendingShare()).toBeNull();
   });
+
+  it('with the page on a DM it is ours: the page has no bus there', () => {
+    cj.setPageUp(true);
+    cj.setRoom('SoulSync', true, false);
+    push([ev('amy', { k: 'want.share', to: 'me', t: 'Valtari', tr: ['v.flac|1'] })]);
+    push([ev('amy', { k: 'gm.new', g: 'dm000001', v: 'chess', o: 'me', c: 'w' })]);
+    expect(toast).toHaveBeenCalledWith(
+      expect.stringContaining('@amy offered you "Valtari"'),
+      'info',
+      null,
+      expect.anything(),
+    );
+    expect(toast).toHaveBeenCalledWith(
+      "⚔ amy challenged you to chess: it's waiting in the Arcade",
+      'info',
+      null,
+      expect.anything(),
+    );
+    expect(cj.takePendingShare()).toMatchObject({ room: 'SoulSync', from: 'amy' });
+  });
+
+  it("a push that lands before we know who we are waits for it, it isn't lost", async () => {
+    const shared = cj;
+    const w = window as unknown as { ChatPage: ChatJs; __ssNowPlaying: unknown };
+    const np = w.__ssNowPlaying;
+    // a fresh chat.js: the page never opened, nobody has told it who we are
+    // eslint-disable-next-line @typescript-eslint/no-implied-eval
+    new Function(JS)();
+    const fresh = (window as unknown as { ChatPage: ChatJs }).ChatPage;
+    try {
+      fresh.onRoomProtocol({
+        room: 'SoulSync',
+        events: [ev('amy', { k: 'want.accept', to: 'me', t: 'Kveikur' })],
+      });
+      await vi.waitFor(() =>
+        expect(toast).toHaveBeenCalledWith('🎉 @amy accepted your share of "Kveikur"!', 'success'),
+      );
+    } finally {
+      w.ChatPage = shared;
+      w.__ssNowPlaying = np;
+    }
+  });
 });
 
 describe("an opponent's game, off the page", () => {
@@ -192,6 +242,90 @@ describe("an opponent's game, off the page", () => {
         room: 'SoulSync',
         p: { k: 'gm.move', g: 'g3', v: 'battleship', n: 7, m: 'r:hit', f: 'after r:hit' },
       }),
+    );
+  });
+
+  it('answers the shot with the page on a DM too, and tries again when the send is refused', async () => {
+    const board = '.'.repeat(100);
+    localStorage.setItem('chat_bs_g4', JSON.stringify({ board, salt: 's' }));
+    const fen = JSON.stringify({ pending: 'w', shots: { b: [9] }, reveal: {} });
+    fold({
+      g4: {
+        id: 'g4',
+        variant: 'battleship',
+        status: 'live',
+        ply: 3,
+        fen,
+        white: 'me',
+        black: 'amy',
+      },
+    });
+    cj.setPageUp(true);
+    cj.setRoom('SoulSync', true, false);
+    refuse = 1;
+    const answers = () =>
+      posts.filter(
+        (p) =>
+          (p.body.p as { m?: string })?.m === 'r:miss' && (p.body.p as { g?: string }).g === 'g4',
+      );
+    push([ev('amy', { k: 'gm.move', g: 'g4', n: 2, m: '9' })]);
+    await vi.waitFor(() => expect(answers()).toHaveLength(1));
+    await flush();
+    await flush();
+    // the refused answer isn't counted as sent: the next push sends it again
+    push([ev('amy', { k: 'gm.seen', g: 'g4', n: 3 })]);
+    await vi.waitFor(() => expect(answers()).toHaveLength(2));
+    // ...and once it went through, it's done
+    push([ev('amy', { k: 'gm.seen', g: 'g4', n: 4 })]);
+    await flush();
+    await flush();
+    await flush();
+    expect(answers()).toHaveLength(2);
+  });
+});
+
+describe("openChat (a toast's Open, message-this-user)", () => {
+  afterEach(() => {
+    delete (window as { SoulSyncWebRouter?: unknown }).SoulSyncWebRouter;
+    delete (window as { __ssChatOpen?: unknown }).__ssChatOpen;
+    document.body.removeAttribute('data-side');
+  });
+
+  it('the music side goes by the url alone: one open, not two', () => {
+    const go = vi.fn();
+    (window as { SoulSyncWebRouter?: unknown }).SoulSyncWebRouter = { navigateToHref: go };
+    const heard = vi.fn();
+    window.addEventListener('ss:chat-open', heard);
+    (cj as unknown as { openChat: (t: unknown) => void }).openChat({ pm: 'zed q' });
+    window.removeEventListener('ss:chat-open', heard);
+    expect(go).toHaveBeenCalledWith('/chat?pm=zed%20q');
+    expect(heard).not.toHaveBeenCalled();
+    expect((window as { __ssChatOpen?: unknown }).__ssChatOpen).toBeUndefined();
+  });
+
+  it('the video side hands the target over through its nav', () => {
+    document.body.setAttribute('data-side', 'video');
+    const heard = vi.fn();
+    window.addEventListener('ss:chat-open', heard);
+    (cj as unknown as { openChat: (t: unknown) => void }).openChat({ room: 'Other' });
+    window.removeEventListener('ss:chat-open', heard);
+    expect((window as { __ssChatOpen?: unknown }).__ssChatOpen).toEqual({ room: 'Other' });
+    expect(heard).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('presence after the page', () => {
+  it('leaving the page from a DM goes back to following the last room', async () => {
+    localStorage.setItem('chat_np', '1');
+    cj.setPageUp(true);
+    cj.setRoom('SoulSync', true, false); // a DM: presence stops
+    cj.setPageUp(false);
+    (window as unknown as { __ssNowPlaying: (t: unknown) => void }).__ssNowPlaying({
+      title: `Svefn-g-englar ${seq++}`,
+      artist: 'Sigur Rós',
+    });
+    await vi.waitFor(() =>
+      expect(posts.map((p) => (p.body.p as { k?: string })?.k)).toContain('np.set'),
     );
   });
 });

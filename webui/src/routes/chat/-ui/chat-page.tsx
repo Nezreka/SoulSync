@@ -156,7 +156,11 @@ const SOCIAL_NAV: readonly [SocialTab, string, string][] = [
  * room's bus itself, so chat.js's off-page handler stands down (setPageUp).
  * /chat?room= and ?pm= open that room or DM.
  */
-export function ChatPage(props: { search?: string; initial?: { room?: string; pm?: string } }) {
+export function ChatPage(props: {
+  search?: string;
+  initial?: { room?: string; pm?: string };
+  onView?: (v: { room?: string; pm?: string }) => void;
+}) {
   useReactPageShell('chat', props.search);
   useEffect(() => {
     const cj = (globalThis as { ChatPage?: { setPageUp?: (up: boolean) => void } }).ChatPage;
@@ -164,7 +168,8 @@ export function ChatPage(props: { search?: string; initial?: { room?: string; pm
     return () => cj?.setPageUp?.(false);
   }, []);
   const { room, pm } = props.initial ?? {};
-  const options = useMemo(() => ({ initial: { room, pm } }), [room, pm]);
+  const onView = props.onView;
+  const options = useMemo(() => ({ initial: { room, pm }, onView }), [room, pm, onView]);
   return (
     <div id="chat-page" className={styles.root}>
       <ChatView options={options} />

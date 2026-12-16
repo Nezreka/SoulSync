@@ -121,7 +121,9 @@ function place(): void {
       ? `inset(${v.top - r.top}px ${r.right - v.right}px ${r.bottom - v.bottom}px ${v.left - r.left}px)`
       : '';
   }
-  if (slot) frame = requestAnimationFrame(place);
+  // follows the slot only while there's a player to place (a panel with
+  // nobody tuned in costs nothing): syncPlayer starts it again
+  if (slot && session) frame = requestAnimationFrame(place);
 }
 
 /** the panel hands over its slot (or null when it goes away) */
@@ -330,7 +332,9 @@ async function advanceOffPage(s: Session): Promise<void> {
 // off the page the room still moves: its next track arrives as a push
 function onProtocolPush(e: Event): void {
   const s = session;
-  if (!s || pageEnded) return; // the page follows its own room while it's up
+  // the page follows its room while it shows it (pageEnded is only set then);
+  // on a DM or off the page, the push moves the player
+  if (!s || pageEnded) return;
   const d = (e as CustomEvent<{ room?: string; events?: ChatProtocolEvent[] }>).detail;
   if (!d || d.room !== s.room) return;
   for (const ev of d.events ?? []) {

@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router';
+import { useCallback } from 'react';
 
 import { guardPageAccess } from '@/platform/shell/route-guard';
 
@@ -51,7 +52,22 @@ export const Route = createFileRoute('/chat')({
 
 function ChatRouteComponent() {
   const { media, room, pm } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  // the url follows the view: replaced, never a history entry per click
+  const onView = useCallback(
+    (v: { room?: string; pm?: string }) => {
+      void navigate({
+        search: (prev) => ({ ...(prev.media ? { media: prev.media } : {}), ...v }),
+        replace: true,
+      });
+    },
+    [navigate],
+  );
   return (
-    <ChatPage search={media === 'video' ? '?media=video' : undefined} initial={{ room, pm }} />
+    <ChatPage
+      search={media === 'video' ? '?media=video' : undefined}
+      initial={{ room, pm }}
+      onView={onView}
+    />
   );
 }

@@ -198,4 +198,44 @@ describe('chat route', () => {
     expect(await screen.findByText(/Agaetis byrjun/)).toBeTruthy();
     expect(takePendingShare).toHaveBeenCalledTimes(1);
   });
+
+  it('shows one chat.js kept while the page was on a DM, when the room opens again', async () => {
+    const offer = {
+      room: 'SoulSync',
+      from: 'amy',
+      p: { k: 'want.share', to: 'me', t: 'Valtari', a: 'Sigur Rós', tr: ['v.flac|10'] },
+    };
+    const takePendingShare = vi.fn((): typeof offer | null => null);
+    (globalThis as ChatPageGlobal).ChatPage = { takePendingShare };
+    renderRoute();
+    await screen.findByText('hello room');
+    const open = (t: { room?: string; pm?: string }) =>
+      act(() => {
+        (globalThis as ChatPageGlobal).__ssChatOpen = t;
+        window.dispatchEvent(new CustomEvent('ss:chat-open'));
+      });
+    open({ pm: 'zed' });
+    await screen.findByText('psst');
+    // on the DM, chat.js had the room's bus and kept the offer
+    takePendingShare.mockImplementation(() => offer);
+    open({ room: 'SoulSync' });
+    expect(await screen.findByText(/Valtari/)).toBeTruthy();
+  });
+
+  it('the url follows the view, replaced in place', async () => {
+    const { router } = renderRoute(['/chat?media=video']);
+    await screen.findByText('hello room');
+    await waitFor(() =>
+      expect(router.state.location.search).toEqual({ media: 'video', room: 'SoulSync' }),
+    );
+    act(() => {
+      (globalThis as ChatPageGlobal).__ssChatOpen = { pm: 'zed' };
+      window.dispatchEvent(new CustomEvent('ss:chat-open'));
+    });
+    await screen.findByText('psst');
+    await waitFor(() =>
+      expect(router.state.location.search).toEqual({ media: 'video', pm: 'zed' }),
+    );
+    expect(router.history.length).toBe(1);
+  });
 });

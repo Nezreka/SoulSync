@@ -2061,14 +2061,19 @@
         if (_selfFetched || state.selfName) return;
         _selfFetched = true;
         getJSON('/api/chat/status').then(function (res) {
-            if (!res.ok) return;
-            state.selfName = String(res.body.username || '');
-            // the page never opened this session: the home room's bus still
-            // reaches us (share offers, challenges, an opponent's sync)
-            if (!state.room && res.body.room) {
-                state.room = String(res.body.room);
-                state.canSend = !!res.body.can_send;
+            if (res.ok) {
+                state.selfName = String(res.body.username || '');
+                // the page never opened this session: the home room's bus still
+                // reaches us (share offers, challenges, an opponent's sync)
+                if (!state.room && res.body.room) {
+                    state.room = String(res.body.room);
+                    state.canSend = !!res.body.can_send;
+                }
             }
+            // the pushes that came while we asked who we are
+            var waiting = _busWaiting;
+            _busWaiting = [];
+            waiting.forEach(onRoomProtocol);
         });
     }
 
@@ -2150,24 +2155,25 @@
 
     // open the chat page on a room or a DM, from anywhere (message-this-user,
     // a toast's Open). the music side links straight to /chat?room= or
-    // ?pm=; the video side goes through its nav (it keeps the shell on the
-    // video side) and hands the target over the same way the page reads it
-    // when it's already up: window.__ssChatOpen and ss:chat-open
+    // ?pm= (the url alone opens it, mounted or not); the video side goes
+    // through its nav (it keeps the shell on the video side) and hands the
+    // target over: window.__ssChatOpen, which boot takes, and ss:chat-open
+    // for a page that's already up
     function openChat(target) {
         if (!target || !(target.pm || target.room)) return;
         var t = target.pm ? { pm: String(target.pm) } : { room: String(target.room) };
-        window.__ssChatOpen = t;
         var onVideo = document.body.getAttribute('data-side') === 'video';
         var router = window.SoulSyncWebRouter;
         if (!onVideo && router && typeof router.navigateToHref === 'function') {
             router.navigateToHref('/chat?' + (t.pm ? 'pm=' + encodeURIComponent(t.pm)
                                                      : 'room=' + encodeURIComponent(t.room)));
-        } else {
-            var link = document.querySelector(onVideo
-                ? '.nav-button[data-video-page="video-chat"]'
-                : '.nav-button[data-page="chat"]');
-            if (link) link.click();
+            return;
         }
+        window.__ssChatOpen = t;
+        var link = document.querySelector(onVideo
+            ? '.nav-button[data-video-page="video-chat"]'
+            : '.nav-button[data-page="chat"]');
+        if (link) link.click();
         try { window.dispatchEvent(new CustomEvent('ss:chat-open', { detail: t })); }
         catch (e) { /* old browser: the page takes it when it boots */ }
     }
@@ -2183,8 +2189,8 @@
 
     // ── the room's bus off the page ─────────────────────────────────────────
     // core.js hands every room bus push here (chat:room_protocol). while the
-    // React page is up it handles its own room (setPageUp) and this stands
-    // down; off the page, what can't wait for you to come back still happens,
+    // React page shows the room it handles the bus itself and this stands
+    // down; on a DM or off the page, what can't wait for you still happens,
     // as it did when chat.js's page sat hidden behind every other page:
     //   - a direct share offer addressed to us pings, says so, and waits for
     //     the page (takePendingShare), or is accepted at once when the
@@ -2207,10 +2213,23 @@
             p.to.toLowerCase() === state.selfName.toLowerCase();
     }
 
+    // the page handles its room's bus only while that room is the view: on a
+    // DM (or away from the page) nothing of it reaches the page, so this does
+    function _pageHasBus() {
+        return !!(state.pageUp && state.viewing);
+    }
+
+    var _busWaiting = [];
+
     function onRoomProtocol(d) {
-        if (!_chatAllowed() || state.pageUp) return;
+        if (!_chatAllowed() || _pageHasBus() || !d) return;
         _ensureSelf();
-        if (!d || !state.room || d.room !== state.room || !state.selfName) return;
+        if (!state.selfName || !state.room) {
+            // who we are (and our room) is still on its way: hold the push
+            if (_busWaiting.length < 50) _busWaiting.push(d);
+            return;
+        }
+        if (d.room !== state.room) return;
         var fresh = [];
         (d.events || []).forEach(function (e) {
             if (!e || !e.p || typeof e.p.k !== 'string') return;
@@ -2387,7 +2406,7 @@
     function _offPageGames(room, fresh) {
         if (!state.canSend || !window.ChatGames) return;
         _roomGames(room).then(function (st) {
-            if (!st || state.pageUp || room !== state.room) return;
+            if (!st || _pageHasBus() || room !== state.room) return;
             // answer somebody's sync, each client at its own moment
             fresh.forEach(function (e) {
                 var p = e.p;
@@ -2401,7 +2420,7 @@
                     // re-read: others may have answered, or the game moved on
                     _roomGames(room).then(function (later) {
                         var g = later && later.games[String(p.g)];
-                        if (!g || state.pageUp || !_syncNeedsAnswer(g, p)) return;
+                        if (!g || _pageHasBus() || !_syncNeedsAnswer(g, p)) return;
                         postJSON('/api/chat/room/protocol', { room: room, p: {
                             k: 'gm.state', g: g.id, n: g.ply, f: g.fen } });
                     });
@@ -2421,7 +2440,15 @@
                 if (!secret || !secret.board) return;
                 var ans = _bsAnswer(bs, seat, secret.board);
                 var akey = ans ? g.id + '|' + ans.key : '';
-                if (ans && !_bsAnswered[akey] && _gameMove(room, g, 'r:' + ans.res)) _bsAnswered[akey] = 1;
+                if (ans && !_bsAnswered[akey]) {
+                    // held while it's on its way; a refused send is tried again
+                    var sent = _gameMove(room, g, 'r:' + ans.res);
+                    if (sent) {
+                        _bsAnswered[akey] = 1;
+                        sent.then(function (r) { if (!r || !r.ok) delete _bsAnswered[akey]; },
+                                  function () { delete _bsAnswered[akey]; });
+                    }
+                }
                 if (bs.sunkAll && !(bs.reveal && bs.reveal[seat]) && secret.salt) {
                     _gameMove(room, g, 'v:' + secret.salt + ':' + secret.board);
                 }
@@ -2444,8 +2471,13 @@
             state.canSend = !!(room && canSend);
             state.viewing = !!(room && viewing);
         },
-        // while the page is up it handles its room's bus; off it, chat.js does
-        setPageUp: function (up) { state.pageUp = !!up; },
+        // while the page is up it handles its room's bus; off it, chat.js does.
+        // leaving the page (from a DM too) goes back to following the last
+        // room: presence and its bus, as before the page was opened
+        setPageUp: function (up) {
+            state.pageUp = !!up;
+            if (!up) state.viewing = !!state.room;
+        },
         // a share offered to us while the page was away, for the page to show
         takePendingShare: takePendingShare,
         // ...and draws its messages, cards and emoji with chat.js's own

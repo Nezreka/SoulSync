@@ -8,6 +8,7 @@ import {
   attachSlot,
   resetJukeboxPlayer,
   startPlayer,
+  stopPlayer,
   syncPlayer,
   tunedRoom,
 } from '../-chat.jukebox-player';
@@ -310,10 +311,11 @@ describe('the room jukebox', () => {
     });
     expect(made[0]!.load).not.toHaveBeenCalledWith(expect.objectContaining({ videoId: C }));
 
-    // back on the page: still tuned in, so the panel offers Tune out
+    // back on the page: still tuned in, so the panel is open on its own and
+    // offers Tune out
     renderAs('zed', playing());
-    const again = await openPanel();
-    expect(within(again).getByRole('button', { name: 'Tune out' })).toBeTruthy();
+    const again = await screen.findByLabelText('Room jukebox');
+    expect(await within(again).findByRole('button', { name: 'Tune out' })).toBeTruthy();
     cleanup();
 
     // a page in another room: we leave SoulSync's party, and say so there
@@ -322,6 +324,93 @@ describe('the room jukebox', () => {
     await waitFor(() => expect(made[0]!.destroy).toHaveBeenCalled());
     expect(tunedRoom()).toBeNull();
     expect(api.protocol).toHaveBeenCalledWith('SoulSync', { k: 'jbx.tune', on: 0 });
+  });
+
+  it('on a DM the player follows the room from its pushes, and a track end asks the room', async () => {
+    const made: {
+      load: ReturnType<typeof vi.fn>;
+      change: (e: { data: number }) => void;
+    }[] = [];
+    (window as { YT?: unknown }).YT = {
+      PlayerState: { ENDED: 0, PLAYING: 1, PAUSED: 2 },
+      Player: class {
+        loadVideoById = vi.fn();
+        constructor(
+          _el: HTMLElement,
+          o: { events: { onReady: () => void; onStateChange: (e: { data: number }) => void } },
+        ) {
+          made.push({ load: this.loadVideoById, change: o.events.onStateChange });
+          setTimeout(() => o.events.onReady(), 0);
+        }
+        destroy() {}
+        setVolume() {}
+        getDuration() {
+          return 268;
+        }
+        getPlayerState() {
+          return 1;
+        }
+      },
+    };
+    const api = renderAs('zed', playing());
+    const panel = await openPanel();
+    fireEvent.click(within(panel).getByRole('button', { name: '▶ Tune in' }));
+    await waitFor(() => expect(made).toHaveLength(1));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 5));
+    });
+
+    // a DM is the view: the page keeps no bus for the room there
+    act(() => {
+      (window as { __ssChatOpen?: unknown }).__ssChatOpen = { pm: 'amy' };
+      window.dispatchEvent(new CustomEvent('ss:chat-open'));
+    });
+    await waitFor(() => expect(api.conversation).toHaveBeenCalled());
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('ss:chat-room-protocol', {
+          detail: {
+            room: 'SoulSync',
+            events: [ev('bob', { k: 'jbx.now', id: B, ti: 'Björk - Hunter', d: 250 }, 'x')],
+          },
+        }),
+      );
+    });
+    expect(made[0]!.load).toHaveBeenCalledWith(expect.objectContaining({ videoId: B }));
+
+    // the track ends: the room's own answer moves the queue, not the page's
+    // stale one
+    api.room.mockClear();
+    act(() => made[0]!.change({ data: 0 }));
+    await waitFor(() => expect(api.room).toHaveBeenCalled());
+  });
+
+  it('the panel costs nothing per frame while nobody is tuned in', async () => {
+    (window as { YT?: unknown }).YT = {
+      PlayerState: { ENDED: 0, PLAYING: 1, PAUSED: 2 },
+      Player: class {
+        destroy() {}
+        setVolume() {}
+      },
+    };
+    const deps = { protocol: vi.fn(async () => ({})), room: vi.fn(async () => ({})), self: 'zed' };
+    const now = { id: A, ti: 'a', d: 268, by: 'bob', at: Math.floor(Date.now() / 1000) };
+    // tuned in once and out again: the app's player host stays on the body
+    await startPlayer('SoulSync', deps, now);
+    stopPlayer();
+    const raf = vi.spyOn(window, 'requestAnimationFrame');
+    const slot = document.createElement('div');
+    document.body.append(slot);
+    try {
+      attachSlot(slot);
+      expect(raf).not.toHaveBeenCalled();
+      await startPlayer('SoulSync', deps, now);
+      expect(raf).toHaveBeenCalled();
+    } finally {
+      attachSlot(null);
+      slot.remove();
+      raf.mockRestore();
+    }
   });
 
   it('a track change while the player boots is caught up once it is ready', async () => {
