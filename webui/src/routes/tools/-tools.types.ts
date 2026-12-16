@@ -191,7 +191,7 @@ export interface BulkFixStatus {
 }
 
 /** The action a fix prompt resolves to. `null` = the user cancelled. */
-export type OrphanFixAction = 'staging' | 'delete';
+export type OrphanFixAction = 'staging' | 'delete' | 'index';
 export type DeadFileFixAction = 'redownload' | 'remove';
 export type AcoustidFixAction = 'retag' | 'relocate' | 'redownload' | 'delete';
 export type QualityFixAction = 'redownload' | 'delete' | 'ignore';

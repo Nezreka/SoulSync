@@ -134,7 +134,7 @@ export const FINDING_TYPE_BLURBS: Record<string, string> = {
   untagged_download: 'Downloads with no title, artist or album tag.',
   empty_folder: 'Folders left behind with no audio inside.',
   expired_download: 'Finished downloads older than your retention window.',
-  metadata_gap: 'Missing genres, years or IDs that enrichment can fill in.',
+  metadata_gap: 'Missing ISRC or MusicBrainz IDs. Fills the library, not your files.',
   bpm_backfill: 'Tracks missing BPM that Deezer or local analysis can fill in.',
   duplicate_tracks: 'The same track stored more than once.',
   native_duplicate_releases: 'Choose the surviving release. Provider editions and files stay.',

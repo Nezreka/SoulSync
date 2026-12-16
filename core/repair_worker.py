@@ -763,6 +763,8 @@ RETAG_NEEDS_EDITION = (
 #: the action that lets a bulk run replace tags a file already has. without it
 #: a bulk run over the tag scan's findings only fills blank tags
 RETAG_REPLACE_ACTION = 'replace_differences'
+#: a Library Re-tag finding answered the other way: the Library takes the file's tags (#2794)
+USE_FILE_TAGS_ACTION = 'use_file_tags'
 
 RETAG_ONLY_QUIET = (
     "The only differences here are ones your Library Re-tag settings leave alone "
@@ -5606,6 +5608,10 @@ class RepairWorker:
         if native_track_id is None:
             return {'success': False,
                     'error': 'No Library track associated with this finding'}
+        if details.get('_fix_action') == USE_FILE_TAGS_ACTION:
+            # #2794: the other direction. the file is right, the Library
+            # follows it. reads the file, never writes it
+            return self._retag_use_file_tags(native_track_id, details)
         if file_path:
             from core.library2.paths import missing_path_root_is_healthy
             resolved, _ = self._resolve_finding_path(entity_id, file_path)
@@ -6007,13 +6013,16 @@ class RepairWorker:
           'delete'  — delete file from disk
           'delete_confirmed' — delete, after the user saw the library track
                                that shares its filename
+          'index'   — add it to the library where it is, identity from its
+                      own tags (#2794). Only a file in a music library
+                      folder; nothing on disk is moved or written
         If no action specified, returns an error asking the user to choose.
         """
         fix_action = details.get('_fix_action', '')
         confirmed = fix_action == 'delete_confirmed'
         if confirmed:
             fix_action = 'delete'
-        if fix_action not in ('staging', 'delete'):
+        if fix_action not in ('staging', 'delete', 'index'):
             return {'success': False, 'error': 'Please choose an action: move to staging or delete',
                     'needs_action': True}
 
@@ -6062,6 +6071,9 @@ class RepairWorker:
                 return {'success': False, 'needs_confirm': True, 'library_paths': library_paths,
                         'error': 'A library track has the same filename in another folder. '
                                  'Check it is the same song before deleting this file.'}
+
+            if fix_action == 'index':
+                return self._index_orphan_in_place(resolved)
 
             if fix_action == 'staging':
                 # Move to staging folder
@@ -7904,6 +7916,91 @@ class RepairWorker:
             logger.warning("compilation %s: renamed title not put back: %s", album_id, exc)
         finally:
             conn.close()
+
+    def _orphan_library_folder(self, path):
+        """True when ``path`` sits in a music library folder: the library's
+        own folders (the transfer folder, a profile's own library) or
+        Settings > Library > music paths. A download or staging folder is
+        not one: a file there is imported, never adopted where it lies."""
+        from core.library2.library_roots import load_roots, owner_for_path
+        candidates = {os.path.abspath(path), path}
+        conn = self.db._get_connection()
+        try:
+            roots = load_roots(conn)
+        finally:
+            conn.close()
+        if any(owner_for_path(roots, c)[0] for c in candidates):
+            return True
+        extra = []
+        if self._config_manager:
+            extra = self._config_manager.get('library.music_paths', []) or []
+        if isinstance(extra, str):
+            extra = [extra]
+        real = os.path.normcase(os.path.realpath(path))
+        for root in extra:
+            base = os.path.normcase(os.path.realpath(str(root or '')))
+            if not str(root or '').strip():
+                continue
+            try:
+                if os.path.commonpath([real, base]) == base:
+                    return True
+            except ValueError:
+                continue
+        return False
+
+    def _index_orphan_in_place(self, resolved):
+        """Orphan Files' "Add to library" (#2794): a file in a library folder
+        the catalogue lacks is indexed where it is, with the identity its own
+        tags give (album artist, artist, album, title, numbers, release id),
+        through the same writer a library scan uses. No match, no move, no tag
+        written: for a library someone tags in Picard."""
+        if not self._orphan_library_folder(resolved):
+            return {'success': False, 'error': (
+                'Only a file in a music library folder can be added where it is. '
+                'Move it to staging to import it instead.')}
+        from core.library2.media_server_sync import adopt_scanned_file
+        conn = self.db._get_connection()
+        try:
+            added = adopt_scanned_file(conn.cursor(), resolved, None, 'orphan_index')
+            conn.commit()
+        finally:
+            conn.close()
+        if not added:
+            return {'success': False, 'error': (
+                'The file could not be added from its tags: it has no artist and title '
+                'tags and its folders do not name them, or it is not playable audio.')}
+        return {'success': True, 'action': 'indexed_in_place',
+                'message': 'Added to the library from its own tags. The file was not moved or changed.'}
+
+    def _retag_use_file_tags(self, track_id, details):
+        """A Library Re-tag finding answered with "Use file tags" (#2794): the
+        Library takes the file's title, track and disc number, album, year and
+        genre, saved as manual edits so enrichment doesn't put the old value
+        back (``tags_to_library``, the album menu's Use file tags). No tag is
+        written. Artist names are not taken, so a finding about an artist
+        stays open; dismissing it is how the file's artist is kept."""
+        from core.library2 import tags_to_library
+        done = tags_to_library.apply(
+            self.db, [int(track_id)], profile_id=int((details or {}).get('library_owner_id') or 1),
+            allow_rename=False)
+        failed = done.get('failed') or []
+        if failed:
+            return {'success': False, 'retryable': True,
+                    'error': 'The Library could not take the file\'s tags'}
+        parts = []
+        if done.get('albums_changed'):
+            parts.append('album details updated')
+        if done.get('tracks_changed'):
+            parts.append('track updated')
+        if done.get('moved'):
+            parts.append('track moved to the album its tag names')
+        if not parts:
+            return {'success': False, 'error': (
+                'The Library already says what the file says for the fields it takes '
+                '(title, numbers, album, year, genre). Artist names are left alone: '
+                'dismiss this finding to keep the file as it is.')}
+        return {'success': True, 'action': 'used_file_tags',
+                'message': ', '.join(parts).capitalize() + ' from the file. The file was not changed.'}
 
     def _fix_file_tags_differ(self, entity_type, entity_id, file_path, details):
         """The Library takes what the album's files say (#2074): the album
