@@ -2050,10 +2050,13 @@ def _adds_featuring(title, base) -> bool:
     return _title_has_featuring(title[len(base):])
 
 
+# "soundtrack to your escape" is an album title, not a soundtrack
 _SOUNDTRACK_TITLE = re.compile(
-    r"\b(soundtrack|motion picture|original (?:[a-z-]+ )?cast|cast recording|"
-    r"original score|music from (?:and inspired by )?the)\b|\bo\.?s\.?t\b",
+    r"\b(soundtrack(?!\s+to\b)|motion picture|original (?:[a-z-]+ )?cast|cast recording|"
+    r"original score)\b",
     re.IGNORECASE)
+# case-sensitive: "Ost" is a word ("Made in Ost", "Ost & Kjex"), OST is the abbreviation
+_OST_TITLE = re.compile(r"(?<![A-Za-z])(?:OST|O\.S\.T\.?)(?![A-Za-z])")
 
 
 def _reference_is_soundtrack(reference: dict, metadata: dict) -> bool:
@@ -2066,7 +2069,7 @@ def _reference_is_soundtrack(reference: dict, metadata: dict) -> bool:
     if str(reference.get('_album_type') or '').strip().lower() in ('compilation', 'soundtrack'):
         return True
     title = reference.get('album_title') or metadata.get('album') or ''
-    return bool(_SOUNDTRACK_TITLE.search(str(title)))
+    return bool(_SOUNDTRACK_TITLE.search(str(title)) or _OST_TITLE.search(str(title)))
 
 
 def _apply_metadata_reference(metadata: dict, reference: dict) -> None:

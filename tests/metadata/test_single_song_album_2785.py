@@ -228,6 +228,21 @@ def test_a_soundtracks_song_keeps_its_own_singer(reference):
     assert meta["album_artist"] == "Alan Menken"
 
 
+@pytest.mark.parametrize("title", ["Made in Ost", "Ost & Kjex", "Soundtrack to Your Escape",
+                                   "Music from The Elder"])
+def test_an_ordinary_albums_title_is_no_soundtrack(title):
+    meta = _reference_meta(["Kidz Bop Kids"], title)
+    S._apply_metadata_reference(meta, {"track_artist": "Some Band", "artist_name": "Some Band",
+                                       "album_title": title, "_album_type": "album"})
+    assert meta["_artists_list"] == ["Some Band"]
+
+
+@pytest.mark.parametrize("title", ["Frozen OST", "Akira O.S.T.", "Dune (Soundtrack)",
+                                   "Hamilton (Original Broadway Cast Recording)"])
+def test_a_soundtracks_title_says_so(title):
+    assert S._reference_is_soundtrack({"artist_name": "X", "album_title": title}, {})
+
+
 # --- review: the deezer lookup ----------------------------------------------------------
 
 def test_a_cached_track_answer_is_used_without_asking_deezer():
