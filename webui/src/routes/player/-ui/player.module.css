@@ -364,10 +364,12 @@
     border-color var(--dur-base) ease;
 }
 
+/* solid once the page moves: at 86% with a blur, a page heading scrolled
+   under it showed through and read as the search bar sitting on top of it
+   (#2671, Settings) */
 .header[data-scrolled='true'] {
   border-bottom-color: var(--pl-line);
-  background: rgba(var(--pl-ink-rgb), 0.86);
-  backdrop-filter: blur(calc(var(--u) * 1.2)) saturate(1.4);
+  background: var(--pl-bg);
 }
 
 .page {

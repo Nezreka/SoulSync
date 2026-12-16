@@ -91,6 +91,44 @@ def test_a_season_that_does_not_start_at_its_own_number_is_left_alone():
     assert numbering.anilist_regroup(1, _season(24), odd)[1] == {}
 
 
+# Mashle (#2645): the map files each season under its own TMDB season, TMDB
+# has one season of 25: 12 + 12 + the third season's first episode, listed
+# before it airs. AniList has no count yet for the season that isn't out
+def _mashle(status="NOT_YET_RELEASED", next_episode=1):
+    third = dict(_entry(177704, 3, 3, 0, None), status=status, next_episode=next_episode)
+    return [_entry(151801, 1, 1, 0, 12), _entry(166610, 2, 2, 0, 12), third]
+
+
+def test_mashle_splits_12_12_and_the_listed_third_season_episode():
+    groups, moved = numbering.anilist_regroup(1, _season(25), _mashle())
+    assert [e["episode_number"] for e in groups[1]] == list(range(1, 13))
+    assert [e["episode_number"] for e in groups[2]] == list(range(1, 13))
+    assert [e["episode_number"] for e in groups[3]] == [1]
+    assert moved[13] == (2, 1) and moved[24] == (2, 12) and moved[25] == (3, 1)
+
+
+def test_mashle_preview_shows_three_seasons():
+    seasons = [{"season_number": 1, "name": "Season 1", "episode_total": 25}]
+    out, source = numbering.split_preview_seasons(seasons, _mashle())
+    assert [(s["season_number"], s["episode_total"]) for s in out] == [(1, 12), (2, 12), (3, 1)]
+    assert source == {1: 1, 2: 1, 3: 1}
+
+
+def test_an_open_tail_needs_an_entry_that_is_still_airing():
+    # a finished entry with no count is just missing data: no split
+    assert numbering.anilist_regroup(1, _season(25), _mashle(status="FINISHED"))[1] == {}
+    assert numbering.anilist_regroup(1, _season(25), _mashle(status=None))[1] == {}
+
+
+def test_an_open_tail_must_fit_what_has_aired():
+    # 10 aired but TMDB only has 1 past the counts: the counts are off
+    assert numbering.anilist_regroup(1, _season(25), _mashle("RELEASING", 11))[1] == {}
+    # far more than a cour past the aired ones: not this entry's episodes
+    assert numbering.anilist_regroup(1, _season(24 + 20), _mashle())[1] == {}
+    # airing, 3 aired, TMDB lists 5: fine
+    assert numbering.anilist_regroup(1, _season(29), _mashle("RELEASING", 4))[1][29] == (3, 5)
+
+
 # -- the sync, against the real db, with no TVDB --------------------------------
 
 @pytest.fixture
