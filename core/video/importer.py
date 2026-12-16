@@ -708,7 +708,12 @@ def run_import(dl: dict, src_path: str, *, fs: Any, prober: Callable | None = No
     # re-download) and left the seeding cleanup deleting nothing. radarr does
     # the same: torrents are copied while they seed.
     is_torrent = str(dl.get("source") or "").lower() == "torrent"
-    move_mode = settings.get("transfer_mode") == "move" and not is_torrent
+    # a manual import from a title's page (#2793) says how the file goes in:
+    # "keep" leaves the original where it is (a hardlink where the disk allows,
+    # else a copy), "move" moves it. no choice: the setting, as for a download
+    transfer = _manual_transfer(dl)
+    keep_source = is_torrent or transfer == "keep"
+    move_mode = (transfer == "move" or settings.get("transfer_mode") == "move") and not keep_source
     try:
         fs.makedirs(dest["dir"])
         replace_path = plan.get("replace_path")
@@ -723,7 +728,8 @@ def run_import(dl: dict, src_path: str, *, fs: Any, prober: Callable | None = No
         link_info = None
         if move_mode:
             fs.move(src_path, dest["path"])
-        elif is_torrent and settings.get("torrent_hardlinks", True) and hasattr(fs, "link"):
+        elif keep_source and (transfer == "keep" or settings.get("torrent_hardlinks", True)) \
+                and hasattr(fs, "link"):
             # the library and the seeding torrent share one file on disk
             # (radarr's hardlinks). safe because nothing writes into a library
             # video in place: renames and moves keep the link. a link can't
@@ -764,9 +770,10 @@ def run_import(dl: dict, src_path: str, *, fs: Any, prober: Callable | None = No
                     os.path.basename(str(dest["path"])))
     patch = {"status": "completed", "progress": 100.0, "dest_path": dest["path"],
              # how the file went in, for the download row (#2763)
-             "import_note": _transfer_note(move_mode, is_torrent, linked, link_info, settings),
+             "import_note": _transfer_note(move_mode, keep_source, linked, link_info, settings,
+                                           kept=transfer == "keep"),
              # transient: the organizer keeps the link outcome for the settings row
-             "_hardlink": link_info,
+             "_hardlink": link_info if is_torrent else None,
              "quality_label": plan.get("quality_label") or dl.get("quality_label"),
              # transient (underscore = stripped by update_video_download): lets the
              # monitor fire the 'Quality Upgrade Landed' event trigger
@@ -777,16 +784,33 @@ def run_import(dl: dict, src_path: str, *, fs: Any, prober: Callable | None = No
     # Copy mode reclaims the download copy UNLESS it's a torrent (keep seeding);
     # move mode already relocated it. Deferred: the caller removes the source only
     # AFTER the completed row is persisted (see docstring).
-    if not move_mode and not is_torrent:
+    if not move_mode and not keep_source:
         patch["_cleanup_source"] = src_path
     return patch
 
 
+def _manual_transfer(dl: dict) -> str | None:
+    """"keep" or "move" when a manual import (#2793) chose, else None"""
+    ctx = dl.get("search_ctx")
+    if not isinstance(ctx, dict):
+        try:
+            ctx = json.loads(ctx or "{}")
+        except (TypeError, ValueError):
+            return None
+    value = str((ctx or {}).get("transfer") or "").lower() if isinstance(ctx, dict) else ""
+    return value if value in ("keep", "move") else None
+
+
 def _transfer_note(move_mode: bool, is_torrent: bool, linked: bool, link_info: dict | None,
-                   settings: dict) -> str:
+                   settings: dict, *, kept: bool = False) -> str:
     """the download row's note on how the file went into the library (#2763)"""
     if move_mode:
         return hardlinks.transfer_note("move", "Moved into the library.")
+    if kept:
+        return hardlinks.transfer_note(
+            "hardlink" if linked else "copy",
+            "Hardlinked: the original stays where it was." if linked
+            else "Copied: the original stays where it was.")
     if linked:
         return hardlinks.transfer_note("hardlink", (link_info or {}).get("message") or
                                        "Hardlinked: one file on disk under two names.")

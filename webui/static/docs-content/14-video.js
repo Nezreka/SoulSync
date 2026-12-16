@@ -746,6 +746,8 @@ A re-point from the **Matches** list (or **Fix match** in the [library line](#vd
 
 On a TMDB page for something you own but SoulSync didn't recognise, **More → I have this** links it to your copy. An unmatched copy is re-identified as that title on the spot; a copy matched to a different title asks first.
 
+When the copy isn't in the library at all yet, the same dialog has **Locate the file** and **Import a file**. Locate lets you browse your video library folders (or paste a path as SoulSync sees it, which on Docker is the container's path), pick the file and, for a show, the season and episode. It's added as this title where it is: nothing is renamed, moved or copied, and a copy you already have stays beside it. Import takes a finished file from the import folder or a download folder and runs it through the importer as this title: your naming template, the library your rules pick (or one you choose), and the upgrade rules, so a file that isn't better than your copy is refused rather than written over. The original is kept by default (a hardlink where the disk allows, else a copy); pick Move to move it. Both show the file's quality, the copies you have and any problem before anything happens. On a library page the same two are under **More**.
+
 Episodes are treated as facts: a scan that no longer sees an episode **demotes** it to missing rather than deleting the row, so your history and watch state survive server hiccups.
 `
         },

@@ -399,6 +399,37 @@ def _sweep_import_temps(db) -> int:
     return removed
 
 
+def plan_for(db, dl, src, *, settings, prober, fs):
+    """What the importer would do with ``src`` for this download: the same
+    plan the organizer acts on, so a preview (#2793 manual import) shows
+    exactly where the file goes. Returns ``(dl, plan, probe_info)``; reads
+    only, nothing on disk changes."""
+    from core.video import organization
+    from core.video.importer import plan_import, title_locked
+    try:
+        probe_info = prober(src) if prober is not None else None
+    except Exception:   # noqa: BLE001 - a probe crash must not block the import
+        probe_info = None
+    dl = _with_episode_title(db, dl)
+    # an anime show's episode is named (and its show folder found) by the
+    # anime episode template when one is set
+    series_type = naming_series_type(db, dl, settings)
+    named = organization.for_series_type(settings, series_type)
+    owned_dir = _owned_library_dir(db, dl, named)
+    ids = template_ids(db, dl, named)
+    plan = plan_import(dl, src, list_dir=fs.list_dir, probe=probe_info,
+                       settings=named, library_dir=owned_dir,
+                       expected_duration_sec=_expected_duration_sec(db, dl),
+                       ids=ids,
+                       series_name=_series_name(db, dl, named, ids, owned_dir),
+                       locked=title_locked(db, dl),
+                       absolute_of=absolute_lookup(db, ids, named, dl),
+                       want_titles=_import_titles(db, dl),
+                       language_profile=_language_profile(db, dl),
+                       subtitle_fetch_languages=_subtitle_fetch_languages(db, settings))
+    return dl, plan, probe_info
+
+
 def _make_organizer(db):
     """A per-tick organizer closure: post-process a finished download into the library
     via the importer (Radarr-style parse → ffprobe-verify → templated rename →
@@ -433,34 +464,13 @@ def _make_organizer(db):
             return {"status": "failed", "progress": 100.0, "error": size_err,
                     "dest_path": src, "_bad_release": True}
         from core.video.recycle import discarder
-        from core.video.importer import plan_import, title_locked
         # Plan BEFORE the file moves: move mode relocates the source before the
         # completed row is persisted, so a crash in between used to strand the row
         # at importing/100% with the file already in the library. The destination
         # is persisted up front — the next tick then completes via the dest_path
         # check in _complete_via_file instead of wedging. (Pack episodes skip this:
         # they share the pack row, and already_placed makes packs crash-safe.)
-        try:
-            probe_info = prober(src) if prober is not None else None
-        except Exception:   # noqa: BLE001 - a probe crash must not block the import
-            probe_info = None
-        dl = _with_episode_title(db, dl)
-        # an anime show's episode is named (and its show folder found) by the
-        # anime episode template when one is set
-        series_type = naming_series_type(db, dl, settings)
-        named = organization.for_series_type(settings, series_type)
-        owned_dir = _owned_library_dir(db, dl, named)
-        ids = template_ids(db, dl, named)
-        plan = plan_import(dl, src, list_dir=fs.list_dir, probe=probe_info,
-                           settings=named, library_dir=owned_dir,
-                           expected_duration_sec=_expected_duration_sec(db, dl),
-                           ids=ids,
-                           series_name=_series_name(db, dl, named, ids, owned_dir),
-                           locked=title_locked(db, dl),
-                           absolute_of=absolute_lookup(db, ids, named, dl),
-                           want_titles=_import_titles(db, dl),
-                           language_profile=_language_profile(db, dl),
-                           subtitle_fetch_languages=_subtitle_fetch_languages(db, settings))
+        dl, plan, probe_info = plan_for(db, dl, src, settings=settings, prober=prober, fs=fs)
         if _pre_persist_dest and plan["action"] in ("import", "upgrade") and plan.get("dest"):
             try:
                 db.update_video_download(dl["id"], dest_path=plan["dest"]["path"])
