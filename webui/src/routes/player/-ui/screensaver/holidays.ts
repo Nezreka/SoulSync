@@ -6,7 +6,7 @@
  * runs into january). the first matching row wins.
  */
 
-export type HolidayId = 'christmas' | 'halloween' | 'fireworks';
+export type HolidayId = 'christmas' | 'halloween' | 'fireworks' | 'thanksgiving';
 
 interface HolidayDef {
   id: HolidayId;
@@ -40,7 +40,9 @@ function inRange(md: number, [start, end]: [number, number]): boolean {
 
 /** the holiday a local date falls in, or null on an ordinary day */
 export function holidayFor(date: Date): HolidayId | null {
+  // US Thanksgiving is the fourth Thursday of November.
   const md = mdOf(date);
+  if (md >= 1122 && md <= 1128 && date.getDay() === 4) return 'thanksgiving';
   for (const h of HOLIDAYS) {
     if (h.ranges.some((r) => inRange(md, r))) return h.id;
   }

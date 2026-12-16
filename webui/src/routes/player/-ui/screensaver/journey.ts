@@ -13,6 +13,7 @@ import {
   streak,
   watermill,
 } from './city-life';
+import { section, celestial, holidayTown, bird, trim } from './city-seasons';
 import { expedition } from './expeditions';
 type Paint = string | CanvasGradient;
 const ink = '#100d29',
@@ -87,14 +88,15 @@ export function breeze(weather: SaverWeather | null) {
   if (weather === 'rain') return { count: 4, drift: 64, duration: 4 };
   return { count: 3, drift: 35, duration: 8 };
 }
-export function district(i: number) {
-  return route[mod(i, route.length)];
+export function district(i: number, h: HolidayId | null = null) {
+  const slot = section(i, h);
+  return slot === null ? 'holiday' : route[mod(slot, route.length)];
 }
 
 // Street furniture and moving reflections share the actual bulb position.
-export function streetLamp(k: number) {
+export function streetLamp(k: number, h: HolidayId | null = null) {
   const offset = mod(k * 360, spacing);
-  const zone = district(Math.floor((k * 360) / spacing));
+  const zone = district(Math.floor((k * 360) / spacing), h);
   if (offset >= block && offset % 720 !== 0) return null;
   if (zone === 'valley' && offset < block && offset % 1080) return null;
   const kind =
@@ -169,7 +171,7 @@ export function beaconSweep(time: number, seed = 0) {
       : 0;
   return { depth, dx, y, targetX, targetY, opacity };
 }
-export function streetFind(width: number, time: number, seed: number) {
+export function streetFind(width: number, time: number, seed: number, h: HolidayId | null = null) {
   const turn = Math.floor(time / plan.findPeriod);
   const phase = mod(time, plan.findPeriod) - plan.findStart;
   const id = mod(turn + seed, plan.find.city.length);
@@ -177,7 +179,7 @@ export function streetFind(width: number, time: number, seed: number) {
   const start = 60 + travel + hash(turn + seed) * Math.max(0, width - 120 - travel);
   const x = start - phase * plan.speed;
   const location = mod(x + time * plan.speed, spacing);
-  const zone = district(Math.floor((x + time * plan.speed) / spacing));
+  const zone = district(Math.floor((x + time * plan.speed) / spacing), h);
   const duration = travel / plan.speed;
   const opacity = Math.max(0, Math.min(1, phase / 2, (duration - phase) / 2));
   // Anchor small finds to the farms and railings where those surfaces exist.
@@ -319,32 +321,7 @@ export class Journey {
       my = 465 - 320 * Math.sin(progress * Math.PI);
     this.reflectionX = mx;
     this.reflectionStrength = c.globalAlpha;
-    this.glow(mx, my, 194, day ? '#ffb0578a' : '#fbe8cd48');
-    c.beginPath();
-    c.arc(mx, my, 63, 0, tau);
-    if (!day) {
-      c.moveTo(mx + 37, my - 13);
-      c.arc(mx - 23, my - 13, 60, 0, tau, true);
-    }
-    c.clip();
-    this.oval(
-      mx,
-      my,
-      63,
-      63,
-      this.wash(my - 64, my + 64, '#fffbef', day || h === 'halloween' ? '#ff9966' : '#ffe3c0'),
-    );
-    for (let k = 1; !day && k < 32; k++) {
-      const a = k * 2.4,
-        r = 57 * Math.sqrt(hash(k));
-      this.oval(
-        mx + r * Math.cos(a),
-        my + r * Math.sin(a),
-        3 + hash(k + 6) * 9,
-        3 + hash(k + 6) * 8,
-        '#77599916',
-      );
-    }
+    this.reflectionStrength *= celestial(this, mx, my, day, h);
     c.restore();
     c.save();
     for (let j = 0; j < 2; j++) {
@@ -410,11 +387,15 @@ export class Journey {
     this.skyTraffic(w, t);
     banner(this, w, t);
     const calm = weather !== 'rain' && weather !== 'snow' && weather !== 'wind';
-    if (calm) for (let i = first - 1; i <= last + 1; i++) festival(this, i, t, w, day);
+    if (calm)
+      for (let i = first - 1; i <= last + 1; i++) {
+        const slot = section(i, h);
+        if (slot !== null) festival(this, slot, t, w, day, false, i);
+      }
     this.strips(scroll, w, true);
     for (let i = first - 1; i <= last + 1; i++) {
       const x = i * spacing - scroll,
-        d = district(i);
+        d = district(i, this.holiday);
       if (
         (d === 'beacon' || d === 'cruise') &&
         x < w + plan.coastOverlap &&
@@ -422,9 +403,9 @@ export class Journey {
       )
         this.bay(x, d === 'beacon', w, calm && !day ? i : undefined);
     }
-    const lap = Math.floor(scroll / (spacing * route.length));
+    const lap = Math.floor(scroll / (spacing * (route.length + Number(!!h))));
     for (let i = first; i <= last; i++) {
-      const zone = district(i);
+      const zone = district(i, this.holiday);
       if (
         report?.temperature &&
         report.condition &&
@@ -434,13 +415,18 @@ export class Journey {
         if (bx > -160 && bx < w + 160)
           this.weatherSign(bx, zone === 'downtown' ? 229 : 491, report);
       }
-      if (district(i) === 'downtown')
-        this.billboard(i * spacing - scroll + 1250, 365, Math.floor(i / route.length) * 3, 650);
+      if (district(i, this.holiday) === 'downtown')
+        this.billboard(
+          i * spacing - scroll + 1250,
+          365,
+          Math.floor(i / (route.length + Number(!!h))) * 3,
+          650,
+        );
     }
     this.strips(scroll, w, false);
     for (let i = first; i <= last; i++) {
       const x = i * spacing - scroll,
-        d = district(i);
+        d = district(i, this.holiday);
 
       if (d === 'highway') {
         this.railway(x, w);
@@ -448,7 +434,7 @@ export class Journey {
         this.billboard(x + 570, 524, lap * 3 + 1, 947);
         this.billboard(x + 2890, 530, lap * 3 + 2, 947);
       }
-      if (d === 'valley') this.farm(x, w, i);
+      if (d === 'valley') this.farm(x, w, section(i, h) ?? i);
       if (d === 'downtown') {
         // The clear cornice between the vent pipes and the chimney.
         lookout(this, x + 1290, 434, i);
@@ -479,8 +465,11 @@ export class Journey {
     }
     // Transition scenery overlaps both neighbours.
     for (let i = first - 1; i <= last + 1; i++) {
-      const zone = district(i);
-      greenway(this, i * spacing - scroll + block, w, i, t);
+      const zone = district(i, this.holiday);
+      const slot = section(i, h);
+      if (h && slot === null) holidayTown(this, i * spacing - scroll, w, h, t);
+      if (slot !== null && (!h || zone !== 'valley'))
+        greenway(this, i * spacing - scroll + block, w, slot, t);
       if (zone !== 'beacon' && zone !== 'cruise') continue;
       const origin = i * spacing - scroll;
       this.approach(origin, w, 1, zone === 'beacon' ? 0 : 1);
@@ -488,7 +477,7 @@ export class Journey {
     }
     this.road(w, scroll);
     neighbors(this, w, t, weather === 'rain' || weather === 'snow');
-    const target = streetFind(w, t, this.seed);
+    const target = streetFind(w, t, this.seed, this.holiday);
     if (target.visible && this.art.has('curios.png')) {
       const { x, id, y } = target;
       c.save();
@@ -511,11 +500,14 @@ export class Journey {
       if (parallax < 1 !== distant) continue;
       const start = Math.floor((scroll - (width + left) / parallax) / spacing);
       for (let i = start; i <= (scroll + (w - left) / parallax) / spacing; i++) {
-        if (district(i) !== strip.district) continue;
+        if (district(i, this.holiday) !== strip.district) continue;
         const x = (i * spacing - scroll) * parallax + left;
         if (x + width <= 0) continue;
-        c.globalAlpha = opacity;
-        const alternate = mod(Math.floor(i / route.length) + this.seed, 2)
+        c.globalAlpha = asset === 'towers' ? 1 : opacity;
+        const alternate = mod(
+          Math.floor(i / (route.length + Number(!!this.holiday))) + this.seed,
+          2,
+        )
           ? strip.alternate
           : undefined;
         this.facade(alternate ?? asset, x, bottom, width, i * spacing + left, this.time);
@@ -621,6 +613,30 @@ export class Journey {
       c.restore();
     });
     c.globalAlpha = alpha;
+
+    // Evergreen swags follow the actual window frames, even when the
+    // lights inside the room are switched off.
+    if (this.holiday && name !== 'towers') {
+      const palette = {
+        christmas: ['#ff5942', '#ffeb86', '#71ffc2'],
+        halloween: ['#ff8831', '#dc74ff'],
+        thanksgiving: ['#ffcb65', '#ff8f4b'],
+        fireworks: ['#83dcff', '#fff2af', '#ff7398'],
+      }[this.holiday];
+      for (const [u, v, w] of rooms) {
+        if (w < 9) continue;
+        c.beginPath();
+        c.moveTo(u - 1, v - 2);
+        c.quadraticCurveTo(u + w / 2, v + 2, u + w + 1, v - 2);
+        c.strokeStyle = this.holiday === 'christmas' ? '#154333' : '#50313d';
+        c.lineWidth = 1.7;
+        c.stroke();
+        for (let n = 0; n <= 6; n++) {
+          const p = n / 6;
+          this.oval(u + w * p, v - 2 + 8 * p * (1 - p), 0.68, 0.86, palette[n % palette.length]);
+        }
+      }
+    }
     if (Object.hasOwn(plan.canopies, name)) {
       const wind = breeze(this.weather);
       for (const [u, v] of plan.canopies[name as keyof typeof plan.canopies]) {
@@ -648,7 +664,12 @@ export class Journey {
 
   // Each event gets an uninterrupted pass and then a quiet interval.
   private skyTraffic(w: number, t: number) {
-    const { id, progress: p, visible } = skyPass(t);
+    const i = Math.floor((t * plan.speed) / spacing);
+    const {
+      id,
+      progress: p,
+      visible,
+    } = skyPass(t + (((section(i, this.holiday) ?? 3) - i) * spacing) / plan.speed);
     if (!visible || !this.art.has('parks.png')) return;
     const c = this.c;
     const x = w + 310 - p * (w + 620);
@@ -658,7 +679,7 @@ export class Journey {
       (id === 3 ? 33 * Math.sin(t * 0.48) : id === 2 ? 7 * Math.sin(t * 0.32) : 0);
     c.save();
     c.translate(x, y);
-    c.globalAlpha = this.weather === 'rain' ? 0.4 : 0.74;
+    c.globalAlpha = 1;
     const width = [118, 49, 184, 132][id];
     if (id === 0) {
       c.rotate(-0.035);
@@ -723,27 +744,13 @@ export class Journey {
       c.translate(w, 0);
       c.scale(-1, 1);
     }
-    c.globalAlpha = 0.69;
+    c.globalAlpha = 1;
     for (let j = 0; j < 6 + Math.floor(hash(turn) * 6); j++) {
       const rank = Math.ceil(j / 2);
       const u = x - rank * 38 + Math.sin(j + t * 0.6) * 7;
       const v =
         185 + hash(turn + this.seed) * 140 + rank * (j % 2 ? 18 : -18) + Math.sin(t * 0.47 + j) * 8;
-      const flap = Math.sin(t * 4 + j * 3) * 6;
-      this.path(
-        '#28203d',
-        2,
-        u - 10,
-        v + flap,
-        u - 4,
-        v - 2,
-        u,
-        v + 2,
-        u + 5,
-        v - 2,
-        u + 11,
-        v + flap,
-      );
+      bird(this, u, v, t * 8 + j * 0.72, 38 + hash(j) * 19, false);
     }
     c.restore();
   }
@@ -837,7 +844,7 @@ export class Journey {
   }
   find(id: string, w: number, t: number) {
     if (id !== 'sea' && id !== 'city' && id !== 'voyage') return;
-    const target = streetFind(w, t, this.seed);
+    const target = streetFind(w, t, this.seed, this.holiday);
     if (id === 'city' && (!target.visible || !this.art.has('curios.png'))) return;
     if (id !== 'city' && !this.art.has('relics.png')) return;
     const phase = mod(t, plan.findPeriod) - plan.findStart;
@@ -946,7 +953,7 @@ export class Journey {
       const left = far ? -545 : -620;
       const y = far ? 648 : 706;
       const height = width * (far ? 0.139 : 0.204);
-      c.globalAlpha = far ? 0.71 : 1;
+      c.globalAlpha = 1;
       c.drawImage(img, 0, 100, 2172, 438, left, y - height, width, height);
       // Reflect just the visible part of the bank in broken horizontal strips.
       for (let n = 0; n < 22; n++) {
@@ -1032,7 +1039,8 @@ export class Journey {
       this.oval(u, v, 3 + wave(t * 1.4 + i) * 27, 1.2, '#ffe5ad73');
     }
     c.globalAlpha = 1;
-    if (!beacon && show !== undefined) festival(this, show, t, w, false, true);
+    if (!beacon && show !== undefined)
+      festival(this, section(show, this.holiday) ?? show, t, w, false, true, show);
     c.restore();
     if (!beacon) this.waterfront(x + block, w);
     if (x < w + edge && x > -1420) this.inlet(x, 1, beacon);
@@ -1059,7 +1067,7 @@ export class Journey {
       const tower = () => this.stamp('light', a - 134, 712, 324);
       if (depth >= 0) tower();
       c.save();
-      c.globalAlpha = 0.71 + 0.29 * wave(depth * 1.5);
+      c.globalAlpha = (1 - this.daylight * 0.85) * (0.71 + 0.29 * wave(depth * 1.5));
       const beam = c.createLinearGradient(a, 545, b, v);
       beam.addColorStop(0, '#fff6bdc9');
       beam.addColorStop(0.8, '#ffe9b03a');
@@ -1213,7 +1221,7 @@ export class Journey {
       const arch = (i: number) => 898 - 392 * Math.sin((Math.PI * i) / 36);
       const watch =
         encounter(index + 19, this.seed) < 0.6 &&
-        start === x + (district(index) === 'beacon' ? 780 : 2460);
+        start === x + (district(index, this.holiday) === 'beacon' ? 780 : 2460);
       for (let i = 0; i < 36; i++) {
         const u = start + i * 30,
           y = arch(i),
@@ -1308,7 +1316,7 @@ export class Journey {
         const u = x + position,
           h = 300 + hash(i) * 195;
         if (u < -120 || u > w + 120) continue;
-        c.globalAlpha = 0.78;
+        c.globalAlpha = 1;
         c.drawImage(mast, u - h / 8, 742 - h, h / 4, h);
         c.globalAlpha = wave(this.time * 2.1 + i * 4);
         this.glow(u, 742 - h * 0.988, 16, '#ff634dbb');
@@ -1369,10 +1377,10 @@ export class Journey {
     c.rect(x, 0, block, 949);
     c.clip();
     const hill = x + 2460 + Math.max(-620, Math.min(620, (seconds - 42) * 14));
-    c.globalAlpha = this.weather === 'rain' ? 0.56 : 0.8;
+    c.globalAlpha = 1;
     this.cutout('railway', rail.castle, hill, track - 155, 1390);
     // Separate the distant ridge from the line with two wooded foothills.
-    c.globalAlpha = 0.91;
+    c.globalAlpha = 1;
     this.cutout('parks', plan.parks[1], hill, track + 15, 1780);
     const cabin = x + 1640 + Math.max(-200, Math.min(200, (seconds - 42) * 6));
     this.stamp('cove', cabin - 192, track + 6, 1030);
@@ -1422,6 +1430,18 @@ export class Journey {
     }
     this.box(x, track - 2, block, 3, '#272033');
     this.box(x, track - 3, block, 1, '#e2b893');
+    // Paint the intact bore beneath the train. Only the front layer
+    // has a clearance mask, so the sky cannot show through the opening.
+    const tunnel = this.art.get('tunnel.png');
+    if (tunnel)
+      for (const side of [-1, 1]) {
+        const portal = side === 1 ? x + block - 494 : x + 494;
+        c.save();
+        c.translate(portal, track);
+        c.scale(side, 1);
+        c.drawImage(tunnel, 0, -344, 680, 420);
+        c.restore();
+      }
     const head = x + nose;
     if (head < w && head + 380 + coaches * 384 > 0) {
       const stack = head + 55;
@@ -1469,7 +1489,6 @@ export class Journey {
     c.restore();
     // Keep the arch, lamps and far jamb in front. Cut away the near jamb
     // at rail height and shade the rolling stock as it enters the bore.
-    const tunnel = this.art.get('tunnel.png');
     if (!tunnel) return;
     for (const side of [-1, 1]) {
       const portal = side === 1 ? x + block - 494 : x + 494;
@@ -1482,10 +1501,10 @@ export class Journey {
       c.beginPath();
       c.rect(0, -344, 680, 420);
       c.moveTo(0, 1);
-      c.lineTo(0, -86);
-      c.lineTo(40, -86);
-      c.quadraticCurveTo(64, -106, 65, -67);
-      c.lineTo(65, 1);
+      c.lineTo(0, -84);
+      c.lineTo(40, -84);
+      c.quadraticCurveTo(62, -90, 64, -65);
+      c.lineTo(64, 1);
       c.closePath();
       c.clip('evenodd');
       c.drawImage(tunnel, 0, -344, 680, 420);
@@ -1494,12 +1513,12 @@ export class Journey {
       shade.addColorStop(0, '#100d2900');
       shade.addColorStop(0.68, '#100d2966');
       shade.addColorStop(1, '#090819fd');
-      this.box(-18, -86, 83, 87, shade);
+      this.box(-18, -82, 82, 82, shade);
       const proximity = ease(1 - Math.abs(head + 34 - portal) / 168);
       c.globalAlpha = 0.45 + proximity * 0.55;
       this.glow(21, -89, 32 + proximity * 38, '#ffc36d96');
       c.globalAlpha = 1;
-      this.stamp('cove', -18, 225, 704);
+      this.stamp('cove', -18, 240, 704);
       c.restore();
     }
   }
@@ -1609,7 +1628,7 @@ export class Journey {
           const location = x + t * plan.speed;
           const pole = Math.floor((location - 22) / 360);
           for (const k of [pole, pole + 1]) {
-            const lamp = streetLamp(k);
+            const lamp = streetLamp(k, this.holiday);
             if (!lamp) continue;
             const light = 1 - Math.abs(location - lamp.bulb) / 106;
             if (light > 0) {
@@ -1649,7 +1668,7 @@ export class Journey {
       this.box(0, 947, w, 133, 'rgba(176,182,191,' + this.daylight * 0.27 + ')');
     for (let x = -mod(s, 120); x < w; x += 120) {
       const pos = Math.round((x + s) / 120) * 120;
-      const zone = district(Math.floor(pos / spacing));
+      const zone = district(Math.floor(pos / spacing), this.holiday);
       const country = zone === 'valley' && mod(pos, spacing) < block;
       const bridge = (zone === 'cruise' || zone === 'beacon') && mod(pos, spacing) < block;
       if (country || bridge) {
@@ -1665,7 +1684,7 @@ export class Journey {
     }
     for (let k = Math.floor(s / 360) - 1; k * 360 - s < w; k++) {
       const x = k * 360 - s + 22,
-        d = district(Math.floor((k * 360) / spacing));
+        d = district(Math.floor((k * 360) / spacing), this.holiday);
       if (d === 'downtown' && mod(k * 360, spacing) < block) {
         if (this.weather === 'rain')
           this.wetReflection(x + 175, ['#ff639c', '#74ccff', '#ffb451'][mod(k, 3)]);
@@ -1677,12 +1696,13 @@ export class Journey {
         const prop = ['sp-hotdog', 'sp-hydrant', 'sp-mailbox', 'sp-newsstand'][mod(k, 4)];
         if (k % 3 === 0) this.stamp(prop, x + 148, 965, [74, 21, 28, 68][mod(k, 4)]);
       }
-      const lamp = streetLamp(k);
+      const lamp = streetLamp(k, this.holiday);
       if (!lamp) continue;
       const { kind, scale, top, bulb } = lamp;
       const rect = plan.lamps[kind];
       const b = bulb - s;
       this.cutout('lamps', rect, x + [0, 100, 128][kind] * scale, 957, rect[2] * scale);
+      if (this.holiday) trim(this, this.holiday, x, top, k);
       this.c.save();
       this.c.globalAlpha *= lampPower(this.time, k, this.seed) * (1 - this.daylight);
       if (this.weather === 'rain') this.wetReflection(b, '#ffcb78');

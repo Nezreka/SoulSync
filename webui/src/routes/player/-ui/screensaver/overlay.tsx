@@ -14,7 +14,14 @@ import { ChevronIcon, MoonIcon, SoundIcon, SoundOffIcon, XIcon } from '../icons'
 import { AmbientAudio } from './audio';
 import { SceneRenderer } from './engine';
 import { holidayFor } from './holidays';
-import { loadImage, loadScenes, playbackScene, playbackImages, type SceneDef } from './scenes';
+import {
+  loadImage,
+  loadScenes,
+  playbackScene,
+  playbackImages,
+  holidayStreets,
+  type SceneDef,
+} from './scenes';
 import { arrangements, readScore, rememberScore } from './scores';
 import s from './screensaver.module.css';
 import { closeScreensaver, IDLE_CHOICES, type ScreensaverPrefs } from './store';
@@ -37,6 +44,8 @@ export function ScreensaverOverlay({
   const [images, setImages] = useState<Map<string, HTMLImageElement> | null>(null);
   const [weather, setWeather] = useState<LocalWeather | null>(null);
   const [strip, setStrip] = useState(true);
+  // Choose one calendar for loading and playback, even across midnight.
+  const [holiday] = useState(() => holidayFor(new Date()));
   const stripTimer = useRef(0);
   const stripRef = useRef<HTMLDivElement>(null);
 
@@ -67,7 +76,7 @@ export function ScreensaverOverlay({
     let gone = false;
     const map = new Map<string, HTMLImageElement>();
     void Promise.all(
-      [...new Set(playbackImages(next))].map(async (f) => {
+      [...new Set(playbackImages(next, !!holiday))].map(async (f) => {
         try {
           map.set(f, await loadImage(f));
         } catch {
@@ -83,7 +92,7 @@ export function ScreensaverOverlay({
     return () => {
       gone = true;
     };
-  }, [scenes, sceneAt]);
+  }, [scenes, sceneAt, holiday]);
 
   // the sky outside, read once per open and refreshed while it stays
   // up; null (not set up, disabled, unreachable) leaves the saver
@@ -128,7 +137,10 @@ export function ScreensaverOverlay({
     renderer.resize();
     // the season is fixed by the local date at open; it filters the
     // cast (the sleigh, the bats) and dresses the scenes that take it
-    renderer.setHoliday(holidayFor(new Date()));
+    // If a seasonal download failed, keep the complete ordinary route.
+    renderer.setHoliday(
+      scene.id === 'city' && !holidayStreets.every((file) => images.has(file)) ? null : holiday,
+    );
     // a fresh seed per open: the skyline, the jitter rolls and the
     // sprite variants re-roll every time the saver starts, instead of
     // every user getting the one skyline the default seed rolls
@@ -197,7 +209,7 @@ export function ScreensaverOverlay({
       renderer.stop();
       rendererRef.current = null;
     };
-  }, [scene, images, client]);
+  }, [scene, images, client, holiday]);
 
   // the strip and the pointer show on any movement and hide together after
   // a few still seconds (#2714). never while the pointer rests on the strip

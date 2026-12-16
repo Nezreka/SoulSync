@@ -1,0 +1,58 @@
+import { it, expect } from 'vitest';
+
+import plan from '../../../../../static/screensaver/journey.json';
+import { moonPhase, section } from './city-seasons';
+import { holidayFor } from './holidays';
+import { district, streetLamp, route } from './journey';
+import { BUILTIN_SCENES, playbackImages, playbackScene, holidayStreets } from './scenes';
+
+// US Naval Observatory, primary lunar phases in UTC.
+it('tracks new, full and both quarter moons', () => {
+  expect(moonPhase(Date.UTC(2026, 0, 3, 10, 3)).fraction).toBeGreaterThan(0.999);
+  expect(moonPhase(Date.UTC(2026, 0, 18, 19, 52)).fraction).toBeLessThan(0.001);
+  const last = moonPhase(Date.UTC(2026, 0, 10, 15, 48)),
+    first = moonPhase(Date.UTC(2026, 0, 26, 4, 47));
+  expect(last.waxing).toBe(false);
+  expect(first.waxing).toBe(true);
+  for (const phase of [first, last]) expect(Math.abs(phase.fraction - 0.5)).toBeLessThan(0.01);
+});
+it('chooses only the fourth Thursday of November', () => {
+  for (const [year, day] of [
+    [2025, 27],
+    [2026, 26],
+    [2027, 25],
+    [2028, 23],
+    [2029, 22],
+  ]) {
+    for (let n = 1; n <= 30; n++)
+      expect(holidayFor(new Date(year, 10, n))).toBe(n === day ? 'thanksgiving' : null);
+  }
+});
+it('adds a seasonal stop and a full approach without shortening the railway or shifting later districts', () => {
+  for (const h of ['christmas', 'thanksgiving', 'halloween', 'fireworks'] as const) {
+    for (let lap = -1; lap <= 2; lap++) {
+      const i = lap * 7;
+      expect(Array.from({ length: 7 }, (_, n) => district(i + n, h))).toEqual([
+        ...route.slice(0, 4),
+        'holiday',
+        ...route.slice(4),
+      ]);
+      expect(section(i + 4, h)).toBeNull();
+      expect(section(i + 5, h)).toBe(lap * 6 + 4);
+      expect(streetLamp(((i + 5) * plan.block) / 360, h)?.kind).toBe(2);
+    }
+  }
+  expect((plan.block - plan.buffer) / plan.speed).toBe(120);
+  expect(plan.buffer / plan.speed).toBe(60);
+  expect(district(4)).toBe('highway');
+});
+
+it('keeps the large town sheets out of regular sessions', () => {
+  for (const original of BUILTIN_SCENES) {
+    const scene = playbackScene(original);
+    for (const f of holidayStreets) {
+      expect(playbackImages(scene)).not.toContain(f);
+      expect(playbackImages(scene, true).includes(f)).toBe(original.id === 'city');
+    }
+  }
+});

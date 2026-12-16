@@ -1,6 +1,7 @@
 import type { Journey } from './journey';
 
 import plan from '../../../../../static/screensaver/journey.json';
+import { bird, section } from './city-seasons';
 
 const mod = (v: number, n: number) => ((v % n) + n) % n;
 const noise = (i: number) => mod(Math.sin(i * 91.172) * 9283, 1);
@@ -16,23 +17,31 @@ export function encounter(index: number, seed: number) {
 
 // Anchor each release to a world position. The same clock drives the sky and
 // the water pass so skipped frames never separate a shell from its reflection.
-export function festivalTime(i: number, t: number, width: number, seed: number) {
+export function festivalTime(i: number, t: number, width: number, seed: number, physical = i) {
   const lap = Math.floor(i / plan.route.length);
   const district = mod(i, plan.route.length);
   const anchor = district === 0 ? plan.block - plan.buffer + 1100 : 2160;
   const center = Math.min(width / 2, 1100);
   return {
-    age: t - (i * plan.block + anchor - center) / plan.speed,
+    age: t - (physical * plan.block + anchor - center) / plan.speed,
     center,
     key: seed + lap * 71 + district * 113,
     palette: mod(seed + lap, 3),
   };
 }
 
-export function festival(j: Journey, i: number, t: number, w: number, day: boolean, water = false) {
+export function festival(
+  j: Journey,
+  i: number,
+  t: number,
+  w: number,
+  day: boolean,
+  water = false,
+  physical = i,
+) {
   const district = mod(i, plan.route.length);
   if (district !== 0 && district !== 3 && district !== 5) return;
-  const { age, center, key, palette } = festivalTime(i, t, w, j.seed);
+  const { age, center, key, palette } = festivalTime(i, t, w, j.seed, physical);
   if (
     day
       ? age < -(w - center + 550) / plan.speed || age > (center + 550) / plan.speed
@@ -255,14 +264,11 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
         const a = t * 0.14 + n * 0.43;
         const u = 1190 + 490 * Math.sin(a),
           v = 482 + 48 * Math.cos(a * 2) + n * 24;
-        const tip = -6 + 5 * Math.sin(t * 4 + n * 1.8);
-        c.beginPath();
-        c.moveTo(u - 15, v + tip);
-        c.quadraticCurveTo(u - 5, v - 6, u, v);
-        c.quadraticCurveTo(u + 5, v - 6, u + 15, v + tip);
-        c.strokeStyle = '#333149';
-        c.lineWidth = 2.4;
-        c.stroke();
+        c.save();
+        c.translate(u, v);
+        if (Math.cos(a) < 0) c.scale(-1, 1);
+        bird(j, 0, 0, t * 9 + n * 1.2, 53, true);
+        c.restore();
       }
       ripple(472, 923, 663);
       ripple(1540, 925, 862);
@@ -348,8 +354,10 @@ export function neighbors(j: Journey, w: number, t: number, wet: boolean) {
   const scroll = t * plan.speed;
   const c = j.c;
   for (let i = Math.floor(scroll / plan.block); i * plan.block < scroll + w; i++) {
+    const slot = section(i, j.holiday);
     for (const transition of [false, true]) {
-      const { id, offset, width } = streetCast(i, transition, j.seed);
+      if (slot === null || (j.holiday && transition && slot % 6 === 3)) continue;
+      const { id, offset, width } = streetCast(slot, transition, j.seed);
       if (wet && ![4, 7, 8, 9].includes(id)) continue;
       const u = i * plan.block + offset - scroll;
       if (u < -100 || u > w + 100) continue;
@@ -547,7 +555,43 @@ export function herd(j: Journey, x: number, w: number, i: number, t: number) {
       c.translate(u, y - lift * 184 - pivot);
       if (key % 2) c.scale(-1, 1);
       c.rotate(lift * 0.14 * Math.sin(t * 2) + 0.014 * Math.sin(t + key));
-      j.cutout(id < 3 ? 'herd' : 'county', rect, 0, pivot, size);
+
+      const sheet = id < 3 ? 'herd' : 'county';
+      const image = j.art.get(sheet + '.png');
+      const phase = t + noise(key) * 17;
+      const h = (size * rect[3]) / rect[2];
+      // Animate the neck separately, leaving all four feet and the
+      // shadow fixed. The long-haired and grazing cows face right.
+      const left = id < 3;
+      const grazing = id === 0 || id === 5;
+      const nod = ramp((Math.sin(phase * 0.91) - 0.25) * 1.5) * (1 - lift);
+      if (!image || nod === 0) j.cutout(sheet, rect, 0, pivot, size);
+      else {
+        const split = [0.218, 0.3, 0.24, 0.784, 0.765, 0.775][id];
+        const joint = (split - 0.5) * size;
+        const jointY = pivot - h * (grazing ? 0.54 : 0.73);
+        const start = left ? split : 0,
+          end = left ? 1 : split;
+        const band = (l: number, r: number) =>
+          c.drawImage(
+            image,
+            rect[0] + rect[2] * l,
+            rect[1],
+            rect[2] * (r - l),
+            rect[3],
+            size * (l - 0.5),
+            pivot - h,
+            size * (r - l),
+            h,
+          );
+        band(start, end);
+        c.save();
+        c.translate(joint, jointY);
+        c.rotate(nod * (left ? 1 : -1) * (grazing ? 0.24 : -0.17));
+        c.translate(-joint, -jointY);
+        band(left ? 0 : split - 0.036, left ? split + 0.036 : 1);
+        c.restore();
+      }
       c.restore();
     }
   }
