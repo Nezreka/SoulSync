@@ -394,6 +394,7 @@ class AudiobookDatabase:
                 path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime INTEGER NOT NULL,
                 payload TEXT NOT NULL)""")
             self._apply_column_migrations(cursor)
+            self._apply_data_migrations(cursor)
             conn.commit()
             self._initialized = True
 
@@ -420,6 +421,42 @@ class AudiobookDatabase:
                     logger.info("Added %s.%s to the audiobook database", table, column)
             except sqlite3.Error as exc:
                 logger.warning("Audiobook column migration %s.%s failed: %s", table, column, exc)
+
+    def _apply_data_migrations(self, cursor: sqlite3.Cursor) -> None:
+        """One-time fixes to stored values, counted on PRAGMA user_version.
+
+        1: Apple results used to carry the storefront country ("USA", "GBR")
+           as their language. Audible never writes an uppercase three-letter
+           value, so a wishlist language that is one is a country; a library
+           book's stored catalogue match is cleared only when it came from
+           Apple. Both become "" (no language), which is what Apple reports.
+        """
+        try:
+            version = int(cursor.execute("PRAGMA user_version").fetchone()[0] or 0)
+        except sqlite3.Error:
+            return
+        if version >= 1:
+            return
+        try:
+            cursor.execute(
+                "UPDATE audiobook_wishlist SET language = '' "
+                "WHERE language GLOB '[A-Z][A-Z][A-Z]'"
+            )
+            # every json call sits behind json_valid in one CASE: SQLite may
+            # evaluate an AND in any order, and json_extract on a malformed
+            # value raises rather than returning null
+            cursor.execute(
+                "UPDATE audiobook_library "
+                "SET catalog_book = json_set(catalog_book, '$.language', '') "
+                "WHERE catalog_book LIKE '%apple%' AND CASE WHEN json_valid(catalog_book) "
+                "THEN json_extract(catalog_book, '$.source') = 'apple' "
+                "AND COALESCE(json_extract(catalog_book, '$.language'), '') != '' "
+                "ELSE 0 END"
+            )
+            cursor.execute("PRAGMA user_version = 1")
+        except sqlite3.Error as exc:
+            # json1 missing or a locked table: left for the next open
+            logger.warning("Audiobook data migration 1 failed: %s", exc)
 
     # ------------------------------------------------------------------
     # Wishlist

@@ -1,5 +1,5 @@
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import { PageHeader } from '@/components/page-header';
 import { EmptyState, Skeleton } from '@/components/primitives';
@@ -9,6 +9,7 @@ import type {
   AudiobookCategory,
   AudiobookHome,
   AudiobookItem,
+  AudiobookLanguageFacet,
   AudiobookSearchType,
   AudiobookSource,
 } from '../-audiobooks.types';
@@ -24,6 +25,8 @@ import { AudiobookCard } from './audiobook-card';
 import { useAudiobookContext } from './audiobook-context';
 import { AudiobookGenreNav } from './audiobook-genre-nav';
 import { AudiobookHero } from './audiobook-hero';
+import { matchesLanguage, recallLanguage, rememberLanguage } from './audiobook-language';
+import { AudiobookLanguageFilter } from './audiobook-language-filter';
 import { AudiobookPeopleRow } from './audiobook-people-row';
 import { AudiobookRail } from './audiobook-rail';
 import { AudiobookReviewModal } from './audiobook-review-modal';
@@ -76,6 +79,14 @@ export function AudiobooksBrowsePage() {
   const [results, setResults] = useState<AudiobookItem[]>([]);
   const [resultSource, setResultSource] = useState<AudiobookSource>('audible');
   const [searching, setSearching] = useState(false);
+  // remembered per profile, like a choice of shelf: a German listener should
+  // not have to pick German again on every search
+  const [language, setLanguage] = useState<string>(() => recallLanguage());
+  const [languages, setLanguages] = useState<AudiobookLanguageFacet[]>([]);
+  const [languageApplies, setLanguageApplies] = useState(true);
+  const [storefront, setStorefront] = useState('');
+  const [languageStorefronts, setLanguageStorefronts] = useState<string[]>([]);
+  const [complete, setComplete] = useState(true);
 
   // Keep the input in step when the URL changes underneath it (Back, a shared
   // link, clearing a search) without stomping on what the user is typing.
@@ -105,16 +116,43 @@ export function AudiobooksBrowsePage() {
     let cancelled = false;
     setSearching(true);
     void (async () => {
-      const { results: found, source } = await searchAudiobooks(activeQuery, searchType, 40);
+      const found = await searchAudiobooks(activeQuery, searchType, 40, language);
       if (cancelled) return;
-      setResults(found);
-      setResultSource(source);
+      setResults(found.results);
+      setResultSource(found.source);
+      setLanguages(found.languages);
+      setLanguageApplies(found.languageApplies);
+      setStorefront(found.storefront);
+      setLanguageStorefronts(found.languageStorefronts);
+      setComplete(found.complete);
       setSearching(false);
+      // Any paints from one page straight away; the counts for the whole
+      // window, the ones a language search would show, follow when they land
+      if (language || found.source !== 'audible') return;
+      const deep = await searchAudiobooks(activeQuery, searchType, 40, '', true);
+      if (cancelled || deep.source !== 'audible') return;
+      setLanguages(deep.languages);
+      setComplete(deep.complete);
     })();
     return () => {
       cancelled = true;
     };
-  }, [activeQuery, searchType]);
+  }, [activeQuery, searchType, language]);
+
+  const changeLanguage = useCallback((next: string) => {
+    setLanguage(next);
+    rememberLanguage(next);
+  }, []);
+
+  // the server already filtered; this keeps the grid honest while a new
+  // language's search is still on its way, and leaves Apple results alone
+  const shown = useMemo(
+    () =>
+      language && languageApplies
+        ? results.filter((book) => matchesLanguage(book.language_key, language))
+        : results,
+    [results, language, languageApplies],
+  );
 
   useEffect(() => {
     if (!activeGenre) {
@@ -268,12 +306,10 @@ export function AudiobooksBrowsePage() {
         <section className={styles.resultsSection}>
           <header className={styles.resultsHeader}>
             <h2 className={styles.railTitle}>
-              {searching
-                ? 'Searching…'
-                : `${results.length} result${results.length === 1 ? '' : 's'}`}
+              {searching ? 'Searching…' : `${shown.length} result${shown.length === 1 ? '' : 's'}`}
               <span className={styles.resultsQuery}> for “{activeQuery}”</span>
             </h2>
-            {resultSource === 'apple' && !searching && results.length > 0 && (
+            {resultSource === 'apple' && !searching && shown.length > 0 && (
               // Apple has no narrator, series or runtime. Saying so is better
               // than showing cards that look broken next to Audible ones.
               <span className={styles.sourceNote}>
@@ -282,9 +318,21 @@ export function AudiobooksBrowsePage() {
             )}
           </header>
 
-          {!searching && results.length > 0 && (
+          {!searching && (languages.length > 0 || language !== '') && (
+            <AudiobookLanguageFilter
+              languages={languages}
+              selected={language}
+              applies={languageApplies}
+              storefront={storefront}
+              languageStorefronts={languageStorefronts}
+              complete={complete}
+              onChange={changeLanguage}
+            />
+          )}
+
+          {!searching && shown.length > 0 && (
             <AudiobookPeopleRow
-              results={results}
+              results={shown}
               roles={
                 searchType === 'narrator'
                   ? ['narrator']
@@ -297,7 +345,29 @@ export function AudiobooksBrowsePage() {
 
           {searching ? (
             <SkeletonGrid />
-          ) : results.length === 0 ? (
+          ) : shown.length === 0 && !complete ? (
+            <EmptyState
+              className={styles.emptyState}
+              title="Couldn’t read the whole catalogue"
+              description="Audible didn’t answer every page of this search, so there may be books it couldn’t show. Try again in a minute."
+            >
+              {language && (
+                <button type="button" className="pgf-btn" onClick={() => changeLanguage('')}>
+                  Show every language
+                </button>
+              )}
+            </EmptyState>
+          ) : shown.length === 0 && language && languageApplies ? (
+            <EmptyState
+              className={styles.emptyState}
+              title="Nothing in this language"
+              description="None of these results are in the language you picked."
+            >
+              <button type="button" className="pgf-btn" onClick={() => changeLanguage('')}>
+                Show every language
+              </button>
+            </EmptyState>
+          ) : shown.length === 0 ? (
             <EmptyState
               className={styles.emptyState}
               title="Nothing matched"
@@ -309,7 +379,7 @@ export function AudiobooksBrowsePage() {
             />
           ) : (
             <div className={styles.grid}>
-              {results.map((book) => (
+              {shown.map((book) => (
                 <AudiobookCard book={book} key={`${book.source}-${book.asin}`} />
               ))}
             </div>
