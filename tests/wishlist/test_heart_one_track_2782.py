@@ -18,11 +18,11 @@ from core.downloads.status import build_batch_status_data
 from core.wishlist.processing import _run_wishlist_cycle, make_wishlist_batch_row
 
 
-def _row(key, name, album="Big Album"):
+def _row(key, name, album="Big Album", album_id="alb-1"):
     return {"spotify_track_id": key, "track_id": key, "id": 7, "name": name,
             "track_name": name, "artists": [{"name": "Singer"}],
             "spotify_data": {"name": name, "artists": [{"name": "Singer"}],
-                             "album": {"id": "alb-1", "name": album}},
+                             "album": {"id": album_id, "name": album}},
             "profile_id": 1}
 
 
@@ -71,6 +71,45 @@ def test_status_carries_the_rows_before_any_task_exists():
             tracks=[{**_row("trk-3::alb-1", "Hit Song"), "_original_index": 2}])
         data = build_batch_status_data("b1", batch, {}, SimpleNamespace())
         assert data["wishlist_rows"] == [{"key": "trk-3::alb-1", "index": 2}], phase
+
+
+def test_the_rows_stop_once_the_tasks_exist():
+    batch = make_wishlist_batch_row(
+        playlist_id="wishlist", playlist_name="Wishlist (Auto - Albums)",
+        track_count=1, max_concurrent=3, profile_id=1, phase="downloading",
+        tracks=[_row("trk-3::alb-1", "Hit Song")])
+    deps = SimpleNamespace(config_manager=SimpleNamespace(get=lambda *a, **k: 600))
+    assert "wishlist_rows" not in build_batch_status_data("b1", batch, {}, deps)
+
+
+def test_a_batch_shows_its_whole_runs_rows_like_the_merged_poll(monkeypatch):
+    from core.runtime_state import download_batches
+    runtime = _runtime()
+    album_tracks = [_row("trk-1::alb-1", "Song 1"), _row("trk-3::alb-1", "Hit Song")]
+    loner = _row("trk-9::alb-9", "Other Song", album="Other Album", album_id="alb-9")
+    for i, track in enumerate([*album_tracks, loner]):
+        track["_original_index"] = i
+    _run_wishlist_cycle(runtime, playlist_id="wishlist", cycle="albums",
+                        tracks=[*album_tracks, loner], run_id="run-1", auto_initiated=True)
+    for batch_id, batch in runtime.download_batches.items():
+        monkeypatch.setitem(download_batches, batch_id, batch)
+    residual = next(b for b in runtime.download_batches.values() if not b["is_album_download"])
+    data = build_batch_status_data("r", residual, {}, SimpleNamespace())
+    assert data["wishlist_rows"] == [{"key": "trk-1::alb-1", "index": 0},
+                                     {"key": "trk-3::alb-1", "index": 1},
+                                     {"key": "trk-9::alb-9", "index": 2}]
+
+
+def test_a_lone_hearted_songs_run_is_one_row(monkeypatch):
+    from core.runtime_state import download_batches
+    runtime = _runtime()
+    hearted = {**_row("trk-3::alb-1", "Hit Song"), "_original_index": 0}
+    _run_wishlist_cycle(runtime, playlist_id="wishlist", cycle="albums",
+                        tracks=[hearted], run_id="run-2", auto_initiated=True)
+    (batch_id, batch), = runtime.download_batches.items()
+    monkeypatch.setitem(download_batches, batch_id, batch)
+    assert build_batch_status_data(batch_id, batch, {}, SimpleNamespace())["wishlist_rows"] == [
+        {"key": "trk-3::alb-1", "index": 0}]
 
 
 def test_a_batch_without_rows_says_nothing():

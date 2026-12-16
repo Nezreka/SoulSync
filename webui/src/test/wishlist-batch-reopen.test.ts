@@ -80,6 +80,14 @@ describe('reopening a running wishlist batch', () => {
     expect(tracks?.map((t) => t.name)).toEqual(['…', 'Hit Song']);
   });
 
+  it('reads the wishlist as before when the batch names an empty list', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ phase: 'queued', wishlist_rows: [] }))),
+    );
+    expect(await load()('batch-7')).toBeNull();
+  });
+
   it('shows an empty batch when its rows have left the wishlist', async () => {
     const fetchMock = vi.fn(async (url: string) =>
       url === '/api/wishlist/tracks'

@@ -1399,11 +1399,12 @@ async function _wishlistBatchTracks(batchId) {
  * A batch with no tasks yet (queued, analysing, an album bundle downloading)
  * shows its own wishlist rows, each at its run index. The fallback below
  * loaded the whole wishlist instead and called it this batch: one hearted
- * song read as its album, every row "On Wishlist" (#2782). null only for a
- * server that does not say which rows a batch holds.
+ * song read as its album, every row "On Wishlist" (#2782). null when the
+ * server names no rows for it.
  */
 async function _wishlistBatchRows(rows) {
-    if (!Array.isArray(rows)) return null;
+    // no rows said (an older server, a batch of no run, an empty list) reads the wishlist as before
+    if (!Array.isArray(rows) || !rows.length) return null;
     const wanted = new Map();
     rows.forEach(row => {
         const i = Number(row && row.index);

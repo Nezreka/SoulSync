@@ -404,6 +404,25 @@ def _attach_live_detail(task_status: dict, task: dict, live_info: Optional[dict]
         task_status['live_detail'] = detail
 
 
+def _run_wishlist_rows(batch: dict) -> list:
+    """the wishlist rows of this batch's whole run, as the merged batch poll
+    shows the run: one window, every sibling's rows at their own indexes. a
+    batch of no run keeps its own"""
+    run_id = batch.get('wishlist_run_id')
+    batches = [batch]
+    if run_id:
+        batches += [other for other in list(download_batches.values())
+                    if other is not batch and other.get('wishlist_run_id') == run_id]
+    rows, seen = [], set()
+    for each in batches:
+        for row in each.get('wishlist_rows') or []:
+            mark = (row.get('key'), row.get('index'))
+            if mark not in seen:
+                seen.add(mark)
+                rows.append(dict(row))
+    return sorted(rows, key=lambda row: row.get('index') or 0)
+
+
 def build_batch_status_data(batch_id: str, batch: dict, live_transfers_lookup: dict, deps: StatusDeps) -> dict:
     """Build status payload for a single batch.
 
@@ -421,11 +440,11 @@ def build_batch_status_data(batch_id: str, batch: dict, live_transfers_lookup: d
     album_bundle = _build_album_bundle_status(batch)
     if album_bundle:
         response_data['album_bundle'] = album_bundle
-    if batch.get('wishlist_rows') is not None:
-        # the wishlist rows this batch holds, in every phase: before its tasks
-        # exist the download window showed the whole wishlist as this batch,
-        # every song "On Wishlist" (#2782)
-        response_data['wishlist_rows'] = list(batch.get('wishlist_rows') or [])
+    if batch.get('wishlist_rows') is not None \
+            and response_data["phase"] in ('queued', 'analysis', 'album_downloading'):
+        # the wishlist rows, until the tasks exist: the download window showed
+        # the whole wishlist as this batch, every song "On Wishlist" (#2782)
+        response_data['wishlist_rows'] = _run_wishlist_rows(batch)
 
     if response_data["phase"] in ('analysis', 'queued'):
         # Surface analysis_progress for both phases — ``queued`` rows
