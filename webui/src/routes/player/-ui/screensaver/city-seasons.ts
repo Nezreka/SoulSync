@@ -396,7 +396,7 @@ const winterStops: [number, number, number[]][] = [
 
 export function holidayDepth(x: number, w: number) {
   const offset = x + 2160 - w / 2;
-  return { woods: w / 2 + 0.61 * offset, square: w / 2 + 0.79 * offset };
+  return { woods: w / 2 + 0.46 * offset, square: w / 2 + 0.79 * offset };
 }
 
 // Project the woodland behind both the square and the adjoining districts.

@@ -25,6 +25,7 @@ import {
 import { expedition } from './expeditions';
 import { marquee, painting, snowScene, sparkle, winterCar } from './festive';
 import { SeasonalPaint, festiveRail } from './seasonal-paint';
+import { streetSecret, drawSecret } from './street-secrets';
 type Paint = string | CanvasGradient;
 const ink = '#100d29',
   gold = '#ffd58e',
@@ -416,14 +417,16 @@ export class Journey {
     c.restore();
     c.save();
     for (let j = 0; j < 2; j++) {
+      // Keep cloud travel independent of both ridgelines, even on weather updates.
       const gap = j ? 970 : 690;
-      for (let i = Math.floor((t * (4 + j * 4)) / gap) - 1; i <= (w + t * (4 + j * 4)) / gap; i++) {
+      const travel = t * (j ? 6.2 : 1.65) + 103 * j;
+      for (let i = Math.floor(travel / gap) - 1; i <= (w + travel) / gap; i++) {
         const img = this.art.get('cirrus.png');
         if (img) {
           const width = gap * (0.44 + hash(i + 37 * j) * 0.54);
           const flip = hash(i + 71 * j) > 0.5;
           c.save();
-          c.translate(i * gap - t * (4 + j * 4) + (flip ? width : 0), 78 + j * 130 + hash(i) * 140);
+          c.translate(i * gap - travel + (flip ? width : 0), 78 + j * 130 + hash(i + 47 * j) * 140);
           c.scale(flip ? -1 : 1, 0.78 + 0.42 * hash(i + 93));
           c.globalAlpha = Math.min(1, (j ? 0.36 : 0.12) + clouds * 0.52);
           c.drawImage(img, 0, 0, width, (width * img.height) / img.width);
@@ -617,6 +620,15 @@ export class Journey {
       this.approach(origin + block, w, -1, zone === 'beacon' ? 1 : 0);
     }
     this.road(w, scroll);
+    for (let i = first; i <= last; i++) {
+      const zone = district(i, h);
+      for (const approach of [false, true]) {
+        const secret = streetSecret(zone, i, this.seed, approach, h);
+        if (!secret) continue;
+        const u = i * spacing - scroll + secret.offset;
+        if (u >= -70 && u <= w + 70) drawSecret(this, secret.kind, u, t);
+      }
+    }
     neighbors(this, w, t, weather === 'rain' || weather === 'snow');
     const target = streetFind(w, t, this.seed, this.holiday);
     if (target.visible && this.art.has('curios.png')) {
@@ -1127,17 +1139,20 @@ export class Journey {
     if (left > w || edge < -170) return;
     const c = this.c;
     const span = (3550 + 160) / 6;
+    // Move the far town through the opening between the headlands.
+    // Repeat mirrored pairs, including negative indices on the return side.
+    const origin = w / 2 + (edge - block / 2 - w / 2) * 0.28;
     c.save();
     c.beginPath();
     c.rect(left, 460, edge + 160 - left, 275);
     c.clip();
     for (
-      let i = Math.max(0, Math.floor(-left / span));
-      left + i * span < Math.min(w, edge + 160);
+      let i = Math.floor((Math.max(0, left) - origin) / span);
+      origin + i * span < Math.min(w, edge + 160);
       i++
     ) {
       c.save();
-      c.translate(left + (i + (i % 2)) * span, 651);
+      c.translate(origin + (i + mod(i, 2)) * span, 651);
       if (i % 2) c.scale(-1, 1);
       const sourceWidth = image.width - 8;
       c.drawImage(image, 0, 236, sourceWidth, 268, 0, -91, span + 1, 92);
@@ -1161,7 +1176,7 @@ export class Journey {
   }
   // Only the projecting tips face open water. The roots tuck behind the
   // cabin slope, which shares their world anchor on both sides of the bay.
-  private inlet(origin: number, side: number, beacon: boolean) {
+  private inlet(origin: number, side: number, beacon: boolean, w: number) {
     const img = this.art.get('inlet.png');
     if (!img) return;
     const c = this.c;
@@ -1171,7 +1186,12 @@ export class Journey {
     const long = (side === 1) === beacon;
     for (const far of [true, false]) {
       const width = far ? (long ? 1950 : 1620) : long ? 1240 : 1030;
-      const left = far ? -545 : -620;
+      // Let the tips pass at different depths while the hidden roots
+      // stay beneath the headland. Reflections share the same transform.
+      const distance = (w / 2 - origin) * side - (far ? 900 : 420);
+      const left = far
+        ? -545 + 300 * Math.tanh(distance / 640)
+        : -620 + 142 * Math.tanh(distance / 720);
       const y = far ? 648 : 706;
       const height = width * (far ? 0.139 : 0.204);
       c.globalAlpha = 1;
@@ -1264,8 +1284,8 @@ export class Journey {
       festival(this, section(show, this.holiday) ?? show, t, w, false, true, show);
     c.restore();
     if (!beacon) this.waterfront(x + block, w);
-    if (x < w + edge && x > -1420) this.inlet(x, 1, beacon);
-    if (x + block > -edge && x + block < w + 1420) this.inlet(x + block, -1, beacon);
+    if (x < w + edge && x > -1740) this.inlet(x, 1, beacon, w);
+    if (x + block > -edge && x + block < w + 1740) this.inlet(x + block, -1, beacon, w);
     for (const side of [1, -1]) {
       const u = side === 1 ? x : x + block;
       if (u < -edge || u > w + edge) continue;
@@ -1281,7 +1301,7 @@ export class Journey {
       c.restore();
     }
     if (x > w || x + block < 0) return;
-    const a = x + 2160 + Math.max(-1160, Math.min(1160, (w / 2 - x - 2160) * 0.58));
+    const a = x + 2160 + 1160 * Math.tanh((w / 2 - x - 2160) / 2000);
     if (beacon) {
       const { depth, dx, y: v, targetX, targetY, opacity } = beaconSweep(t, this.seed);
       const b = a + dx;
@@ -1759,8 +1779,8 @@ export class Journey {
     const winter = this.holiday === 'christmas' && this.art.has('fest-coast.png');
     const grove = x + 3070;
     const hill = winter
-      ? grove + Math.max(-160, Math.min(160, (seconds - 54) * 5))
-      : x + 2460 + Math.max(-620, Math.min(620, (seconds - 42) * 14));
+      ? grove + 160 * Math.tanh((seconds - 54) / 32)
+      : x + 2460 + 620 * Math.tanh((seconds - 42) / 44);
     c.globalAlpha = 1;
     if (!painting(this, 'castle', hill, track - 155, 1390))
       this.cutout('railway', rail.castle, hill, track - 155, 1390);

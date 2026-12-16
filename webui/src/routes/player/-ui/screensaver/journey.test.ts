@@ -22,6 +22,7 @@ import {
   solarHour,
 } from './journey';
 import { BUILTIN_SCENES, playbackImages, playbackScene } from './scenes';
+import { streetSecret } from './street-secrets';
 
 it('keeps the wooded slope grounded on both sides of both crossings', () => {
   expect(plan.art).toContain('headland.png');
@@ -454,4 +455,49 @@ it('matches the two interior pasture edges while fading only the outer banks', (
   expect(middle[0]).toBeCloseTo(right[0]);
   expect(left[0]).toBeGreaterThan(middle[0]);
   expect(right[2]).toBeLessThan(middle[2]);
+});
+
+it('moves the far quay more slowly than the bridge over five seconds', () => {
+  const positions: number[] = [];
+  const c = {
+    save() {},
+    restore() {},
+    beginPath() {},
+    rect() {},
+    clip() {},
+    scale() {},
+    drawImage() {},
+    ellipse() {},
+    fill() {},
+    translate(x: number) {
+      positions.push(x);
+    },
+  } as unknown as CanvasRenderingContext2D;
+  const world = new Journey(c, new Map([['quay.png', new Image()]]), 4);
+  const at = (edge: number) => {
+    positions.length = 0;
+    world['waterfront'](edge, 1920);
+    return positions.find((x) => x > 700 && x < 1100)!;
+  };
+  expect(at(3120) - at(3120 - 5 * plan.speed)).toBeCloseTo(5 * plan.speed * 0.28);
+});
+it('rolls optional street props once per site, away from the route boundaries', () => {
+  const kinds = new Set<string>();
+  for (const [i, zone] of [...plan.route, 'holiday'].entries()) {
+    for (const approach of [false, true]) {
+      let count = 0;
+      for (let seed = 0; seed < 64; seed++) {
+        const item = streetSecret(zone, i, seed, approach, 'christmas');
+        expect(item).toEqual(streetSecret(zone, i, seed, approach, 'christmas'));
+        if (!item) continue;
+        count++;
+        kinds.add(item.kind);
+        expect(item.offset).toBeGreaterThan(approach ? plan.block - plan.buffer : 0);
+        expect(item.offset).toBeLessThan(approach ? plan.block : plan.block - plan.buffer);
+      }
+      expect(count).toBeGreaterThan(0);
+      expect(count).toBeLessThan(64);
+    }
+  }
+  expect(kinds.size).toBe(6);
 });

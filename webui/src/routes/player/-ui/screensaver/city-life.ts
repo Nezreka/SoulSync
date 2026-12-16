@@ -201,6 +201,9 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
     plan.buffer + 95,
     949,
   );
+  // Shelter belts behind the transition landmarks, bounded so the
+  // foliage stays under cover at the ends of each connecting panel.
+  const drift = 175 * Math.tanh((w / 2 - x - plan.buffer / 2) / 750);
   switch (id) {
     case 0: // Brownstones give way to porches around the village bandstand.
       j.cutout('terraces', plan.terraces[0], 1080, 946, 2250);
@@ -212,7 +215,7 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       walkers(117, i);
       break;
     case 1: // Playground, dunes, then the lighthouse approach.
-      j.cutout('greenways', plan.greenways[1], 758, 944, 1740);
+      j.cutout('greenways', plan.greenways[1], 758 + drift, 944, 1740);
       j.cutout('waysides', plan.waysides[0], 503, 949, 1090);
       j.cutout('landings', plan.landings[0], 1515, 948, 1190);
       j.cutout('promenade', plan.promenade[1], 949, 949, 159);
@@ -227,7 +230,7 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
     case 2: // Creek and fruit stand below the first orchard.
       j.cutout('landings', plan.landings[1], 1510, 960, 1480);
       j.cutout('verges', [625, 710, 629, 486], 806, 952, 505);
-      j.cutout('greenways', plan.greenways[1], 650, 950, 1550);
+      j.cutout('greenways', plan.greenways[1], 650 + drift, 950, 1550);
       ripple(825, 925, 95);
       j.cutout('waysides', plan.waysides[1], 1548, 948, 1030);
       if (j.holiday === 'christmas' && j.art.has('snowbank.png')) {
@@ -251,7 +254,7 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       else smoke(1748, 493);
       break;
     case 3: // Passengers wait as the yard signal changes.
-      j.cutout('greenways', plan.greenways[1], 1060, 955, 2460);
+      j.cutout('greenways', plan.greenways[1], 1060 + drift, 955, 2460);
       j.cutout('verges', [625, 710, 629, 486], 1095, 952, 698);
       j.cutout('landings', plan.landings[2], 1620, 949, 1240);
       j.cutout('waysides', plan.waysides[2], 569, 950, 1180);
@@ -264,7 +267,7 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       ripple(2050, 926, 102);
       break;
     case 4: // Wharf at the end of the freight line.
-      j.cutout('greenways', plan.greenways[1], 562, 954, 1450);
+      j.cutout('greenways', plan.greenways[1], 562 + drift, 954, 1450);
       j.cutout('verges', [625, 710, 629, 486], 124, 951, 501);
       j.cutout('waysides', plan.waysides[3], 442, 948, 936);
       j.cutout('landings', plan.landings[3], 1500, 947, 1280);
