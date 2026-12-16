@@ -1,12 +1,17 @@
 # SoulSync WebUI Dockerfile
 # Multi-architecture support for AMD64 and ARM64
 
-FROM --platform=$BUILDPLATFORM node:24-slim AS webui-builder
+# webui's packages alone, so the Soul City bake below takes its node_modules
+# from right after npm ci, not after the build (a webui change doesn't wait on
+# or rebuild the bake)
+FROM --platform=$BUILDPLATFORM node:24-slim AS webui-deps
 
 WORKDIR /app/webui
 
 COPY webui/package.json webui/package-lock.json ./
 RUN npm ci
+
+FROM webui-deps AS webui-builder
 
 COPY webui/ ./
 RUN npm run build
@@ -20,7 +25,7 @@ RUN npm run build
 # Docker users never download it.
 FROM --platform=$BUILDPLATFORM mcr.microsoft.com/playwright:v1.59.1-jammy AS roku-city-bake
 WORKDIR /src
-COPY --from=webui-builder /app/webui/node_modules webui/node_modules
+COPY --from=webui-deps /app/webui/node_modules webui/node_modules
 COPY webui/src/routes/player/-ui/screensaver/ webui/src/routes/player/-ui/screensaver/
 COPY webui/static/screensaver/ webui/static/screensaver/
 COPY scripts/screensaver_pack/ scripts/screensaver_pack/

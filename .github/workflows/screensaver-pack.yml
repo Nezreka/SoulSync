@@ -4,10 +4,11 @@
 # tagged by the pack version, a hash of everything the pack is made from (the
 # renderer, its art, the bake), so the city is only baked again when it
 # changes, and a server only ever downloads the pack built from its own
-# source. Docker images build the same pack in (Dockerfile roku-city-*).
+# source. Docker images build the same pack in (Dockerfile roku-city-*), in
+# the same images as the bake and pack jobs here, so both packs match.
 #
 # On a feature branch it bakes and uploads the pack as a workflow artifact
-# only; dev and main publish the release.
+# only; dev and main publish the release. Only the publish job can write.
 name: Soul City pack (TV apps)
 
 on:
@@ -21,83 +22,166 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: screensaver-pack-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  pack:
-    # playwright 1.59 has no chromium for ubuntu-latest (26.04); keep a
-    # release it supports, in step with @playwright/test in webui/package.json
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
+  version:
+    if: github.repository == 'Nezreka/SoulSync'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+      done: ${{ steps.have.outputs.done }}
     steps:
       - uses: actions/checkout@v6
-
-      - uses: actions/setup-python@v6
         with:
-          python-version: "3.11"
+          persist-credentials: false
 
       - name: Pack version
         id: v
         run: |
-          v=$(python -c "import importlib.util as u; s=u.spec_from_file_location('rp','core/screensaver/roku_pack.py'); m=u.module_from_spec(s); s.loader.exec_module(m); print(m.source_fingerprint())")
+          v=$(python3 -c "import importlib.util as u; s=u.spec_from_file_location('rp','core/screensaver/roku_pack.py'); m=u.module_from_spec(s); s.loader.exec_module(m); print(m.source_fingerprint())")
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "tag=roku-city-$v" >> "$GITHUB_OUTPUT"
           echo "pack version: $v"
 
+      # done = a published (not draft) release that holds both files. a draft
+      # or a release missing a file is finished by the publish job
       - name: Already published?
         id: have
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.v.outputs.tag }}
         run: |
-          if gh release view "${{ steps.v.outputs.tag }}" --repo "${{ github.repository }}" > /dev/null 2>&1; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-          fi
+          n=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
+                --jq 'if .isDraft then 0 else ([.assets[].name] | map(select(. == "soulsync-roku-city.zip" or . == "soulsync-roku-city.json")) | length) end' 2>/dev/null || echo 0)
+          if [ "$n" = "2" ]; then echo "done=true" >> "$GITHUB_OUTPUT"; else echo "done=false" >> "$GITHUB_OUTPUT"; fi
+          echo "published with both files: $n of 2"
 
-      - uses: actions/setup-node@v6
-        if: steps.have.outputs.exists != 'true'
+  bake:
+    needs: version
+    if: needs.version.outputs.done != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # the Dockerfile's roku-city-bake image: its chromium draws the city, so
+    # CI and Docker draw the same one. keep the tag in step with
+    # @playwright/test in webui/package.json (tests/test_playwright_versions_agree.py)
+    container:
+      image: mcr.microsoft.com/playwright:v1.59.1-jammy
+      options: --ipc=host
+    steps:
+      - uses: actions/checkout@v6
         with:
-          # Matches the Dockerfile's node:24-slim webui-builder stage
-          node-version: 24
-          cache: npm
-          cache-dependency-path: webui/package-lock.json
+          persist-credentials: false
 
       - name: Install the renderer's tools
-        if: steps.have.outputs.exists != 'true'
-        run: |
-          (cd webui && npm ci && npx playwright install --with-deps chromium)
-          python -m pip install --upgrade pip
-          python -m pip install Pillow==12.2.0 numpy==2.2.6
+        working-directory: webui
+        run: npm ci
 
       - name: Bake the street
-        if: steps.have.outputs.exists != 'true'
-        run: node scripts/screensaver_pack/bake_world.mjs "$GITHUB_WORKSPACE" "$RUNNER_TEMP/bake"
+        run: node scripts/screensaver_pack/bake_world.mjs "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/_bake"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: roku-city-bake
+          path: _bake/raw
+          retention-days: 1
+
+  pack:
+    needs: [version, bake]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # the Dockerfile's roku-city-pack image and pins
+    container:
+      image: python:3.11-slim
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install the packer's tools
+        run: pip install --no-cache-dir Pillow==12.2.0 numpy==2.2.6
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: roku-city-bake
+          path: _bake/raw
 
       - name: Pack it
-        if: steps.have.outputs.exists != 'true'
-        run: python scripts/screensaver_pack/pack.py "$GITHUB_WORKSPACE" "$RUNNER_TEMP/bake" "$RUNNER_TEMP/pack" --release "$RUNNER_TEMP/release"
+        env:
+          WANT: ${{ needs.version.outputs.version }}
+        run: |
+          python scripts/screensaver_pack/pack.py "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/_bake" "$GITHUB_WORKSPACE/_pack" --release "$GITHUB_WORKSPACE/_release"
+          python -c "import json,sys; v=json.load(open('_release/soulsync-roku-city.json'))['version']; sys.exit(0 if v == '$WANT' else 'pack version ' + v + ' != $WANT')"
 
-      - name: Upload the pack
-        if: steps.have.outputs.exists != 'true'
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.v.outputs.tag }}
-          path: ${{ runner.temp }}/release
+          name: ${{ needs.version.outputs.tag }}
+          path: _release
           retention-days: 30
 
+  publish:
+    needs: [version, pack]
+    if: github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    # one publisher per pack version, whichever branch pushed it
+    concurrency:
+      group: screensaver-pack-publish-${{ needs.version.outputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.version.outputs.tag }}
+          path: release
+
+      # idempotent: a missing release is made as a draft, filled, checked and
+      # only then published; a draft left by a cut-off run, or a published one
+      # missing a file, is filled and checked the same way. a re-run on a
+      # complete release changes nothing
       - name: Publish the release
-        if: steps.have.outputs.exists != 'true' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          V: ${{ needs.version.outputs.version }}
         run: |
-          cd "$RUNNER_TEMP/release"
-          sum=$(sha256sum soulsync-roku-city.zip | cut -d' ' -f1)
-          gh release create "${{ steps.v.outputs.tag }}" soulsync-roku-city.zip soulsync-roku-city.json \
-            --repo "${{ github.repository }}" --prerelease --target "${{ github.sha }}" \
-            --title "Soul City pack ${{ steps.v.outputs.version }}" \
-            --notes "Soul City's art for the TV apps (Roku, Shield), pack version ${{ steps.v.outputs.version }}, built from commit ${{ github.sha }}. A SoulSync server installed from source downloads it the first time an app asks; Docker images have it built in. soulsync-roku-city.json is its manifest: every file's sha256 and the zip's ($sum)."
+          set -euo pipefail
+          R=(--repo "$GITHUB_REPOSITORY")
+          cd release
+          state=$(gh release view "$TAG" "${R[@]}" --json isDraft --jq 'if .isDraft then "draft" else "published" end' 2>/dev/null || echo missing)
+          echo "release $TAG: $state"
+          if [ "$state" = missing ]; then
+            sum=$(sha256sum soulsync-roku-city.zip | cut -d' ' -f1)
+            gh release create "$TAG" "${R[@]}" --draft --prerelease --target "$GITHUB_SHA" \
+              --title "Soul City pack $V" \
+              --notes "Soul City's art for the TV apps (Roku, Shield), pack version $V, built from commit $GITHUB_SHA. A SoulSync server installed from source downloads it the first time an app asks; Docker images have it built in. soulsync-roku-city.json is its manifest: every file's sha256 and the zip's ($sum)."
+            state=draft
+          fi
+          have=$(gh release view "$TAG" "${R[@]}" --json assets --jq '[.assets[].name] | join(" ")')
+          case " $have " in
+            *" soulsync-roku-city.zip "*" soulsync-roku-city.json "*|*" soulsync-roku-city.json "*" soulsync-roku-city.zip "*) ;;
+            *) gh release upload "$TAG" "${R[@]}" --clobber soulsync-roku-city.zip soulsync-roku-city.json ;;
+          esac
+          # check what's on the release, not what was sent: the json names
+          # this version and the zip matches the json's sha256
+          mkdir -p ../check
+          gh release download "$TAG" "${R[@]}" -D ../check --clobber -p soulsync-roku-city.zip -p soulsync-roku-city.json
+          python3 - "$V" ../check <<'PY'
+          import hashlib, json, sys
+          v, d = sys.argv[1], sys.argv[2]
+          man = json.load(open(f"{d}/soulsync-roku-city.json"))
+          h = hashlib.sha256(open(f"{d}/soulsync-roku-city.zip", "rb").read()).hexdigest()
+          assert man["version"] == v, f"release json is for {man['version']}, not {v}"
+          assert man["zip"]["sha256"] == h, "release zip doesn't match its json"
+          print("release checks out:", v, h)
+          PY
+          if [ "$state" = draft ]; then
+            gh release edit "$TAG" "${R[@]}" --draft=false --prerelease
+          fi
