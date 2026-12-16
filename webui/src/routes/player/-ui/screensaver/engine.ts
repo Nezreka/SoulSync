@@ -10,7 +10,8 @@ import type { SaverWeather, LocalWeather } from './weather';
 
 import { cockpit } from './cockpit';
 import { trenchShadow } from './expeditions';
-import { Journey, solarHour, type Banner } from './journey';
+import { DENSITY_STEPS, FramePacer, type FrameProbe } from './frame-stats';
+import { bake, Journey, release, solarHour, type Baked, type Banner } from './journey';
 import {
   MAX_SCENE_DIM,
   SCENE_HEIGHT,
@@ -2496,7 +2497,7 @@ export function splitRingedPlanet(img: HTMLImageElement): RingParts {
   return { disc, ring, front, shadow };
 }
 
-const DPR_CAP = 1.5;
+const DPR_CAP = DENSITY_STEPS[0];
 
 export class SceneRenderer {
   private journey?: Journey;
@@ -2557,6 +2558,10 @@ export class SceneRenderer {
   /** a fog bank woven between the far and mid planes (windy city) */
   private fogBank: MistBand[] = [];
   private fireworkWait = 2;
+  /** the ?ssfps=1 readout's probe; null (the default) costs nothing */
+  probe: FrameProbe | null = null;
+  /** the cadence and the density ladder (frame-stats.ts) */
+  readonly pacer = new FramePacer(() => this.resize());
   private onVisibility = () => {
     if (document.hidden) this.pause();
     else if (this.running) this.resume();
@@ -2569,6 +2574,7 @@ export class SceneRenderer {
   setScene(scene: SceneDef, images: Map<string, HTMLImageElement>, seed = 7) {
     this.scene = scene;
     if (this.ctx) this.journey = new Journey(this.ctx, images, seed);
+    if (this.journey) this.journey.probe = this.probe;
     const rand = seededRandom(seed * 1000 + scene.id.length * 131);
     this.rand = rand;
     this.streetOffset = 0;
@@ -3308,7 +3314,7 @@ export class SceneRenderer {
   resize() {
     const { clientWidth: w, clientHeight: h } = this.canvas;
     if (!w || !h) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, DPR_CAP);
+    const dpr = Math.min(window.devicePixelRatio || 1, DPR_CAP, this.pacer.density);
     this.canvas.width = Math.round(w * dpr);
     this.canvas.height = Math.round(h * dpr);
   }
@@ -3321,12 +3327,25 @@ export class SceneRenderer {
 
   private loop = (now: number) => {
     if (!this.running) return;
-    const dt = Math.min(0.05, (now - this.last) / 1000);
-    this.last = now;
-    this.step(dt);
-    this.draw();
+    // a slow device draws every other vsync: an even 30 reads smoother
+    // than frames that land 16, 33 and 50 ms apart. the motion is
+    // driven by the real time between drawn frames either way
+    if (this.pacer.shouldDraw(now)) {
+      const dt = Math.min(0.05, (now - this.last) / 1000);
+      this.last = now;
+      this.step(dt);
+      const t0 = performance.now();
+      this.draw();
+      this.pacer.drew(performance.now() - t0);
+    }
     this.raf = requestAnimationFrame(this.loop);
   };
+
+  /** turn the ?ssfps=1 section probe on (or off with null) */
+  setProbe(probe: FrameProbe | null) {
+    this.probe = probe;
+    if (this.journey) this.journey.probe = probe;
+  }
 
   /** one still frame, for reduced motion */
   renderStill() {
@@ -3348,6 +3367,7 @@ export class SceneRenderer {
     if (!this.scene) return;
     cancelAnimationFrame(this.raf);
     this.last = performance.now();
+    this.pacer.reset(this.last);
     this.raf = requestAnimationFrame(this.loop);
   }
 
@@ -3576,14 +3596,17 @@ export class SceneRenderer {
     const H = this.canvas.height;
     const scale = H / SCENE_HEIGHT;
     const sceneW = W / scale;
+    const probe = this.probe;
+    probe?.begin();
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
 
     ctx.globalAlpha = 1;
-    ctx.fillStyle = scene.background;
-    ctx.fillRect(0, 0, sceneW, SCENE_HEIGHT);
     if (scene.id === 'voyage' && this.journey) {
+      ctx.fillStyle = scene.background;
+      ctx.fillRect(0, 0, sceneW, SCENE_HEIGHT);
       cockpit(this.journey, sceneW, this.time, !!scene.clock);
       ctx.setTransform(1, 0, 0, 1, 0, 0);
+      probe?.end();
       return;
     }
     const now = new Date();
@@ -3596,15 +3619,10 @@ export class SceneRenderer {
         to: mixHex(sky.to, '#59616f', 0.35),
       };
     }
-    if (sky) {
-      const g = ctx.createLinearGradient(0, 0, 0, SCENE_HEIGHT);
-      g.addColorStop(0, sky.from);
-      g.addColorStop(1, sky.to);
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, sceneW, SCENE_HEIGHT);
-    }
+    this.drawBackdrop(ctx, scene.background, sky, sceneW);
 
     this.drawStars(ctx, sceneW);
+    probe?.mark('stars');
     if (scene.id === 'city' && this.journey && !scene.layers.length) {
       this.journey.title = this.marquee;
       this.journey.banners = this.banners;
@@ -3691,9 +3709,61 @@ export class SceneRenderer {
     if (this.dimples.length) this.drawDimples(ctx, sceneW);
     if (this.snow.length) this.drawSnow(ctx);
     if (this.fireworks.length) this.drawFireworks(ctx);
+    probe?.mark('layers + weather');
     this.journey?.find(scene.id, sceneW, this.time);
     if (scene.clock) this.drawClock(ctx, sceneW);
+    probe?.mark('find + clock');
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    probe?.end();
+  }
+
+  /**
+   * the scene's background and its sky gradient, both opaque and both
+   * still between hours: painted once into a canvas the size of this
+   * one and blitted, repainted when the canvas or the sky's colours
+   * change (a resize, a new scene, dawn and dusk easing the colours).
+   * the blit is the same pixels the two fills made.
+   */
+  private backdrop: { key: string; image: Baked } | null = null;
+  private drawBackdrop(
+    ctx: CanvasRenderingContext2D,
+    background: string,
+    sky: { from: string; to: string } | undefined,
+    sceneW: number,
+  ) {
+    const paint = (c: CanvasRenderingContext2D) => {
+      c.fillStyle = background;
+      c.fillRect(0, 0, sceneW, SCENE_HEIGHT);
+      if (sky) {
+        const g = c.createLinearGradient(0, 0, 0, SCENE_HEIGHT);
+        g.addColorStop(0, sky.from);
+        g.addColorStop(1, sky.to);
+        c.fillStyle = g;
+        c.fillRect(0, 0, sceneW, SCENE_HEIGHT);
+      }
+    };
+    if (!sky) {
+      paint(ctx);
+      return;
+    }
+    const { width: W, height: H } = this.canvas;
+    const key = `${W}|${H}|${background}|${sky.from}|${sky.to}`;
+    if (this.backdrop?.key !== key) {
+      const image = bake(W, H, (c) => {
+        c.setTransform(H / SCENE_HEIGHT, 0, 0, H / SCENE_HEIGHT, 0, 0);
+        paint(c);
+      });
+      if (!image) {
+        paint(ctx);
+        return;
+      }
+      release(this.backdrop?.image);
+      this.backdrop = { key, image };
+    }
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.backdrop.image, 0, 0);
+    ctx.restore();
   }
 
   /**
@@ -5600,12 +5670,20 @@ export class SceneRenderer {
     ctx.globalAlpha = alpha;
   }
 
+  /** the clock's text, formatted once a minute instead of every frame */
+  private clockText = '';
+  private clockMinute = NaN;
   private drawClock(ctx: CanvasRenderingContext2D, sceneW: number) {
     const now = new Date();
-    const text = now.toLocaleTimeString([], {
-      hour: 'numeric',
-      minute: '2-digit',
-    });
+    const minute = now.getHours() * 60 + now.getMinutes();
+    if (minute !== this.clockMinute) {
+      this.clockMinute = minute;
+      this.clockText = now.toLocaleTimeString([], {
+        hour: 'numeric',
+        minute: '2-digit',
+      });
+    }
+    const text = this.clockText;
     ctx.globalAlpha = 0.55;
     ctx.fillStyle = '#ffffff';
     ctx.font = '300 44px system-ui, sans-serif';
