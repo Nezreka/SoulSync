@@ -1114,6 +1114,9 @@ def ensure_started(force: bool = False) -> bool:
     ``force`` skips that check and is what a grab passes: the download that just
     started is the thing to watch, and it exists before the next boot.
     """
+    from core import sides
+    if sides.is_off("audiobooks"):   # the audiobook side is off (#2783)
+        return False
     if not force:
         from core.audiobook_database import subsystem_in_use
         if not subsystem_in_use():

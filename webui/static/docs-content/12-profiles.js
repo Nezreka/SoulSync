@@ -555,7 +555,7 @@ Each switch saves right away. What's off leaves the sidebar, its dashboard card 
 
 Search, Library, Watchlist, Wishlist, Downloads and Settings are always there, on the music side and the video side.
 
-This is a preference, not access. Hidden parts keep running (scans, automations, new episodes), and a link to a hidden page still opens, with a note at the top and a **Show it** button to put it back. To stop someone from using a part at all, turn it off in their permissions (see [What each permission does](#docs/prof-permissions)). Customize only offers parts a person can use.
+This is a preference, not access. Hidden parts keep running (scans, automations, new episodes) until a side is turned off for the whole server (below), and a link to a hidden page still opens, with a note at the top and a **Show it** button to put it back. To stop someone from using a part at all, turn it off in their permissions (see [What each permission does](#docs/prof-permissions)). Customize only offers parts a person can use.
 
 ## Setting it for others
 
@@ -567,7 +567,24 @@ With **Let them change it** on, they can change what shows in **Customize**, and
 
 A profile that can only use the video side can't hide it, since it would have nothing left.
 
-Once **every** profile has Podcasts, Audiobooks or Movies & TV hidden, an admin sees **Also pause its background jobs** under it. Paused, its scheduled checks and downloads stop. For Movies & TV that is all of the video side's background work: no video library scans (not even of a Plex or Jellyfin you connected for music), no preview thumbnails, no skip markers, no video enrichment or AI subtitles, and none of the video automations. If anyone turns the part back on, they start again by themselves. **Run now** on the Automations page always works. Setup pauses what you didn't pick it for: answer music only and the video side stays still.
+## Turning a side off for the whole server
+
+SoulSync stays one app, and a side you don't use doesn't load at all. Once **every** profile has Movies & TV, Audiobooks, Podcasts or Games hidden, an admin sees **Turn it off for the whole server** under it. On, that side is off: none of its workers start, not at boot and not later. For Movies & TV that is the video download monitor, the import folder and folder watch, library repair, skip markers, preview thumbnails and chapter pictures, subtitles, video enrichment, the seerr request loop and every video automation, and no scans of a Plex or Jellyfin you connected for music. For Games it is the games download monitor and the games automations; for Audiobooks the audiobook download monitor and the ReadMeABook poller. Their code isn't even loaded.
+
+Its pages and links still open read only, so nothing breaks: counts on the dashboard and the apps' shelves just come back empty. Anything that would start work on it (a scan, a grab, a setting saved) answers that the side is off. Health says so once instead of checking its folders.
+
+Show it again for anyone, or switch **Turn it off for the whole server** back off, and it starts within seconds, no restart. Setup turns off what you didn't pick it for: answer music only and the video side stays still. Apps can ask which sides run at \`GET /api/sides\`.
+
+## Free up space
+
+A side that's off still keeps what it built on disk. Under it, an admin gets **Free up space**: it lists what the side takes up, with sizes, and removes the ones you tick after a confirm.
+
+- **Movies & TV**: chapter pictures and the preview thumbnails in SoulSync's own folder (thumbnails saved beside your video files stay, Jellyfin reads those too), and, only when you tick it, the video library database: the library, skip markers, video settings, wishlist and requests.
+- **Games**: the games database and downloaded box art. Your ROMs and save files stay.
+- **Audiobooks**: the audiobook database. Your book files stay.
+- **Podcasts**: nothing to free. Subscriptions live in the music database and the episodes are your files.
+
+A database is only removed after a verified backup, in your backup folder; if the backup fails nothing is removed. Your movies, shows, books and games are never touched. To get it back, turn the side back on and rescan, or restore the backup (Movies & TV: **Settings > Backups** on the video side; Games and Audiobooks: swap the backup file in with SoulSync stopped). Scheduled video backups keep the newest few, so restore an old one before too many new ones are made.
 
 First-run setup asks what SoulSync is for and starts you off with the rest hidden. A music-only install, for example, starts without podcasts, audiobooks and the video side. Profiles that existed before see a one-time card above **Customize** until they pick something (**Keep everything** counts).
 `

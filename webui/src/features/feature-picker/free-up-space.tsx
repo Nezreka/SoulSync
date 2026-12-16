@@ -1,0 +1,195 @@
+/**
+ * Free up space (#2783). Under a side that's off for the whole server, an
+ * admin can remove what it built: its pictures, and (ticked on purpose) its
+ * database, after a verified backup. Never the media itself. The list and
+ * the sizes are the server's (core/sides_space.py); this asks with the
+ * SoulSync confirm before anything goes.
+ */
+
+import { useState } from 'react';
+
+import styles from './feature-picker.module.css';
+
+type SpaceItem = {
+  id: string;
+  label: string;
+  detail: string;
+  bytes: number;
+  kind: 'cache' | 'database';
+  default: boolean;
+};
+
+type SpacePlan = { items: SpaceItem[]; note: string; total_bytes: number };
+
+type FreeResult = {
+  success?: boolean;
+  error?: string;
+  freed_bytes?: number;
+  backups?: string[];
+  errors?: { id: string; error: string }[];
+};
+
+type ConfirmFn = (opts: {
+  title: string;
+  message: string;
+  confirmText: string;
+  cancelText?: string;
+  destructive?: boolean;
+}) => Promise<boolean>;
+
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i += 1;
+  }
+  return `${v >= 10 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+}
+
+async function ask(opts: Parameters<ConfirmFn>[0]): Promise<boolean> {
+  const confirm = (window as { showConfirmDialog?: ConfirmFn }).showConfirmDialog;
+  if (typeof confirm === 'function') return confirm(opts);
+  return window.confirm(`${opts.title}\n\n${opts.message}`);
+}
+
+export function FreeUpSpace({ side, label }: { side: string; label: string }) {
+  const [plan, setPlan] = useState<SpacePlan | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+
+  const load = async () => {
+    setMessage('');
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/sides/${side}/space`, {
+        headers: { Accept: 'application/json' },
+      });
+      const body = (await res.json().catch(() => null)) as
+        | (SpacePlan & { success?: boolean })
+        | null;
+      if (!res.ok || !body?.success) throw new Error('load');
+      setPlan(body);
+      setPicked(body.items.filter((i) => i.default).map((i) => i.id));
+    } catch {
+      setMessage("Couldn't see what it takes up. Try again in a moment.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const free = async () => {
+    if (!plan) return;
+    const items = plan.items.filter((i) => picked.includes(i.id));
+    if (!items.length) return;
+    const total = items.reduce((n, i) => n + i.bytes, 0);
+    const db = items.some((i) => i.kind === 'database');
+    const ok = await ask({
+      title: `Free up ${formatBytes(total)} from ${label}?`,
+      message:
+        `This removes ${items.map((i) => i.label.toLowerCase()).join(', ')}. ` +
+        (db ? 'A backup of the database is made first, and nothing is removed if it fails. ' : '') +
+        'Your own files are never touched. Turning it back on starts it fresh: rescan to get the library back' +
+        (db ? ', or restore the backup.' : '.'),
+      confirmText: 'Free up space',
+      cancelText: 'Keep it',
+      destructive: true,
+    });
+    if (!ok) return;
+    setBusy(true);
+    setMessage('');
+    try {
+      const res = await fetch(`/api/sides/${side}/space`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ items: items.map((i) => i.id) }),
+      });
+      const body = (await res.json().catch(() => null)) as FreeResult | null;
+      if (!body) throw new Error('free');
+      if (body.error && !body.freed_bytes) {
+        setMessage(body.error);
+        return;
+      }
+      const parts = [`Freed ${formatBytes(body.freed_bytes ?? 0)}.`];
+      if (body.backups?.length) parts.push(`Backup kept: ${body.backups.join(', ')}.`);
+      for (const e of body.errors ?? []) parts.push(e.error);
+      setMessage(parts.join(' '));
+      setPlan(null);
+    } catch {
+      setMessage("That didn't work. Check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!plan) {
+    return (
+      <div className={styles.space}>
+        <button type="button" className={styles.reset} onClick={() => void load()} disabled={busy}>
+          Free up space
+        </button>
+        {message ? (
+          <span className={styles.rowDesc} role="status">
+            {message}
+          </span>
+        ) : null}
+      </div>
+    );
+  }
+
+  if (!plan.items.length) {
+    return (
+      <p className={styles.subNote} role="status">
+        {plan.note || 'Nothing left to free.'}
+      </p>
+    );
+  }
+
+  return (
+    <div className={styles.space} role="group" aria-label={`Free up space from ${label}`}>
+      {plan.items.map((item) => (
+        <label key={item.id} className={styles.spaceItem}>
+          <input
+            type="checkbox"
+            checked={picked.includes(item.id)}
+            onChange={(e) =>
+              setPicked((now) =>
+                e.target.checked ? [...now, item.id] : now.filter((x) => x !== item.id),
+              )
+            }
+          />
+          <span className={styles.subText}>
+            {item.label} <span className={styles.spaceSize}>{formatBytes(item.bytes)}</span>
+            <span className={styles.rowDesc}>{item.detail}</span>
+          </span>
+        </label>
+      ))}
+      <div className={styles.spaceActions}>
+        <button
+          type="button"
+          className={styles.reset}
+          onClick={() => setPlan(null)}
+          disabled={busy}
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          className={styles.reset}
+          onClick={() => void free()}
+          disabled={busy || !picked.length}
+        >
+          Remove
+        </button>
+      </div>
+      {message ? (
+        <span className={styles.rowDesc} role="status">
+          {message}
+        </span>
+      ) : null}
+    </div>
+  );
+}

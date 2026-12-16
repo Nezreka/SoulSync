@@ -221,7 +221,8 @@ def test_only_an_admin_sees_or_sets_the_background_pause(db):
     assert r.status_code == 403
 
     body = ca.get('/api/profiles/me/features').get_json()
-    assert set(body['background']) == {'podcasts', 'audiobooks', 'video'}   # video too since #2523
+    # video too since #2523, games since #2783
+    assert set(body['background']) == {'podcasts', 'audiobooks', 'video', 'games'}
     r = ca.post('/api/profiles/me/features/background', json={'feature': 'podcasts', 'paused': True})
     assert r.get_json()['background']['podcasts']['paused'] is True
     assert ca.post('/api/profiles/me/features/background',

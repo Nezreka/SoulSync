@@ -2697,9 +2697,17 @@ Session routes (the signed-in browser, not an API key) behind **Customize** in t
 | `{"preset": "simple"}` | `simple` (music, Discover, playlist sync and import) or `full` (everything) |
 | `{"purposes": ["music", "podcasts"]}` | what first-run setup asks; hides podcasts, audiobooks or video when they weren't picked |
 
-and answers with the same shape as `GET`. Admins also get `background`: for `podcasts` and `audiobooks`, whether their jobs are `paused` and whether `everyone_hid` them.
+and answers with the same shape as `GET`. Admins also get `background`: for `podcasts`, `audiobooks`, `video` and `games`, whether their jobs are `paused`, whether `everyone_hid` them, and so whether the side is `off` for the whole server.
 
-`POST /api/profiles/me/features/background` (admin only) takes `{"feature": "podcasts", "paused": true}`. A paused part's scheduled and event automations are skipped only while every profile has it hidden (a profile that can't open the page counts as hidden); turning it back on for anyone resumes them. Run now still runs. The video side's jobs have their own master switch on the video Automations page. Feature ids: `discover`, `playlists`, `explorer`, `import`, `stats`, `music_videos`, `sample_studio`, `podcasts`, `audiobooks`, `video`, `video_discover`, `video_calendar`, `chat`, `automations`, `tools`. Search, library, watchlist, wishlist, downloads and settings can't be hidden, on either side.
+`POST /api/profiles/me/features/background` (admin only) takes `{"feature": "podcasts", "paused": true}`. Paused and hidden by every profile (a profile that can't open the page counts as hidden), the side is off for the whole server (#2783): none of its workers, monitors, watchers or automations run, and they aren't started at boot. Turning it back on for anyone starts them again within seconds, no restart. While a side is off, its routes (`/api/video`, `/seerr/api`, `/api/games`, `/api/audiobooks`, `/api/audiobook-routes`, `/api/podcasts`) still answer reads; anything else gets `409` with `{"success": false, "side_off": "video", "error": "..."}`. Feature ids: `discover`, `playlists`, `explorer`, `import`, `stats`, `music_videos`, `sample_studio`, `podcasts`, `audiobooks`, `video`, `video_discover`, `video_calendar`, `chat`, `automations`, `tools`. Search, library, watchlist, wishlist, downloads and settings can't be hidden, on either side.
+
+#### Which sides run: `GET /api/sides`
+
+`{"success": true, "sides": {"music": {"label": "Music", "on": true}, "video": {"label": "Movies & TV", "on": false}, "audiobooks": {...}, "podcasts": {...}, "games": {...}}}`. Music is always on. Admins also get each side's `workers` (`name`, `running`), to see that nothing of an off side runs.
+
+#### Free up space: `GET` / `POST /api/sides/<side>/space` (admin only)
+
+`GET` lists what a side takes up: `items` (`id`, `label`, `detail`, `bytes`, `kind` `cache` or `database`, and `default`, never true for a database), `total_bytes`, `note`, and whether the side is `off`. `POST {"items": ["chapter_pictures", "database"]}` removes them, only while the side is off (`409` otherwise). A database is backed up first (verified, in the backup folder) and stays if the backup fails. Answers `freed_bytes`, `removed`, `backups` (file names) and `errors`. Media files are never touched. Items: video `chapter_pictures`, `preview_thumbnails` (only the ones in SoulSync's own folder), `database`; games `database` (with its box art); audiobooks `database`; podcasts none.
 
 ---
 

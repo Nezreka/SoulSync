@@ -41,6 +41,8 @@ _IDLE_INTERVAL = 30      # seconds between polls when nothing is in flight (#190
                          # empty queue at the active cadence burned CPU all day idle
 _started = False
 _lock = threading.Lock()
+_thread: threading.Thread | None = None
+_stop_event = threading.Event()   # this run's stop; a new one per start (#2783)
 _wake_event = threading.Event()   # set by ensure_started() so a fresh grab
                                   # interrupts the idle sleep at once (#1905)
 
@@ -2641,7 +2643,8 @@ def _search_ctx_of(dl) -> dict:
     return ctx if isinstance(ctx, dict) else {}
 
 
-def _run(db_provider) -> None:
+def _run(db_provider, stop_event: threading.Event | None = None) -> None:
+    stop_event = stop_event or threading.Event()
     logger.info("video download monitor started")
     try:
         db = db_provider()
@@ -2655,7 +2658,7 @@ def _run(db_provider) -> None:
             requeue_runtime_rejects(db)
     except Exception:
         logger.exception("video runtime-reject requeue failed")
-    while True:
+    while not stop_event.is_set():
         _wake_event.clear()
         worked = False
         try:
@@ -2696,14 +2699,20 @@ def ensure_started(db_provider, *, wake: bool = True) -> None:
     ``wake=False`` for read-only callers (the downloads page polls): they may
     (re)start the thread but must not interrupt its idle sleep — a page left
     open polling every few seconds would otherwise defeat the #1905 backoff."""
-    global _started, _db_provider
+    global _started, _db_provider, _thread, _stop_event
+    # the video side is off for this server (#2783): nothing of it runs
+    from core import sides
+    if sides.is_off("video"):
+        return
     with _lock:
         _db_provider = db_provider
         already_started = _started
         if not _started:
             _started = True
-            threading.Thread(target=_run, args=(db_provider,), daemon=True,
-                             name="video-download-monitor").start()
+            _stop_event = threading.Event()
+            _thread = threading.Thread(target=_run, args=(db_provider, _stop_event), daemon=True,
+                                       name="video-download-monitor")
+            _thread.start()
     # Every grab calls this, started or not: wake a monitor that is in its
     # idle sleep so the new row is picked up immediately (#1905). Read-only
     # polls pass wake=False and skip this.
@@ -2728,4 +2737,30 @@ def ensure_started(db_provider, *, wake: bool = True) -> None:
         logger.exception("ai subtitle queue failed to start")
 
 
-__all__ = ["process_download", "ensure_started"]
+def stop(timeout: float = 5.0) -> bool:
+    """stop the monitor and the subtitle loops it started (#2783: the video
+    side was turned off). a grab mid-pass finishes that pass first. True
+    when the thread is gone."""
+    global _started, _thread
+    with _lock:
+        t, ev = _thread, _stop_event
+        ev.set()
+        _started, _thread = False, None
+    _wake_event.set()
+    for name in ("core.video.subtitles.worker", "core.video.subtitles.ai.queue"):
+        try:
+            import importlib
+            importlib.import_module(name).stop(timeout=timeout)
+        except Exception:  # noqa: BLE001 - the monitor's own stop still counts
+            logger.debug("%s didn't stop", name, exc_info=True)
+    if t is not None and t.is_alive() and t is not threading.current_thread():
+        t.join(timeout)
+    return t is None or not t.is_alive()
+
+
+def is_running() -> bool:
+    t = _thread
+    return bool(t is not None and t.is_alive())
+
+
+__all__ = ["process_download", "ensure_started", "stop", "is_running"]

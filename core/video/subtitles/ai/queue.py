@@ -43,6 +43,8 @@ WATCH_KINDS = ("movie", "episode", "youtube", "home")
 _wake = threading.Event()
 _started = False
 _start_lock = threading.Lock()
+_thread: Optional[threading.Thread] = None
+_stop_event = threading.Event()
 _emit: Optional[Callable[[str, Any], Any]] = None
 _last_emit = 0.0
 _current: Dict[str, Any] = {"id": None}
@@ -407,15 +409,18 @@ def run_once(db, *, watching: Callable[[], bool] = someone_watching, runner=None
     return run_job(db, job, watching=watching, runner=runner)
 
 
-def _loop(db_provider) -> None:
+def _loop(db_provider, stop_event: Optional[threading.Event] = None) -> None:
+    stop_event = stop_event or threading.Event()
     db = None
     while db is None:
+        if stop_event.is_set():
+            return
         try:
             db = db_provider()
         except Exception:  # noqa: BLE001
             db = None
         if db is None:
-            time.sleep(30)
+            stop_event.wait(30)
     try:
         n = db.ai_job_requeue_running()
         if n:
@@ -424,7 +429,7 @@ def _loop(db_provider) -> None:
     except Exception:  # noqa: BLE001
         logger.exception("ai subtitles: startup tidy failed")
     from core.video import background_gate
-    while True:
+    while not stop_event.is_set():
         ran = None
         if background_gate.paused():
             # nobody uses video and an admin paused it (#2523): queued jobs wait
@@ -447,12 +452,37 @@ def _loop(db_provider) -> None:
 
 def ensure_started(db_provider) -> None:
     """start the queue thread once."""
-    global _started
+    global _started, _thread, _stop_event
+    from core import sides
+    if sides.is_off("video"):   # the video side is off (#2783)
+        return
     with _start_lock:
         if _started:
             return
         _started = True
-        threading.Thread(target=_loop, args=(db_provider,), daemon=True, name="ai-subtitles").start()
+        _stop_event = threading.Event()
+        _thread = threading.Thread(target=_loop, args=(db_provider, _stop_event), daemon=True,
+                                   name="ai-subtitles")
+        _thread.start()
+
+
+def stop(timeout: float = 5.0) -> bool:
+    """stop the queue (#2783). a job in flight finishes first; it can't be
+    cut mid-transcription. True when the thread is gone."""
+    global _started, _thread
+    with _start_lock:
+        t = _thread
+        _stop_event.set()
+        _started, _thread = False, None
+    _wake.set()
+    if t is not None and t.is_alive() and t is not threading.current_thread():
+        t.join(timeout)
+    return t is None or not t.is_alive()
+
+
+def is_running() -> bool:
+    t = _thread
+    return bool(t is not None and t.is_alive())
 
 
 def wake() -> None:
@@ -460,5 +490,5 @@ def wake() -> None:
 
 
 __all__ = ["enqueue", "queue_after_miss", "run_job", "run_once", "ensure_started", "set_emitter",
-           "public_job", "availability", "pick_model", "someone_watching", "NotAvailable",
+           "stop", "public_job", "availability", "pick_model", "someone_watching", "NotAvailable",
            "PRIORITY", "wake", "human_covers"]

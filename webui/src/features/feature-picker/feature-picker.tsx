@@ -23,6 +23,7 @@ import { Switch } from '@/components/form/form';
 import { isFeaturesLocked } from '@/platform/features';
 
 import styles from './feature-picker.module.css';
+import { FreeUpSpace } from './free-up-space';
 import { FeatureIcon } from './icons';
 
 /** the pages no choice can hide, shown so nobody worries they'll lose them */
@@ -167,7 +168,7 @@ export function FeaturePicker() {
           <Dialog.Description className={styles.lead}>
             {locked
               ? 'An admin set what this profile shows. Ask them if you want something changed.'
-              : 'Show only what you use. Hidden parts keep working in the background and come back with one switch.'}
+              : 'Show only what you use. Hidden parts come back with one switch.'}
           </Dialog.Description>
         </div>
         <Dialog.Close className={styles.close} aria-label="Close">
@@ -243,28 +244,34 @@ export function FeaturePicker() {
                           onCheckedChange={(next) => toggle(f.id, next)}
                         />
                       </label>
-                      {/* jobs are install-wide (#1909): an admin can stop them
-                        once nobody uses the part */}
+                      {/* a side is install-wide (#1909, #2783): once nobody uses
+                        it an admin can turn it off for the server, and then
+                        nothing of it runs or loads */}
                       {!on && bg ? (
                         bg.everyone_hid ? (
-                          <label className={styles.subRow}>
-                            <span className={styles.subText} id={`${labelId}-bg`}>
-                              Also pause its background jobs
-                              <span className={styles.rowDesc}>
-                                Hidden for everyone who signs in (the guest follows the admins).
-                                Turning it back on for anyone resumes them.
+                          <>
+                            <label className={styles.subRow}>
+                              <span className={styles.subText} id={`${labelId}-bg`}>
+                                Turn it off for the whole server
+                                <span className={styles.rowDesc}>
+                                  Nothing of it runs: no downloads, scans, watchers or background
+                                  jobs. Hidden for everyone who signs in (the guest follows the
+                                  admins). Turning it back on for anyone starts it again, no
+                                  restart.
+                                </span>
                               </span>
-                            </span>
-                            <Switch
-                              aria-labelledby={`${labelId}-bg`}
-                              checked={bg.paused}
-                              onCheckedChange={(next) => void pauseBackground(f.id, next)}
-                            />
-                          </label>
+                              <Switch
+                                aria-labelledby={`${labelId}-bg`}
+                                checked={bg.paused}
+                                onCheckedChange={(next) => void pauseBackground(f.id, next)}
+                              />
+                            </label>
+                            {bg.off ? <FreeUpSpace side={f.id} label={f.label} /> : null}
+                          </>
                         ) : (
                           <p className={styles.subNote}>
-                            Other profiles still use {f.label.toLowerCase()}, so its background jobs
-                            keep running.
+                            Other profiles still use {f.label.toLowerCase()}, so it keeps running on
+                            the server.
                           </p>
                         )
                       ) : null}

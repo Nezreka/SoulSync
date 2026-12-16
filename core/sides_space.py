@@ -1,0 +1,294 @@
+"""free up the space a side that's off still takes (#2783).
+
+turning a side off stops everything of it (core.sides), but what it built
+stays on disk: a video library's database, its chapter pictures and preview
+thumbnails. an admin can remove that here, for a side that's off, after a
+confirm. never the media itself: movies, episodes, books, roms and game
+saves are the user's files and nothing here goes near them.
+
+what each side can free:
+  video       chapter pictures and preview thumbnails in soulsync's own
+              folders (the ones saved beside the video files stay: jellyfin
+              reads those too), and the video database: the library, skip
+              markers, settings, wishlist
+  games       the games database (library, wishlist, play time, save
+              records; the save files themselves stay) and its artwork
+  audiobooks  the audiobook database (library, wishlist, positions)
+  podcasts    nothing: subscriptions live in the music database and the
+              episodes are files you downloaded
+
+a database is never removed without a verified backup first (the same
+backup the Backups page makes, core.db_integrity); a backup that fails
+stops the removal. turning the side back on starts it fresh: rescan to get
+the library back, or restore the backup (video: Movies & TV settings >
+Backups) to get everything back as it was.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+from utils.logging_config import get_logger
+
+logger = get_logger("sides.space")
+
+
+def _size(path: Path) -> int:
+    """bytes under a file or folder. links aren't followed."""
+    try:
+        if path.is_symlink():
+            return 0
+        if path.is_file():
+            return path.stat().st_size
+        total = 0
+        for root, _dirs, files in os.walk(path, followlinks=False):
+            for f in files:
+                try:
+                    total += os.lstat(os.path.join(root, f)).st_size
+                except OSError:
+                    continue
+        return total
+    except OSError:
+        return 0
+
+
+def _db_files(db_path: str) -> List[Path]:
+    return [Path(db_path + suffix) for suffix in ("", "-wal", "-shm") if os.path.exists(db_path + suffix)]
+
+
+# ── where each side's things are ─────────────────────────────────────────────
+
+def _video_db_path() -> str:
+    return os.environ.get("VIDEO_DATABASE_PATH", "database/video_library.db")
+
+
+def _games_db_path() -> str:
+    from database.games_database import default_path
+    return str(default_path())
+
+
+def _audiobook_db_path() -> str:
+    from core.audiobook_database import resolve_db_path
+    return str(resolve_db_path())
+
+
+def _chapter_root() -> Path:
+    from core.player.chapter_thumbs import root
+    return Path(root())
+
+
+def _thumb_root() -> Path:
+    from core.video.preview_thumbs import fallback_root
+    return Path(fallback_root())
+
+
+def _thumb_sets(root: Path) -> List[Path]:
+    """only the sets soulsync made in its own folder: <root>/<xx>/<key>.trickplay.
+    a folder an admin picked may hold other things; those are never touched."""
+    out: List[Path] = []
+    try:
+        for shard in root.iterdir():
+            if not shard.is_dir() or shard.is_symlink() or len(shard.name) != 2:
+                continue
+            out.extend(p for p in shard.iterdir()
+                       if p.is_dir() and not p.is_symlink() and p.name.endswith(".trickplay"))
+    except OSError:
+        pass
+    return out
+
+
+def _games_art_root() -> Path:
+    from core.games.artcache import default_art_cache_dir
+    return Path(default_art_cache_dir())
+
+
+# ── the plan ─────────────────────────────────────────────────────────────────
+
+def _item(item_id: str, label: str, detail: str, size: int, kind: str, *,
+          default: bool, exists: bool = True) -> Dict[str, Any]:
+    return {"id": item_id, "label": label, "detail": detail, "bytes": int(size),
+            "kind": kind, "default": bool(default), "exists": bool(exists)}
+
+
+def plan(side: str) -> Dict[str, Any]:
+    """what this side could free, with sizes, for the confirm."""
+    items: List[Dict[str, Any]] = []
+    note = ""
+    if side == "video":
+        chapters = _chapter_root()
+        items.append(_item("chapter_pictures", "Chapter pictures",
+                           "The pictures for each chapter, made from your files.",
+                           _size(chapters) if chapters.exists() else 0, "cache",
+                           default=True, exists=chapters.exists()))
+        thumb_sets = _thumb_sets(_thumb_root())
+        items.append(_item("preview_thumbnails", "Preview thumbnails",
+                           "The pictures above the seek bar, the ones in SoulSync's own folder. "
+                           "Ones saved beside your video files stay: Jellyfin reads those too.",
+                           sum(_size(p) for p in thumb_sets), "cache",
+                           default=True, exists=bool(thumb_sets)))
+        files = _db_files(_video_db_path())
+        items.append(_item("database", "Video library database",
+                           "Your video library, skip markers, video settings, wishlist and requests. "
+                           "A backup is made first; restore it from Movies & TV settings > Backups.",
+                           sum(_size(p) for p in files), "database", default=False, exists=bool(files)))
+    elif side == "games":
+        files = _db_files(_games_db_path())
+        art = _games_art_root()
+        size = sum(_size(p) for p in files) + (_size(art) if art.exists() else 0)
+        items.append(_item("database", "Games library database and artwork",
+                           "Your games library, wishlist, play time and the records of save states, "
+                           "plus downloaded box art. Your ROMs and save files stay. A backup of the "
+                           "database is made first.",
+                           size, "database", default=False, exists=bool(files) or art.exists()))
+    elif side == "audiobooks":
+        files = _db_files(_audiobook_db_path())
+        items.append(_item("database", "Audiobook database",
+                           "Your audiobook library, wishlist and listening positions. Your book files "
+                           "stay. A backup is made first.",
+                           sum(_size(p) for p in files), "database", default=False, exists=bool(files)))
+    elif side == "podcasts":
+        note = ("Nothing to free: your subscriptions live in the music database and the "
+                "episodes are files you downloaded.")
+    else:
+        raise ValueError(f"{side} isn't a side")
+    items = [i for i in items if i["exists"]]
+    return {"side": side, "items": items, "note": note,
+            "total_bytes": sum(i["bytes"] for i in items)}
+
+
+# ── doing it ─────────────────────────────────────────────────────────────────
+
+def _remove_tree(path: Path) -> int:
+    size = _size(path)
+    shutil.rmtree(path)
+    return size
+
+
+def _backup(db_path: str) -> str:
+    """a verified backup in the backups folder, or raise. never deletes
+    anything else: no rotation here, so this one can't push out an older one
+    and nothing older pushes this one out before it's made."""
+    from core.db_integrity import backup_lock, new_backup_path, room_for, safe_backup
+    dest = new_backup_path(db_path, datetime.now().strftime("%Y%m%d_%H%M%S"))
+    short = room_for(dest, os.path.getsize(db_path))
+    if short:
+        raise OSError(short)
+    if not backup_lock.acquire(timeout=60):
+        raise RuntimeError("Another backup or restore is running. Try again when it finishes.")
+    try:
+        safe_backup(db_path, dest)
+    finally:
+        backup_lock.release()
+    if not os.path.exists(dest) or os.path.getsize(dest) <= 0:
+        raise RuntimeError("the backup wasn't written")
+    return dest
+
+
+def _remove_db(db_path: str, *, before: Optional[Callable[[], None]] = None,
+               after: Optional[Callable[[], None]] = None) -> Dict[str, Any]:
+    files = _db_files(db_path)
+    if not files:
+        return {"bytes": 0, "backup": None}
+    size = sum(_size(p) for p in files)
+    backup = _backup(db_path)
+    if before is not None:
+        before()
+    removed = 0
+    try:
+        for p in files:
+            p.unlink()
+            removed += 1
+    except OSError as e:
+        raise RuntimeError(
+            "Something still has the database open, so it stays (the backup was made: "
+            f"{os.path.basename(backup)}). Restart SoulSync and try again. ({e})") from e
+    finally:
+        if after is not None:
+            after()
+    logger.warning("free up space: removed %s (%d bytes); backup at %s", db_path, size, backup)
+    return {"bytes": size, "backup": os.path.basename(backup), "backup_path": backup}
+
+
+def _video_db_reset() -> None:
+    """an empty video database in place of the removed one, so anything that
+    reads it (counts on the dashboard, the apps' catalog) gets nothing, not
+    an error. its handles are fresh per call; the schema is made again."""
+    from database import video_database
+    path = _video_db_path()
+    with video_database._init_lock:
+        video_database._initialized_paths.discard(str(Path(path).resolve()))
+    video_database.VideoDatabase(path)
+
+
+def _games_db_reset() -> None:
+    from database import games_database
+    path = _games_db_path()
+    with games_database._init_lock:
+        games_database._initialized_paths.discard(str(Path(path).resolve()))
+    games_database.GamesDatabase(path)
+
+
+def _audiobook_db_close() -> None:
+    """its connections are per thread: close this one and drop the shared
+    handle. the file isn't made again: no file is how the audiobook side
+    knows it was never used, so its monitor stays asleep."""
+    from core import audiobook_database
+    with audiobook_database._db_lock:
+        db = audiobook_database._default_db
+        if db is not None:
+            try:
+                db.close()
+            finally:
+                audiobook_database._default_db = None
+
+
+def free_up(side: str, items: List[str], *, side_is_off: Callable[[str], bool]) -> Dict[str, Any]:
+    """remove what the admin ticked. the side must be off (nothing of it
+    running, nothing writing). returns {freed_bytes, removed, backups, errors}."""
+    if not side_is_off(side):
+        raise PermissionError("Turn the side off first: hide it for everyone and pause its background jobs.")
+    wanted = set(items or [])
+    known = {i["id"] for i in plan(side)["items"]}
+    unknown = wanted - known
+    if unknown:
+        raise ValueError(f"nothing called {', '.join(sorted(unknown))} to free")
+    out: Dict[str, Any] = {"side": side, "freed_bytes": 0, "removed": [], "backups": [], "errors": []}
+
+    def done(item_id: str, freed: int, backup: Optional[str] = None) -> None:
+        out["freed_bytes"] += int(freed)
+        out["removed"].append(item_id)
+        if backup:
+            out["backups"].append(backup)
+
+    for item_id in [i for i in ("chapter_pictures", "preview_thumbnails", "database") if i in wanted]:
+        try:
+            if side == "video" and item_id == "chapter_pictures":
+                root = _chapter_root()
+                done(item_id, _remove_tree(root) if root.exists() else 0)
+            elif side == "video" and item_id == "preview_thumbnails":
+                done(item_id, sum(_remove_tree(p) for p in _thumb_sets(_thumb_root())))
+            elif side == "video" and item_id == "database":
+                r = _remove_db(_video_db_path(), after=_video_db_reset)
+                done(item_id, r["bytes"], r["backup"])
+            elif side == "games" and item_id == "database":
+                freed = 0
+                r = _remove_db(_games_db_path(), after=_games_db_reset)
+                freed += r["bytes"]
+                art = _games_art_root()
+                if art.exists():
+                    freed += _remove_tree(art)
+                done(item_id, freed, r["backup"])
+            elif side == "audiobooks" and item_id == "database":
+                r = _remove_db(_audiobook_db_path(), before=_audiobook_db_close)
+                done(item_id, r["bytes"], r["backup"])
+        except Exception as e:  # noqa: BLE001 - said in the result, the rest still runs
+            logger.error("free up space: %s %s failed: %s", side, item_id, e)
+            out["errors"].append({"id": item_id, "error": str(e)})
+    return out
+
+
+__all__ = ["plan", "free_up"]

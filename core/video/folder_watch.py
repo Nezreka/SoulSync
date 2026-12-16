@@ -32,6 +32,9 @@ CHECK_SEC = 60          # how often the watch list follows the settings
 
 _started = False
 _start_lock = threading.Lock()
+_thread: Optional[threading.Thread] = None
+_stop_event = threading.Event()
+_watch: Optional["VideoFolderWatch"] = None
 
 
 class Debounce:
@@ -194,16 +197,20 @@ class _Handler:
 def ensure_started(db_provider: Callable) -> None:
     """start the watch once. it follows the settings itself, so switching the
     video source or the folders needs no restart."""
-    global _started
+    global _started, _thread, _stop_event, _watch
+    from core import sides
+    if sides.is_off("video"):   # the video side is off (#2783)
+        return
     with _start_lock:
         if _started:
             return
         _started = True
-    watch = VideoFolderWatch(db_provider)
+        stop_event = _stop_event = threading.Event()
+    watch = _watch = VideoFolderWatch(db_provider)
 
     def loop():
         last_sync = 0.0
-        while True:
+        while not stop_event.is_set():
             try:
                 if time.time() - last_sync >= CHECK_SEC:
                     last_sync = time.time()
@@ -211,6 +218,28 @@ def ensure_started(db_provider: Callable) -> None:
                 watch.tick()
             except Exception:   # noqa: BLE001
                 logger.exception("video folder watch: pass failed")
-            time.sleep(5)
+            stop_event.wait(5)
+        watch.stop()
 
-    threading.Thread(target=loop, name="video-folder-watch", daemon=True).start()
+    _thread = threading.Thread(target=loop, name="video-folder-watch", daemon=True)
+    _thread.start()
+
+
+def stop(timeout: float = 10.0) -> bool:
+    """stop watching (#2783): the loop ends and the filesystem watcher with
+    it. True when the thread is gone."""
+    global _started, _thread, _watch
+    with _start_lock:
+        t, w = _thread, _watch
+        _stop_event.set()
+        _started, _thread, _watch = False, None, None
+    if t is not None and t.is_alive() and t is not threading.current_thread():
+        t.join(timeout)
+    if w is not None:
+        w.stop()   # idempotent: the loop stopped it already
+    return t is None or not t.is_alive()
+
+
+def is_running() -> bool:
+    t = _thread
+    return bool(t is not None and t.is_alive())

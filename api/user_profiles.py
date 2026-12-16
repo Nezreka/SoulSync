@@ -788,6 +788,8 @@ def delete_profile(profile_id):
                 ui_features.clear(database, profile_id)
             except Exception as e:  # noqa: BLE001 - a leftover pref is harmless
                 logger.debug("features clear for %s failed: %s", profile_id, e)
+            # the last profile using a side going can turn it off (#2783)
+            _sides_changed()
             # and their own sidebar weather (#2163)
             from api.sidebar_weather import forget_profile as _forget_weather
             _forget_weather(database, profile_id)
@@ -1710,6 +1712,16 @@ def _features_off_from(data):
     return None, None
 
 
+def _sides_changed():
+    """hiding or showing a part can turn a whole side off or on for the
+    server (#2783): its workers stop or start now, not on the next reconcile"""
+    try:
+        from core import sides
+        sides.changed()
+    except Exception as e:  # noqa: BLE001 - the reconcile catches it within a minute
+        logger.debug("sides not nudged: %s", e)
+
+
 @bp.route('/api/profiles/me/features', methods=['GET'])
 @self_only
 def get_profile_features():
@@ -1750,6 +1762,7 @@ def save_profile_features():
             if error or off is None:
                 return jsonify({'success': False, 'error': error or 'Send off, preset, purposes or reset'}), 400
             ui_features.save_off(db, profile_id, off)
+        _sides_changed()
         body = {'success': True, **ui_features.profile_payload(db, profile_id)}
         if is_admin_request():
             # hiding a part can make it hidden for everyone, the pause line
@@ -1818,6 +1831,7 @@ def set_other_profile_features(profile_id):
             ui_features.save_admin_off(db, profile_id, off)
         if has_lock:
             ui_features.admin_lock(db, profile_id, bool(data.get('locked')))
+        _sides_changed()
         _audit('features_changed', profile_id, target.get('name'))
         return jsonify({'success': True, **ui_features.admin_payload(db, profile_id)})
     except Exception as e:
@@ -1856,6 +1870,7 @@ def set_feature_defaults():
         now = ui_features.load_default(db)
         ui_features.save_default(db, now['off'] if off is None else off,
                                  bool(data['locked']) if 'locked' in data else now['locked'])
+        _sides_changed()
         _audit('feature_defaults_changed')
         return jsonify({'success': True, **ui_features.default_payload(db)})
     except Exception as e:

@@ -632,7 +632,21 @@ def _video_title(check: dict) -> str:
     return f"{label} needs a look"
 
 
+def _side_off(side: str) -> List[dict]:
+    """a side that's off for the server (#2783) has nothing to check, and
+    checking it (its folders, indexers, game host) would be the work it's
+    off to avoid. said once, as ok, so the page shows why it's quiet."""
+    from core import sides
+    if not sides.is_off(side):
+        return []
+    return [finding(f"{side}.off", "ok", side,
+                    f"{sides.LABELS[side]} is off on this server, so nothing of it runs")]
+
+
 def check_video() -> List[dict]:
+    off = _side_off("video")
+    if off:
+        return off
     get_db = _p("video_db")
     if get_db is None:
         return []
@@ -664,6 +678,9 @@ def _games_library():
 def check_games() -> List[dict]:
     """the games side: setup finished, and a game host to stream with that
     matches this server (one built from other source may not agree with it)"""
+    off = _side_off("games")
+    if off:
+        return off
     lib = _games_library()
     if lib is None:
         return []
