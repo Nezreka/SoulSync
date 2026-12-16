@@ -70,6 +70,8 @@ export interface VdlDownload {
   progress_at?: string | null;
   /** JSON list of backup releases left to fall back on. */
   candidates?: string | unknown[] | null;
+  /** JSON: how the import placed the file and, for a pack, what went where (#2763, #2764). */
+  import_note?: string | Record<string, unknown> | null;
   /** JSON list of release files already tried. */
   tried_files?: string | unknown[] | null;
 }

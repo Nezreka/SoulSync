@@ -945,7 +945,11 @@ The **Downloads** page is the mission-control view for video acquisition. Every 
 4. **Organize** — finished files are renamed and moved into your library according to your [organization settings](#vdl-organize), then your media server is told to scan.
 :::
 
-**Torrents keep seeding without taking the disk twice.** A torrent's file is never moved out from under your client. With **Hardlink torrents instead of copying** on (Settings > Library > Video organization, on by default), it goes into your library as a hardlink: the library and the torrent share one file, so a 40 GB film uses 40 GB, not 80. When the seeding rules later remove the torrent's data, the library keeps the film. A hardlink needs the download and library folders on the same drive (in Docker, one mount holding both); when they aren't, the file is copied like before.
+**Torrents keep seeding without taking the disk twice.** A torrent's file is never moved out from under your client. With **Hardlink torrents instead of copying** on (Settings > Library > Video organization, on by default), it goes into your library as a hardlink: the library and the torrent share one file, so a 40 GB film uses 40 GB, not 80. When the seeding rules later remove the torrent's data, the library keeps the film. A hardlink needs the download and library folders on one mount. In Docker that means one volume holding both (\`-v /data:/data\`, with the torrents in \`/data/torrents\` and the library in \`/data/media\`): two volumes (\`-v /data/torrents:/downloads -v /data/media:/library\`) are two mounts even on one disk, and a link between them can't be made. Then the file is copied, and SoulSync says so: the setting's row shows *Hardlinks aren't possible here: /downloads and /library are on different mounts. Mount a common parent folder into the container.*, Help & health lists **Torrents are copied, not hardlinked**, and the log says it once per pair of folders.
+
+**Check hardlinks** (under the setting) makes a real hardlink from the download folder into each library folder and says whether it worked. Leave the folder box empty to test the folder your last torrent came from (or your path mappings), or type the folder your client saves to as SoulSync sees it.
+
+Each finished download says how it went in: open it on the Downloads page and **Placed** reads *Hardlinked*, *Copied* (with why) or *Moved*. A hardlinked film shows up in both the torrent folder and the library: that's one file under two names, not two copies. \`ls -li\` shows the same inode number on both, and \`du\` counts it once.
 
 > [!NOTE]
 > Grabbing from the download modal's read-only lookups is open to any video-enabled profile. Actions that actually start a download require the profile's **download permission**; changing profiles, formats, and client config is admin-only.
@@ -1747,6 +1751,15 @@ When a completed download (or an import folder file) can't be placed into the li
 - **Place a whole pack**: a season or complete-series pack opens on **Whole pack**. Pick the show (and a season, or leave it blank for every season) and every file is matched to its episode by its file name, or
 - **Dismiss** it if it doesn't belong in your library.
 
+**A pack that holds more than episodes.** Some packs carry the whole show: every season, the specials, the movies and a bonus folder (*South Park - S01 à S28 + Films + Bonus*). Each file goes where it belongs:
+
+- **Episodes** go to the show, season by season. When the release's name covers several seasons (S01 à S28, Saisons 1 à 5, COMPLETE, INTEGRALE) and you grabbed it from one season's search, the other seasons go in when you follow them: monitored in your library, or with an episode on your wishlist. The rest stay in the download, and the row lists them as not monitored. A season you pick yourself under **Whole pack** in Needs a hand stays that season. Anime and daily shows are numbered by the show's episode list (\`One Piece - 1071\`, a date), never mistaken for movies. Absolute numbers are read only for an anime show, or a pack with no SxxEyy names at all, and never in a Films folder: a movie called \`Show 2\` is not episode 2, and a file that names its SxxEyy always keeps that slot. A dated file whose date isn't in the show's list, and a special or OVA (\`Christmas Special 2\`), are never read by their numbers: they stay in the download, counted on the row.
+- **Specials** (S00E03, or a numbered file in a Bonus folder) go to season 0 when you follow season 0, or when you place the pack by hand.
+- **Movies**: a file with no episode number but a title and a year in its name (\`Films/South Park Bigger Longer and Uncut (1999).mkv\`) is looked up on TMDB. Only a confident match counts: one result with that name and a year within one. It is then imported as that movie, with your movie naming, into your movie library, and gets its own row on the Downloads page. A movie with no year in its name, no confident match, or TMDB not set up waits in **Needs a hand** as its own movie row (once, however often the pack is placed), the file left where it is. A file named like the show itself, a name ending in an episode number (\`Show - 12\`), or a run of more than three year-named files outside a Films folder is never taken for a movie, and one pack looks up at most six movies.
+- **Extras** (Bonus, Extras, Featurettes, Behind The Scenes, Deleted Scenes, Trailers) go into the show's folder, in the extras folders Plex and Jellyfin read: \`Featurettes\`, \`Behind The Scenes\`, \`Deleted Scenes\`, \`Trailers\`, and \`Other\` for bonus and extras. A torrent's extras are hardlinked like its episodes. Two extras with one name (a Making of in two seasons) both go in, the second as \`Making of (2)\`. When no episode of the show went in, there's no show folder to put them in: they stay in the download and the row says so. Samples are still skipped, inside an Extras folder too.
+
+Open the pack's row on the Downloads page to see what went where: **In the library** (episodes, specials, movies, extras), **Movies**, **Extras**, **Needs a hand** and **Not placed**, each with the file and why.
+
 A download you added to the client yourself can be matched from **Downloads → Clients → Match & import**. Pick **Whole show** for a complete-series pack (INTEGRALE, COMPLETE, S01-S05): no season or episode to choose, each file is matched by its name.
 
 > [!NOTE]
@@ -2030,6 +2043,15 @@ The library grid's multi-select action bar. Items go through the same edit-and-l
 | GET | \`/bulk/status\` | Job state (polling fallback for the bell) | admin |
 
 Bulk actions: \`content_rating\`, \`genre_add\`, \`genre_remove\`, \`monitored\`, \`watched\`, \`refresh_art\`. The \`collection_add\` action runs **inline** (one write, no job) and needs \`kind\` \`movie\`/\`show\` plus \`params.collection_id\`.
+
+## Hardlink check
+
+Whether a seeding torrent can go into the library as a hardlink (#2763). **Admin-only.**
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | \`/organization/hardlinks\` | What the last torrent import did: \`{success, last: {ok, message, download_dir, library_dir} or null}\` (#2763) |
+| POST | \`/organization/hardlinks/check\` | Make a real hardlink from each download folder into each library folder: \`{download_dir?}\` → \`{success, ok, results: [{ok, message, download_dir, library_dir, download_mount, library_mount, error}]}\` |
 
 ## Mass rename
 

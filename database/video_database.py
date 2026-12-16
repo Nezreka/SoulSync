@@ -353,6 +353,9 @@ _COLUMN_MIGRATIONS = [
     # v88 (#2502): when a torrent / usenet job first went too slow (under the
     # speed floor, or an ETA past the limit), wall-clock; NULL while it isn't
     ("video_downloads", "slow_since", "REAL"),
+    # #2763 / #2764: how an import placed its file (hardlinked, copied,
+    # moved) and, for a pack, what went where. JSON, shown on the download row
+    ("video_downloads", "import_note", "TEXT"),
     # the ratingKey of the overlay poster we last uploaded to Plex, so a re-apply can delete
     # THAT one before uploading the new render (Plex accumulates uploads otherwise).
     ("overlay_apply", "plex_poster_key", "TEXT"),
