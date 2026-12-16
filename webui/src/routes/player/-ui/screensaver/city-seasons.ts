@@ -128,11 +128,20 @@ function procession(j: Journey, x: number, w: number, id: number, t: number) {
   for (let i = 0; i < 9; i++) {
     const direction = i % 3 === 0 ? -1 : 1;
     const stride = t * (i % 2 ? 36 : 46) + i * 907;
-    const u = direction > 0 ? mod(stride, 6100) - 950 : 5150 - mod(stride, 6100);
+    const cycle = mod(stride, 8400);
+    const u =
+      id === 0
+        ? direction > 0
+          ? cycle - 2040
+          : 6360 - cycle
+        : direction > 0
+          ? mod(stride, 6100) - 950
+          : 5150 - mod(stride, 6100);
     if (x + u < -100 || x + u > w + 100) continue;
     const y = 924 + (i % 3) * 10;
     if (id === 0) {
       c.save();
+      c.globalAlpha = Math.min(1, cycle / 380, (8400 - cycle) / 380);
       c.translate(u, y);
       c.scale(direction, 1);
       j.oval(0, 0, 23, 4, '#20162d69');
@@ -196,7 +205,8 @@ function skyShow(j: Journey, w: number, id: number, t: number, center: number) {
     }
   }
   if (id === 0 || id === 3) {
-    const u = mod(t * (id === 0 ? 107 : 21), w + 580) - 290;
+    const u =
+      id === 0 ? mod((t - 741) * 107, Math.max(9100, w + 580)) - 290 : mod(t * 21, w + 580) - 290;
     const y = 326 + 31 * Math.sin(t * 0.41);
     if (id === 0) {
       for (let n = 0; n < 34; n++) {
@@ -241,37 +251,7 @@ function landmark(j: Journey, left: number, id: number, t: number) {
   c.translate(left, 834);
   c.scale(1.5, 1.5);
   c.translate(0, -height);
-  const street = j.art.get('festival-streets.png');
-  if (street && id === 0) {
-    c.drawImage(street, 0, 18, 1536, height - 18, 0, 18, 1536, height - 18);
-    for (let r = 0; r < 18; r++) {
-      c.globalAlpha = r / 18;
-      c.drawImage(street, 0, r, 1536, 1, 0, r, 1536, 1.1);
-    }
-    c.globalAlpha = 1;
-    for (const [u, y] of [
-      [165, 54],
-      [629, 38],
-      [652, 38],
-      [867, 19],
-      [895, 27],
-      [1456, 70],
-    ]) {
-      for (let n = 0; n < 17; n++) {
-        const p = mod(t * 0.136 + n / 17 + u * 0.7, 1);
-        const a = 7 * p + t * 0.82 + u;
-        c.globalAlpha = 0.54 * (1 - p) ** 1.6;
-        j.glow(
-          u + p * (68 + 23 * Math.sin(a)),
-          y - 156 * p + 5 * Math.sin(2 * a),
-          10 + p * 47,
-          '#ede3fae2',
-        );
-      }
-    }
-    c.globalAlpha = 1;
-    j.glow(1121, 31, 48 + 12 * Math.sin(t * 2), '#ffec8aac');
-  } else j.cutout('festival-streets', [0, top, 1536, height], 768, height, 1536);
+  j.cutout('festival-streets', [0, top, 1536, height], 768, height, 1536);
   if (id === 3) {
     for (let n = 0; n < 24; n++) {
       const a = (n * Math.PI) / 12;
@@ -289,6 +269,130 @@ function landmark(j: Journey, left: number, id: number, t: number) {
   }
   c.restore();
 }
+
+// The far bank is drawn in workshop pixels. Smoke and reflections share
+// the building transform so neither can drift as the camera crosses the river.
+function mill(j: Journey, mid: number, t: number) {
+  const c = j.c;
+  c.save();
+  c.translate(mid, 755);
+  c.scale(1.26, 1.26);
+  c.translate(-1086, -485);
+  for (const [x, y] of [
+    [628, 225],
+    [759, 226],
+    [1377, 211],
+    [1534, 231],
+  ]) {
+    for (let n = 0; n < 20; n++) {
+      const p = mod(t * 0.12 + n / 20 + x * 0.3, 1);
+      c.globalAlpha = 0.45 * (1 - p) ** 1.6;
+      j.glow(x + p * (70 + 23 * Math.sin(8 * p + t + x)), y - p * 155, 11 + 42 * p, '#e5def4e5');
+    }
+  }
+  c.globalAlpha = 1;
+  j.cutout('northline', [0, 195, 2172, 290], 1086, 485, 2172);
+  j.glow(1957, 265, 42 + 8 * Math.sin(t * 2), '#ffee92d0');
+  // The millrace cascades into a fan of spray below the wheel.
+  for (let i = 0; i < 36; i++) {
+    const p = mod(t * 1.9 + i * 0.618, 1);
+    const x = 316 + mod(i * 17, 43) + p * 14;
+    j.oval(x, 446 + 32 * p * p, 1, 1 + 3 * p, '#e3faff87');
+    j.oval(x + 7, 479 + 4 * Math.sin(9 * p + i), 4 * p, 1, '#e6ffffaa');
+  }
+  j.glow(956, 305, 58, '#ffdf7550');
+  for (const x of [344, 552, 859, 1152, 1362, 1645, 1957]) {
+    for (let n = 0; n < 21; n++) {
+      const p = mod(n * 0.618 + t * 0.19, 1);
+      const u = x + Math.sin(n * 23 + t * 1.5) * (8 + p * 48);
+      c.globalAlpha = 0.54 * Math.sin(p * Math.PI);
+      j.oval(
+        u,
+        485 + p * 104,
+        4 + 12 * Math.sin(n + 2 * t) ** 2,
+        1.25,
+        x === 344 ? '#bfecff' : '#ffca73',
+      );
+    }
+  }
+  c.restore();
+}
+
+function northline(j: Journey, x: number, w: number, t: number, mid: number) {
+  const c = j.c;
+  c.save();
+  // Taper the banks under the orchard and the railway cutting.
+  c.translate(mid, 0);
+  c.beginPath();
+  c.moveTo(-3440, 960);
+  c.bezierCurveTo(-3100, 825, -2000, 700, -1200, 701);
+  c.lineTo(1180, 701);
+  c.bezierCurveTo(2000, 700, 3100, 825, 3440, 960);
+  c.closePath();
+  c.fillStyle = j.wash(703, 948, '#6878a2', '#b6c5df', '#737ea2');
+  c.fill();
+  c.save();
+  c.clip();
+  c.fillStyle = j.wash(740, 913, '#51486a', '#253862', '#466286', '#1a274e');
+  c.beginPath();
+  c.moveTo(-1250, 737);
+  c.lineTo(1220, 737);
+  c.bezierCurveTo(770, 812, 510, 825, 1400, 939);
+  c.lineTo(-1500, 939);
+  c.bezierCurveTo(-320, 841, -1120, 798, -1250, 737);
+  c.fill();
+  c.clip();
+  for (let i = 0; i < 175; i++) {
+    const u = mod(i * 761, 2300) - 1150 + 13 * Math.sin(i + t);
+    j.oval(u, 757 + mod(i * 137, 170), 6 + 9 * Math.sin(i + t) ** 2, 1, '#c5e7ff48');
+  }
+  c.restore();
+  if (Math.abs(mid - w / 2) < w / 2 + 1400) mill(j, 0, t);
+  j.cutout('northline', [0, 0, 2172, 193], -2135, 866, 2260);
+  j.cutout('northline', [0, 496, 2172, 228], 2140, 866, 2220);
+  c.restore();
+
+  c.save();
+  c.translate(x, 0);
+  c.fillStyle = j.wash(845, 960, '#dae2ed', '#9daed0', '#566387');
+  c.beginPath();
+  c.moveTo(-2120, 960);
+  c.bezierCurveTo(-1920, 845, -870, 839, 150, 856);
+  c.bezierCurveTo(1200, 881, 1550, 813, 2160, 907);
+  c.bezierCurveTo(3010, 804, 3540, 886, 4410, 849);
+  c.quadraticCurveTo(6160, 812, 6420, 960);
+  c.fill();
+  // Each approach has its own roadside landmarks. Keep the view across
+  // the water open between the bakery and the parcel office.
+  const fence = [0, 700, 765, 279],
+    bank = [780, 681, 756, 300];
+  for (const [u, size, rect] of winterStops) {
+    if (x + u < -size / 2 || x + u > w + size / 2) continue;
+    j.cutout('snowbank', rect, u, 947, size);
+  }
+  j.cutout('snowbank', bank, 1435, 911, 848);
+  c.save();
+  c.translate(2950, 0);
+  c.scale(-1, 1);
+  j.cutout('snowbank', fence, 0, 943, 826);
+  c.restore();
+  j.cutout('snowbank', [0, 367, 766, 309], 2160, 922, 844);
+  for (const u of [1904, 2415]) j.glow(u, 693, 47, '#ffbf7080');
+  j.cutout('snowbank', fence, -1060, 960, 620);
+  j.cutout('snowbank', fence, 5180, 960, 645);
+  j.cutout('landings', plan.landings[1], -1900, 963, 938);
+  j.cutout('landings', plan.landings[2], 6170, 960, 960);
+  c.restore();
+}
+
+const winterStops: [number, number, number[]][] = [
+  [-1530, 813, [780, 681, 756, 300]],
+  [-265, 740, [0, 700, 765, 279]],
+  [550, 1010, [0, 0, 745, 351]],
+  [3735, 970, [790, 0, 746, 351]],
+  [4480, 677, [0, 700, 765, 279]],
+  [5560, 795, [780, 353, 756, 325]],
+];
 
 export function holidayDepth(x: number, w: number) {
   const offset = x + 2160 - w / 2;
@@ -319,6 +423,13 @@ export function holidayTown(j: Journey, x: number, w: number, h: HolidayId, t: n
     c.globalAlpha = strength;
     skyShow(j, w, id, t, mid);
     c.restore();
+  }
+  if (h === 'christmas') {
+    northline(j, x, w, t, mid);
+    c.translate(x, 0);
+    procession(j, x, w, id, t);
+    c.restore();
+    return;
   }
   c.translate(x, 0);
   const plaza = mid - x;
@@ -399,7 +510,7 @@ export function holidayTown(j: Journey, x: number, w: number, h: HolidayId, t: n
     j.glow(u, 873, 85, accents[id] + '4b');
   }
   for (const u of [-1750, 872, 3410, 4490]) {
-    j.cutout('seasons', [id * 314, 618, 314, 318], u, 951, id === 0 ? 171 : 102);
+    j.cutout('seasons', [id * 314, 618, 314, 318], u, 951, 102);
   }
   if (id === 1) {
     j.oval(1740, 937, 45, 6, '#24112c91');

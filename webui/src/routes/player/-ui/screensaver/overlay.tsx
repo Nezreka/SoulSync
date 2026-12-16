@@ -19,7 +19,7 @@ import {
   loadScenes,
   playbackScene,
   playbackImages,
-  holidayStreets,
+  seasonalArt,
   type SceneDef,
 } from './scenes';
 import { arrangements, readScore, rememberScore } from './scores';
@@ -76,7 +76,7 @@ export function ScreensaverOverlay({
     let gone = false;
     const map = new Map<string, HTMLImageElement>();
     void Promise.all(
-      [...new Set(playbackImages(next, !!holiday))].map(async (f) => {
+      [...new Set(playbackImages(next, holiday))].map(async (f) => {
         try {
           map.set(f, await loadImage(f));
         } catch {
@@ -139,7 +139,9 @@ export function ScreensaverOverlay({
     // cast (the sleigh, the bats) and dresses the scenes that take it
     // If a seasonal download failed, keep the complete ordinary route.
     renderer.setHoliday(
-      scene.id === 'city' && !holidayStreets.every((file) => images.has(file)) ? null : holiday,
+      scene.id === 'city' && !seasonalArt(holiday).every((file) => images.has(file))
+        ? null
+        : holiday,
     );
     // a fresh seed per open: the skyline, the jitter rolls and the
     // sprite variants re-roll every time the saver starts, instead of

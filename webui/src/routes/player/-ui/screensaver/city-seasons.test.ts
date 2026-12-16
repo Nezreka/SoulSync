@@ -52,7 +52,13 @@ it('keeps the large town sheets out of regular sessions', () => {
     const scene = playbackScene(original);
     for (const f of holidayStreets) {
       expect(playbackImages(scene)).not.toContain(f);
-      expect(playbackImages(scene, true).includes(f)).toBe(original.id === 'city');
+      const city = original.id === 'city';
+      expect(playbackImages(scene, 'christmas').includes(f)).toBe(
+        city && ['northline.png', 'snowbank.png', 'parade.png', 'revelers.png'].includes(f),
+      );
+      expect(playbackImages(scene, 'halloween').includes(f)).toBe(
+        city && !['northline.png', 'snowbank.png'].includes(f),
+      );
     }
   }
 });
@@ -75,7 +81,9 @@ it('renders all four squares and clips the extra snowfall to the winter district
   for (const h of ['christmas', 'halloween', 'thanksgiving', 'fireworks'] as const) {
     art.clear();
     holidayTown(j, -1200, 1920, h, 753);
-    expect(art.has('markets')).toBe(true);
+    expect(art.has('markets')).toBe(h !== 'christmas');
+    expect(art.has('northline')).toBe(h === 'christmas');
+    expect(art.has('snowbank')).toBe(h === 'christmas');
     expect(art.has('revelers')).toBe(true);
   }
   let flakes = 0;

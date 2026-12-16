@@ -3490,16 +3490,21 @@ export function playbackScene(sc: SceneDef): SceneDef {
     sprites: sc.sprites.filter((sp) => sp.holiday),
   };
 }
-export const holidayStreets = [
-  'festival-streets.png',
-  'festive-gates.png',
-  'markets.png',
-  'revelers.png',
-  'parade.png',
-];
-export function playbackImages(sc: SceneDef, seasonal = false) {
+const winterArt = ['northline.png', 'snowbank.png'];
+const fairArt = ['festival-streets.png', 'festive-gates.png', 'markets.png'];
+const guests = ['parade.png', 'revelers.png'];
+export const holidayStreets = [...winterArt, ...fairArt, ...guests];
+type Season = import('./holidays').HolidayId | null;
+export function seasonalArt(h: Season) {
+  return h ? [...guests, ...(h === 'christmas' ? winterArt : fairArt)] : [];
+}
+export function playbackImages(sc: SceneDef, h: Season = null) {
+  const selected = seasonalArt(h);
   if (sc.id === 'voyage') return [...plan.voyage];
   return sc.id === 'city'
-    ? [...plan.art.filter((f) => seasonal || !holidayStreets.includes(f)), ...sceneImages(sc)]
+    ? [
+        ...plan.art.filter((f) => selected.includes(f) || !holidayStreets.includes(f)),
+        ...sceneImages(sc),
+      ]
     : [...sceneImages(sc), ...(sc.id === 'sea' ? plan.sea : [])];
 }
