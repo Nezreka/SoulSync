@@ -155,6 +155,8 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
   if (x > w + 400 || x + plan.buffer < -400) return;
   const c = j.c;
   const id = mod(i, plan.route.length);
+  const snowy = (name: string) =>
+    j.holiday === 'christmas' && j.art.has('fest-snow' + name + '.png');
   c.save();
   c.translate(x, 0);
   const light = (u: number, y: number, r = 26) =>
@@ -203,7 +205,7 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
     case 0: // Brownstones give way to porches around the village bandstand.
       j.cutout('terraces', plan.terraces[0], 1080, 946, 2250);
       for (const u of [363, 854, 1105, 1612, 2026]) light(u, 850);
-      smoke(622, 604);
+      if (!snowy('terraces')) smoke(622, 604);
       j.cutout('greenways', plan.greenways[0], 1210, 950, 1050);
       j.cutout('promenade', plan.promenade[0], 746, 951, 127);
       light(731, 887, 22);
@@ -241,7 +243,8 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       for (const side of [-1, 1])
         for (let n = 0; n < 5; n++)
           light(1548 + side * (212 + n * 35), 798 + 12 * Math.sin(0.8 * n), 16);
-      smoke(1748, 493);
+      if (snowy('waysides')) smoke(1450, 676);
+      else smoke(1748, 493);
       break;
     case 3: // Passengers wait as the yard signal changes.
       j.cutout('greenways', plan.greenways[1], 1060, 955, 2460);
@@ -275,12 +278,14 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       }
       ripple(472, 923, 663);
       ripple(1540, 925, 862);
-      smoke(294, 646);
+      if (snowy('waysides')) smoke(337, 651);
+      else smoke(294, 646);
       light(1668, 674);
       // The little red crane takes up the slack and lifts a crate from the pier.
       c.save();
-      c.translate(1841, 538);
-      const line = 220 + 56 * Math.sin(t * 0.24);
+      if (snowy('landings')) c.translate(1847, 602);
+      else c.translate(1841, 538);
+      const line = (snowy('landings') ? 146 : 220) + 56 * Math.sin(t * 0.24);
       c.rotate(0.035 * Math.sin(t * 0.65));
       j.path('#211d30', 2, 0, 0, 0, line, -16, line + 19, 16, line + 19, 0, line);
       j.box(-18, line + 19, 36, 25, '#332335');
@@ -296,6 +301,8 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       light(1986, 898, 19);
       // The quay clock keeps local time.
       const now = new Date();
+      const clockX = snowy('terraces') ? 1453 : 1445,
+        clockY = snowy('terraces') ? 725 : 726;
       const minute = now.getMinutes() + now.getSeconds() / 60;
       for (const [angle, length] of [
         [(minute * Math.PI) / 30, 13],
@@ -304,10 +311,10 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
         j.path(
           '#392232',
           2,
-          1445,
-          726,
-          1445 + length * Math.sin(angle),
-          726 - length * Math.cos(angle),
+          clockX,
+          clockY,
+          clockX + length * Math.sin(angle),
+          clockY - length * Math.cos(angle),
         );
       }
       ripple(295, 920, 405);
@@ -473,7 +480,27 @@ export function lookout(j: Journey, x: number, y: number, index: number, bridge 
 export function watermill(j: Journey, x: number, t: number) {
   const c = j.c;
   c.save();
-  c.translate(x, 829);
+  // Register the axle on each painted mill. The spray and the wheel share
+  // the same transform, with the bottom of the stream held at ground level.
+  const h = j.holiday;
+  const custom =
+    h &&
+    j.art.has(
+      'fest-more' +
+        { christmas: '', halloween: '1', thanksgiving: '2', fireworks: '3' }[h] +
+        '.png',
+    );
+  const [dx, scale] =
+    h && custom
+      ? {
+          christmas: [-5, 1.01],
+          halloween: [-20, 0.92],
+          thanksgiving: [-2, 1.13],
+          fireworks: [-8, 1.12],
+        }[h]
+      : [0, 1];
+  c.translate(x + dx, (custom ? 867 : 861) - 32 * scale);
+  c.scale(scale, scale);
   c.beginPath();
   c.rect(-50, -52, 107, 84);
   c.clip();
@@ -491,17 +518,11 @@ export function watermill(j: Journey, x: number, t: number) {
     const y = -48 + 79 * a * a;
     j.path(k % 3 ? '#99d7f4a4' : '#fffbd1ab', 1.4, u, y, u + 3 * (1 - a), y + 6 * a);
   }
-  c.restore();
   for (let i = 0; i < 18; i++) {
     const age = mod(t * 1.6 + noise(i), 1);
-    j.oval(
-      x + 54 + age * (noise(i + 1) - 0.5) * 46,
-      861 - 35 * age * (1 - age),
-      1.5,
-      1.2,
-      '#c6eaffb0',
-    );
+    j.oval(49 + age * (noise(i + 1) - 0.5) * 36, 30 - 35 * age * (1 - age), 1.5, 1.2, '#c6eaffb0');
   }
+  c.restore();
 }
 
 // The saucer arrives from above, lifts a cow and returns it to its spot.

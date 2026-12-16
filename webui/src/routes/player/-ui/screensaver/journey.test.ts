@@ -389,7 +389,10 @@ it('holds a unique model across both lanes until each driver clears the screen',
   const context = new Proxy(
     {},
     {
-      get: (_, key) => (key === 'createRadialGradient' ? () => ({ addColorStop() {} }) : () => {}),
+      get: (_, key) =>
+        key === 'createRadialGradient' || key === 'createLinearGradient'
+          ? () => ({ addColorStop() {} })
+          : () => {},
     },
   ) as CanvasRenderingContext2D;
   const sheets = ['locals', 'fleet', 'workday', 'commuters', 'visitors', 'parade'];
@@ -416,4 +419,39 @@ it('loads the repainted streets only for the selected holiday', () => {
     for (const file of files) expect(existsSync(resolve('static/screensaver', file))).toBe(true);
   }
   expect(playbackImages(city).some((f) => f.startsWith('fest-'))).toBe(false);
+});
+
+it('keeps the sky clear for holiday flyovers without replaying the prior district', () => {
+  const duration = plan.block / plan.speed;
+  for (let lap = 0; lap < 3; lap++) {
+    const start = (4 + lap * (plan.route.length + 1)) * duration;
+    for (let dt = 0; dt < duration; dt += 2)
+      expect(skyPass(start + dt, 'christmas').visible).toBe(false);
+    expect(skyPass(start + duration + 15, 'christmas')).toEqual(skyPass(4 * duration + 15));
+  }
+});
+it('matches the two interior pasture edges while fading only the outer banks', () => {
+  const calls: number[][] = [];
+  const scales: number[] = [];
+  const ctx = {
+    save() {},
+    restore() {},
+    translate() {},
+    scale(x: number) {
+      scales.push(x);
+    },
+    drawImage(_img: unknown, ...args: number[]) {
+      calls.push(args);
+    },
+  } as unknown as CanvasRenderingContext2D;
+  const world = new Journey(ctx, new Map(), 2);
+  const meadow = Object.assign(new Image(), { width: 2172, height: 724 });
+  world['meadowEdges'].set(meadow, document.createElement('canvas'));
+  world['meadow'](meadow, 0, 4320);
+  const [left, , middle, right] = calls;
+  expect(scales).toEqual([-1]);
+  expect(left[0] + left[2]).toBeCloseTo(middle[0] + middle[2]);
+  expect(middle[0]).toBeCloseTo(right[0]);
+  expect(left[0]).toBeGreaterThan(middle[0]);
+  expect(right[2]).toBeLessThan(middle[2]);
 });

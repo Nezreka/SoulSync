@@ -2,6 +2,7 @@ import type { HolidayId } from './holidays';
 import type { Journey } from './journey';
 
 import atlas from '../../../../../static/screensaver/festive.json';
+import plan from '../../../../../static/screensaver/journey.json';
 const towns = {
   christmas: 'town0',
   halloween: 'town1',
@@ -25,7 +26,15 @@ export function paintings(h: HolidayId | null) {
   return [
     towns[h],
     outskirts[h],
-    ...(h === 'christmas' ? ['coast', 'winter', ...Object.values(motors)] : []),
+    ...(h === 'christmas'
+      ? [
+          'coast',
+          'winter',
+          'snowpasture',
+          ...Object.keys(approaches).map((name) => 'snow' + name),
+          ...Object.values(motors),
+        ]
+      : []),
   ].map((id) => 'fest-' + id + '.png');
 }
 export function winterCar(j: Journey, sheet: string, index: number) {
@@ -102,7 +111,8 @@ export function painting(j: Journey, name: string, center: number, bottom: numbe
   const rect = (atlas.frames[id] as Record<string, number[]>)[name];
   if (!img || !rect) return false;
   const [sx, sy, sw, sh] = rect;
-  const h = (width * sh) / sw,
+  // Restore the compressed vertical scale of the Halloween neighbourhood sheet.
+  const h = ((width * sh) / sw) * (id === 'more1' && name !== 'corner' ? 1.52 : 1),
     left = center - width / 2,
     top = bottom - h;
   // The blimp gondola and the jet tail share the same band of the source.
@@ -121,9 +131,9 @@ export function painting(j: Journey, name: string, center: number, bottom: numbe
   const rooms = atlas.rooms[key as keyof typeof atlas.rooms];
   if (rooms) {
     j.c.save();
-    j.c.translate(left - (sx * width) / sw, top - (sy * width) / sw);
-    j.c.scale(width / sw, width / sw);
-    j.windows(img, key, rooms, key.charCodeAt(4) * 37 + j.seed, 1);
+    j.c.translate(left - (sx * width) / sw, top - (sy * h) / sh);
+    j.c.scale(width / sw, h / sh);
+    j.windows(img, key, rooms, key.charCodeAt(4) * 37 + name.charCodeAt(0) * 13 + j.seed, 1);
     j.c.restore();
   }
   if (name === 'palace' && j.title) {
@@ -135,3 +145,96 @@ export function painting(j: Journey, name: string, center: number, bottom: numbe
   if (j.holiday === 'christmas') sparkle(j, id + name, left, top, width, h, rect);
   return true;
 }
+
+// Each winter approach shares its non-seasonal world anchors. Source rectangles
+// exclude the transparent gutters, including the headroom over the docks.
+const approaches = {
+  terraces: [
+    [0, 0, 2172, 378],
+    [0, 386, 2172, 338],
+  ],
+  greenways: [
+    [0, 0, 2172, 346],
+    [0, 354, 2172, 360],
+  ],
+  waysides: [
+    [0, 0, 1076, 358],
+    [1090, 0, 1082, 358],
+    [0, 366, 1080, 352],
+    [1089, 366, 1083, 352],
+  ],
+  landings: [
+    [0, 161, 766, 282],
+    [770, 193, 766, 250],
+    [0, 620, 766, 278],
+    [770, 632, 766, 267],
+  ],
+};
+type Approach = keyof typeof approaches;
+
+export function snowScene(
+  j: Journey,
+  name: string,
+  rect: number[],
+  x: number,
+  bottom: number,
+  width: number,
+) {
+  if (j.holiday !== 'christmas' || !Object.hasOwn(approaches, name)) return false;
+  const img = j.art.get('fest-snow' + name + '.png');
+  if (!img) return false;
+  const key = name as Approach;
+  const index = plan[key].indexOf(rect);
+  const frame = approaches[key][index];
+  if (!frame) return false;
+  const [sx, sy, sw, sh] = frame;
+  const scale = width / sw;
+  const c = j.c;
+  c.save();
+  c.translate(x - width / 2, bottom - sh * scale);
+  c.scale(scale, scale);
+  c.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+  // Individual circuits run along the actual ropes in the art.
+  const strings = circuits[key + index];
+  if (strings) {
+    c.globalCompositeOperation = 'lighter';
+    for (const [left, top, right, end, sag, count] of strings) {
+      for (let i = 0; i < count; i++) {
+        const p = i / (count - 1);
+        const u = left + (right - left) * p,
+          v = top + (end - top) * p + sag * 4 * p * (1 - p);
+        const pulse = 0.5 + 0.5 * Math.cos(j.time * 2.2 - i * 0.65 + left);
+        c.globalAlpha = 0.18 + 0.64 * pulse * pulse;
+        c.drawImage(halo(i % 5 === 0 ? 1 : 0), u - 12, v - 12, 24, 24);
+      }
+    }
+  }
+  c.restore();
+  return true;
+}
+const circuits: Record<string, number[][]> = {
+  waysides0: [
+    [706, 171, 840, 170, 5, 10],
+    [233, 219, 353, 219, 7, 8],
+  ],
+  waysides1: [
+    [104, 167, 316, 171, 42, 8],
+    [727, 169, 978, 155, 42, 10],
+  ],
+  waysides2: [
+    [188, 189, 374, 169, 4, 11],
+    [382, 169, 667, 188, -8, 15],
+  ],
+  waysides3: [
+    [212, 209, 295, 202, 12, 5],
+    [305, 205, 423, 206, 14, 7],
+    [434, 207, 573, 208, 17, 8],
+  ],
+  landings1: [
+    [57, 176, 173, 182, 14, 8],
+    [176, 183, 317, 200, 8, 8],
+    [322, 201, 419, 204, 10, 6],
+    [424, 203, 524, 199, 9, 7],
+    [529, 199, 615, 188, 9, 5],
+  ],
+};
