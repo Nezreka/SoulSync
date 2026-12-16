@@ -28,7 +28,7 @@ function testT(key: string, fallback?: string, params?: Record<string, unknown>)
   );
 }
 (globalThis as unknown as { __t: typeof testT }).__t = testT;
-window.__t = testT;
+(window as unknown as { __t: typeof testT }).__t = testT;
 
 // findBy/waitFor give up after 1s by default. a route test on the 4-core ci
 // runner can take longer than that to render, and failed at random on
