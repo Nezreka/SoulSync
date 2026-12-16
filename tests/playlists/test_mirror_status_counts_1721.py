@@ -162,3 +162,36 @@ def test_composite_release_wishlist_keys_match_mirror_counts_and_detail(tmp_path
     assert db.get_wishlisted_ids(["2536320111::other_alb"], profile_id=1) == set()
     assert db.get_wishlisted_ids(["abc", "sp_wild"], profile_id=1) == set()
     assert db.get_wishlisted_ids(["2536320111"], profile_id=2) == set()
+
+
+def test_wishlisted_id_lookup_seeks_the_index_never_scans(tmp_path):
+    """follow-up to #2788: the bare-or-composite lookup must stay an index seek
+    per asked id. folding the stored key into a bare id in sql read every
+    wishlist row (a SCAN with no profile, the whole profile with one)."""
+    db = _db(tmp_path)
+    for n in range(300):
+        _wish(db, f"id{n}::alb{n}", profile_id=1 + n % 3)
+    _wish(db, "dz2::alb9")
+    _wish(db, "plain")
+    with db._get_connection() as conn:
+        conn.execute("ANALYZE")
+        conn.commit()
+    seen = []
+    original = db._get_connection
+
+    def traced():
+        conn = original()
+        conn.set_trace_callback(seen.append)
+        return conn
+
+    db._get_connection = traced
+    assert db.get_wishlisted_ids(["dz2", "plain", "nope"]) == {"dz2", "plain"}
+    assert db.get_wishlisted_ids(["dz2", "plain"], profile_id=1) == {"dz2", "plain"}
+    db._get_connection = original
+    lookups = [sql for sql in seen if "FROM json_each" in sql and "wishlist_tracks" in sql]
+    assert len(lookups) == 2
+    with original() as conn:
+        for sql in lookups:
+            plan = [row[3] for row in conn.execute("EXPLAIN QUERY PLAN " + sql)]
+            assert not any(step.startswith("SCAN wt") for step in plan), plan
+            assert any("spotify_track_id" in step for step in plan), plan

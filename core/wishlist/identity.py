@@ -82,16 +82,6 @@ def bare_wishlist_track_id(row_key: Any) -> str:
     return text.split(_SEPARATOR, 1)[0]
 
 
-def wishlist_bare_id_sql(column: str = "spotify_track_id") -> str:
-    """SQLite expression extracting the bare provider track id from a stored
-    ``wishlist_tracks.spotify_track_id`` column."""
-    return (
-        f"CASE WHEN instr({column}, '{_SEPARATOR}') > 0 "
-        f"THEN substr({column}, 1, instr({column}, '{_SEPARATOR}') - 1) "
-        f"ELSE {column} END"
-    )
-
-
 def wishlist_key_matches_sql(column: str, value_expr: str) -> str:
     """SQLite predicate: stored ``column`` holds ``value_expr`` either bare or
     as a release-scoped ``<value_expr>::<album>`` key.
@@ -110,7 +100,6 @@ def wishlist_key_matches_sql(column: str, value_expr: str) -> str:
 __all__ = [
     "allow_duplicate_wishlist_rows",
     "bare_wishlist_track_id",
-    "wishlist_bare_id_sql",
     "wishlist_key_from_payload",
     "wishlist_key_matches_sql",
     "wishlist_row_key",

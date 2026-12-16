@@ -29463,7 +29463,7 @@ class MusicDatabase:
         (``<id>::<album_id>``) via ``core.wishlist.identity``, returning the
         matching entries from ``ids``.
         """
-        from core.wishlist.identity import bare_wishlist_track_id, wishlist_bare_id_sql
+        from core.wishlist.identity import bare_wishlist_track_id, wishlist_key_matches_sql
 
         wanted = sorted({str(i) for i in ids or [] if i})
         wanted_set = set(wanted)
@@ -29476,18 +29476,17 @@ class MusicDatabase:
                 cursor.execute("PRAGMA table_info(wishlist_tracks)")
                 scoped = profile_id is not None and any(
                     r[1] == 'profile_id' for r in cursor.fetchall())
-                bare_expr = wishlist_bare_id_sql("spotify_track_id")
-                # sqlite caps bound parameters; each chunk binds twice (exact + bare)
-                for start in range(0, len(wanted), 250):
-                    chunk = wanted[start:start + 250]
-                    marks = ",".join("?" * len(chunk))
-                    sql = (
-                        f"SELECT spotify_track_id FROM wishlist_tracks "
-                        f"WHERE (spotify_track_id IN ({marks}) OR {bare_expr} IN ({marks}))"
-                    )
-                    params = list(chunk) + list(chunk)
+                # one probe per asked id, bare or `<id>::<album>`, each an index
+                # seek on spotify_track_id. never fold the stored column into a
+                # bare id in sql: that reads every wishlist row
+                match = wishlist_key_matches_sql("wt.spotify_track_id", "v.value")
+                for start in range(0, len(wanted), 500):
+                    chunk = wanted[start:start + 500]
+                    sql = ("SELECT wt.spotify_track_id FROM json_each(?) v"
+                           f" CROSS JOIN wishlist_tracks wt WHERE {match}")
+                    params: list = [json.dumps(chunk)]
                     if scoped:
-                        sql += " AND profile_id = ?"
+                        sql += " AND wt.profile_id = ?"
                         params.append(int(profile_id))
                     cursor.execute(sql, params)
                     for row in cursor.fetchall():
