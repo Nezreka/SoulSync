@@ -23,7 +23,7 @@ import {
   trim,
 } from './city-seasons';
 import { expedition } from './expeditions';
-import { painting, snowScene, sparkle, winterCar } from './festive';
+import { marquee, painting, snowScene, sparkle, winterCar } from './festive';
 import { SeasonalPaint, festiveRail } from './seasonal-paint';
 type Paint = string | CanvasGradient;
 const ink = '#100d29',
@@ -584,10 +584,7 @@ export class Journey {
         if (!h) lookout(this, x + 1290, 434, i);
         if (!h && encounter(i + 19, this.seed) < 0.6)
           this.cutout('cameos', plan.cameos[0], x + 1491, 647, 67);
-        if (!h && this.title && this.art.has('palace.png')) {
-          this.box(x + 777, 770, 360, 30, '#fff0c8');
-          this.label(this.title, x + 957, 793, 23, 350, ink);
-        }
+
         this.glow(x + 957, 777, 240, '#ff965522');
         this.glow(x + 1590, 778, 136, '#ff58ce' + (32 + Math.floor(38 * wave(t))).toString(16));
       } else if (d === 'neighborhood') {
@@ -800,6 +797,8 @@ export class Journey {
     if (painting(this, name, x + width / 2, bottom > 960 ? 951 : bottom - 40, width)) return true;
     const img = this.art.get(name + '.png');
     if (!img || !this.stamp(name, x, bottom, width)) return false;
+    if (name === 'palace')
+      marquee(this, 'palace', x, bottom - (width * img.height) / img.width, width / 2172);
     const c = this.c;
     const scale = width / plan.referenceWidth;
     const height = (plan.referenceWidth * img.height) / img.width;
@@ -1625,16 +1624,27 @@ export class Journey {
             height,
           );
         }
-        ctx.globalCompositeOperation = 'destination-in';
-        const g = ctx.createLinearGradient(0, 0, 2 * fade, 0);
+        // Combine the lateral tree fade and solid foreground once per painting.
+        const mask = document.createElement('canvas');
+        mask.width = edges.width;
+        mask.height = height;
+        const m = mask.getContext('2d')!;
+        const g = m.createLinearGradient(0, 0, 2 * fade, 0);
         g.addColorStop(0, 'transparent');
         g.addColorStop(0.12, 'transparent');
         g.addColorStop(0.47, 'black');
         g.addColorStop(0.53, 'black');
         g.addColorStop(0.88, 'transparent');
         g.addColorStop(1, 'transparent');
-        ctx.fillStyle = g;
-        ctx.fillRect(0, 0, 2 * fade, height);
+        m.fillStyle = g;
+        m.fillRect(0, 0, mask.width, height);
+        const ground = m.createLinearGradient(0, 160, 0, 330);
+        ground.addColorStop(0, 'transparent');
+        ground.addColorStop(1, 'black');
+        m.fillStyle = ground;
+        m.fillRect(0, 0, mask.width, height);
+        ctx.globalCompositeOperation = 'destination-in';
+        ctx.drawImage(mask, 0, 0);
         this.meadowEdges.set(img, edges);
       } else edges = undefined;
     }

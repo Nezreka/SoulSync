@@ -136,13 +136,8 @@ export function painting(j: Journey, name: string, center: number, bottom: numbe
     j.windows(img, key, rooms, key.charCodeAt(4) * 37 + name.charCodeAt(0) * 13 + j.seed, 1);
     j.c.restore();
   }
-  if (name === 'palace' && j.title) {
-    const cx = left + width * 0.444,
-      cy = bottom - width * (id === 'town0' ? 0.079 : 0.076);
-    j.box(cx - width * 0.084, cy - 15, width * 0.168, 30, '#fff0c8');
-    j.label(j.title, cx, cy + 8, 22, width * 0.16, '#28172b');
-  }
   if (j.holiday === 'christmas') sparkle(j, id + name, left, top, width, h, rect);
+  if (name === 'palace') marquee(j, town, left, top, width / sw);
   return true;
 }
 
@@ -238,3 +233,32 @@ const circuits: Record<string, number[][]> = {
     [529, 199, 615, 188, 9, 5],
   ],
 };
+
+// Coordinates are the printed insert in each painting, inside the illuminated
+// frame. Rebuild both lines together, even without a Continue Watching title.
+export function marquee(
+  j: Journey,
+  id: keyof typeof atlas.marquee,
+  left: number,
+  top: number,
+  scale: number,
+) {
+  const [x, y, width, height] = atlas.marquee[id];
+  const c = j.c;
+  c.save();
+  c.translate(left + (x + width / 2) * scale, top + y * scale);
+  c.scale(scale, scale);
+  const half = width / 2;
+  j.box(-half, 0, width, height, j.wash(0, height, '#ffe6b4', '#fff9e4', '#ffedc9'));
+  c.textBaseline = 'alphabetic';
+  j.label('NOW PLAYING', 0, height * 0.285, height * 0.264, width * 0.68, '#643821');
+  j.label(
+    (j.title.trim() || 'Midnight Vinyl').toUpperCase(),
+    0,
+    height * 0.88,
+    height * 0.56,
+    width * 0.96,
+    '#35151e',
+  );
+  c.restore();
+}

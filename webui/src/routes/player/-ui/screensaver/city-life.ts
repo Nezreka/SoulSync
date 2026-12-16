@@ -230,15 +230,19 @@ export function greenway(j: Journey, x: number, w: number, i: number, t: number)
       j.cutout('greenways', plan.greenways[1], 650, 950, 1550);
       ripple(825, 925, 95);
       j.cutout('waysides', plan.waysides[1], 1548, 948, 1030);
-      j.cutout('promenade', plan.promenade[2], 2120, 952, 335);
-      for (let n = 0; n < 7; n++) {
-        const p = mod(t * 0.13 + noise(n), 1);
-        c.save();
-        c.globalAlpha = Math.sin(p * Math.PI);
-        c.translate(2030 + noise(n + 5) * 184 + 32 * Math.sin(p * 7 + n), 731 + p * 214);
-        c.rotate(p * 9 + n);
-        j.oval(0, 0, 5, 2, n % 2 ? '#bb7539' : '#c59c42');
-        c.restore();
+      if (j.holiday === 'christmas' && j.art.has('snowbank.png')) {
+        j.cutout('snowbank', [0, 700, 765, 279], 2190, 955, 541);
+      } else {
+        j.cutout('promenade', plan.promenade[2], 2120, 952, 335);
+        for (let n = 0; n < 7; n++) {
+          const p = mod(t * 0.13 + noise(n), 1);
+          c.save();
+          c.globalAlpha = Math.sin(p * Math.PI);
+          c.translate(2030 + noise(n + 5) * 184 + 32 * Math.sin(p * 7 + n), 731 + p * 214);
+          c.rotate(p * 9 + n);
+          j.oval(0, 0, 5, 2, n % 2 ? '#bb7539' : '#c59c42');
+          c.restore();
+        }
       }
       for (const side of [-1, 1])
         for (let n = 0; n < 5; n++)
