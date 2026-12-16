@@ -35,6 +35,7 @@ import type {
   AudiobookNarratorMode,
   AudiobookHome,
   AudiobookItem,
+  AudiobookLanguageFacet,
   AudiobookLibraryEntry,
   AudiobookLibrary,
   AudiobookLibraryScan,
@@ -66,6 +67,14 @@ interface ListResponse {
   error?: string;
 }
 
+interface SearchResponse extends ListResponse {
+  languages?: AudiobookLanguageFacet[];
+  language_applies?: boolean;
+  storefront?: string;
+  language_storefronts?: string[];
+  complete?: boolean;
+}
+
 interface DetailResponse {
   success?: boolean;
   book?: AudiobookItem;
@@ -93,20 +102,45 @@ export async function searchAudiobooks(
   query: string,
   searchType: AudiobookSearchType = 'keywords',
   limit = 24,
+  language = '',
+  facets = false,
 ): Promise<AudiobookSearchResult> {
   const trimmed = query.trim();
-  if (!trimmed) return { results: [], source: 'audible' };
+  const empty: AudiobookSearchResult = {
+    results: [],
+    source: 'audible',
+    languages: [],
+    languageApplies: true,
+    storefront: '',
+    languageStorefronts: [],
+    complete: true,
+  };
+  if (!trimmed) return empty;
 
+  // a language always reads the three-page window; facets asks for that same
+  // window without one, so the counts hold still when a language is chosen.
+  // only the browse page wants either: anything else is one plain page
+  const searchParams: Record<string, string | number> = { q: trimmed, type: searchType, limit };
+  if (facets) searchParams.facets = 1;
+  if (language) searchParams.language = language;
   try {
-    const data = await readJson<ListResponse>(
-      audiobookClient.get('audiobooks/search', {
-        searchParams: { q: trimmed, type: searchType, limit },
-      }),
+    const data = await readJson<SearchResponse>(
+      audiobookClient.get('audiobooks/search', { searchParams }),
     );
-    return { results: listOf(data), source: data?.source || 'audible' };
+    return {
+      results: listOf(data),
+      source: data?.source || 'audible',
+      languages: Array.isArray(data?.languages) ? data.languages : [],
+      languageApplies: data?.language_applies !== false,
+      storefront: data?.storefront || '',
+      languageStorefronts: Array.isArray(data?.language_storefronts)
+        ? data.language_storefronts
+        : [],
+      complete: data?.complete !== false,
+    };
   } catch (err) {
     console.error('Failed to search audiobooks:', err);
-    return { results: [], source: 'audible' };
+    return { ...empty, complete: false };
   }
 }
 

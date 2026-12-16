@@ -13,6 +13,7 @@ import { continueQuery } from '../../-player.api';
 import { ChevronIcon, MoonIcon, SoundIcon, SoundOffIcon, XIcon } from '../icons';
 import { AmbientAudio } from './audio';
 import { SceneRenderer } from './engine';
+import { FrameStats } from './frame-stats';
 import { holidayFor } from './holidays';
 import { loadImage, loadScenes, playbackScene, playbackImages, type SceneDef } from './scenes';
 import { arrangements, readScore, rememberScore } from './scores';
@@ -31,6 +32,13 @@ export function ScreensaverOverlay({
 }) {
   const client = useContext(QueryClientContext);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // the dev frame-time readout: ?ssfps=1 on the player or the apps' embed
+  const fpsRef = useRef<HTMLPreElement>(null);
+  const [showFps] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('ssfps') === '1',
+  );
   const rendererRef = useRef<SceneRenderer | null>(null);
   const audioRef = useRef<AmbientAudio | null>(null);
   const [scenes, setScenes] = useState<SceneDef[] | null>(null);
@@ -125,6 +133,17 @@ export function ScreensaverOverlay({
     if (!canvas || !scene || !images) return;
     const renderer = new SceneRenderer(canvas);
     rendererRef.current = renderer;
+    const stats = showFps ? new FrameStats() : null;
+    renderer.setProbe(stats);
+    const readout = stats
+      ? window.setInterval(() => {
+          if (!fpsRef.current) return;
+          const { divisor, density } = renderer.pacer;
+          fpsRef.current.textContent =
+            stats.report() +
+            `\npace 1/${divisor}  density ${density}  canvas ${canvas.width}x${canvas.height}`;
+        }, 500)
+      : 0;
     renderer.resize();
     // the season is fixed by the local date at open; it filters the
     // cast (the sleigh, the bats) and dresses the scenes that take it
@@ -193,11 +212,12 @@ export function ScreensaverOverlay({
     });
     ro.observe(canvas);
     return () => {
+      window.clearInterval(readout);
       ro.disconnect();
       renderer.stop();
       rendererRef.current = null;
     };
-  }, [scene, images, client]);
+  }, [scene, images, client, showFps]);
 
   // the strip and the pointer show on any movement and hide together after
   // a few still seconds (#2714). never while the pointer rests on the strip
@@ -306,6 +326,7 @@ export function ScreensaverOverlay({
       }}
     >
       <canvas ref={canvasRef} className={s.canvas} />
+      {showFps && <pre ref={fpsRef} className={s.fps} />}
       <div
         ref={stripRef}
         className={s.strip}

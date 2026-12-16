@@ -332,7 +332,7 @@ class TransmissionAdapter:
         'hashString', 'name', 'status', 'percentDone', 'totalSize',
         'downloadedEver', 'rateDownload', 'rateUpload', 'peersSendingToUs',
         'peersGettingFromUs', 'eta', 'downloadDir', 'errorString', 'labels',
-        'trackers',
+        'trackers', 'addedDate',
     ]
 
     def _parse_status(self, item: dict) -> TorrentStatus:
@@ -358,6 +358,8 @@ class TransmissionAdapter:
             category=_first_label(item.get('labels')),
             tracker=tracker_host(item.get('trackers')),
             paused=status_code == 0,
+            added_on=float(item['addedDate']) if isinstance(item.get('addedDate'), (int, float))
+            and item['addedDate'] > 0 else None,
         )
 
     async def remove(self, torrent_id: str, delete_files: bool = False) -> bool:

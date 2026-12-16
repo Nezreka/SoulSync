@@ -216,3 +216,94 @@ describe('findings inbox sections', () => {
     expect(onToggleOpen).toHaveBeenCalledTimes(2);
   });
 });
+
+// #2789: the opened type carries its Fix automatically switch; locked types
+// (decisions, deletions) have none, and a closed row only says so when the
+// switch is not what its section implies
+describe('findings inbox fix automatically', () => {
+  const group = (finding_type: string): FindingGroup => ({
+    finding_type,
+    pending: 3,
+    resolved: 0,
+    dismissed: 0,
+    total: 3,
+    severity_max: 'info',
+  });
+  const catalog: Record<string, FindingTypeInfo> = {
+    quality_below_cutoff: {
+      type: 'quality_below_cutoff',
+      label: 'Below Cutoff',
+      verb: 'Queue Upgrade',
+      fixable: true,
+      destructive: false,
+      acquires: true,
+      safe: false,
+      auto_fix: false,
+      auto_fix_switch: true,
+    },
+    artist_merge_doubt: {
+      type: 'artist_merge_doubt',
+      label: 'Merge Doubt',
+      verb: 'Merge',
+      fixable: true,
+      destructive: false,
+      needs_decision: true,
+      safe: false,
+      auto_fix: false,
+      auto_fix_switch: false,
+    },
+    missing_lyrics: {
+      type: 'missing_lyrics',
+      label: 'Missing Lyrics',
+      verb: 'Apply',
+      fixable: true,
+      destructive: false,
+      writes_tags: true,
+      safe: true,
+      auto_fix: false,
+      auto_fix_switch: true,
+    },
+  };
+  const renderInbox = (openType: string, onSetAutoFix = vi.fn()) =>
+    render(
+      <FindingsInbox
+        groups={Object.keys(catalog).map(group)}
+        typeInfo={(type) => catalog[type]}
+        status="pending"
+        openType={openType}
+        onToggleOpen={vi.fn()}
+        onFixGroup={vi.fn()}
+        onDismissGroup={vi.fn()}
+        onReopenGroup={vi.fn()}
+        onSetAutoFix={onSetAutoFix}
+        busy={false}
+      />,
+    );
+
+  it('switches an opened download type on', () => {
+    const onSetAutoFix = vi.fn();
+    const { getByLabelText } = renderInbox('quality_below_cutoff', onSetAutoFix);
+    const box = getByLabelText('Fix automatically') as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    expect(onSetAutoFix).toHaveBeenCalledWith('quality_below_cutoff', true);
+  });
+
+  it('offers no switch on a decision', () => {
+    const { queryByLabelText, container } = renderInbox('artist_merge_doubt');
+    expect(queryByLabelText('Fix automatically')).toBeNull();
+    expect(container.textContent).toContain('your call');
+  });
+
+  it('puts decisions under needs your call and marks a held safe type', () => {
+    const { container } = renderInbox('');
+    const call = container.querySelector('.repair-triage.call');
+    expect(call?.textContent).toContain('Merge Doubt');
+    expect(call?.textContent).toContain('Below Cutoff');
+    const safe = container.querySelector('.repair-triage.safe');
+    expect(safe?.textContent).toContain('Missing Lyrics');
+    expect(safe?.textContent).toContain('waits for you');
+    // closed rows have no switch
+    expect(container.querySelector('.repair-inbox-autofix')).toBeNull();
+  });
+});

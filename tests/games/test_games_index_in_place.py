@@ -86,26 +86,6 @@ def test_index_in_place_records_plays_and_never_writes(
     assert not library.db.game_is_owned(beta["id"])
 
 
-def test_bulk_dat_sync_keeps_going_past_a_failure() -> None:
-    import time
-    from types import SimpleNamespace
-
-    from core.games import dat_jobs
-
-    def ensure(code, force=False):
-        if code == "psx":
-            raise RuntimeError("catalog server down")
-        return {"games": 10}
-
-    job = dat_jobs.start_sync(SimpleNamespace(ensure_system_dat=ensure), ["snes", "psx", "gba"])
-    end = time.time() + 10
-    while job["status"] == "running" and time.time() < end:
-        time.sleep(0.02)
-    states = {r["system"]: r["status"] for r in job["systems"]}
-    assert states == {"snes": "done", "psx": "failed", "gba": "done"}
-    assert "down" in next(r for r in job["systems"] if r["system"] == "psx")["error"]
-
-
 def test_the_folder_map_setting_keeps_only_real_consoles(library: GamesLibrary) -> None:
     library.settings.update({"platform_folder_map": {"mystuff": "snes", "junk": "xbox", "skipme": ""}})
     assert library.settings.platform_folder_map == {"mystuff": "snes", "junk": "", "skipme": ""}

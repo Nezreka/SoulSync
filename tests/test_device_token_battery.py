@@ -22,6 +22,11 @@ from core.connect import device_tokens as T  # noqa: E402
 
 # endpoint -> mark. the whole allow-list: add here only with the route
 OPTED_IN = {
+    # the apps' screensaver web view (its static files: /static/dist and
+    # /static/screensaver only, see test_the_screensaver_page_loads_whole)
+    "screensaver_embed": A.PLAYBACK,
+    # soul city's pack for the tv apps (/static/screensaver/roku/<file>)
+    "screensaver_roku_pack": A.PLAYBACK,
     "devices.device_me": A.PICK,
     "devices.device_pick_list": A.PICK,
     "devices.device_pick_profile": A.PICK,
@@ -256,6 +261,8 @@ OPTED_IN = {
     "games_api.games_favorite": A.PLAYBACK,
     "games_api.games_player_catalog": A.PLAYBACK,
     "games_api.games_art": A.PLAYBACK,
+    # art and media used in place on a collection's own folders (#2779)
+    "games_api.games_media_file": A.PLAYBACK,
     "games_api.games_sessions_list": A.PLAYBACK,
     "games_api.games_session_start": A.PLAYBACK,
     "games_api.games_session_get": A.PLAYBACK,

@@ -100,9 +100,10 @@ def _all_source_search(item: Dict[str, Any], media_type: str):
             continue
         out.extend(cands or [])
     # the same rank every picker uses (#2033). this sort read the flat score
-    # and an _avail that _evaluate_hits had already dropped
-    from core.video.release_rank import sort_ranked
-    out = sort_ranked(out)
+    # and an _avail that _evaluate_hits had already dropped. a pack search
+    # keeps the pack ahead of single episodes across sources (#2748)
+    from core.video.release_rank import sort_by_scope
+    out = sort_by_scope(out)
     if out:
         return out, "; ".join(skips) or None
     if len(skips) == len(chain):

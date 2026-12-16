@@ -26,6 +26,14 @@ from pathlib import Path
 from core.games import libretro
 from core.games.artcache import ArtFetchError, GamesArtCache
 from core.games.errors import GamesClientError, redact
+from core.games.field_state import (
+    ART_PREFIX,
+    art_locked,
+    art_rank,
+    mark_tried,
+    read_priority,
+    tried_recently,
+)
 from core.games.igdb import IGDBClient
 from core.games.screenscraper import ScreenScraperClient
 from core.games.settings import GamesSettings
@@ -46,9 +54,13 @@ _BRACKET_RE = re.compile(r"\s*\[[^\]]*\]")
 # last (boxart only).
 _FALLBACK_KINDS = ("boxart", "screenshot", "title_screen")
 
-# Art source priority for re-runs: a later attempt may only REPLACE a
-# kind's record with an equal-or-better source, never downgrade it.
-_ART_SOURCE_PRIORITY = {"screenscraper": 3, "libretro": 2, "igdb": 1}
+# the metadata fields a gaps-only run asks IGDB for (#2778)
+GAP_FIELDS = ("summary", "genres", "release_date", "developer", "publisher")
+
+# Art source priority for re-runs: a later attempt only REPLACES a kind's
+# record with a better source, never downgrades it (field_state.art_rank:
+# a hand pick, then the saved gamelist / RomM / online order, and inside
+# online screenscraper > libretro > igdb cover).
 
 
 def clean_title(dat_name: str) -> str:
@@ -129,21 +141,40 @@ class GamesEnrichment:
         return self._igdb
 
     # ── one game ────────────────────────────────────────────────────────
-    def enrich_game(self, game_id: int) -> dict:
+    def enrich_game(self, game_id: int, *, only_missing: bool = False, retry: bool = False) -> dict:
         """Run one enrichment attempt for a catalog game.
 
         Returns ``{"game_id", "state", "metadata", "art", "errors",
         "notes"}`` and persists the outcome (see the module docstring
         for the state rules).
+
+        ``only_missing`` (#2778) asks the online sources only for what the
+        record lacks: IGDB when a metadata field is empty, the art chain
+        for the art kinds that aren't there, and nothing at all for a
+        complete record. Values already there are never replaced. A field
+        or art kind the sources were asked for and had nothing for is not
+        asked again for ``field_state.RETRY_DAYS`` unless ``retry``.
         """
         game = self.db.get_game(game_id)
         if game is None:
             raise ValueError(f"no catalog game with id {game_id}")
-        self._refresh_clients()
         errors: list[str] = []
         notes: list[str] = []
-        metadata = self._match_metadata(game, errors, notes)
-        art = self._resolve_art(game, metadata, errors, notes)
+        need_fields, need_kinds = (None, None)
+        if only_missing:
+            need_fields, need_kinds = self.gaps(game_id, retry=retry)
+            if not need_fields and not need_kinds:
+                return {
+                    "game_id": game_id, "state": "complete", "metadata": False, "art": {},
+                    "errors": [], "notes": ["complete: no online request"],
+                }
+        self._refresh_clients()
+        metadata = (
+            self._match_metadata(game, errors, notes)
+            if need_fields is None or need_fields
+            else None
+        )
+        art = self._resolve_art(game, metadata, errors, notes, kinds=need_kinds)
         if metadata is not None or art:
             state = STATE_ENRICHED
         elif errors:
@@ -165,7 +196,27 @@ class GamesEnrichment:
             fields["enriched_at"] = _utc_now()
         if metadata is not None:
             fields.update(metadata)
-        self.db.upsert_metadata(game_id, fields)
+        if only_missing and state != STATE_ENRICHED:
+            # a gaps-only miss leaves the record as it was: what a collection
+            # or an earlier match brought still stands
+            prior = (self.db.get_metadata(game_id) or {}).get("enrichment_state")
+            if prior == STATE_ENRICHED:
+                fields = {}
+        if fields:
+            self.db.upsert_metadata(game_id, fields, source="igdb", replace=not only_missing)
+        if only_missing and not errors:
+            # what was asked for and is still empty: the sources had nothing.
+            # remember it, so the next gaps run doesn't spend a request (and
+            # ScreenScraper's daily quota) on it again
+            still_fields, still_kinds = self.gaps(game_id, retry=True)
+            asked = []
+            if self._igdb is not None and self._igdb.enabled:
+                asked += [f for f in still_fields if f in (need_fields or [])]
+            asked += [ART_PREFIX + k for k in still_kinds if k in (need_kinds or [])]
+            if asked:
+                with self.db.connect() as conn:
+                    mark_tried(conn, game_id, asked)
+                    conn.commit()
         logger.info(
             "Enriched game %s (%s): state=%s art=%s errors=%d",
             game_id, game["name"], state, sorted(art), len(safe_errors),
@@ -212,8 +263,23 @@ class GamesEnrichment:
             "cover_url": match["cover_url"],
         }
 
+    def gaps(self, game_id: int, *, retry: bool = False) -> tuple[list[str], list[str]]:
+        """(the metadata fields, the art kinds) a game is missing that the
+        online sources can fill; without ``retry``, minus the ones they were
+        asked for lately and had nothing"""
+        meta = self.db.get_metadata(game_id) or {}
+        have = {a["kind"] for a in self.db.list_art(game_id)}
+        skip: set[str] = set()
+        if not retry:
+            with self.db.connect() as conn:
+                skip = tried_recently(conn, game_id)
+        fields = [f for f in GAP_FIELDS if meta.get(f) in (None, "", "[]") and f not in skip]
+        kinds = [k for k in _FALLBACK_KINDS if k not in have and ART_PREFIX + k not in skip]
+        return fields, kinds
+
     def _resolve_art(
-        self, game: dict, metadata: dict | None, errors: list, notes: list
+        self, game: dict, metadata: dict | None, errors: list, notes: list,
+        *, kinds: list[str] | None = None,
     ) -> dict:
         """Art kinds landed for a game: {kind: source}.
 
@@ -223,6 +289,9 @@ class GamesEnrichment:
         """
         game_id = game["id"]
         landed: dict[str, str] = {}
+        if kinds is not None and not kinds:
+            return landed
+        wanted = tuple(kinds) if kinds is not None else _FALLBACK_KINDS
         roms = self.db.roms_for_game(game_id)
         rom = roms[0] if roms else None
         assert self._screenscraper is not None  # set by _refresh_clients
@@ -236,11 +305,11 @@ class GamesEnrichment:
                 f"screenscraper: no system mapping for {game['system']}"
             )
         elif rom is not None:
-            self._screenscraper_art(game, rom, landed, errors, notes)
+            self._screenscraper_art(game, rom, landed, errors, notes, kinds=kinds)
         else:
             notes.append("screenscraper: game has no roms to hash")
         if rom is not None:
-            for kind in _FALLBACK_KINDS:
+            for kind in wanted:
                 if kind in landed:
                     continue
                 url = libretro.thumbnail_url(game["system"], rom["name"], kind)
@@ -249,7 +318,7 @@ class GamesEnrichment:
                 source = self._cache_art(game_id, kind, "libretro", url, errors, notes)
                 if source is not None:
                     landed[kind] = source
-        if "boxart" not in landed and metadata is not None and metadata.get("cover_url"):
+        if "boxart" in wanted and "boxart" not in landed and metadata is not None and metadata.get("cover_url"):
             source = self._cache_art(
                 game_id, "boxart", "igdb", metadata["cover_url"], errors, notes
             )
@@ -258,7 +327,8 @@ class GamesEnrichment:
         return landed
 
     def _screenscraper_art(
-        self, game: dict, rom: dict, landed: dict, errors: list, notes: list
+        self, game: dict, rom: dict, landed: dict, errors: list, notes: list,
+        *, kinds: list[str] | None = None,
     ) -> None:
         try:
             hit = self._screenscraper.lookup_by_hash(
@@ -280,6 +350,8 @@ class GamesEnrichment:
                 notes.append("screenscraper: no game for this rom")
                 return
             for kind, url in sorted(hit["art"].items()):
+                if kinds is not None and kind not in kinds:
+                    continue
                 landed_source = self._cache_art(
                     game["id"], kind, "screenscraper", url, errors, notes
                 )
@@ -309,18 +381,31 @@ class GamesEnrichment:
             return None
         existing = self.db.art_for(game_id, kind)
         if existing is not None and (
-            _ART_SOURCE_PRIORITY.get(existing["source"], 0)
-            >= _ART_SOURCE_PRIORITY.get(source, 0)
+            art_rank(existing["source"], self._priority()) <= art_rank(source, self._priority())
         ):
+            # an equal-or-better source already covers the kind: a file a
+            # collection brought (gamelist, RomM) ranks above every online
+            # scraper by default (#2778)
             notes.append(
                 f"art {kind}: kept {existing['source']} over {source}"
             )
             return str(existing["source"])
+        with self.db.connect() as conn:
+            if art_locked(conn, game_id, kind):
+                notes.append(f"art {kind}: locked")
+                return str(existing["source"]) if existing else None
         self.db.record_art(game_id, kind, source, url, str(path))
         return source
 
+    def _priority(self) -> tuple[str, ...]:
+        with self.db.connect() as conn:
+            return read_priority(conn)
+
     # ── whole catalog ───────────────────────────────────────────────────
-    def enrich_catalog(self, system: str | None = None, *, force: bool = False) -> dict:
+    def enrich_catalog(
+        self, system: str | None = None, *, force: bool = False,
+        only_missing: bool = False, game_ids: list[int] | None = None,
+    ) -> dict:
         """Attempt every catalog game (one system's, or all).
 
         Games already enriched are skipped unless ``force`` — a bulk
@@ -333,12 +418,18 @@ class GamesEnrichment:
             if system_id is None:
                 raise ValueError(f"no catalog ingested for system {system!r}")
         summary = {"attempted": 0, STATE_ENRICHED: 0, STATE_NO_MATCH: 0, STATE_FAILED: 0}
-        for game in self.db.list_games(system_id):
-            if not force and game["enrichment_state"] == STATE_ENRICHED:
+        if only_missing:
+            summary["complete"] = 0
+        if game_ids is not None:
+            games = [{"id": int(g), "enrichment_state": None} for g in game_ids]
+        else:
+            games = self.db.list_games(system_id)
+        for game in games:
+            if not force and not only_missing and game["enrichment_state"] == STATE_ENRICHED:
                 continue
             summary["attempted"] += 1
             try:
-                result = self.enrich_game(game["id"])
+                result = self.enrich_game(game["id"], only_missing=only_missing)
             except Exception as error:
                 # One game's outright failure (a bug, a DB hiccup) is
                 # recorded as THAT game's failed state — it never
@@ -357,6 +448,6 @@ class GamesEnrichment:
                     )
                 summary[STATE_FAILED] += 1
                 continue
-            summary[result["state"]] += 1
+            summary[result["state"]] = summary.get(result["state"], 0) + 1
         logger.info("Catalog enrichment run: %s", summary)
         return summary

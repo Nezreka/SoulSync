@@ -220,8 +220,10 @@
     // same docs page as the music side (it'll host video + music docs together);
     // Settings is the shared, per-side-filtered settings page.
     // (Settings is the React /settings page on ?media=video since
-    // SETTINGS_PORT.md step V4c: handed off by gotoUnifiedSettings below)
-    var SHARED_PAGES = { 'video-help': 'help', 'video-chat': 'chat' };
+    // SETTINGS_PORT.md step V4c: handed off by gotoUnifiedSettings below;
+    // Chat is the React /chat page on ?media=video since its handover, handed
+    // off by gotoUnifiedChat)
+    var SHARED_PAGES = { 'video-help': 'help' };
 
     function readSide() {
         try {
@@ -414,7 +416,7 @@
     var VIDEO_WISHLIST_TABS = { movies: 1, tv: 1, youtube: 1 };
     // video pages that are really a React route on a video tab: navigate()
     // hands them off, so their /video-<page> url never stays in the bar.
-    var HANDED_OFF = { 'video-wishlist': 1, 'video-tools': 1, 'video-calendar': 1, 'video-dashboard': 1, 'video-automations': 1, 'video-settings': 1 };
+    var HANDED_OFF = { 'video-wishlist': 1, 'video-tools': 1, 'video-calendar': 1, 'video-dashboard': 1, 'video-automations': 1, 'video-settings': 1, 'video-chat': 1 };
     function lastVideoWishlistTab() {
         try {
             var t = sessionStorage.getItem('soulsync.videoWishlistTab');
@@ -443,6 +445,8 @@
         // /settings?media=video is the video side's settings (the one page,
         // its video sections loading on the video side)
         if (path === '/settings') return media === 'video' ? 'video-settings' : null;
+        // /chat?media=video is the one chat page, opened from the video side
+        if (path === '/chat') return media === 'video' ? 'video-chat' : null;
         if (path !== '/wishlist') return null;
         if (!VIDEO_WISHLIST_TABS[media]) return null;
         try { sessionStorage.setItem('soulsync.videoWishlistTab', media); } catch (e2) { /* ignore */ }
@@ -562,6 +566,27 @@
         catch (e2) { window.location.href = '/settings?media=video'; }
     }
 
+    // chat is one page for the whole app: the React /chat page, on
+    // ?media=video so the shell stays on the video side (the same hand-off as
+    // settings). It used to be the music #chat-page revealed by css.
+    function gotoUnifiedChat(mode) {
+        _backStack = [];
+        setActiveNav('video-chat');
+        document.body.setAttribute('data-video-page', 'video-chat');
+        var replace = mode === 'replace' || mode === 'restore';
+        var here = (window.SoulSyncURL?.strip(window.location.pathname) ?? window.location.pathname).replace(/\/+$/, '');
+        if (mode === 'restore' && here === '/chat') return;
+        try {
+            var wsr = window.SoulSyncWebRouter;
+            if (wsr && typeof wsr.navigateToPage === 'function') {
+                wsr.navigateToPage('chat', { query: { media: 'video' }, replace: replace });
+                return;
+            }
+        } catch (e) { /* fall through to a real redirect */ }
+        try { window.location.assign('/chat?media=video'); }
+        catch (e2) { window.location.href = '/chat?media=video'; }
+    }
+
     function gotoUnifiedAutomations(mode) {
         _backStack = [];
         setActiveNav('video-automations');
@@ -628,7 +653,7 @@
             matched = '/games/wishlist';
         } else if (curPath.indexOf('/games/watchlist') === 0) {
             matched = '/games/watchlist';
-        } else if (curPath.indexOf('/games/tools') === 0) {
+        } else if (curPath.indexOf('/games/tools') === 0 || curPath.indexOf('/games/metadata') === 0) {
             matched = '/games/tools';
         } else if (curPath.indexOf('/games/requests') === 0) {
             matched = '/games/requests';
@@ -705,6 +730,7 @@
         if (pageId === 'video-dashboard') { gotoUnifiedDashboard(mode); return; }
         if (pageId === 'video-automations') { gotoUnifiedAutomations(mode); return; }
         if (pageId === 'video-settings') { gotoUnifiedSettings(mode); return; }
+        if (pageId === 'video-chat') { gotoUnifiedChat(mode); return; }
         setActiveNav(pageId);
         showPage(pageId);
         if (DETAIL_PAGES[pageId] || mode === 'restore') return;

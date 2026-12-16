@@ -14,6 +14,7 @@
 import type { CSSProperties } from 'react';
 
 import { useQuery } from '@tanstack/react-query';
+import { useRouter } from '@tanstack/react-router';
 import { useEffect, useRef, useState } from 'react';
 
 import type { PlayerState } from '../../-engine/engine';
@@ -21,6 +22,12 @@ import type { ProgressRow } from '../../-player.types';
 
 import { nextIndex } from '../../-engine/queue';
 import { countdown, creditsUpNext, skipPrefs } from '../../-engine/skip';
+import {
+  endReturnHref,
+  fetchEpisodeContext,
+  RETURN_AFTER_S,
+  sameEndPage,
+} from '../../-lib/end-return';
 import { remoteImage } from '../../-lib/images';
 import { fraction } from '../../-lib/rails';
 import { continueQuery, playerSettingsQuery } from '../../-player.api';
@@ -127,6 +134,62 @@ function useCreditsUpNext(state: PlayerState, hasNext: boolean) {
     plays,
     dismiss: () => setDismissed(key),
   };
+}
+
+/**
+ * nothing after it: back to its page (lib/end-return.ts) after a short
+ * wait. any key or click on the way stops it, so watch again, the stars and
+ * keep watching all stay reachable; Close still just closes.
+ */
+function BackToPage({ state }: { state: PlayerState }) {
+  const router = useRouter();
+  const item = state.item;
+  const key = item ? `${item.type}:${item.id}` : '';
+  const isEpisode = item?.type === 'episode';
+  const ctx = useQuery({
+    queryKey: ['player', 'episode-context', item?.id ?? ''],
+    queryFn: () => fetchEpisodeContext(item!.id),
+    enabled: isEpisode,
+    staleTime: Infinity,
+  });
+  const [left, setLeft] = useState(RETURN_AFTER_S);
+  const [held, setHeld] = useState<string | null>(null);
+  const holding = held === key;
+  useEffect(() => {
+    if (holding) return;
+    const hold = () => setHeld(key);
+    window.addEventListener('keydown', hold, true);
+    window.addEventListener('pointerdown', hold, true);
+    return () => {
+      window.removeEventListener('keydown', hold, true);
+      window.removeEventListener('pointerdown', hold, true);
+    };
+  }, [holding, key]);
+  useEffect(() => {
+    setLeft(RETURN_AFTER_S);
+  }, [key]);
+  useEffect(() => {
+    if (holding) return;
+    const t = window.setInterval(() => setLeft((n) => n - 1), 1000);
+    return () => window.clearInterval(t);
+  }, [holding, key]);
+  const waiting = isEpisode && ctx.isPending;
+  const href = endReturnHref(item, state.live, ctx.data);
+  useEffect(() => {
+    if (holding || waiting || left > 0) return;
+    getEngine().stop();
+    if (!href) return; // no page: closing leaves you where you opened it
+    void router.navigate({ href, replace: sameEndPage(router.state.location.pathname, href) });
+  }, [holding, waiting, left, href, router]);
+  if (holding || !item) return null;
+  const name = item.type === 'movie' ? item.title : (item.parentTitle ?? null);
+  return (
+    <span className={s.skipHint} role="status">
+      {href
+        ? `Back to ${name ?? 'its page'} in ${Math.max(0, left)}`
+        : `Closing in ${Math.max(0, left)}`}
+    </span>
+  );
 }
 
 export function EndScreen({ state }: { state: PlayerState }) {
@@ -255,6 +318,8 @@ export function EndScreen({ state }: { state: PlayerState }) {
   return (
     <div className={s.endScreen} role="dialog" aria-label="Finished">
       <p className={s.endTitle}>{state.item?.title}</p>
+      {/* the guide is a channel: it never goes back anywhere */}
+      {state.live ? null : <BackToPage state={state} />}
       <div className={s.endButtons}>
         <button
           type="button"

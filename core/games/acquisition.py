@@ -34,6 +34,7 @@ import requests
 from core.downloads import seed_rules
 from core.games.hashing import hash_candidate
 from core.games import events as game_events
+from core.games import stall
 from core.games.organization import file_verified_rom
 from core.games.scanner import STATUS_VERIFIED, ScanResult, _identify_candidate
 from core.games.search import GameSearchCandidate, search_all_sources
@@ -123,6 +124,10 @@ def default_torrent_grabber(candidate: GameSearchCandidate) -> dict[str, Any]:
                 url,
                 category=category,
                 fallback_magnet=candidate.magnet_url,
+                # a torrent the client already has (added by hand, or by the
+                # music or video side) is tracked, never added again: it's
+                # marked adopted, so a give-up never deletes its files
+                adopt_existing=True,
             )
         )
     except ReleaseRejected as exc:
@@ -137,6 +142,36 @@ def default_torrent_grabber(candidate: GameSearchCandidate) -> dict[str, Any]:
         "client_id": "default",
         "adopted": isinstance(ref, AdoptedRef),
     }
+
+
+def default_shared_ref_check(ref: str) -> bool:
+    """is this torrent also a video download, or a music grab: then its data
+    is never deleted from the games side. an error counts as yes: keeping
+    files is always the safe side"""
+    key = str(ref or "").strip().lower()
+    if not key:
+        return False
+    try:
+        from database.video_database import VideoDatabase
+
+        conn = VideoDatabase().connect()
+        try:
+            if conn.execute("SELECT 1 FROM video_downloads WHERE lower(client_ref) = ? LIMIT 1",
+                            (key,)).fetchone():
+                return True
+        finally:
+            conn.close()
+        from database.music_database import get_database
+
+        mconn = get_database()._get_connection()
+        try:
+            return mconn.execute("SELECT 1 FROM torrent_seed_grabs WHERE lower(torrent_hash) = ? LIMIT 1",
+                                 (key,)).fetchone() is not None
+        finally:
+            mconn.close()
+    except Exception:  # noqa: BLE001
+        logger.debug("shared torrent check failed for %s", key, exc_info=True)
+        return True
 
 
 def default_usenet_grabber(candidate: GameSearchCandidate) -> dict[str, Any]:
@@ -331,10 +366,12 @@ def _due_for_search(item: dict, now: datetime) -> bool:
     return now - last >= wait - timedelta(minutes=5)
 
 
-# how long a download may make no progress before the next candidate is tried
-STALL_SOULSEEK_QUEUED_MIN = 30   # waiting in a Soulseek peer's upload queue
-STALL_SOULSEEK_MIN = 15          # started, then nothing arrives
-STALL_CLIENT_MIN = 120           # torrent / usenet: no progress at all
+# how long a download may make no progress before the next candidate is
+# tried: core/games/stall.py (torrents by the games settings, Soulseek and
+# usenet by its fixed rules), on a clock stored with the row
+STALL_SOULSEEK_QUEUED_MIN = stall.SOULSEEK_QUEUED_MIN
+STALL_SOULSEEK_MIN = stall.SOULSEEK_MIN
+STALL_CLIENT_MIN = stall.USENET_MIN
 
 
 _MOVED_ARTICLE_RE = re.compile(r"^(.*?), (the|a|an)\b(.*)$", re.IGNORECASE)
@@ -388,6 +425,7 @@ class GamesAcquisition:
         path_resolver: Callable | None = None,
         slskd_download_dir: str | Path | None = None,
         ensure_dat_fn: Callable[[str], dict] | None = None,
+        shared_ref_fn: Callable[[str], bool] | None = None,
     ):
         self.db = db
         self.settings = settings
@@ -401,9 +439,13 @@ class GamesAcquisition:
         self._usenet_status_fn = usenet_status_fn or default_usenet_status
         self._soulseek_list_fn = soulseek_list_fn or default_soulseek_list
         self._soulseek_cancel_fn = soulseek_canceller or default_soulseek_canceller
-        # each active download's last progress and since when (stall detection;
-        # a restart starts the clock again, which only errs toward patience)
-        self._progress_marks: dict[int, tuple[float, str, float]] = {}
+        # wall-clock epoch seconds: the stall clock is stored on the row
+        # (core/games/stall.py), so a restart no longer starts it again
+        self._clock: Callable[[], float] = time.time
+        self._first_poll_at: float | None = None
+        self._upgrade_grace_until: float | None = None
+        self._give_up_times: list[float] = []   # when the last give-ups happened
+        self._shared_ref_fn = shared_ref_fn
         self._swept_interrupted_jobs = False
         self._path_resolver = path_resolver or default_path_resolver
         self._slskd_download_dir = Path(slskd_download_dir) if slskd_download_dir else None
@@ -754,6 +796,11 @@ class GamesAcquisition:
                     "verification_status": "pending",
                     "seeding_status": "none",
                     "adopted": 1 if res.get("adopted") else 0,
+                    # the stall clock starts at the grab
+                    "progress_at": self._clock(),
+                    "progress_mark": 0,
+                    "last_checked_at": self._clock(),
+                    "clock_unit": stall.UNIT_BYTES if cand.source == "torrent" else stall.UNIT_PCT,
                 })
                 return {"download": dl, "source": cand.source, "release_title": cand.release_title}
             grab_errors.append(f"{cand.source}: {res.get('error') or 'refused'}")
@@ -1295,7 +1342,7 @@ class GamesAcquisition:
             if dl["source"] == "torrent" and dl.get("client_ref"):
                 self._torrent_remover(
                     str(dl["client_ref"]),
-                    delete_files=not bool(dl.get("adopted")),
+                    delete_files=self._may_delete_files(dl),
                     client_id=dl.get("client_id"),
                 )
             elif dl["source"] == "soulseek" and dl.get("username") and dl.get("filename"):
@@ -1303,43 +1350,178 @@ class GamesAcquisition:
         except Exception:
             logger.warning("couldn't stop the transfer of games download %s", dl.get("id"), exc_info=True)
 
-    def _stalled(self, dl: dict, pct: float, state: str, *, now: float | None = None) -> str | None:
-        """why this download has stalled, or None: no progress (or stuck in a
-        Soulseek peer's queue) for longer than its source's patience"""
-        now = time.monotonic() if now is None else now
-        did = int(dl["id"])
-        mark = self._progress_marks.get(did)
-        if mark is None or abs(mark[0] - pct) >= 0.1 or mark[1] != state:
-            self._progress_marks[did] = (pct, state, now)
-            return None
-        waited = (now - mark[2]) / 60.0
-        if dl["source"] == "soulseek":
-            limit = STALL_SOULSEEK_QUEUED_MIN if state == "queued" else STALL_SOULSEEK_MIN
-        else:
-            limit = STALL_CLIENT_MIN
-        if waited < limit:
-            return None
-        self._progress_marks.pop(did, None)
-        if dl["source"] == "soulseek" and state == "queued":
-            return f"Stuck in the peer's queue for {int(waited)} minutes"
-        return f"No progress for {int(waited)} minutes"
+    def _stall_rules(self) -> stall.StallRules:
+        try:
+            return self.settings.stall_rules()
+        except Exception:  # noqa: BLE001 - a bad setting never stops the poll
+            logger.debug("games stall settings unreadable, using defaults", exc_info=True)
+            return stall.StallRules()
 
-    def _drop_failed_torrent(self, download_id: int) -> None:
+    def _may_give_up(self) -> bool:
+        """may this poll give up on one more stuck download: never in the
+        first minutes after a start (the client is still finding its peers),
+        never in the hour after the upgrade that added the clock, and at most
+        a few a minute (a brake: when a grace ends, a long list of stuck
+        downloads is worked through slowly, not cleared in seconds)"""
+        now = self._clock()
+        if self._first_poll_at is None:
+            self._first_poll_at = now
+        if now - self._first_poll_at < stall.STARTUP_GRACE_SECONDS:
+            return False
+        if self._upgrade_grace_until is None:
+            try:
+                self._upgrade_grace_until = float(self.db.get_setting("stall_grace_until") or 0)
+            except (TypeError, ValueError):
+                self._upgrade_grace_until = 0.0
+        if now < self._upgrade_grace_until:
+            return False
+        self._give_up_times = [t for t in self._give_up_times if now - t < 60]
+        if len(self._give_up_times) >= stall.MAX_GIVE_UPS_PER_MINUTE:
+            return False
+        self._give_up_times.append(now)
+        return True
+
+    def _judge_progress(
+        self, dl: dict, pct: float, state: str, limit_min: float, *, held: str | None = None
+    ) -> str | None:
+        """soulseek / usenet / a lost download: why it's given up on, or None.
+        the clock is stored on the row"""
+        verdict = stall.judge_progress(dl, pct, state, limit_min, self._clock(), held=held)
+        if verdict.give_up and self._may_give_up():
+            return verdict.reason
+        if verdict.patch:
+            self.db.update_active_download(dl["id"], verdict.patch)
+        return None
+
+    def _stall_attempts(self, dl: dict) -> int:
+        """releases given up on as stalled for this wish since it last waited
+        for a new one (a download with no wish: its search's own count)"""
+        if dl.get("wishlist_id") is not None:
+            return max(1, self.db.stalled_attempts_for_wish(int(dl["wishlist_id"])))
+        return int(dl.get("attempt") or 1)
+
+    def _give_up_stalled(
+        self, dl: dict, reason: str, *, keep_files: bool = False, by_user: bool = False
+    ) -> dict[str, Any]:
+        """a stuck download: out of the client (its data too, unless it's kept:
+        adopted, shared, slow but real, or you chose to keep it), that release
+        blocklisted for the game, and the next one tried. past the attempt cap
+        the wish waits for a new release"""
+        if not self.db.claim_failed(dl["id"], {"error": reason, "blocklisted": 1,
+                                               "skipped_by_user": 1 if by_user else 0}):
+            # already handled (Try another release and the monitor at once)
+            return {"outcome": "active", "download": self.db.get_download(dl["id"])}
+        if dl["source"] != "torrent":
+            self._stop_transfer(dl)   # a torrent leaves in _drop_failed_torrent
+        self._drop_failed_torrent(dl["id"], keep_files=keep_files)
+        rules = self._stall_rules()
+        if not by_user:
+            tried = self._stall_attempts(dl)
+            if rules.max_attempts and tried >= int(rules.max_attempts):
+                self._wait_for_new_release(dl, tried, reason)
+                return {"outcome": "failed", "reason": reason, "retry": {"outcome": "capped"},
+                        "download": self.db.get_download(dl["id"])}
+        logger.info("games download %s (%s) stalled: %s; trying the next release",
+                    dl["id"], dl.get("release_title"), reason)
+        retry = self.retry_from_next_source(dl["id"], stalled_reason=reason, by_user=by_user)
+        return {
+            "outcome": "retrying" if retry.get("outcome") == "grabbed" else "failed",
+            "reason": reason,
+            "retry": retry,
+            "download": self.db.get_download(dl["id"]),
+        }
+
+    def _wait_for_new_release(self, dl: dict, tried: int, reason: str, *, by_user: bool = False) -> None:
+        """every release tried stalled (or you skipped the last one): the wish
+        goes back to the wishlist, saying why, and the next scheduled search
+        looks again (the given-up ones are blocklisted, so only a new release
+        is grabbed). the failed trigger fires once for it"""
+        if by_user:
+            text = ("Waiting for a new release: you skipped the last one and "
+                    "there's nothing else to try")
+            if tried:
+                text += f" ({tried} stalled before it)"
+        else:
+            text = (f"Waiting for a new release: tried {tried} release{'s' if tried != 1 else ''}, "
+                    f"each stalled (last: {reason})")
+        if dl.get("wishlist_id") is not None:
+            self.db.update_wishlist_item(dl["wishlist_id"], {
+                "status": "not_found", "last_searched_at": _utc_now_iso(), "last_result": text,
+            })
+            self.db.reset_wish_stall_count(int(dl["wishlist_id"]))
+        game_events.publish("games_download_failed", {
+            "title": (self.db.get_game(int(dl.get("game_id") or 0)) or {}).get("name")
+            or dl.get("release_title") or "",
+            "system": dl.get("system_code") or "",
+            "reason": text,
+        })
+
+    def try_another_release(self, download_id: int, *, delete_files: bool = False) -> dict[str, Any]:
+        """"Try another release now": an active download is stopped and its
+        release blocklisted, then the next one is grabbed (no attempt cap: you
+        asked). its data is kept unless you chose to delete it. a failed one
+        is retried from the next source as before"""
+        dl = self.db.get_download(download_id)
+        if dl is None:
+            raise ValueError(f"download {download_id} not found")
+        if dl.get("status") in ("queued", "downloading"):
+            return self._give_up_stalled(dl, "Skipped: you chose to try another release",
+                                         keep_files=not delete_files, by_user=True)
+        return self.retry_from_next_source(download_id)
+
+    def keep_waiting(self, download_id: int, hours: float = stall.DEFAULT_SNOOZE_HOURS) -> dict | None:
+        """"Keep waiting": this download isn't given up on as stalled for the
+        next ``hours``; after that its clock starts again"""
+        dl = self.db.get_download(download_id)
+        if dl is None:
+            return None
+        try:
+            hours = max(0.25, min(24 * 7, float(hours)))
+        except (TypeError, ValueError):
+            hours = float(stall.DEFAULT_SNOOZE_HOURS)
+        return self.db.update_download(download_id, {
+            "stall_snoozed_until": self._clock() + hours * 3600,
+        })
+
+    def allow_release_again(self, download_id: int) -> bool:
+        return self.db.unblock_download(download_id)
+
+    def clear_game_blocklist(self, game_id: int) -> int:
+        return self.db.clear_game_blocklist(game_id)
+
+    def _may_delete_files(self, dl: dict) -> bool:
+        """a torrent's data may go with it only when the games side alone owns
+        it: not one someone added by hand (adopted), not one another games
+        download still uses, and not one a music or video download has"""
+        ref = str(dl.get("client_ref") or "")
+        if not ref or dl.get("adopted"):
+            return False
+        try:
+            if self.db.client_ref_in_use(ref, int(dl["id"])):
+                return False
+            return not (self._shared_ref_fn or default_shared_ref_check)(ref)
+        except Exception:  # noqa: BLE001 - unknown: keep the files
+            logger.debug("couldn't tell who else uses torrent %s; keeping its files", ref, exc_info=True)
+            return False
+
+    def _drop_failed_torrent(self, download_id: int, *, keep_files: bool = False) -> None:
         """a failed copy is never filed, so no seeding goal would ever release
-        it: it seeded in the client for good. it leaves the client with its
-        data (a torrent someone added by hand, adopted, keeps its files)"""
+        it: it seeded in the client for good. it leaves the client, with its
+        data when nothing else needs it (see _may_delete_files)"""
         dl = self.db.get_download(download_id) or {}
         ref = str(dl.get("client_ref") or "")
         if dl.get("source") != "torrent" or not ref:
             return
+        delete = not keep_files and self._may_delete_files(dl)
         try:
-            removed = self._torrent_remover(ref, delete_files=not dl.get("adopted"), client_id=dl.get("client_id"))
+            removed = self._torrent_remover(ref, delete_files=delete, client_id=dl.get("client_id"))
         except Exception as exc:  # noqa: BLE001 - cleanup never stops the retry
             logger.warning("failed game torrent %s not removed from the client: %s", ref, exc)
             return
         if removed:
             self.db.update_download(download_id, {"seeding_status": "released"})
-            logger.info("removed failed game torrent %s (%s) from the client", ref, dl.get("release_title"))
+            logger.info("removed failed game torrent %s (%s) from the client%s", ref,
+                        dl.get("release_title"), "" if delete else ", its files kept")
 
     def _no_catalog(self, download_id: int, system_code: str) -> dict[str, Any]:
         """no DAT catalog for the console, and it couldn't be fetched: the
@@ -1390,13 +1572,17 @@ class GamesAcquisition:
             "download": self.db.get_download(download_id),
         }
 
-    def retry_from_next_source(self, download_id: int) -> dict[str, Any]:
+    def retry_from_next_source(
+        self, download_id: int, *, stalled_reason: str | None = None, by_user: bool = False
+    ) -> dict[str, Any]:
         """Retry a failed or hash-failed download from the next untried candidate."""
         dl = self.db.get_download(download_id)
         if dl is None:
             raise ValueError(f"download {download_id} not found")
 
         tried = set(_load_json_list(dl.get("tried_refs_json")))
+        # releases given up on for this game anywhere (a failed check, a stall)
+        blocked = self.db.failed_refs_for_game(int(dl["game_id"]))
         pool_raw = _load_json_list(dl.get("candidate_pool_json"))
         pool = [GameSearchCandidate.from_dict(c) for c in pool_raw if isinstance(c, dict)]
 
@@ -1405,7 +1591,7 @@ class GamesAcquisition:
         system_code = canonical_system_code(dl["system_code"])
 
         for idx, cand in enumerate(pool):
-            if cand.ref_key in tried:
+            if cand.ref_key in tried or cand.ref_key in blocked:
                 continue
             tried.add(cand.ref_key)
             res = self._dispatch_candidate(cand)
@@ -1436,6 +1622,11 @@ class GamesAcquisition:
                     "verification_status": "pending",
                     "seeding_status": "none",
                     "adopted": 1 if res.get("adopted") else 0,
+                    "attempt": int(dl.get("attempt") or 1) + 1,
+                    "progress_at": self._clock(),
+                    "progress_mark": 0,
+                    "last_checked_at": self._clock(),
+                    "clock_unit": stall.UNIT_BYTES if cand.source == "torrent" else stall.UNIT_PCT,
                 })
                 if wishlist_id is not None:
                     self.db.update_wishlist_item(
@@ -1447,6 +1638,16 @@ class GamesAcquisition:
                     )
                 return {"outcome": "grabbed", "download": new_dl}
 
+        if stalled_reason is not None:
+            # every release left stalled: back to the wishlist until a new one
+            if not by_user:
+                n = self._stall_attempts(dl)
+            elif dl.get("wishlist_id") is not None:
+                n = self.db.stalled_attempts_for_wish(int(dl["wishlist_id"]))
+            else:
+                n = 0
+            self._wait_for_new_release(dl, n, stalled_reason, by_user=by_user)
+            return {"outcome": "exhausted", "reason": f"Waiting for a new release ({stalled_reason})"}
         # No remaining candidates — truthfully mark wishlist not_found.
         truth = (
             f"Not found — {len(tried)} candidate(s) failed "
@@ -1629,6 +1830,8 @@ class GamesAcquisition:
                 self.db.close_interrupted_jobs()
             except Exception:  # noqa: BLE001
                 logger.exception("could not close interrupted download jobs")
+        if self._first_poll_at is None:
+            self._first_poll_at = self._clock()
         active = self.db.list_active_downloads()
         if not active:
             return {"polled": 0, "completed": 0, "failed": 0, "active": 0}
@@ -1693,11 +1896,26 @@ class GamesAcquisition:
         pct = raw_progress * 100.0 if raw_progress <= 1.0 else raw_progress
         pct = max(0.0, min(100.0, pct))
         if state not in _CLIENT_COMPLETE_STATES and pct < 100.0:
-            stalled = self._stalled(dl, pct, "downloading")
-            if stalled:
-                self._stop_transfer(dl)
-                return self._fail_and_retry(dl["id"], stalled, hash_failed=False)
-            self.db.update_download(dl["id"], {
+            patch: dict[str, Any] = {}
+            if dl["source"] == "torrent":
+                verdict = stall.judge_torrent(dl, _torrent_reading(status, pct), self._stall_rules(),
+                                              self._clock())
+                if verdict.give_up and self._may_give_up():
+                    return self._give_up_stalled(dl, verdict.reason or "Stalled",
+                                                 keep_files=verdict.keep_files)
+                patch = verdict.patch
+            else:
+                # a job waiting in SAB's queue, or paused there, is held back by
+                # the client, not stuck: a long queue never burns releases
+                held = ("paused" if state == "paused"
+                        else "queued" if getattr(status, "waiting_in_queue", False) is True
+                        else None)
+                why = self._judge_progress(dl, pct, "downloading", stall.USENET_MIN, held=held)
+                if why:
+                    return self._give_up_stalled(dl, why)
+            # only while it's still active: a route may have just failed it
+            self.db.update_active_download(dl["id"], {
+                **patch,
                 "status": "downloading",
                 "progress": pct,
                 "speed_bps": int(getattr(status, "download_speed", 0) or 0),
@@ -1735,10 +1953,8 @@ class GamesAcquisition:
                 "error": None,
                 "completed_at": _utc_now_iso(),
             })
-            self._progress_marks.pop(int(dl["id"]), None)
             return {"outcome": "already_owned"}
-        stalled = self._stalled(dl, -1.0, "gone")
-        if stalled:
+        if self._judge_progress(dl, -1.0, "gone", stall.GONE_MIN):
             return self._fail_and_retry(dl["id"], why, hash_failed=False)
         return {"outcome": "active"}
 
@@ -1785,11 +2001,11 @@ class GamesAcquisition:
         done = int(match.get("transferred") or 0)
         pct = round((done / size) * 100.0, 1) if size > 0 else 0.0
         status = "queued" if "queued" in state_low else "downloading"
-        stalled = self._stalled(dl, pct, status)
+        limit = stall.SOULSEEK_QUEUED_MIN if status == "queued" else stall.SOULSEEK_MIN
+        stalled = self._judge_progress(dl, pct, status, limit)
         if stalled:
-            self._stop_transfer(dl)
-            return self._fail_and_retry(dl["id"], stalled, hash_failed=False)
-        self.db.update_download(dl["id"], {
+            return self._give_up_stalled(dl, stalled)
+        self.db.update_active_download(dl["id"], {
             "status": status,
             "progress": pct,
             "speed_bps": int(match.get("speed") or 0),
@@ -1831,6 +2047,27 @@ class GamesAcquisition:
                 dl["wishlist_id"], {"status": "wanted", "last_result": "Download cancelled"}
             )
         return updated
+
+
+def _torrent_reading(status: Any, pct: float) -> stall.Reading:
+    """what the stall rules need from a client's TorrentStatus"""
+    size = int(getattr(status, "size", 0) or 0)
+    done = getattr(status, "downloaded", None)
+    if not isinstance(done, (int, float)) or done < 0:
+        done = int(size * pct / 100.0) if size > 0 else 0
+    if size > 0:
+        done = min(int(done), size)
+    state = str(getattr(status, "state", "") or "").lower()
+    return stall.Reading(
+        bytes_done=int(done),
+        size=size,
+        seeders=int(getattr(status, "seeders", 0) or 0),
+        peers=int(getattr(status, "peers", 0) or 0),
+        state=state,
+        paused=getattr(status, "paused", False) is True or state == "paused",
+        added_on=getattr(status, "added_on", None) if isinstance(getattr(status, "added_on", None),
+                                                                  (int, float)) else None,
+    )
 
 
 def _seeding_goal_met(

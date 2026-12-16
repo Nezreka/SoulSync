@@ -197,14 +197,19 @@ def test_user_download_stats_and_notes(tmp_path):
 # ── frontend pins ───────────────────────────────────────────────────────────
 
 def test_frontend_flip_and_bus_wiring():
-    js = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8")
-    assert "_userClassification" in js
-    assert "cls[n] !== 'vanilla'" in js               # assumed users bucket as SoulSync
-    assert "Other clients" in js                      # the renamed vanilla bucket
-    assert "_ingestProtocol(res.body.protocol)" in js
-    assert "_sendJoinBeacon()" in js
-    assert "onRoomProtocol: onRoomProtocol" in js
-    assert "data-chat-card-note" in js                # note editor on the card
+    # the page is React since the handover (chat.js's page code left with it)
+    chat = _ROOT / "webui" / "src" / "routes" / "chat"
+    page = (chat / "-ui" / "chat-page.tsx").read_text(encoding="utf-8")
+    hook = (chat / "-use-chat.ts").read_text(encoding="utf-8")
+    devs = (chat / "-chat.devs.ts").read_text(encoding="utf-8")
+    card = (chat / "-ui" / "chat-user-card.tsx").read_text(encoding="utf-8")
+    assert "const vanillaUsers = useMemo(" in page
+    assert "else if (!o.vanilla.has(n)) b.apps.push(n);" in devs  # assumed users bucket as SoulSync
+    assert "Other clients" in page                    # the renamed vanilla bucket
+    assert "ingestProtocol(v.room, body.protocol)" in hook
+    assert "sendJoinBeacon(v.room)" in hook
+    assert "window.addEventListener('ss:chat-room-protocol'" in hook
+    assert "chat-card-note" in card                   # note editor on the card
 
     core = (_ROOT / "webui" / "static" / "core.js").read_text(encoding="utf-8")
     assert "chat:room_protocol" in core

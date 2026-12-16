@@ -39192,79 +39192,6 @@ div.artist-hero-badge {
     color: var(--accent-ink) !important;
 }
 
-.candidates-modal-overlay {
-    position: fixed;
-    top: 0; left: 0;
-    width: 100vw; height: 100vh;
-    background: rgba(var(--n18-rgb), 0.85);
-    backdrop-filter: blur(12px);
-    z-index: 100001;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    opacity: 0;
-    transition: opacity var(--dur-slow) ease;
-    pointer-events: none;
-}
-.candidates-modal-overlay.visible {
-    opacity: 1;
-    pointer-events: auto;
-}
-
-.candidates-modal {
-    background: linear-gradient(135deg, var(--bg-raised) 0%, var(--bg-surface) 100%);
-    border-radius: var(--radius-xl);
-    border: 1px solid rgba(var(--accent-rgb), 0.2);
-    width: 90%;
-    max-width: 95vw;
-    max-height: 80vh;
-    max-height: 80dvh;
-    display: flex;
-    flex-direction: column;
-    box-shadow: 0 25px 80px var(--shadow-a70);
-    transform: scale(0.95);
-    transition: transform var(--dur-slow) ease;
-}
-.candidates-modal-overlay.visible .candidates-modal {
-    transform: scale(1);
-}
-
-.candidates-modal-header {
-    padding: 20px 28px;
-    border-bottom: 1px solid var(--line-a08);
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-}
-.candidates-modal-title {
-    color: var(--text-1);
-    font-size: 20px;
-    font-weight: 700;
-    margin: 0;
-}
-.candidates-modal-subtitle {
-    color: var(--fg-a60);
-    font-size: 14px;
-    margin-top: 4px;
-}
-.candidates-modal-close {
-    background: var(--elev-a10);
-    color: var(--fg-a80);
-    border: none;
-    border-radius: var(--radius-circle);
-    width: 32px; height: 32px;
-    font-size: 14px;
-    cursor: pointer;
-    transition: all var(--dur-base) ease;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-.candidates-modal-close:hover {
-    background: var(--elev-a20);
-    color: var(--text-1);
-}
-
 /* ── Track Detail modal ─────────────────────────────────────────────────── */
 .td-overlay {
     position: fixed; inset: 0;
@@ -39390,229 +39317,6 @@ div.artist-hero-badge {
     border-color: rgba(var(--accent-rgb), 0.5); background: rgba(var(--accent-rgb), 0.15);
 }
 .td-action-primary:hover:not(:disabled) { background: rgba(var(--accent-rgb), 0.28); }
-
-.candidates-modal-body {
-    padding: 20px 28px;
-    overflow-y: auto;
-    flex: 1;
-}
-.candidates-modal-body::-webkit-scrollbar { width: 8px; }
-.candidates-modal-body::-webkit-scrollbar-track { background: var(--elev-a05); border-radius: var(--radius-xs); }
-.candidates-modal-body::-webkit-scrollbar-thumb { background: rgba(var(--accent-rgb),0.3); border-radius: var(--radius-xs); }
-
-.candidates-error-summary {
-    background: var(--elev-a05);
-    border: 1px solid var(--line-a08);
-    border-radius: var(--radius-md);
-    padding: 12px 16px;
-    color: var(--fg-a70);
-    font-size: 13px;
-    margin-bottom: 16px;
-    line-height: 1.5;
-    word-break: break-word;
-}
-.candidates-count {
-    color: var(--fg-a50);
-    font-size: 13px;
-    margin-bottom: 12px;
-}
-
-.candidates-table-wrapper { overflow-x: auto; }
-.candidates-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 13px;
-    table-layout: fixed;
-}
-.candidates-table thead th {
-    color: var(--fg-a50);
-    font-weight: 600;
-    text-transform: uppercase;
-    font-size: 11px;
-    letter-spacing: 0.5px;
-    padding: 8px 12px;
-    border-bottom: 1px solid var(--line-a10);
-    text-align: left;
-    white-space: nowrap;
-}
-.candidates-table tbody tr {
-    border-bottom: 1px solid var(--line-a04);
-    transition: background var(--dur-fast) ease;
-}
-.candidates-table tbody tr:hover {
-    background: rgba(var(--accent-rgb), 0.05);
-}
-.candidates-table td {
-    padding: 10px 12px;
-    color: var(--fg-a85);
-    vertical-align: middle;
-}
-.candidates-col-index { color: var(--fg-a30); width: 32px; text-align: center; }
-.candidates-col-file { width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.candidates-col-quality { width: 110px; white-space: nowrap; }
-.candidates-col-size { width: 70px; white-space: nowrap; }
-.candidates-col-duration { width: 60px; white-space: nowrap; }
-.candidates-col-user { width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.candidates-col-action { width: 44px; text-align: center; padding: 6px 4px !important; }
-
-.candidates-quality-badge {
-    display: inline-block;
-    padding: 2px 6px;
-    border-radius: var(--radius-xs);
-    font-size: 10px;
-    font-weight: 700;
-    letter-spacing: 0.5px;
-    margin-right: 4px;
-}
-.candidates-quality-flac { background: rgba(var(--accent-rgb),0.2); color: var(--accent-ink); }
-.candidates-quality-mp3 { background: rgba(100,149,237,0.2); color: #6495ed; }
-.candidates-quality-ogg, .candidates-quality-aac, .candidates-quality-wma { background: rgba(255,165,0,0.2); color: #ffa500; }
-.candidates-download-btn {
-    background: rgba(var(--accent-rgb), 0.15);
-    border: 1px solid rgba(var(--accent-rgb), 0.3);
-    color: var(--accent-ink);
-    border-radius: var(--radius-sm);
-    width: 30px; height: 30px;
-    font-size: 14px;
-    cursor: pointer;
-    transition: all var(--dur-base) ease;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-}
-.candidates-download-btn:hover {
-    background: rgba(var(--accent-rgb), 0.3);
-    border-color: rgb(var(--accent-rgb));
-}
-
-/* Manual search section inside the candidates modal — sits above the
-   auto-candidates table; visually separated by a subtle border + spacing. */
-.candidates-manual-search {
-    background: var(--elev-a03);
-    border: 1px solid var(--line-a08);
-    border-radius: var(--radius-md);
-    padding: 14px 16px;
-    margin-bottom: 18px;
-}
-.candidates-manual-search-header {
-    color: var(--fg-a85);
-    font-size: 13px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    margin-bottom: 10px;
-}
-.candidates-manual-search-controls {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-    flex-wrap: wrap;
-}
-.candidates-manual-search-input {
-    flex: 1;
-    min-width: 200px;
-    background: var(--well-a25);
-    border: 1px solid var(--line-a12);
-    border-radius: var(--radius-sm);
-    padding: 8px 12px;
-    color: var(--fg-a90);
-    font-size: 13px;
-    outline: none;
-    transition: border-color var(--dur-fast) ease;
-}
-.candidates-manual-search-input:focus {
-    border-color: rgba(var(--accent-rgb), 0.6);
-}
-.candidates-manual-source {
-    background: var(--well-a25);
-    border: 1px solid var(--line-a12);
-    border-radius: var(--radius-sm);
-    padding: 8px 10px;
-    color: var(--fg-a90);
-    font-size: 13px;
-    cursor: pointer;
-    outline: none;
-}
-.candidates-manual-source:focus {
-    border-color: rgba(var(--accent-rgb), 0.6);
-}
-.candidates-manual-source-label {
-    color: var(--fg-a60);
-    font-size: 12px;
-    padding: 0 8px;
-    white-space: nowrap;
-}
-.candidates-manual-search-btn {
-    background: rgba(var(--accent-rgb), 0.2);
-    border: 1px solid rgba(var(--accent-rgb), 0.4);
-    color: var(--accent-ink);
-    border-radius: var(--radius-sm);
-    padding: 8px 16px;
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-    transition: all var(--dur-fast) ease;
-}
-.candidates-manual-search-btn:hover:not(:disabled) {
-    background: rgba(var(--accent-rgb), 0.35);
-    border-color: rgb(var(--accent-rgb));
-}
-.candidates-manual-search-btn:disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-}
-.candidates-manual-search-hint {
-    color: var(--fg-a40);
-    font-size: 11px;
-    margin-top: 6px;
-    font-style: italic;
-}
-.candidates-manual-search-results {
-    margin-top: 12px;
-}
-.candidates-manual-search-results:empty {
-    display: none;
-}
-.candidates-manual-search-loading,
-.candidates-manual-search-empty,
-.candidates-manual-search-error {
-    color: var(--fg-a50);
-    font-size: 13px;
-    padding: 14px;
-    text-align: center;
-    background: var(--well-a15);
-    border-radius: var(--radius-sm);
-}
-.candidates-manual-search-error {
-    color: rgba(255, 100, 100, 0.85);
-}
-.candidates-manual-search-status {
-    color: var(--fg-a60);
-    font-size: 12px;
-    margin-bottom: 8px;
-    font-style: italic;
-}
-.candidates-manual-search-empty-note {
-    color: rgba(255, 180, 100, 0.7);
-    font-size: 11px;
-    margin-top: 6px;
-    text-align: center;
-    font-style: italic;
-}
-.candidates-source-badge {
-    display: inline-block;
-    background: var(--elev-a08);
-    border: 1px solid var(--line-a12);
-    color: var(--fg-a70);
-    border-radius: var(--radius-xs);
-    padding: 1px 6px;
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.3px;
-    text-transform: uppercase;
-    margin-right: 4px;
-    vertical-align: middle;
-}
 
 /* =====================================
    HYDRABASE PAGE
@@ -51585,7 +51289,6 @@ tr.tag-diff-same {
 }
 .redownload-header h3 { font-size: 20px; font-weight: 800; color: var(--text-1); margin: 0; letter-spacing: -0.02em; }
 .redownload-header-sub { font-size: 13px; color: var(--fg-a30); margin: 6px 0 0; }
-.redownload-header-meta { font-size: 11.5px; color: var(--fg-a45); margin: 4px 0 0; }
 
 .redownload-close {
     width: 32px; height: 32px; border: none; background: var(--elev-a06);
@@ -51620,25 +51323,6 @@ tr.tag-diff-same {
 .redownload-current-title { font-size: 16px; font-weight: 700; color: var(--fg-a95); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .redownload-current-meta { font-size: 12px; color: var(--fg-a35); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .redownload-current-badges { display: flex; gap: 4px; flex-shrink: 0; }
-/* interactive search: retype the title/artist when the row's own are wrong */
-.redownload-btn.rdl-query-edit { flex-shrink: 0; padding: 8px 14px; font-size: 12px; }
-.rdl-query-form { flex: 1; min-width: 0; display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
-.rdl-query-form label { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
-.rdl-query-form label span {
-    font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase;
-    color: var(--fg-a35);
-}
-.rdl-query-form input {
-    width: 100%; box-sizing: border-box; padding: 9px 12px; font-size: 14px;
-    color: var(--fg-a95); background: var(--well-a25);
-    border: 1px solid var(--line-a10); border-radius: var(--radius-lg);
-    transition: border-color var(--dur-moderate), box-shadow var(--dur-moderate);
-}
-.rdl-query-form input:focus {
-    outline: none; border-color: rgba(var(--accent-rgb), 0.6);
-    box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.15);
-}
-.rdl-query-form .redownload-btn { padding: 9px 16px; font-size: 13px; }
 .redownload-badge {
     font-size: 10px; font-weight: 700; padding: 4px 10px; border-radius: var(--radius-sm);
     letter-spacing: 0.03em;
@@ -65562,7 +65246,10 @@ a.chat-jbx-title:hover { color: var(--accent-light-ink); }
    lose the cascade for the exact controls that break on small screens.
    every selector carries #chat-page: chat-overhaul.css loads after this whole
    file, so without the id its surface rules (.chat-cat display:flex, the
-   rail puck widths, ...) quietly undid half of the phone layout. */
+   rail puck widths, ...) quietly undid half of the phone layout.
+   #chat-page is the React page's root since the handover; it sits inside the
+   React host, so the page padding goes on the host that holds it (chat.js's
+   #chat-page was the .page itself, and padding the root padded it twice). */
 /* laptop widths keep the member list, but at full size the four columns left
    the messages ~440px at 1440 (discord: topic wrapped tall, header buttons cut) */
 @media (max-width: 1600px) {
@@ -65601,7 +65288,7 @@ a.chat-jbx-title:hover { color: var(--accent-light-ink); }
 }
 
 @media (max-width: 1320px) {
-    #chat-page {
+    #webui-react-root:has(> #chat-page) {
         padding: 28px 28px 80px;
     }
 
@@ -65706,7 +65393,7 @@ a.chat-jbx-title:hover { color: var(--accent-light-ink); }
 }
 
 @media (max-width: 1040px) {
-    #chat-page {
+    #webui-react-root:has(> #chat-page) {
         padding: 22px 22px 76px;
     }
 
@@ -65820,7 +65507,7 @@ a.chat-jbx-title:hover { color: var(--accent-light-ink); }
 }
 
 @media (max-width: 640px) {
-    #chat-page {
+    #webui-react-root:has(> #chat-page) {
         padding: 70px 12px 72px;
     }
 
@@ -70759,6 +70446,12 @@ body.src-modal-open { overflow: hidden; }
     color: var(--warning);
 }
 #tools-page .repair-inbox-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; flex: none; }
+/* #2789: the switch's own state is news, not a risk: neutral, while moves
+   files and your call keep the warning colour above */
+#tools-page .repair-inbox-risk.auto,
+#tools-page .repair-inbox-risk.held { background: var(--elev-a08); color: var(--text-2); }
+/* #2789: the opened type's Fix automatically switch, beside its buttons */
+#tools-page .repair-inbox-autofix { width: auto; margin-right: 12px; }
 /* one width for the action column in the list, so the counts line up */
 #tools-page .repair-inbox-head[role="button"] .repair-inbox-actions { min-width: 300px; }
 /* the action is first to the keyboard; to the eye it sits by the arrow */

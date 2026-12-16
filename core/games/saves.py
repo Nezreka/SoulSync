@@ -30,6 +30,10 @@ from utils.logging_config import get_logger
 
 logger = get_logger("games_saves")
 
+#: where saves go when the games settings name no folder. a module value so
+#: the tests point it at a temp folder (they wrote into the repo's config/)
+DEFAULT_SAVES_DIR = "config/games_saves"
+
 INSURANCE_RING_SIZE = 3
 CORE_MISMATCH_TOAST = "Core updated — resumed from last in-game save"
 
@@ -75,7 +79,7 @@ class GamesSaveManager:
         if self._saves_dir is not None:
             return self._saves_dir
         configured = self.settings.saves_folder
-        return Path(configured) if configured else Path("config/games_saves")
+        return Path(configured) if configured else Path(DEFAULT_SAVES_DIR)
 
     # ── Durable SRAM ────────────────────────────────────────────────────
     def write_sram(self, profile_id: int, game_id: int, data: bytes) -> dict[str, Any]:
@@ -461,6 +465,18 @@ class GamesSaveManager:
         if not path.is_file():
             raise ValueError("backup file missing on disk")
         return self.write_sram(int(row["profile_id"]), int(row["game_id"]), path.read_bytes())
+
+    def last_played_at(self, profile_id: int) -> str | None:
+        """the newest save or save state of this profile (the player home
+        moves Continue playing up when it's recent), None when it has none"""
+        with self.db.connect() as conn:
+            row = conn.execute(
+                "SELECT MAX(t) FROM ("
+                "SELECT MAX(updated_at) AS t FROM game_saves WHERE profile_id = ? "
+                "UNION ALL SELECT MAX(created_at) FROM game_save_states WHERE profile_id = ?)",
+                (int(profile_id), int(profile_id)),
+            ).fetchone()
+        return row[0] if row and row[0] else None
 
     def continue_playing_games(self, profile_id: int, *, limit: int = 12) -> list[dict[str, Any]]:
         """Games with server-side saves or parked/resume states for Continue Playing shelf."""

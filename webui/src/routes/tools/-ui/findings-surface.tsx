@@ -60,6 +60,7 @@ import {
   reopenFinding,
   undoFinding,
   reopenFindingsBulk,
+  setAutoFix,
   startBulkFix,
   stopBulkFix,
 } from '../-tools.api';
@@ -1403,14 +1404,16 @@ export function FindingsSurface({
 
   const safeCount = useMemo(() => safeFixablePending(groups, typeInfo), [groups, typeInfo]);
 
-  /** Every safe type in one run. The backend drops destructive types itself
-   *  (`safe_only`), so this cannot become "fix everything" through drift. */
+  /** Every type that fixes itself in one run (#2789: the safe ones unless
+   *  switched off, and any download or file type switched on). The backend
+   *  picks the same set itself (`safe_only`), so this cannot become "fix
+   *  everything" through drift. */
   const fixAllSafe = useCallback(async () => {
     // the question names every kind of finding in the run and what a tag fix
     // writes: one yes here can reach tens of thousands of files
     const plan = fixAllSafePlan(groups, typeInfo, video);
     const confirmed = await window.showConfirmDialog?.({
-      title: 'Fix all safe findings?',
+      title: plan.chosen.length ? 'Fix all chosen findings?' : 'Fix all safe findings?',
       message: plan.message,
       confirmText: plan.confirmText,
       cancelText: 'Not now',
@@ -1432,6 +1435,27 @@ export function FindingsSurface({
       toast('Error starting bulk fix', 'error');
     }
   }, [groups, typeInfo, video, watchBulkFixRun]);
+
+  /** #2789: one type's Fix automatically switch. The catalog comes back
+   *  whole, so the count, the button and the switch move together. */
+  const switchAutoFix = useCallback(
+    async (findingType: string, on: boolean) => {
+      try {
+        const next = await setAutoFix(findingType, on);
+        if (next.length) setTypes(next);
+        const label = typeMap.get(findingType)?.label || findingType.replace(/_/g, ' ');
+        toast(
+          on
+            ? `${label} now fixes itself with Fix all and the maintenance automation`
+            : `${label} now waits for you`,
+          'success',
+        );
+      } catch (e) {
+        toast(e instanceof Error ? e.message : 'Could not change Fix automatically', 'error');
+      }
+    },
+    [typeMap],
+  );
 
   /** `clearRepairFindings` — deletes rows outright, filter-scoped. */
   const clearAll = useCallback(async () => {
@@ -2147,6 +2171,7 @@ export function FindingsSurface({
           onFixGroup={(group, info) => void fixGroup(group, info)}
           onDismissGroup={(group, info) => void dismissGroup(group, info)}
           onReopenGroup={(group, info) => void reopenGroup(group, info)}
+          onSetAutoFix={(findingType, on) => void switchAutoFix(findingType, on)}
           busy={Boolean(bulkRun?.running)}
         >
           {findingList}

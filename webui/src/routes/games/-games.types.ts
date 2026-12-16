@@ -18,6 +18,13 @@ export interface GamesAcquisitionSettings {
   seed_time_goal_hours: number;
   seed_remove_data: boolean;
   auto_clear_extracted_sets: boolean;
+  /** a stuck torrent: minutes with no metadata, then minutes dead or too slow
+   * (0 turns a rule off), the speed floor, the ETA cap and the attempt cap */
+  stall_metadata_minutes?: number;
+  stall_dead_minutes?: number;
+  stall_min_kbps?: number;
+  stall_max_eta_days?: number;
+  stall_max_attempts?: number;
 }
 
 export interface GamesPlaySettings {
@@ -88,6 +95,11 @@ export interface GamesSettingsBody {
   seed_time_goal_hours?: number;
   seed_remove_data?: boolean;
   auto_clear_extracted_sets?: boolean;
+  stall_metadata_minutes?: number;
+  stall_dead_minutes?: number;
+  stall_min_kbps?: number;
+  stall_max_eta_days?: number;
+  stall_max_attempts?: number;
   cores_folder?: string;
   saves_folder?: string;
   max_concurrent_sessions?: number;
@@ -331,9 +343,40 @@ export interface GamesDownloadItem {
   verification_detail: string | null;
   filed_filename: string | null;
   seeding_status: string;
+  /** stuck or not, in plain words (core/games/stall.py describe) */
+  stall?: GamesDownloadStall | null;
+  /** which try of one search this is */
+  attempt?: number;
+  /** given up on as stalled: never grabbed again unless allowed */
+  blocklisted?: boolean;
   created_at: string;
   completed_at: string | null;
   updated_at: string;
+}
+
+/** a release blocklisted as stalled or skipped (GET downloads/blocklist) */
+export interface GamesBlockedRelease {
+  id: number;
+  game_id: number;
+  game_name: string;
+  release_title: string;
+  source: string;
+  reason: string;
+  /** you skipped it ("Try another release"), it didn't stall */
+  skipped_by_user: boolean;
+  created_at: string | null;
+}
+
+export interface GamesDownloadStall {
+  /** no_metadata | no_peers | client_stalled | slow | too_long | peer_queue |
+   * no_progress | queued | paused | gave_up */
+  kind: string;
+  /** "No peers for 32 min, trying another release in 13 min" */
+  text: string;
+  attempt: number;
+  snoozed: boolean;
+  /** "Keep waiting" makes sense (it's stuck, not held by the client) */
+  can_snooze: boolean;
 }
 
 export interface GamesDownloadJob {

@@ -752,6 +752,46 @@ describe('match & import', () => {
     );
   });
 
+  it('matches a whole-show pack as the series, with no season (#2755)', async () => {
+    mockAll({ torrent: SEEDING_UNKNOWN });
+    let adopted: { kind?: string; search_ctx?: Record<string, unknown> } | undefined;
+    server.use(
+      http.get('/api/clients/match/suggest', () =>
+        HttpResponse.json({
+          success: true,
+          kind: 'series',
+          query: 'Hilda',
+          year: 2018,
+          season: null,
+          episode: null,
+        }),
+      ),
+      http.get('/api/clients/match/files', () => HttpResponse.json({ success: false })),
+      http.get('/api/video/search', () =>
+        HttpResponse.json({
+          results: [{ kind: 'show', tmdb_id: 74081, title: 'Hilda', year: '2018' }],
+        }),
+      ),
+      http.post('/api/video/downloads/adopt', async ({ request }) => {
+        adopted = (await request.json()) as typeof adopted;
+        return HttpResponse.json({ ok: true, id: 9 });
+      }),
+    );
+    const { container } = await openTorrents();
+    await waitFor(() => expect(container.textContent).toContain('Project.Hail.Mary'));
+    fireEvent.click(screen.getAllByRole('button', { name: 'Match & import' })[0] as HTMLElement);
+    fireEvent.click(await screen.findByRole('radio', { name: /Hilda/ }));
+    expect(screen.getByRole('radio', { name: 'Whole show' }).getAttribute('aria-checked')).toBe(
+      'true',
+    );
+    // a whole show asks for no season or episode
+    expect(screen.queryByText('Season', { selector: 'span' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Match & import' }));
+    await waitFor(() => expect(adopted).toBeTruthy());
+    expect(adopted?.kind).toBe('show');
+    expect(adopted?.search_ctx).toMatchObject({ scope: 'series', season: null, episode: null });
+  });
+
   it("shows the server's reason when a match is refused", async () => {
     mockAll({ torrent: SEEDING_UNKNOWN });
     server.use(

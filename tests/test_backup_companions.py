@@ -3,8 +3,18 @@
 import os
 import sqlite3
 
+import pytest
+
 from core import backup_companions as bc
 from core import db_integrity as dbi
+
+
+@pytest.fixture(autouse=True)
+def _no_shared_games_db(monkeypatch):
+    """the suite points GAMES_DATABASE_PATH at one shared games db; once any
+    games test made that file, it joined every list here. a test that wants a
+    games db sets its own"""
+    monkeypatch.delenv("GAMES_DATABASE_PATH", raising=False)
 
 
 def _db(path):

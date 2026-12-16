@@ -75,3 +75,33 @@ jobs:
           curl -s -H "Content-Type: application/json" \
             -d "{\"embeds\": [{\"title\": \"SoulSync v$VERSION_TAG Released\", \"description\": \"A new version of SoulSync is available! Pull the latest Docker image to update.\n\n\`\`\`\ndocker pull boulderbadgedad/soulsync:$VERSION_TAG\n\`\`\`\", \"color\": 5025616, \"footer\": {\"text\": \"SoulSync Auto-Release\"}, \"timestamp\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}]}" \
             "$DISCORD_WEBHOOK"
+
+  # Soul City's pack for the TV apps rides along on the version release (the
+  # image has it built in; a source install downloads it from the
+  # roku-city-<version> release screensaver-pack.yml publishes). Its own job,
+  # so only this one can write to releases.
+  attach-soul-city:
+    needs: build-and-push
+    if: github.repository == 'Nezreka/SoulSync' && inputs.version_tag
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Attach the Soul City pack to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_TAG: ${{ inputs.version_tag }}
+        run: |
+          v=$(python3 -c "import importlib.util as u; s=u.spec_from_file_location('rp','core/screensaver/roku_pack.py'); m=u.module_from_spec(s); s.loader.exec_module(m); print(m.source_fingerprint())")
+          if ! gh release view "$VERSION_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "no release $VERSION_TAG yet: attach the pack (roku-city-$v) by hand once it exists"; exit 0
+          fi
+          mkdir -p pack
+          gh release download "roku-city-$v" --repo "$GITHUB_REPOSITORY" -D pack \
+            -p soulsync-roku-city.zip -p soulsync-roku-city.json || { echo "no pack release roku-city-$v yet"; exit 0; }
+          gh release upload "$VERSION_TAG" pack/soulsync-roku-city.zip pack/soulsync-roku-city.json \
+            --repo "$GITHUB_REPOSITORY" --clobber

@@ -342,7 +342,8 @@ export const STUDIO_CONFIG: Record<ToolsMedia, StudioConfig> = {
     playbooks: PLAYBOOK_PRESETS,
     spotlight: true,
     safeHint: 'These only write tags and data. No file is moved or deleted.',
-    callHint: 'Fixing these moves, deletes or replaces files, so each one asks first.',
+    callHint:
+      'Fixing these moves or removes files, starts downloads, or decides something only you should. Each one asks first.',
     reviewHint: 'Reported for you to look at. There is no automatic fix.',
   },
   video: {

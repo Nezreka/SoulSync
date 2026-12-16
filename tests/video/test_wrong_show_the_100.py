@@ -110,6 +110,51 @@ def test_importer_refuses_a_file_whose_title_tag_is_another_show():
     assert plan["action"] == "reject" and plan["bad_release"] is True
 
 
+VOX = "The.Legend.of.Vox.Machina.S01E02.MULTi.VF2.1080p.WEB.H265-FW"
+VOX_FR = "La Légende de Vox Machina"
+
+
+def _vox_probe(tag):
+    return parse_ffprobe({"format": {"duration": "1500", "tags": {"title": tag}},
+                          "streams": [{"codec_type": "video", "width": 1920, "height": 1080}]})
+
+
+def _vox_dl(titles):
+    return _dl(VOX, title="The Legend of Vox Machina",
+               search_ctx=json.dumps({"scope": "episode", "title": "The Legend of Vox Machina",
+                                      "season": 1, "episode": 2, "titles": titles}))
+
+
+def test_import_titles_add_the_shows_translated_names(monkeypatch):
+    # #2755: a french pack tags its files 'La Légende de Vox Machina S01E02'.
+    # the search's list held only the english name, so every episode was
+    # refused as another show. the import also knows TMDB's translations
+    import core.automation.handlers.video_process_wishlist as wl
+    monkeypatch.setattr(wl, "_acceptable_titles",
+                        lambda primary, kind, tmdb, season=None: [primary, VOX_FR])
+
+    class _DB:
+        def show_tmdb_id(self, _mid):
+            return 74081
+    titles = mon._import_titles(_DB(), _vox_dl(["The Legend of Vox Machina"]))
+    assert titles == ["The Legend of Vox Machina", VOX_FR]
+    plan = _plan(_vox_dl(titles), "/dl/pack/" + VOX + ".mkv",
+                 probe=_vox_probe(VOX_FR + " S01E02"), want_titles=titles)
+    assert plan["action"] == "import", plan.get("reason")
+
+
+def test_a_tag_naming_another_show_still_refuses_a_scene_named_file():
+    # the file's own name is right, the tag inside says it is The 100
+    probe = parse_ffprobe({"format": {"duration": "2700", "tags": {"title": THE_100_EP}},
+                           "streams": [{"codec_type": "video", "width": 1920, "height": 1080}]})
+    plan = _plan(_dl(DECEPTION_EP), "/dl/" + DECEPTION_EP + ".mkv", probe=probe)
+    assert plan["action"] == "reject" and plan["bad_release"] is True
+    # and a french tag with no translation known is still a mismatch
+    plan = _plan(_vox_dl(["The Legend of Vox Machina"]), "/dl/pack/" + VOX + ".mkv",
+                 probe=_vox_probe(VOX_FR + " S01E02"))
+    assert plan["action"] == "reject"
+
+
 def test_importer_takes_the_right_show():
     plan = _plan(_dl(DECEPTION_EP), "/dl/" + DECEPTION_EP + ".mkv")
     assert plan["action"] == "import"
@@ -136,7 +181,10 @@ def test_a_forced_manual_placement_is_never_refused_for_its_name():
     assert plan["action"] != "reject"
 
 
-def test_monitor_import_titles_reads_the_search_list():
+def test_monitor_import_titles_reads_the_search_list(monkeypatch):
+    import core.automation.handlers.video_process_wishlist as wl
+    monkeypatch.setattr(wl, "_acceptable_titles", lambda primary, kind, tmdb, season=None: [primary])
+
     class _DB:
         def show_tmdb_id(self, _mid):
             return 5

@@ -191,6 +191,10 @@
   ],
   "noSave": [
     {
+      "match": "^#vo-hardlinks-folder$",
+      "why": "Check hardlinks (#2763): the folder to test, read only when Check hardlinks is pressed; nothing is saved"
+    },
+    {
       "match": "#stg-library-tags-music input\\[type=\"checkbox\"\\]",
       "why": "Managed library preset: these pick which recommended settings the preset applies, and are only read when Apply is pressed (which saves each picked setting)"
     },

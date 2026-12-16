@@ -15,6 +15,16 @@ from utils.logging_config import get_logger
 logger = get_logger("wishlist.service")
 
 
+def _artist_names(artists: Any) -> List[str]:
+    """the names in a row's artists list (dicts or strings)."""
+    names = []
+    for artist in artists if isinstance(artists, list) else []:
+        name = artist.get("name") if isinstance(artist, dict) else artist
+        if str(name or "").strip():
+            names.append(str(name).strip())
+    return names
+
+
 class WishlistService:
     """Service for managing the wishlist of failed download tracks"""
 
@@ -356,7 +366,11 @@ class WishlistService:
         name = str(name or "").strip()
         artist = str(artist or "").strip()
         new_name = bool(name) and name != (track.get("name") or "")
-        new_artist = bool(artist) and artist != (track.get("artist_name") or "")
+        # the window shows every credited artist joined ("A, B"): that is the
+        # row's own artist, not a retype (#2751)
+        from core.library2.entity_search import same_artist
+        new_artist = bool(artist) and not same_artist(
+            artist, track.get("artist_name"), _artist_names(track.get("artists")))
         if not new_name and not new_artist:
             return track
         out = dict(track)

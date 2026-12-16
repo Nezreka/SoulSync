@@ -58,6 +58,7 @@ import { formatBytes, initialsFor, ownedLabel, ownedState } from '../-games.form
 import { CONSOLE_BRAND_RGB, ConsoleLogo } from './console-logos';
 import { GameGetModal, type GameGetTarget } from './game-get-modal';
 import styles from './game-title.module.css';
+import { MetadataFieldsPanel } from './metadata-fields-panel';
 
 interface MediaItem {
   kind: 'video' | 'screenshot' | 'artwork';
@@ -1411,6 +1412,16 @@ export function GameTitlePage({ system, titleId }: { system: string; titleId: st
                     </div>
                   ))}
                 </div>
+              </section>
+            ) : null}
+
+            {/* where each field came from, and locks (#2780) */}
+            {isAdmin && catalogId != null ? (
+              <section className={styles.section}>
+                <details className={styles.metaDetails}>
+                  <summary className={styles.sectionTitle}>Metadata &amp; locks</summary>
+                  <MetadataFieldsPanel gameId={catalogId} />
+                </details>
               </section>
             ) : null}
 

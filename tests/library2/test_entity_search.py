@@ -51,9 +51,10 @@ def test_release_sources_get_the_song_and_the_window_names_everyone_on_it():
         "title": "Kernkraft 400 (A Better Day)", "artist": "Topic",
         "album": "Kernkraft 400 (A Better Day)", "deezer_id": None}
     assert entity_track_hint({"album_id": 9, "artist_name": "Topic"}) is None
+    # the window shows the wanted length (#2751)
     assert entity_search_target(KERNKRAFT) == {
         "title": "Kernkraft 400 (A Better Day)", "album": "Kernkraft 400 (A Better Day)",
-        "artists": ["Topic", "A7S"]}
+        "artists": ["Topic", "A7S"], "duration_ms": 165_800}
 
 
 def test_hits_are_judged_against_every_credited_artist(env):  # noqa: F811

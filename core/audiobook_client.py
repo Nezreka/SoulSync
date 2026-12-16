@@ -33,10 +33,12 @@ came back wins; a missing size is simply absent from the map rather than an erro
 from __future__ import annotations
 
 import html
+import math
 import re
 import threading
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -149,6 +151,10 @@ _HEADERS = {
 }
 
 _TIMEOUT = 12          # seconds, every catalog call
+# A continuation page of a search window is a bonus on top of a page that
+# already answered: it waits less, and a slow one is reported as an
+# incomplete read rather than holding the whole search up.
+_CONTINUATION_TIMEOUT = 6
 _MIN_REQUEST_GAP = 0.2  # seconds between outbound calls from this client
 
 # Audible rejects num_results above 50 with a 400.
@@ -333,6 +339,15 @@ def series_query_variants(series_title: str) -> List[str]:
     return variants
 
 
+def _int_or_none(value: Any) -> Optional[int]:
+    """A non-negative int from a payload field, or None when it is not one."""
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number >= 0 else None
+
+
 def page_offset(page: Any) -> int:
     """Convert a 1-based page number to Audible's 0-based ``page`` parameter.
 
@@ -400,6 +415,23 @@ def marketplace_language(marketplace: Optional[str]) -> str:
     return _MARKETPLACE_LANGUAGES.get((marketplace or "").strip().lower(), "")
 
 
+def marketplaces_for_language(key: str) -> List[str]:
+    """The storefronts that sell in a language key ("de" -> ["de"]).
+
+    Audible's catalogue api has no language parameter on product search (none
+    is documented, and the storefront's own language decides what comes back),
+    so the honest answer to "search in German" from the US store is "the German
+    store sells it". The search page reads this to say so.
+    """
+    from core.audiobook_language import language_key, language_matches
+
+    wanted = language_key(key)
+    if not wanted:
+        return []
+    return [code for code, name in _MARKETPLACE_LANGUAGES.items()
+            if language_matches(name, wanted)]
+
+
 def marketplace_host(marketplace: Optional[str]) -> str:
     """Audible catalog host for a marketplace code, defaulting to the US store.
 
@@ -413,6 +445,25 @@ def marketplace_host(marketplace: Optional[str]) -> str:
 # ---------------------------------------------------------------------------
 # Dataclasses
 # ---------------------------------------------------------------------------
+
+@dataclass
+class SearchWindow:
+    """Several catalogue pages of one search, read as one.
+
+    ``storefront`` is the store that answered the first page; every later page
+    is read from that same store, because ASINs and paging differ per store and
+    a window stitched from two stores repeats some books and skips others.
+    ``complete`` is False when a page the window needed did not answer, so
+    "nothing in this language" can be told apart from "could not read it all".
+    ``has_more`` says the catalogue goes on past the window.
+    """
+
+    items: List["AudiobookItem"]
+    source: str = "audible"
+    storefront: str = ""
+    complete: bool = True
+    has_more: bool = False
+
 
 @dataclass
 class AudiobookPerson:
@@ -762,7 +813,10 @@ def apple_result_to_item(result: Any) -> Optional[AudiobookItem]:
         sample_url=str(result.get("previewUrl") or "").strip() or None,
         rating=None,
         genres=[genre] if genre else [],
-        language=str(result.get("country") or "").strip(),
+        # iTunes reports the storefront country ("USA") and no language at
+        # all. A country is not a language: it showed as "Language: Usa" on
+        # the detail page and would have become its own language filter entry.
+        language="",
         format_type="",
         is_adult=str(result.get("collectionExplicitness") or "") == "explicit",
         source="apple",
@@ -1133,6 +1187,7 @@ class AudiobookClient:
         cache_ttl: float,
         label: str,
         result_key: Optional[str] = None,
+        timeout: float = _TIMEOUT,
     ) -> Optional[Dict[str, Any]]:
         """Paced, cached GET returning parsed JSON, or None on any failure.
 
@@ -1152,7 +1207,7 @@ class AudiobookClient:
 
         self._pace()
         try:
-            resp = self._session.get(url, params=params, timeout=_TIMEOUT)
+            resp = self._session.get(url, params=params, timeout=timeout)
             resp.raise_for_status()
             data = resp.json()
         except Exception as exc:
@@ -1188,6 +1243,21 @@ class AudiobookClient:
         next English storefront. That is the difference between "audiobooks are
         broken this morning" and a page the user never notices was rerouted.
         """
+        return self._get_catalog_from(
+            marketplace, path, params, cache_ttl, label, result_key, params_for,
+        )[0]
+
+    def _get_catalog_from(
+        self,
+        marketplace: Optional[str],
+        path: str,
+        params: Dict[str, Any],
+        cache_ttl: float,
+        label: str,
+        result_key: str = "products",
+        params_for: Optional[Any] = None,
+    ) -> Tuple[Optional[Dict[str, Any]], str]:
+        """_get_catalog, also saying which store answered ("" when none did)."""
         for index, code in enumerate(marketplace_chain(marketplace)):
             # Some parameters only mean something to one storefront — a genre id
             # in particular — so they are rebuilt for whichever store is asked.
@@ -1202,10 +1272,23 @@ class AudiobookClient:
                 if data is not None:
                     if index:
                         logger.info("%s answered from the %s store instead", label, code)
-                    return data
+                    return data, code
                 if attempt + 1 < _SHED_RETRY_ATTEMPTS:
                     time.sleep(_SHED_RETRY_SLEEP)
         logger.warning("%s: no storefront would answer", label)
+        return None, ""
+
+    def _get_pinned(self, code: str, params: Dict[str, Any], label: str) -> Optional[Dict[str, Any]]:
+        """One catalogue page from exactly this store: shed retries, no failover."""
+        for attempt in range(_SHED_RETRY_ATTEMPTS):
+            data = self._get_json(
+                self._catalog_url(code, ""), params, _SEARCH_TTL, label,
+                result_key="products", timeout=_CONTINUATION_TIMEOUT,
+            )
+            if data is not None:
+                return data
+            if attempt + 1 < _SHED_RETRY_ATTEMPTS:
+                time.sleep(_SHED_RETRY_SLEEP)
         return None
 
     def resolve_category(self, category: Optional[str], marketplace: str) -> str:
@@ -1347,6 +1430,100 @@ class AudiobookClient:
             return [], "audible"
         fallback = self.search_apple(query, limit=limit, country=marketplace)
         return fallback, ("apple" if fallback else "audible")
+
+    def search_window(
+        self,
+        query: str,
+        search_type: str = "keywords",
+        marketplace: str = _DEFAULT_MARKETPLACE,
+        first_page: int = 1,
+        pages: int = 3,
+        sort: Optional[str] = None,
+    ) -> SearchWindow:
+        """Up to ``pages`` full catalogue pages of a search, from one store.
+
+        The first page is asked like any search (store failover, then Apple on
+        page one when Audible has nothing). Once it comes back full, the rest
+        of the window is read in parallel from the store that answered it,
+        never another one. Where the window ends is decided by Audible's
+        ``total_results`` and by how many products a page really held, not by
+        how many survived conversion: a page with one unusable product is
+        still a full page.
+        """
+        if not query or not query.strip():
+            return SearchWindow(items=[])
+        mode = (search_type or "").strip().lower()
+        param = SEARCH_TYPES.get(mode, "keywords")
+        sort_key = SORT_ORDERS.get((sort or "").strip().lower())
+        first_page = max(1, int(first_page or 1))
+        pages = max(1, int(pages or 1))
+
+        def params_for_page(number: int) -> Dict[str, Any]:
+            params: Dict[str, Any] = {
+                param: query.strip(),
+                "num_results": _MAX_PAGE_SIZE,
+                "page": page_offset(number),
+                "response_groups": _SEARCH_RESPONSE_GROUPS,
+                "image_sizes": _IMAGE_SIZES,
+            }
+            if sort_key:
+                params["products_sort_by"] = sort_key
+            return params
+
+        data, code = self._get_catalog_from(
+            marketplace, "", params_for_page(first_page), _SEARCH_TTL, "Audible search",
+        )
+        raw = (data or {}).get("products") or []
+        if not raw:
+            if first_page == 1 and mode != "narrator":
+                fallback = self.search_apple(query, limit=_MAX_PAGE_SIZE, country=marketplace)
+                if fallback:
+                    return SearchWindow(items=fallback, source="apple")
+            # nothing answered at all is not "no matches"
+            return SearchWindow(items=[], storefront=code, complete=data is not None)
+
+        items = self._products(data)
+        total = _int_or_none((data or {}).get("total_results"))
+        last_in_window = first_page + pages - 1
+        if len(raw) < _MAX_PAGE_SIZE:
+            end = first_page                      # the catalogue ended on this page
+        elif total is not None:
+            end = min(last_in_window, max(first_page, math.ceil(total / _MAX_PAGE_SIZE)))
+        else:
+            end = last_in_window
+        follow_on = list(range(first_page + 1, end + 1))
+
+        complete = True
+        last_full = len(raw) >= _MAX_PAGE_SIZE
+        if follow_on:
+            # the pacer spaces the starts; the waits overlap
+            with ThreadPoolExecutor(max_workers=len(follow_on)) as pool:
+                answers = list(pool.map(
+                    lambda number: self._get_pinned(code, params_for_page(number), "Audible search"),
+                    follow_on,
+                ))
+            for answer in answers:
+                if answer is None:
+                    complete = False
+                    last_full = True              # unknown: there may be more
+                    continue
+                page_raw = answer.get("products") or []
+                items.extend(self._products(answer))
+                last_full = len(page_raw) >= _MAX_PAGE_SIZE
+        if total is not None:
+            has_more = math.ceil(total / _MAX_PAGE_SIZE) > last_in_window
+        else:
+            has_more = end == last_in_window and last_full
+
+        seen: set = set()
+        unique: List[AudiobookItem] = []
+        for item in items:
+            if item.asin not in seen:
+                seen.add(item.asin)
+                unique.append(item)
+        logger.debug("search_window(%r, pages %d-%d, %s) -> %d results, complete=%s",
+                     query, first_page, end, code, len(unique), complete)
+        return SearchWindow(items=unique, storefront=code, complete=complete, has_more=has_more)
 
     # ------------------------------------------------------------------
     # Single product

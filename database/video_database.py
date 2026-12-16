@@ -353,6 +353,9 @@ _COLUMN_MIGRATIONS = [
     # v88 (#2502): when a torrent / usenet job first went too slow (under the
     # speed floor, or an ETA past the limit), wall-clock; NULL while it isn't
     ("video_downloads", "slow_since", "REAL"),
+    # #2763 / #2764: how an import placed its file (hardlinked, copied,
+    # moved) and, for a pack, what went where. JSON, shown on the download row
+    ("video_downloads", "import_note", "TEXT"),
     # the ratingKey of the overlay poster we last uploaded to Plex, so a re-apply can delete
     # THAT one before uploading the new render (Plex accumulates uploads otherwise).
     ("overlay_apply", "plex_poster_key", "TEXT"),
@@ -5035,6 +5038,21 @@ class VideoDatabase:
                 "SELECT * FROM video_downloads WHERE status = 'import_failed' ORDER BY id DESC"
             ).fetchall()
             return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+    def claim_import_failed_for_placing(self, dl_id: int) -> bool:
+        """Take an unplaced download for a hand placement that runs in the
+        background (#2755): import_failed -> importing / 'placing', in one
+        statement, so a second request for the same row gets False and never
+        imports the same files twice."""
+        conn = self._get_connection()
+        try:
+            cur = conn.execute(
+                "UPDATE video_downloads SET status='importing', import_phase='placing', "
+                "updated_at=datetime('now') WHERE id=? AND status='import_failed'", (int(dl_id),))
+            conn.commit()
+            return bool(cur.rowcount)
         finally:
             conn.close()
 

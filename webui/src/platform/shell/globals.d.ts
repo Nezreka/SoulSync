@@ -102,11 +102,13 @@ declare global {
      * being reimplemented in React.
      */
     _navigateToArtistFromWishlist?: (artistName: string) => void;
-    /** The candidate inspector for a download task (features/downloads/inspector-modal). */
+    /** A download task's Interactive Search (routes/library/-ui/interactive-search-host, #2751). */
     openDownloadTaskInspector?: (
       taskId: string,
       track: { name?: string; artist?: string; album?: string },
     ) => void;
+    /** Whether this profile may search for (and retry) a failed download. */
+    canSearchDownloadTask?: () => boolean;
     /**
      * The wishlist download flow. Cannot move to React: it reads
      * `activeDownloadProcesses` and `WishlistModalState`, both module-scoped in

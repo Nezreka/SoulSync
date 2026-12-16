@@ -579,7 +579,7 @@ An inbox for everything in your staging folder, with a Picard-style matcher.
 
 ## Tools & library maintenance
 
-- **Library health score** with a findings inbox that turns thousands of findings into a few decisions, and **Fix all safe** for metadata-only repairs.
+- **Library health score** with a findings inbox that turns thousands of findings into a few decisions, and **Fix all safe** for metadata-only repairs. A **Fix automatically** switch per kind of finding picks what fixes itself (downloads and file moves only when you switch them on).
 - Findings sorted by what a fix would do (safe, needs your call, review only), **undo** on every dismiss, and keyboard triage (`j` / `k` / `f` / `d`).
 - **Over 40 maintenance jobs**, each with its own schedule.
 - **Database updater** (incremental, full refresh or deep scan), manual library matching, a metadata cache browser, and **config export/import** (optionally with credentials).
@@ -856,7 +856,8 @@ A visual **WHEN → DO → THEN** builder shared by music and video.
 
 Retro games, played in the browser and the apps from your own server.
 
-- **A verified library**: every dump is checked against No-Intro and Redump DATs before it's filed, so a game is the real thing and lands under its own region and revision. Import a folder, or index a Batocera, RomM or EmulationStation collection **where it sits**, read only (zips and 7z too).
+- **A verified library**: every dump is checked against No-Intro and Redump DATs before it's filed, so a game is the real thing and lands under its own region and revision. Import a folder, or index a Batocera, RomM or EmulationStation collection **where it sits**, read only (zips and 7z too), step by step: review the consoles found, fetch the catalogs they need, then follow the indexing from any visit to Import, pause and resume it (even across a restart) and keep a per-console report of what was found.
+- **Bring in what you already scraped**: a Batocera, EmulationStation or ES-DE collection's gamelists, or a RomM server (read only, over its API), previewed against your verified games first: titles, descriptions, release info, companies, genres, players, artwork, videos and manuals. Media is used where it sits or copied, online sources are asked only for what's still missing, and fields you lock or edit by hand are never overwritten.
 - **Get what you're missing**: search Prowlarr and Soulseek from any game's page, ranked by your region order and disc format, with a wishlist that keeps looking and a watchlist for a series, a developer or a publisher. A download that verifies as another game is refused.
 - **Play from the server**: the game runs on SoulSync and streams to the browser, the app and the TV app over WebRTC, with your controller, keyboard or, on a phone, on-screen controls laid out like that console's pad. Save states, Instant Resume where you left off, multi-disc games with a Next disc button, and a friend can join for co-op.
 - **Watch live games**: anyone on the server can watch a game someone's playing from **Watching now**, on the web, the app, the TV app and Roku, unless their age rating rules the game out. Playing needs Games access; watching doesn't.
@@ -1077,6 +1078,8 @@ For YouTube streaming and music videos on bare metal you also need:
 
 - **Deno**: yt-dlp needs a JavaScript runtime (`winget install DenoLand.Deno`, or see [deno.com](https://docs.deno.com/runtime/)).
 - **yt-dlp nightly** when YouTube changes break things: `python -m pip install -U --pre "yt-dlp[default]"`.
+
+Soul City on the TV apps (the Roku app's screensaver, the Shield's) needs its art pack, about 66 MB. Docker images have it built in. A source install downloads it by itself the first time a TV asks: the pack built for your exact version, from the GitHub release `roku-city-<version>`, checked against its checksums and kept in your data folder (`database/screensaver-roku`, beside the music database). Until it's in, the TV shows its sky and a line saying the city is on its way. Nothing to do on your side but leave the server online for a minute. See [docs/screensaver-rendering.md](docs/screensaver-rendering.md).
 
 ### Local development
 

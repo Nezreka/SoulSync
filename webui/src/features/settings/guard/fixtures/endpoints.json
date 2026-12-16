@@ -4327,6 +4327,10 @@
       "video_watchlist_added"
     ]
   },
+  "/api/video/organization/hardlinks": {
+    "success": true,
+    "last": null
+  },
   "/api/video/organization": {
     "carry_subtitles": true,
     "colon_replacement": "smart",

@@ -1,7 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { openDownloadTaskSearch } from '@/routes/library/-ui/interactive-search-host';
+import {
+  canSearchDownloadTask,
+  openDownloadTaskSearch,
+} from '@/routes/library/-ui/interactive-search-host';
 
 import type { AdlDownload } from '../-adl.types';
 
@@ -12,6 +15,7 @@ import { AdlRow } from './adl-row';
 // the library's Interactive Search for a library track, else the inspector
 vi.mock('@/routes/library/-ui/interactive-search-host', () => ({
   openDownloadTaskSearch: vi.fn(),
+  canSearchDownloadTask: vi.fn(() => true),
 }));
 
 afterEach(cleanup);
@@ -332,6 +336,12 @@ describe('AdlRow', () => {
       });
       // the row didn't open from the same click
       expect(container.querySelector('.dlc-sheet')).toBeNull();
+    });
+
+    it("is not offered to a member, who can't retry a task (#2751)", () => {
+      vi.mocked(canSearchDownloadTask).mockReturnValueOnce(false);
+      const { container } = render(<AdlRow dl={row({ status: 'failed', task_id: 'tm' })} />);
+      expect(container.querySelector('.dlc-acts .dlc-btn-primary')).toBeNull();
     });
 
     it('is not offered on history rows or non-music batches', () => {

@@ -308,6 +308,18 @@ export async function fetchFindingTypes(): Promise<FindingTypeInfo[]> {
   }
 }
 
+/** #2789: switch one finding type's "Fix automatically". Answers with the
+ *  catalog as it is now, or throws with the server's reason. */
+export async function setAutoFix(findingType: string, on: boolean): Promise<FindingTypeInfo[]> {
+  const response = await postJson(repairUrl('/auto-fix'), {
+    finding_type: findingType,
+    auto_fix: on,
+  });
+  const data = (await response.json()) as { types?: FindingTypeInfo[]; error?: string };
+  if (!response.ok) throw new Error(data.error || 'Could not change Fix automatically');
+  return data.types || [];
+}
+
 export interface UndoFindingResult {
   success: boolean;
   error?: string;

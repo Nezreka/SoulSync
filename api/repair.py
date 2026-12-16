@@ -670,6 +670,28 @@ def repair_finding_types():
         logger.error(f"Error getting finding type catalog: {e}")
         return jsonify({'error': str(e)}), 500
 
+@bp.route('/api/repair/auto-fix', methods=['POST'])
+@admin_only
+def repair_set_auto_fix():
+    """#2789: switch one finding type's "Fix automatically". body
+    {finding_type, auto_fix}. a decision or a destructive type can't be
+    switched on (400). answers with the catalog as it is now"""
+    try:
+        if _repair_worker() is None:
+            return jsonify({'success': False, 'error': 'Repair worker not initialized'}), 400
+        data = request.get_json(silent=True) or {}
+        finding_type = str(data.get('finding_type') or '').strip()
+        on = data.get('auto_fix')
+        if not finding_type or not isinstance(on, bool):
+            return jsonify({'success': False, 'error': 'finding_type and auto_fix (true or false) are required'}), 400
+        result = _repair_worker().set_auto_fix(finding_type, on)
+        if not result.get('success'):
+            return jsonify(result), 400
+        return jsonify({**result, 'types': _repair_worker().get_finding_type_catalog()}), 200
+    except Exception as e:
+        logger.error(f"Error switching auto-fix: {e}")
+        return jsonify({'success': False, 'error': str(e)}), 500
+
 @bp.route('/api/repair/cache-health', methods=['GET'])
 @requires("music.access")
 def repair_cache_health():

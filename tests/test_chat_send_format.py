@@ -6,47 +6,40 @@ But a channel other than #general, and any thread, only exists inside the
 envelope - a vanilla client is never "in" #bugs. Plain mode used to strip the
 channel tag on the way out, so a message typed in #bugs landed in #general
 with no warning (nanomite Sep 16, Deathwing Sep 17). The channel you are
-standing in now wins over the filter. The behavioral contract lives in
-tests/js/chat_send_format_harness.mjs (node, the real chat.js); this wrapper
-runs it and pins the wiring.
+standing in now wins over the filter.
+
+The chat page is React since the handover and sends from
+webui/src/routes/chat: these pins moved there from chat.js (_plainOn,
+_tagRoomPayload and their node harness left with its page code). The
+behaviour itself is pinned by -chat.logic.test.ts "send format".
 """
 
 from __future__ import annotations
 
-import shutil
-import subprocess
 from pathlib import Path
 
-import pytest
-
 _ROOT = Path(__file__).resolve().parent.parent
-_CHAT_JS = (_ROOT / "webui" / "static" / "chat.js").read_text(encoding="utf-8", errors="replace")
-
-
-def _node():
-    return shutil.which("node") or shutil.which("node.exe")
-
-
-@pytest.mark.skipif(_node() is None, reason="node not available")
-def test_send_format_harness_passes():
-    # relative path + cwd: the WSL-interop node.exe can't open /mnt/... paths
-    res = subprocess.run([_node(), "chat_send_format_harness.mjs"],
-                         cwd=str(_ROOT / "tests" / "js"),
-                         capture_output=True, text=True, timeout=120)
-    assert res.returncode == 0, res.stdout + res.stderr
+_CHAT = _ROOT / "webui" / "src" / "routes" / "chat"
+_LOGIC = (_CHAT / "-chat.logic.ts").read_text(encoding="utf-8", errors="replace")
+_USE_CHAT = (_CHAT / "-use-chat.ts").read_text(encoding="utf-8", errors="replace")
 
 
 class TestWiring:
     def test_plain_mode_is_general_only(self):
-        body = _CHAT_JS.split("function _plainOn() {", 1)[1].split("\n    }\n", 1)[0]
-        assert "state.ssOnly) return false" in body
-        assert "_chanRoom()" in body and "state.thread" in body
-        assert "CHAT_DEFAULT_CHANNEL" in body
+        body = _LOGIC.split("export function plainMode(", 1)[1].split("\n}\n", 1)[0]
+        assert "opts.ssOnly) return false" in body
+        assert "opts.thread || opts.channel !== DEFAULT_CHANNEL" in body
 
     def test_every_send_path_tags_through_one_helper(self):
-        # the composer, file share and GIF picker all stamp the payload here;
-        # a hand-built payload is how the wrong-channel bug got in the first time
-        assert _CHAT_JS.count("_tagRoomPayload(") >= 3
+        # the composer, file share, GIF, cards and overlays all build the
+        # payload here; a hand-built payload is how the wrong-channel bug got
+        # in the first time
+        assert "export function buildRoomPayload(" in _LOGIC
+        assert "api.send(" in _USE_CHAT
+        for call in _USE_CHAT.split("api.send(")[1:]:
+            assert call.startswith("payload)"), "a room send built its payload by hand"
+        assert _USE_CHAT.count("buildRoomPayload({") == 2      # sendWith + sendOverlay
 
-    def test_harness_hooks_exported(self):
-        assert "_plainOn: _plainOn, _tagRoomPayload: _tagRoomPayload" in _CHAT_JS
+    def test_the_behaviour_is_pinned_by_the_page_tests(self):
+        test = (_CHAT / "-chat.logic.test.ts").read_text(encoding="utf-8", errors="replace")
+        assert "describe('send format'" in test
