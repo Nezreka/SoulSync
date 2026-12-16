@@ -98,11 +98,13 @@ def test_format_selection_best_has_no_height_cap():
     assert sel["format_sort"] == ["res"]          # no codec/fps/sdr prefs → just highest res
 
 
-def test_format_selection_codec_pref_leads_the_sort():
-    sel = format_selection({"max_resolution": "2160p", "video_codec": "av1",
+def test_format_selection_resolution_leads_then_codec():
+    # the codec only picks between copies of the same height: a video with
+    # av1 4k and vp9 only up to 1080p still comes down in 4k
+    sel = format_selection({"max_resolution": "2160p", "video_codec": "vp9",
                             "container": "mkv", "prefer_60fps": True, "allow_hdr": False})
     assert sel["format"].startswith("bv*[height<=2160]")
-    assert sel["format_sort"] == ["vcodec:av1", "res:2160", "fps", "hdr:SDR"]
+    assert sel["format_sort"] == ["res:2160", "vcodec:vp9", "fps", "hdr:SDR"]
     assert sel["merge_output_format"] == "mkv"
 
 
