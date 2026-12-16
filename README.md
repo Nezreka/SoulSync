@@ -1079,6 +1079,8 @@ For YouTube streaming and music videos on bare metal you also need:
 - **Deno**: yt-dlp needs a JavaScript runtime (`winget install DenoLand.Deno`, or see [deno.com](https://docs.deno.com/runtime/)).
 - **yt-dlp nightly** when YouTube changes break things: `python -m pip install -U --pre "yt-dlp[default]"`.
 
+Soul City on the TV apps (the Roku app's screensaver, the Shield's) needs its art pack, about 66 MB. Docker images have it built in. A source install downloads it by itself the first time a TV asks: the pack built for your exact version, from the GitHub release `roku-city-<version>`, checked against its checksums and kept in your data folder (`database/screensaver-roku`, beside the music database). Until it's in, the TV shows its sky and a line saying the city is on its way. Nothing to do on your side but leave the server online for a minute. See [docs/screensaver-rendering.md](docs/screensaver-rendering.md).
+
 ### Local development
 
 Two terminals, so the backend and Vite reload independently:
