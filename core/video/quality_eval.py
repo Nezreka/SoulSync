@@ -268,6 +268,21 @@ def names_other_title(parsed, want_title, want_year=None) -> bool:
     return not titles_match((parsed or {}).get("title"), want_title, want_year)
 
 
+def _daily_short_name_ok(parsed, scope, want_title, want_date) -> bool:
+    """A daily show's release under the host's short name (#2797):
+    'Seth.Meyers.2026.12.15' for Late Night with Seth Meyers. Taken only for
+    an episode wanted by air date, with that exact date in the release, and
+    the whole short name as the release's title: a different show sharing a
+    first name, or another day's episode, is still the wrong one."""
+    if scope != "episode" or not want_date or not want_title:
+        return False
+    if (parsed or {}).get("air_date") != want_date:
+        return False
+    from core.video.release_parse import daily_short_names, titles_match
+    shorts = daily_short_names(want_title)
+    return bool(shorts) and titles_match((parsed or {}).get("title"), shorts)
+
+
 def _scope_ok(parsed, scope, want_season, want_episode, want_year=None, want_title=None,
               want_date=None, want_absolute=None, want_alt=None, only_season=None):
     from core.video.release_parse import title_region_year
@@ -279,7 +294,8 @@ def _scope_ok(parsed, scope, want_season, want_episode, want_year=None, want_tit
     production-vs-release slop)."""
     # Title gate first — applies to every scope. Rejects a confident title mismatch;
     # an unknown/unisolable title passes through to the scope/year checks below.
-    if names_other_title(parsed, want_title, want_year):
+    if names_other_title(parsed, want_title, want_year) and not _daily_short_name_ok(
+            parsed, scope, want_title, want_date):
         from core.video.release_parse import extract_title
         return None, "Wrong title (%s — wanted %s)" % (
             extract_title(parsed.get("title")) or "?", _wanted_names(want_title))

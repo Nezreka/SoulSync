@@ -774,7 +774,7 @@ A title with no profile of its own uses its kind's default: set **New movies use
 | Series type | For |
 |-------------|-----|
 | **Standard** | Regular season/episode shows |
-| **Daily** | Talk shows, soaps — date-based episodes |
+| **Daily** | Talk shows, soaps — date-based episodes. Searched by air date, also by the host's short name the scene uses (\`Jimmy Kimmel 2026.12.15\` for Jimmy Kimmel Live!, \`Seth Meyers\` for Late Night with Seth Meyers), and by id with the date where the indexer supports it. A release under the short name counts only with the exact air date |
 | **Anime** | Absolute numbering and anime-specific matching |
 
 Both the quality profile and series type ride the download pipeline for every future grab and upgrade of that title. See [Quality Profiles & Formats](#vdl-quality).

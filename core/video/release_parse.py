@@ -520,6 +520,46 @@ def _has_non_latin_letters(raw: str) -> bool:
     return False
 
 
+# a talk show's billing words around the host's name: the scene names the
+# show by the host alone ('Jimmy.Kimmel.2026.12.15', 'Seth.Meyers.2026.12.15')
+_DAILY_PREFIXES = (
+    "the tonight show starring", "the tonight show with", "the late show with",
+    "the late late show with", "late late show with", "late night with",
+    "last week tonight with", "the daily show with", "real time with",
+    "the late show starring", "tonight with", "the show with",
+)
+_DAILY_SUFFIXES = ("live!", "live")
+
+
+def daily_short_names(want_title: Any) -> list:
+    """The short names the scene uses for a daily (talk) show (#2797):
+    'Jimmy Kimmel Live!' is 'Jimmy Kimmel', 'Late Night with Seth Meyers' is
+    'Seth Meyers', 'The Tonight Show Starring Jimmy Fallon' is 'Jimmy
+    Fallon'. Only a name of two words or more counts, so a short name is a
+    host's full name, never one first name another show shares. The titles
+    themselves are not in the list."""
+    items = [want_title] if isinstance(want_title, str) else list(want_title or [])
+    out = []
+    for raw in items:
+        text = re.sub(r"\s+", " ", str(raw or "")).strip()
+        low = text.lower()
+        short = text
+        for prefix in _DAILY_PREFIXES:
+            if low.startswith(prefix + " "):
+                short = text[len(prefix) + 1:]
+                break
+        low = short.lower()
+        for suffix in _DAILY_SUFFIXES:
+            if low.endswith(" " + suffix):
+                short = short[:-(len(suffix) + 1)]
+                break
+        short = short.strip(" :-,")
+        if len(short.split()) >= 2 and normalize_title(short) != normalize_title(text) \
+                and short not in out:
+            out.append(short)
+    return out
+
+
 def acceptable_titles(want_title: Any) -> set:
     """The set of normalized titles a release may legitimately carry. ``want_title`` is
     a single title OR an iterable of them (the film/show's primary title + its TMDB
