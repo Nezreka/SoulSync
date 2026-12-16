@@ -18,6 +18,7 @@ import hashlib
 import json
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core.player.guide import assembly as A
@@ -29,6 +30,8 @@ logger = get_logger("player.guide")
 
 INPUTS_TTL = 300.0
 KEEP_BUILDS = 24
+# the inputs read side by side (in-process requests, mostly waiting on the db)
+FETCH_WORKERS = 6
 _lock = threading.Lock()
 
 # an input that fails to load: the guide is built without it (a profile that
@@ -40,56 +43,83 @@ class InputsUnreadable(RuntimeError):
     """the catalog could not be read: no guide rather than an empty one"""
 
 
+def _fetch_all(fetch: Fetch, paths: List[str]) -> List[Optional[Any]]:
+    """the reads side by side, answers in the order asked. each is an
+    in-process request with its own test client, so they run on worker
+    threads as they do on the build's own; on a busy server one slow read
+    (the songs page, 8-13 s) no longer waits behind every other"""
+    if len(paths) <= 1:
+        return [fetch(p) for p in paths]
+    # a read that raises fails the build, as it did one after another
+    with ThreadPoolExecutor(max_workers=min(FETCH_WORKERS, len(paths)),
+                            thread_name_prefix="guide-input") as pool:
+        return list(pool.map(fetch, paths))
+
+
 def gather_inputs(fetch: Fetch) -> Dict[str, Any]:
     """everything the web guide page reads, by the same routes. the catalog
     is the one input the guide cannot do without: unreadable (signed out,
     an error), the build fails and the apps schedule the guide themselves,
     where an empty build would have been kept and shown as no channels"""
-    wire = fetch("/api/player/video-catalog?guide=1")
+    first = ["/api/player/video-catalog?guide=1", "/api/player/playlists", "/api/player/collections",
+             "/api/player/commercials/config?guide=1", "/api/player/guide/premieres",
+             "/api/player/guide/lineup", "/api/player/guide/channels", "/api/player/music-channels",
+             "/api/library/v2/songs?limit=1"]
+    (wire, playlists_wire, collections, commercials, premieres, lineup_wire, made, music_channels,
+     probe) = _fetch_all(fetch, first)
     if wire is None:
         raise InputsUnreadable("the video catalog could not be read")
-    music_ok = True
-    playlists_wire = fetch("/api/player/playlists")
-    if playlists_wire is None:
-        music_ok = False
+    music_ok = playlists_wire is not None
     out: Dict[str, Any] = {
         "catalog_wire": wire if wire.get("success", True) else {},
         "clock": wire.get("clock"),
-        "collections": (fetch("/api/player/collections") or {}).get("collections") or [],
-        "commercials": fetch("/api/player/commercials/config?guide=1"),
-        "premieres": (fetch("/api/player/guide/premieres") or {}).get("premieres") or [],
-        "lineup": (fetch("/api/player/guide/lineup") or {}).get("entries") or [],
-        "made": fetch("/api/player/guide/channels") or {},
+        "collections": (collections or {}).get("collections") or [],
+        "commercials": commercials,
+        "premieres": (premieres or {}).get("premieres") or [],
+        "lineup": (lineup_wire or {}).get("entries") or [],
+        "made": made or {},
         "playlists": [], "music_channels": [], "music_pool": [],
     }
-    if music_ok:
-        yours = (playlists_wire or {}).get("yours") or []
-        for p in A.first_playlists(yours):
-            detail = fetch(f"/api/player/playlists/{p['id']}") or {}
-            songs = ((detail.get("playlist") or {}).get("songs")) or []
-            out["playlists"].append({"id": p["id"], "name": p.get("name"), "songs": songs})
-        out["music_channels"] = (fetch("/api/player/music-channels") or {}).get("channels") or []
-        probe = fetch("/api/library/v2/songs?limit=1") or {}
-        total = int(((probe.get("pagination") or {}).get("total_count")) or 0)
-        out["songs_total"] = total
-        if total > 0:
-            clock = GuideClock((wire.get("clock") or {}).get("tz"), (wire.get("clock") or {}).get("offset_minutes"))
-            page = A.music_pool_page(total, A.js_date_string(time.time() * 1000, clock.zone))
-            page_wire = fetch(f"/api/library/v2/songs?limit={A.MUSIC_POOL}&page={page}") or {}
-            out["music_pool"] = page_wire.get("songs") or []
     made = out["made"]
     made_list = list(made.get("server") or []) + list(made.get("mine") or [])
     out["made_list"] = made_list
     shows = sorted({c["spec"]["show"] for c in made_list if (c.get("spec") or {}).get("show")})
+    person_ids = sorted({p["id"] for c in made_list for p in ((c.get("spec") or {}).get("people") or [])})
+
+    # the second wave, all at once: playlist details, today's songs page,
+    # the marathon shows and the people channels' titles
+    second: List[str] = []
+    picked = []
+    pool_path = None
+    if music_ok:
+        picked = A.first_playlists((playlists_wire or {}).get("yours") or [])
+        second += [f"/api/player/playlists/{p['id']}" for p in picked]
+        out["music_channels"] = (music_channels or {}).get("channels") or []
+        total = int((((probe or {}).get("pagination") or {}).get("total_count")) or 0)
+        out["songs_total"] = total
+        if total > 0:
+            clock = GuideClock((wire.get("clock") or {}).get("tz"), (wire.get("clock") or {}).get("offset_minutes"))
+            page = A.music_pool_page(total, A.js_date_string(time.time() * 1000, clock.zone))
+            pool_path = f"/api/library/v2/songs?limit={A.MUSIC_POOL}&page={page}"
+            second.append(pool_path)
+    second += [f"/api/video/detail/show/{sid}" for sid in shows]
+    second += [f"/api/player/guide/people/{pid}" for pid in person_ids]
+    answers = dict(zip(second, _fetch_all(fetch, second), strict=True))
+
+    for p in picked:
+        detail = answers.get(f"/api/player/playlists/{p['id']}") or {}
+        songs = ((detail.get("playlist") or {}).get("songs")) or []
+        out["playlists"].append({"id": p["id"], "name": p.get("name"), "songs": songs})
+    if pool_path:
+        out["music_pool"] = (answers.get(pool_path) or {}).get("songs") or []
     out["shows"] = {}
     for sid in shows:
-        detail = fetch(f"/api/video/detail/show/{sid}")
+        detail = answers.get(f"/api/video/detail/show/{sid}")
         if detail:
             out["shows"][sid] = detail
-    person_ids = sorted({p["id"] for c in made_list for p in ((c.get("spec") or {}).get("people") or [])})
     out["people"] = {}
     for pid in person_ids:
-        titles = fetch(f"/api/player/guide/people/{pid}")
+        titles = answers.get(f"/api/player/guide/people/{pid}")
         if titles:
             out["people"][pid] = titles
     return out
@@ -190,6 +220,68 @@ def _fingerprint(inputs: Dict[str, Any]) -> str:
     return hashlib.sha1(json.dumps(inputs, sort_keys=True, default=str).encode()).hexdigest()
 
 
+def _channel_sig(c: Dict[str, Any]) -> str:
+    """what a channel's day is scheduled from: the same id, pool, options
+    and order make the same programs, so a rebuild keeps its schedules"""
+    raw = json.dumps([c.get("id"), c.get("pool"), c.get("schedule"), c.get("ordered")],
+                     sort_keys=True, default=str, separators=(",", ":"))
+    return hashlib.sha1(raw.encode()).hexdigest()
+
+
+def carry_days(previous: Optional[Dict[str, Any]], built: Dict[str, Any]) -> int:
+    """sign the new build's channels and hand over the previous build's
+    scheduled days for every channel that didn't change (a five-minute
+    refresh whose inputs moved, someone watched a film, rebuilt every
+    channel's day from nothing before). returns how many were kept"""
+    sigs = {c["id"]: _channel_sig(c) for c in built["channels"]}
+    built["sigs"] = sigs
+    if not previous or previous.get("clock_raw") != built.get("clock_raw"):
+        return 0
+    old_sigs = previous.get("sigs") or {}
+    old_days = previous.get("days") or {}
+    kept = 0
+    for cid, sig in sigs.items():
+        days = old_days.get(cid)
+        if days and old_sigs.get(cid) == sig:
+            built["days"][cid] = days
+            kept += 1
+    return kept
+
+
+def default_window(now_ms: float) -> Tuple[int, int]:
+    """the window the apps ask for when they open the guide: from the half
+    hour before now, four hours on (the route's own default)"""
+    frm = int(((now_ms - 1_800_000) // 1_800_000) * 1_800_000)
+    return frm, frm + 4 * 3_600_000
+
+
+def warm_days(who: str, built: Dict[str, Any], now_ms: Optional[float] = None) -> int:
+    """schedule every channel's day for the default window into the build's
+    day cache. stops when the build is replaced; yields between channels so
+    request threads keep their share of the interpreter. returns how many
+    channels it scheduled"""
+    frm, to = default_window(time.time() * 1000 if now_ms is None else now_ms)
+    clock = built["clock"]
+    done = 0
+    started = time.monotonic()
+    for c in built["channels"]:
+        with _lock:
+            st = _state.get(who)
+            if st is None or st["built"] is not built:
+                return done
+        opts = dict(c.get("schedule") or {})
+        opts["ordered"] = c.get("ordered")
+        try:
+            programs_in_window(c["id"], c["pool"], frm, to, opts, clock,
+                               day_cache=built["days"].setdefault(c["id"], {}))
+        except Exception:  # noqa: BLE001 - a page schedules it itself then
+            logger.debug("guide: warming %s failed", c.get("id"), exc_info=True)
+        done += 1
+        time.sleep(0)
+    logger.info("guide warmed for %s: %d channels in %.1fs", who, done, time.monotonic() - started)
+    return done
+
+
 _state: Dict[str, Dict[str, Any]] = {}
 
 
@@ -214,10 +306,16 @@ def guide_for(who: str, fetch: Fetch, *, now_ms: Optional[float] = None, refresh
         thread, built = st["thread"], st["built"]
     if built is not None and not refresh:
         return built
-    if wait > 0:
-        thread.join(wait)
-    with _lock:
-        return _state[who]["built"]
+    # the thread carries on warming the day's schedules once the build is
+    # published: wait for the build, not for the thread
+    deadline = time.monotonic() + wait
+    while True:
+        with _lock:
+            st = _state.get(who)
+            got = st["built"] if st else None
+        if got is not None or not thread.is_alive() or time.monotonic() >= deadline:
+            return got
+        time.sleep(0.05)
 
 
 def _refresh(who: str, fetch: Fetch, now_ms: Optional[float]) -> None:
@@ -231,13 +329,20 @@ def _refresh(who: str, fetch: Fetch, now_ms: Optional[float]) -> None:
                 return
         started = time.monotonic()
         built = build(inputs, now_ms)
-        logger.info("guide built for %s: %d channels in %.1fs", who, len(built["channels"]),
-                    time.monotonic() - started)
+        with _lock:
+            previous = _state[who]["built"] if who in _state else None
+        kept = carry_days(previous, built)
+        logger.info("guide built for %s: %d channels in %.1fs (%d schedules kept)", who,
+                    len(built["channels"]), time.monotonic() - started, kept)
         with _lock:
             st = _state[who]
             st.update(built=built, at=time.time(), fingerprint=fingerprint, error=None)
             while len(_state) > KEEP_BUILDS:
                 _state.pop(next(iter(_state)))
+        # served from here on; the day's schedules are worked out now, in this
+        # background thread, so the apps' pages come back cached instead of
+        # each one scheduling its 60 channels while the tv waits
+        warm_days(who, built, now_ms)
     except Exception as exc:  # noqa: BLE001 - the apps fall back to scheduling themselves
         logger.exception("guide: building the schedule for %s failed", who)
         with _lock:
