@@ -97,7 +97,7 @@ def test_an_album_downloads_song_keeps_its_own_artists():
     # the library row knew only the album artist for the song
     S._apply_metadata_reference(meta, {"track_artist": "Alan Menken", "artist_name": "Alan Menken",
                                        "title": "Part of Your World", "album_title": ALBUM,
-                                       "track_number": 5})
+                                       "track_number": 5, "_album_type": "soundtrack"})
     assert meta["_artists_list"] == ["Jodi Benson", "Disney"]
     assert meta["artist"] == "Jodi Benson; Disney"
     assert meta["album_artist"] == "Alan Menken"

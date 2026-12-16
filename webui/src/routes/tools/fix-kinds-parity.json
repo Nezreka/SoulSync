@@ -507,6 +507,20 @@
     },
     {
       "side": "music",
+      "type": "provider_id_mismatch",
+      "nature": "decision",
+      "fixable": true,
+      "destructive": false,
+      "acquires": false,
+      "moves_files": false,
+      "writes_tags": false,
+      "needs_decision": true,
+      "safe": false,
+      "auto_fix_default": false,
+      "auto_fix_switch": false
+    },
+    {
+      "side": "music",
       "type": "quality_below_cutoff",
       "nature": "acquires",
       "fixable": true,
