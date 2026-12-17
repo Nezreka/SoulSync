@@ -54,7 +54,7 @@ PRESETS: dict[str, dict[str, str]] = {
 # names frontends use for consoles SoulSync can't play or catalog: shown as
 # unsupported, never guessed at
 KNOWN_UNSUPPORTED = frozenset({
-    "xbox", "xbox360", "ps3", "switch", "wii", "wiiu", "3ds", "n3ds", "vita", "psvita",
+    "xbox-one", "switch", "wii", "wiiu", "3ds", "n3ds", "vita", "psvita",
     "arcade", "mame", "fbneo", "neogeo", "amiga", "c64", "dos", "scummvm", "ports",
     "32x", "sega32x", "virtualboy", "ngp", "ngpc", "wonderswan", "wonderswancolor",
     "atari7800", "atari5200", "lynx", "jaguar", "3do", "msx", "zxspectrum",

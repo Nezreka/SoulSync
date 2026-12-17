@@ -39,6 +39,7 @@ EXCLUDED_EXTS = frozenset({
     ".pdf", ".txt", ".nfo", ".xml", ".json", ".html", ".htm", ".doc", ".docx", ".rtf",
     ".db", ".ini", ".cfg", ".log", ".lnk", ".url", ".torrent", ".part", ".tmp",
     ".srm", ".sav", ".state", ".rtc", ".mcr", ".cht",
+    ".rap", ".dkey", ".key",
     ".sfv", ".md5", ".sha1",
 })
 
@@ -116,6 +117,17 @@ def iter_rom_files(
             and not d.startswith(".")
             and not any(fnmatch.fnmatch((rel_dir + d).lower(), g.rstrip("/")) for g in user_globs)
         ]
+        # keep a single launch marker for extracted discs
+        names = {n.lower(): n for n in filenames}
+        if "ps3_disc.sfb" in names or "default.xex" in names:
+            dirnames.clear()
+            filenames = [names.get("ps3_disc.sfb") or names["default.xex"]]
+        elif Path(dirpath).name.lower() == "ps3_game" and "param.sfo" in names:
+            dirnames.clear()
+            filenames = [names["param.sfo"]]
+        elif Path(dirpath).name.lower() == "usrdir" and "eboot.bin" in names:
+            dirnames.clear()
+            filenames = [names["eboot.bin"]]
         for name in filenames:
             if not is_rom_candidate_name(name, user_exts):
                 continue

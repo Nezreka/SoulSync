@@ -31,6 +31,8 @@ INSTALL_DIR = HOST_DIR / "bin" / "windows-x86_64"
 SOURCE_FILES = (
     "src/main.cpp",
     "src/hw_gl.hpp",
+    "src/hw_vulkan.hpp",
+    "include/libretro_vulkan.h",
     "src/core_options.hpp",
     "include/libretro_host.h",
     "include/libretro.h",

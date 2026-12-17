@@ -51,6 +51,8 @@ function Invoke-Msys([string]$cmd) {
 $packages = @(
     "make",
     "mingw-w64-ucrt-x86_64-gcc",
+    "mingw-w64-ucrt-x86_64-vulkan-headers",
+    "mingw-w64-ucrt-x86_64-vulkan-loader",
     "mingw-w64-ucrt-x86_64-pkgconf",
     "mingw-w64-ucrt-x86_64-ffmpeg",
     "mingw-w64-ucrt-x86_64-opus",

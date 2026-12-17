@@ -64,6 +64,9 @@ PLATFORM_IDS = {
     "saturn": 32,     # Sega Saturn
     "dreamcast": 23,  # Sega Dreamcast
     "psx": 7,         # PlayStation
+    "ps3": 9,
+    "xbox": 11,
+    "xbox360": 12,
     "ps2": 8,         # PlayStation 2
     "psp": 38,        # PlayStation Portable
     "pce": 86,        # TurboGrafx-16 / PC Engine
@@ -89,6 +92,9 @@ PLATFORM_LABELS: dict[str, str] = {
     "saturn": "Saturn",
     "dreamcast": "Dreamcast",
     "psx": "PS1",
+    "ps3": "PS3",
+    "xbox": "Xbox",
+    "xbox360": "Xbox 360",
     "ps2": "PS2",
     "psp": "PSP",
     "pce": "PC Engine",

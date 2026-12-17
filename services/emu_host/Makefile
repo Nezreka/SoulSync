@@ -58,6 +58,11 @@ else
   endif
 endif
 
+ifeq ($(shell $(PKG_CONFIG) --exists vulkan && echo yes),yes)
+  CXXFLAGS += -DSOULSYNC_VK $(shell $(PKG_CONFIG) --cflags vulkan)
+  LDFLAGS += $(shell $(PKG_CONFIG) --libs vulkan)
+endif
+
 TARGET := soulsync-emu-host$(EXE)
 TEST_CORE := test_core/libtest_retro$(CORE_EXT)
 
@@ -68,7 +73,7 @@ all: $(TARGET)
 info:
 	@echo "WINDOWS=$(WINDOWS) HAS_FFMPEG=$(HAS_FFMPEG) HAS_WEBRTC=$(HAS_WEBRTC) HAS_GL=$(HAS_GL) TARGET=$(TARGET)"
 
-$(TARGET): src/main.cpp src/hw_gl.hpp src/core_options.hpp src/stream_control.hpp include/libretro_host.h include/libretro.h
+$(TARGET): src/main.cpp src/hw_gl.hpp src/hw_vulkan.hpp include/libretro_vulkan.h src/core_options.hpp src/stream_control.hpp include/libretro_host.h include/libretro.h
 	$(CXX) $(CXXFLAGS) -o $@ src/main.cpp $(LDFLAGS)
 
 test-core: $(TEST_CORE)
@@ -79,6 +84,12 @@ $(TEST_CORE): test_core/test_core.c include/libretro_min.h
 # the stream's decisions (audio clock, keyframe gate, rate control), no FFmpeg needed
 UNIT_TEST := tests/stream_control_test$(EXE)
 
+.PHONY: test-vulkan
+test-vulkan:
+	$(PKG_CONFIG) --exists vulkan
+	$(CXX) $(CXXFLAGS) -o tests/test_vulkan$(EXE) tests/test_vulkan.cpp $(LDFLAGS)
+	./tests/test_vulkan$(EXE)
+
 test: $(UNIT_TEST)
 	./$(UNIT_TEST)
 
@@ -86,4 +97,4 @@ $(UNIT_TEST): tests/stream_control_test.cpp src/stream_control.hpp
 	$(CXX) -std=c++17 -O1 -Wall -Wextra -pthread -o $@ tests/stream_control_test.cpp
 
 clean:
-	rm -f $(TARGET) $(TEST_CORE) $(UNIT_TEST)
+	rm -f $(TARGET) $(TEST_CORE) $(UNIT_TEST) tests/test_vulkan$(EXE)

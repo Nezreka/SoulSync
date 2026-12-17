@@ -234,6 +234,24 @@ CORE_CATALOG: tuple[CoreSpec, ...] = (
         renders_3d=True,
     ),
     CoreSpec(
+        core_id="rpcs3", display_name="RPCS3", system_codes=("ps3",),
+        tier="tier2", license="GPL-2.0", osi_approved=True, arch_floor="x86_64",
+        supports_run_ahead=False, default_run_ahead_frames=0, renders_3d=True,
+        libretro_stem="rpcs3_libretro", notes="PS3UPDAT.PUP required. Vulkan or OpenGL 4.5.",
+    ),
+    CoreSpec(
+        core_id="xemu", display_name="xemu", system_codes=("xbox",),
+        tier="tier2", license="GPL-2.0", osi_approved=True, arch_floor="x86_64",
+        supports_run_ahead=False, default_run_ahead_frames=0, renders_3d=True,
+        libretro_stem="xemu_libretro", notes="Experimental. Requires MCPX and flash ROM.",
+    ),
+    CoreSpec(
+        core_id="xenia_edge", display_name="Xenia Edge", system_codes=("xbox360",),
+        tier="tier2", license="BSD", osi_approved=True, arch_floor="x86_64",
+        supports_run_ahead=False, default_run_ahead_frames=0, renders_3d=True,
+        libretro_stem="xenia_edge_libretro", notes="Vulkan 1.1 required. No firmware required.",
+    ),
+    CoreSpec(
         core_id="lrps2",
         display_name="LRPS2 (PlayStation 2 — x86-64 Vulkan)",
         system_codes=("ps2",),

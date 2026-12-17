@@ -3,8 +3,7 @@
 The game host answers a core's GET_VARIABLE from a JSON file the server
 writes per session. What goes in it:
 
-  - the renderer: OpenGL, which the host gives every 3D core (a core left on
-    "Auto" may pick Direct3D or Vulkan, which the host doesn't have)
+  - the renderer: prefer Vulkan on newer systems when the driver is ready
   - the internal resolution, matched to the stream (Enhanced 3D graphics): a
     PS2 drawn at 2x for a 1080p stream, a PS1 at 3x
   - the console's start-up intro, on or off (Console start-up intro)
@@ -58,6 +57,13 @@ _RESOLUTION = {
 
 # always: the renderer the host can give, and fixes with no downside
 _ALWAYS = {
+    "rpcs3": {"rpcs3_renderer": ["Vulkan", "OpenGL"], "rpcs3_resolution_scale": ["100"]},
+    "xemu": {"xemu_renderer": ["Vulkan", "OpenGL"]},
+    "xenia_edge": {
+        "xenia_graphics_api": ["Vulkan"],
+        "xenia_draw_resolution_scale": ["1x", "1"],
+        "xenia_internal_display_resolution": ["1280x720"],
+    },
     "swanstation": {
         "swanstation_GPU_Renderer": ["OpenGL"],
         "swanstation_GPU_TrueColor": ["true"],
@@ -184,6 +190,8 @@ def overrides_for(
     stream_height: int,
     enhanced: bool,
     intro: bool,
+    vulkan: bool = True,
+    lrps2_vulkan: bool = False,
 ) -> dict[str, str]:
     """the options file for one session of core_id: only keys and values
     the core declared"""
@@ -197,6 +205,10 @@ def overrides_for(
             out[key] = value
 
     for key, candidates in _ALWAYS.get(core_id, {}).items():
+        if key in {"rpcs3_renderer", "xemu_renderer"} and not vulkan:
+            candidates = ["OpenGL"]
+        if key == "pcsx2_renderer" and vulkan and lrps2_vulkan:
+            candidates = ["Vulkan", "OpenGL"]
         put(key, candidates)
     if enhanced:
         for key, by_height in _RESOLUTION.get(core_id, {}).items():

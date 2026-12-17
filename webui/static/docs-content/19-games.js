@@ -9,6 +9,12 @@ registerDocsSection({
             title: 'Games in SoulSync',
             lede: 'Build a verified retro library, find what you are missing, and play it in the player: the server runs the game and streams it to your screen.',
             body: `
+## Experimental consoles
+
+Install the matching core in Games settings. Use your own loose firmware files in the BIOS folder and rescan. PS3 (RPCS3) uses PS3UPDAT.PUP. Original Xbox (xemu) uses mcpx_1.0.bin and Complex_4627v1.03.bin. Put xbox_hdd.qcow2 there to seed a profile disk if needed. Xbox 360 (Xenia Edge) needs no BIOS and requires a Vulkan 1.1 GPU and an updated game host.
+
+These systems need a fast server CPU and GPU. Start at 720p. Use in-game saves before exiting. Instant Resume is unavailable. Only games matched to library entries can launch.
+
 ## The short version
 
 SoulSync's **Games** side works like music and video. A **catalog** (the No-Intro and Redump DATs) says which games exist and exactly what a good copy looks like. **Search**, the **Wishlist** and the **Watchlist** find what you're missing through Prowlarr (torrent and Usenet) and Soulseek. Every download is **checked against the catalog** before it is filed, so only real, intact copies reach your library. **Play** runs the game on your server and streams it, with your controller, to any player.

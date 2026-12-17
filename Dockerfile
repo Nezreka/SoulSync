@@ -57,6 +57,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libavcodec-dev \
     libavformat-dev \
     libavutil-dev \
+    libvulkan-dev \
     libegl-dev \
     libgl-dev \
     libnice-dev \
@@ -196,6 +197,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     flac \
     libarchive-tools \
     libchromaprint-tools \
+    libvulkan1 \
+    mesa-vulkan-drivers \
     libegl1 \
     libegl-mesa0 \
     libgl1 \

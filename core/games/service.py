@@ -456,6 +456,21 @@ class GamesLibrary:
                 "media_type": "CD-ROM Optical Disc",
                 "tagline": "Cinematic 3D worlds, sweeping multi-disc JRPGs, and genre-defining survival horror.",
             },
+            "ps3": {
+                "short_name": "PlayStation 3", "name": "Sony PlayStation 3", "manufacturer": "Sony",
+                "release_year": 2006, "generation": "7th Gen", "media_type": "Blu-ray",
+                "tagline": "Save in game before exiting. Instant Resume is unavailable.",
+            },
+            "xbox": {
+                "short_name": "Xbox", "name": "Microsoft Xbox", "manufacturer": "Microsoft",
+                "release_year": 2001, "generation": "6th Gen", "media_type": "DVD",
+                "tagline": "Save in game before exiting. Instant Resume is unavailable.",
+            },
+            "xbox360": {
+                "short_name": "Xbox 360", "name": "Microsoft Xbox 360", "manufacturer": "Microsoft",
+                "release_year": 2005, "generation": "7th Gen", "media_type": "DVD",
+                "tagline": "Save in game before exiting. Instant Resume is unavailable.",
+            },
             "ps2": {
                 "short_name": "PlayStation 2",
                 "name": "Sony PlayStation 2",

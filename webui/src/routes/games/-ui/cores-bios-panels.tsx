@@ -272,6 +272,13 @@ export function GamesCoresAndBiosPanels() {
             upload them directly below. SoulSync matches by MD5 hash and authentic PS1/PS2 ROM
             header automatically.
           </p>
+          <p className={styles.sub}>
+            PS3 uses <code>PS3UPDAT.PUP</code>. Xbox uses <code>mcpx_1.0.bin</code> (512 bytes)
+            and <code>Complex_4627v1.03.bin</code> (256 KiB or 1 MiB). Place an optional
+            <code> xbox_hdd.qcow2</code> directly in the BIOS folder before first launch.
+            These files are checked by name, size and applicable headers, without hash authentication.
+            Xbox 360 needs no BIOS.
+          </p>
 
           {/* Drag-and-drop / File Picker Upload Zone */}
           <div

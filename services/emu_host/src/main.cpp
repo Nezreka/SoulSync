@@ -128,6 +128,7 @@ extern "C" {
 
 #include "core_options.hpp"
 #include "hw_gl.hpp"
+#include "hw_vulkan.hpp"
 #include "stream_control.hpp"
 
 using json = nlohmann::json;
@@ -2083,11 +2084,14 @@ public:
 
     // what this build can give a core, for the server (a 3D core on a host without 3D)
     static json caps() {
+        auto apis = json::array();
 #ifdef SOULSYNC_HAS_GL
-        return {{"hw_render", json::array({"opengl"})}};
-#else
-        return {{"hw_render", json::array()}};
+        apis.push_back("opengl");
 #endif
+#ifdef SOULSYNC_VK
+        apis.push_back("vulkan");
+#endif
+        return {{"hw_render", apis}};
     }
 
     json stats_json() const {
@@ -2278,14 +2282,25 @@ private:
         if (get_av_info_fn_) get_av_info_fn_(&av);
         apply_av_info(av);
 
-        // a 3D core: its OpenGL context and framebuffer, then its own GL setup
+        // create the graphics context before the core resets its resources
         if (hw_requested_) {
-            if (!hw_.create(hw_cb_, std::max(av.geometry.max_width, av.geometry.base_width),
-                            std::max(av.geometry.max_height, av.geometry.base_height))) {
-                last_error_ = "3D rendering couldn't start: " + hw_.error();
-                return false;
+#ifdef SOULSYNC_VK
+            if (vulkan_) {
+                if (!vk_.create()) {
+                    last_error_ = "Vulkan initialization failed. Check GPU drivers and container device access.";
+                    return false;
+                }
+                renderer_name_ = "Vulkan";
+            } else
+#endif
+            {
+                if (!hw_.create(hw_cb_, std::max(av.geometry.max_width, av.geometry.base_width),
+                                std::max(av.geometry.max_height, av.geometry.base_height))) {
+                    last_error_ = "3D rendering couldn't start: " + hw_.error();
+                    return false;
+                }
+                renderer_name_ = hw_.renderer();
             }
-            renderer_name_ = hw_.renderer();
             hw_active_ = true;
             std::fprintf(stderr, "emu-host: 3D rendering on %s\n", renderer_name_.c_str());
             if (hw_cb_.context_reset) hw_cb_.context_reset();
@@ -2327,7 +2342,7 @@ private:
                             ? static_cast<double>(g.aspect_ratio)
                             : (g.base_height ? static_cast<double>(g.base_width) / g.base_height : 0.0);
         if (aspect > 0.1) media_.set_display_aspect(aspect);
-        if (hw_active_) {
+        if (hw_active_ && !vulkan_) {
             hw_.make_current();
             hw_.resize(std::max(g.max_width, g.base_width), std::max(g.max_height, g.base_height));
         }
@@ -2337,11 +2352,14 @@ private:
         if (!handle_) return;
         if (game_loaded_.load()) save_sram_now();
         if (hw_active_) {
-            hw_.make_current();
+            if (!vulkan_) hw_.make_current();
             if (hw_cb_.context_destroy) hw_cb_.context_destroy();
         }
         if (game_loaded_.load() && unload_game_fn_) unload_game_fn_();
         if (inited_ && deinit_fn_) deinit_fn_();
+#ifdef SOULSYNC_VK
+        vk_.destroy();
+#endif
         hw_.destroy();
         hw_active_ = false;
         corelib::close(handle_);
@@ -2600,16 +2618,42 @@ private:
 
             // ── 3D rendering ──
             case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER:
+#ifdef SOULSYNC_VK
+                for (auto key : {"xenia_graphics_api", "rpcs3_renderer", "xemu_renderer", "pcsx2_renderer"}) {
+                    auto value = self->options_.get(key);
+                    if (!value || (std::string(value) != "Vulkan" && std::string(value) != "vulkan")) continue;
+                    if (data) *reinterpret_cast<unsigned *>(data) = RETRO_HW_CONTEXT_VULKAN;
+                    return true;
+                }
+#endif
 #ifdef SOULSYNC_HAS_GL
                 if (data) *reinterpret_cast<unsigned *>(data) = RETRO_HW_CONTEXT_OPENGL_CORE;
+                return true;
+#elif defined(SOULSYNC_VK)
+                if (data) *reinterpret_cast<unsigned *>(data) = RETRO_HW_CONTEXT_VULKAN;
                 return true;
 #else
                 return false;
 #endif
+#ifdef SOULSYNC_VK
+            case RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE:
+                return self->vk_.get_interface(data);
+            case RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE:
+                return self->vk_.negotiate(data);
+            case RETRO_ENVIRONMENT_GET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_SUPPORT: {
+                auto *n = static_cast<retro_hw_render_context_negotiation_interface *>(data);
+                if (!n || n->interface_type != RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_VULKAN) return false;
+                n->interface_version = RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_VULKAN_VERSION;
+                return true;
+            }
+#endif
             case RETRO_ENVIRONMENT_SET_HW_RENDER: {
                 if (!data) return false;
                 auto *cb = reinterpret_cast<struct retro_hw_render_callback *>(data);
-                if (!HwGlRenderer::supports(cb->context_type)) {
+#ifdef SOULSYNC_VK
+                self->vulkan_ = cb->context_type == RETRO_HW_CONTEXT_VULKAN;
+#endif
+                if (!self->vulkan_ && !HwGlRenderer::supports(cb->context_type)) {
                     // remembered for the error: the core may still try another API
                     self->hw_wanted_api_ = api_name(cb->context_type);
                     return false;
@@ -2661,7 +2705,11 @@ private:
 
     static void s_video_cb(const void *data, unsigned width, unsigned height, size_t pitch) {
         auto *self = active_instance_;
-        if (!self || self->suppress_av_ || !data) return;
+        if (!self || self->suppress_av_) return;
+#ifdef SOULSYNC_VK
+        if (!data && self->vulkan_ && self->hw_active_) self->vk_.duplicate();
+#endif
+        if (!data) return;
         if (data == RETRO_HW_FRAME_BUFFER_VALID) {
             // a 3D core's frame sits in our framebuffer: read it back once
             // at the stream's size: the GPU scales it, the CPU never does
@@ -2669,7 +2717,16 @@ private:
             ptrdiff_t stride = 0;
             auto size = self->media_.smooth_output_size(width, height);
             auto t0 = std::chrono::steady_clock::now();
-            if (self->hw_active_ && self->hw_.read_frame(width, height, &pixels, &stride, size.first, size.second)) {
+            if (!self->hw_active_) return;
+            bool read;
+#ifdef SOULSYNC_VK
+            if (self->vulkan_) {
+                size = {width, height};
+                read = self->vk_.read_frame(width, height, &pixels, &stride);
+            } else
+#endif
+                read = self->hw_.read_frame(width, height, &pixels, &stride, size.first, size.second);
+            if (read) {
                 self->note_ms(self->readback_ms_, t0);
                 unsigned w = stride > 0 && size.first ? size.first : width;
                 unsigned h = stride > 0 && size.second ? size.second : height;
@@ -2813,6 +2870,10 @@ private:
 
     CoreOptions options_;
     HwGlRenderer hw_;
+#ifdef SOULSYNC_VK
+    HwVulkan vk_;
+#endif
+    bool vulkan_ = false;
     struct retro_hw_render_callback hw_cb_{};
     bool hw_requested_ = false;
     bool hw_active_ = false;
@@ -2900,6 +2961,16 @@ int main(int argc, char **argv) {
         auto next_val = [&]() -> std::string {
             return (i + 1 < argc) ? std::string(argv[++i]) : std::string();
         };
+        if (arg == "--caps") {
+            auto caps = soulsync::EmuHostSession::caps();
+#ifdef SOULSYNC_VK
+            HwVulkan probe;
+            if (!probe.create()) caps["hw_render"].erase(caps["hw_render"].end() - 1);
+            probe.destroy();
+#endif
+            std::cout << json({{"caps", caps}}).dump() << std::endl;
+            return 0;
+        }
         if (arg == "--core") core_path = next_val();
         else if (arg == "--rom") rom_path = next_val();
         else if (arg == "--system-dir") system_dir = next_val();

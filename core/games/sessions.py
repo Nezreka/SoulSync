@@ -581,6 +581,18 @@ class GamesSessionManager:
 
         # BIOS verification gate (§9) — blocks launch if required BIOS missing/wrong.
         staging_dir = self.saves.saves_dir / "bios_staging" / system_code
+        if system_code in {"ps3", "xbox", "xbox360"}:
+            # each emulated disk has a single writer
+            with self.db.connect() as conn:
+                busy = conn.execute(
+                    "SELECT 1 FROM game_sessions WHERE host_profile_id = ? AND system_code = ? "
+                    "AND state IN ('playing', 'paused')",
+                    (host_profile_id, system_code),
+                ).fetchone()
+            if busy:
+                raise ConcurrencyLimitError("Exit the other game on this console before starting another.")
+            staging_dir = self.saves.saves_dir / "systems" / f"profile_{int(host_profile_id)}" / system_code
+            staging_dir.mkdir(parents=True, exist_ok=True)
         stage_verified_bios(system_code, self.settings.bios_folder, staging_dir)
 
         # Core installation check (§12) — zero bundled cores, routes to Settings if missing.
@@ -604,9 +616,16 @@ class GamesSessionManager:
         sram_dir.mkdir(parents=True, exist_ok=True)
         sram_file = (sram_dir / f"game_{int(game_id)}.srm").resolve()
 
-        # the core's settings: OpenGL for a 3D core, its resolution matched to
-        # the stream, the console's intro on or off (core/games/core_options.py)
+        # probe only hosts that need a renderer decision
+        import os
+
         from core.games.core_options import declared_options, overrides_for
+        from core.games.emu_host import host_has_vulkan
+
+        trial = core_id == "lrps2" and os.getenv("SOULSYNC_LRPS2_VULKAN") == "1"
+        vulkan = self._allow_native_host and (trial or system_code in {"ps3", "xbox", "xbox360"}) and host_has_vulkan()
+        if self._allow_native_host and core_id == "xenia_edge" and not vulkan:
+            raise ValueError("Xbox 360 requires an updated Vulkan game host and a Vulkan 1.1 GPU driver.")
 
         stream_height = self.settings.stream_resolution
         options: dict[str, str] = {}
@@ -618,6 +637,7 @@ class GamesSessionManager:
                     stream_height=stream_height,
                     enhanced=self.settings.enhanced_graphics,
                     intro=self.settings.console_intro,
+                    vulkan=vulkan, lrps2_vulkan=trial,
                 )
             except Exception as exc:  # noqa: BLE001 - a game still starts on the core's own defaults
                 logger.warning("game settings for %s not built: %s", core_id, exc)
@@ -643,7 +663,9 @@ class GamesSessionManager:
         # Instant Resume (§6 + §7): check core version tag before loading state!
         resume_toast: str | None = None
         resumed_from: str = "cold_boot"
-        if instant_resume:
+        if core_id in {"xemu", "rpcs3", "xenia_edge"}:
+            resume_toast = "Use in-game saves before exiting. This core has no Instant Resume."
+        elif instant_resume:
             res = self.saves.latest_instant_resume(
                 host_profile_id,
                 game_id,
@@ -830,6 +852,8 @@ class GamesSessionManager:
                     session_id=session_id,
                     label="Instant Resume",
                 )
+            if park and not payload:
+                return self.end_session(session_id)
             host.save_sram()
             host.pause()
             if park:
@@ -882,7 +906,10 @@ class GamesSessionManager:
                 (session_id,),
             )
             conn.commit()
-        return self.get_session(session_id) or {}
+        result = self.get_session(session_id) or {}
+        if host is not None and not payload:
+            result["toast"] = "Exited without a resume state. Use the game's own save feature before exiting."
+        return result
 
     def swap_disc(self, session_id: str, disc_index: int) -> dict[str, Any]:
         sess = self.get_session(session_id)

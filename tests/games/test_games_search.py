@@ -34,7 +34,7 @@ def test_cartridge_builds_single_and_set_queries_while_disc_is_single_only() -> 
         assert all(not q["is_set_query"] for q in disc_q)
         assert any("CHD" in q["query"] for q in disc_q)
 
-    assert is_system_excluded("xbox")
+    assert not is_system_excluded("xbox")
     assert not allows_set_extraction("xbox")
 
 
